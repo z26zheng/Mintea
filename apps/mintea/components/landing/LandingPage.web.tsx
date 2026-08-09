@@ -1,4 +1,9 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  type MouseEvent,
+  type MutableRefObject,
+} from 'react';
 
 // Web-only, and imported here rather than from global.css so the native
 // bundler never sees it — see the note at the top of landing.css.
@@ -14,6 +19,14 @@ const SIGN_IN_PATH = '/sign-in';
 const SIGN_UP_PATH = '/sign-in?mode=sign-up';
 const DASHBOARD_PATH = '/dashboard';
 const TRANSACTIONS_PATH = '/transactions';
+// Replace these anchors and remove the placeholder-disabled props when the
+// mobile apps ship.
+const IOS_DOWNLOAD_URL = '#landing-mobile-downloads';
+const ANDROID_DOWNLOAD_URL = '#landing-mobile-downloads';
+
+function keepPlaceholderDownloadInView(event: MouseEvent<HTMLAnchorElement>) {
+  event.preventDefault();
+}
 
 function BrandMark() {
   return (
@@ -1222,6 +1235,39 @@ export function LandingPage({
                   <a className="landing-text-button" href="#landing-features">
                     Explore Mintea
                   </a>
+                  <div
+                    id="landing-mobile-downloads"
+                    className="landing-mobile-downloads"
+                    aria-label="Mobile app downloads"
+                    role="group"
+                  >
+                    <span className="landing-mobile-downloads-label">
+                      <small>Mobile apps</small>
+                      <strong>Coming soon</strong>
+                    </span>
+                    <a
+                      className="landing-mobile-download-link"
+                      href={IOS_DOWNLOAD_URL}
+                      aria-disabled="true"
+                      aria-label="Mintea for iOS — App Store link coming soon"
+                      onClick={keepPlaceholderDownloadInView}
+                      tabIndex={-1}
+                      title="App Store link coming soon"
+                    >
+                      <span aria-hidden="true">iOS</span>
+                    </a>
+                    <a
+                      className="landing-mobile-download-link"
+                      href={ANDROID_DOWNLOAD_URL}
+                      aria-disabled="true"
+                      aria-label="Mintea for Android — Google Play link coming soon"
+                      onClick={keepPlaceholderDownloadInView}
+                      tabIndex={-1}
+                      title="Google Play link coming soon"
+                    >
+                      <span aria-hidden="true">Android</span>
+                    </a>
+                  </div>
                 </div>
                 <div className="landing-trust-line">
                   <span>Private by design</span>
