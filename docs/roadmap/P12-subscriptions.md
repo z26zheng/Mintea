@@ -85,7 +85,7 @@ expensive once features are built across it, which is the same argument that put
   override, shipped as `null` so seats are unlimited, and read only by the two
   membership functions
 - **Done** — grandfathering for households that predate billing
-- **Planned** — revocation when the provider reports a refund or chargeback, so a
+- **Done** — revocation when the provider reports a refund or chargeback, so a
   refunded household actually loses entitlement rather than keeping it until the
   period would have ended
 
@@ -101,23 +101,23 @@ Android, both through RevenueCat.
 
 - **Planned** — RevenueCat's SDK with products configured in App Store Connect
   and Play Console
-- **Planned** — an idempotent path from RevenueCat's lifecycle events to the
+- **Done** — an idempotent path from RevenueCat's lifecycle events to the
   entitlement record, since a replayed or out-of-order event must not grant or
   revoke twice
-- **Planned** — authentication of that webhook before anything is trusted. It is
+- **Done** — authentication of that webhook before anything is trusted. It is
   the second function reachable without a user session, and it grants paid
   access, so an unauthenticated endpoint is a free-subscription exploit rather
   than merely a bug. `plaid-webhook` is the precedent: verify the provider's
   signature against the body actually received, and act on nothing until it
   passes
-- **Planned** — a sandbox path. Store purchases cannot be exercised without store
+- **Done** — a sandbox path. Store purchases cannot be exercised without store
   presence, and the disposable E2E household needs a way to hold entitlement
   without a real transaction. This follows the household-scoped
   `plaid_environment` pattern rather than a deployment-wide switch
-- **Planned** — household entitlement resolved *before* any paywall renders; a
+- **Done** — household entitlement resolved *before* any paywall renders; a
   member of an already-entitled household is shown their membership status,
   never a purchase option
-- **Planned** — restore purchases, and reconciliation for the case where one
+- **Done** — restore purchases, and reconciliation for the case where one
   household ends up with two live subscriptions
 
 **Why IAP rather than linking out to the web.** Apple's 0% commission on US
