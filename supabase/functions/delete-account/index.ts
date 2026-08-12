@@ -38,6 +38,8 @@ import {
 type Body = {
   /** Explicit opt-in, so an empty probe cannot delete an account. */
   confirm?: boolean;
+  /** Explicitly acknowledges that store subscriptions do not cancel on delete. */
+  confirmBilling?: boolean;
 };
 
 type Outcome = 'household-deleted' | 'left-household';
@@ -101,6 +103,97 @@ async function disconnectPlaidItems(caller: Caller): Promise<number> {
   return items.length;
 }
 
+function subscriptionStoreLabel(
+  store: string | null,
+  provider: string | null,
+  ownership: string | null,
+): string {
+  if (store === 'app_store' && ownership === 'family_shared') {
+    return "the Apple App Store family organiser's account";
+  }
+  if (store === 'app_store') return 'Apple App Store';
+  if (store === 'play_store') return 'Google Play';
+  if (store === 'test_store') return 'RevenueCat Test Store';
+  if (provider === 'stripe') return 'web billing';
+  return 'your app-store account';
+}
+
+function formatSubscriptionPrice(
+  priceCents: number | null,
+  currency: string | null,
+  period: string | null,
+): string {
+  if (priceCents === null || !currency || !period) return 'an active subscription';
+
+  const amount = new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+  }).format(priceCents / 100);
+  const cadence = period === 'annual' ? 'annual' : 'monthly';
+  return `${amount}/${cadence}`;
+}
+
+/**
+ * Store subscriptions belong to the store account, not the Mintea account.
+ * Deletion is still allowed, but only after the caller explicitly
+ * acknowledges where the charge will continue.
+ */
+async function requireBillingAcknowledgement(
+  caller: Caller,
+  confirmed: boolean,
+): Promise<void> {
+  const { data: entitlement, error } = await caller.admin
+    .from('household_entitlements')
+    .select(
+      'status, source, provider, provider_store, provider_ownership, period_end, plan_id',
+    )
+    .eq('household_id', caller.householdId)
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, error.message);
+  if (!entitlement || entitlement.source === 'grandfathered') return;
+
+  const live =
+    ['trialing', 'active', 'cancelling', 'past_due'].includes(
+      entitlement.status as string,
+    ) &&
+    (!entitlement.period_end ||
+      new Date(entitlement.period_end as string).getTime() > Date.now());
+
+  if (!live || !entitlement.provider) return;
+  if (confirmed) return;
+
+  let priceCents: number | null = null;
+  let currency: string | null = null;
+  let period: string | null = null;
+
+  if (entitlement.plan_id) {
+    const { data: plan, error: planError } = await caller.admin
+      .from('subscription_plans')
+      .select('price_cents, currency, billing_period')
+      .eq('id', entitlement.plan_id)
+      .maybeSingle();
+
+    if (planError) throw new HttpError(500, planError.message);
+    priceCents = (plan?.price_cents as number | null) ?? null;
+    currency = (plan?.currency as string | null) ?? null;
+    period = (plan?.billing_period as string | null) ?? null;
+  }
+
+  const store = subscriptionStoreLabel(
+    (entitlement.provider_store as string | null) ?? null,
+    (entitlement.provider as string | null) ?? null,
+    (entitlement.provider_ownership as string | null) ?? null,
+  );
+  const price = formatSubscriptionPrice(priceCents, currency, period);
+
+  throw new HttpError(
+    409,
+    `Your ${store} subscription (${price}) will not be cancelled when you delete Mintea. ` +
+      'Cancel it in your store account first, or acknowledge that it may continue and try again.',
+  );
+}
+
 Deno.serve(
   handler(async (req) => {
     const { userId, admin } = await requireUser(req);
@@ -128,6 +221,8 @@ Deno.serve(
     }
 
     const caller: Caller = { userId, householdId, admin };
+
+    await requireBillingAcknowledgement(caller, body.confirmBilling === true);
 
     const { data: members, error: membersError } = await caller.admin
       .from('household_members')

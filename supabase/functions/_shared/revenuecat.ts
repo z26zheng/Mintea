@@ -14,6 +14,7 @@ export type RevenueCatWebhookEvent = {
   event_at: string;
   cancel_reason: string | null;
   expiration_reason: string | null;
+  ownership_type: 'purchased' | 'family_shared' | 'unknown';
 };
 
 export type RevenueCatWebhookBody = {
@@ -65,6 +66,17 @@ function normalizeEnvironment(
     default:
       return null;
   }
+}
+
+function normalizeOwnership(
+  raw: Record<string, unknown>,
+): RevenueCatWebhookEvent['ownership_type'] {
+  const ownership = String(raw.ownership_type ?? '').toUpperCase();
+  if (ownership === 'FAMILY_SHARED' || raw.is_family_share === true) {
+    return 'family_shared';
+  }
+  if (ownership === 'PURCHASED') return 'purchased';
+  return 'unknown';
 }
 
 /** Turns a raw RevenueCat event into the small, typed payload our RPC needs. */
@@ -123,6 +135,7 @@ export function parseRevenueCatEvent(
     event_at: eventAt,
     cancel_reason: stringValue(raw.cancel_reason),
     expiration_reason: stringValue(raw.expiration_reason),
+    ownership_type: normalizeOwnership(raw),
   };
 }
 

@@ -68,6 +68,8 @@ export type SubscriptionStore =
 
 export type SubscriptionProvider = 'revenuecat' | 'stripe';
 
+export type SubscriptionOwnership = 'purchased' | 'family_shared' | 'unknown';
+
 export type SubscriptionStatus =
   | 'free'
   | 'trialing'
@@ -83,6 +85,19 @@ export type EntitlementSource =
   | 'revenuecat'
   | 'stripe'
   | 'manual';
+
+export type SubscriptionTrialEligibility = 'eligible' | 'used';
+
+export type SubscriptionPriceChangeConsentStatus =
+  | 'unknown'
+  | 'pending'
+  | 'accepted'
+  | 'declined'
+  | 'not_required';
+
+export type SubscriptionObservabilityAlertKind =
+  | 'webhook_failure'
+  | 'entitlement_drift';
 
 // ---------------------------------------------------------------- row shapes
 
@@ -108,6 +123,8 @@ export type SubscriptionPlanRow = {
   price_cents: number;
   currency: string;
   seat_limit: number | null;
+  trial_length_days: number;
+  store_subscription_group: string;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -122,12 +139,19 @@ export type HouseholdEntitlementRow = {
   period_end: string | null;
   seat_limit_override: number | null;
   billing_owner_user_id: string | null;
-  provider: string | null;
+  provider: SubscriptionProvider | null;
   provider_customer_id: string | null;
   provider_subscription_id: string | null;
   provider_product_id: string | null;
   provider_event_at: string | null;
   provider_event_id: string | null;
+  provider_store: SubscriptionStore | null;
+  provider_ownership: SubscriptionOwnership;
+  grace_period_started_at: string | null;
+  billing_retry_count: number;
+  last_billing_retry_at: string | null;
+  billing_owner_departed_at: string | null;
+  reconciliation_credit_seconds_applied: number;
   created_at: string;
   updated_at: string;
 };
@@ -173,6 +197,7 @@ export type SubscriptionProviderSubscriptionRow = {
   billing_owner_user_id: string | null;
   provider_customer_id: string | null;
   provider_product_id: string;
+  ownership_type: SubscriptionOwnership;
   last_event_at: string;
   last_event_id: string;
   created_at: string;
@@ -183,6 +208,101 @@ export type RevenueCatEventResult = {
   result: 'applied' | 'duplicate' | 'ignored' | 'stale';
   household_id: string | null;
   entitlement_status: SubscriptionStatus | null;
+};
+
+export type SubscriptionLifecycleSettingsRow = {
+  id: boolean;
+  grace_period_days: number;
+  billing_retry_schedule_hours: number[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type SubscriptionTrialUseRow = {
+  provider: SubscriptionProvider;
+  store: SubscriptionStore;
+  user_id: string;
+  subscription_group: string;
+  provider_event_id: string;
+  used_at: string;
+};
+
+export type SubscriptionPlanChangeEventRow = {
+  id: string;
+  household_id: string | null;
+  provider: SubscriptionProvider;
+  provider_event_id: string;
+  provider_subscription_id: string;
+  from_product_identifier: string | null;
+  to_product_identifier: string;
+  from_plan_id: string | null;
+  to_plan_id: string | null;
+  provider_amount_micros: number | null;
+  proration_currency: string | null;
+  effective_at: string | null;
+  provider_payload: Json;
+  created_at: string;
+};
+
+export type SubscriptionBillingTransferRow = {
+  id: string;
+  household_id: string;
+  from_user_id: string | null;
+  to_user_id: string | null;
+  initiated_by: string | null;
+  created_at: string;
+};
+
+export type SubscriptionBillingRetryDueRow = {
+  household_id: string;
+  provider_subscription_id: string;
+  retry_number: number;
+  retry_at: string;
+};
+
+export type SubscriptionReconciliationCreditRow = {
+  provider: SubscriptionProvider;
+  provider_subscription_id: string;
+  household_id: string;
+  primary_subscription_id: string;
+  credited_seconds: number;
+  credited_at: string;
+  updated_at: string;
+};
+
+export type SubscriptionBillingTransferResult = {
+  household_id: string;
+  billing_owner_user_id: string;
+};
+
+export type SubscriptionPriceChangeEventRow = {
+  id: string;
+  household_id: string | null;
+  provider: SubscriptionProvider;
+  provider_event_id: string;
+  provider_subscription_id: string;
+  product_identifier: string | null;
+  provider_amount_micros: number | null;
+  currency: string | null;
+  consent_status: SubscriptionPriceChangeConsentStatus;
+  effective_at: string | null;
+  provider_payload: Json;
+  created_at: string;
+};
+
+export type SubscriptionObservabilityAlertRow = {
+  id: string;
+  alert_key: string;
+  provider: SubscriptionProvider;
+  kind: SubscriptionObservabilityAlertKind;
+  household_id: string | null;
+  provider_event_id: string | null;
+  message: string;
+  metadata: Json;
+  status: 'open' | 'resolved';
+  first_seen_at: string;
+  last_seen_at: string;
+  resolved_at: string | null;
 };
 
 export type HouseholdMemberRow = {
@@ -552,11 +672,20 @@ export type Database = {
         SubscriptionSettingsRow,
         'id' | 'billing_cutover_at' | 'created_at'
       >;
+      subscription_lifecycle_settings: TableDef<
+        SubscriptionLifecycleSettingsRow,
+        | 'id'
+        | 'grace_period_days'
+        | 'billing_retry_schedule_hours'
+        | Timestamps
+      >;
       subscription_plans: TableDef<
         SubscriptionPlanRow,
         | 'id'
         | 'currency'
         | 'seat_limit'
+        | 'trial_length_days'
+        | 'store_subscription_group'
         | 'is_active'
         | Timestamps
       >;
@@ -575,6 +704,13 @@ export type Database = {
         | 'provider_product_id'
         | 'provider_event_at'
         | 'provider_event_id'
+        | 'provider_store'
+        | 'provider_ownership'
+        | 'grace_period_started_at'
+        | 'billing_retry_count'
+        | 'last_billing_retry_at'
+        | 'billing_owner_departed_at'
+        | 'reconciliation_credit_seconds_applied'
         | Timestamps
       >;
       subscription_plan_products: TableDef<
@@ -595,7 +731,44 @@ export type Database = {
       >;
       subscription_provider_subscriptions: TableDef<
         SubscriptionProviderSubscriptionRow,
-        'created_at' | 'updated_at'
+        'ownership_type' | 'created_at' | 'updated_at'
+      >;
+      subscription_trial_uses: TableDef<SubscriptionTrialUseRow>;
+      subscription_plan_change_events: TableDef<
+        SubscriptionPlanChangeEventRow,
+        'id' | 'household_id' | 'from_product_identifier' | 'from_plan_id' |
+          'to_plan_id' | 'provider_amount_micros' | 'proration_currency' |
+          'effective_at' | 'created_at'
+      >;
+      subscription_billing_transfers: TableDef<
+        SubscriptionBillingTransferRow,
+        'id' | 'from_user_id' | 'to_user_id' | 'initiated_by' | 'created_at'
+      >;
+      subscription_reconciliation_credits: TableDef<
+        SubscriptionReconciliationCreditRow,
+        'credited_seconds' | 'credited_at' | 'updated_at'
+      >;
+      subscription_price_change_events: TableDef<
+        SubscriptionPriceChangeEventRow,
+        | 'id'
+        | 'household_id'
+        | 'product_identifier'
+        | 'provider_amount_micros'
+        | 'currency'
+        | 'consent_status'
+        | 'effective_at'
+        | 'created_at'
+      >;
+      subscription_observability_alerts: TableDef<
+        SubscriptionObservabilityAlertRow,
+        | 'id'
+        | 'household_id'
+        | 'provider_event_id'
+        | 'metadata'
+        | 'status'
+        | 'first_seen_at'
+        | 'last_seen_at'
+        | 'resolved_at'
       >;
       household_members: TableDef<HouseholdMemberRow, 'role' | 'created_at'>;
       family_invitations: TableDef<
@@ -900,9 +1073,42 @@ export type Database = {
           p_event_at: string | null;
           p_cancel_reason: string | null;
           p_expiration_reason: string | null;
+          p_ownership_type: SubscriptionOwnership;
           p_payload: Json;
         };
         Returns: RevenueCatEventResult[];
+      };
+      subscription_trial_eligible: {
+        Args: {
+          p_store: SubscriptionStore;
+          p_subscription_group: string;
+        };
+        Returns: boolean;
+      };
+      transfer_subscription_billing_owner: {
+        Args: { p_new_owner_user_id: string };
+        Returns: SubscriptionBillingTransferResult[];
+      };
+      advance_subscription_lifecycle: {
+        Args: Record<string, never>;
+        Returns: number;
+      };
+      subscription_billing_retries_due: {
+        Args: Record<string, never>;
+        Returns: SubscriptionBillingRetryDueRow[];
+      };
+      record_subscription_webhook_failure: {
+        Args: {
+          p_provider: SubscriptionProvider;
+          p_provider_event_id: string | null;
+          p_message: string;
+          p_metadata?: Json;
+        };
+        Returns: null;
+      };
+      reconcile_subscription_entitlement_drift: {
+        Args: Record<string, never>;
+        Returns: number;
       };
     };
     Enums: {

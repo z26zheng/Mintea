@@ -41,7 +41,23 @@ test('RevenueCat parser normalizes store fields and preserves the provider subsc
     event_at: '2030-01-01T00:00:05.000Z',
     cancel_reason: null,
     expiration_reason: null,
+    ownership_type: 'unknown',
   });
+});
+
+test('RevenueCat parser preserves Apple Family Sharing ownership', () => {
+  const event = parseRevenueCatEvent({
+    id: 'family-event',
+    type: 'RENEWAL',
+    app_user_id: userId,
+    product_id: 'com.mintea.app.premium.monthly',
+    entitlement_ids: ['premium'],
+    store: 'APP_STORE',
+    environment: 'PRODUCTION',
+    is_family_share: true,
+  });
+
+  assert.equal(event?.ownership_type, 'family_shared');
 });
 
 test('RevenueCat parser rejects an event that cannot be mapped to a Mintea user', () => {

@@ -8,6 +8,8 @@ import {
   deleteAccount,
   formatPlaidPhoneNumber,
   formatFullDate,
+  fetchHouseholdEntitlement,
+  fetchSubscriptionPlans,
   getDeviceTimeZone,
   normalizePlaidPhoneNumber,
   plaidItemsQuery,
@@ -111,6 +113,16 @@ export default function Settings() {
 
   const profile = useQuery(profileQuery(client));
   const items = useQuery(plaidItemsQuery(client));
+  const entitlement = useQuery({
+    queryKey: ["household-entitlement"],
+    queryFn: () => fetchHouseholdEntitlement(client),
+    enabled: Boolean(session),
+  });
+  const subscriptionPlans = useQuery({
+    queryKey: ["subscription-plans"],
+    queryFn: () => fetchSubscriptionPlans(client),
+    enabled: Boolean(session),
+  });
   const deviceTimeZone = getDeviceTimeZone();
 
   const [error, setError] = useState<string | null>(null);
@@ -121,6 +133,7 @@ export default function Settings() {
   const [sessionAction, setSessionAction] = useState<SessionAction | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [billingAcknowledged, setBillingAcknowledged] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [editingPhoneItemId, setEditingPhoneItemId] = useState<string | null>(
@@ -151,7 +164,8 @@ export default function Settings() {
   });
 
   const deleteAccountMutation = useMutation({
-    mutationFn: () => deleteAccount(client),
+    mutationFn: (confirmBilling: boolean) =>
+      deleteAccount(client, { confirmBilling }),
     onMutate: () => setDeleteError(null),
     onSuccess: async () => {
       // The Auth user no longer exists, so this only clears local storage —
@@ -171,6 +185,37 @@ export default function Settings() {
       );
     },
   });
+
+  const currentEntitlement = entitlement.data;
+  const currentPlan = subscriptionPlans.data?.find(
+    (plan) => plan.id === currentEntitlement?.plan_id,
+  );
+  const hasLiveStoreSubscription = Boolean(
+    currentEntitlement &&
+      currentEntitlement.source !== "grandfathered" &&
+      currentEntitlement.provider &&
+      ["trialing", "active", "cancelling", "past_due"].includes(
+        currentEntitlement.status,
+      ) &&
+      (!currentEntitlement.period_end ||
+        new Date(currentEntitlement.period_end).getTime() > Date.now()),
+  );
+  const subscriptionStore =
+    currentEntitlement?.provider_store === "app_store" &&
+    currentEntitlement.provider_ownership === "family_shared"
+      ? "the Apple App Store family organiser's account"
+      : currentEntitlement?.provider_store === "app_store"
+      ? "Apple App Store"
+      : currentEntitlement?.provider_store === "play_store"
+        ? "Google Play"
+        : "your store account";
+  const subscriptionPrice = currentPlan
+    ? new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: currentPlan.currency,
+      }).format(currentPlan.price_cents / 100) +
+      (currentPlan.billing_period === "annual" ? "/year" : "/month")
+    : "an active subscription";
 
   const phoneMutation = useMutation({
     mutationFn: ({
@@ -553,6 +598,31 @@ export default function Settings() {
                       are deleted along with your sign-in. There is no export
                       afterwards and no way to restore it.
                     </Text>
+                    {hasLiveStoreSubscription ? (
+                      <View className="mt-4 rounded-xl border border-negative/30 bg-negative/5 p-3">
+                        <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+                          Billing will not stop automatically
+                        </Text>
+                        <Text className="mt-1 text-sm text-ink-500 dark:text-ink-400">
+                          Your {subscriptionStore} subscription ({subscriptionPrice})
+                          belongs to the store account, so deleting Mintea cannot
+                          cancel it. Cancel it there first, or acknowledge that
+                          it may continue.
+                        </Text>
+                        {!billingAcknowledged ? (
+                          <Button
+                            label="I understand and want to continue"
+                            variant="secondary"
+                            onPress={() => setBillingAcknowledged(true)}
+                            className="mt-3"
+                          />
+                        ) : (
+                          <Text className="mt-2 text-xs font-semibold text-mint-700 dark:text-mint-300">
+                            Billing continuation acknowledged.
+                          </Text>
+                        )}
+                      </View>
+                    ) : null}
                     <Field
                       label={`Type ${DELETE_CONFIRMATION} to confirm`}
                       value={deleteConfirmation}
@@ -575,6 +645,7 @@ export default function Settings() {
                         onPress={() => {
                           setIsDeletingAccount(false);
                           setDeleteConfirmation("");
+                          setBillingAcknowledged(false);
                           setDeleteError(null);
                         }}
                         className="flex-1"
@@ -589,9 +660,12 @@ export default function Settings() {
                         disabled={
                           deleteConfirmation.trim().toUpperCase() !==
                             DELETE_CONFIRMATION ||
+                          (hasLiveStoreSubscription && !billingAcknowledged) ||
                           deleteAccountMutation.isPending
                         }
-                        onPress={() => deleteAccountMutation.mutate()}
+                        onPress={() =>
+                          deleteAccountMutation.mutate(billingAcknowledged)
+                        }
                         className="flex-1"
                       />
                     </View>
@@ -607,7 +681,10 @@ export default function Settings() {
                     <Button
                       label="Delete account"
                       variant="secondary"
-                      onPress={() => setIsDeletingAccount(true)}
+                      onPress={() => {
+                        setBillingAcknowledged(false);
+                        setIsDeletingAccount(true);
+                      }}
                       className="mt-4"
                     />
                   </>

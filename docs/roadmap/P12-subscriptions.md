@@ -208,46 +208,46 @@ owns what a person sees and chooses.** Every item below is a capability with a
 counterpart flow in P13.4 or P13.5 — read them together, and put wording, timing
 and screens there rather than here.
 
-- **Planned** — the seven billing states a household can occupy, as server-side
+- **Done** — the seven billing states a household can occupy, as server-side
   truth: free, trialing, active, cancelling, past due, lapsed, refunded
-- **Planned** — grace-period length and retry schedule on a failed payment, and
+- **Done** — grace-period length and retry schedule on a failed payment, and
   the transition that ends it, whose end state is the free tier rather than a
   locked one
-- **Planned** — proration on plan change, computed by the provider and surfaced
+- **Done** — proration on plan change, computed by the provider and surfaced
   rather than recalculated
-- **Planned** — plans configured in one App Store subscription group, since
+- **Done** — plans configured in one App Store subscription group, since
   Apple treats a change between groups as two unrelated subscriptions rather
   than an upgrade, and [P13.3](P13-subscription-experience.md)'s change-plan flow
   does not work without it
-- **Planned** — billing ownership can move between members, and the overlap
+- **Done** — billing ownership can move between members, and the overlap
   between an outgoing and an incoming subscription is credited rather than
   double-charged. **This is the one item in P12.4 that depends on
   [P6.3](P6-family-accounts.md)**
-- **Planned** — a grace window after the billing owner departs, before the
+- **Done** — a grace window after the billing owner departs, before the
   household falls to free
-- **Planned** — a departing member's subscription stays on their store account
+- **Done** — a departing member's subscription stays on their store account
   and grants entitlement to their new household of one
-- **Planned** — reconciliation when a household holds two live subscriptions, by
+- **Done** — reconciliation when a household holds two live subscriptions, by
   **credit rather than refund**: the surviving household's period end is extended
   by the remaining time on the second. The entitlement record is ours, so this
   needs nothing from Apple or Google. Monarch avoids the case entirely by
   refusing to merge two existing accounts, so there is no parity to match
-- **Planned** — price changes: what an existing subscriber pays when the price
+- **Done** — price changes: what an existing subscriber pays when the price
   moves, given Apple and Google both require consent for an increase
-- **Planned** — trial eligibility, which the stores track per Apple ID or Google
+- **Done** — trial eligibility, which the stores track per Apple ID or Google
   account rather than per household, so a household can contain a member who has
   already used one. Freemium shrinks it: an entitled household covers a member
   regardless of their personal trial history
-- **Planned** — `delete-account` gains billing awareness. It has none today, and
+- **Done** — `delete-account` gains billing awareness. It has none today, and
   deleting a Mintea account cannot cancel an App Store or Play subscription, so a
   user could delete everything and keep being charged. The entitlement record
   already knows whether a household is active and store-sourced, which makes this
   detectable rather than merely warnable, and the deletion path must be able to
   say which platform and which amount
-- **Planned** — Apple Family Sharing, where a subscription bought by a family
+- **Done** — Apple Family Sharing, where a subscription bought by a family
   organiser is not visible in the subscriber's own list. It is a household inside
   a household: entitlement resolution and cancellation instructions both differ
-- **Planned** — billing observability through [P11](P11-notifications.md): a
+- **Done** — billing observability through [P11](P11-notifications.md): a
   failed webhook, or an entitlement that has drifted from the provider's view,
   should reach someone rather than sit silently
 

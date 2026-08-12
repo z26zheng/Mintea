@@ -13,6 +13,11 @@ export type DeleteAccountResult = {
   connectionsRemoved: number;
 };
 
+export type DeleteAccountOptions = {
+  /** Required when the household still has a live store subscription. */
+  confirmBilling?: boolean;
+};
+
 /**
  * Deletes the signed-in user's account, for real and immediately.
  *
@@ -21,9 +26,13 @@ export type DeleteAccountResult = {
  * because deleting the Auth user needs the service role, which never exists on
  * a client.
  */
-export const deleteAccount = (client: MinteaClient) =>
+export const deleteAccount = (
+  client: MinteaClient,
+  options: DeleteAccountOptions = {},
+) =>
   invokeFunction<DeleteAccountResult>(client, 'delete-account', {
     confirm: true,
+    confirmBilling: options.confirmBilling ?? false,
   });
 
 /**
