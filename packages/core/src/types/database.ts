@@ -58,6 +58,24 @@ export type HouseholdRole = 'owner' | 'member' | 'viewer';
 
 export type AccountVisibility = 'family' | 'private';
 
+export type SubscriptionBillingPeriod = 'monthly' | 'annual';
+
+export type SubscriptionStatus =
+  | 'free'
+  | 'trialing'
+  | 'active'
+  | 'cancelling'
+  | 'past_due'
+  | 'lapsed'
+  | 'refunded';
+
+export type EntitlementSource =
+  | 'system'
+  | 'grandfathered'
+  | 'revenuecat'
+  | 'stripe'
+  | 'manual';
+
 // ---------------------------------------------------------------- row shapes
 
 export type HouseholdRow = {
@@ -65,6 +83,42 @@ export type HouseholdRow = {
   name: string;
   timezone: string;
   created_at: string;
+};
+
+export type SubscriptionSettingsRow = {
+  id: boolean;
+  billing_cutover_at: string;
+  created_at: string;
+};
+
+export type SubscriptionPlanRow = {
+  id: string;
+  identifier: string;
+  display_name: string;
+  billing_period: SubscriptionBillingPeriod;
+  price_cents: number;
+  currency: string;
+  seat_limit: number | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type HouseholdEntitlementRow = {
+  household_id: string;
+  plan_id: string | null;
+  status: SubscriptionStatus;
+  source: EntitlementSource;
+  period_start: string | null;
+  period_end: string | null;
+  seat_limit_override: number | null;
+  billing_owner_user_id: string | null;
+  provider: string | null;
+  provider_customer_id: string | null;
+  provider_subscription_id: string | null;
+  provider_product_id: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 export type HouseholdMemberRow = {
@@ -430,6 +484,33 @@ export type Database = {
         HouseholdRow,
         'id' | 'name' | 'timezone' | 'created_at'
       >;
+      subscription_settings: TableDef<
+        SubscriptionSettingsRow,
+        'id' | 'billing_cutover_at' | 'created_at'
+      >;
+      subscription_plans: TableDef<
+        SubscriptionPlanRow,
+        | 'id'
+        | 'currency'
+        | 'seat_limit'
+        | 'is_active'
+        | Timestamps
+      >;
+      household_entitlements: TableDef<
+        HouseholdEntitlementRow,
+        | 'plan_id'
+        | 'status'
+        | 'source'
+        | 'period_start'
+        | 'period_end'
+        | 'seat_limit_override'
+        | 'billing_owner_user_id'
+        | 'provider'
+        | 'provider_customer_id'
+        | 'provider_subscription_id'
+        | 'provider_product_id'
+        | Timestamps
+      >;
       household_members: TableDef<HouseholdMemberRow, 'role' | 'created_at'>;
       family_invitations: TableDef<
         FamilyInvitationRow,
@@ -711,6 +792,10 @@ export type Database = {
       accept_family_invitation: {
         Args: { p_token: string };
         Returns: Array<{ household_id: string; role: HouseholdRole }>;
+      };
+      current_entitled_household_ids: {
+        Args: Record<string, never>;
+        Returns: string[];
       };
     };
     Enums: {
