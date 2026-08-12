@@ -73,18 +73,18 @@ Build this before any payment code. It is cheap while nothing depends on it and
 expensive once features are built across it, which is the same argument that put
 `household_id` on every table in the first migration.
 
-- **Planned** — an entitlement record keyed on the household, carrying status,
+- **Done** — an entitlement record keyed on the household, carrying status,
   period end, and the source that granted it, precise enough to distinguish App
   Store from Play from web. Cancellation and invoices both differ by store in
   [P13](P13-subscription-experience.md), so this is a schema requirement rather
   than a display detail
-- **Planned** — one SECURITY DEFINER helper as the single definition of whether a
+- **Done** — one SECURITY DEFINER helper as the single definition of whether a
   household is entitled, checked server-side in RLS and SQL functions and never
   trusted from a client
-- **Planned** — a nullable `seat_limit` on the plan with a per-household
+- **Done** — a nullable `seat_limit` on the plan with a per-household
   override, shipped as `null` so seats are unlimited, and read only by the two
   membership functions
-- **Planned** — grandfathering for households that predate billing
+- **Done** — grandfathering for households that predate billing
 - **Planned** — revocation when the provider reports a refund or chargeback, so a
   refunded household actually loses entitlement rather than keeping it until the
   period would have ended
