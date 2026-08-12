@@ -31,7 +31,6 @@ type TableDef<Row, Defaulted extends keyof Row = never> = {
   Update: Partial<Row>;
   Relationships: [];
 };
-
 type Timestamps = 'created_at' | 'updated_at';
 
 export type AccountType =
@@ -183,6 +182,22 @@ export type RevenueCatEventResult = {
   result: 'applied' | 'duplicate' | 'ignored' | 'stale';
   household_id: string | null;
   entitlement_status: SubscriptionStatus | null;
+};
+
+export type SubscriptionCheckoutSessionRow = {
+  id: string;
+  household_id: string;
+  user_id: string | null;
+  plan_id: string;
+  stripe_price_id: string;
+  idempotency_key: string;
+  stripe_session_id: string | null;
+  stripe_customer_id: string | null;
+  status: 'creating' | 'open' | 'completed' | 'expired' | 'failed';
+  checkout_url: string | null;
+  failure_code: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 export type HouseholdMemberRow = {
@@ -597,6 +612,18 @@ export type Database = {
         SubscriptionProviderSubscriptionRow,
         'created_at' | 'updated_at'
       >;
+      subscription_checkout_sessions: TableDef<
+        SubscriptionCheckoutSessionRow,
+        | 'id'
+        | 'user_id'
+        | 'stripe_session_id'
+        | 'stripe_customer_id'
+        | 'status'
+        | 'checkout_url'
+        | 'failure_code'
+        | 'created_at'
+        | 'updated_at'
+      >;
       household_members: TableDef<HouseholdMemberRow, 'role' | 'created_at'>;
       family_invitations: TableDef<
         FamilyInvitationRow,
@@ -900,6 +927,31 @@ export type Database = {
           p_event_at: string | null;
           p_cancel_reason: string | null;
           p_expiration_reason: string | null;
+          p_payload: Json;
+        };
+        Returns: RevenueCatEventResult[];
+      };
+      configure_stripe_price_mapping: {
+        Args: { p_plan_identifier: string; p_price_id: string };
+        Returns: SubscriptionPlanProductRow;
+      };
+      project_subscription_entitlement: {
+        Args: { p_household_id: string };
+        Returns: string | null;
+      };
+      apply_stripe_event: {
+        Args: {
+          p_event_id: string;
+          p_event_type: string;
+          p_app_user_id: string | null;
+          p_provider_customer_id: string | null;
+          p_provider_subscription_id: string;
+          p_product_id: string | null;
+          p_stripe_status: string | null;
+          p_period_start: string | null;
+          p_period_end: string | null;
+          p_cancel_at_period_end: boolean;
+          p_event_at: string | null;
           p_payload: Json;
         };
         Returns: RevenueCatEventResult[];

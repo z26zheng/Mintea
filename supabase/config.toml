@@ -107,6 +107,17 @@ verify_jwt = false
 [functions.revenuecat-webhook]
 verify_jwt = false
 
+# Stripe calls this one directly; signature verification happens inside the
+# function against the raw request body.
+[functions.stripe-webhook]
+verify_jwt = false
+
+[functions.stripe-checkout]
+verify_jwt = true
+
+[functions.stripe-customer-portal]
+verify_jwt = true
+
 [functions.address-search]
 verify_jwt = true
 

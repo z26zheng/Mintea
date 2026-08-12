@@ -153,6 +153,47 @@ async function applyRevenueCatEvent(
   return rows[0];
 }
 
+async function applyStripeEvent(
+  db,
+  {
+    id,
+    type = 'customer.subscription.created',
+    userId = ids.alice,
+    customerId = 'cus-alice',
+    subscriptionId = 'stripe-subscription-1',
+    productId = 'price_monthly',
+    stripeStatus = 'active',
+    periodStart = '2030-01-01T00:00:00.000Z',
+    periodEnd = '2030-02-01T00:00:00.000Z',
+    cancelAtPeriodEnd = false,
+    eventAt = '2030-01-01T00:00:00.000Z',
+    payload = { id, type },
+  },
+) {
+  const { rows } = await db.query(
+    `select * from apply_stripe_event(
+       $1::text, $2::text, $3::uuid, $4::text, $5::text, $6::text,
+       $7::text, $8::timestamptz, $9::timestamptz, $10::boolean,
+       $11::timestamptz, $12::jsonb
+     )`,
+    [
+      id,
+      type,
+      userId,
+      customerId,
+      subscriptionId,
+      productId,
+      stripeStatus,
+      periodStart,
+      periodEnd,
+      cancelAtPeriodEnd,
+      eventAt,
+      JSON.stringify(payload),
+    ],
+  );
+  return rows[0];
+}
+
 test('plans are seeded at the chosen prices with unlimited seats', async () => {
   await withDb(async (db) => {
     const { rows } = await db.query(
@@ -179,7 +220,6 @@ test('plans are seeded at the chosen prices with unlimited seats', async () => {
     ]);
   });
 });
-
 test('new households start free while pre-cutover households are grandfathered indefinitely', async () => {
   await withDb(async (db, households) => {
     const { rows: settings } = await db.query(
@@ -570,6 +610,166 @@ test('provider refunds cannot revoke an indefinite grandfathered entitlement', a
       status: 'active',
       source: 'grandfathered',
       period_end: null,
+    }]);
+  });
+});
+
+test('Stripe web billing maps checkout prices, records provider state, and is idempotent', async () => {
+  await withDb(async (db, households) => {
+    const householdId = households[ids.alice];
+    const { rows: mapped } = await db.query(
+      `select * from configure_stripe_price_mapping('premium_monthly', 'price_monthly')`,
+    );
+    assert.equal(mapped[0].product_identifier, 'price_monthly');
+
+    const started = await applyStripeEvent(db, {
+      id: 'stripe-subscription-started',
+      payload: {
+        id: 'stripe-subscription-started',
+        type: 'customer.subscription.created',
+        data: { object: { metadata: { household_id: householdId } } },
+      },
+    });
+    assert.deepEqual(started, {
+      result: 'applied',
+      household_id: householdId,
+      entitlement_status: 'active',
+    });
+
+    const duplicate = await applyStripeEvent(db, {
+      id: 'stripe-subscription-started',
+      type: 'customer.subscription.deleted',
+      stripeStatus: 'canceled',
+    });
+    assert.deepEqual(duplicate, {
+      result: 'duplicate',
+      household_id: householdId,
+      entitlement_status: 'active',
+    });
+
+    const billingIssue = await applyStripeEvent(db, {
+      id: 'stripe-invoice-failed',
+      type: 'invoice.payment_failed',
+      userId: null,
+      productId: null,
+      stripeStatus: null,
+      eventAt: '2030-01-02T00:00:00.000Z',
+      periodStart: null,
+      periodEnd: null,
+    });
+    assert.deepEqual(billingIssue, {
+      result: 'applied',
+      household_id: householdId,
+      entitlement_status: 'past_due',
+    });
+
+    const { rows: pastDue } = await db.query(
+      `select status, source
+         from household_entitlements
+        where household_id = $1`,
+      [householdId],
+    );
+    assert.deepEqual(pastDue, [{ status: 'past_due', source: 'stripe' }]);
+
+    const paid = await applyStripeEvent(db, {
+      id: 'stripe-invoice-paid',
+      type: 'invoice.paid',
+      userId: null,
+      productId: null,
+      stripeStatus: null,
+      eventAt: '2030-01-03T00:00:00.000Z',
+      periodStart: null,
+      periodEnd: null,
+    });
+    assert.deepEqual(paid, {
+      result: 'applied',
+      household_id: householdId,
+      entitlement_status: 'active',
+    });
+  });
+});
+
+test('Stripe subscription updates change plans and carry cancellation through the entitlement', async () => {
+  await withDb(async (db, households) => {
+    const householdId = households[ids.alice];
+    await db.query(
+      `select configure_stripe_price_mapping('premium_monthly', 'price_monthly')`,
+    );
+    await db.query(
+      `select configure_stripe_price_mapping('premium_annual', 'price_annual')`,
+    );
+    await applyStripeEvent(db, { id: 'stripe-plan-start' });
+
+    const changed = await applyStripeEvent(db, {
+      id: 'stripe-plan-change',
+      type: 'customer.subscription.updated',
+      productId: 'price_annual',
+      eventAt: '2030-01-15T00:00:00.000Z',
+      periodEnd: '2031-01-15T00:00:00.000Z',
+    });
+    assert.equal(changed.entitlement_status, 'active');
+
+    const { rows: annual } = await db.query(
+      `select plan.identifier, entitlement.status
+         from household_entitlements as entitlement
+         join subscription_plans as plan on plan.id = entitlement.plan_id
+        where entitlement.household_id = $1`,
+      [householdId],
+    );
+    assert.deepEqual(annual, [{ identifier: 'premium_annual', status: 'active' }]);
+
+    const cancelled = await applyStripeEvent(db, {
+      id: 'stripe-cancel-at-period-end',
+      type: 'customer.subscription.updated',
+      productId: null,
+      cancelAtPeriodEnd: true,
+      eventAt: '2030-01-16T00:00:00.000Z',
+    });
+    assert.equal(cancelled.entitlement_status, 'cancelling');
+
+    const lapsed = await applyStripeEvent(db, {
+      id: 'stripe-subscription-ended',
+      type: 'customer.subscription.deleted',
+      productId: null,
+      stripeStatus: 'canceled',
+      eventAt: '2031-01-16T00:00:00.000Z',
+      periodEnd: '2031-01-15T00:00:00.000Z',
+    });
+    assert.equal(lapsed.entitlement_status, 'lapsed');
+  });
+});
+
+test('a RevenueCat event cannot revoke a longer-lived Stripe entitlement', async () => {
+  await withDb(async (db, households) => {
+    const householdId = households[ids.alice];
+    await db.query(
+      `update households set subscription_environment = 'sandbox' where id = $1`,
+      [householdId],
+    );
+    await db.query(
+      `select configure_stripe_price_mapping('premium_monthly', 'price_monthly')`,
+    );
+
+    await applyStripeEvent(db, {
+      id: 'stripe-longer-lived',
+      periodEnd: '2030-04-01T00:00:00.000Z',
+    });
+    await applyRevenueCatEvent(db, {
+      id: 'revenuecat-shorter-lived',
+      periodEnd: '2030-02-01T00:00:00.000Z',
+    });
+
+    const { rows } = await db.query(
+      `select source, provider, provider_subscription_id, status
+         from household_entitlements
+        where household_id = $1`,
+      [householdId],
+    );
+    assert.deepEqual(rows, [{
+      source: 'stripe',
+      provider: 'stripe',
+      provider_subscription_id: 'stripe-subscription-1',
+      status: 'active',
     }]);
   });
 });

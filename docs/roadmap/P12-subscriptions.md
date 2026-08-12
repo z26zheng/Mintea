@@ -174,9 +174,9 @@ Not in the first release. Recorded here so the shape is settled when it is
 wanted, and because the entitlement boundary in P12.1 must not assume a single
 rail.
 
-- **Planned** — Stripe Billing with Stripe Tax, checkout, plan change,
+- **Done** — Stripe Billing with Stripe Tax, checkout, plan change,
   cancellation and dunning
-- **Planned** — the same idempotent webhook path into the entitlement record
+- **Done** — the same idempotent webhook path into the entitlement record
 
 **Stripe Billing directly, not RevenueCat Web and not Stripe Managed Payments.**
 An earlier draft of this package specified both, and both were wrong. Stripe

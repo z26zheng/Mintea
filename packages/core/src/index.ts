@@ -44,6 +44,7 @@ export * from './db/import';
 export * from './db/reports';
 export * from './db/notifications';
 export * from './db/subscriptions';
+export * from './db/stripeBilling';
 
 export * from './queries';
 
