@@ -60,6 +60,14 @@ export type AccountVisibility = 'family' | 'private';
 
 export type SubscriptionBillingPeriod = 'monthly' | 'annual';
 
+export type SubscriptionStore =
+  | 'app_store'
+  | 'play_store'
+  | 'test_store'
+  | 'web';
+
+export type SubscriptionProvider = 'revenuecat' | 'stripe';
+
 export type SubscriptionStatus =
   | 'free'
   | 'trialing'
@@ -82,6 +90,7 @@ export type HouseholdRow = {
   id: string;
   name: string;
   timezone: string;
+  subscription_environment: 'sandbox' | 'production';
   created_at: string;
 };
 
@@ -117,8 +126,63 @@ export type HouseholdEntitlementRow = {
   provider_customer_id: string | null;
   provider_subscription_id: string | null;
   provider_product_id: string | null;
+  provider_event_at: string | null;
+  provider_event_id: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type SubscriptionPlanProductRow = {
+  id: string;
+  plan_id: string;
+  provider: SubscriptionProvider;
+  store: SubscriptionStore;
+  product_identifier: string;
+  entitlement_identifier: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SubscriptionEventRow = {
+  provider: SubscriptionProvider;
+  provider_event_id: string;
+  household_id: string | null;
+  app_user_id: string | null;
+  event_type: string;
+  environment: 'sandbox' | 'production';
+  store: SubscriptionStore;
+  occurred_at: string;
+  processing_result: string | null;
+  entitlement_status: SubscriptionStatus | null;
+  payload: Json;
+  received_at: string;
+  processed_at: string | null;
+};
+
+export type SubscriptionProviderSubscriptionRow = {
+  provider_subscription_id: string;
+  provider: SubscriptionProvider;
+  household_id: string;
+  plan_id: string;
+  status: SubscriptionStatus;
+  environment: 'sandbox' | 'production';
+  store: SubscriptionStore;
+  period_start: string;
+  period_end: string | null;
+  billing_owner_user_id: string | null;
+  provider_customer_id: string | null;
+  provider_product_id: string;
+  last_event_at: string;
+  last_event_id: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RevenueCatEventResult = {
+  result: 'applied' | 'duplicate' | 'ignored' | 'stale';
+  household_id: string | null;
+  entitlement_status: SubscriptionStatus | null;
 };
 
 export type HouseholdMemberRow = {
@@ -482,7 +546,7 @@ export type Database = {
     Tables: {
       households: TableDef<
         HouseholdRow,
-        'id' | 'name' | 'timezone' | 'created_at'
+        'id' | 'name' | 'timezone' | 'subscription_environment' | 'created_at'
       >;
       subscription_settings: TableDef<
         SubscriptionSettingsRow,
@@ -509,7 +573,29 @@ export type Database = {
         | 'provider_customer_id'
         | 'provider_subscription_id'
         | 'provider_product_id'
+        | 'provider_event_at'
+        | 'provider_event_id'
         | Timestamps
+      >;
+      subscription_plan_products: TableDef<
+        SubscriptionPlanProductRow,
+        | 'id'
+        | 'entitlement_identifier'
+        | 'is_active'
+        | Timestamps
+      >;
+      subscription_events: TableDef<
+        SubscriptionEventRow,
+        | 'household_id'
+        | 'app_user_id'
+        | 'processing_result'
+        | 'entitlement_status'
+        | 'received_at'
+        | 'processed_at'
+      >;
+      subscription_provider_subscriptions: TableDef<
+        SubscriptionProviderSubscriptionRow,
+        'created_at' | 'updated_at'
       >;
       household_members: TableDef<HouseholdMemberRow, 'role' | 'created_at'>;
       family_invitations: TableDef<
@@ -796,6 +882,27 @@ export type Database = {
       current_entitled_household_ids: {
         Args: Record<string, never>;
         Returns: string[];
+      };
+      apply_revenuecat_event: {
+        Args: {
+          p_event_id: string;
+          p_event_type: string;
+          p_app_user_id: string;
+          p_product_id: string;
+          p_entitlement_ids: string[];
+          p_store: SubscriptionStore;
+          p_environment: 'sandbox' | 'production';
+          p_provider_customer_id: string | null;
+          p_provider_subscription_id: string;
+          p_period_type: string | null;
+          p_period_start: string | null;
+          p_period_end: string | null;
+          p_event_at: string | null;
+          p_cancel_reason: string | null;
+          p_expiration_reason: string | null;
+          p_payload: Json;
+        };
+        Returns: RevenueCatEventResult[];
       };
     };
     Enums: {

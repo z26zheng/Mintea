@@ -191,6 +191,7 @@ def cmd_create(api: Api, run_id: str, count: int) -> None:
                 {
                     'name': display_name,
                     'plaid_environment': 'sandbox',
+                    'subscription_environment': 'sandbox',
                 },
             )
             api.call(
@@ -237,15 +238,19 @@ def cmd_status(api: Api, run_id: str, count: int) -> None:
         items = active_plaid_items(api, household_id)
         households = api.rows(
             'households',
-            f'select=plaid_environment&id=eq.{household_id}',
+            f'select=plaid_environment,subscription_environment&id=eq.{household_id}',
         )
         environment = households[0]['plaid_environment'] if households else 'missing'
+        subscription_environment = (
+            households[0]['subscription_environment'] if households else 'missing'
+        )
         print(f'  status       present')
         print(f'  household    {household_id}')
         print(f'  members      {len(members)}')
         print(f'  accounts     {len(accounts)}')
         print(f'  plaid_items  {len(items)}')
         print(f'  environment  {environment}')
+        print(f'  subscriptions {subscription_environment}')
 
 
 def cmd_teardown(api: Api, run_id: str, count: int) -> None:

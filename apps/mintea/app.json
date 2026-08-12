@@ -33,6 +33,7 @@
       "expo-router",
       "expo-secure-store",
       "expo-web-browser",
+      "./plugins/withGooglePlayBillingVersion",
       [
         "expo-build-properties",
         {

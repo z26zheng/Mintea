@@ -53,6 +53,7 @@
     "react-native": "0.86.2",
     "react-native-gesture-handler": "~3.1.0",
     "react-native-plaid-link-sdk": "^13.0.3",
+    "react-native-purchases": "10.7.0",
     "react-native-safe-area-context": "~5.8.0",
     "react-native-screens": "~4.26.2",
     "react-native-svg": "15.15.4",
