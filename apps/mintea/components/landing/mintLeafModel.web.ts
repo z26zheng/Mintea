@@ -1,5 +1,7 @@
 import type * as ThreeNamespace from 'three';
 
+import { colorToThree, type LandingColors } from '../../lib/themeTokens';
+
 /*
  * Served from /static/, not /assets/.
  *
@@ -52,6 +54,7 @@ function closableTextureSource(
 function tuneMaterial(
   THREE: ThreeModule,
   material: ThreeNamespace.Material,
+  colors: LandingColors['three'],
 ) {
   const physical = material as ThreeNamespace.MeshPhysicalMaterial;
   const name = material.name;
@@ -59,15 +62,15 @@ function tuneMaterial(
   material.side = THREE.FrontSide;
 
   if (name.includes('Top')) {
-    physical.color.set(0x4bc88f);
-    physical.emissive.set(0x08714d);
+    physical.color.set(colorToThree(colors.leafTop));
+    physical.emissive.set(colorToThree(colors.leafTopEmissive));
     physical.emissiveIntensity = 0.32;
     physical.metalness = 0;
     physical.roughness = 0.54;
     physical.clearcoat = 0.18;
     physical.clearcoatRoughness = 0.34;
     physical.sheen = 0.24;
-    physical.sheenColor.set(0x82e8bb);
+    physical.sheenColor.set(colorToThree(colors.leafTopSheen));
     physical.sheenRoughness = 0.56;
     // No transmission: see the note on the Dew material below. At 0.015 it
     // was imperceptible anyway.
@@ -77,15 +80,15 @@ function tuneMaterial(
     physical.specularIntensity = 0.42;
     physical.normalScale?.set(0.55, 0.55);
   } else if (name.includes('Underside')) {
-    physical.color.set(0x31996a);
-    physical.emissive.set(0x07553a);
+    physical.color.set(colorToThree(colors.leafUnderside));
+    physical.emissive.set(colorToThree(colors.leafUndersideEmissive));
     physical.emissiveIntensity = 0.27;
     physical.metalness = 0;
     physical.roughness = 0.52;
     physical.clearcoat = 0.22;
     physical.clearcoatRoughness = 0.32;
     physical.sheen = 0.2;
-    physical.sheenColor.set(0x63c99b);
+    physical.sheenColor.set(colorToThree(colors.leafUndersideSheen));
     physical.sheenRoughness = 0.62;
     physical.thickness = 0.08;
     physical.ior = 1.38;
@@ -93,8 +96,8 @@ function tuneMaterial(
     physical.specularIntensity = 0.36;
     physical.normalScale?.set(0.42, 0.42);
   } else if (name.includes('Vein')) {
-    physical.color.set(0xb0f7d4);
-    physical.emissive.set(0x238961);
+    physical.color.set(colorToThree(colors.leafVein));
+    physical.emissive.set(colorToThree(colors.leafVeinEmissive));
     physical.emissiveIntensity = 0.3;
     physical.metalness = 0;
     physical.roughness = 0.38;
@@ -102,8 +105,8 @@ function tuneMaterial(
     physical.clearcoatRoughness = 0.26;
     physical.envMapIntensity = 0.9;
   } else if (name.includes('Dew')) {
-    physical.color.set(0xd8fff0);
-    physical.emissive.set(0x0a422f);
+    physical.color.set(colorToThree(colors.leafDew));
+    physical.emissive.set(colorToThree(colors.leafDewEmissive));
     physical.emissiveIntensity = 0.08;
     physical.metalness = 0;
     physical.roughness = 0.055;
@@ -125,8 +128,8 @@ function tuneMaterial(
     physical.ior = 1.333;
     physical.envMapIntensity = 1.15;
   } else if (name.includes('Stem')) {
-    physical.color.set(0x39b77f);
-    physical.emissive.set(0x052d20);
+    physical.color.set(colorToThree(colors.leafStem));
+    physical.emissive.set(colorToThree(colors.leafStemEmissive));
     physical.emissiveIntensity = 0.08;
     physical.metalness = 0;
     physical.roughness = 0.46;
@@ -134,8 +137,8 @@ function tuneMaterial(
     physical.clearcoatRoughness = 0.3;
     physical.envMapIntensity = 0.78;
   } else if (name.includes('Edge')) {
-    physical.color.set(0x208c62);
-    physical.emissive.set(0x063a29);
+    physical.color.set(colorToThree(colors.leafEdge));
+    physical.emissive.set(colorToThree(colors.leafEdgeEmissive));
     physical.emissiveIntensity = 0.12;
     physical.metalness = 0;
     physical.roughness = 0.47;
@@ -149,6 +152,7 @@ function tuneMaterial(
 
 export async function loadMintLeafModel(
   THREE: ThreeModule,
+  colors: LandingColors['three'],
 ): Promise<MintLeafModel> {
   const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
     import('three/addons/loaders/GLTFLoader.js'),
@@ -195,7 +199,7 @@ export async function loadMintLeafModel(
     materials.forEach((material) => {
       if (!trackedMaterials.has(material)) {
         trackedMaterials.add(material);
-        tuneMaterial(THREE, material);
+        tuneMaterial(THREE, material, colors);
       }
       materialTextures(material).forEach((texture) => {
         if (trackedTextures.has(texture)) return;

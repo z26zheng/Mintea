@@ -7,6 +7,12 @@ import {
 } from 'react';
 import type * as ThreeNamespace from 'three';
 
+import { useTheme } from '../../lib/theme';
+import {
+  colorToThree,
+  colorWithAlpha,
+} from '../../lib/themeTokens';
+
 import {
   loadMintLeafModel,
   type MintLeafModel,
@@ -81,6 +87,8 @@ export function FinalTeaScene({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
+  const { colors } = useTheme();
+  const landing = colors.landing;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -177,7 +185,7 @@ export function FinalTeaScene({
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 0.94;
-        renderer.setClearColor(0x000000, 0);
+        renderer.setClearColor(colorToThree(landing.black), 0);
 
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 60);
@@ -229,22 +237,22 @@ export function FinalTeaScene({
         });
 
         const glowTexture = createRadialTexture(THREE, [
-          [0, 'rgba(102, 255, 202, 0.82)'],
-          [0.32, 'rgba(62, 224, 166, 0.34)'],
-          [0.7, 'rgba(25, 151, 108, 0.09)'],
-          [1, 'rgba(10, 91, 67, 0)'],
+          [0, colorWithAlpha(landing.accentBright, 0.82)],
+          [0.32, colorWithAlpha(landing.accent, 0.34)],
+          [0.7, colorWithAlpha(landing.accentDeep, 0.09)],
+          [1, colorWithAlpha(landing.accentDeep, 0)],
         ]);
         const contactShadowTexture = createRadialTexture(THREE, [
-          [0, 'rgba(3, 24, 17, 0.34)'],
-          [0.42, 'rgba(5, 38, 27, 0.2)'],
-          [0.76, 'rgba(9, 54, 39, 0.07)'],
-          [1, 'rgba(9, 54, 39, 0)'],
+          [0, colorWithAlpha(landing.porcelainShadow, 0.34)],
+          [0.42, colorWithAlpha(landing.porcelainShadow, 0.2)],
+          [0.76, colorWithAlpha(landing.porcelainShadow, 0.07)],
+          [1, colorWithAlpha(landing.porcelainShadow, 0)],
         ]);
         const teaTexture = createRadialTexture(THREE, [
-          [0, '#9a5423'],
-          [0.42, '#874316'],
-          [0.78, '#68280b'],
-          [1, '#351003'],
+          [0, landing.tea],
+          [0.42, landing.gold],
+          [0.78, landing.teaDark],
+          [1, landing.teaDark],
         ]);
         if (glowTexture) trackTexture(glowTexture);
         if (contactShadowTexture) trackTexture(contactShadowTexture);
@@ -253,7 +261,7 @@ export function FinalTeaScene({
         const backdropGlowMaterial = trackMaterial(
           new THREE.SpriteMaterial({
             blending: THREE.AdditiveBlending,
-            color: 0xb7ffe2,
+            color: colorToThree(landing.three.ring),
             depthTest: false,
             depthWrite: false,
             map: glowTexture,
@@ -271,7 +279,7 @@ export function FinalTeaScene({
           new THREE.MeshPhysicalMaterial({
             clearcoat: 0.72,
             clearcoatRoughness: 0.1,
-            color: 0xf1ebdd,
+            color: colorToThree(landing.porcelain),
             depthWrite: true,
             envMapIntensity: 0.95,
             ior: 1.5,
@@ -279,7 +287,7 @@ export function FinalTeaScene({
             opacity: 1,
             roughness: 0.2,
             side: THREE.DoubleSide,
-            specularColor: 0xfff9eb,
+            specularColor: colorToThree(landing.teaLight),
             specularIntensity: 0.72,
           }),
         );
@@ -287,7 +295,7 @@ export function FinalTeaScene({
           new THREE.MeshPhysicalMaterial({
             clearcoat: 0.34,
             clearcoatRoughness: 0.18,
-            color: 0xb79a63,
+            color: colorToThree(landing.gold),
             depthWrite: true,
             envMapIntensity: 1.25,
             metalness: 0.88,
@@ -299,7 +307,7 @@ export function FinalTeaScene({
           new THREE.MeshPhysicalMaterial({
             clearcoat: 0.86,
             clearcoatRoughness: 0.08,
-            color: 0x12382f,
+            color: colorToThree(landing.three.ringEmissive),
             depthWrite: true,
             envMapIntensity: 0.88,
             metalness: 0.04,
@@ -311,7 +319,7 @@ export function FinalTeaScene({
           new THREE.MeshPhysicalMaterial({
             clearcoat: 0.92,
             clearcoatRoughness: 0.045,
-            color: 0xffffff,
+            color: colorToThree(landing.white),
             depthWrite: true,
             envMapIntensity: 0.72,
             map: teaTexture,
@@ -324,7 +332,7 @@ export function FinalTeaScene({
         const teaMeniscusMaterial = trackMaterial(
           new THREE.MeshPhysicalMaterial({
             clearcoat: 0.8,
-            color: 0xc78645,
+            color: colorToThree(landing.tea),
             depthWrite: false,
             envMapIntensity: 0.78,
             opacity: 0.3,
@@ -334,7 +342,7 @@ export function FinalTeaScene({
         );
         const teaGlintMaterial = trackMaterial(
           new THREE.MeshBasicMaterial({
-            color: 0xf5ddb8,
+            color: colorToThree(landing.teaLight),
             depthWrite: false,
             opacity: 0.24,
             transparent: true,
@@ -342,7 +350,7 @@ export function FinalTeaScene({
         );
         const contactShadowMaterial = trackMaterial(
           new THREE.MeshBasicMaterial({
-            color: 0x143c31,
+            color: colorToThree(landing.porcelainShadow),
             depthWrite: false,
             map: contactShadowTexture,
             opacity: 0.2,
@@ -510,7 +518,9 @@ export function FinalTeaScene({
           const rippleMaterial = trackMaterial(
             new THREE.MeshBasicMaterial({
               blending: THREE.AdditiveBlending,
-              color: index === 0 ? 0xffd399 : 0xc4ffe6,
+              color: colorToThree(
+                index === 0 ? landing.teaLight : landing.accentBright,
+              ),
               depthTest: false,
               depthWrite: false,
               opacity: 0,
@@ -561,7 +571,9 @@ export function FinalTeaScene({
           const steamMaterial = trackMaterial(
             new THREE.MeshBasicMaterial({
               blending: THREE.AdditiveBlending,
-              color: index === 1 ? 0xf3e1c8 : 0xdcebe4,
+              color: colorToThree(
+                index === 1 ? landing.teaLight : landing.featurePanelMuted,
+              ),
               depthWrite: false,
               opacity: 0,
               transparent: true,
@@ -589,15 +601,32 @@ export function FinalTeaScene({
         composition.add(leafRig);
         let mintLeaf: MintLeafModel | null = null;
 
-        const ambientLight = new THREE.HemisphereLight(0xfff8e8, 0x0a2e24, 0.62);
+        const ambientLight = new THREE.HemisphereLight(
+          colorToThree(landing.teaLight),
+          colorToThree(landing.three.hemisphereGround),
+          0.62,
+        );
         scene.add(ambientLight);
-        const keyLight = new THREE.DirectionalLight(0xfff1d5, 2.2);
+        const keyLight = new THREE.DirectionalLight(
+          colorToThree(landing.three.keyLight),
+          2.2,
+        );
         keyLight.position.set(4, 5, 6);
         scene.add(keyLight);
-        const rimLight = new THREE.PointLight(0x6adbad, 1.7, 12, 2);
+        const rimLight = new THREE.PointLight(
+          colorToThree(landing.three.mintLight),
+          1.7,
+          12,
+          2,
+        );
         rimLight.position.set(-3, 2, -2.5);
         scene.add(rimLight);
-        const warmAccent = new THREE.PointLight(0xd6ab66, 2.2, 10, 2);
+        const warmAccent = new THREE.PointLight(
+          colorToThree(landing.gold),
+          2.2,
+          10,
+          2,
+        );
         warmAccent.position.set(3, 2.4, -3);
         scene.add(warmAccent);
 
@@ -879,7 +908,7 @@ export function FinalTeaScene({
           renderer.dispose();
         };
 
-        void loadMintLeafModel(THREE)
+        void loadMintLeafModel(THREE, landing.three)
           .then((model) => {
             if (cancelled) {
               model.dispose();
@@ -930,7 +959,7 @@ export function FinalTeaScene({
       bootstrapObserver?.disconnect();
       disposeScene();
     };
-  }, [journeyProgressRef, progressRef, reducedMotion]);
+  }, [journeyProgressRef, landing, progressRef, reducedMotion]);
 
   return (
     <div

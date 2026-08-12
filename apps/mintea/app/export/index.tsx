@@ -112,7 +112,7 @@ function Row({
         }`}
       >
         {selected ? (
-          <Ionicons name="checkmark" size={15} color="#fff" />
+          <Ionicons name="checkmark" size={15} color={colors.onAccent} />
         ) : (
           <Ionicons name="ellipse-outline" size={10} color={colors.textMuted} />
         )}

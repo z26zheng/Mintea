@@ -365,7 +365,7 @@ export default function Settings() {
                               <Ionicons
                                 name="checkmark"
                                 size={15}
-                                color="#FFFFFF"
+                                color={colors.onAccent}
                               />
                             ) : null}
                           </View>

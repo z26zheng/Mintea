@@ -2,6 +2,8 @@ import { Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { tagColor, type TagRow } from '@mintea/core';
 
+import { useTheme } from '../lib/theme';
+
 /**
  * A tag as it appears on a transaction.
  *
@@ -19,6 +21,7 @@ export function TagChip({
   onRemove?: () => void;
 }) {
   const compact = size === 'sm';
+  const { colors } = useTheme();
 
   return (
     <View
@@ -46,7 +49,11 @@ export function TagChip({
           accessibilityRole="button"
           accessibilityLabel={`Remove tag ${tag.name}`}
         >
-          <Ionicons name="close" size={compact ? 11 : 13} color="#74808E" />
+          <Ionicons
+            name="close"
+            size={compact ? 11 : 13}
+            color={colors.textMuted}
+          />
         </Pressable>
       ) : null}
     </View>

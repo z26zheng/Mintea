@@ -272,7 +272,7 @@ export function CategoryPicker({
                             <Ionicons
                               name="checkmark"
                               size={15}
-                              color="#FFFFFF"
+                              color={colors.onAccent}
                             />
                           </View>
                         ) : null}

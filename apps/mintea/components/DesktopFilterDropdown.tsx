@@ -234,7 +234,7 @@ function MultiSelectOptions({
                 }`}
               >
                 {checked ? (
-                  <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                  <Ionicons name="checkmark" size={13} color={colors.onAccent} />
                 ) : null}
               </View>
 
@@ -351,6 +351,8 @@ export function DesktopChoiceDropdown<T extends string>({
   onChange: (next: T) => void;
   onClose: () => void;
 }) {
+  const { colors } = useTheme();
+
   return (
     <DropdownShell
       visible={visible}
@@ -394,7 +396,7 @@ export function DesktopChoiceDropdown<T extends string>({
               </View>
 
               {active ? (
-                <Ionicons name="checkmark" size={18} color="#1FA678" />
+                <Ionicons name="checkmark" size={18} color={colors.accent} />
               ) : null}
             </Pressable>
           );

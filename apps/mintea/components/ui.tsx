@@ -167,7 +167,7 @@ export function IconBadge({
   const color = {
     accent: colors.accent,
     neutral: colors.textMuted,
-    warning: '#D97706',
+    warning: colors.warning,
     danger: colors.negative,
   }[tone];
 
@@ -438,6 +438,7 @@ export function Button({
   loading?: boolean;
   className?: string;
 }) {
+  const { colors } = useTheme();
   const surface = {
     primary:
       'bg-mint-600 hover:bg-mint-700 active:bg-mint-800 shadow-sm shadow-mint-950/15',
@@ -470,7 +471,9 @@ export function Button({
       } ${className}`}
     >
       {loading ? (
-        <ActivityIndicator color={variant === 'secondary' ? '#54606E' : '#fff'} />
+        <ActivityIndicator
+          color={variant === 'secondary' ? colors.textMuted : colors.onAccent}
+        />
       ) : (
         <Text className={`text-base font-semibold ${label_}`}>{label}</Text>
       )}
@@ -484,6 +487,8 @@ export function Field({
   className = '',
   ...props
 }: TextInputProps & { label?: string; error?: string; className?: string }) {
+  const { colors } = useTheme();
+
   return (
     <View className={className}>
       {label ? (
@@ -493,7 +498,7 @@ export function Field({
       ) : null}
 
       <TextInput
-        placeholderTextColor="#A4ADB8"
+        placeholderTextColor={colors.textFaint}
         className={`h-12 px-4 rounded-xl bg-white dark:bg-ink-900 border text-base text-ink-900 dark:text-ink-50 focus:border-mint-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500/30 ${
           error ? 'border-negative' : 'border-ink-300 dark:border-ink-700'
         }`}
@@ -533,9 +538,11 @@ export function EmptyState({
 }
 
 export function Loading({ label }: { label?: string }) {
+  const { colors } = useTheme();
+
   return (
     <View className="flex-1 items-center justify-center py-16">
-      <ActivityIndicator color="#1FA678" />
+      <ActivityIndicator color={colors.accent} />
       {label ? (
         <Text className="text-sm text-ink-500 dark:text-ink-400 mt-3">
           {label}

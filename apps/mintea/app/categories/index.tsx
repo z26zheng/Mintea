@@ -448,7 +448,7 @@ function Categories() {
                   onChangeText={setGroupDraftName}
                   autoFocus
                   accessibilityLabel={`Rename ${group.name}`}
-                  placeholderTextColor="#A4ADB8"
+                  placeholderTextColor={colors.textFaint}
                   className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
                 />
 
@@ -596,7 +596,7 @@ function Categories() {
                     value={newName}
                     onChangeText={setNewName}
                     placeholder="Category name"
-                    placeholderTextColor="#A4ADB8"
+                    placeholderTextColor={colors.textFaint}
                     autoFocus
                     accessibilityLabel={`New category in ${group.name}`}
                     onSubmitEditing={() => newName.trim() && add.mutate(group.id)}
@@ -721,7 +721,7 @@ function Categories() {
               onChangeText={setNewGroupName}
               autoFocus
               placeholder="Subscriptions"
-              placeholderTextColor="#A4ADB8"
+              placeholderTextColor={colors.textFaint}
               accessibilityLabel="New group name"
               className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
             />

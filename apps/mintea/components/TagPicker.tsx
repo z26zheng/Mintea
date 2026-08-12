@@ -233,7 +233,7 @@ export function TagPicker({
                       }`}
                     >
                       {checked ? (
-                        <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                        <Ionicons name="checkmark" size={13} color={colors.onAccent} />
                       ) : null}
                     </View>
 

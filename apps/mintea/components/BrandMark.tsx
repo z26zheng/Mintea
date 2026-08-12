@@ -6,6 +6,7 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
+import { useTheme } from '../lib/theme';
 
 export function MinteaMark({
   size = 44,
@@ -14,6 +15,8 @@ export function MinteaMark({
   size?: number;
   accessibilityLabel?: string;
 }) {
+  const { colors } = useTheme();
+
   return (
     <Svg
       width={size}
@@ -24,9 +27,9 @@ export function MinteaMark({
     >
       <Defs>
         <LinearGradient id="minteaMarkBackground" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor="#2CC596" />
-          <Stop offset="0.55" stopColor="#138661" />
-          <Stop offset="1" stopColor="#0C5A46" />
+          <Stop offset="0" stopColor={colors.brandStart} />
+          <Stop offset="0.55" stopColor={colors.accent} />
+          <Stop offset="1" stopColor={colors.brandDeep} />
         </LinearGradient>
       </Defs>
 
@@ -41,7 +44,7 @@ export function MinteaMark({
       <Path
         d="M14.5 43.5 22.5 18 32 37.5 41.5 18l8 25.5"
         fill="none"
-        stroke="#FFFFFF"
+        stroke={colors.onAccent}
         strokeWidth="6.5"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -49,7 +52,7 @@ export function MinteaMark({
       <Path
         d="M41.5 13.5c4-4.6 8.2-4.8 11.7-3.2-1 5.6-4.3 8.8-10.4 9.2"
         fill="none"
-        stroke="#BFF6E3"
+        stroke={colors.brandHighlight}
         strokeWidth="2.6"
         strokeLinecap="round"
         strokeLinejoin="round"

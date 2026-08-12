@@ -4,6 +4,9 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 // bundler never sees it — see the note at the top of landing.css.
 import '../../landing.css';
 
+import { useTheme } from '../../lib/theme';
+import { colorToThree } from '../../lib/themeTokens';
+
 import {
   loadMintLeafModel,
   type MintLeafModel,
@@ -30,6 +33,8 @@ const DASHBOARD_PATH = '/dashboard';
 const TRANSACTIONS_PATH = '/transactions';
 
 function BrandMark() {
+  const { colors } = useTheme();
+
   return (
     <svg
       aria-hidden="true"
@@ -38,9 +43,9 @@ function BrandMark() {
     >
       <defs>
         <linearGradient id="landing-brand-gradient" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#72f0bd" />
-          <stop offset="0.55" stopColor="#20b47e" />
-          <stop offset="1" stopColor="#0b6a4e" />
+          <stop offset="0" stopColor={colors.brandStart} />
+          <stop offset="0.55" stopColor={colors.accent} />
+          <stop offset="1" stopColor={colors.brandDeep} />
         </linearGradient>
       </defs>
       <rect
@@ -54,7 +59,7 @@ function BrandMark() {
       <path
         d="M14.5 43.5 22.5 18 32 37.5 41.5 18l8 25.5"
         fill="none"
-        stroke="#fff"
+        stroke={colors.onAccent}
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth="6.5"
@@ -62,7 +67,7 @@ function BrandMark() {
       <path
         d="M41.5 13.5c4-4.6 8.2-4.8 11.7-3.2-1 5.6-4.3 8.8-10.4 9.2"
         fill="none"
-        stroke="#c6ffe8"
+        stroke={colors.brandHighlight}
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth="2.6"
@@ -94,6 +99,8 @@ function FinancialUniverse({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const { colors } = useTheme();
+  const landing = colors.landing;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -136,7 +143,10 @@ function FinancialUniverse({
       renderer.setClearColor(0x000000, 0);
 
       const scene = new THREE.Scene();
-      scene.fog = new THREE.FogExp2(0x071712, 0.052);
+      scene.fog = new THREE.FogExp2(
+        colorToThree(landing.heroBackgroundDeep),
+        0.052,
+      );
 
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
       const roomEnvironment = new RoomEnvironment();
@@ -191,7 +201,7 @@ function FinancialUniverse({
         trackMaterial(
           new THREE.MeshBasicMaterial({
             blending: THREE.AdditiveBlending,
-            color: 0xffc77b,
+            color: colorToThree(landing.gold),
             depthWrite: false,
             opacity: 0.34,
             transparent: true,
@@ -204,8 +214,8 @@ function FinancialUniverse({
       const ringMaterial = trackMaterial(
         new THREE.MeshPhysicalMaterial({
           clearcoat: 1,
-          color: 0xbdf8dc,
-          emissive: 0x0b4f39,
+          color: colorToThree(landing.three.ring),
+          emissive: colorToThree(landing.three.ringEmissive),
           emissiveIntensity: 0.45,
           metalness: 0.62,
           opacity: 0.8,
@@ -238,8 +248,8 @@ function FinancialUniverse({
       const cardMaterial = trackMaterial(
         new THREE.MeshPhysicalMaterial({
           clearcoat: 0.55,
-          color: 0x9bcfba,
-          emissive: 0x0b3929,
+          color: colorToThree(landing.three.card),
+          emissive: colorToThree(landing.three.cardEmissive),
           emissiveIntensity: 0.14,
           metalness: 0.06,
           opacity: 0.46,
@@ -253,8 +263,8 @@ function FinancialUniverse({
       const mintCardMaterial = trackMaterial(
         new THREE.MeshPhysicalMaterial({
           clearcoat: 0.6,
-          color: 0x1ca878,
-          emissive: 0x0b5b42,
+          color: colorToThree(landing.three.mintCard),
+          emissive: colorToThree(landing.three.mintCardEmissive),
           emissiveIntensity: 0.34,
           metalness: 0.12,
           opacity: 0.6,
@@ -287,7 +297,7 @@ function FinancialUniverse({
           const pad = 54;
           ctx.textBaseline = 'top';
 
-          ctx.fillStyle = '#7dffc4';
+          ctx.fillStyle = landing.heroTextBright;
           ctx.font = '800 34px Inter, system-ui, sans-serif';
           // Tracking has to be drawn by hand; canvas has no letter-spacing.
           let x = pad;
@@ -296,11 +306,11 @@ function FinancialUniverse({
             x += ctx.measureText(character).width + 5;
           }
 
-          ctx.fillStyle = '#ffffff';
+          ctx.fillStyle = landing.white;
           ctx.font = '800 84px Inter, system-ui, sans-serif';
           ctx.fillText(value, pad, pad + 74);
 
-          ctx.fillStyle = '#c8ffe8';
+          ctx.fillStyle = landing.heroTextMuted;
           ctx.font = '600 34px Inter, system-ui, sans-serif';
           ctx.fillText(sub, pad, pad + 188);
         }
@@ -408,7 +418,7 @@ function FinancialUniverse({
       );
       const edgeMaterial = trackMaterial(
         new THREE.LineBasicMaterial({
-          color: 0xb7ffe0,
+          color: colorToThree(landing.three.ring),
           opacity: 0.26,
           transparent: true,
         }),
@@ -576,7 +586,7 @@ function FinancialUniverse({
         particleGeometry,
         trackMaterial(
           new THREE.PointsMaterial({
-            color: 0xb6ffe1,
+            color: colorToThree(landing.three.particle),
             opacity: 0.44,
             size: 0.026,
             sizeAttenuation: true,
@@ -586,17 +596,41 @@ function FinancialUniverse({
       );
       scene.add(particles);
 
-      scene.add(new THREE.HemisphereLight(0xeafff6, 0x031711, 0.9));
-      const keyLight = new THREE.DirectionalLight(0xfff6e9, 1.75);
+      scene.add(
+        new THREE.HemisphereLight(
+          colorToThree(landing.three.ambientLight),
+          colorToThree(landing.three.hemisphereGround),
+          0.9,
+        ),
+      );
+      const keyLight = new THREE.DirectionalLight(
+        colorToThree(landing.three.keyLight),
+        1.75,
+      );
       keyLight.position.set(4.2, 5.5, 6.5);
       scene.add(keyLight);
-      const mintLight = new THREE.PointLight(0x2fe3a6, 18, 16, 1.7);
+      const mintLight = new THREE.PointLight(
+        colorToThree(landing.three.mintLight),
+        18,
+        16,
+        1.7,
+      );
       mintLight.position.set(-3.5, -1.5, 3.4);
       scene.add(mintLight);
-      const lavenderLight = new THREE.PointLight(0x9b91ff, 9, 14, 1.8);
+      const lavenderLight = new THREE.PointLight(
+        colorToThree(landing.three.lavenderLight),
+        9,
+        14,
+        1.8,
+      );
       lavenderLight.position.set(3.8, -2.8, -0.5);
       scene.add(lavenderLight);
-      const amberLight = new THREE.PointLight(0xffb76e, 12, 13, 1.9);
+      const amberLight = new THREE.PointLight(
+        colorToThree(landing.three.amberLight),
+        12,
+        13,
+        1.9,
+      );
       amberLight.position.set(3.2, 3.4, -2.8);
       scene.add(amberLight);
 
@@ -765,7 +799,7 @@ function FinancialUniverse({
         renderer.dispose();
       };
 
-      void loadMintLeafModel(THREE)
+      void loadMintLeafModel(THREE, landing.three)
         .then((model) => {
           if (cancelled) {
             model.dispose();
@@ -794,7 +828,7 @@ function FinancialUniverse({
       cancelled = true;
       disposeScene();
     };
-  }, [progressRef]);
+  }, [landing, progressRef]);
 
   return (
     <div ref={containerRef} className="landing-universe" aria-hidden="true">
@@ -812,6 +846,8 @@ function FinancialUniverse({
 }
 
 function NetWorthPreview() {
+  const { colors } = useTheme();
+
   return (
     <div className="landing-chart" aria-hidden="true">
       <div className="landing-chart-head">
@@ -824,8 +860,8 @@ function NetWorthPreview() {
       <svg viewBox="0 0 600 230" preserveAspectRatio="none">
         <defs>
           <linearGradient id="landing-chart-area" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#26c88e" stopOpacity=".42" />
-            <stop offset="1" stopColor="#26c88e" stopOpacity="0" />
+            <stop offset="0" stopColor={colors.accent} stopOpacity=".42" />
+            <stop offset="1" stopColor={colors.accent} stopOpacity="0" />
           </linearGradient>
         </defs>
         <path
@@ -1015,6 +1051,8 @@ export function LandingPage({
 }: {
   isAuthenticated?: boolean;
 }) {
+  const { colors, isDark } = useTheme();
+  const landing = colors.landing;
   const cinemaRef = useRef<HTMLElement>(null);
   const journeyRef = useRef<HTMLDivElement>(null);
   const finaleRef = useRef<HTMLElement>(null);
@@ -1289,7 +1327,9 @@ export function LandingPage({
 
           if (finale && finalCopy && finalWash && finalScrollNote) {
             const finalCopyParts = Array.from(finalCopy.children);
-            gsap.set(finale, { backgroundColor: '#081511' });
+            gsap.set(finale, {
+              backgroundColor: landing.heroBackgroundDeep,
+            });
             gsap.set(finalCopy, {
               opacity: 0,
               pointerEvents: 'none',
@@ -1311,7 +1351,7 @@ export function LandingPage({
 
             finaleEntryTimeline
               .to(finale, {
-                backgroundColor: '#4be0a7',
+                backgroundColor: landing.finalBackground,
                 duration: 0.62,
                 ease: 'power2.inOut',
               }, 0)
@@ -1322,7 +1362,7 @@ export function LandingPage({
                 scale: 2.45,
               }, 0)
               .to(finalScrollNote, {
-                color: 'rgba(8, 49, 35, 0.64)',
+                color: landing.finalText,
                 duration: 0.48,
               }, 0.08)
               .to(finalCopy, {
@@ -1369,10 +1409,14 @@ export function LandingPage({
       cancelled = true;
       cleanup();
     };
-  }, []);
+  }, [landing]);
 
   return (
-    <div ref={rootRef} className="mintea-landing">
+    <div
+      ref={rootRef}
+      className="mintea-landing"
+      data-theme={isDark ? 'dark' : 'light'}
+    >
       <a className="landing-skip-link" href="#landing-main">
         Skip to content
       </a>

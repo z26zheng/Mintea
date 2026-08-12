@@ -248,7 +248,7 @@ function NewProperty() {
                         </Text>
                         {valuation.isPending ? (
                           <View className="mt-3 flex-row items-center gap-3 py-2">
-                            <ActivityIndicator size="small" color="#1FA678" />
+                            <ActivityIndicator size="small" color={colors.accent} />
                             <Text className="text-base text-ink-500 dark:text-ink-400">
                               Getting a valuation…
                             </Text>

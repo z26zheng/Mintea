@@ -10,6 +10,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../lib/auth';
+import { useTheme } from '../lib/theme';
 import { Badge } from './ui';
 
 export const CONNECTION_TONE: Record<
@@ -53,6 +54,7 @@ export function ConnectionDetail({ health }: { health: ConnectionHealth }) {
 export function ConnectionsBanner({ now }: { now?: Date }) {
   const client = useClient();
   const router = useRouter();
+  const { colors } = useTheme();
   const items = useQuery(plaidItemsQuery(client));
 
   const summary = summarizeConnections(items.data ?? [], now ?? new Date());
@@ -73,7 +75,7 @@ export function ConnectionsBanner({ now }: { now?: Date }) {
       <Ionicons
         name={critical ? 'alert-circle' : 'time-outline'}
         size={18}
-        color={critical ? '#DC2626' : '#B45309'}
+        color={critical ? colors.negative : colors.warningText}
       />
 
       <View className="min-w-0 flex-1">

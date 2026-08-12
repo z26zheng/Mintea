@@ -43,6 +43,8 @@ function ColorPicker({
   value: string;
   onChange: (next: string) => void;
 }) {
+  const { colors } = useTheme();
+
   return (
     <View
       className="flex-row flex-wrap gap-2"
@@ -70,7 +72,7 @@ function ColorPicker({
               className="h-7 w-7 items-center justify-center rounded-full"
             >
               {active ? (
-                <Ionicons name="checkmark" size={16} color="#FFFFFF" />
+                <Ionicons name="checkmark" size={16} color={colors.onAccent} />
               ) : null}
             </View>
           </Pressable>
@@ -338,7 +340,7 @@ function Tags() {
                             <Ionicons
                               name="pricetag"
                               size={18}
-                              color="#FFFFFF"
+                              color={colors.onAccent}
                             />
                           </View>
                           <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
@@ -393,7 +395,7 @@ function Tags() {
                           <Ionicons
                             name="pricetag"
                             size={18}
-                            color="#FFFFFF"
+                            color={colors.onAccent}
                           />
                         </View>
 

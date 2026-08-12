@@ -34,6 +34,8 @@ export const FilterChip = forwardRef<
   { label, active, onPress, showChevron = true, testID },
   ref,
 ) {
+  const { colors } = useTheme();
+
   return (
     <Pressable
       ref={ref}
@@ -59,7 +61,7 @@ export const FilterChip = forwardRef<
         <Ionicons
           name="chevron-down"
           size={13}
-          color={active ? '#FFFFFF' : '#74808E'}
+          color={active ? colors.onAccent : colors.textMuted}
         />
       ) : null}
     </Pressable>
@@ -244,7 +246,7 @@ export function MultiSelectSheet({
                 }`}
               >
                 {checked ? (
-                  <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                  <Ionicons name="checkmark" size={13} color={colors.onAccent} />
                 ) : null}
               </View>
 
@@ -295,6 +297,8 @@ export function ChoiceSheet<T extends string>({
   onChange: (next: T) => void;
   onClose: () => void;
 }) {
+  const { colors } = useTheme();
+
   return (
     <Sheet visible={visible} title={title} onClose={onClose}>
       <ScrollView contentContainerClassName="pb-16">
@@ -330,7 +334,7 @@ export function ChoiceSheet<T extends string>({
                 ) : null}
               </View>
               {active ? (
-                <Ionicons name="checkmark" size={20} color="#1FA678" />
+                <Ionicons name="checkmark" size={20} color={colors.accent} />
               ) : null}
             </Pressable>
           );

@@ -2,6 +2,7 @@ import { Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { InAppNotification, NotificationSeverity } from '@mintea/core';
 
+import { useTheme } from '../lib/theme';
 import { Card, IconBadge } from './ui';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -34,6 +35,7 @@ export function NotificationCard({
   onToggleRead: (notification: InAppNotification) => void;
   onDismiss: (notification: InAppNotification) => void;
 }) {
+  const { colors } = useTheme();
   const tone = toneForSeverity(notification.severity);
   const icon = notification.icon as IconName;
 
@@ -81,14 +83,14 @@ export function NotificationCard({
             <Ionicons
               name="arrow-forward"
               size={14}
-              color="#1FA678"
+              color={colors.accent}
             />
           </View>
         </View>
         <Ionicons
           name="chevron-forward"
           size={18}
-          color="#88939F"
+          color={colors.textMuted}
           accessibilityElementsHidden
         />
       </Pressable>
