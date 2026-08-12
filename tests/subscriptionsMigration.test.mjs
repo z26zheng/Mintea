@@ -104,6 +104,55 @@ async function withDb(run) {
   }
 }
 
+async function applyRevenueCatEvent(
+  db,
+  {
+    id,
+    type = 'INITIAL_PURCHASE',
+    userId = ids.alice,
+    productId = 'com.mintea.app.premium.monthly',
+    entitlementIds = ['premium'],
+    store = 'app_store',
+    environment = 'sandbox',
+    customerId = 'customer-alice',
+    subscriptionId = 'subscription-1',
+    periodType = 'NORMAL',
+    periodStart = '2030-01-01T00:00:00.000Z',
+    periodEnd = '2030-02-01T00:00:00.000Z',
+    eventAt = '2030-01-01T00:00:00.000Z',
+    cancelReason = null,
+    expirationReason = null,
+    payload = { event: { id, type } },
+  },
+) {
+  const { rows } = await db.query(
+    `select * from apply_revenuecat_event(
+       $1::text, $2::text, $3::uuid, $4::text, $5::text[], $6::text,
+       $7::text, $8::text, $9::text, $10::text, $11::timestamptz,
+       $12::timestamptz, $13::timestamptz, $14::text, $15::text, $16::jsonb
+     )`,
+    [
+      id,
+      type,
+      userId,
+      productId,
+      entitlementIds,
+      store,
+      environment,
+      customerId,
+      subscriptionId,
+      periodType,
+      periodStart,
+      periodEnd,
+      eventAt,
+      cancelReason,
+      expirationReason,
+      JSON.stringify(payload),
+    ],
+  );
+  return rows[0];
+}
+
 test('plans are seeded at the chosen prices with unlimited seats', async () => {
   await withDb(async (db) => {
     const { rows } = await db.query(
@@ -307,5 +356,220 @@ test('authenticated clients can read entitlements but cannot write them', async 
         /permission denied|new row violates row-level security/i,
       );
     });
+  });
+});
+
+test('RevenueCat events apply only to the household environment and mapped entitlement', async () => {
+  await withDb(async (db, households) => {
+    const householdId = households[ids.alice];
+
+    await db.query(
+      `update households set subscription_environment = 'sandbox' where id = $1`,
+      [householdId],
+    );
+
+    const applied = await applyRevenueCatEvent(db, { id: 'rc-event-1' });
+    assert.deepEqual(applied, {
+      result: 'applied',
+      household_id: householdId,
+      entitlement_status: 'active',
+    });
+
+    const { rows: entitlement } = await db.query(
+      `select status, source, provider, provider_subscription_id,
+              provider_product_id
+         from household_entitlements
+        where household_id = $1`,
+      [householdId],
+    );
+    assert.deepEqual(entitlement, [{
+      status: 'active',
+      source: 'revenuecat',
+      provider: 'revenuecat',
+      provider_subscription_id: 'subscription-1',
+      provider_product_id: 'com.mintea.app.premium.monthly',
+    }]);
+
+    const { rows: entitled } = await asUser(db, ids.alice, () =>
+      db.query(`select * from current_entitled_household_ids()`),
+    );
+    assert.deepEqual(entitled, [{ current_entitled_household_ids: householdId }]);
+
+    const wrongEnvironment = await applyRevenueCatEvent(db, {
+      id: 'rc-event-wrong-environment',
+      subscriptionId: 'subscription-wrong-environment',
+      environment: 'production',
+    });
+    assert.deepEqual(wrongEnvironment, {
+      result: 'ignored',
+      household_id: householdId,
+      entitlement_status: null,
+    });
+
+    const unknownProduct = await applyRevenueCatEvent(db, {
+      id: 'rc-event-unknown-product',
+      productId: 'com.mintea.app.premium.unknown',
+      subscriptionId: 'subscription-unknown-product',
+    });
+    assert.deepEqual(unknownProduct, {
+      result: 'ignored',
+      household_id: householdId,
+      entitlement_status: null,
+    });
+  });
+});
+
+test('RevenueCat event ids are idempotent and older events cannot undo a newer state', async () => {
+  await withDb(async (db, households) => {
+    const householdId = households[ids.alice];
+    await db.query(
+      `update households set subscription_environment = 'sandbox' where id = $1`,
+      [householdId],
+    );
+
+    await applyRevenueCatEvent(db, {
+      id: 'rc-newer-renewal',
+      type: 'RENEWAL',
+      eventAt: '2030-02-01T00:00:00.000Z',
+      periodStart: '2030-02-01T00:00:00.000Z',
+      periodEnd: '2030-03-01T00:00:00.000Z',
+    });
+
+    const stale = await applyRevenueCatEvent(db, {
+      id: 'rc-older-cancellation',
+      type: 'CANCELLATION',
+      eventAt: '2030-01-15T00:00:00.000Z',
+      periodEnd: '2030-02-01T00:00:00.000Z',
+    });
+    assert.deepEqual(stale, {
+      result: 'stale',
+      household_id: householdId,
+      entitlement_status: 'active',
+    });
+
+    const duplicate = await applyRevenueCatEvent(db, {
+      id: 'rc-newer-renewal',
+      type: 'EXPIRATION',
+      eventAt: '2030-03-01T00:00:00.000Z',
+      periodEnd: '2030-03-01T00:00:00.000Z',
+    });
+    assert.deepEqual(duplicate, {
+      result: 'duplicate',
+      household_id: householdId,
+      entitlement_status: 'active',
+    });
+
+    const { rows } = await db.query(
+      `select status,
+              to_char(period_end at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS') as period_end,
+              provider_event_id
+         from household_entitlements
+        where household_id = $1`,
+      [householdId],
+    );
+    assert.deepEqual(rows, [{
+      status: 'active',
+      period_end: '2030-03-01 00:00:00',
+      provider_event_id: 'rc-newer-renewal',
+    }]);
+  });
+});
+
+test('a second live subscription survives the first subscription expiring or being refunded', async () => {
+  await withDb(async (db, households) => {
+    const householdId = households[ids.alice];
+    await db.query(
+      `update households set subscription_environment = 'sandbox' where id = $1`,
+      [householdId],
+    );
+
+    await applyRevenueCatEvent(db, {
+      id: 'rc-subscription-one-start',
+      subscriptionId: 'subscription-one',
+      periodEnd: '2030-02-01T00:00:00.000Z',
+    });
+    await applyRevenueCatEvent(db, {
+      id: 'rc-subscription-two-start',
+      subscriptionId: 'subscription-two',
+      periodEnd: '2030-03-01T00:00:00.000Z',
+      eventAt: '2030-01-02T00:00:00.000Z',
+    });
+
+    await applyRevenueCatEvent(db, {
+      id: 'rc-subscription-one-expired',
+      type: 'EXPIRATION',
+      subscriptionId: 'subscription-one',
+      periodEnd: '2030-02-01T00:00:00.000Z',
+      eventAt: '2030-02-01T00:00:00.000Z',
+    });
+
+    let { rows } = await db.query(
+      `select status, provider_subscription_id
+         from household_entitlements
+        where household_id = $1`,
+      [householdId],
+    );
+    assert.deepEqual(rows, [{
+      status: 'active',
+      provider_subscription_id: 'subscription-two',
+    }]);
+
+    const refunded = await applyRevenueCatEvent(db, {
+      id: 'rc-subscription-two-refunded',
+      type: 'REFUND',
+      subscriptionId: 'subscription-two',
+      eventAt: '2030-02-02T00:00:00.000Z',
+      periodEnd: '2030-03-01T00:00:00.000Z',
+    });
+    assert.deepEqual(refunded, {
+      result: 'applied',
+      household_id: householdId,
+      entitlement_status: 'refunded',
+    });
+
+    ({ rows } = await db.query(
+      `select status from household_entitlements where household_id = $1`,
+      [householdId],
+    ));
+    assert.deepEqual(rows, [{ status: 'refunded' }]);
+  });
+});
+
+test('provider refunds cannot revoke an indefinite grandfathered entitlement', async () => {
+  await withDb(async (db, households) => {
+    const householdId = households[ids.alice];
+    await db.query(
+      `update households set subscription_environment = 'sandbox' where id = $1`,
+      [householdId],
+    );
+    await db.query(
+      `update household_entitlements
+          set status = 'active', source = 'grandfathered'
+        where household_id = $1`,
+      [householdId],
+    );
+
+    const result = await applyRevenueCatEvent(db, {
+      id: 'rc-grandfathered-refund',
+      type: 'REFUND',
+      subscriptionId: 'grandfathered-subscription',
+    });
+    assert.deepEqual(result, {
+      result: 'applied',
+      household_id: householdId,
+      entitlement_status: 'active',
+    });
+
+    const { rows } = await db.query(
+      `select status, source, period_end
+         from household_entitlements
+        where household_id = $1`,
+      [householdId],
+    );
+    assert.deepEqual(rows, [{
+      status: 'active',
+      source: 'grandfathered',
+      period_end: null,
+    }]);
   });
 });

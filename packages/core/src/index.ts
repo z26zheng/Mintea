@@ -43,6 +43,7 @@ export * from './db/export';
 export * from './db/import';
 export * from './db/reports';
 export * from './db/notifications';
+export * from './db/subscriptions';
 
 export * from './queries';
 

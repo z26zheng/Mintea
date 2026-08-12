@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "../lib/auth";
 import { supabase } from "../lib/supabase";
 import { ThemeProvider, useTheme } from "../lib/theme";
+import { RevenueCatProvider } from "../lib/revenueCat";
 
 function makeQueryClient() {
   return new QueryClient({
@@ -82,7 +83,9 @@ export default function RootLayout() {
           {/* Without configuration there's no client to build, so the auth
               context is skipped entirely and `index` renders the setup guide. */}
           {supabase ? (
-            <AuthProvider client={supabase}>{stack}</AuthProvider>
+            <AuthProvider client={supabase}>
+              <RevenueCatProvider>{stack}</RevenueCatProvider>
+            </AuthProvider>
           ) : (
             stack
           )}

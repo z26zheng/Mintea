@@ -101,6 +101,12 @@ verify_jwt = true
 [functions.plaid-webhook]
 verify_jwt = false
 
+# RevenueCat calls this function without a user session. It verifies the
+# configured Authorization header before the provider event can touch the
+# entitlement ledger; an optional HMAC secret adds body-level verification.
+[functions.revenuecat-webhook]
+verify_jwt = false
+
 [functions.address-search]
 verify_jwt = true
 

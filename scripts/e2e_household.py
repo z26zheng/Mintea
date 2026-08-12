@@ -197,6 +197,12 @@ def cmd_clone(key) -> None:
     if dst == src:
         sys.exit('refusing to write into the source household')
 
+    # The disposable clone is allowed to exercise RevenueCat Test Store and
+    # sandbox webhooks without making the real household accept test events.
+    call(key, f'/rest/v1/households?id=eq.{dst}', 'PATCH',
+         {'subscription_environment': 'sandbox'},
+         {'Prefer': 'return=minimal'})
+
     # The signup trigger seeds default categories; drop them so the copy is exact.
     call(key, f'/rest/v1/categories?household_id=eq.{dst}', 'DELETE')
     call(key, f'/rest/v1/category_groups?household_id=eq.{dst}', 'DELETE')
