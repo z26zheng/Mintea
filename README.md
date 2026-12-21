@@ -15,24 +15,20 @@ The web app is responsive: a bottom tab bar and single-column layout on phones, 
 232px side navigation and centred content column from 768px up. Both themes follow the
 OS setting.
 
-**Contributing?** [CONTRIBUTING.md](CONTRIBUTING.md) covers onboarding, test
+**Contributing?** [AGENTS.md](AGENTS.md) is the single guide — onboarding, test
 accounts (Plaid sandbox), E2E testing, the PR workflow, and how credentials are
-stored and accessed.
+stored and accessed. It is the guide for people as well as agents;
+[CONTRIBUTING.md](CONTRIBUTING.md) points there.
 
 ## Worktree-first development
 
-All feature work and verification — including code, documentation, tests, and
-browser E2E testing — must happen in a dedicated Git worktree. Treat the primary
-`main` checkout as read-only and keep it clean; use it only to inspect or
-synchronize branches. Start each task from the latest remote branch:
+All feature work and verification — code, documentation, tests, and browser E2E
+testing — must happen in a dedicated Git worktree. Treat the primary `main`
+checkout as read-only and keep it clean; use it only to inspect or synchronize
+branches.
 
-```bash
-git fetch origin
-git worktree add ../mintea-<topic> -b codex/<topic> origin/main
-cd ../mintea-<topic>
-```
-
-Open the pull request from that worktree and merge through the normal PR flow.
+The commands, and the rest of the workflow, are in
+[AGENTS.md](AGENTS.md#worktree-first-rule).
 
 ---
 
@@ -392,123 +388,14 @@ the confirmation and password-reset emails will link back to localhost.
 
 ## End-to-end testing
 
-### Choose the right test identity
+Covered in **[AGENTS.md](AGENTS.md)** — choosing a test identity, the Plaid
+sandbox credentials, the fixture lifecycle commands, disposable sandbox users,
+and native E2E on the Android emulator and iOS simulator.
 
-Mintea sign-in and Plaid Link sign-in are separate. Plaid's `user_good` /
-`pass_good` (and MFA `1234`) are entered inside Plaid Link; they cannot sign anyone
-into Mintea.
+It lives there rather than being repeated here so there is exactly one copy to
+keep correct.
 
-- **Personal Mintea account:** this creates an isolated household. It cannot see the
-  shared E2E fixture because RLS separates household data. After a maintainer confirms
-  `households.plaid_environment = 'sandbox'`, linking with Plaid's sandbox credentials
-  creates a fresh set of fake accounts and transactions for that household.
-- **Shared E2E fixture:** the shared development project uses the disposable,
-  passwordless identity `mintea-e2e@example.com` for tests that need its existing
-  fixture dataset. It has no password and no password belongs in the vault. A
-  maintainer generates a one-time sign-in link with
-  `python3 scripts/e2e_household.py login`. Treat that link as an authentication
-  credential and deliver it only through an approved secure channel—never a commit,
-  PR, issue, chat, screenshot, or log. If no secure delivery destination is available,
-  the maintainer should run the command locally instead of asking an agent to print it.
-
-Do not run `clone` or `teardown` merely to sign in to an existing fixture. Those are
-fixture-lifecycle commands: `clone` creates and populates the disposable account, and
-`teardown` destroys it.
-
-### E2E fixture lifecycle (maintainers)
-
-Browser testing needs to create, edit and delete records, which is not something to do
-against the real household. A hand-built fixture household is the usual answer, but it
-never resembles production closely enough to catch the bugs that matter — an empty
-filter menu, a query that only breaks past a few hundred rows, a split whose parent
-sits on another page.
-
-Instead, copy the real household into a throwaway user, test against the copy, and
-delete it afterwards:
-
-```bash
-python3 scripts/e2e_household.py clone      # create the test user and copy into it
-python3 scripts/e2e_household.py login      # print a one-time sign-in link
-python3 scripts/e2e_household.py status     # what exists right now
-python3 scripts/e2e_household.py teardown   # remove the user and its household
-```
-
-Authentication comes from the Supabase CLI (`supabase login`) — the same credential CI
-uses. Concretely, the script resolves the project's `service_role` key through
-`supabase projects api-keys`, so it needs a linked project (`supabase link`) and a CLI
-session belonging to someone with access to the Supabase project itself. **Vault access
-does not grant this**, which is why generating a sign-in link is a maintainer task
-rather than something a contributor can do for themselves.
-
-Nothing is written to disk, and the test user never gets a password: sign-in is a
-one-time admin link. The link itself is a short-lived authentication credential, so
-capture and deliver it securely rather than pasting it into chat or logs — this
-repository is public, so a leaked link is disclosed the moment it is pushed.
-
-If `login` exits with `does not exist — run clone first`, the fixture has been torn
-down and `clone` must re-create it. That is a deliberate fixture-maintenance decision,
-not a step on the way to signing in.
-
-`plaid_item_secrets` is deliberately not copied. It holds Plaid access tokens under RLS
-with no policies, so copying it would let the test household drive real syncs against
-live Items. The copied `plaid_items` therefore carry no secret and any sync fails
-cleanly. Two columns are prefixed rather than copied — `plaid_items.plaid_item_id` and
-`transactions.plaid_transaction_id` are unique across the whole table rather than per
-household, so a verbatim copy collides.
-
-Linking a new institution with Plaid's sandbox credentials later creates a new
-sandbox Item and access token normally; the no-token rule applies only to Items copied
-from the source fixture.
-
-Run `teardown` when you are done. `clone` refuses to run while a test user already
-exists, and `teardown` refuses to touch a household shared with another user.
-
-### Fresh disposable Sandbox users (maintainers)
-
-Use a fresh Sandbox user when the test needs to exercise authentication, RLS,
-Plaid Link, account exchange, sync, or any flow that creates data. The clone
-fixture above contains realistic copied rows but deliberately has no Plaid access
-tokens, so it cannot test a new Plaid connection.
-
-The general fixture script creates one or more confirmed Mintea users with empty
-households, marks every household as `sandbox`, and prints the emails and
-household IDs without printing the password:
-
-```bash
-export E2E_SANDBOX_PASSWORD="$(openssl rand -base64 24)"
-python3 scripts/e2e_sandbox.py create --run-id smoke-20260809 --count 2
-python3 scripts/e2e_sandbox.py status --run-id smoke-20260809 --count 2
-```
-
-Keep `E2E_SANDBOX_PASSWORD` in the local shell only. Never commit it, put it in
-the vault, or paste it into chat or logs. The script uses the Supabase CLI's
-service-role access internally and never prints that key. Run it only against a
-disposable development project.
-
-Start the app with `npm run web`, sign in to one of the printed users with the
-local password, and open Plaid Link. In Plaid Sandbox, `user_good` / `pass_good`
-(and MFA `1234` if requested) belong inside Link, not in the Mintea sign-in form.
-A direct Sandbox institution such as **First Platypus Bank** is easiest for
-browser testing; OAuth institutions may open a separate provider handoff. Plaid
-then creates fake checking, savings, credit, investment, loan, and transaction
-data for that household. Sign in to additional users when the scenario needs
-multiple isolated identities; all users created by one run use the local
-`E2E_SANDBOX_PASSWORD`.
-
-Before cleanup, disconnect every Plaid institution from the app so Plaid Items
-are revoked externally. Then remove the disposable records:
-
-```bash
-python3 scripts/e2e_sandbox.py teardown --run-id smoke-20260809 --count 2
-```
-
-Teardown refuses to remove a household that still has Plaid Items or members
-outside the requested run. It deletes households before auth users because
-account ownership is intentionally protected by a foreign key. If a test is
-interrupted, use `status` first and do not reuse the run ID until teardown has
-reported zero remaining users.
-
-### Notes
+## Notes
 
 - Local Supabase (`supabase start`) needs Docker. Without it, develop against a hosted
   project — the flow above assumes that.
