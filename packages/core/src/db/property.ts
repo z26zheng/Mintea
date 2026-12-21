@@ -9,6 +9,7 @@ import type {
 import type { Cents } from '../domain/money';
 import type { IsoDate } from '../domain/dates';
 import { householdToday } from './accounts';
+import type { FinancialView } from '../domain/familyView';
 import {
   interpolateValuationHistory,
   type PropertyType,
@@ -16,8 +17,22 @@ import {
 
 export async function fetchProperties(
   client: MinteaClient,
+  view: FinancialView = 'my',
 ): Promise<PropertyDetailsRow[]> {
-  return unwrap(await client.from('property_details').select('*'));
+  let query = client.from('property_details').select('*');
+  if (view === 'family') {
+    const accounts = unwrap(
+      await client
+        .from('accounts')
+        .select('id')
+        .eq('visibility', 'family')
+        .is('deleted_at', null),
+    );
+    const ids = accounts.map((account) => account.id);
+    if (ids.length === 0) return [];
+    query = query.in('account_id', ids);
+  }
+  return unwrap(await query);
 }
 
 export async function fetchProperty(

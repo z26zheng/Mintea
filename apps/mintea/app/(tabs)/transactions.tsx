@@ -46,6 +46,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../../lib/auth';
+import { useFamilyView } from '../../lib/familyView';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
 import {
@@ -151,6 +152,7 @@ export default function Transactions() {
   const { colors } = useTheme();
   const { isWide, isLarge } = useBreakpoint();
   const useDesktopFilters = Platform.OS === 'web' && isWide;
+  const { view } = useFamilyView();
 
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -194,7 +196,7 @@ export default function Transactions() {
   const categories = useQuery(categoriesQuery(client));
   const categoryTree = useQuery(categoryTreeQuery(client));
   const merchants = useQuery(merchantsQuery(client));
-  const accounts = useQuery(accountsQuery(client));
+  const accounts = useQuery(accountsQuery(client, view));
   const tags = useQuery(tagsQuery(client));
   const profile = useQuery(profileQuery(client));
 
@@ -227,6 +229,7 @@ export default function Transactions() {
       ...(dateRange ? { startDate: dateRange.start, endDate: dateRange.end } : {}),
       ...(minCents !== null ? { minCents } : {}),
       ...(maxCents !== null ? { maxCents } : {}),
+      view,
     };
   }, [
     search,
@@ -237,6 +240,7 @@ export default function Transactions() {
     direction,
     dateRange,
     amount,
+    view,
   ]);
 
   const page = useInfiniteQuery(transactionsQuery(client, filters));

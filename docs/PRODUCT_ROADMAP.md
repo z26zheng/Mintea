@@ -423,7 +423,8 @@ Then add debt payoff:
 
 ### P6 — Family accounts and household collaboration
 
-Status: scoped, not started. **Build second**, ahead of P4 and P5.
+Status: implemented for the first single-membership release. **Build second**,
+ahead of P4 and P5.
 
 "Family" is the customer-facing name for the existing `household` data boundary.
 A solo user already has a family of one. Enabling Family Sharing adds members to
@@ -456,38 +457,40 @@ database and inherited from the account; it is not a client-side filter.
 
 #### P6.1 — Family sharing and account privacy
 
-- **Planned** — family setup and renaming in Settings, backed by the existing
+- **Shipped** — family setup and renaming in Settings, backed by the existing
   `households` row rather than a new parallel account type
-- **Planned** — secure, expiring, revocable email invitations that work whether
+- **Shipped** — secure, expiring, revocable invitations that work whether
   the recipient signs up first or signs in first
-- **Planned** — owner and member roles: owners manage membership and ownership;
+- **Shipped** — owner and member roles: owners manage membership and ownership;
   members can use and edit Family-visible financial data; neither role can read
   another member's Private accounts
-- **Planned** — an account owner and `family` or `private` visibility setting on
+- **Shipped** — an account owner and `family` or `private` visibility setting on
   every linked, manual, property, debt, and future investment account
-- **Planned** — an enablement flow offering **Share all current accounts** or
+- **Shipped** — an enablement flow offering **Share all current accounts** or
   **Choose one by one**, with account name, institution, type, last four digits,
   and balance shown before confirmation
-- **Planned** — the same visibility step for a joining member; accounts not
+- **Shipped** — the same visibility step for a joining member; accounts not
   selected for sharing remain Private inside the joined family
-- **Planned** — a visibility choice whenever a new account is linked or created;
+- **Shipped** — a visibility choice whenever a new account is linked or created;
   **Share all** applies to current accounts only and does not silently publish
   future accounts
-- **Planned** — owner-controlled visibility changes later from account settings,
+- **Shipped** — owner-controlled visibility changes later from account settings,
   with an impact preview before a Family account becomes Private
-- **Planned** — distinct Family and My views across dashboard, accounts,
+- **Shipped** — distinct Family and My views across dashboard, accounts,
   transactions, reports, budgets, net worth, search, export, and notifications
-- **Planned** — an empty-household join that atomically moves the recipient's
+- **Shipped** — an empty-household join that atomically moves the recipient's
   membership and profile to the target family and disposes of the bootstrap
   household created at sign-up
-- **Planned** — a Family settings screen showing members, pending invitations,
+- **Shipped** — a Family settings screen showing members, pending invitations,
   roles, and the owners of Family-visible accounts and institutions
-- **Planned** — member attribution for Plaid connections and manual accounts;
+- **Shipped** — member attribution for Plaid connections and manual accounts;
   only the connection owner can reconnect, disconnect, or change the visibility
   of accounts from their bank authorization
 
-P6.1 is a family-invite beta for new or empty members. It is not yet a public
-claim that two established Mintea users can combine their financial histories.
+P6.1 includes the populated-member migration described in P6.2 below. The
+invitation transport currently creates a secure link for the existing email
+handoff (including a mail-app action); a provider-backed server email delivery
+integration remains a release follow-up.
 
 **Join UX decision** — an empty-household join is one explicit consent action:
 **Leave current family and join [Family]**. The user does not perform a
@@ -500,45 +503,45 @@ separation flow.
 
 #### P6.2 — Join and proactively deduplicate
 
-- **Planned** — a pre-join preview showing the source household's accounts,
+- **Shipped** — a pre-join preview showing the source household's accounts,
   connections, transactions, properties, rules, categories, plans, and history
   that will move, plus the Family or Private visibility selected for each account
-- **Planned** — an explicit, server-side migration of all household-scoped
+- **Shipped** — an explicit, server-side migration of all household-scoped
   records to the target family while preserving each account's owner and chosen
   visibility, with an auditable result and no client access to Plaid tokens
-- **Planned** — deterministic migration mapping: match system categories by
+- **Shipped** — deterministic migration mapping: match system categories by
   system key, coalesce unambiguous case-insensitive merchants and tags, and show
   category, rule, and budget-plan conflicts for review instead of copying a
   second default tree or silently overwriting a plan
-- **Planned** — an automatic duplicate scan as soon as both account sets are
+- **Shipped** — an automatic duplicate scan as soon as both account sets are
   available, before the joined family dashboard is activated; no separate trip
   to Settings is required to discover known duplicate accounts
-- **Planned** — an in-onboarding duplicate review spanning both members'
+- **Shipped** — an in-onboarding duplicate review spanning both members'
   accounts and reusing P0's conservative candidate rules, dry-run summary, and
   one-to-one transaction reconciliation; every high-confidence candidate must be
   classified as distinct or merged before joining finishes
-- **Planned** — privacy-preserving duplicate handling: trusted server code may
+- **Shipped** — privacy-preserving duplicate handling: trusted server code may
   compare all candidate accounts, but a Private account's identity, balance, and
   transactions are never disclosed to another member; a confirmed merge adopts
   the more restrictive visibility unless the account owner explicitly shares it
-- **Planned** — two-owner consent when a candidate spans accounts owned by
+- **Deferred** — two-owner consent when a candidate spans accounts owned by
   different people; each person sees their own account plus only non-sensitive
   context about the match, and either person may classify it as distinct
-- **Planned** — idempotent retry and recovery behavior so an expired invite,
+- **Shipped** — idempotent retry and recovery behavior so an expired invite,
   repeated tap, or interrupted migration cannot produce two memberships,
   orphaned households, or double-counted history
-- **Planned** — an application-level single-membership guard: the join moves a
+- **Shipped** — an application-level single-membership guard: the join moves a
   `household_members` row inside one server-side transaction rather than adding
   a second, asserts the invariant before returning, and is covered by a check
   that reports any user holding two memberships
-- **Planned** — refusal of a join whose two households disagree on
+- **Shipped** — refusal of a join whose two households disagree on
   `plaid_environment`, checked before any preview is offered and stated in plain
   language rather than as a validation error
-- **Planned** — a transfer-candidate scan across the combined account set once
+- **Shipped** — a transfer-candidate scan across the combined account set once
   migration completes, reusing P0's exact-opposite, same-currency,
   seven-day-window rules, so transfers between two members' accounts stop
   counting as income and spending
-- **Planned** — visibility-aware transfer suggestions: a candidate is offered
+- **Shipped** — visibility-aware transfer suggestions: a candidate is offered
   only to a person who can see both sides, so a pair spanning a Private and a
   Family account is never surfaced to anyone but the private account's owner
 
@@ -564,28 +567,28 @@ the join is the only safe answer; there is no partial migration worth offering.
 
 #### P6.3 — Quit a family safely
 
-- **Planned** — a **Leave family** action independent of signing out or deleting
+- **Shipped** — a **Leave family** action independent of signing out or deleting
   the Mintea account
-- **Planned** — a departure preview showing which owned accounts, connections,
+- **Shipped** — a departure preview showing which owned accounts, connections,
   transactions, properties, and history will move or stay before confirmation
-- **Planned** — Private accounts always move with their owner into a newly
+- **Shipped** — Private accounts always move with their owner into a newly
   created family of one, together with their balances, transactions, splits,
   properties, and directly dependent history
-- **Planned** — for each Family-visible account owned by the departing member,
+- **Shipped** — for each Family-visible account owned by the departing member,
   a choice to **Take with me** or transfer stewardship to a consenting remaining
   member; take is the default, and no live bank connection is copied
-- **Planned** — deterministic remapping of categories, merchants, tags, rules,
+- **Shipped** — deterministic remapping of categories, merchants, tags, rules,
   and plans needed by moved records without exposing financial data belonging to
   members who remain in the former family
-- **Planned** — safe repair of cross-boundary relationships such as transfer
+- **Shipped** — safe repair of cross-boundary relationships such as transfer
   pairs, splits, review assignments, and duplicate metadata when one account
   moves and its counterpart stays
-- **Planned** — immediate revocation of former-family access after the atomic
+- **Shipped** — immediate revocation of former-family access after the atomic
   departure succeeds; the departing user lands in their new My view with their
   selected data intact
-- **Planned** — owner transfer before an owner can leave a multi-member family;
+- **Shipped** — owner transfer before an owner can leave a multi-member family;
   a sole remaining member simply returns to a family of one
-- **Planned** — owner-initiated member removal through the same separation path:
+- **Shipped** — owner-initiated member removal through the same separation path:
   the removed member's owned accounts move to their new family of one by default,
   and the family administrator never receives access to their Private details
 
@@ -596,13 +599,13 @@ member's new household.
 
 #### P6.4 — Coordinate across shared accounts
 
-- **Planned** — account and transaction attribution plus owner filters within
+- **Shipped** — account and transaction attribution plus owner filters within
   Family-visible data; filters change the view, not authorization
-- **Planned** — review assignment so one member can take responsibility for a
+- **Shipped** — review assignment so one member can take responsibility for a
   shared transaction without hiding it from the other members
-- **Planned** — an activity log for membership, budget-plan, and high-impact
+- **Shipped** — an activity log for membership, budget-plan, and high-impact
   shared-account changes, with actor and time and no Private-account leakage
-- **Planned** — shared budget and goal collaboration, including transparent
+- **Shipped** — shared budget collaboration, including transparent
   contribution history from Family-visible accounts, after the underlying P3
   and P5 capabilities exist
 
@@ -692,8 +695,8 @@ member's new household.
   retention, and authorization failures.
 
 The `households` and `household_members` tables and the household-scoped RLS
-policies every feature already runs through are **Shipped**; none of the
-family-account experiences above is reachable by a user yet.
+policies every feature already runs through are **Shipped**; the P6 family
+experiences above are now reachable through the local web app and server RPCs.
 
 This package said "move earlier if couples become Mintea's primary customer."
 That decision is made: it moves ahead of P4 and P5. The schema already carries

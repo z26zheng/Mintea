@@ -8,6 +8,7 @@ import { useBreakpoint } from '../../lib/breakpoints';
 import { useAdoptDeviceTimezone } from '../../lib/useAdoptDeviceTimezone';
 import { Loading } from '../../components/ui';
 import { MinteaLockup } from '../../components/BrandMark';
+import { FamilyViewSwitcher } from '../../components/FamilyViewSwitcher';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -41,7 +42,9 @@ export default function TabsLayout() {
   if (!session) return <Redirect href="/(auth)/sign-in" />;
 
   return (
-    <Tabs
+    <View className="flex-1">
+      <FamilyViewSwitcher />
+      <Tabs
       initialRouteName="dashboard"
       screenOptions={{
         headerShown: false,
@@ -139,6 +142,7 @@ export default function TabsLayout() {
           tabBarIcon: icon('settings-outline', 'settings'),
         }}
       />
-    </Tabs>
+      </Tabs>
+    </View>
   );
 }

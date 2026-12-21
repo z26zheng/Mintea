@@ -10,6 +10,7 @@ import {
 } from './transactions';
 import type { TransactionRow } from '../types/database';
 import type { AccountWithInstitution } from '../domain/accounts';
+import type { FinancialView } from '../domain/familyView';
 
 /**
  * A ceiling on one export, so a runaway loop can't page forever and a browser
@@ -40,13 +41,14 @@ export async function fetchTransactionsForExport(
   options: {
     filters?: TransactionFilters;
     onProgress?: (progress: ExportProgress) => void;
+    view?: FinancialView;
   } = {},
 ): Promise<TransactionView[]> {
   const rows: TransactionRow[] = [];
 
   for (let page = 0; ; page += 1) {
     const result = await fetchTransactionsPage(client, {
-      filters: options.filters,
+      filters: { ...(options.filters ?? {}), view: options.view ?? options.filters?.view ?? 'my' },
       page,
       pageSize: EXPORT_PAGE_SIZE,
     });
@@ -64,7 +66,7 @@ export async function fetchTransactionsForExport(
   const [categories, merchants, accounts, tags] = await Promise.all([
     fetchCategories(client),
     fetchMerchants(client),
-    fetchAccounts(client),
+    fetchAccounts(client, options.view ?? 'my'),
     fetchTags(client),
   ]);
 
@@ -108,10 +110,11 @@ async function fetchTagsForTransactionsInChunks(
 /** Accounts with their institutions, including hidden ones. */
 export async function fetchAccountsForExport(
   client: MinteaClient,
+  view: FinancialView = 'my',
 ): Promise<AccountWithInstitution[]> {
   const [accounts, items] = await Promise.all([
-    fetchAccounts(client),
-    fetchPlaidItems(client),
+    fetchAccounts(client, view),
+    fetchPlaidItems(client, view),
   ]);
 
   return attachInstitutions(accounts, items);

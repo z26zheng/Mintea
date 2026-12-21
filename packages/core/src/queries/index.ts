@@ -9,7 +9,7 @@ import { queryOptions, infiniteQueryOptions } from '@tanstack/react-query';
 
 import type { MinteaClient } from '../db/client';
 import { fetchProfile } from '../db/session';
-import { fetchFamilyWorkspace } from '../db/family';
+import { fetchBudgetContributions, fetchFamilyWorkspace } from '../db/family';
 import {
   attachInstitutions,
   fetchAccounts,
@@ -51,13 +51,15 @@ import {
   fetchTransactionTagIds,
 } from '../db/tags';
 import type { DateRange } from '../domain/dates';
+import type { FinancialView } from '../domain/familyView';
 
 export const queryKeys = {
   profile: ['profile'] as const,
   family: ['family'] as const,
-  accounts: ['accounts'] as const,
-  plaidItems: ['plaid-items'] as const,
-  accountsWithInstitutions: ['accounts', 'with-institutions'] as const,
+  accounts: (view: FinancialView) => ['accounts', view] as const,
+  plaidItems: (view: FinancialView) => ['plaid-items', view] as const,
+  accountsWithInstitutions: (view: FinancialView) =>
+    ['accounts', 'with-institutions', view] as const,
   categories: ['categories'] as const,
   categoryGroups: ['category-groups'] as const,
   categoryTree: ['categories', 'tree'] as const,
@@ -66,9 +68,9 @@ export const queryKeys = {
   tagsWithUsage: ['tags', 'usage'] as const,
   transactionTagMap: (ids: string[]) =>
     ['transactions', 'tag-map', ids] as const,
-  transactions: (filters: TransactionFilters) =>
-    ['transactions', filters] as const,
-  transaction: (id: string) => ['transactions', 'detail', id] as const,
+  transactions: (filters: TransactionFilters, view: FinancialView) =>
+    ['transactions', view, filters] as const,
+  transaction: (id: string, view: FinancialView) => ['transactions', 'detail', view, id] as const,
   transactionSplits: (id: string) => ['transactions', 'splits', id] as const,
   transactionTags: (id: string) => ['transactions', 'tags', id] as const,
   transferCandidates: (id: string) =>
@@ -76,17 +78,19 @@ export const queryKeys = {
   transactionRules: ['transaction-rules'] as const,
   transactionRulePreview: (id: string) =>
     ['transaction-rules', 'preview', id] as const,
-  netWorth: (range: DateRange) => ['net-worth', range.start, range.end] as const,
-  earliestBalance: ['net-worth', 'earliest'] as const,
-  financialChart: (range: DateRange) =>
-    ['financial-chart', range.start, range.end] as const,
-  earliestFinancialActivity: ['financial-chart', 'earliest'] as const,
-  reportPeriod: (range: DateRange) =>
-    ['reports', range.start, range.end] as const,
-  properties: ['properties'] as const,
+  netWorth: (range: DateRange, view: FinancialView) =>
+    ['net-worth', view, range.start, range.end] as const,
+  earliestBalance: (view: FinancialView) => ['net-worth', 'earliest', view] as const,
+  financialChart: (range: DateRange, view: FinancialView) =>
+    ['financial-chart', view, range.start, range.end] as const,
+  earliestFinancialActivity: (view: FinancialView) => ['financial-chart', 'earliest', view] as const,
+  reportPeriod: (range: DateRange, view: FinancialView) =>
+    ['reports', view, range.start, range.end] as const,
+  properties: (view: FinancialView) => ['properties', view] as const,
   property: (accountId: string) => ['properties', accountId] as const,
-  budgetPlans: (month: string) => ['budget', 'plans', month] as const,
-  budgetSpending: (month: string) => ['budget', 'spending', month] as const,
+  budgetPlans: (month: string, view: FinancialView) => ['budget', 'plans', view, month] as const,
+  budgetSpending: (month: string, view: FinancialView) => ['budget', 'spending', view, month] as const,
+  budgetContributions: (month: string) => ['budget', 'contributions', month] as const,
 } as const;
 
 /** Reference data changes rarely; no need to refetch it on every focus. */
@@ -105,16 +109,16 @@ export const familyWorkspaceQuery = (client: MinteaClient) =>
     queryFn: () => fetchFamilyWorkspace(client),
   });
 
-export const accountsQuery = (client: MinteaClient) =>
+export const accountsQuery = (client: MinteaClient, view: FinancialView = 'my') =>
   queryOptions({
-    queryKey: queryKeys.accounts,
-    queryFn: () => fetchAccounts(client),
+    queryKey: queryKeys.accounts(view),
+    queryFn: () => fetchAccounts(client, view),
   });
 
-export const plaidItemsQuery = (client: MinteaClient) =>
+export const plaidItemsQuery = (client: MinteaClient, view: FinancialView = 'my') =>
   queryOptions({
-    queryKey: queryKeys.plaidItems,
-    queryFn: () => fetchPlaidItems(client),
+    queryKey: queryKeys.plaidItems(view),
+    queryFn: () => fetchPlaidItems(client, view),
     staleTime: REFERENCE_DATA_STALE_MS,
   });
 
@@ -122,13 +126,16 @@ export const plaidItemsQuery = (client: MinteaClient) =>
  * Accounts joined to their institutions. Kept as its own query so the two
  * halves stay independently cacheable while consumers get one list.
  */
-export const accountsWithInstitutionsQuery = (client: MinteaClient) =>
+export const accountsWithInstitutionsQuery = (
+  client: MinteaClient,
+  view: FinancialView = 'my',
+) =>
   queryOptions({
-    queryKey: queryKeys.accountsWithInstitutions,
+    queryKey: queryKeys.accountsWithInstitutions(view),
     queryFn: async () => {
       const [accounts, items] = await Promise.all([
-        fetchAccounts(client),
-        fetchPlaidItems(client),
+        fetchAccounts(client, view),
+        fetchPlaidItems(client, view),
       ]);
       return attachInstitutions(accounts, items);
     },
@@ -161,11 +168,31 @@ export const categoryTreeQuery = (client: MinteaClient) =>
     staleTime: REFERENCE_DATA_STALE_MS,
   });
 
-export const budgetPlansQuery = (client: MinteaClient, month: string) =>
-  queryOptions({ queryKey: queryKeys.budgetPlans(month), queryFn: () => fetchBudgetPlans(client, month) });
+export const budgetPlansQuery = (
+  client: MinteaClient,
+  month: string,
+  view: FinancialView = 'my',
+) =>
+  queryOptions({
+    queryKey: queryKeys.budgetPlans(month, view),
+    queryFn: () => fetchBudgetPlans(client, month),
+  });
 
-export const budgetSpendingQuery = (client: MinteaClient, month: string) =>
-  queryOptions({ queryKey: queryKeys.budgetSpending(month), queryFn: () => fetchBudgetSpending(client, month) });
+export const budgetSpendingQuery = (
+  client: MinteaClient,
+  month: string,
+  view: FinancialView = 'my',
+) =>
+  queryOptions({
+    queryKey: queryKeys.budgetSpending(month, view),
+    queryFn: () => fetchBudgetSpending(client, month, view),
+  });
+
+export const budgetContributionsQuery = (client: MinteaClient, month: string) =>
+  queryOptions({
+    queryKey: queryKeys.budgetContributions(month),
+    queryFn: () => fetchBudgetContributions(client, month),
+  });
 
 export const merchantsQuery = (client: MinteaClient) =>
   queryOptions({
@@ -209,7 +236,7 @@ export const transactionsQuery = (
   filters: TransactionFilters,
 ) =>
   infiniteQueryOptions({
-    queryKey: queryKeys.transactions(filters),
+    queryKey: queryKeys.transactions(filters, filters.view ?? 'my'),
     queryFn: ({ pageParam }) =>
       fetchTransactionsPage(client, { filters, page: pageParam }),
     initialPageParam: 0,
@@ -219,10 +246,14 @@ export const transactionsQuery = (
     maxPages: undefined,
   });
 
-export const transactionQuery = (client: MinteaClient, id: string) =>
+export const transactionQuery = (
+  client: MinteaClient,
+  id: string,
+  view: FinancialView = 'my',
+) =>
   queryOptions({
-    queryKey: queryKeys.transaction(id),
-    queryFn: () => fetchTransaction(client, id),
+    queryKey: queryKeys.transaction(id, view),
+    queryFn: () => fetchTransaction(client, id, view),
   });
 
 export const transactionSplitsQuery = (client: MinteaClient, id: string) =>
@@ -258,46 +289,58 @@ export const transactionRulePreviewQuery = (
     queryFn: () => fetchTransactionRulePreview(client, transactionId),
   });
 
-export const netWorthQuery = (client: MinteaClient, range: DateRange) =>
+export const netWorthQuery = (
+  client: MinteaClient,
+  range: DateRange,
+  view: FinancialView = 'my',
+) =>
   queryOptions({
-    queryKey: queryKeys.netWorth(range),
-    queryFn: () => fetchNetWorthSeries(client, range),
+    queryKey: queryKeys.netWorth(range, view),
+    queryFn: () => fetchNetWorthSeries(client, range, view),
   });
 
-export const earliestBalanceQuery = (client: MinteaClient) =>
+export const earliestBalanceQuery = (client: MinteaClient, view: FinancialView = 'my') =>
   queryOptions({
-    queryKey: queryKeys.earliestBalance,
-    queryFn: () => fetchEarliestBalanceDate(client),
+    queryKey: queryKeys.earliestBalance(view),
+    queryFn: () => fetchEarliestBalanceDate(client, view),
     staleTime: REFERENCE_DATA_STALE_MS,
   });
 
 export const financialChartQuery = (
   client: MinteaClient,
   range: DateRange,
+  view: FinancialView = 'my',
 ) =>
   queryOptions({
-    queryKey: queryKeys.financialChart(range),
-    queryFn: () => fetchFinancialChartSeries(client, range),
+    queryKey: queryKeys.financialChart(range, view),
+    queryFn: () => fetchFinancialChartSeries(client, range, view),
   });
 
-export const earliestFinancialActivityQuery = (client: MinteaClient) =>
+export const earliestFinancialActivityQuery = (
+  client: MinteaClient,
+  view: FinancialView = 'my',
+) =>
   queryOptions({
-    queryKey: queryKeys.earliestFinancialActivity,
-    queryFn: () => fetchEarliestFinancialActivityDate(client),
+    queryKey: queryKeys.earliestFinancialActivity(view),
+    queryFn: () => fetchEarliestFinancialActivityDate(client, view),
     staleTime: REFERENCE_DATA_STALE_MS,
   });
 
 /** One period's transactions plus the reference data a breakdown needs. */
-export const reportPeriodQuery = (client: MinteaClient, range: DateRange) =>
+export const reportPeriodQuery = (
+  client: MinteaClient,
+  range: DateRange,
+  view: FinancialView = 'my',
+) =>
   queryOptions({
-    queryKey: queryKeys.reportPeriod(range),
-    queryFn: () => fetchReportPeriod(client, range),
+    queryKey: queryKeys.reportPeriod(range, view),
+    queryFn: () => fetchReportPeriod(client, range, view),
   });
 
-export const propertiesQuery = (client: MinteaClient) =>
+export const propertiesQuery = (client: MinteaClient, view: FinancialView = 'my') =>
   queryOptions({
-    queryKey: queryKeys.properties,
-    queryFn: () => fetchProperties(client),
+    queryKey: queryKeys.properties(view),
+    queryFn: () => fetchProperties(client, view),
     staleTime: REFERENCE_DATA_STALE_MS,
   });
 

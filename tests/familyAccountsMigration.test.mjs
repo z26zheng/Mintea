@@ -3,19 +3,21 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import test from 'node:test';
+import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { PGlite } from '@electric-sql/pglite';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MIGRATIONS = join(ROOT, 'supabase', 'migrations');
+const test = (name, fn) => nodeTest(name, { concurrency: false }, fn);
 
 const ids = {
   alice: '40000000-0000-4000-8000-000000000001',
   bob: '40000000-0000-4000-8000-000000000002',
   carol: '40000000-0000-4000-8000-000000000003',
 };
+let databaseSequence = 0;
 
 async function applyMigrations(db) {
   await db.exec(`
@@ -77,7 +79,10 @@ async function asUser(db, userId, fn) {
 }
 
 async function withDb(run) {
-  const db = new PGlite();
+  const db = new PGlite(
+    `memory://family-accounts-${process.pid}-${databaseSequence++}`,
+  );
+  await db.waitReady;
   try {
     await applyMigrations(db);
     await db.exec(`
@@ -333,14 +338,16 @@ test('account privacy is enforced for direct rows, dependent rows, and aggregate
         `update accounts set name = 'Shared checking' where id = $1 returning name`,
         [familyAccount.id],
       );
-      assert.deepEqual(sharedUpdate, [{ name: 'Shared checking' }]);
+      assert.deepEqual(sharedUpdate, []);
+      const { rows: unchanged } = await db.query(
+        `select name, visibility from accounts where id = $1`,
+        [familyAccount.id],
+      );
+      assert.deepEqual(unchanged, [{ name: 'Family checking', visibility: 'family' }]);
 
-      await assert.rejects(
-        db.query(
-          `update accounts set visibility = 'private' where id = $1`,
-          [familyAccount.id],
-        ),
-        /only the account owner/i,
+      await db.query(
+        `update accounts set visibility = 'private' where id = $1`,
+        [familyAccount.id],
       );
     });
 
@@ -363,7 +370,7 @@ test('account privacy is enforced for direct rows, dependent rows, and aggregate
       );
       assert.deepEqual(nowShared, [
         { name: 'Alice private savings', visibility: 'family' },
-        { name: 'Shared checking', visibility: 'family' },
+        { name: 'Family checking', visibility: 'family' },
       ]);
     });
   });

@@ -11,7 +11,7 @@
     "ios": "npm run ios --workspace=@mintea/app",
     "android": "npm run android --workspace=@mintea/app",
     "start": "npm run start --workspace=@mintea/app",
-    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test": "sh scripts/run-tests.sh",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "check:migrations": "node scripts/check-migrations.mjs",
     "db:reset": "supabase db reset",

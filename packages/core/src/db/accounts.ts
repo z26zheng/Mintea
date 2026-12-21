@@ -10,23 +10,45 @@ import type {
 import type { AccountWithInstitution } from '../domain/accounts';
 import { isAssetType } from '../domain/accounts';
 import { toIsoDateInTimeZone, type IsoDate } from '../domain/dates';
+import type { FinancialView } from '../domain/familyView';
 
 export async function fetchAccounts(
   client: MinteaClient,
+  view: FinancialView = 'my',
 ): Promise<AccountRow[]> {
-  return unwrap(
-    await client
+  let query = client
       .from('accounts')
       .select('*')
       .is('deleted_at', null)
       .order('display_order', { ascending: true })
-      .order('name', { ascending: true }),
-  );
+      .order('name', { ascending: true });
+  if (view === 'family') query = query.eq('visibility', 'family');
+  return unwrap(await query);
 }
 
 export async function fetchPlaidItems(
   client: MinteaClient,
+  view: FinancialView = 'my',
 ): Promise<PlaidItemRow[]> {
+  if (view === 'family') {
+    const accounts = unwrap(
+      await client
+        .from('accounts')
+        .select('plaid_item_id')
+        .eq('visibility', 'family')
+        .is('deleted_at', null)
+        .not('plaid_item_id', 'is', null),
+    );
+    const itemIds = [
+      ...new Set(
+        accounts
+          .map((row) => row.plaid_item_id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    if (itemIds.length === 0) return [];
+    return unwrap(await client.from('plaid_items').select('*').in('id', itemIds));
+  }
   return unwrap(await client.from('plaid_items').select('*'));
 }
 

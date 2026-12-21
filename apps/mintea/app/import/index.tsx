@@ -19,6 +19,7 @@ import {
 } from "@mintea/core";
 
 import { useClient } from "../../lib/auth";
+import { useFamilyView } from "../../lib/familyView";
 import { useBreakpoint } from "../../lib/breakpoints";
 import { useDismiss } from "../../lib/useDismiss";
 import { useTheme } from "../../lib/theme";
@@ -84,9 +85,10 @@ function Import() {
   const dismiss = useDismiss("/(tabs)/settings");
   const { isLarge } = useBreakpoint();
   const { colors } = useTheme();
+  const { view } = useFamilyView();
 
   const profile = useQuery(profileQuery(client));
-  const accounts = useQuery(accountsQuery(client));
+  const accounts = useQuery(accountsQuery(client, view));
 
   const [fileName, setFileName] = useState<string | null>(null);
   const [grid, setGrid] = useState<string[][] | null>(null);

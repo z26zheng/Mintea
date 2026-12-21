@@ -15,6 +15,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../../lib/auth';
+import { useFamilyView } from '../../lib/familyView';
 import { useTheme } from '../../lib/theme';
 import {
   Card,
@@ -36,17 +37,18 @@ export default function Accounts() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { colors } = useTheme();
+  const { view } = useFamilyView();
 
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [hideZeroBalances, setHideZeroBalances] = useState(false);
 
-  const accounts = useQuery(accountsWithInstitutionsQuery(client));
+  const accounts = useQuery(accountsWithInstitutionsQuery(client, view));
 
   // A property's address is far more identifying than "Manual", which is all
   // the generic subtitle can say about it.
-  const properties = useQuery(propertiesQuery(client));
+  const properties = useQuery(propertiesQuery(client, view));
   const addressByAccount = new Map(
     (properties.data ?? []).map((property) => [
       property.account_id,

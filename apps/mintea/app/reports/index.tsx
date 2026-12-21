@@ -15,6 +15,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../../lib/auth';
+import { useFamilyView } from '../../lib/familyView';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
 import { useDismiss } from '../../lib/useDismiss';
@@ -31,6 +32,7 @@ import {
   SegmentedControl,
   Skeleton,
 } from '../../components/ui';
+import { FamilyViewSwitcher } from '../../components/FamilyViewSwitcher';
 import { RequireAuth } from '../../components/RequireAuth';
 
 type Period = 'thisMonth' | 'lastMonth' | 'last3' | 'ytd';
@@ -221,6 +223,7 @@ function Reports() {
   const dismiss = useDismiss('/' as Href);
   const { isLarge } = useBreakpoint();
   const { colors } = useTheme();
+  const { view } = useFamilyView();
 
   const profile = useQuery(profileQuery(client));
   const [period, setPeriod] = useState<Period>('thisMonth');
@@ -231,8 +234,8 @@ function Reports() {
   });
   const bounds = useMemo(() => boundsFor(period, todayIso), [period, todayIso]);
 
-  const current = useQuery(reportPeriodQuery(client, bounds.current));
-  const previous = useQuery(reportPeriodQuery(client, bounds.previous));
+  const current = useQuery(reportPeriodQuery(client, bounds.current, view));
+  const previous = useQuery(reportPeriodQuery(client, bounds.previous, view));
 
   const report = useMemo(() => {
     if (!current.data) return null;
@@ -270,6 +273,7 @@ function Reports() {
         subtitle="Income, spending, and where your money went"
         onClose={dismiss}
       />
+      <FamilyViewSwitcher />
 
       <ScrollView
         contentContainerClassName="pb-20"

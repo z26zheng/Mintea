@@ -19,6 +19,7 @@ export * from './domain/property';
 export * from './domain/tags';
 export * from './domain/authLink';
 export * from './domain/secureChunks';
+export * from './domain/familyView';
 
 export * from './db/client';
 export * from './domain/categoryGroups';

@@ -34,6 +34,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../../lib/auth';
+import { useFamilyView } from '../../lib/familyView';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
 import {
@@ -183,14 +184,15 @@ export default function Dashboard() {
   const queryClient = useQueryClient();
   const { colors } = useTheme();
   const { isCompact, isLarge } = useBreakpoint();
+  const { view } = useFamilyView();
 
   const [preset, setPreset] = useState<RangePreset>('6M');
   const [metric, setMetric] = useState<FinancialMetric>('netWorth');
   const [chartType, setChartType] = useState<FinancialChartType>('line');
   const [refreshing, setRefreshing] = useState(false);
 
-  const accounts = useQuery(accountsWithInstitutionsQuery(client));
-  const earliest = useQuery(earliestFinancialActivityQuery(client));
+  const accounts = useQuery(accountsWithInstitutionsQuery(client, view));
+  const earliest = useQuery(earliestFinancialActivityQuery(client, view));
   const profile = useQuery(profileQuery(client));
   const reportingToday = toIsoDateInTimeZone(
     new Date(),
@@ -206,15 +208,15 @@ export default function Dashboard() {
     [preset, earliest.data, reportingToday],
   );
 
-  const financialHistory = useQuery(financialChartQuery(client, range));
+  const financialHistory = useQuery(financialChartQuery(client, range, view));
 
-  const recent = useInfiniteQuery(transactionsQuery(client, {}));
+  const recent = useInfiniteQuery(transactionsQuery(client, { view }));
   const categories = useQuery(categoriesQuery(client));
   const merchants = useQuery(merchantsQuery(client));
-  const allAccounts = useQuery(accountsQuery(client));
+  const allAccounts = useQuery(accountsQuery(client, view));
 
   const reviewQueue = useInfiniteQuery(
-    transactionsQuery(client, { needsReview: true }),
+    transactionsQuery(client, { needsReview: true, view }),
   );
 
   const transactions = useMemo(() => {

@@ -12,6 +12,7 @@ import {
 } from "@mintea/core";
 
 import { useClient } from "../../lib/auth";
+import { useFamilyView } from "../../lib/familyView";
 import { useBreakpoint } from "../../lib/breakpoints";
 import { useDismiss } from "../../lib/useDismiss";
 import { useTheme } from "../../lib/theme";
@@ -56,7 +57,8 @@ function DuplicateAccounts() {
   const queryClient = useQueryClient();
   const { isLarge } = useBreakpoint();
   const { colors } = useTheme();
-  const accounts = useQuery(accountsWithInstitutionsQuery(client));
+  const { view } = useFamilyView();
+  const accounts = useQuery(accountsWithInstitutionsQuery(client, view));
   const [keepByCandidate, setKeepByCandidate] = useState<
     Record<string, string>
   >({});

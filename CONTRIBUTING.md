@@ -130,8 +130,11 @@ The free tier needs no card — see the README's *Real estate* section.
 npm test
 ```
 
-Tests run with `node --experimental-strip-types --test tests/*.test.mjs`, importing
-TypeScript source directly. That imposes one non-obvious constraint: **a module
+Tests run with `sh scripts/run-tests.sh`, which launches each test file in a
+separate serial Node process. Migration suites also opt into serial subtests and
+use distinct in-memory PGlite database names, keeping those databases isolated
+and deterministic. The tests import TypeScript source directly. That
+imposes one non-obvious constraint: **a module
 imported by a test may not have relative *runtime* imports** — Node's ESM resolver
 wants file extensions the type-stripper doesn't add, so they fail with
 `ERR_MODULE_NOT_FOUND` on an extensionless path. `import type` is fine (it's stripped

@@ -103,6 +103,7 @@ const baseTransaction: TransactionRow = {
   is_pending: false,
   is_hidden: false,
   needs_review: false,
+  review_assignee_user_id: null,
   date_overridden: false,
   amount_overridden: false,
   merchant_overridden: false,

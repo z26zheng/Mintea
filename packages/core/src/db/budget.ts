@@ -6,6 +6,7 @@ import {
   isBudgetSpendingTransaction,
 } from '../domain/reports';
 import type { BudgetCategoryPlanRow } from '../types/database';
+import type { FinancialView } from '../domain/familyView';
 
 /** The amount spent in each category for one reporting month (positive cents). */
 export type BudgetCategorySpend = { categoryId: string; spentCents: number };
@@ -25,6 +26,7 @@ export async function fetchBudgetPlans(
 export async function fetchBudgetSpending(
   client: MinteaClient,
   month: string,
+  view: FinancialView = 'my',
 ): Promise<BudgetCategorySpend[]> {
   const start = budgetMonth(month);
   const year = Number(start.slice(0, 4));
@@ -35,6 +37,17 @@ export async function fetchBudgetSpending(
     unwrap(await client.from('category_groups').select('id, type')),
   ]);
   const groupTypeByCategoryId = buildGroupTypeByCategoryId(categories, groups);
+  const visibleAccountIds =
+    view === 'family'
+      ? unwrap(
+          await client
+            .from('accounts')
+            .select('id')
+            .eq('visibility', 'family')
+            .is('deleted_at', null),
+        ).map((account) => account.id)
+      : undefined;
+  if (view === 'family' && visibleAccountIds?.length === 0) return [];
   // PostgREST caps every response at 1000 rows. Budget totals must never
   // silently report that a high-volume month is under plan.
   const rows: Array<{
@@ -46,8 +59,7 @@ export async function fetchBudgetSpending(
   }> = [];
   const PAGE = 1000;
   for (let offset = 0; ; offset += PAGE) {
-    const page = unwrap(
-      await client
+    let pageQuery = client
       .from('transactions')
       .select('category_id, amount_cents, parent_id, has_splits, transfer_pair_id')
       .gte('date', start)
@@ -56,10 +68,13 @@ export async function fetchBudgetSpending(
       .eq('is_hidden', false)
       .eq('is_pending', false)
       .lt('amount_cents', 0)
-      .not('category_id', 'is', null)
-      .order('date', { ascending: false })
-      .order('id', { ascending: false })
-      .range(offset, offset + PAGE - 1),
+      .not('category_id', 'is', null);
+    if (visibleAccountIds) pageQuery = pageQuery.in('account_id', visibleAccountIds);
+    const page = unwrap(
+      await pageQuery
+        .order('date', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, offset + PAGE - 1),
     );
     rows.push(...page);
     if (page.length < PAGE) break;

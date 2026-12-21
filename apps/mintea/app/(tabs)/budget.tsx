@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import {
   budgetProgress,
+  budgetContributionsQuery,
   budgetSpendingQuery,
   budgetTotal,
   categoriesQuery,
@@ -12,11 +13,13 @@ import {
   fetchBudgetPlans,
   profileQuery,
   queryKeys,
+  recordBudgetContribution,
   saveBudgetPlan,
   toIsoDateInTimeZone,
 } from '@mintea/core';
 
 import { useClient } from '../../lib/auth';
+import { useFamilyView } from '../../lib/familyView';
 import { useTheme } from '../../lib/theme';
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, EmptyState, ErrorNotice, Money, PageHeader, Screen, Skeleton } from '../../components/ui';
@@ -37,18 +40,21 @@ function Budget() {
   const client = useClient();
   const queryClient = useQueryClient();
   const { colors } = useTheme();
+  const { view } = useFamilyView();
   const [month, setMonth] = useState(currentMonth);
   const initializedMonth = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [copyNotice, setCopyNotice] = useState<string | null>(null);
+  const [contributionDrafts, setContributionDrafts] = useState<Record<string, string>>({});
   const profile = useQuery(profileQuery(client));
   const categories = useQuery(categoriesQuery(client));
   const plans = useQuery({
-    queryKey: queryKeys.budgetPlans(month),
+    queryKey: queryKeys.budgetPlans(month, view),
     queryFn: () => fetchBudgetPlans(client, month),
   });
-  const spending = useQuery(budgetSpendingQuery(client, month));
+  const spending = useQuery(budgetSpendingQuery(client, month, view));
+  const contributions = useQuery(budgetContributionsQuery(client, month));
 
   useEffect(() => {
     if (profile.data && !initializedMonth.current) {
@@ -58,8 +64,9 @@ function Budget() {
   }, [profile.data]);
 
   const refresh = () => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.budgetPlans(month) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.budgetSpending(month) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.budgetPlans(month, view) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.budgetSpending(month, view) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.budgetContributions(month) });
   };
   const save = useMutation({
     mutationFn: (input: { householdId: string; categoryId: string; month: string; plannedCents: number }) => saveBudgetPlan(client, input),
@@ -84,6 +91,14 @@ function Budget() {
     mutationFn: (id: string) => {
       if (!profile.data) throw new Error('Profile not loaded yet');
       return deleteBudgetPlan(client, id);
+    },
+    onSuccess: refresh,
+  });
+  const contribute = useMutation({
+    mutationFn: (input: { planId: string; amount: string }) => {
+      const amountCents = Math.round(Number(input.amount.replace(/[$,\s]/g, '')) * 100);
+      if (!Number.isFinite(amountCents) || amountCents < 0) throw new Error('Enter a valid contribution');
+      return recordBudgetContribution(client, { planId: input.planId, amountCents });
     },
     onSuccess: refresh,
   });
@@ -158,6 +173,35 @@ function Budget() {
       </View>
       {loading ? <View className="gap-3 px-4">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-24" rounded="2xl" />)}</View> : null}
       {error ? <ErrorNotice message={error.message} onRetry={refresh} /> : null}
+      {!loading && !error && (plans.data ?? []).length > 0 ? (
+        <Card className="mx-4 mb-5 p-4">
+          <Text className="text-xs font-semibold uppercase tracking-wider text-mint-700 dark:text-mint-300">Shared budget contributions</Text>
+          <Text className="mt-1 text-sm text-ink-500 dark:text-ink-400">Each member can record their contribution to a shared plan. Contributions are attributed by member and do not change the planned amount.</Text>
+          <View className="mt-4 gap-3">
+            {(plans.data ?? []).map((plan) => {
+              const category = categories.data?.find((item) => item.id === plan.category_id);
+              const rows = (contributions.data ?? []).filter((item) => item.plan_id === plan.id);
+              return (
+                <View key={plan.id} className="rounded-xl border border-ink-200 p-3 dark:border-ink-800">
+                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{category?.icon} {category?.name ?? 'Budget category'}</Text>
+                  {rows.map((row) => <Text key={row.user_id} className="mt-1 text-xs text-ink-500 dark:text-ink-400">{row.display_name || row.email || 'Member'} · <Money cents={row.amount_cents} size="sm" /></Text>)}
+                  <View className="mt-2 flex-row items-center gap-2">
+                    <TextInput
+                      value={contributionDrafts[plan.id] ?? ''}
+                      onChangeText={(value) => setContributionDrafts((current) => ({ ...current, [plan.id]: value }))}
+                      keyboardType="decimal-pad"
+                      placeholder="0.00"
+                      accessibilityLabel={`Contribution for ${category?.name ?? 'budget category'}`}
+                      className="min-w-0 flex-1 rounded-lg border border-ink-300 bg-white px-3 py-2 text-sm text-ink-900 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
+                    />
+                    <Button label="Save" onPress={() => contribute.mutate({ planId: plan.id, amount: contributionDrafts[plan.id] ?? '' })} loading={contribute.isPending} className="px-3" />
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </Card>
+      ) : null}
       {!loading && !error ? <View className="gap-3 px-4 pb-8">
         {rows.length === 0 ? <EmptyState icon="wallet-outline" title="Start your monthly plan" message="Pick the categories you want to plan for, then add an amount." /> : rows.map(({ category, plan, progress }) => {
           const editing = editingId === category.id;

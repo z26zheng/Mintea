@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import test from 'node:test';
+import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { PGlite } from '@electric-sql/pglite';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MIGRATIONS = join(ROOT, 'supabase', 'migrations');
+const test = (name, fn) => nodeTest(name, { concurrency: false }, fn);
 
 const ids = {
   user: '00000000-0000-4000-8000-000000000001',
@@ -30,6 +31,7 @@ const ids = {
   destinationSameAccountTransfer:
     '00000000-0000-4000-8000-000000000018',
 };
+let databaseSequence = 0;
 
 async function applyMigrations(db) {
   await db.exec(`
@@ -325,7 +327,10 @@ async function seedMergeScenario(db) {
 }
 
 test('data-trust migration executes and preserves merge invariants', async () => {
-  const db = new PGlite();
+  const db = new PGlite(
+    `memory://data-trust-${process.pid}-${databaseSequence++}`,
+  );
+  await db.waitReady;
   await db.waitReady;
 
   try {
@@ -495,7 +500,10 @@ test('data-trust migration executes and preserves merge invariants', async () =>
 });
 
 test('transfer matching is symmetric, guarded, and reversible', async () => {
-  const db = new PGlite();
+  const db = new PGlite(
+    `memory://data-trust-${process.pid}-${databaseSequence++}`,
+  );
+  await db.waitReady;
   await db.waitReady;
 
   try {

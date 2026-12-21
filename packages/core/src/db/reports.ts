@@ -12,6 +12,7 @@ import {
 } from './transactions';
 import type { CategoryRow, CategoryGroupRow, TransactionRow } from '../types/database';
 import type { DateRange } from '../domain/dates';
+import type { FinancialView } from '../domain/familyView';
 
 /** PostgREST caps a response at 1000 rows regardless of what we ask for. */
 const PAGE = 1000;
@@ -40,6 +41,7 @@ export type ReportPeriodData = {
 export async function fetchReportPeriod(
   client: MinteaClient,
   range: DateRange,
+  view: FinancialView = 'my',
 ): Promise<ReportPeriodData> {
   const rows: TransactionRow[] = [];
   let truncated = false;
@@ -47,6 +49,7 @@ export async function fetchReportPeriod(
   for (let page = 0; ; page += 1) {
     const result = await fetchTransactionsPage(client, {
       filters: {
+        view,
         startDate: range.start,
         endDate: range.end,
         includeSplitChildren: true,
@@ -68,7 +71,7 @@ export async function fetchReportPeriod(
     fetchCategories(client),
     fetchCategoryGroups(client),
     fetchMerchants(client),
-    fetchAccounts(client),
+    fetchAccounts(client, view),
   ]);
 
   return {

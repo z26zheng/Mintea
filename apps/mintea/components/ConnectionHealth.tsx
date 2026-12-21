@@ -10,6 +10,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../lib/auth';
+import { useFamilyView } from '../lib/familyView';
 import { Badge } from './ui';
 
 export const CONNECTION_TONE: Record<
@@ -53,7 +54,8 @@ export function ConnectionDetail({ health }: { health: ConnectionHealth }) {
 export function ConnectionsBanner({ now }: { now?: Date }) {
   const client = useClient();
   const router = useRouter();
-  const items = useQuery(plaidItemsQuery(client));
+  const { view } = useFamilyView();
+  const items = useQuery(plaidItemsQuery(client, view));
 
   const summary = summarizeConnections(items.data ?? [], now ?? new Date());
   if (!summary.message) return null;

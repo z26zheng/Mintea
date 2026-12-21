@@ -5,11 +5,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery,
+  assignTransactionReview,
   categoriesQuery,
   deleteTransaction,
   divideCents,
   formatFullDate,
   formatMoney,
+  familyWorkspaceQuery,
   isValidIsoDate,
   linkTransferPair,
   merchantsQuery,
@@ -34,6 +36,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../../lib/auth';
+import { useFamilyView } from '../../lib/familyView';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
 import {
@@ -70,8 +73,9 @@ function TransactionDetail() {
   const queryClient = useQueryClient();
   const { colors } = useTheme();
   const { isLarge } = useBreakpoint();
+  const { view } = useFamilyView();
 
-  const transaction = useQuery(transactionQuery(client, id));
+  const transaction = useQuery(transactionQuery(client, id, view));
   const splits = useQuery(transactionSplitsQuery(client, id));
   const categories = useQuery(categoriesQuery(client));
   const merchants = useQuery(merchantsQuery(client));
@@ -101,13 +105,14 @@ function TransactionDetail() {
     enabled: canSearchForTransfer,
   });
   const pairedTransaction = useQuery({
-    ...transactionQuery(client, pairedId),
+    ...transactionQuery(client, pairedId, view),
     enabled: Boolean(pairedId),
   });
   const accounts = useQuery({
-    ...accountsQuery(client),
+    ...accountsQuery(client, view),
     enabled: Boolean(pairedId),
   });
+  const family = useQuery(familyWorkspaceQuery(client));
 
   const [description, setDescription] = useState('');
   const [date, setDate] = useState('');
@@ -259,6 +264,14 @@ function TransactionDetail() {
     mutationFn: (patch: { is_hidden?: boolean; needs_review?: boolean }) =>
       updateTransaction(client, id, patch),
     onSuccess: () => queryClient.invalidateQueries(),
+  });
+
+  const assignReview = useMutation({
+    mutationFn: (assigneeUserId: string | null) =>
+      assignTransactionReview(client, { transactionId: id, assigneeUserId }),
+    onSuccess: () => queryClient.invalidateQueries(),
+    onError: (caught) =>
+      setError(caught instanceof Error ? caught.message : 'Could not assign review'),
   });
 
   const remove = useMutation({
@@ -899,6 +912,27 @@ function TransactionDetail() {
             }
           />
         </Card>
+
+        {record.needs_review && family.data?.members.length ? (
+          <Card className="mt-4 overflow-hidden">
+            <SettingRow
+              label="Review assignment"
+              description="Give a family member ownership of this review task."
+              leading={<IconBadge name="person-add-outline" size={34} />}
+              right={<Text className="text-xs text-ink-500 dark:text-ink-400">{record.review_assignee_user_id ? family.data.members.find((member) => member.user_id === record.review_assignee_user_id)?.display_name || 'Assigned' : 'Unassigned'}</Text>}
+            />
+            <View className="border-t border-ink-100 p-3 dark:border-ink-800">
+              <SegmentedControl
+                options={[
+                  { value: 'none', label: 'Unassigned' },
+                  ...family.data.members.map((member) => ({ value: member.user_id, label: member.display_name || member.email })),
+                ]}
+                value={record.review_assignee_user_id ?? 'none'}
+                onChange={(value) => assignReview.mutate(value === 'none' ? null : value)}
+              />
+            </View>
+          </Card>
+        ) : null}
 
         <View className="mt-8">
           {confirmingRemove ? (

@@ -18,6 +18,7 @@ import {
 } from "@mintea/core";
 
 import { useAuth, useClient } from "../../lib/auth";
+import { useFamilyView } from "../../lib/familyView";
 import { useBreakpoint } from "../../lib/breakpoints";
 import { useTheme } from "../../lib/theme";
 import type { ThemePreference } from "../../lib/themePreference";
@@ -101,6 +102,7 @@ export default function Settings() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { session, signOut } = useAuth();
+  const { view } = useFamilyView();
   const { isLarge } = useBreakpoint();
   const {
     colors,
@@ -110,7 +112,7 @@ export default function Settings() {
   } = useTheme();
 
   const profile = useQuery(profileQuery(client));
-  const items = useQuery(plaidItemsQuery(client));
+  const items = useQuery(plaidItemsQuery(client, view));
   const deviceTimeZone = getDeviceTimeZone();
 
   const [error, setError] = useState<string | null>(null);

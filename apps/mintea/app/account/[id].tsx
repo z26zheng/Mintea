@@ -17,6 +17,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth, useClient } from '../../lib/auth';
+import { useFamilyView } from '../../lib/familyView';
 import { useTheme } from '../../lib/theme';
 import {
   Badge,
@@ -43,8 +44,9 @@ function AccountDetail() {
   const dismiss = useDismiss('/(tabs)/accounts');
   const queryClient = useQueryClient();
   const { colors } = useTheme();
+  const { view } = useFamilyView();
 
-  const accounts = useQuery(accountsWithInstitutionsQuery(client));
+  const accounts = useQuery(accountsWithInstitutionsQuery(client, view));
   const account = accounts.data?.find((candidate) => candidate.id === id);
 
   const [name, setName] = useState('');
@@ -315,6 +317,7 @@ function AccountDetail() {
               <Switch
                 value={account.is_hidden}
                 onValueChange={(value) => toggle.mutate({ is_hidden: value })}
+                disabled={!ownsAccount}
                 trackColor={{ true: colors.accent }}
               />
             }
@@ -329,6 +332,7 @@ function AccountDetail() {
                 onValueChange={(value) =>
                   toggle.mutate({ include_in_net_worth: value })
                 }
+                disabled={!ownsAccount}
                 trackColor={{ true: colors.accent }}
               />
             }
@@ -336,7 +340,15 @@ function AccountDetail() {
         </Card>
 
         <View className="mt-8">
-          {destructiveAction ? (
+          {!ownsAccount ? (
+            <Card className="mb-3 border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
+              <Text className="text-sm font-semibold text-amber-900 dark:text-amber-100">
+                Only the account owner can change privacy, hide, remove, or disconnect this account.
+              </Text>
+            </Card>
+          ) : null}
+          {ownsAccount ? (
+          destructiveAction ? (
             <Card className="p-4 border-red-300 dark:border-red-900">
               <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
                 {destructiveAction === 'institution'
@@ -404,7 +416,8 @@ function AccountDetail() {
                 />
               ) : null}
             </View>
-          )}
+          )
+          ) : null}
         </View>
       </ScrollView>
     </Screen>

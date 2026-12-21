@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import * as Linking from 'expo-linking';
+import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import {
   createFamilyInvitation,
+  enableFamilySharing,
+  fetchFamilyAccounts,
+  fetchFamilyActivity,
   familyWorkspaceQuery,
   renameFamily,
   revokeFamilyInvitation,
@@ -53,9 +57,18 @@ function inviteMailto(email: string, link: string): string {
 function FamilySettings() {
   const client = useClient();
   const queryClient = useQueryClient();
+  const router = useRouter();
   const { session } = useAuth();
   const dismiss = useDismiss('/(tabs)/settings');
   const family = useQuery(familyWorkspaceQuery(client));
+  const familyAccounts = useQuery({
+    queryKey: ['family', 'accounts'],
+    queryFn: () => fetchFamilyAccounts(client),
+  });
+  const activity = useQuery({
+    queryKey: ['family', 'activity'],
+    queryFn: () => fetchFamilyActivity(client),
+  });
 
   const [familyName, setFamilyName] = useState('');
   const [email, setEmail] = useState('');
@@ -128,6 +141,22 @@ function FamilySettings() {
     },
     onError: (caught) =>
       setError(caught instanceof Error ? caught.message : 'Could not update the family role'),
+  });
+
+  const sharing = useMutation({
+    mutationFn: (mode: 'share_all' | 'choose_one_by_one') =>
+      enableFamilySharing(client, mode),
+    onSuccess: async (count) => {
+      setNotice(
+        count > 0
+          ? `${count} account${count === 1 ? '' : 's'} now shared with the family.`
+          : 'No private accounts needed changing.',
+      );
+      await queryClient.invalidateQueries({ queryKey: ['family'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+    },
+    onError: (caught) =>
+      setError(caught instanceof Error ? caught.message : 'Could not update sharing'),
   });
 
   const submitInvite = () => {
@@ -217,6 +246,65 @@ function FamilySettings() {
           ) : null}
         </Card>
 
+        {isOwner ? (
+          <Card className="border-mint-200 bg-mint-50 p-4 dark:border-mint-900 dark:bg-mint-950/40">
+            <Text className="text-base font-semibold text-mint-900 dark:text-mint-100">
+              Choose what the family can see
+            </Text>
+            <Text className="mt-1 text-sm leading-5 text-mint-800 dark:text-mint-200">
+              Sharing is per account. You can share all of your current accounts now or keep them private and choose individually from each account.
+            </Text>
+            <View className="mt-4 gap-2 sm:flex-row">
+              <Button
+                label="Share all my accounts"
+                onPress={() => sharing.mutate('share_all')}
+                loading={sharing.isPending}
+              />
+              <Button
+                label="Choose one by one"
+                variant="secondary"
+                onPress={() => {
+                  setNotice('Choose Family or Private from any account to finish setup.');
+                }}
+              />
+            </View>
+          </Card>
+        ) : null}
+
+        <View>
+          <View className="mb-3 flex-row items-center gap-3">
+            <IconBadge name="wallet-outline" size={38} />
+            <View className="min-w-0 flex-1">
+              <Text className="text-xs font-semibold uppercase tracking-wider text-mint-700 dark:text-mint-300">
+                Account ownership
+              </Text>
+              <Text className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">
+                Every account has one steward. Only that person can change privacy or disconnect it.
+              </Text>
+            </View>
+          </View>
+          <Card className="overflow-hidden">
+            {(familyAccounts.data ?? []).map((account, index) => (
+              <View key={account.id}>
+                {index > 0 ? <Divider /> : null}
+                <View className="flex-row items-center gap-3 px-4 py-3">
+                  <IconBadge name={account.is_manual ? 'create-outline' : 'business-outline'} size={34} />
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{account.name}</Text>
+                    <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
+                      {account.owner_display_name || account.owner_email || 'Account owner'} · {account.visibility === 'family' ? 'Family' : 'Private'}
+                    </Text>
+                  </View>
+                  <Badge label={account.visibility === 'family' ? 'Family' : 'Private'} tone={account.visibility === 'family' ? 'accent' : 'neutral'} />
+                </View>
+              </View>
+            ))}
+            {(familyAccounts.data ?? []).length === 0 ? (
+              <Text className="p-4 text-sm text-ink-500 dark:text-ink-400">No accounts are available to attribute yet.</Text>
+            ) : null}
+          </Card>
+        </View>
+
         <View>
           <View className="mb-3 flex-row items-center gap-3">
             <IconBadge name="people-circle-outline" size={38} />
@@ -255,20 +343,35 @@ function FamilySettings() {
                       </Text>
                     </View>
                     {isOwner && !memberIsCurrentUser ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`${nextRole === 'owner' ? 'Make' : 'Make'} ${member.email} ${nextRole}`}
-                        disabled={changeRole.isPending}
-                        onPress={() => {
-                          setError(null);
-                          changeRole.mutate({ userId: member.user_id, role: nextRole });
-                        }}
-                        className="rounded-lg px-2 py-2"
-                      >
-                        <Text className="text-xs font-semibold text-mint-600 dark:text-mint-400">
-                          {nextRole === 'owner' ? 'Make owner' : 'Make member'}
-                        </Text>
-                      </Pressable>
+                      <View className="items-end">
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${nextRole === 'owner' ? 'Make' : 'Make'} ${member.email} ${nextRole}`}
+                          disabled={changeRole.isPending}
+                          onPress={() => {
+                            setError(null);
+                            changeRole.mutate({ userId: member.user_id, role: nextRole });
+                          }}
+                          className="rounded-lg px-2 py-2"
+                        >
+                          <Text className="text-xs font-semibold text-mint-600 dark:text-mint-400">
+                            {nextRole === 'owner' ? 'Make owner' : 'Make member'}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove ${member.email} from family`}
+                          onPress={() =>
+                            router.push({
+                              pathname: '/family/leave',
+                              params: { member: member.user_id },
+                            })
+                          }
+                          className="rounded-lg px-2 py-1"
+                        >
+                          <Text className="text-xs font-semibold text-negative">Remove</Text>
+                        </Pressable>
+                      </View>
                     ) : null}
                     <Badge
                       label={member.role === 'owner' ? 'Owner' : 'Member'}
@@ -289,9 +392,9 @@ function FamilySettings() {
                 Invite someone to your family
               </Text>
               <Text className="mt-1 text-sm leading-5 text-ink-500 dark:text-ink-400">
-                The invitation expires after 7 days and can be revoked. This beta
-                accepts a new or empty Mintea account; populated accounts will use
-                the later migration flow.
+                The invitation expires after 7 days and can be revoked. New or empty
+                accounts join directly; populated accounts get a migration preview,
+                per-account visibility choices, and duplicate review before joining.
               </Text>
             </View>
           </View>
@@ -406,6 +509,34 @@ function FamilySettings() {
             </View>
           </View>
         </Card>
+
+        <View>
+          <View className="mb-3 flex-row items-center gap-3">
+            <IconBadge name="list-outline" size={38} />
+            <View className="min-w-0 flex-1">
+              <Text className="text-xs font-semibold uppercase tracking-wider text-mint-700 dark:text-mint-300">Family activity</Text>
+              <Text className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">A shared review trail for membership, account privacy, assignments, and budgets.</Text>
+            </View>
+          </View>
+          <Card className="overflow-hidden">
+            {(activity.data ?? []).slice(0, 12).map((event, index) => (
+              <View key={event.id}>
+                {index > 0 ? <Divider /> : null}
+                <View className="px-4 py-3">
+                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{event.event_type.replaceAll('_', ' ')}</Text>
+                  <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">{event.actor_display_name || event.actor_email || 'System'} · {new Date(event.created_at).toLocaleString()}</Text>
+                </View>
+              </View>
+            ))}
+            {(activity.data ?? []).length === 0 ? <Text className="p-4 text-sm text-ink-500 dark:text-ink-400">Activity will appear here as the family collaborates.</Text> : null}
+          </Card>
+        </View>
+
+        <Button
+          label="Leave family"
+          variant="secondary"
+          onPress={() => router.push('/family/leave')}
+        />
       </ScrollView>
     </Screen>
   );

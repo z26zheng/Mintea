@@ -10,8 +10,11 @@ import type {
 } from '../types/database';
 import type { IsoDate } from '../domain/dates';
 import type { Cents } from '../domain/money';
+import type { FinancialView } from '../domain/familyView';
 
 export type TransactionFilters = {
+  /** Narrows the already-authorized rows to Family-visible accounts. */
+  view?: FinancialView;
   /** Matches description and notes, case-insensitively. */
   search?: string;
   accountIds?: string[];
@@ -120,6 +123,21 @@ export async function fetchTransactionsPage(
     .select('*, transaction_tags(tag_id)')
     .is('deleted_at', null);
 
+  if (filters.view === 'family') {
+    const visibleAccounts = unwrap(
+      await client
+        .from('accounts')
+        .select('id')
+        .eq('visibility', 'family')
+        .is('deleted_at', null),
+    );
+    const visibleIds = visibleAccounts.map((account) => account.id);
+    if (visibleIds.length === 0) {
+      return { transactions: [], nextPage: null };
+    }
+    query = query.in('account_id', visibleIds);
+  }
+
   // Split children carry the real categorisation, parents carry the real
   // amount. Showing only parents keeps list totals correct — except when
   // filtering by category, where the user is looking for the children.
@@ -208,8 +226,9 @@ export async function fetchTransactionsPage(
 export async function fetchTransaction(
   client: MinteaClient,
   id: string,
+  view: FinancialView = 'my',
 ): Promise<TransactionRow> {
-  return unwrap(
+  const transaction = unwrap(
     await client
       .from('transactions')
       .select('*')
@@ -217,6 +236,17 @@ export async function fetchTransaction(
       .is('deleted_at', null)
       .single(),
   );
+  if (view === 'family') {
+    const account = unwrap(
+      await client
+        .from('accounts')
+        .select('visibility')
+        .eq('id', transaction.account_id)
+        .single(),
+    );
+    if (account.visibility !== 'family') throw new Error('Transaction not found');
+  }
+  return transaction;
 }
 
 export async function fetchTransferCandidates(

@@ -64,6 +64,7 @@ export type HouseholdRow = {
   id: string;
   name: string;
   timezone: string;
+  plaid_environment: 'sandbox' | 'production';
   created_at: string;
 };
 
@@ -102,6 +103,132 @@ export type FamilyInvitationResult = {
   role: 'member';
   expires_at: string;
   token: string;
+};
+
+export type FamilyAccountAttributionRow = {
+  id: string;
+  name: string;
+  mask: string | null;
+  type: AccountType;
+  current_balance_cents: number;
+  visibility: AccountVisibility;
+  owner_user_id: string;
+  owner_email: string | null;
+  owner_display_name: string | null;
+  plaid_item_id: string | null;
+  institution_name: string | null;
+  is_manual: boolean;
+};
+
+export type FamilyActivityRow = {
+  id: string;
+  event_type: string;
+  actor_user_id: string | null;
+  actor_email: string | null;
+  actor_display_name: string | null;
+  subject_user_id: string | null;
+  account_id: string | null;
+  transaction_id: string | null;
+  visibility: AccountVisibility;
+  metadata: Json;
+  created_at: string;
+};
+
+export type FamilyActivityEventRow = {
+  id: string;
+  household_id: string;
+  actor_user_id: string | null;
+  event_type: string;
+  subject_user_id: string | null;
+  account_id: string | null;
+  transaction_id: string | null;
+  visibility: AccountVisibility;
+  metadata: Json;
+  created_at: string;
+};
+
+export type BudgetContributionRow = {
+  plan_id: string;
+  category_id: string;
+  user_id: string;
+  email: string | null;
+  display_name: string | null;
+  amount_cents: number;
+  note: string | null;
+};
+
+export type BudgetContributionTableRow = {
+  id: string;
+  household_id: string;
+  plan_id: string;
+  user_id: string;
+  amount_cents: number;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type FamilyMigrationPreview = {
+  kind: 'empty' | 'migration';
+  sourceHouseholdId: string;
+  targetHouseholdId: string;
+  sourceMemberCount: number;
+  source: {
+    accountCount: number;
+    accounts: Array<{
+      id: string;
+      name: string;
+      institution: string | null;
+      type: AccountType;
+      mask: string | null;
+      currency: string;
+      balanceCents: number;
+      visibility: AccountVisibility;
+      ownerUserId: string;
+      isManual: boolean;
+      [key: string]: Json;
+    }>;
+    transactionCount: number;
+    categoryCount: number;
+    ruleCount: number;
+    planCount: number;
+    propertyCount: number;
+  };
+  target: { accounts: Array<Record<string, Json>> };
+  conflicts: {
+    categoryCount: number;
+    ruleCount: number;
+    budgetPlanCount: number;
+  };
+  duplicateCandidates: Array<{
+    sourceAccountId: string;
+    sourceName: string;
+    targetAccountId: string;
+    targetName: string;
+    targetOwnerUserId: string;
+    confidence: 'high';
+    reason: string;
+  }>;
+  environmentMatch: boolean;
+};
+
+export type FamilyDeparturePreview = {
+  userId: string;
+  householdId: string;
+  role: HouseholdRole;
+  canLeave: boolean;
+  accounts: Array<{
+    id: string;
+    name: string;
+    institution: string | null;
+    mask: string | null;
+    type: AccountType;
+    balanceCents: number | null;
+    visibility: AccountVisibility;
+    ownerUserId: string;
+    canTransfer: boolean;
+    defaultAction: 'take';
+  }>;
 };
 
 export type ProfileRow = {
@@ -237,6 +364,7 @@ export type TransactionRow = {
   is_pending: boolean;
   is_hidden: boolean;
   needs_review: boolean;
+  review_assignee_user_id: string | null;
   /** True when the user changed Plaid's posted date in Mintea. */
   date_overridden: boolean;
   /** True when the user changed Plaid's amount in Mintea. */
@@ -353,6 +481,7 @@ export type BudgetCategoryPlanRow = {
   id: string;
   household_id: string;
   category_id: string;
+  created_by_user_id: string | null;
   /** ISO first day of the month, YYYY-MM-01. */
   month: string;
   planned_cents: number;
@@ -367,7 +496,7 @@ export type Database = {
     Tables: {
       households: TableDef<
         HouseholdRow,
-        'id' | 'name' | 'timezone' | 'created_at'
+        'id' | 'name' | 'timezone' | 'plaid_environment' | 'created_at'
       >;
       household_members: TableDef<HouseholdMemberRow, 'role' | 'created_at'>;
       family_invitations: TableDef<
@@ -461,6 +590,7 @@ export type Database = {
         | 'is_pending'
         | 'is_hidden'
         | 'needs_review'
+        | 'review_assignee_user_id'
         | 'date_overridden'
         | 'amount_overridden'
         | 'merchant_overridden'
@@ -482,6 +612,19 @@ export type Database = {
       >;
       budget_category_plans: TableDef<
         BudgetCategoryPlanRow,
+        'id' | 'created_by_user_id' | 'created_at' | 'updated_at'
+      >;
+      family_activity_events: TableDef<
+        FamilyActivityEventRow,
+        | 'id'
+        | 'actor_user_id'
+        | 'subject_user_id'
+        | 'account_id'
+        | 'transaction_id'
+        | 'created_at'
+      >;
+      budget_plan_contributions: TableDef<
+        BudgetContributionTableRow,
         'id' | 'created_at' | 'updated_at'
       >;
       property_details: TableDef<
@@ -537,6 +680,10 @@ export type Database = {
       financial_chart_series: {
         Args: { p_start: string; p_end: string };
         Returns: FinancialChartPointRow[];
+      };
+      current_view_account_ids: {
+        Args: { p_view?: 'family' | 'my' };
+        Returns: string[];
       };
       net_worth_series: {
         Args: { p_start: string; p_end: string };
@@ -616,6 +763,58 @@ export type Database = {
       accept_family_invitation: {
         Args: { p_token: string };
         Returns: Array<{ household_id: string; role: HouseholdRole }>;
+      };
+      get_family_accounts: {
+        Args: Record<string, never>;
+        Returns: FamilyAccountAttributionRow[];
+      };
+      family_enable_sharing: {
+        Args: { p_mode: 'share_all' | 'choose_one_by_one' };
+        Returns: number;
+      };
+      family_migration_preview: {
+        Args: { p_token: string };
+        Returns: FamilyMigrationPreview;
+      };
+      migrate_family_invitation: {
+        Args: {
+          p_token: string;
+          p_account_visibility?: Json;
+          p_duplicate_decisions?: Json;
+        };
+        Returns: Json;
+      };
+      family_departure_preview: {
+        Args: { p_user_id?: string | null };
+        Returns: FamilyDeparturePreview;
+      };
+      leave_family: {
+        Args: { p_account_decisions?: Json };
+        Returns: Json;
+      };
+      remove_family_member: {
+        Args: { p_user_id: string; p_account_decisions?: Json };
+        Returns: Json;
+      };
+      get_family_activity: {
+        Args: { p_limit?: number };
+        Returns: FamilyActivityRow[];
+      };
+      assign_transaction_review: {
+        Args: { p_transaction_id: string; p_assignee_user_id: string | null };
+        Returns: TransactionRow;
+      };
+      record_budget_contribution: {
+        Args: {
+          p_plan_id: string;
+          p_amount_cents: number;
+          p_note?: string | null;
+        };
+        Returns: BudgetContributionRow;
+      };
+      get_budget_contributions: {
+        Args: { p_month: string };
+        Returns: BudgetContributionRow[];
       };
     };
     Enums: {

@@ -14,6 +14,7 @@ import {
 } from "@mintea/core";
 
 import { useClient } from "../../lib/auth";
+import { useFamilyView } from "../../lib/familyView";
 import {
   Card,
   ErrorNotice,
@@ -37,9 +38,10 @@ function NewTransaction() {
   const queryClient = useQueryClient();
   const { isLarge } = useBreakpoint();
   const { colors } = useTheme();
+  const { view } = useFamilyView();
 
   const profile = useQuery(profileQuery(client));
-  const accounts = useQuery(accountsQuery(client));
+  const accounts = useQuery(accountsQuery(client, view));
 
   const [accountId, setAccountId] = useState<string | null>(null);
   const [direction, setDirection] = useState<"expense" | "income">("expense");

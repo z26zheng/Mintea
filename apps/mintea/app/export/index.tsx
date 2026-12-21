@@ -15,6 +15,7 @@ import {
 } from "@mintea/core";
 
 import { useClient } from "../../lib/auth";
+import { useFamilyView } from "../../lib/familyView";
 import { useBreakpoint } from "../../lib/breakpoints";
 import { useDismiss } from "../../lib/useDismiss";
 import { useTheme } from "../../lib/theme";
@@ -29,6 +30,7 @@ import {
   ModalHeader,
   Screen,
 } from "../../components/ui";
+import { FamilyViewSwitcher } from "../../components/FamilyViewSwitcher";
 import { RequireAuth } from "../../components/RequireAuth";
 
 type DataSet = "transactions" | "accounts";
@@ -126,6 +128,7 @@ function Export() {
   const dismiss = useDismiss("/(tabs)/settings");
   const { isLarge } = useBreakpoint();
   const { colors } = useTheme();
+  const { view } = useFamilyView();
 
   const profile = useQuery(profileQuery(client));
 
@@ -146,7 +149,7 @@ function Export() {
       setLoaded(0);
 
       if (dataSet === "accounts") {
-        const accounts = await fetchAccountsForExport(client);
+        const accounts = await fetchAccountsForExport(client, view);
         const csv = toCsv(accounts, accountExportColumns());
         await saveTextFile(
           safeFileName(`mintea-accounts-${todayIso}`, "csv"),
@@ -158,6 +161,7 @@ function Export() {
       const range = rangeFor(period, todayIso);
       const transactions = await fetchTransactionsForExport(client, {
         filters: range ? { startDate: range.start, endDate: range.end } : {},
+        view,
         onProgress: ({ loaded: count }) => setLoaded(count),
       });
 
@@ -190,6 +194,7 @@ function Export() {
         subtitle="Download a clean copy of your Mintea records"
         onClose={dismiss}
       />
+      <FamilyViewSwitcher />
 
       <ScrollView
         contentContainerClassName="p-4 pb-16"

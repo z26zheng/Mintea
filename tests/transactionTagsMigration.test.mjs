@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import test from 'node:test';
+import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { PGlite } from '@electric-sql/pglite';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MIGRATIONS = join(ROOT, 'supabase', 'migrations');
+const test = (name, fn) => nodeTest(name, { concurrency: false }, fn);
 
 const ids = {
   user: '20000000-0000-4000-8000-000000000001',
@@ -24,6 +25,7 @@ const ids = {
   foreignAccount: '20000000-0000-4000-8000-000000000012',
   foreignTx: '20000000-0000-4000-8000-000000000013',
 };
+let databaseSequence = 0;
 
 async function applyMigrations(db) {
   await db.exec(`
@@ -104,7 +106,10 @@ async function seed(db) {
 }
 
 async function withDb(run) {
-  const db = new PGlite();
+  const db = new PGlite(
+    `memory://transaction-tags-${process.pid}-${databaseSequence++}`,
+  );
+  await db.waitReady;
   try {
     await applyMigrations(db);
     await seed(db);
