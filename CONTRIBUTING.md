@@ -23,11 +23,12 @@ flow. Remove the worktree after the branch is no longer needed.
 ## Onboarding
 
 1. **Prerequisites:** Node ≥ 20, npm, and the
-   [Supabase CLI](https://supabase.com/docs/guides/cli). For iOS builds you also need
-   Xcode 26+ (see the README's toolchain note); Docker only if you want a fully local
-   database via `supabase start`. You need your own free
-   [Supabase](https://supabase.com) account only if you're taking the self-serve path
-   in step 2.
+   [Supabase CLI](https://supabase.com/docs/guides/cli). Python 3 as well if you'll
+   run the E2E fixture scripts in `scripts/` — macOS and most Linux distributions
+   ship it. For iOS builds you also need Xcode 26+ (see the README's toolchain note);
+   Docker only if you want a fully local database via `supabase start`. You need your
+   own free [Supabase](https://supabase.com) account only if you're taking the
+   self-serve path in step 2.
 2. **Get credentials.** Shared development credentials live in a private, invite-only
    vault repository. Ask Ziyou (@z26zheng) for access with your GitHub username, then
    clone the vault **beside your Mintea checkout, not inside it**, and run its
@@ -152,11 +153,31 @@ Choose the identity that matches the test:
   household confirmed as `sandbox`, then link with Plaid's `user_good` / `pass_good`.
   Plaid generates fake accounts and transactions for that household only.
 - **The existing E2E fixture:** ask the maintainer for a one-time link to the
-  passwordless `mintea-e2e@example.com` account. The maintainer generates it with
+  passwordless `mintea-e2e@example.com` account, which they generate with
   `python3 scripts/e2e_household.py login`. Treat the link as an authentication
-  credential and never paste it into a PR, issue, chat, screenshot, or log. Do not
-  run `clone` or `teardown` merely to sign in; those commands create or destroy the
-  fixture.
+  credential and never paste it into a PR, issue, chat, screenshot, or log — this
+  repository is public, so anything committed or commented is world-readable
+  immediately, before anyone reviews it. Do not run `clone` or `teardown` merely to
+  sign in; those commands create or destroy the fixture.
+
+  **Only a maintainer can produce this link, and vault access is not enough.**
+  `scripts/e2e_household.py` reads the project's `service_role` key through
+  `supabase projects api-keys`, so it needs a linked project (`supabase link`) and a
+  Supabase CLI logged into an account that has access to the shared project itself.
+  If you have the vault but not the Supabase project, the command will fail at the
+  CLI, not at the script — that is expected, not a misconfiguration on your side.
+
+  If the maintainer runs `login` and it exits with `does not exist — run clone
+  first`, the fixture has been torn down. Re-creating it is a deliberate
+  fixture-maintenance decision for the maintainer (`clone` copies the real household
+  into the throwaway user), not something to run just to get a sign-in link.
+
+  **Delivering the link.** It signs the holder in, so it needs a channel the
+  maintainer would send a password through — a password manager's share feature, or
+  an end-to-end encrypted message. Not email, not a GitHub comment, not a chat
+  transcript an agent can read back. Agents must not generate it on their own: ask
+  the maintainer to run the command and deliver the link, unless the user has
+  explicitly named the destination to send it to.
 
 In both cases, `user_good` / `pass_good` belong inside Plaid Link. They are not
 Mintea sign-in credentials.

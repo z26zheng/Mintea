@@ -434,9 +434,20 @@ python3 scripts/e2e_household.py teardown   # remove the user and its household
 ```
 
 Authentication comes from the Supabase CLI (`supabase login`) — the same credential CI
-uses. Nothing is written to disk, and the test user never gets a password: sign-in is a
+uses. Concretely, the script resolves the project's `service_role` key through
+`supabase projects api-keys`, so it needs a linked project (`supabase link`) and a CLI
+session belonging to someone with access to the Supabase project itself. **Vault access
+does not grant this**, which is why generating a sign-in link is a maintainer task
+rather than something a contributor can do for themselves.
+
+Nothing is written to disk, and the test user never gets a password: sign-in is a
 one-time admin link. The link itself is a short-lived authentication credential, so
-capture and deliver it securely rather than pasting it into chat or logs.
+capture and deliver it securely rather than pasting it into chat or logs — this
+repository is public, so a leaked link is disclosed the moment it is pushed.
+
+If `login` exits with `does not exist — run clone first`, the fixture has been torn
+down and `clone` must re-create it. That is a deliberate fixture-maintenance decision,
+not a step on the way to signing in.
 
 `plaid_item_secrets` is deliberately not copied. It holds Plaid access tokens under RLS
 with no policies, so copying it would let the test household drive real syncs against
