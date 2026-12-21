@@ -60,54 +60,68 @@ function tuneMaterial(
   const name = material.name;
 
   material.side = THREE.FrontSide;
+  physical.transparent = false;
+  physical.opacity = 1;
+  physical.depthTest = true;
+  physical.depthWrite = true;
 
   if (name.includes('Top')) {
     physical.color.set(colorToThree(colors.leafTop));
     physical.emissive.set(colorToThree(colors.leafTopEmissive));
-    physical.emissiveIntensity = 0.32;
+    // The room environment is intentionally bright for the surrounding
+    // cards. Keep neutral reflections tiny so the electric green remains
+    // solid instead of becoming a broad, milky studio highlight.
+    physical.emissiveIntensity = 0.72;
     physical.metalness = 0;
-    physical.roughness = 0.54;
-    physical.clearcoat = 0.18;
-    physical.clearcoatRoughness = 0.34;
-    physical.sheen = 0.24;
+    physical.roughness = 0.4;
+    physical.clearcoat = 0.02;
+    physical.clearcoatRoughness = 0.24;
+    physical.sheen = 0;
     physical.sheenColor.set(colorToThree(colors.leafTopSheen));
-    physical.sheenRoughness = 0.56;
+    physical.sheenRoughness = 0.4;
     // No transmission: see the note on the Dew material below. At 0.015 it
     // was imperceptible anyway.
     physical.thickness = 0.08;
     physical.ior = 1.38;
-    physical.envMapIntensity = 0.46;
-    physical.specularIntensity = 0.42;
-    physical.normalScale?.set(0.55, 0.55);
+    physical.envMapIntensity = 0.02;
+    physical.specularIntensity = 0.03;
+    physical.specularColor.set(colorToThree(colors.leafTop));
+    physical.normalScale?.set(0.62, 0.62);
+    physical.toneMapped = false;
   } else if (name.includes('Underside')) {
     physical.color.set(colorToThree(colors.leafUnderside));
     physical.emissive.set(colorToThree(colors.leafUndersideEmissive));
-    physical.emissiveIntensity = 0.27;
+    physical.emissiveIntensity = 0.6;
     physical.metalness = 0;
-    physical.roughness = 0.52;
-    physical.clearcoat = 0.22;
-    physical.clearcoatRoughness = 0.32;
-    physical.sheen = 0.2;
+    physical.roughness = 0.42;
+    physical.clearcoat = 0.02;
+    physical.clearcoatRoughness = 0.24;
+    physical.sheen = 0;
     physical.sheenColor.set(colorToThree(colors.leafUndersideSheen));
-    physical.sheenRoughness = 0.62;
+    physical.sheenRoughness = 0.42;
     physical.thickness = 0.08;
     physical.ior = 1.38;
-    physical.envMapIntensity = 0.4;
-    physical.specularIntensity = 0.36;
+    physical.envMapIntensity = 0.02;
+    physical.specularIntensity = 0.03;
+    physical.specularColor.set(colorToThree(colors.leafUnderside));
     physical.normalScale?.set(0.42, 0.42);
+    physical.toneMapped = false;
   } else if (name.includes('Vein')) {
     physical.color.set(colorToThree(colors.leafVein));
     physical.emissive.set(colorToThree(colors.leafVeinEmissive));
-    physical.emissiveIntensity = 0.3;
+    physical.emissiveIntensity = 0.38;
     physical.metalness = 0;
-    physical.roughness = 0.38;
-    physical.clearcoat = 0.34;
-    physical.clearcoatRoughness = 0.26;
-    physical.envMapIntensity = 0.9;
+    physical.roughness = 0.26;
+    physical.clearcoat = 0.2;
+    physical.clearcoatRoughness = 0.16;
+    physical.envMapIntensity = 0.25;
+    physical.specularIntensity = 0.3;
+    physical.specularColor.set(colorToThree(colors.leafVein));
+    physical.toneMapped = false;
   } else if (name.includes('Dew')) {
     physical.color.set(colorToThree(colors.leafDew));
     physical.emissive.set(colorToThree(colors.leafDewEmissive));
-    physical.emissiveIntensity = 0.08;
+    physical.emissiveIntensity = 0.16;
     physical.metalness = 0;
     physical.roughness = 0.055;
     physical.clearcoat = 1;
@@ -123,28 +137,36 @@ function tuneMaterial(
     // reads the same for none of the cost — but only if we zero it here.
     physical.transmission = 0;
     physical.transparent = true;
-    physical.opacity = 0.62;
+    physical.opacity = 0.82;
     physical.thickness = 0.14;
     physical.ior = 1.333;
-    physical.envMapIntensity = 1.15;
+    physical.envMapIntensity = 1.1;
+    physical.specularIntensity = 0.85;
+    physical.specularColor.set(colorToThree(colors.leafDew));
   } else if (name.includes('Stem')) {
     physical.color.set(colorToThree(colors.leafStem));
     physical.emissive.set(colorToThree(colors.leafStemEmissive));
-    physical.emissiveIntensity = 0.08;
+    physical.emissiveIntensity = 0.15;
     physical.metalness = 0;
-    physical.roughness = 0.46;
+    physical.roughness = 0.34;
     physical.clearcoat = 0.24;
-    physical.clearcoatRoughness = 0.3;
-    physical.envMapIntensity = 0.78;
+    physical.clearcoatRoughness = 0.18;
+    physical.envMapIntensity = 0.35;
+    physical.specularIntensity = 0.32;
+    physical.specularColor.set(colorToThree(colors.leafStem));
+    physical.toneMapped = false;
   } else if (name.includes('Edge')) {
     physical.color.set(colorToThree(colors.leafEdge));
     physical.emissive.set(colorToThree(colors.leafEdgeEmissive));
-    physical.emissiveIntensity = 0.12;
+    physical.emissiveIntensity = 0.25;
     physical.metalness = 0;
-    physical.roughness = 0.47;
-    physical.clearcoat = 0.3;
-    physical.clearcoatRoughness = 0.28;
-    physical.envMapIntensity = 0.82;
+    physical.roughness = 0.3;
+    physical.clearcoat = 0.26;
+    physical.clearcoatRoughness = 0.16;
+    physical.envMapIntensity = 0.38;
+    physical.specularIntensity = 0.35;
+    physical.specularColor.set(colorToThree(colors.leafEdge));
+    physical.toneMapped = false;
   }
 
   material.needsUpdate = true;

@@ -11,6 +11,7 @@ import {
   loadMintLeafModel,
   type MintLeafModel,
 } from './mintLeafModel.web';
+import { heroUniverseLayout } from './heroUniverseLayout';
 import { FinalTeaScene } from './FinalTeaScene.web';
 
 /**
@@ -99,7 +100,7 @@ function FinancialUniverse({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const landing = colors.landing;
 
   useEffect(() => {
@@ -145,7 +146,7 @@ function FinancialUniverse({
       const scene = new THREE.Scene();
       scene.fog = new THREE.FogExp2(
         colorToThree(landing.heroBackgroundDeep),
-        0.052,
+        isDark ? 0.035 : 0.012,
       );
 
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -171,11 +172,32 @@ function FinancialUniverse({
 
       const orbitRig = new THREE.Group();
       orbitRig.name = 'FinancialOrbitRig';
+      orbitRig.position.z = -0.65;
       universe.add(orbitRig);
 
       const leafRig = new THREE.Group();
       leafRig.name = 'MintLeafRig';
+      leafRig.position.z = 0.65;
       universe.add(leafRig);
+
+      // These local green lights travel with the hero leaf, preserving the
+      // electric silhouette and edge separation throughout its orbit.
+      const leafGlossLight = new THREE.PointLight(
+        colorToThree(landing.three.leafTop),
+        4.5,
+        8,
+        1.9,
+      );
+      leafGlossLight.position.set(1.35, 2.15, 3.8);
+      leafRig.add(leafGlossLight);
+      const leafRimLight = new THREE.PointLight(
+        colorToThree(landing.three.mintLight),
+        3.5,
+        7,
+        2,
+      );
+      leafRimLight.position.set(-1.8, -0.65, 2.7);
+      leafRig.add(leafRimLight);
 
       const cardTextures = new Set<import('three').Texture>();
       const geometries = new Set<import('three').BufferGeometry>();
@@ -197,7 +219,7 @@ function FinancialUniverse({
 
 
       const amberRing = new THREE.Mesh(
-        trackGeometry(new THREE.TorusGeometry(1.52, 0.012, 8, 120)),
+        trackGeometry(new THREE.TorusGeometry(1.52, 0.014, 10, 120)),
         trackMaterial(
           new THREE.MeshBasicMaterial({
             blending: THREE.AdditiveBlending,
@@ -208,34 +230,52 @@ function FinancialUniverse({
           }),
         ),
       );
-      amberRing.rotation.set(1.14, 0.22, -0.18);
+      amberRing.rotation.set(-0.18, 0.12, -0.18);
       orbitRig.add(amberRing);
 
       const ringMaterial = trackMaterial(
         new THREE.MeshPhysicalMaterial({
-          clearcoat: 1,
+          clearcoat: 0.85,
           color: colorToThree(landing.three.ring),
           emissive: colorToThree(landing.three.ringEmissive),
-          emissiveIntensity: 0.45,
-          metalness: 0.62,
-          opacity: 0.8,
-          roughness: 0.16,
+          emissiveIntensity: 0.34,
+          envMapIntensity: 0.82,
+          metalness: 0.38,
+          opacity: 0.72,
+          roughness: 0.2,
           transparent: true,
         }),
       );
-      const rings = [
-        [2.05, 0.025, 0.04, 0.28, 0.12],
-        [2.62, 0.018, 1.22, 0.1, 0.72],
-        [3.16, 0.013, 0.8, 1.18, -0.18],
-      ].map(([radius, tube, x, y, z]) => {
+      // A near-face-on anchor keeps the system legibly round. The two larger
+      // rings counter-tilt just enough to reveal their real torus depth without
+      // collapsing into severe ellipses.
+      const ringSpecs = [
+        [2.05, 0.032, 0.08, -0.12, 0.12, 0.018, 0.018],
+        [2.62, 0.024, 0.34, 0.18, 0.62, 0.035, -0.014],
+        [3.16, 0.018, -0.24, 0.3, -0.18, 0.03, 0.01],
+      ] as const;
+      const rings = ringSpecs.map(([
+        radius,
+        tube,
+        baseX,
+        baseY,
+        baseZ,
+        sway,
+        spin,
+      ]) => {
         const ring = new THREE.Mesh(
           trackGeometry(
-            new THREE.TorusGeometry(radius, tube, 12, radius > 3 ? 150 : 110),
+            new THREE.TorusGeometry(radius, tube, 16, radius > 3 ? 150 : 110),
           ),
           ringMaterial,
         );
-        ring.rotation.set(x, y, z);
+        ring.rotation.set(baseX, baseY, baseZ);
         ring.userData.radius = radius;
+        ring.userData.baseX = baseX;
+        ring.userData.baseY = baseY;
+        ring.userData.baseZ = baseZ;
+        ring.userData.sway = sway;
+        ring.userData.spin = spin;
         // The rings thread through the cards that ride them. Everything here
         // is transparent, and transparent draws are ordered by renderOrder
         // before depth, so without this the ring paints over the copy it is
@@ -514,12 +554,10 @@ function FinancialUniverse({
       /**
        * The two headline numbers, on their own inner ring.
        *
-       * They sit on a horizontal circle through the middle of the scene rather
-       * than the tilted ellipse the feature cards use, so they sweep steadily
-       * left to right across the front of the leaf. No per-frame code is
-       * needed: orbitRig already turns about Y, and being parented to it
-       * carries them round. Each is rotated to face radially outward, so it is
-       * square to the viewer exactly when it passes the front.
+       * They sit on the middle-radius orbit through the scene, whose restrained
+       * bank lets them sweep steadily behind the focal leaf without flattening
+       * the whole system. Each is rotated to face radially outward, so it is
+       * square to the viewer exactly when it passes the front of its orbit.
        */
       const innerMetricRadius = 2.3;
       const innerMetricCards: Array<import('three').Group> = [];
@@ -529,8 +567,8 @@ function FinancialUniverse({
       ] as Array<[string, string, string]>).forEach(([label, value, sub], index, list) => {
         const angle = nextTurnOnRing(METRIC_CARD_RING);
         const cardGroup = new THREE.Group();
-        // Ring 1 is the most horizontal of the three, so these two sweep left
-        // to right across the front rather than arcing over the top.
+        // Ring 1 has a shallow bank, so these two sweep left to right rather
+        // than climbing the steeper outer orbit.
         cardGroup.position.copy(pointOnRing(rings[1]!, angle, ringPoint));
         cardGroup.userData.ring = rings[METRIC_CARD_RING]!;
         cardGroup.userData.turn = angle;
@@ -600,12 +638,12 @@ function FinancialUniverse({
         new THREE.HemisphereLight(
           colorToThree(landing.three.ambientLight),
           colorToThree(landing.three.hemisphereGround),
-          0.9,
+          isDark ? 0.45 : 0.28,
         ),
       );
       const keyLight = new THREE.DirectionalLight(
         colorToThree(landing.three.keyLight),
-        1.75,
+        isDark ? 0.9 : 0.55,
       );
       keyLight.position.set(4.2, 5.5, 6.5);
       scene.add(keyLight);
@@ -679,39 +717,22 @@ function FinancialUniverse({
       renderScene = () => {
         const elapsed = reducedMotion ? 0.8 : (Date.now() - startedAt) / 1000;
         const progress = reducedMotion ? 0.08 : progressRef.current;
-        const mobile = width < 560;
-        const compact = width <= 820;
-        const targetX = compact
-          ? mobile
-            ? 1.05
-            : 0.72
-          : progress < 0.24
-            ? 1.7
-            : progress < 0.5
-              ? -1.55
-              : progress < 0.75
-                ? 1.35
-                : 0;
-        const targetY = compact
-          ? mobile
-            ? -0.72
-            : -0.46
-          : progress < 0.25
-            ? 0.05
-            : progress < 0.75
-              ? 0.12
-              : -0.05;
-
-        const desiredX = targetX + pointerX * (compact ? 0.06 : 0.16);
-        const desiredY = targetY - pointerY * (compact ? 0.04 : 0.11);
+        const layout = heroUniverseLayout(width, height, progress);
+        const { constrained } = layout;
+        const desiredX =
+          layout.targetX + pointerX * (constrained ? 0.06 : 0.16);
+        const desiredY =
+          layout.targetY - pointerY * (constrained ? 0.04 : 0.11);
         if (reducedMotion) {
           universe.position.set(desiredX, desiredY, 0);
         } else {
           universe.position.x += (desiredX - universe.position.x) * 0.045;
           universe.position.y += (desiredY - universe.position.y) * 0.045;
         }
-        orbitRig.rotation.y =
-          -0.2 + progress * Math.PI * 2.8 + elapsed * 0.055;
+        universe.scale.setScalar(layout.scale);
+        orbitRig.rotation.y = reducedMotion
+          ? -0.035
+          : -0.035 + Math.sin(elapsed * 0.12 + progress * 2) * 0.02;
         universe.rotation.x =
           -0.08 + Math.sin(progress * Math.PI * 3.2) * 0.11;
         universe.rotation.z =
@@ -721,11 +742,11 @@ function FinancialUniverse({
           -0.34 +
           Math.sin(progress * Math.PI * 1.75) * 0.2 +
           Math.sin(elapsed * 0.24) * 0.065 +
-          pointerX * (compact ? 0.025 : 0.075);
+          pointerX * (constrained ? 0.025 : 0.075);
         leafRig.rotation.x =
           -0.075 +
           Math.sin(progress * Math.PI * 2.2) * 0.045 -
-          pointerY * (compact ? 0.018 : 0.045);
+          pointerY * (constrained ? 0.018 : 0.045);
         leafRig.rotation.z =
           -0.2 + Math.sin(elapsed * 0.2 + progress * 4.2) * 0.045;
         if (mintLeaf) {
@@ -734,15 +755,29 @@ function FinancialUniverse({
           leafRig.scale.setScalar(0.9 + leafReveal * 0.1);
         }
 
+        amberRing.rotation.x = reducedMotion
+          ? -0.18
+          : -0.18 + Math.sin(elapsed * 0.16) * 0.025;
+        amberRing.rotation.y = reducedMotion
+          ? 0.12
+          : 0.12 + Math.cos(elapsed * 0.14) * 0.02;
         amberRing.rotation.z = -0.18 + elapsed * 0.025 - progress * 0.4;
 
         rings.forEach((ring, index) => {
-          ring.visible = !mobile || index < 2;
-          ring.rotation.z += 0.0008 * (index + 1);
-          ring.rotation.y +=
-            (index % 2 === 0 ? 1 : -1) * (0.00065 + progress * 0.00045);
+          ring.visible = index < layout.visibleRings;
+          const baseX = ring.userData.baseX as number;
+          const baseY = ring.userData.baseY as number;
+          const baseZ = ring.userData.baseZ as number;
+          const sway = ring.userData.sway as number;
+          const spin = ring.userData.spin as number;
+          const phase = elapsed * (0.14 + index * 0.025) + index * 1.7;
+          const motion = reducedMotion ? 0 : 1;
+          ring.rotation.x = baseX + Math.sin(phase) * sway * motion;
+          ring.rotation.y = baseY + Math.cos(phase * 0.86) * sway * motion;
+          ring.rotation.z =
+            baseZ + elapsed * spin * motion + progress * spin * 8;
           const pulse =
-            1 + Math.sin(elapsed * 0.42 + progress * 8 + index) * 0.018;
+            1 + Math.sin(elapsed * 0.42 + progress * 8 + index) * 0.01;
           ring.scale.setScalar(pulse);
         });
 
@@ -757,18 +792,18 @@ function FinancialUniverse({
         }
 
         cards.forEach((card, index) => {
-          card.visible = mobile ? index < 2 : !compact || index < 4;
+          card.visible = index < layout.visibleCards;
+        });
+        innerMetricCards.forEach((card) => {
+          card.visible = !constrained || progress > 0.18;
         });
 
         particles.rotation.y = elapsed * 0.012 - progress * 0.35;
         particles.rotation.z = progress * 0.08;
-        particleGeometry.setDrawRange(
-          0,
-          mobile ? 120 : compact ? 180 : particleCount,
-        );
+        particleGeometry.setDrawRange(0, layout.particleCount);
         camera.position.z =
-          (mobile ? 9.35 : compact ? 8.8 : 8.2) -
-          Math.sin(progress * Math.PI) * 0.65;
+          layout.cameraZ -
+          Math.sin(progress * Math.PI) * layout.cameraTravel;
         camera.position.y = Math.sin(progress * Math.PI * 2) * 0.18;
         camera.lookAt(0, 0, 0);
         renderer.render(scene, camera);
@@ -828,7 +863,7 @@ function FinancialUniverse({
       cancelled = true;
       disposeScene();
     };
-  }, [landing, progressRef]);
+  }, [isDark, landing, progressRef]);
 
   return (
     <div ref={containerRef} className="landing-universe" aria-hidden="true">

@@ -14,7 +14,7 @@
     "android": {
       "package": "com.mintea.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0E5C4A",
+        "backgroundColor": "#075A35",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -27,7 +27,7 @@
       "favicon": "./assets/favicon.png",
       "name": "Mintea — See your whole financial life",
       "description": "Connect every account, understand your cash flow, and see your net worth in one calm, private view.",
-      "themeColor": "#07110e"
+      "themeColor": "#050907"
     },
     "plugins": [
       "expo-router",
@@ -51,9 +51,9 @@
         {
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#F7F9F7",
+          "backgroundColor": "#F7FAF7",
           "dark": {
-            "backgroundColor": "#0E1513"
+            "backgroundColor": "#0A110D"
           }
         }
       ]

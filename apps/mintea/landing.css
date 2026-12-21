@@ -4,47 +4,47 @@
 
 .mintea-landing {
   /* Landing uses the same inherited theme variables as the native app. */
-  --landing-cream: rgb(var(--theme-landing-cream, 242 240 233) / 1);
-  --landing-dark: rgb(var(--theme-landing-hero-background, 6 17 14) / 1);
-  --landing-ink: rgb(var(--theme-landing-feature-text, 16 33 27) / 1);
-  --landing-mint: rgb(var(--theme-landing-accent, 75 224 167) / 1);
-  --landing-mint-deep: rgb(var(--theme-landing-accent-deep, 13 118 84) / 1);
-  --landing-tea: rgb(var(--theme-landing-tea, 217 180 119) / 1);
+  --landing-cream: rgb(var(--theme-landing-cream, 245 240 230) / 1);
+  --landing-dark: rgb(var(--theme-landing-hero-background, 5 9 7) / 1);
+  --landing-ink: rgb(var(--theme-landing-feature-text, 12 23 16) / 1);
+  --landing-mint: rgb(var(--theme-landing-accent, 56 227 138) / 1);
+  --landing-mint-deep: rgb(var(--theme-landing-accent-deep, 10 123 69) / 1);
+  --landing-tea: rgb(var(--theme-landing-tea, 225 180 106) / 1);
   --landing-white: rgb(var(--theme-landing-white, 255 255 255) / 1);
   --landing-black: rgb(var(--theme-landing-black, 0 0 0) / 1);
-  --landing-hero-soft: rgb(var(--theme-landing-hero-background-soft, 13 50 38) / 1);
-  --landing-hero-deep: rgb(var(--theme-landing-hero-background-deep, 5 13 10) / 1);
-  --landing-hero-overlay: rgb(var(--theme-landing-hero-overlay, 3 16 12) / 1);
-  --landing-hero-text: rgb(var(--theme-landing-hero-text, 247 255 249) / 1);
-  --landing-hero-muted: rgb(var(--theme-landing-hero-text-muted, 231 246 239) / 1);
-  --landing-hero-faint: rgb(var(--theme-landing-hero-text-faint, 185 209 197) / 1);
-  --landing-hero-bright: rgb(var(--theme-landing-hero-text-bright, 125 255 196) / 1);
-  --landing-lavender: rgb(var(--theme-landing-lavender, 155 145 255) / 1);
-  --landing-feature-bg: rgb(var(--theme-landing-feature-background, 242 240 233) / 1);
-  --landing-feature-bg-alt: rgb(var(--theme-landing-feature-background-alt, 232 213 183) / 1);
-  --landing-feature-muted: rgb(var(--theme-landing-feature-text-muted, 21 48 39) / 1);
-  --landing-feature-card: rgb(var(--theme-landing-feature-card, 231 233 225) / 1);
-  --landing-card-mint: rgb(var(--theme-landing-feature-card-mint, 197 242 223) / 1);
-  --landing-card-lavender: rgb(var(--theme-landing-feature-card-lavender, 215 210 243) / 1);
-  --landing-card-tea: rgb(var(--theme-landing-feature-card-tea, 227 217 199) / 1);
-  --landing-panel: rgb(var(--theme-landing-feature-panel, 11 23 19) / 1);
-  --landing-panel-text: rgb(var(--theme-landing-feature-panel-text, 245 255 248) / 1);
-  --landing-panel-muted: rgb(var(--theme-landing-feature-panel-muted, 209 236 223) / 1);
-  --landing-security-bg: rgb(var(--theme-landing-security-background, 29 48 39) / 1);
-  --landing-security-text: rgb(var(--theme-landing-security-text, 241 255 247) / 1);
-  --landing-security-muted: rgb(var(--theme-landing-security-text-muted, 222 242 232) / 1);
-  --landing-final-bg: rgb(var(--theme-landing-final-background, 75 224 167) / 1);
-  --landing-final-text: rgb(var(--theme-landing-final-text, 9 38 28) / 1);
-  --landing-final-muted: rgb(var(--theme-landing-final-text-muted, 7 39 28) / 1);
-  --landing-final-button-bg: rgb(var(--theme-landing-final-button-background, 9 38 28) / 1);
+  --landing-hero-soft: rgb(var(--theme-landing-hero-background-soft, 18 58 35) / 1);
+  --landing-hero-deep: rgb(var(--theme-landing-hero-background-deep, 2 4 3) / 1);
+  --landing-hero-overlay: rgb(var(--theme-landing-hero-overlay, 2 6 4) / 1);
+  --landing-hero-text: rgb(var(--theme-landing-hero-text, 247 255 246) / 1);
+  --landing-hero-muted: rgb(var(--theme-landing-hero-text-muted, 212 231 212) / 1);
+  --landing-hero-faint: rgb(var(--theme-landing-hero-text-faint, 154 175 156) / 1);
+  --landing-hero-bright: rgb(var(--theme-landing-hero-text-bright, 196 246 106) / 1);
+  --landing-lavender: rgb(var(--theme-landing-lavender, 168 155 255) / 1);
+  --landing-feature-bg: rgb(var(--theme-landing-feature-background, 11 21 16) / 1);
+  --landing-feature-bg-alt: rgb(var(--theme-landing-feature-background-alt, 21 38 26) / 1);
+  --landing-feature-muted: rgb(var(--theme-landing-feature-text-muted, 205 229 204) / 1);
+  --landing-feature-card: rgb(var(--theme-landing-feature-card, 20 35 26) / 1);
+  --landing-card-mint: rgb(var(--theme-landing-feature-card-mint, 29 77 43) / 1);
+  --landing-card-lavender: rgb(var(--theme-landing-feature-card-lavender, 36 32 67) / 1);
+  --landing-card-tea: rgb(var(--theme-landing-feature-card-tea, 59 42 24) / 1);
+  --landing-panel: rgb(var(--theme-landing-feature-panel, 6 16 9) / 1);
+  --landing-panel-text: rgb(var(--theme-landing-feature-panel-text, 246 255 242) / 1);
+  --landing-panel-muted: rgb(var(--theme-landing-feature-panel-muted, 196 223 197) / 1);
+  --landing-security-bg: rgb(var(--theme-landing-security-background, 26 64 40) / 1);
+  --landing-security-text: rgb(var(--theme-landing-security-text, 244 255 242) / 1);
+  --landing-security-muted: rgb(var(--theme-landing-security-text-muted, 216 237 212) / 1);
+  --landing-final-bg: rgb(var(--theme-landing-final-background, 183 241 91) / 1);
+  --landing-final-text: rgb(var(--theme-landing-final-text, 9 19 10) / 1);
+  --landing-final-muted: rgb(var(--theme-landing-final-text-muted, 16 36 13) / 1);
+  --landing-final-button-bg: rgb(var(--theme-landing-final-button-background, 9 19 10) / 1);
   --landing-final-button-text: rgb(var(--theme-landing-final-button-text, 255 255 255) / 1);
-  --landing-footer-bg: rgb(var(--theme-landing-footer-background, 5 13 10) / 1);
-  --landing-footer-text: rgb(var(--theme-landing-footer-text, 227 246 236) / 1);
-  --landing-gold: rgb(var(--theme-landing-gold, 214 171 102) / 1);
-  --landing-porcelain: rgb(var(--theme-landing-porcelain, 241 235 221) / 1);
-  --landing-porcelain-shadow: rgb(var(--theme-landing-porcelain-shadow, 10 46 36) / 1);
-  --landing-tea-light: rgb(var(--theme-landing-tea-light, 245 221 184) / 1);
-  --landing-tea-dark: rgb(var(--theme-landing-tea-dark, 53 16 3) / 1);
+  --landing-footer-bg: rgb(var(--theme-landing-footer-background, 2 4 3) / 1);
+  --landing-footer-text: rgb(var(--theme-landing-footer-text, 217 237 218) / 1);
+  --landing-gold: rgb(var(--theme-landing-gold, 227 181 79) / 1);
+  --landing-porcelain: rgb(var(--theme-landing-porcelain, 248 241 222) / 1);
+  --landing-porcelain-shadow: rgb(var(--theme-landing-porcelain-shadow, 8 42 23) / 1);
+  --landing-tea-light: rgb(var(--theme-landing-tea-light, 255 225 169) / 1);
+  --landing-tea-dark: rgb(var(--theme-landing-tea-dark, 59 27 6) / 1);
   --landing-progress: 0;
   --tea-finale-progress: 0;
   background: var(--landing-dark);
@@ -196,6 +196,12 @@
   z-index: 3;
 }
 
+html[data-theme='light'] .landing-universe::after {
+  background:
+    linear-gradient(90deg, rgb(var(--theme-landing-hero-overlay) / 0.52), transparent 43%),
+    radial-gradient(circle at 50% 52%, transparent 42%, rgb(var(--theme-landing-hero-background-deep) / 0.05) 82%);
+}
+
 .landing-universe-poster {
   filter:
     drop-shadow(0 42px 72px rgb(var(--theme-landing-black) / 0.36))
@@ -231,19 +237,22 @@
 
 .landing-universe-glow {
   background: radial-gradient(
-    circle,
-    rgb(var(--theme-landing-accent-bright) / 0.12),
-    rgb(var(--theme-landing-accent-deep) / 0.04) 42%,
-    transparent 70%
+    ellipse at center,
+    rgb(var(--theme-landing-three-leaf-top) / 0.38),
+    rgb(var(--theme-landing-three-leaf-top) / 0.2) 25%,
+    rgb(var(--theme-landing-accent-deep) / 0.08) 48%,
+    transparent 71%
   );
-  height: 74vw;
-  left: 50%;
-  max-height: 980px;
-  max-width: 980px;
+  filter: blur(16px);
+  height: 64vw;
+  left: 66%;
+  max-height: 820px;
+  max-width: 820px;
+  opacity: 0.88;
   position: absolute;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 74vw;
+  width: 64vw;
   z-index: 0;
 }
 
@@ -2165,6 +2174,42 @@
 
   .landing-final-copy h2 {
     font-size: clamp(54px, 6.8vw, 80px);
+  }
+}
+
+/* A tall desktop panel still has desktop-scale pixels, but not desktop-scale
+   horizontal room. Keep the copy and 3D universe in separate visual zones. */
+@media (max-aspect-ratio: 4 / 3) and (min-width: 821px) {
+  .landing-scene-copy-hero {
+    max-width: min(760px, 52vw);
+    top: 16%;
+  }
+
+  .landing-scene-copy h1 {
+    font-size: clamp(58px, 5.5vw, 88px);
+  }
+
+  .landing-scene-copy p {
+    max-width: min(500px, 44vw);
+  }
+
+  .landing-universe-poster {
+    height: min(46vh, 620px);
+    left: 70%;
+    max-width: 54vw;
+    top: 58%;
+  }
+
+  .landing-universe-glow {
+    height: min(58vw, 760px);
+    left: 70%;
+    width: min(58vw, 760px);
+  }
+
+  html[data-theme='light'] .landing-universe::after {
+    background:
+      linear-gradient(90deg, rgb(var(--theme-landing-hero-overlay) / 0.52), rgb(var(--theme-landing-hero-overlay) / 0.28) 38%, transparent 58%),
+      radial-gradient(circle at 68% 54%, transparent 42%, rgb(var(--theme-landing-hero-background-deep) / 0.05) 82%);
   }
 }
 

@@ -7,7 +7,7 @@
   body,
   #root {
     min-height: 100%;
-    background: rgb(var(--theme-background, 247 249 247) / 1);
+    background: rgb(var(--theme-background, 247 250 247) / 1);
   }
 
   body {
@@ -20,12 +20,12 @@
   }
 
   ::selection {
-    background: rgb(var(--theme-accent-soft, 211 245 230) / 1);
-    color: rgb(var(--theme-accent-strong, 16 107 79) / 1);
+    background: rgb(var(--theme-accent-soft, 224 247 222) / 1);
+    color: rgb(var(--theme-accent-strong, 7 107 61) / 1);
   }
 
   * {
-    scrollbar-color: rgb(var(--theme-border-strong, 205 215 209) / 1) transparent;
+    scrollbar-color: rgb(var(--theme-border-strong, 199 212 201) / 1) transparent;
     scrollbar-width: thin;
   }
 

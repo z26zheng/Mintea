@@ -13,15 +13,15 @@ test("theme variables expose app and landing tokens from one definition", () => 
   const lightVariables = themeVariables(light);
   const darkVariables = themeVariables(dark);
 
-  assert.equal(lightVariables["--theme-background"], "247 249 247");
-  assert.equal(lightVariables["--theme-mint-600"], "19 134 97");
+  assert.equal(lightVariables["--theme-background"], "247 250 247");
+  assert.equal(lightVariables["--theme-mint-600"], "11 135 80");
   assert.equal(
     lightVariables["--theme-landing-hero-background"],
-    "242 248 244",
+    "244 248 240",
   );
   assert.equal(
     lightVariables["--theme-landing-three-leaf-top"],
-    "57 183 127",
+    "0 214 51",
   );
   assert.notEqual(
     lightVariables["--theme-background"],
