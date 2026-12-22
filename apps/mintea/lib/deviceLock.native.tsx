@@ -1,0 +1,209 @@
+import {
+  Activity, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore,
+  type PropsWithChildren,
+} from 'react';
+import { AccessibilityInfo, AppState, Modal, Platform, ScrollView, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { FullWindowOverlay } from 'react-native-screens';
+import { usePathname, useRouter } from 'expo-router';
+import { requireOptionalNativeModule } from 'expo';
+import * as LocalAuthentication from 'expo-local-authentication';
+import * as SecureStore from 'expo-secure-store';
+import * as ScreenCapture from 'expo-screen-capture';
+
+import { Button, ErrorNotice, IconBadge, Loading } from '../components/ui';
+import { useAuth } from './auth';
+import {
+  createDeviceLock, deviceLockCoversSession,
+  type DeviceAppState, type DeviceLockAction, type DeviceLockControls,
+} from './deviceLockState';
+
+const captureKey = 'mintea-device-lock';
+const appSwitcherPrivacy = Platform.OS === 'ios'
+  ? requireOptionalNativeModule<{ protectPreviews: () => Promise<void> }>('MinteaAppSwitcherPrivacy')
+  : null;
+const usesSeparateCredentialActivity = Platform.OS === 'android' && Number(Platform.Version) < 30;
+const deviceOnly: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+function storageKey(userId: string) {
+  return `mintea.device-lock.${userId}`;
+}
+
+function appVisibility(value: string | null): DeviceAppState {
+  return value === 'active' || value === 'inactive' || value === 'background' ? value : 'unknown';
+}
+
+const prompts: Record<DeviceLockAction, string> = {
+  unlock: 'Unlock Mintea',
+  enable: 'Turn on the Mintea app lock',
+  disable: 'Turn off the Mintea app lock',
+};
+
+const DeviceLockContext = createContext<{ controls: DeviceLockControls; covered: boolean } | null>(null);
+
+export function useDeviceLock() {
+  return useContext(DeviceLockContext)?.controls ?? null;
+}
+
+export function DeviceLockProvider({ children }: PropsWithChildren) {
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
+  const [controller] = useState(() => createDeviceLock({
+    appState: appVisibility(AppState.currentState),
+    usesSeparateCredentialActivity,
+    readPreference: async (id) => {
+      const value = await SecureStore.getItemAsync(storageKey(id), deviceOnly);
+      if (value !== null && value !== 'on') throw new Error('Invalid device lock preference.');
+      return value === 'on';
+    },
+    writePreference: (id, enabled) => enabled
+      ? SecureStore.setItemAsync(storageKey(id), 'on', deviceOnly)
+      : SecureStore.deleteItemAsync(storageKey(id), deviceOnly),
+    supported: async () => (await LocalAuthentication.getEnrolledLevelAsync()) !== LocalAuthentication.SecurityLevel.NONE,
+    authenticate: (action) => LocalAuthentication.authenticateAsync({
+      promptMessage: prompts[action],
+      cancelLabel: 'Cancel',
+      disableDeviceFallback: false,
+      // AndroidX requires the weak biometric flag for credential fallback on Android 10 and earlier.
+      biometricsSecurityLevel: usesSeparateCredentialActivity ? 'weak' : 'strong',
+      requireConfirmation: true,
+    }),
+    privacy: (enabled) => {
+      if (Platform.OS === 'ios') {
+        // The app delegate protects previews even when the lock is disabled.
+        if (!enabled) return Promise.resolve();
+        if (!appSwitcherPrivacy?.protectPreviews) return Promise.reject(new Error('Screen privacy requires a Mintea native build.'));
+        return appSwitcherPrivacy.protectPreviews();
+      }
+      return enabled ? ScreenCapture.preventScreenCaptureAsync(captureKey) : ScreenCapture.allowScreenCaptureAsync(captureKey);
+    },
+  }));
+  const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => controller.updateAppState(appVisibility(next)));
+    controller.updateAppState(appVisibility(AppState.currentState));
+    return () => subscription.remove();
+  }, [controller]);
+
+  useEffect(() => { void controller.setUser(userId); }, [controller, userId]);
+  useEffect(() => () => { void controller.setUser(null); }, [controller]);
+
+  const covered = deviceLockCoversSession(state, userId);
+  const controls = useMemo(() => ({
+    ...state,
+    getSnapshot: controller.getSnapshot,
+    action: controller.action,
+    retry: controller.retry,
+  }), [controller, state]);
+
+  return (
+    <DeviceLockContext.Provider value={{ controls, covered }}>
+      {children}
+      {covered && userId ? <LockedDevice key={userId} userId={userId} controls={controls} /> : null}
+    </DeviceLockContext.Provider>
+  );
+}
+
+function ProtectOlderAndroid() {
+  const id = useId();
+  // Android 12 and earlier have no independent Recents setting. Protect
+  // login, authenticator and invitation screens even without a device lock.
+  // Each scene owns a separate tag so closing it cannot turn off the lock.
+  ScreenCapture.usePreventScreenCapture(`mintea-private-form-${id}`);
+  return null;
+}
+
+/** Keep the navigation stack registered, but suspend every signed-in scene below the lock. */
+export function DeviceLockScene({ children, sensitive }: PropsWithChildren<{ sensitive?: boolean }>) {
+  const covered = useContext(DeviceLockContext)?.covered ?? false;
+  return <>
+    {sensitive && Platform.OS === 'android' && Number(Platform.Version) < 33 ? <ProtectOlderAndroid /> : null}
+    <Activity mode={covered ? 'hidden' : 'visible'}>{children}</Activity>
+  </>;
+}
+
+function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLockControls }) {
+  const { signOut } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+  const heading = useRef<Text>(null);
+  const [leaving, setLeaving] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
+  const sameUser = userId === controls.userId;
+  const loading = !sameUser || controls.preference === 'loading';
+  const unavailable = controls.preference === 'unavailable' || !controls.privacyReady;
+  const ready = controls.appState === 'active';
+
+  const focusHeading = useCallback(() => {
+    if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !ready) return;
+    const focus = requestAnimationFrame(focusHeading);
+    return () => cancelAnimationFrame(focus);
+  }, [focusHeading, pathname, ready]);
+
+  async function leave() {
+    if (leaving) return;
+    setLeaving(true);
+    setSignOutError(false);
+    try {
+      await signOut();
+      router.replace({ pathname: '/(auth)/sign-in', params: { status: 'signed-out' } });
+    } catch {
+      setSignOutError(true);
+    } finally {
+      setLeaving(false);
+    }
+  }
+
+  const content = (
+    <SafeAreaView accessibilityViewIsModal className="flex-1 bg-ink-50 dark:bg-ink-950">
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="flex-grow justify-center p-6">
+        <View className="w-full max-w-sm self-center gap-5">
+          <IconBadge name="lock-closed-outline" size={52} tone="accent" />
+          <Text ref={heading} accessibilityRole="header" className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+            Mintea is locked
+          </Text>
+          {loading ? <Loading label="Checking your device lock…" /> : (
+            <>
+              <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                {unavailable ? 'Mintea needs to verify the device lock setting before opening your workspace.'
+                  : 'Use your device biometrics or passcode to continue.'}
+              </Text>
+              {controls.error ? <ErrorNotice message={controls.error} /> : null}
+              {unavailable ? (
+                <>
+                  <Button label="Retry device lock" disabled={!ready || leaving || Boolean(controls.busy)}
+                    onPress={() => { void controls.retry(); }} />
+                  {controls.preference === 'on' ? <Button label="Turn off device lock" variant="secondary"
+                    disabled={!ready || leaving} loading={controls.busy === 'disable'}
+                    onPress={() => { void controls.action('disable'); }} /> : null}
+                </>
+              ) : (
+                <Button label="Unlock Mintea" disabled={!ready || leaving}
+                  loading={controls.busy === 'unlock'} onPress={() => { void controls.action('unlock'); }} />
+              )}
+            </>
+          )}
+          {signOutError ? <ErrorNotice message="Could not sign out. Try again." /> : null}
+          <Button label="Sign out" variant="secondary" loading={leaving} onPress={() => { void leave(); }} />
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+
+  if (Platform.OS === 'ios') {
+    return <FullWindowOverlay key={pathname} unstable_accessibilityContainerViewIsModal>{content}</FullWindowOverlay>;
+  }
+  // Mount after the Activity resumes so this window sits above any existing native modal.
+  return ready ? (
+    <Modal key={pathname} visible animationType="none" statusBarTranslucent navigationBarTranslucent
+      onShow={focusHeading} onRequestClose={() => {}}>
+      <SafeAreaProvider>{content}</SafeAreaProvider>
+    </Modal>
+  ) : null;
+}

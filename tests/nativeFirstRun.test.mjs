@@ -1,0 +1,475 @@
+import { loadMotionHook } from './support/motionHook.mjs';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+
+import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
+import * as authFlow from '../apps/mintea/lib/authFlow.ts';
+import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
+import * as sample from '../apps/mintea/lib/sample.ts';
+import * as budget from '../packages/core/src/domain/budget.ts';
+import * as dates from '../packages/core/src/domain/dates.ts';
+import * as money from '../packages/core/src/domain/money.ts';
+import * as planning from '../packages/core/src/domain/planning.ts';
+
+const require = createRequire(import.meta.url);
+const pass = ({ children }) => children;
+const empty = () => null;
+
+function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
+  fontScale = 1, insets = {}, canGoBack = false, auth = {} } = {}) {
+  const source = readFileSync(new URL(`../apps/mintea/${path}`, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { fileName: path, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
+  const actions = new Map();
+  const fields = new Map();
+  const calls = [];
+  const classes = [];
+  const images = [];
+  const state = [];
+  const effects = [];
+  const cleanups = [];
+  const focus = [];
+  const animations = [];
+  let motionListener;
+  let cursor = 0;
+  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState }) => {
+    actions.set(label ?? accessibilityLabel ?? children?.props?.children, { onPress, disabled, accessibilityState });
+    return children ?? label;
+  };
+  const field = (props) => { fields.set(props.label, props); return null; };
+  const trackEffect = (effect, deps) => {
+    const index = cursor++;
+    const previous = state[index];
+    if (!previous || deps.some((value, slot) => !Object.is(value, previous[slot]))) {
+      effects.push(() => {
+        cleanups[index]?.();
+        cleanups[index] = effect();
+      });
+    }
+    state[index] = deps;
+  };
+  const exports = {};
+  const module = {
+    react: {
+      useState(initial) {
+        const slot = cursor++;
+        if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+        return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
+      },
+      useRef(initial) {
+        const slot = cursor++;
+        if (!(slot in state)) state[slot] = { current: initial };
+        return state[slot];
+      },
+      useCallback: (callback) => callback, useMemo: (callback) => callback(),
+      useEffect: trackEffect, useLayoutEffect: trackEffect,
+    },
+    'expo-router': {
+      useFocusEffect: empty, useLocalSearchParams: () => params,
+      useRouter: () => ({ canGoBack: () => canGoBack, back: () => calls.push(['back']), push: (href) => calls.push(['push', href]),
+        replace: (href) => calls.push(['replace', href]), dismissTo: (href) => calls.push(['dismissTo', href]),
+        setParams: (next) => calls.push(['setParams', next]) }),
+    },
+    'react-native': {
+      useWindowDimensions: () => ({ width, height, fontScale }), Platform: { OS: platform }, Image: (props) => { images.push(props); return null; },
+      Pressable: button, KeyboardAvoidingView: pass, ScrollView: pass,
+      Text: ({ children, className, ref }) => {
+        if (ref) ref.current = children;
+        classes.push(className);
+        return children;
+      },
+      View: ({ children, className }) => { classes.push(className); return children; },
+      AccessibilityInfo: {
+        sendAccessibilityEvent: (target) => focus.push(target),
+        addEventListener: (event, listener) => {
+          assert.equal(event, 'reduceMotionChanged');
+          motionListener = listener;
+          return { remove() { motionListener = undefined; } };
+        },
+        isReduceMotionEnabled: async () => true,
+      },
+      Animated: {
+        View: pass,
+        Value: class { interpolate() { return '0%'; } setValue() {} },
+        timing: (_, { toValue }) => ({
+          start: () => animations.push(['start', toValue]),
+          stop: () => animations.push(['stop', toValue]),
+        }),
+      },
+      Easing: { out: empty },
+      Keyboard: { dismiss: empty },
+    },
+    'react-native-safe-area-context': { SafeAreaView: pass, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0, ...insets }) },
+    './sampleGraph': graph,
+    'react-native-svg': { __esModule: true, default: pass, Circle: empty, Defs: pass, LinearGradient: pass, Path: empty, Stop: empty },
+    '@expo/vector-icons': { Ionicons: empty }, '@mintea/core': { ...budget, ...dates, ...money, ...planning },
+    '../../lib/formKeyboard': keyboard, '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../../lib/sample': sample,
+    '../../lib/auth': { useAuth: () => ({ authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth }) },
+    '../../lib/authFlow': authFlow,
+    '../../components/auth/AuthFrame': {
+      AuthFrame: pass, AuthButton: button, AuthTextButton: button, AuthDivider: empty, AuthNotice: pass,
+      dismissNativeAuthKeyboard: empty, authKeyboardSubmit: {},
+    },
+    '../../components/auth/AuthPasswordField': { AuthPasswordField: field },
+    '../../components/auth/FinishSignIn': { FinishSignIn: empty },
+    '../../components/auth/useClearOnLeave': { useClearOnLeave: empty },
+    '../../components/auth/useEmailCooldown': { useEmailCooldown: () => ({ seconds: 0, clear: empty, start: empty }) },
+    '../../components/ui': { Field: field, Loading: empty },
+    '../../assets/welcome-mint.jpg': 1, '../BrandMark': { MinteaLockup: empty, MinteaMark: empty },
+    '../auth/AuthFrame': { AuthTextButton: button }, '../overview/TrendPanel': { TrendPanel: empty },
+    '../ui': { Button: button, Card: pass, Field: field,
+      IconBadge: empty, Money: ({ cents }) => money.formatMoney(cents) },
+  };
+  module['../../lib/useMotionAllowed'] = loadMotionHook(module);
+  new Function('require', 'exports', outputText)((name) => module[name] ?? require(name), exports);
+  return {
+    actions, fields, calls, classes, images, focus, animations,
+    setReduceMotion(reduced) { motionListener(reduced); },
+    render() {
+      cursor = 0;
+      actions.clear();
+      fields.clear();
+      classes.length = 0;
+      images.length = 0;
+      const Component = exports.LandingPage ?? exports.NativeSampleHousehold ?? exports.default;
+      const markup = renderToStaticMarkup(createElement(Component, { configured, signedIn }));
+      const testBrowser = platform === 'web' && typeof window === 'undefined';
+      if (testBrowser) globalThis.window = { addEventListener: empty, removeEventListener: empty };
+      try {
+        effects.splice(0).forEach((effect) => effect());
+      } finally {
+        if (testBrowser) delete globalThis.window;
+      }
+      return markup;
+    },
+  };
+}
+
+test('Expo Router selects the native sample route on iOS and Android and the current route on web', () => {
+  const { getRoutes } = require('expo-router/build/getRoutesCore');
+  const keys = ['./_layout.tsx', './preview.tsx', './preview.native.tsx'];
+  const context = Object.assign(() => ({ default: empty }), { keys: () => keys });
+  for (const platform of ['ios', 'android', 'web']) {
+    const routes = getRoutes(context, { platform, ignoreEntryPoints: true, skipGenerated: true });
+    assert.equal(routes.children.find(({ route }) => route === 'preview').contextKey,
+      platform === 'web' ? './preview.tsx' : './preview.native.tsx');
+  }
+});
+
+test('native welcome puts a disclosed sample before account creation and reflows around the safe areas', () => {
+  const phone = view('components/landing/LandingPage.tsx', { width: 320, height: 568, fontScale: 1.7 });
+  assert.match(phone.render(), /Explore a sample household.*fictional data.*No sign-in needed.*Create a free account/);
+  phone.actions.get('Explore a sample household').onPress();
+  phone.actions.get('Create a free account').onPress();
+  assert.deepEqual(phone.calls, [['push', '/preview'], ['push', { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } }]]);
+  assert.equal(phone.images[0].resizeMode, 'cover');
+  assert.equal(phone.images[0].accessible, false);
+  assert.match(phone.render(), /Create a free account.*Sample net worth/);
+
+  const standard = view('components/landing/LandingPage.tsx');
+  assert.match(standard.render(), /Your money,\s*in focus\./);
+  assert.match(standard.render(), /Sample net worth\$76,502\.68\+\$9,948\.04 since Jan 20.*Explore a sample household/);
+  const pixels = view('components/landing/LandingPage.tsx', {
+    platform: 'android', width: 469, height: 1044, insets: { top: 51, bottom: 56 },
+  });
+  assert.match(pixels.render(), /Sample net worth.*5 accounts · Jun 20, 2026.*Explore a sample household/);
+
+  const landscape = view('components/landing/LandingPage.tsx', { width: 844, height: 390, insets: { left: 42, right: 42 } });
+  landscape.render();
+  assert.equal(landscape.classes.includes('flex-row items-center gap-7'), true);
+});
+
+test('the shared landing plot uses actual balances at both ends of each sample range', () => {
+  const history = sample.sampleHistory();
+  for (const start of ['2025-06-20', '2026-01-20', '2026-05-20']) {
+    const result = graph.sampleGraph(history, start);
+    assert.equal(result.firstDate, start);
+    assert.equal(result.lastDate, sample.sampleDate);
+    assert.equal(result.last, sample.sampleSummary.netCents);
+    assert.equal(result.delta, result.last - history.find((point) => point.date === start).netCents);
+    assert.ok(result.path.startsWith('M0,'));
+    assert.ok(result.path.endsWith(`360,${+result.y.toFixed(3)}`));
+  }
+});
+
+test('categorizing a native sample purchase updates the local budget and can be reset', () => {
+  const screen = view('components/sample/NativeSampleHousehold.tsx');
+  const welcome = screen.render();
+  assert.match(welcome, /Fictional data.*Try a change.*Categorize a purchase/);
+  const review = [...screen.actions].find(([label]) => label?.startsWith('Categorize a purchase,'))[1];
+  review.onPress();
+  assert.match(screen.render(), /Review a transaction.*Cove Market/);
+  const groceries = [...screen.actions].find(([label]) => label.startsWith('Groceries, after applying, '));
+  assert.match(groceries[0], /\$429\.58 of \$550\.00/);
+  groceries[1].onPress();
+  assert.match(screen.render(), /Cove Market categorized as Groceries/);
+  assert.notEqual(sample.sampleRows()[0].category, 'Groceries');
+  screen.actions.get('Reset sample').onPress();
+  assert.match(screen.render(), /Sample restored.*Categorize a purchase/);
+});
+
+test('native sample separates existing sign-in dismissal from the free account path', () => {
+  const authored = view('components/sample/NativeSampleHousehold.tsx', { params: { from: 'sign-in' }, canGoBack: true });
+  authored.render();
+  authored.actions.get('Back to sign in').onPress();
+  authored.actions.get('Start free').onPress();
+  assert.deepEqual(authored.calls, [['back'], ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } }]]);
+
+  const signup = view('components/sample/NativeSampleHousehold.tsx', { params: { from: 'sign-up' }, canGoBack: true });
+  signup.render();
+  signup.actions.get('Back to account setup').onPress();
+  signup.actions.get('Sign in').onPress();
+  assert.deepEqual(signup.calls, [['back'], ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: 'sign-in' } }]]);
+
+  const homeDemo = view('components/sample/NativeSampleHousehold.tsx', { canGoBack: true });
+  homeDemo.render();
+  homeDemo.actions.get('Sign in').onPress();
+  homeDemo.actions.get('Start free').onPress();
+  assert.deepEqual(homeDemo.calls, [
+    ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: 'sign-in' } }],
+    ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } }],
+  ]);
+
+  const offline = view('components/sample/NativeSampleHousehold.tsx', { configured: false, platform: 'android' });
+  assert.doesNotMatch(offline.render(), /Start free|Sign in/);
+  offline.actions.get('Exit sample').onPress();
+  assert.deepEqual(offline.calls, [['replace', '/']]);
+});
+
+test('native sample detours preserve the guarded sign-in and signup destination without copying form data', async () => {
+  for (const [mode, nextMode, planned] of [
+    ['sign-in', 'sign-in', 'bills'], ['sign-up', 'sign-up', 'reports'],
+    ['sign-in', 'sign-up', 'budget'], ['sign-up', 'sign-in', 'settings'],
+    ['sign-in', 'sign-in', null], ['sign-up', 'sign-up', null],
+  ]) {
+    const task = authFlow.createAuthTask();
+    if (planned) task.receiveNative(`mintea://${planned}`, true);
+    const submits = [];
+    const auth = {
+      authTask: task,
+      signIn: async () => { submits.push(task.peek()); },
+      signUp: async () => {
+        submits.push(task.peekForExternalFlow());
+        return { status: 'confirmation-required' };
+      },
+    };
+    function fillForm(currentMode) {
+      const screen = view('app/(auth)/sign-in.tsx', { params: { mode: currentMode }, auth });
+      screen.render();
+      screen.fields.get('Email address').onChangeText('first@example.test');
+      screen.fields.get(currentMode === 'sign-up' ? 'Create password' : 'Password').onChangeText('fixture-password');
+      screen.render();
+      return screen;
+    }
+    const screen = fillForm(mode);
+    screen.actions.get('Explore a sample household').onPress();
+    assert.deepEqual(screen.calls, [['push', { pathname: '/preview', params: { from: mode } }]]);
+    const preview = view('components/sample/NativeSampleHousehold.tsx', { params: screen.calls[0][1].params, canGoBack: true });
+    assert.doesNotMatch(preview.render(), /first@example\.test|fixture-password/);
+    if (mode === nextMode) {
+      preview.actions.get(mode === 'sign-up' ? 'Back to account setup' : 'Back to sign in').onPress();
+      assert.deepEqual(preview.calls, [['back']]);
+    } else {
+      preview.actions.get(nextMode === 'sign-up' ? 'Start free' : 'Sign in').onPress();
+      assert.deepEqual(preview.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: nextMode } }]]);
+    }
+    const returned = fillForm(nextMode);
+    await returned.actions.get(nextMode === 'sign-up' ? 'Create account' : 'Sign in').onPress();
+    assert.deepEqual(submits, [planned === null ? null : `/${planned}`]);
+    task.setUser('reader');
+    assert.equal(authFlow.signedInDestination(null, task.take('reader')), `/(tabs)/${planned ?? 'dashboard'}`);
+  }
+});
+
+test('conversion stays visible in sample panels, leaves drafts alone, and sends only auth mode', () => {
+  const demo = view('components/sample/NativeSampleHousehold.tsx', {
+    params: { section: 'budget', basket: '1', monthly: '80000', from: 'sign-up' }, canGoBack: true,
+  });
+  assert.match(demo.render(), /Start free.*June budget/);
+  [...demo.actions].find(([label]) => label.startsWith('Groceries,'))[1].onPress();
+  assert.doesNotMatch(demo.render(), /Start free|Sign in/);
+  demo.actions.get('Cancel').onPress();
+  demo.render();
+  demo.actions.get('Start free').onPress();
+  assert.deepEqual(demo.calls, [['back']]);
+
+  const authenticated = view('components/sample/NativeSampleHousehold.tsx', {
+    params: { section: 'goal' }, signedIn: true, canGoBack: true,
+  });
+  authenticated.render();
+  authenticated.actions.get('Open app').onPress();
+  assert.deepEqual(authenticated.calls, [['back']]);
+
+  const cold = view('components/sample/NativeSampleHousehold.tsx', { signedIn: true });
+  cold.render();
+  cold.actions.get('Open app').onPress();
+  assert.deepEqual(cold.calls, [['replace', '/']]);
+});
+
+test('invitation, failed-auth and web forms retain their existing navigation', () => {
+  for (const options of [
+    { params: { invite: 'a'.repeat(64) } },
+    { auth: { linkError: 'Confirmation expired' } },
+    { platform: 'web' },
+  ]) {
+    const screen = view('app/(auth)/sign-in.tsx', options);
+    screen.render();
+    assert.equal(screen.actions.has('Explore a sample household'), false);
+  }
+});
+
+test('native sample budget, bill, and savings controls recompute their fictional summaries', () => {
+  const plans = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'budget' } });
+  plans.render();
+  [...plans.actions].find(([label]) => label?.startsWith('Groceries,'))[1].onPress();
+  plans.render();
+  plans.fields.get('Groceries limit (USD)').onChangeText('600.25');
+  plans.render();
+  plans.actions.get('Apply limit').onPress();
+  assert.match(plans.render(), /Groceries limit updated to \$600\.25/);
+
+  const bills = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'bills' } });
+  const initialBills = bills.render();
+  assert.match(initialBills, /\$1,935\.98/);
+  bills.actions.get('Mark Radio Wave paid').onPress();
+  assert.match(bills.render(), /\$1,920\.99/);
+  bills.actions.get('Undo Radio Wave payment').onPress();
+  assert.match(bills.render(), /\$1,935\.98/);
+
+  const savings = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'goal' } });
+  assert.match(savings.render(), /4 months at this pace/);
+  savings.actions.get('$800').onPress();
+  assert.match(savings.render(), /2 months at this pace/);
+});
+
+test('native sample interrupts motion when guests undo a bill or enable Reduce Motion', async () => {
+  const bills = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'bills' } });
+  bills.render();
+  bills.setReduceMotion(false);
+  // The change event takes precedence over the pending initial setting lookup.
+  await Promise.resolve();
+  bills.render();
+  bills.actions.get('Mark Radio Wave paid').onPress();
+  assert.match(bills.render(), /\$1,920\.99/);
+  const [, paidTarget] = bills.animations[0];
+  assert.ok(paidTarget > 0);
+  bills.actions.get('Undo Radio Wave payment').onPress();
+  assert.match(bills.render(), /\$1,935\.98/);
+  assert.deepEqual(bills.animations, [['start', paidTarget], ['stop', paidTarget], ['start', 0]]);
+
+  bills.setReduceMotion(true);
+  bills.render();
+  bills.actions.get('Mark Radio Wave paid').onPress();
+  assert.match(bills.render(), /\$1,920\.99/);
+  assert.deepEqual(bills.animations.slice(3), [['stop', 0]]);
+});
+
+test('Android budget editor replaces the old amount, accepts a decimal comma and states the exact overage', () => {
+  const screen = view('components/sample/NativeSampleHousehold.tsx', {
+    params: { section: 'budget' }, platform: 'android', width: 412, height: 915,
+  });
+  screen.render();
+  const toggle = [...screen.actions].find(([label]) => label.startsWith('Subscriptions,'));
+  toggle[1].onPress();
+  screen.render();
+  const field = () => screen.fields.get('Subscriptions limit (USD)');
+  assert.equal(field().selectTextOnFocus, true);
+  field().onChangeText('10,001.00');
+  screen.render();
+  assert.ok(field().error);
+  assert.equal(screen.actions.get('Apply limit').disabled, true);
+  field().onSubmitEditing();
+  screen.render();
+  assert.ok(field());
+  field().onChangeText('10,01');
+  assert.match(screen.render(), /Edit June limit.*\$0\.98 over the new limit/);
+  assert.equal(screen.actions.has('Back to June budget'), true);
+  assert.equal(screen.actions.has('Back to Sample household'), false);
+  assert.equal(field().error, undefined);
+  field().onSubmitEditing();
+  assert.match(screen.render(), /Subscriptions limit updated to \$10\.01/);
+  assert.match([...screen.actions.keys()].find((name) => name.startsWith('Subscriptions,')), /\$0\.98 over limit/);
+  assert.equal(field(), undefined);
+});
+
+test('canceling a limit edit returns to the same unchanged budget before leaving it', () => {
+  const screen = view('components/sample/NativeSampleHousehold.tsx', {
+    params: { section: 'budget' }, platform: 'android',
+  });
+  const initial = screen.render();
+  assert.deepEqual(screen.focus, ['June budget']);
+  for (const close of ['Cancel', 'Back to June budget']) {
+    [...screen.actions].find(([label]) => label.startsWith('Groceries,'))[1].onPress();
+    screen.render();
+    screen.fields.get('Groceries limit (USD)').onChangeText('800');
+    assert.match(screen.render(), /\$456\.84 left with the new limit/);
+    const announcements = screen.focus.length;
+    screen.actions.get(close).onPress();
+    assert.equal(screen.render(), initial);
+    assert.equal(screen.focus.length, announcements + 1);
+    assert.equal(screen.focus.at(-1), 'June budget');
+  }
+});
+
+test('resetting a native sample clears the deep-linked choices and preserves its sign-in origin', () => {
+  const screen = view('components/sample/NativeSampleHousehold.tsx', {
+    params: { section: 'goal', monthly: '80000', from: 'sign-in' },
+  });
+  assert.match(screen.render(), /2 months at this pace/);
+  screen.actions.get('Back to Sample household').onPress();
+  screen.render();
+  screen.actions.get('Reset sample').onPress();
+  assert.match(screen.render(), /Back to sign in.*Sample restored/);
+  assert.deepEqual(screen.calls, [['setParams', { section: undefined, basket: undefined, monthly: undefined, paid: undefined }]]);
+});
+
+test('native category review previews a refund against the current limits, without counting it twice or changing cash flow', () => {
+  const screen = view('components/sample/NativeSampleHousehold.tsx', {
+    params: { section: 'budget', basket: '1' }, width: 320, fontScale: 1.65, platform: 'android',
+  });
+  const action = (match) => [...screen.actions].find(([label]) => match.test(label));
+
+  screen.render();
+  action(/^Groceries,/)[1].onPress();
+  screen.render();
+  screen.fields.get('Groceries limit (USD)').onChangeText('300');
+  screen.render();
+  screen.actions.get('Apply limit').onPress();
+  screen.render();
+  screen.actions.get('Back to Sample household').onPress();
+  screen.render();
+  screen.actions.get('Read the activity').onPress();
+  screen.render();
+  const refund = action(/^Field Supply, .*\+\$26\.00$/);
+  refund[1].onPress();
+  assert.match(screen.render(), /Review a transaction.*Field Supply.*\$26\.00/);
+  assert.ok(screen.classes.some((value) => value?.includes('text-[25px] leading-8')));
+  const grocery = action(/^Groceries, after applying,/);
+  assert.match(grocery[0], /\$403\.58 of \$300\.00 · over limit/);
+  const current = action(/^Shopping, current category,/);
+  assert.match(current[0], /\$117\.28 of \$225\.00/);
+  assert.equal(current[1].disabled, true);
+  assert.equal([...screen.actions.keys()].filter((label) => /after applying|current category/.test(label)).length, sample.sampleLimits.length);
+  action(/^Subscriptions, after applying,/);
+  assert.match(action(/^Subscriptions, after applying,/)[0], /\$15\.01 net credit/);
+  grocery[1].onPress();
+  assert.match(screen.render(), /Field Supply categorized as Groceries/);
+  action(/^Field Supply, .*\+\$26\.00$/)[1].onPress();
+  screen.render();
+  assert.match(action(/^Groceries, current category,/)[0], /\$403\.58 of \$300\.00/);
+  assert.match(action(/^Shopping, after applying,/)[0], /\$117\.28 of \$225\.00/);
+
+  screen.actions.get('Back to June activity').onPress();
+  screen.render();
+  screen.actions.get('Back to Sample household').onPress();
+  screen.render();
+  action(/^See cash flow,/)[1].onPress();
+  const cashFlow = screen.render();
+  assert.match(cashFlow, /Net cash flow\$3,732\.90/);
+  assert.match(cashFlow, /Net spending\$2,763\.10/);
+  assert.equal(sample.sampleRows()[10].category, 'Shopping');
+});

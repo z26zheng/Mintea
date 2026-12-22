@@ -1,0 +1,362 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+import { checkFileSize, checkedCsv, ownsPickerCopy, receiptFormat, shareOptions } from '../apps/mintea/lib/filePolicy.ts';
+import { MAX_RECEIPT_PASTE_CHARS, MAX_RECEIPT_PASTE_LINES, readReceiptPaste } from '../packages/core/src/domain/splits.ts';
+
+// Keep the real adapters under test. Fake the OS picker, disk and share
+// sheet so no test can access a developer's files or send a document.
+const device = {
+  storage: new Map(), directories: new Set(), shared: [], sequence: 0,
+  picker: null, available: true, platform: { OS: 'ios', Version: 27 },
+};
+const root = 'file:///mock-device/cache/';
+const join = (parts) => parts.map((part) => (typeof part === 'string' ? part : part.uri).replace(/\/+$/, '')).join('/');
+class Directory {
+  constructor(...parts) { this.uri = join(parts); }
+  get name() { return this.uri.split('/').at(-1); }
+  get exists() { return device.directories.has(this.uri); }
+  list() {
+    return Array.from(device.directories).filter((uri) => uri.startsWith(this.uri + '/')).map((uri) => new Directory(uri));
+  }
+  create() { device.directories.add(this.uri); }
+  delete() {
+    device.directories.delete(this.uri);
+    for (const path of device.storage.keys()) if (path.startsWith(this.uri + '/')) device.storage.delete(path);
+  }
+}
+class File {
+  constructor(...parts) { this.uri = join(parts); }
+  get exists() { return device.storage.has(this.uri); }
+  get size() { return device.storage.get(this.uri)?.length ?? 0; }
+  create() { device.storage.set(this.uri, ''); }
+  write(content) { device.storage.set(this.uri, content); }
+  delete() { device.storage.delete(this.uri); }
+  text() { return Promise.resolve(this.textSync()); }
+  textSync() { return device.storage.get(this.uri); }
+  bytes() { return Promise.resolve(device.storage.get(this.uri)); }
+}
+Object.assign(device, { File, Directory, cache: { uri: root } });
+const fakes = {
+  'expo-crypto': 'export const randomUUID = () => "00000000-0000-4000-8000-" + String(++d.sequence).padStart(12, "0");',
+  'expo-sharing': `export const isAvailableAsync = async () => d.available;
+    export const shareAsync = async (uri, options) => {
+      d.shared.push({ uri, options, content: d.storage.get(uri) });
+      if (d.failed) throw new Error("sensitive file path");
+      await d.shareGate;
+    };`,
+  'expo-document-picker': 'export const getDocumentAsync = async (options) => { d.lastOptions = options; return d.picker; };',
+  'expo-file-system': 'export const { File, Directory } = d; export const Paths = { cache: d.cache };',
+  'expo-image-picker': 'export const requestCameraPermissionsAsync = async () => ({ granted: false });',
+  'expo-image-manipulator': 'export const ImageManipulator = {}; export const SaveFormat = {};',
+  'react-native': 'export const Platform = d.platform;',
+  '@mintea/core': `export const receiptFileSizeLimit = 5 * 1024 * 1024;
+    export const MAX_RECEIPT_PASTE_CHARS = ${MAX_RECEIPT_PASTE_CHARS}, MAX_RECEIPT_PASTE_LINES = ${MAX_RECEIPT_PASTE_LINES};
+    export const receiptFileTypes = { "image/jpeg": {}, "image/png": {}, "application/pdf": {} };`,
+};
+function mockNativeModules() {
+  globalThis.minteaFileDevice = device;
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (Object.hasOwn(fakes, specifier)) {
+        const source = 'const d = globalThis.minteaFileDevice;\n' + fakes[specifier];
+        return { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true };
+      }
+      if (['./filePolicy', './nativeFiles'].includes(specifier)) return nextResolve(specifier + '.ts', context);
+      return nextResolve(specifier, context);
+    },
+  });
+  return () => {
+    hooks.deregister();
+    delete globalThis.minteaFileDevice;
+  };
+}
+const restoreNativeModules = mockNativeModules();
+const { pickCsvFile } = await import('../apps/mintea/lib/pickCsvFile.ts');
+const { saveTextFile } = await import('../apps/mintea/lib/saveFile.ts');
+const { pickReceiptFile, prepareReceiptView, saveReceiptFile } = await import('../apps/mintea/lib/receiptFile.ts');
+const webReceipt = await import('../apps/mintea/lib/receiptFile.web.ts');
+const { canReadReceiptImage, createReceiptTextReader, receiptTextFromRegions } = await import('../apps/mintea/lib/receiptScanData.ts');
+restoreNativeModules();
+
+test('web receipt selection uses the bytes when the browser has no specific MIME type', async () => {
+  const previous = globalThis.document;
+  let selected;
+  const mounted = new Set();
+  globalThis.document = {
+    body: { appendChild: (element) => mounted.add(element) },
+    createElement() {
+      return Object.assign(new EventTarget(), {
+        files: selected ? [selected] : [],
+        click() { this.dispatchEvent(new Event(selected ? 'change' : 'cancel')); },
+        remove() { mounted.delete(this); },
+      });
+    },
+  };
+  try {
+    for (const type of ['', 'application/octet-stream']) {
+      selected = new globalThis.File(['%PDF-1.7'], 'fixture.pdf', { type });
+      assert.deepEqual(await webReceipt.pickReceiptFile(), { file: selected, name: selected.name, contentType: 'application/pdf' });
+      assert.equal(mounted.size, 0);
+    }
+    selected = new globalThis.File(['%PDF-1.7'], 'fixture.png', { type: 'image/png' });
+    await assert.rejects(webReceipt.pickReceiptFile(), /matches its file type/);
+    selected = new globalThis.File(['unsupported'], 'fixture.pdf');
+    await assert.rejects(webReceipt.pickReceiptFile(), /matches its file type/);
+    selected = new globalThis.File([new Uint8Array(5 * 1024 * 1024 + 1)], 'large.pdf');
+    await assert.rejects(webReceipt.pickReceiptFile(), /up to 5 MB/);
+    selected = undefined;
+    assert.equal(await webReceipt.pickReceiptFile(), null);
+    assert.equal(mounted.size, 0);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
+test('web receipt downloads verify the saved format before creating a browser URL', async (t) => {
+  const urls = [];
+  const createUrl = t.mock.method(URL, 'createObjectURL', (blob) => { urls.push(blob); return 'blob:receipt'; });
+  const revokeUrl = t.mock.method(URL, 'revokeObjectURL', () => {});
+  const file = new Blob(['%PDF-1.7'], { type: 'application/octet-stream' });
+  await assert.rejects(webReceipt.saveReceiptFile('fixture.png', file, 'image/png'), /does not match/);
+  await webReceipt.saveReceiptFile('fixture.pdf', file, 'application/pdf', () => false);
+  assert.equal(createUrl.mock.callCount(), 0);
+
+  const preview = await webReceipt.prepareReceiptView(file, 'application/pdf');
+  assert.equal(typeof preview.openDocument, 'function');
+  assert.equal(urls[0].type, 'application/pdf');
+  assert.equal(await urls[0].text(), '%PDF-1.7');
+  preview.dispose();
+  assert.deepEqual(revokeUrl.mock.calls[0].arguments, ['blob:receipt']);
+});
+
+const region = (text, x = 0.1, y = 0.1) => ({ text, x, y, width: 0.1, height: 0.02 });
+
+test('OCR joins aligned labels and prices while leaving ambiguous amounts to receipt review', () => {
+  const text = receiptTextFromRegions([
+    region('1.50', 0.8, 0.2), region(' COFFEE ', 0.1, 0.1), region('4.50', 0.8, 0.105),
+    region('TEA 1.25', 0.1, 0.2), region('TOTAL 6.00', 0.1, 0.3), region('3.OO', 0.8, 0.4),
+  ]);
+  assert.equal(text, 'COFFEE 4.50\nTEA 1.25 1.50\nTOTAL 6.00\n3.OO');
+  assert.deepEqual(readReceiptPaste(text, 'USD').items.map(({ name, price }) => [name, price]), [['COFFEE', '4.50']]);
+  for (const response of [[{ ...region('Tea'), x: Infinity }], Array(301).fill(region('Tea')), [region('a'.repeat(16_001))]]) {
+    assert.throws(() => receiptTextFromRegions(response), /Could not read item prices/);
+  }
+});
+
+test('receipt recognition receives only bounded JPEG or PNG bytes on the native bridge', async () => {
+  const calls = [];
+  const reader = createReceiptTextReader({ available: true, async recognize(bytes) {
+    calls.push([...bytes]);
+    return [region('Tea 4.00')];
+  } });
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0);
+  const pdf = Uint8Array.of(0x25, 0x50, 0x44, 0x46, 0x2d, 0x01);
+  for (const image of [
+    { file: pdf.buffer, contentType: 'application/pdf' },
+    { file: new ArrayBuffer(5 * 1024 * 1024 + 1), contentType: 'image/jpeg' },
+    { file: new ArrayBuffer(0), contentType: 'image/png' },
+    { file: new Blob([jpeg]), contentType: 'image/jpeg' },
+  ]) {
+    assert.equal(canReadReceiptImage(image), false);
+    await assert.rejects(reader.read(image), /JPEG or PNG/);
+  }
+  await assert.rejects(reader.read({ file: pdf.buffer, contentType: 'image/jpeg' }), /Could not read/);
+  assert.deepEqual(calls, []);
+  assert.equal(await reader.read({ file: jpeg.buffer, contentType: 'image/jpeg' }), 'Tea 4.00');
+  assert.deepEqual(calls, [[...jpeg]]);
+  assert.equal(createReceiptTextReader({ available: false }).available, false);
+});
+
+function choose(copy, data, mimeType, name) {
+  device.picker = { canceled: false, assets: [{ uri: copy, name, mimeType, size: 1 }] };
+  device.storage.set(copy, data);
+}
+
+test('picker cancellation and CSV failures are harmless, and only temporary copies are deleted', async () => {
+  device.picker = { canceled: true, assets: null };
+  assert.equal(await pickCsvFile(), null);
+  assert.equal(await pickReceiptFile(), null);
+  const path = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.csv';
+  choose(path, '\uFEFFDate,Amount\n2026-01-05,2', 'text/plain', 'credit.CSV');
+  assert.deepEqual(await pickCsvFile(), { name: 'credit.CSV', text: 'Date,Amount\n2026-01-05,2' });
+  assert.equal(device.storage.has(path), false);
+  assert.equal(device.lastOptions.copyToCacheDirectory, true);
+  choose(path, '\0not a csv', 'text/plain', 'credit.csv');
+  await assert.rejects(pickCsvFile(), /UTF-8/);
+  assert.equal(device.storage.has(path), false);
+  choose(path, { length: 10 * 1024 * 1024 + 1 }, 'text/csv', 'large.csv');
+  await assert.rejects(pickCsvFile(), /10 MB/);
+  assert.equal(device.storage.has(path), false);
+  assert.throws(() => checkedCsv('binary.xls', 'data'), /readable/);
+  for (const uri of ['content://system/receipt', 'file:///mock-device/documents/1.pdf',
+    root + 'other-user.pdf', root + 'DocumentPicker/../../secret', root + 'ImagePicker/%2Fescape']) {
+    assert.equal(ownsPickerCopy(uri, root), false);
+  }
+});
+
+test('Expo document copies are cleaned when a picked filename has an unusual extension', async () => {
+  const copy = root + 'DocumentPicker/D6B39E60-0794-46F4-9D38-76457A05887B';
+  for (const suffix of ['.', '', '.c%C3%A9']) {
+    const rejected = copy + suffix;
+    choose(rejected, 'Date,Amount\n2026-01-01,1', 'text/plain', 'statement' + suffix);
+    await assert.rejects(pickCsvFile(), /readable UTF-8/);
+    assert.equal(device.storage.has(rejected), false, rejected);
+  }
+  for (const foreign of [copy + '.%2Fother', copy + '.%5Cother', copy + '.%252Fother',
+    copy + '.csv%00', copy + '.%', copy + '.csv?other', root + 'DocumentPicker/original.csv']) {
+    assert.equal(ownsPickerCopy(foreign, root), false, foreign);
+  }
+});
+
+test('receipt bytes stay binary, are checked against file type and need explicit save', async () => {
+  const bytes = new TextEncoder().encode('%PDF-1.7\n');
+  const path = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.pdf';
+  choose(path, bytes, 'application/pdf', 'order.pdf');
+  const picked = await pickReceiptFile();
+  assert.ok(picked.file instanceof ArrayBuffer);
+  assert.deepEqual(new Uint8Array(picked.file), bytes);
+  assert.equal(picked.contentType, 'application/pdf');
+  assert.equal(device.storage.has(path), false);
+  assert.equal(device.shared.length, 0);
+  choose(path, bytes, 'image/jpeg', 'bad.jpg');
+  await assert.rejects(pickReceiptFile(), /matches/);
+  assert.equal(device.storage.has(path), false);
+  assert.throws(() => checkFileSize(5 * 1024 * 1024 + 1, 5 * 1024 * 1024, 'receipt'), /5 MB/);
+  assert.equal(receiptFormat(Uint8Array.from([0xff, 0xd8, 0xff, 1])), 'image/jpeg');
+  assert.equal(receiptFormat(Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0])), 'image/png');
+  await assert.rejects(pickReceiptFile('camera'), /Camera access/);
+  assert.deepEqual(await prepareReceiptView(new Blob([bytes]), 'application/pdf'), {});
+  await assert.rejects(prepareReceiptView(new Blob([bytes]), 'image/png'), /does not match|selected receipt format/);
+  await assert.rejects(saveReceiptFile('receipt.png', new Blob([bytes]), 'image/png'), /does not match/);
+  await saveReceiptFile('receipt.pdf', new Blob([bytes]), 'application/pdf');
+  assert.deepEqual(device.shared.at(-1).content, bytes);
+  assert.equal(device.shared.at(-1).options.mimeType, 'application/pdf');
+  assert.equal(device.storage.size, 0);
+});
+
+test('an unexpected multiple-file picker response discards only the temporary copies', async () => {
+  const first = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.csv';
+  const second = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345679.csv';
+  const original = 'file:///mock-device/documents/original.csv';
+  for (const path of [first, second, original]) device.storage.set(path, 'date,amount');
+  device.picker = { canceled: false, assets: [first, second, original].map((uri) => ({ uri, name: 'file.csv' })) };
+  await assert.rejects(pickCsvFile(), /Choose one file/);
+  assert.equal(device.storage.has(first), false);
+  assert.equal(device.storage.has(second), false);
+  assert.equal(device.storage.get(original), 'date,amount');
+  device.storage.delete(original);
+});
+
+test('native handoff validates names, limits exposure to a single file, and cleans up after errors', async () => {
+  assert.throws(() => shareOptions('mintea-../../secrets.json', 'application/json'));
+  assert.throws(() => shareOptions('mintea-account.csv', 'application/json'));
+  assert.throws(() => shareOptions('mintea-export.js', 'text/javascript'));
+  for (const [name, mime] of [['mintea-accounts.csv', 'text/csv'], ['mintea-archive.json', 'application/json'],
+    ['mintea-bill-reminders-2026-01-05.ics', 'text/calendar']]) {
+    await saveTextFile(name, 'sample', mime);
+    assert.equal(device.shared.at(-1).content, 'sample');
+    assert.equal(device.shared.at(-1).options.mimeType, mime);
+    assert.equal(device.storage.size, 0);
+  }
+  device.failed = true;
+  await assert.rejects(saveTextFile('mintea-accounts.csv', 'private'), /Check storage space/);
+  assert.equal(device.storage.size, 0);
+  device.failed = false;
+  device.available = false;
+  await assert.rejects(saveTextFile('mintea-accounts.csv', 'private'), /sharing availability/);
+  assert.equal(device.storage.size, 0);
+  device.available = true;
+});
+
+test('Android file access remains valid briefly after chooser dismissal, then expires', async (t) => {
+  device.platform.OS = 'android';
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await saveTextFile('mintea-accounts.csv', 'contents');
+  const { uri } = device.shared.at(-1);
+  assert.equal(device.storage.get(uri), 'contents');
+  t.mock.timers.tick(60_001);
+  assert.equal(device.storage.has(uri), false);
+  device.platform.OS = 'ios';
+});
+
+test('a long Android chooser session still gets its full handoff window when a second share opens', async (t) => {
+  device.platform.OS = 'android';
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 });
+  let finish;
+  device.shareGate = new Promise((resolve) => { finish = resolve; });
+  const waiting = saveTextFile('mintea-accounts.csv', 'first');
+  await Promise.resolve();
+  const firstUri = device.shared.at(-1).uri;
+  t.mock.timers.tick(90_000);
+  finish();
+  await waiting;
+  device.shareGate = undefined;
+  await saveTextFile('mintea-accounts.csv', 'second');
+  const secondUri = device.shared.at(-1).uri;
+  assert.equal(device.storage.get(firstUri), 'first');
+  assert.equal(device.storage.get(secondUri), 'second');
+  t.mock.timers.tick(60_000);
+  assert.equal(device.storage.has(firstUri), false);
+  assert.equal(device.storage.has(secondUri), false);
+  device.platform.OS = 'ios';
+});
+
+test('relaunch schedules cleanup of younger abandoned exports without another share', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 });
+  const recent = root + 'mintea-exports/980000-00000000-0000-4000-8000-000000000001';
+  const stale = root + 'mintea-exports/900000-00000000-0000-4000-8000-000000000002';
+  const unrelated = root + 'mintea-exports/900000-unrelated';
+  device.directories.add(root + 'mintea-exports');
+  for (const folder of [recent, stale, unrelated]) {
+    device.directories.add(folder);
+    device.storage.set(folder + '/mintea-accounts.csv', 'sample');
+  }
+  const restore = mockNativeModules();
+  try {
+    await import('../apps/mintea/lib/nativeFiles.ts?relaunch');
+  } finally {
+    restore();
+  }
+  assert.equal(device.directories.has(stale), false);
+  assert.equal(device.directories.has(recent), true);
+  t.mock.timers.tick(40_000);
+  assert.equal(device.directories.has(recent), false);
+  assert.equal(device.directories.has(unrelated), true);
+  new Directory(unrelated).delete();
+});
+
+test('Android gives a completed handoff its remaining read window after process restart', async (t) => {
+  device.platform.OS = 'android';
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 });
+  const chooser = Promise.withResolvers();
+  device.shareGate = chooser.promise;
+  try {
+    const sharing = saveTextFile('mintea-accounts.csv', 'account export');
+    await Promise.resolve();
+    const { uri } = device.shared.at(-1);
+    t.mock.timers.tick(90_000);
+    chooser.resolve();
+    await sharing;
+
+    // A new process has no scheduledRemoval set or old timers. It can only
+    // recover the handoff time from the cache.
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_100_000 });
+    const restore = mockNativeModules();
+    try {
+      await import('../apps/mintea/lib/nativeFiles.ts?android-process-restart');
+    } finally {
+      restore();
+    }
+    assert.equal(device.storage.get(uri), 'account export');
+    t.mock.timers.tick(49_999);
+    assert.equal(device.storage.get(uri), 'account export');
+    t.mock.timers.tick(1);
+    assert.equal(device.storage.has(uri), false);
+  } finally {
+    device.shareGate = undefined;
+    device.platform.OS = 'ios';
+  }
+});

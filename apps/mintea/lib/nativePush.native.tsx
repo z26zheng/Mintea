@@ -1,0 +1,200 @@
+import {
+  createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
+  type PropsWithChildren,
+} from 'react';
+import * as Notifications from 'expo-notifications';
+import { usePathname, useRootNavigationState, useRouter, useSegments } from 'expo-router';
+import { AppState } from 'react-native';
+
+import type { PushSettings } from './nativePush';
+import { useAuth } from './auth';
+import { useAccountAccess } from './accountAccessBoundary';
+import { useDeviceLock } from './deviceLock';
+import { deviceLockCoversSession } from './deviceLockState';
+import {
+  PUSH_ID, PUSH_TAP_TTL_MS, pushDeliveryId, samePushReader, waitForPushPermissionReturn, type PushReader,
+} from './nativePushState';
+import { nativePushPermission, pushEnrollment, pushProjectId, withPushTimeout } from './pushEnrollment.native';
+
+const PushContext = createContext<PushSettings | null>(null);
+
+export function usePushSettings() {
+  return useContext(PushContext);
+}
+
+type Tap = { id: string; deviceId: string; expiresAt: number };
+
+export function NativePushProvider({ children }: PropsWithChildren) {
+  const { client, session, isLoading, isRecoveringPassword, mfaStatus, queryViewer } = useAuth();
+  const access = useAccountAccess();
+  const lock = useDeviceLock();
+  const router = useRouter();
+  const pathname = usePathname();
+  const navigation = useRootNavigationState();
+  const segments = useSegments();
+  const [appState, setAppState] = useState(AppState.currentState);
+  const [identity, setIdentity] = useState<{ token: string; reader: PushReader } | null>(null);
+  const [tap, setTap] = useState<Tap | null>(null);
+  const seen = useRef<string[]>([]);
+  const snapshot = useSyncExternalStore(pushEnrollment.subscribe, pushEnrollment.getSnapshot);
+
+  const userId = session?.user.id ?? null;
+  const token = session?.access_token ?? null;
+  const reader = identity?.token === token ? identity?.reader ?? null : null;
+  const identityKnown = !isLoading && (!userId || Boolean(reader));
+  const authenticated = Boolean(reader && mfaStatus === 'ready' && queryViewer === userId &&
+    !isRecoveringPassword && access?.managed && access.status === 'ready');
+  const unlocked = Boolean(userId && lock && !deviceLockCoversSession(lock, userId));
+  const foreground = appState === 'active';
+  const monitor = access?.monitor;
+  const revision = access?.revision;
+  const mayRoute = Boolean(navigation?.key && authenticated && unlocked && foreground && pathname !== '/' &&
+    segments[0] !== '(auth)' && pathname !== '/family/accept' && !pathname.startsWith('/security/'));
+  const live = useRef({ userId, reader, authenticated, unlocked, mayRoute, monitor, revision });
+  const permissionWaiters = useRef(new Set<() => void>());
+  useLayoutEffect(() => {
+    live.current = { userId, reader, authenticated, unlocked, mayRoute, monitor, revision };
+    permissionWaiters.current.forEach((update) => update());
+  });
+
+  useEffect(() => {
+    const listener = AppState.addEventListener('change', setAppState);
+    setAppState(AppState.currentState);
+    return () => listener.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!pushProjectId || !userId || !token || mfaStatus !== 'ready') return;
+    let canceled = false;
+    void client.auth.getClaims(token).then(({ data, error }) => {
+      const sessionId = data?.claims.session_id;
+      if (!canceled && !error && typeof sessionId === 'string' && PUSH_ID.test(sessionId) && data?.claims.sub === userId) {
+        setIdentity({ token, reader: { userId, sessionId } });
+      }
+    }).catch(() => {});
+    return () => { canceled = true; };
+  }, [client, mfaStatus, token, userId, foreground]);
+
+  useEffect(() => {
+    if (!foreground) return;
+    const canRenew = () => AppState.currentState === 'active' && live.current.authenticated && live.current.unlocked &&
+      samePushReader(reader, live.current.reader);
+    void pushEnrollment.reconcile({
+      reader, userId, identityKnown, available: Boolean(pushProjectId), canRenew,
+      getPermission: nativePushPermission,
+      renew: async (id) => {
+        const result = await withPushTimeout((signal) => client.rpc('renew_native_push_device', { p_id: id }).abortSignal(signal));
+        if (result.error) throw new Error('Could not verify push registration');
+        return result.data === true;
+      },
+    });
+  }, [authenticated, client, foreground, identityKnown, reader, revision, unlocked, userId]);
+
+  const binding = snapshot.binding;
+  const deviceId = binding?.phase === 'active' ? binding.id : null;
+
+  useEffect(() => {
+    if (!pushProjectId || !deviceId) return;
+    const tokenListener = Notifications.addPushTokenListener(() => { void pushEnrollment.revoke(); });
+    return () => tokenListener.remove();
+  }, [deviceId]);
+
+  useEffect(() => {
+    if (!pushProjectId || !deviceId || !identityKnown || !samePushReader(reader, binding)) return;
+    function receive(response: Notifications.NotificationResponse) {
+      Notifications.clearLastNotificationResponse();
+      if (response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
+      const id = pushDeliveryId(response.notification.request.content.data);
+      if (!id || !deviceId || seen.current.includes(id)) return;
+      seen.current = [...seen.current.slice(-31), id];
+      setTap({ id, deviceId, expiresAt: Date.now() + PUSH_TAP_TTL_MS });
+    }
+    const subscription = Notifications.addNotificationResponseReceivedListener(receive);
+    const cached = Notifications.getLastNotificationResponse();
+    if (cached) receive(cached);
+    return () => subscription.remove();
+  }, [binding, deviceId, identityKnown, reader]);
+
+  useEffect(() => {
+    if (!pushProjectId || !identityKnown || !snapshot.loaded || (deviceId && samePushReader(reader, binding))) return;
+    Notifications.clearLastNotificationResponse();
+    setTap(null);
+  }, [binding, deviceId, identityKnown, reader, snapshot.loaded]);
+
+  useEffect(() => {
+    if (!tap) return;
+    const timeout = setTimeout(() => setTap((latest) => latest === tap ? null : latest),
+      Math.max(0, tap.expiresAt - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [tap]);
+
+  useEffect(() => {
+    if (!tap || !mayRoute || !monitor || !reader || tap.deviceId !== deviceId || !samePushReader(reader, binding)) return;
+    let canceled = false;
+    const canNavigate = () => !canceled && AppState.currentState === 'active' &&
+      live.current.mayRoute && live.current.monitor === monitor && live.current.revision === revision &&
+      monitor.getSnapshot().status === 'ready' && monitor.getSnapshot().revision === revision &&
+      samePushReader(live.current.reader, reader) && Date.now() < tap.expiresAt &&
+      pushEnrollment.getSnapshot().binding?.phase === 'active' && pushEnrollment.getSnapshot().binding?.id === tap.deviceId;
+
+    void (async () => {
+      await monitor.verify({ maxAgeMs: 0 });
+      if (!canNavigate()) return;
+      const { data, error } = await withPushTimeout((signal) =>
+        client.rpc('open_native_push_delivery', { p_id: tap.id, p_device_id: tap.deviceId }).abortSignal(signal));
+      if (!canNavigate()) return;
+      setTap((latest) => latest === tap ? null : latest);
+      if (error) return;
+      if (data === 'review') router.navigate('/review');
+      if (data === 'alerts') router.navigate('/(tabs)/notifications');
+    })().catch(() => {});
+    return () => { canceled = true; };
+  }, [binding, client, deviceId, mayRoute, monitor, reader, revision, router, tap]);
+
+  const canEnable = authenticated && unlocked && foreground && Boolean(pushProjectId);
+  function enable() {
+    if (!canEnable || !reader || !pushProjectId || !monitor || !lock) return;
+    const project = pushProjectId;
+    const sameScope = () => live.current.userId === reader.userId && live.current.monitor === monitor &&
+      monitor.getSnapshot().revision === revision;
+    const canContinue = () => AppState.currentState === 'active' && sameScope() &&
+      live.current.authenticated && monitor.getSnapshot().status === 'ready' &&
+      !deviceLockCoversSession(lock.getSnapshot(), reader.userId) && samePushReader(reader, live.current.reader);
+    void pushEnrollment.enable(reader, {
+      waitForPermissionReturn: () => waitForPushPermissionReturn(() => {
+        const latest = live.current.reader;
+        if (!sameScope() || AppState.currentState === 'background' || (latest && !samePushReader(reader, latest))) return 'canceled';
+        return canContinue() ? 'ready' : 'waiting';
+      }, (update) => {
+        permissionWaiters.current.add(update);
+        return () => { permissionWaiters.current.delete(update); };
+      }),
+      reserve: async (id, installationId, proof) => {
+        const { data, error } = await withPushTimeout((signal) => client.rpc('reserve_native_push_device', {
+          p_id: id, p_installation_id: installationId, p_project_id: project, p_proof: proof,
+        }).abortSignal(signal));
+        if (error) throw new Error('Push reservation failed');
+        return data === true;
+      },
+      activate: async (id, token) => {
+        const { data, error } = await withPushTimeout((signal) =>
+          client.rpc('activate_native_push_device', { p_id: id, p_token: token }).abortSignal(signal));
+        if (error) throw new Error('Push activation failed');
+        return data === true;
+      },
+    }, canContinue);
+  }
+
+  const controls: PushSettings | null = !pushProjectId ? null : {
+    status: !snapshot.loaded ? 'checking'
+      : binding?.phase === 'revoking' ? 'removing'
+      : deviceId && samePushReader(reader, binding) ? 'on' : 'off',
+    busy: snapshot.busy,
+    canEnable,
+    message: snapshot.message,
+    enable,
+    disable: () => { void pushEnrollment.revoke(); },
+  };
+
+  return <PushContext.Provider value={controls}>{children}</PushContext.Provider>;
+}

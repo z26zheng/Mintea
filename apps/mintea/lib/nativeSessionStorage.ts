@@ -1,0 +1,190 @@
+import { chunkKey, joinChunks, parseChunkCount, splitIntoChunks } from '@mintea/core';
+
+export type SessionStorage = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+};
+
+// Allow nearly 96 KiB of session data while bounding keystore operations and
+// allocations, including reads of the old numeric manifests.
+const MAX_CHUNKS = 64;
+const REMOVED = 'session-v2:removed';
+type Bank = 'a' | 'b';
+type Manifest =
+  | { kind: 'missing' | 'removed' | 'invalid' }
+  | { kind: 'legacy'; count: number }
+  | { kind: 'bank'; bank: Bank; count: number };
+
+function parseManifest(raw: string | null): Manifest {
+  if (raw === null) return { kind: 'missing' };
+  if (raw === REMOVED) return { kind: 'removed' };
+  const match = /^session-v2:([ab]):([1-9]\d*)$/.exec(raw);
+  const count = parseChunkCount(match?.[2] ?? raw, MAX_CHUNKS);
+  if (count === null) return { kind: 'invalid' };
+  return match ? { kind: 'bank', bank: match[1] as Bank, count } : { kind: 'legacy', count };
+}
+
+const bankKey = (key: string, bank: Bank) => `${key}.session-v2.${bank}`;
+const retirementKey = (key: string) => `${key}.session-v2.legacy-retired`;
+const legacyCountKey = (key: string) => `${key}.session-v2.legacy-count`;
+const otherBank = (bank: Bank): Bank => bank === 'a' ? 'b' : 'a';
+
+export function createNativeSessionStorage(secure: SessionStorage, legacy: SessionStorage): SessionStorage {
+  const pending = new Map<string, Promise<void>>();
+  const removalFences = new Map<string, symbol>();
+  const retiredLegacy = new Set<string>();
+  const inspected = new Set<string>();
+
+  function inOrder<T>(key: string, operation: () => Promise<T>): Promise<T> {
+    const result = (pending.get(key) ?? Promise.resolve()).then(operation);
+    const tail = result.then(() => {}, () => {});
+    pending.set(key, tail);
+    void tail.then(() => { if (pending.get(key) === tail) pending.delete(key); });
+    return result;
+  }
+
+  async function retireLegacy(key: string, retry = false): Promise<boolean> {
+    if (!retry && retiredLegacy.has(key)) return true;
+    // The marker lives with the old value. A future keystore reset must not
+    // revive that plaintext copy, even if its deletion failed.
+    const [marker, removal] = await Promise.allSettled([
+      legacy.setItem(retirementKey(key), '1'),
+      legacy.removeItem(key),
+    ]);
+    if (marker.status === 'fulfilled' && removal.status === 'fulfilled') retiredLegacy.add(key);
+    return marker.status === 'fulfilled' || removal.status === 'fulfilled';
+  }
+
+  async function readChunks(prefix: string, count: number): Promise<string | null> {
+    const chunks = await Promise.all(Array.from({ length: count }, (_, index) => secure.getItem(chunkKey(prefix, index))));
+    return joinChunks(chunks);
+  }
+
+  async function clearChunks(prefix: string, first: number, count: number) {
+    for (let index = first; index < count; index += 1) {
+      await secure.removeItem(chunkKey(prefix, index));
+    }
+  }
+
+  async function cleanBank(key: string, bank: Bank, keep = 0, minimum = 0) {
+    const prefix = bankKey(key, bank);
+    const raw = await secure.getItem(prefix);
+    const reserved = raw === null ? 0 : (parseChunkCount(raw, MAX_CHUNKS) ?? MAX_CHUNKS);
+    await clearChunks(prefix, keep, Math.max(reserved, minimum));
+    if (keep && reserved !== keep) await secure.setItem(prefix, String(keep));
+    if (!keep && raw !== null) await secure.removeItem(prefix);
+  }
+
+  async function reserveLegacyChunks(key: string, count: number) {
+    const raw = await secure.getItem(legacyCountKey(key));
+    const reserved = raw === null ? 0 : (parseChunkCount(raw, MAX_CHUNKS) ?? MAX_CHUNKS);
+    if (count > reserved) await secure.setItem(legacyCountKey(key), String(count));
+  }
+
+  async function cleanLegacyChunks(key: string, minimum = 0) {
+    const raw = await secure.getItem(legacyCountKey(key));
+    const reserved = raw === null ? 0 : (parseChunkCount(raw, MAX_CHUNKS) ?? MAX_CHUNKS);
+    let count = Math.max(reserved, minimum);
+    if (!count && await secure.getItem(chunkKey(key, 0)) !== null) count = MAX_CHUNKS;
+    if (count > reserved) await reserveLegacyChunks(key, count);
+    await clearChunks(key, 0, count);
+    if (count) await secure.removeItem(legacyCountKey(key));
+  }
+
+  function cleanRemoved(key: string, previous: Manifest) {
+    return Promise.allSettled([
+      cleanBank(key, 'a', 0, previous.kind === 'bank' && previous.bank === 'a' ? previous.count : 0),
+      cleanBank(key, 'b', 0, previous.kind === 'bank' && previous.bank === 'b' ? previous.count : 0),
+      cleanLegacyChunks(key, previous.kind === 'legacy' ? previous.count : 0),
+    ]);
+  }
+
+  async function commit(key: string, value: string, previous: Manifest, canPublish: () => boolean) {
+    const chunks = splitIntoChunks(value, undefined, MAX_CHUNKS);
+    const bank = previous.kind === 'bank' ? otherBank(previous.bank) : 'a';
+    const prefix = bankKey(key, bank);
+    const raw = await secure.getItem(prefix);
+    const reserved = raw === null ? 0 : (parseChunkCount(raw, MAX_CHUNKS) ?? MAX_CHUNKS);
+    if (previous.kind === 'legacy') await reserveLegacyChunks(key, previous.count);
+
+    // Reserve the bank before staging data, so a restart can clean its partial
+    // writes. Keep the previous value readable until the manifest switches.
+    await secure.setItem(prefix, String(Math.max(reserved, chunks.length)));
+    for (const [index, chunk] of chunks.entries()) {
+      await secure.setItem(chunkKey(prefix, index), chunk);
+    }
+    if (!canPublish()) return;
+    await secure.setItem(key, `session-v2:${bank}:${chunks.length}`);
+
+    // The new value is committed. Cleanup must not turn that into a failed save.
+    await Promise.allSettled([
+      retireLegacy(key),
+      cleanBank(key, bank, chunks.length),
+      cleanBank(key, otherBank(bank), 0, previous.kind === 'bank' ? previous.count : 0),
+      cleanLegacyChunks(key),
+    ]);
+  }
+
+  return {
+    getItem(key) {
+      return inOrder(key, async () => {
+        if (removalFences.has(key)) return null;
+        try {
+          const active = parseManifest(await secure.getItem(key));
+          let value: string | null = null;
+          if (active.kind === 'bank' || active.kind === 'legacy') {
+            const prefix = active.kind === 'bank' ? bankKey(key, active.bank) : key;
+            value = await readChunks(prefix, active.count);
+            await retireLegacy(key);
+            if (active.kind === 'bank' && value !== null && !inspected.has(key)) {
+              const cleaned = await Promise.allSettled([cleanBank(key, otherBank(active.bank)), cleanLegacyChunks(key)]);
+              if (cleaned.every((result) => result.status === 'fulfilled')) inspected.add(key);
+            }
+          } else if (active.kind !== 'missing' || retiredLegacy.has(key) || await legacy.getItem(retirementKey(key)) !== null) {
+            await retireLegacy(key);
+            if (active.kind === 'removed' && !inspected.has(key)) {
+              const cleaned = await cleanRemoved(key, active);
+              if (cleaned.every((result) => result.status === 'fulfilled')) inspected.add(key);
+            }
+          } else if (!removalFences.has(key)) {
+            value = await legacy.getItem(key);
+            if (value !== null && !removalFences.has(key)) await commit(key, value, active, () => !removalFences.has(key));
+          }
+          return removalFences.has(key) ? null : value;
+        } catch {
+          // A temporarily unavailable keystore must not read an older source.
+          return null;
+        }
+      });
+    },
+
+    setItem(key, value) {
+      const fence = removalFences.get(key);
+      return inOrder(key, async () => {
+        const canPublish = () => removalFences.get(key) === fence;
+        if (!canPublish()) return;
+        await commit(key, value, parseManifest(await secure.getItem(key)), canPublish);
+        if (canPublish()) removalFences.delete(key);
+      });
+    },
+
+    removeItem(key) {
+      // An already queued read must not deliver a session after removal starts.
+      removalFences.set(key, Symbol());
+      return inOrder(key, async () => {
+        const previous = parseManifest(await secure.getItem(key).catch(() => null));
+        const retired = retireLegacy(key, true);
+        try {
+          await secure.setItem(key, REMOVED);
+        } catch (error) {
+          // If the legacy copy is gated, deleting the pointer is also safe.
+          if (!await retired) throw error;
+          await secure.removeItem(key);
+        } finally {
+          await Promise.all([retired, cleanRemoved(key, previous)]);
+        }
+      });
+    },
+  };
+}

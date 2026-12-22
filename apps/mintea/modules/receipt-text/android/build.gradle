@@ -1,0 +1,30 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.receipttext'
+version = new groovy.json.JsonSlurper().parse(file('../package.json')).version
+
+// Ordinary builds ship a stub and do not resolve or package ML Kit.
+def enableMlKit = providers.gradleProperty('minteaEnableReceiptMlKit').map { it == 'true' }.orElse(false).get()
+
+android {
+  namespace 'expo.modules.receipttext'
+
+  // Expo reads Android's library metadata during autolinking.
+  defaultConfig {
+    versionCode 1
+    versionName project.version.toString()
+  }
+
+  sourceSets {
+    main.java.srcDir(enableMlKit ? 'src/mlkit/java' : 'src/disabled/java')
+  }
+}
+
+dependencies {
+  if (enableMlKit) {
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+  }
+}

@@ -1,0 +1,314 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { createDeviceLock, deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
+import recents from '../apps/mintea/plugins/withRecentsPrivacy.cjs';
+
+test('the Android launcher always hides Recents on supported systems without blocking ordinary screenshots', () => {
+  const before = 'class MainActivity {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(null)\n  }\n}';
+  const generated = recents.protectRecents(before);
+  assert.equal(recents.protectRecents(generated), generated);
+  assert.match(generated, /super\.onCreate\(null\)[\s\S]+if \(android\.os\.Build\.VERSION\.SDK_INT >= 33\) setRecentsScreenshotEnabled\(false\)/);
+  assert.doesNotMatch(generated, /FLAG_SECURE/);
+  assert.throws(() => recents.protectRecents('class MainActivity {}'));
+});
+
+const success = { success: true };
+const canceled = { success: false, error: 'user_cancel' };
+
+function defer() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function fixture({ optedIn = {}, hooks = {} } = {}) {
+  const preferences = new Map(Object.entries(optedIn));
+  const prompts = [];
+  const writes = [];
+  const protection = [];
+  let time = 10_000;
+  const lock = createDeviceLock({
+    appState: 'active',
+    readPreference: async (user) => preferences.get(user) ?? false,
+    writePreference: async (user, enabled) => {
+      preferences.set(user, enabled);
+      writes.push([user, enabled]);
+    },
+    supported: async () => true,
+    authenticate: async (kind) => {
+      const prompt = defer();
+      prompts.push({ ...prompt, kind });
+      return prompt.promise;
+    },
+    privacy: async (enabled) => { protection.push(enabled); },
+    now: () => time,
+    ...hooks,
+  });
+  const covered = (user = lock.getSnapshot().userId) => deviceLockCoversSession(lock.getSnapshot(), user);
+  return { lock, covered, prompts, writes, protection, advance: (ms) => { time += ms; } };
+}
+
+test('turning on and off both require positive device authentication', async () => {
+  const { lock, covered, prompts, writes, protection } = fixture();
+  await lock.setUser('reader-a');
+  assert.equal(covered(), false);
+
+  const declined = lock.action('enable');
+  await Promise.resolve();
+  prompts[0].resolve(canceled);
+  await declined;
+  assert.deepEqual(writes, []);
+  assert.deepEqual(protection, []);
+  assert.match(lock.getSnapshot().error, /canceled/);
+
+  const enable = lock.action('enable');
+  await Promise.resolve();
+  prompts[1].resolve(success);
+  await enable;
+  assert.deepEqual(writes, [['reader-a', true]]);
+  assert.deepEqual(protection, [true]);
+  assert.equal(covered(), false);
+
+  const declineDisable = lock.action('disable');
+  await Promise.resolve();
+  prompts[2].resolve(canceled);
+  await declineDisable;
+  assert.deepEqual(writes, [['reader-a', true]]);
+  assert.deepEqual(protection, [true]);
+
+  const disable = lock.action('disable');
+  await Promise.resolve();
+  prompts[3].resolve(success);
+  await disable;
+  assert.deepEqual(writes, [['reader-a', true], ['reader-a', false]]);
+  assert.deepEqual(protection, [true, false]);
+  lock.updateAppState('background');
+  lock.updateAppState('active');
+  assert.equal(covered(), false);
+});
+
+test('session start and real backgrounding cover every current or newly opened screen', async () => {
+  const { lock, covered, prompts } = fixture({ optedIn: { 'reader-a': true } });
+  const boot = lock.setUser('reader-a');
+  assert.equal(covered(), true);
+  await boot;
+  assert.equal(covered(), true);
+
+  // Opening or switching routes does not participate in the lock decision.
+  for (const destination of ['dashboard', 'transaction modal', 'sign-in callback', 'direct account link']) {
+    assert.equal(covered(), true, destination);
+  }
+
+  const unlock = lock.action('unlock');
+  await Promise.resolve();
+  prompts[0].resolve(success);
+  await unlock;
+  assert.equal(covered(), false);
+  lock.updateAppState('inactive');
+  lock.updateAppState('active');
+  assert.equal(covered(), false);
+  assert.equal(prompts.length, 1);
+
+  lock.updateAppState('background');
+  lock.updateAppState('active');
+  assert.equal(covered(), true);
+  assert.equal(prompts.length, 1);
+});
+
+test('a system passcode activity can resume once after success but cancellation and repeated backgrounds stay locked', async () => {
+  const { lock, covered, prompts, advance } = fixture({
+    optedIn: { 'reader-a': true }, hooks: { usesSeparateCredentialActivity: true },
+  });
+  await lock.setUser('reader-a');
+
+  const first = lock.action('unlock');
+  assert.equal(lock.getSnapshot().busy, 'unlock');
+  await lock.action('unlock');
+  assert.equal(prompts.length, 1);
+  lock.updateAppState('inactive');
+  lock.updateAppState('background');
+  prompts[0].resolve(canceled);
+  await first;
+  lock.updateAppState('active');
+  assert.equal(covered(), true);
+
+  const second = lock.action('unlock');
+  await Promise.resolve();
+  lock.updateAppState('background');
+  prompts[1].resolve(success);
+  await second;
+  assert.equal(covered(), true);
+  lock.updateAppState('active');
+  assert.equal(covered(), false);
+  lock.updateAppState('background');
+  lock.updateAppState('active');
+  assert.equal(covered(), true);
+
+  const late = lock.action('unlock');
+  await Promise.resolve();
+  lock.updateAppState('background');
+  prompts[2].resolve(success);
+  await late;
+  advance(5_000);
+  lock.updateAppState('active');
+  assert.equal(covered(), true);
+});
+
+test('late success cannot unlock after an unexpected background or a second credential-activity interruption', async () => {
+  for (const usesSeparateCredentialActivity of [false, true]) {
+    const { lock, covered, prompts, writes } = fixture({
+      optedIn: { 'reader-a': true }, hooks: { usesSeparateCredentialActivity },
+    });
+    await lock.setUser('reader-a');
+    const attempt = lock.action('unlock');
+    await Promise.resolve();
+    lock.updateAppState('background');
+    lock.updateAppState('active');
+    if (usesSeparateCredentialActivity) {
+      lock.updateAppState('background');
+      lock.updateAppState('active');
+    }
+    prompts[0].resolve(success);
+    await attempt;
+    assert.equal(covered(), true);
+    assert.match(lock.getSnapshot().error, /interrupted/);
+    assert.equal(lock.getSnapshot().busy, null);
+    assert.deepEqual(writes, []);
+    const retry = lock.action('unlock');
+    await Promise.resolve();
+    prompts[1].resolve(success);
+    await retry;
+    assert.equal(covered(), false);
+  }
+});
+
+test('an external activity during the capability check invalidates the pending prompt', async () => {
+  let capability;
+  const { lock, covered, prompts, writes } = fixture({
+    optedIn: { 'reader-a': true },
+    hooks: { supported: () => capability?.promise ?? Promise.resolve(true) },
+  });
+  await lock.setUser('reader-a');
+  const unlock = lock.action('unlock');
+  await Promise.resolve();
+  prompts[0].resolve(success);
+  await unlock;
+  assert.equal(covered(), false);
+
+  capability = defer();
+  const disable = lock.action('disable');
+  lock.updateAppState('background');
+  lock.updateAppState('active');
+  assert.equal(covered(), true);
+  capability.resolve(true);
+  await disable;
+  assert.equal(prompts.length, 1);
+  assert.equal(covered(), true);
+  assert.deepEqual(writes, []);
+  assert.equal(lock.getSnapshot().busy, null);
+});
+
+test('changing identity drops late authentication and starts the next opted-in session locked', async () => {
+  const { lock, covered, prompts, writes, protection } = fixture({ optedIn: { 'reader-b': true } });
+  await lock.setUser('reader-a');
+  const first = lock.action('enable');
+  await Promise.resolve();
+  assert.equal(covered('reader-b'), true);
+  await lock.setUser('reader-b');
+  assert.equal(covered('reader-b'), true);
+  prompts[0].resolve(success);
+  await first;
+  assert.equal(covered('reader-b'), true);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(protection, [true]);
+
+  const second = lock.action('unlock');
+  await Promise.resolve();
+  prompts[1].resolve(success);
+  await second;
+  assert.equal(covered('reader-b'), false);
+  await lock.setUser(null);
+  assert.equal(covered(null), false);
+  assert.deepEqual(protection, [true, false]);
+  await lock.setUser('reader-b');
+  assert.equal(covered(), true);
+});
+
+test('unsupported credentials do not prompt, change settings, or bypass an existing lock', async () => {
+  const { lock, covered, prompts, writes } = fixture({
+    optedIn: { 'reader-b': true }, hooks: { supported: async () => false },
+  });
+  await lock.setUser('reader-a');
+  await lock.action('enable');
+  assert.equal(covered(), false);
+  assert.match(lock.getSnapshot().error, /device passcode/);
+  await lock.setUser('reader-b');
+  await lock.action('unlock');
+  assert.equal(covered(), true);
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(writes, []);
+  await lock.setUser(null);
+  assert.equal(covered(null), false);
+});
+
+test('an unreadable preference or failed screen protection never reveals an opted-in workspace', async () => {
+  const unreadable = fixture({ hooks: { readPreference: async () => { throw new Error('keystore'); } } });
+  await unreadable.lock.setUser('reader-a');
+  assert.equal(unreadable.covered(), true);
+  assert.equal(unreadable.lock.getSnapshot().preference, 'unavailable');
+  await unreadable.lock.setUser(null);
+  assert.equal(unreadable.covered(), false);
+
+  const unavailable = fixture({
+    optedIn: { 'reader-b': true },
+    hooks: { privacy: async (enabled) => { if (enabled) throw new Error('screen protection unavailable'); } },
+  });
+  await unavailable.lock.setUser('reader-b');
+  assert.equal(unavailable.covered(), true);
+  assert.equal(unavailable.lock.getSnapshot().privacyReady, false);
+  const disable = unavailable.lock.action('disable');
+  await Promise.resolve();
+  unavailable.prompts[0].resolve(success);
+  await disable;
+  assert.deepEqual(unavailable.writes, [['reader-b', false]]);
+  assert.equal(unavailable.covered(), false);
+});
+
+test('returning to a reader waits for their pending lock preference write before applying access', async () => {
+  let persisted = false;
+  const writeStarted = defer();
+  const writeGate = defer();
+  const reads = [];
+  const { lock, covered, prompts } = fixture({ hooks: {
+    readPreference: async (reader) => {
+      reads.push(reader);
+      return reader === 'reader-a' && persisted;
+    },
+    writePreference: async (_reader, enabled) => {
+      writeStarted.resolve();
+      await writeGate.promise;
+      persisted = enabled;
+    },
+  } });
+  await lock.setUser('reader-a');
+  const enable = lock.action('enable');
+  await Promise.resolve();
+  prompts[0].resolve(success);
+  await writeStarted.promise;
+
+  await lock.setUser('reader-b');
+  assert.equal(covered(), false);
+  const returnToReader = lock.setUser('reader-a');
+  assert.equal(covered(), true);
+  assert.equal(lock.getSnapshot().preference, 'loading');
+  await Promise.resolve();
+  assert.deepEqual(reads, ['reader-a', 'reader-b']);
+
+  writeGate.resolve();
+  await Promise.all([enable, returnToReader]);
+  assert.deepEqual(reads, ['reader-a', 'reader-b', 'reader-a']);
+  assert.equal(lock.getSnapshot().preference, 'on');
+  assert.equal(covered(), true);
+  assert.equal(prompts.length, 1);
+});
