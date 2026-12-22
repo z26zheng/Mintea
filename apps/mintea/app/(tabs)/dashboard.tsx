@@ -20,6 +20,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth, useClient } from '../../lib/auth';
+import { activityAccountCatalog } from '../../lib/accountDisambiguation';
 import { useTheme } from '../../lib/theme';
 import { useRouteModal } from '../../lib/routeModal';
 import {
@@ -99,7 +100,8 @@ export default function Dashboard() {
     );
   }
   return <Overview key={`${profile.data.id}.${profile.data.household_id}`}
-    verified={!unavailable && !accounts.isFetching && !profile.isFetching}
+    verified={!unavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData &&
+      profile.isSuccess && !profile.isFetching && !profile.isPlaceholderData}
     accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} />;
 }
 
@@ -201,6 +203,9 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
     hasMore: review.data?.pages[0]?.nextPage != null });
   const page = recent.data?.pages[0];
   const activityChanged = page && !overviewPageMatches(household, monthlyAccounts, page.transactions);
+  const activityAccounts = useMemo(() => verified && activityVisible
+    ? activityAccountCatalog(accounts, { viewerId: profile.id, householdId: household }) : null,
+  [accounts, activityVisible, household, profile.id, verified]);
   const rows = useMemo(() => {
     if (!page || !categories.data || activityChanged) return [];
     return hydrateTransactions(page.transactions.slice(0, 6), {
@@ -209,10 +214,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
       id: entry.id, name: entry.merchant?.name ?? entry.description, date: entry.date,
       category: entry.transfer_pair_id ? 'Transfer' : entry.has_splits ? 'Split'
         : transactionCategoryLabel(entry.category_id, entry.category?.name),
-      account: entry.account?.name, amountCents: entry.amount_cents,
+      account: activityAccounts?.labels.get(entry.account_id), amountCents: entry.amount_cents,
       currency: entry.currency, pending: entry.is_pending,
     }));
-  }, [accounts, page, categories.data, activityChanged]);
+  }, [accounts, activityAccounts, activityChanged, categories.data, page]);
 
   const monthly = useMemo(() => {
     if (!period.data || period.data.truncated) return null;

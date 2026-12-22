@@ -4,6 +4,7 @@ import { createRequire, registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 import { dismissalHarness } from './support/iosDismissal.mjs';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as presentation from '../apps/mintea/components/transactionPresentation.ts';
 import * as bulkPicker from '../apps/mintea/lib/bulkPicker.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
@@ -68,6 +69,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
   const monitor = { getSnapshot: () => access };
   const accountCatalog = { isSuccess: true, data: [{ id: accountId, name: 'Checking', visibility: 'family', household_id: 'household', currency: 'USD' }],
     refetch: async () => { reads.push('accounts'); } };
+  const merchantCatalog = { isSuccess: true, data: [] };
   const page = { isSuccess: true, hasNextPage: false, refetch: async () => { reads.push('page'); },
     fetchNextPage: async () => { reads.push('next page'); },
     data: { pages: [{ transactions: [transaction], merchants: [], tagIdsByTransaction: {} }] } };
@@ -125,7 +127,9 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
-      useQuery: ({ queryKey: [key] }) => key === 'accounts' ? accountCatalog : key === 'profile' ? profile : { isSuccess: true, data: [] },
+      useQuery: ({ queryKey: [key] }) => ({
+        accounts: accountCatalog, profile, merchants: merchantCatalog,
+      })[key] ?? { isSuccess: true, data: [] },
       useInfiniteQuery: (options) => { queryKey = options.queryKey; queryEnabled = options.enabled !== false; return page; },
       useQueryClient: () => ({ invalidateQueries: async () => {} }),
       useMutation: (callbacks) => ({ mutate: (variables) => {
@@ -137,6 +141,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: viewer.id } } }) },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, ...access, monitor }) },
+    '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => {
       opened.push(route);
       openDetails.push({ opener, fallback });
@@ -197,9 +202,94 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     openDetails,
     reads,
     accountCatalog,
+    merchantCatalog,
     profile,
   };
 }
+
+test('Activity distinguishes both transfer accounts on phone and desktop and omits stale account labels', () => {
+  const file = new URL('../apps/mintea/components/TransactionRow.tsx', import.meta.url);
+  const { outputText: rowCode } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const modules = {
+    'react-native': { Pressable: 'Pressable', View: 'View', Text: 'Text' },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
+    './TransactionAmount': { TransactionAmount: 'Money' },
+    './ActivityGlyph': { ActivityGlyph: 'ActivityGlyph' },
+    './TagChip': { TagList: 'TagList' },
+    './transactionPresentation': presentation,
+  };
+  const exports = {};
+  new Function('require', 'exports', rowCode)((name) => modules[name] ?? require(name), exports);
+
+  const twinId = 'ca0c0f55-0347-44d8-a652-70060c0d8392';
+  for (const [platform, width] of [['web', 1040], ['ios', 320]]) {
+    const screen = activityScreen({ platform, width, wide: width >= 800 });
+    const checking = { ...screen.accountCatalog.data[0], name: 'Willow Checking', type: 'depository',
+      visibility: 'private', owner_user_id: 'reader', is_manual: true };
+    screen.accountCatalog.data = [checking, { ...checking, id: twinId }];
+    const rows = [accountId, twinId].map((id, index) => ({ ...transaction, id: `transfer-${index}`, account_id: id,
+      household_id: 'household', transfer_pair_id: 'pair', description: 'Transfer', is_hidden: false,
+      amount_cents: index ? 1000 : -1000, account: { name: 'Stale account name' } }));
+    screen.page.data.pages = [rows, [rows[0]]].map((transactions) => ({ transactions, merchants: [], tagIdsByTransaction: {} }));
+    screen.render();
+    screen.measure(width);
+    screen.render();
+    const list = screen.list().props;
+    assert.equal(list.sections.flatMap((section) => section.data).length, 2);
+    for (const [index, row] of rows.entries()) {
+      const item = list.renderItem({ item: row }).props.children;
+      assert.equal(item.props.ledgerColumns, platform === 'web');
+      const display = exports.TransactionRow(item.props);
+      const accountLabel = `Willow Checking · Account ${index + 1}`;
+      assert.ok(renderedText(display).includes(accountLabel));
+      const accessible = [...elements(display)].find(({ type }) => type === 'Pressable').props.accessibilityLabel;
+      assert.ok(accessible.includes(accountLabel));
+      assert.doesNotMatch(accessible, /Stale account name/);
+    }
+
+    screen.accountCatalog.isFetching = true;
+    screen.render();
+    const pending = screen.list().props.renderItem({ item: rows[0] }).props.children;
+    assert.equal(pending.props.accountLabel, undefined);
+    assert.doesNotMatch(renderedText(exports.TransactionRow(pending.props)), /Willow Checking|Stale account name/);
+    screen.accountCatalog.isFetching = false;
+    screen.accountCatalog.data = [{ ...checking, deleted_at: day }, { ...checking, id: twinId }];
+    screen.render();
+    assert.equal(screen.list().props.renderItem({ item: rows[0] }).props.children.props.accountLabel, undefined);
+    assert.equal(screen.list().props.renderItem({ item: rows[1] }).props.children.props.accountLabel, 'Willow Checking');
+  }
+});
+
+test('Activity account filters and merchant search use the same qualified labels and keep filters keyed by ID', () => {
+  const twinId = 'ca0c0f55-0347-44d8-a652-70060c0d8392';
+  const screen = activityScreen({ platform: 'ios', wide: false, params: { accountId } });
+  const checking = { ...screen.accountCatalog.data[0], name: 'Willow Checking', type: 'depository',
+    visibility: 'private', owner_user_id: 'reader', is_manual: true };
+  screen.accountCatalog.data = [checking, { ...checking, id: twinId }];
+  screen.merchantCatalog.data = [accountId, twinId].map((id, index) => ({ id: `merchant-${index}`, name: 'Market', account_id: id }));
+  screen.render();
+  screen.find(({ props }) => props.accessibilityLabel?.startsWith('Transaction filters')).props.onPress();
+  screen.render();
+  const filter = (name) => screen.find(({ props }) => props.testID === `filter-chip-${name}`).props;
+  const sheet = () => screen.find(({ type }) => type === 'MultiSelectSheet').props;
+  filter('accounts').onPress();
+  screen.render();
+  assert.deepEqual(sheet().options.map(({ id, label }) => [id, label]),
+    [[accountId, 'Willow Checking · Account 1'], [twinId, 'Willow Checking · Account 2']]);
+  assert.deepEqual(sheet().selected, [accountId]);
+  sheet().onChange([twinId]);
+  sheet().onClose();
+  screen.render();
+  assert.equal(filter('accounts').label, 'Willow Checking · Account 2');
+  assert.deepEqual(screen.filters().accountIds, [twinId]);
+  filter('merchants').onPress();
+  screen.render();
+  assert.deepEqual(sheet().options.map(({ label, sublabel }) => [label, sublabel]),
+    [['Market', 'Willow Checking · Account 1'], ['Market', 'Willow Checking · Account 2']]);
+});
 
 test('Activity mounts the removal review for the current verified workspace only', () => {
   const screen = activityScreen();

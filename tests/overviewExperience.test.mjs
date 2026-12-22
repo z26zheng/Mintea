@@ -19,9 +19,10 @@ import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money
 import * as reports from '../packages/core/src/domain/reports.ts';
 import * as overview from '../apps/mintea/lib/overview.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
 
-const account = (id, extra = {}) => ({ id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
+const account = (id, extra = {}) => ({ id, name: id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
 const pass = ({ children }) => children;
 const empty = () => null;
 
@@ -562,11 +563,13 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../reports/spendingDisplay': {},
   });
   const actualActions = loadOverview('OverviewActions.tsx', shared);
+  const actualActivity = loadOverview('Activity.tsx', { ...shared, '../ActivityGlyph': { ActivityGlyph: empty } });
   let hideDetails = false;
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read },
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
     '../../lib/overview': overview, '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
+    '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
     '../../lib/recurringBills': { useRecurringBills: () => ({}) },
     '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({ sync: { goals: [] }, localGoals: [] }) },
@@ -580,7 +583,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
     '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: () => 'Balance chart' },
     '../../components/overview/MonthlyCards': monthly,
-    '../../components/overview/Activity': { Activity: () => 'Recent activity', ComingUp: empty },
+    '../../components/overview/Activity': { Activity: actualActivity.Activity, ComingUp: empty },
     '../../components/AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
   });
@@ -634,6 +637,18 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.match(posted, /December budget.*\$137\.25.*\$12\.75 spent.*December cash flow.*Posted entries1/);
   assert.ok(actions.has('Add transaction'));
   assert.ok(!actions.has('Add your first transaction'));
+
+  const checking = { ...reads.accounts.data[0], name: 'Willow Checking' };
+  reads.accounts = successful([checking, { ...checking, id: 'savings' }]);
+  const transfers = ['cash', 'savings'].map((id, index) => ({ ...purchase, id: `transfer-${index}`, account_id: id,
+    transfer_pair_id: 'paired', description: 'Transfer', amount_cents: index ? 1275 : -1275 }));
+  reads.activity = successful({ pages: [{ transactions: transfers, nextPage: null }] });
+  const transferred = render();
+  assert.match(transferred, /Willow Checking · Account 1.*Willow Checking · Account 2/);
+  assert.equal([...actions.keys()].filter((label) => label.includes('Willow Checking · Account')).length, 2);
+  reads.accounts.isFetching = true;
+  assert.doesNotMatch(render(), /Willow Checking/);
+  assert.ok(![...actions.keys()].some((label) => label.includes('Willow Checking')));
 });
 
 test('the first-visit artwork is one static decorative vector with light and dark materials', () => {

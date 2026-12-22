@@ -12,6 +12,7 @@ const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 
 export function TransactionRow({
   transaction,
+  accountLabel,
   onPress,
   selected = false,
   selectionMode = false,
@@ -24,6 +25,7 @@ export function TransactionRow({
   reviewOriginal = false,
 }: {
   transaction: TransactionView;
+  accountLabel?: string;
   onPress?: (event: GestureResponderEvent) => void;
   selected?: boolean;
   selectionMode?: boolean;
@@ -42,7 +44,6 @@ export function TransactionRow({
     : transaction.description;
   const category = transaction.transfer_pair_id ? 'Transfer' : transaction.has_splits ? 'Split'
     : transactionCategoryLabel(transaction.category_id, transaction.category?.name, categoryLoading);
-  const account = transaction.account?.name;
   const statuses = [
     reviewOriginal ? 'Review original' : transaction.needs_review ? 'Needs review' : null,
     transaction.is_pending ? 'Pending' : null,
@@ -63,7 +64,7 @@ export function TransactionRow({
           description,
           formatTransactionAmount(transaction.amount_cents, transaction.currency),
           transaction.transfer_pair_id ? 'Matched transfer' : category,
-          account,
+          accountLabel,
           transaction.tags.length ? `Tags · ${transaction.tags.map((tag) => tag.name).join(', ')}` : null,
           ...statuses,
         ].filter(Boolean).join(', ')}
@@ -91,8 +92,8 @@ export function TransactionRow({
             </Text>
           ) : null}
           {!ledgerColumns ? (
-            <Text numberOfLines={1} className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400">
-              {account ? `${category} · ${account}` : category}
+            <Text className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]">
+              {accountLabel ? `${category} · ${accountLabel}` : category}
             </Text>
           ) : null}
           {transaction.tags.length > 0 ? (
@@ -107,8 +108,8 @@ export function TransactionRow({
             <Text numberOfLines={1} style={{ width: ledgerColumnWidths.category }} className="text-xs font-medium text-ink-700 dark:text-ink-300">
               {category}
             </Text>
-            <Text numberOfLines={1} style={{ width: ledgerColumnWidths.account }} className="text-xs text-ink-600 dark:text-ink-400">
-              {account || '—'}
+            <Text style={{ width: ledgerColumnWidths.account }} className="text-xs text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]">
+              {accountLabel || '—'}
             </Text>
           </>
         ) : null}

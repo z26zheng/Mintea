@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { accountChoiceLabel, distinguishAccounts } from '../apps/mintea/lib/accountDisambiguation.ts';
+import { accountChoiceLabel, activityAccountCatalog, distinguishAccounts } from '../apps/mintea/lib/accountDisambiguation.ts';
 import { bankConnectionLabelParts } from '../apps/mintea/lib/bankConnectionLabels.ts';
 
 const owner = { viewerId: 'owner', householdId: 'home' };
@@ -52,4 +52,17 @@ test('manual duplicates preserve currency, type and stable tie labels without us
   assert.equal(labels.get(credit.id), 'Credit card');
   assert.deepEqual(distinguishAccounts([{ ...manual, current_balance_cents: 500 }, foreign, credit, twin], new Map(), owner), labels);
   assert.equal(accountChoiceLabel(twin, labels), 'wallet · Cash account · USD · Account 2');
+});
+
+
+test('activity labels use current account fields, skip inactive rows, and cannot contain a connection phone hint', () => {
+  const linked = activityAccountCatalog([sameChecking, checking], owner);
+  assert.equal(linked.labels.get(checking.id), 'QA debit · Account 1');
+  assert.equal(linked.labels.get(sameChecking.id), 'QA debit · Account 2');
+  const inactive = { ...checking, deleted_at: 'yesterday' };
+  const archived = { ...checking, id: 'archived', merged_into_account_id: sameChecking.id };
+  const active = activityAccountCatalog([inactive, sameChecking, archived], owner);
+  assert.deepEqual([...active.labels], [[sameChecking.id, 'QA debit']]);
+  assert.equal(activityAccountCatalog([checking, sameChecking], family), null);
+  assert.equal(activityAccountCatalog([checking, { ...sameChecking, household_id: 'old' }], owner), null);
 });

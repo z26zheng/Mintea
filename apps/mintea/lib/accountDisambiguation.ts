@@ -48,15 +48,22 @@ function distinguishGroup(group: readonly Choice[], qualifiers: Map<string, stri
   }
 }
 
+function activeAccount(account: AccountRow) {
+  return !account.deleted_at && !account.merged_into_account_id;
+}
+
+function accountInLabelScope(account: AccountRow, scope: AccountLabelScope) {
+  return account.household_id === scope.householdId &&
+    (account.owner_user_id === scope.viewerId || account.visibility === 'family');
+}
+
 /** Build labels from the authorized household list before search, currency or picker filters. */
 export function distinguishAccounts(
   accounts: readonly AccountRow[],
   connections: ReadonlyMap<string, ConnectionLabel>,
   scope: AccountLabelScope,
 ): AccountQualifiers {
-  const visible = accounts.filter((account) => account.household_id === scope.householdId &&
-    (account.owner_user_id === scope.viewerId || account.visibility === 'family') &&
-    !account.deleted_at && !account.merged_into_account_id);
+  const visible = accounts.filter((account) => activeAccount(account) && accountInLabelScope(account, scope));
   const qualifiers = new Map<string, string>();
   for (const group of groupChoices(visible, (account) => account.name).values()) {
     if (group.length < 2) continue;
@@ -80,4 +87,12 @@ export function distinguishAccounts(
     distinguishGroup(choices, qualifiers);
   }
   return qualifiers;
+}
+
+/** Activity labels use account fields only. Connection phone hints belong in account setup and management. */
+export function activityAccountCatalog(accounts: readonly AccountRow[], scope: AccountLabelScope) {
+  const active = accounts.filter(activeAccount);
+  if (active.some((account) => !accountInLabelScope(account, scope))) return null;
+  const qualifiers = distinguishAccounts(active, new Map(), scope);
+  return { accounts: active, labels: new Map(active.map((account) => [account.id, accountChoiceLabel(account, qualifiers)])) };
 }

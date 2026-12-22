@@ -44,7 +44,7 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
             {!compact ? <ActivityGlyph name={entry.name} category={entry.category} /> : null}
             <View className={`${compact ? 'min-w-full' : 'min-w-[122px]'} flex-1 gap-1`}>
               <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{entry.name}</Text>
-              <Text className="text-xs leading-4 text-ink-600 dark:text-ink-300">
+              <Text className="text-xs leading-4 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
                 {entry.category}{entry.account ? ` · ${entry.account}` : ''}
               </Text>
             </View>

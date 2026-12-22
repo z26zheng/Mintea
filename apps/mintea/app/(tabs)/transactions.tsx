@@ -55,6 +55,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { activityAccountCatalog } from '../../lib/accountDisambiguation';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useRouteModal } from '../../lib/routeModal';
 import { useBreakpoint } from '../../lib/breakpoints';
@@ -406,6 +407,12 @@ export default function Transactions() {
     openModal(action === 'import' ? '/import' : addRoute, opener, () => heading.current);
   }
 
+  const accountRows = !entryChecking && (!access?.managed || access.status === 'ready') &&
+    accounts.isSuccess && !accounts.isPaused && profile.isSuccess && !profile.isPaused ? accounts.data : undefined;
+  const viewerId = session?.user.id;
+  const activityAccounts = useMemo(() => accountRows && viewerId && householdId
+    ? activityAccountCatalog(accountRows, { viewerId, householdId }) : null, [accountRows, viewerId, householdId]);
+
   const activeUndo = undo?.workspace === workspace ? undo : null;
   useEffect(() => {
     setUndo((current) => current?.workspace === workspace ? current : null);
@@ -473,14 +480,14 @@ export default function Transactions() {
       // between pages. Refresh the ledger before presenting either total.
       overlappingSplits: entries.some(({ parent_id }) => parent_id !== null && byId.has(parent_id)),
       transactions: hydrateTransactions(entries, {
-        accounts: accounts.data ?? [],
+        accounts: activityAccounts?.accounts ?? [],
         categories: (categoryTree.data ?? []).flatMap((group) => group.categories),
         merchants: [...ledgerMerchants.values()],
         tags: tags.data ?? [],
         tagIdsByTransaction: tagMap,
       }),
     };
-  }, [accounts.data, categoryTree.data, merchants.data, queryResult, tags.data]);
+  }, [activityAccounts, categoryTree.data, merchants.data, queryResult, tags.data]);
   const sections = useMemo(() => ledgerDaySections(transactions, page.hasNextPage)
     .map((day) => ({ ...day, key: day.date, totals: overlappingSplits ? [] : day.totals,
       title: today ? formatTransactionDate(day.date, today) : formatFullDate(day.date) })),
@@ -637,8 +644,11 @@ export default function Transactions() {
   const markUnreviewedRows = reviewableRows.filter(({ needs_review }) => !needs_review);
   const inReviewQueue = state.scope === 'review' || state.scope === 'assigned';
   const merchantReview = reviewBulkMerchantSelection(selectedRows);
-  const merchantAccounts = (accounts.data ?? []).filter(({ id }) => merchantReview.countsByAccount.has(id));
-  const merchantAccount = merchantAccounts.find(({ id }) => id === merchantAccountId);
+  const merchantAccounts = (activityAccounts?.accounts ?? []).filter(({ id }) => merchantReview.countsByAccount.has(id));
+  // Keep an open review mounted during a catalog refresh, with its label
+  // and apply action withheld until the account is verified again.
+  const merchantAccount = accounts.data?.find(({ id }) => id === merchantAccountId && merchantReview.countsByAccount.has(id));
+  const merchantAccountLabel = merchantAccount && activityAccounts?.labels.get(merchantAccount.id);
   const merchantRows = merchantReview.eligible.filter(({ account_id }) => account_id === merchantAccount?.id);
   const eligibleVisibilityCount = selectedRows.filter(canBulkChangeVisibility).length;
   const selectedTagIds = new Set(selectedRows.flatMap((transaction) => transaction.tags.map((tag) => tag.id)));
@@ -692,8 +702,9 @@ export default function Transactions() {
     });
   }
   function applyMerchant(change: BulkMerchantChange) {
-    if (actionsDisabled || !activeSelection || latestSelection.current !== activeSelection || operationInFlight.current
-      || pickerRevision.current !== renderedPickerRevision || !merchantAccount || change.accountId !== merchantAccount.id) return;
+    if (actionsDisabled || !merchantAccountLabel || !activeSelection ||
+      latestSelection.current !== activeSelection || operationInFlight.current ||
+      pickerRevision.current !== renderedPickerRevision || change.accountId !== merchantAccount?.id) return;
     const revisions = new Map(merchantRows.map(({ id, updated_at }) => [id, updated_at]));
     if (change.rows.length !== revisions.size) return;
     for (const { id, updated_at } of change.rows) {
@@ -729,15 +740,16 @@ export default function Transactions() {
   }
 
   const options = useMemo<Record<MultiFilter, SelectOption[]>>(() => {
-    const merchantAccountLabels = new Map((accounts.data ?? []).map(({ id, name, mask }) =>
-      [id, mask ? `${name} · ••${mask}` : name]));
+    const accountOptions = activityAccounts?.accounts.map((account) => {
+      const label = activityAccounts.labels.get(account.id)!;
+      const lastFour = account.mask?.match(/[0-9]{4}$/)?.[0];
+      const sublabel = lastFour && !label.includes(`Ending in ${lastFour}`) ? `••${lastFour}` : undefined;
+      return { id: account.id, label, sublabel, group: ACCOUNT_GROUP_LABELS[accountGroupKey(account)] };
+    }) ?? [];
+    const merchantAccountLabels = new Map(accountOptions.map(({ id, label, sublabel }) =>
+      [id, sublabel ? `${label} · ${sublabel}` : label]));
     return {
-      accounts: (accounts.data ?? []).map((account) => ({
-        id: account.id,
-        label: account.name,
-        ...(account.mask ? { sublabel: `••${account.mask}` } : {}),
-        group: ACCOUNT_GROUP_LABELS[accountGroupKey(account)],
-      })),
+      accounts: accountOptions,
       categories: (categoryTree.data ?? []).flatMap((group) =>
         group.categories.map((category) => ({ id: category.id, label: category.name, group: group.name })),
       ),
@@ -746,11 +758,11 @@ export default function Transactions() {
       })),
       tags: (tags.data ?? []).map((tag) => ({ id: tag.id, label: tag.name, swatch: tagColor(tag) })),
     };
-  }, [accounts.data, categoryTree.data, merchants.data, tags.data]);
+  }, [activityAccounts, categoryTree.data, merchants.data, tags.data]);
   const catalogs = { accounts, categories: categoryTree, merchants, tags };
   const staleFilters = MULTI_FILTERS.flatMap((name) => {
     const catalog = catalogs[name];
-    if (offline || savedAssociation || !catalog.isSuccess || catalog.isFetching || catalog.isPaused || !state[name].length) return [];
+    if ((name === 'accounts' && !activityAccounts) || offline || savedAssociation || !catalog.isSuccess || catalog.isFetching || catalog.isPaused || !state[name].length) return [];
     const available = new Set(options[name].map(({ id }) => id));
     const missing = new Set(state[name].filter((id) => !available.has(id)));
     return missing.size ? [{ name, missing }] : [];
@@ -804,7 +816,8 @@ export default function Transactions() {
   }
   const selectedMulti = MULTI_FILTERS.find((name) => name === openSheet);
   const catalog = selectedMulti ? catalogs[selectedMulti] : null;
-  const catalogUnavailable = Boolean(catalog && (catalog.isPending || catalog.isError || catalog.isPaused));
+  const accountCatalogUnavailable = selectedMulti === 'accounts' && !activityAccounts;
+  const catalogUnavailable = accountCatalogUnavailable || Boolean(catalog && (catalog.isPending || catalog.isError || catalog.isPaused));
   const selectedMultiProps = selectedMulti && !catalogUnavailable ? {
     title: FILTER_LABELS[selectedMulti],
     options: options[selectedMulti],
@@ -1149,7 +1162,7 @@ export default function Transactions() {
                       accessibilityLabel={`Edit ${title} filter: ${label}`}
                       onPress={() => openFilter(name)}
                       className={`min-h-11 min-w-0 shrink flex-row items-center gap-1 rounded-l-xl pl-2.5 pr-1 hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS}`}>
-                      <Text numberOfLines={1} className="min-w-0 shrink text-xs font-semibold text-mint-900 dark:text-mint-200 sm:text-sm">{label}</Text>
+                      <Text numberOfLines={name === 'accounts' ? 2 : 1} className="min-w-0 shrink text-xs font-semibold text-mint-900 dark:text-mint-200 sm:text-sm">{label}</Text>
                       <Ionicons name="chevron-down" size={12} color={colors.accent} accessible={false} />
                     </Pressable>
                   )}
@@ -1344,6 +1357,7 @@ export default function Transactions() {
                 <View className="border-b border-ink-100 bg-white dark:border-ink-800/70 dark:bg-ink-900">
                   <TransactionRow
                     transaction={item}
+                    accountLabel={item.household_id === householdId ? activityAccounts?.labels.get(item.account_id) : undefined}
                     reviewOriginal={inReviewQueue && item.parent_id !== null}
                     categoryLoading={categoryTree.isLoading}
                     selectionMode={selectionMode}
@@ -1489,9 +1503,9 @@ export default function Transactions() {
       {selectionMode && picker === 'merchant-account' ? (
         <LedgerActionDialog title="Choose an account" visible={!nextPicker}
           onClose={() => setPicker(null)} onDismiss={finishPickerHandoff}>
-          {merchantAccounts.map(({ id, name, mask }) => {
+          {merchantAccounts.map(({ id }) => {
             const count = merchantReview.countsByAccount.get(id)!;
-            return <LedgerActionChoice key={id} label={mask ? `${name} · ••${mask}` : name}
+            return <LedgerActionChoice key={id} label={activityAccounts!.labels.get(id)!}
               detail={`${count} selected ${count === 1 ? 'transaction' : 'transactions'}`} disabled={actionsDisabled}
               onPress={() => handoffPicker('merchant', id)} />;
           })}
@@ -1499,8 +1513,9 @@ export default function Transactions() {
       ) : null}
       {selectionMode && picker === 'merchant' && merchantAccount ? (
         <LedgerMerchantReview key={merchantAccount.id} client={client}
-          account={{ id: merchantAccount.id, label: merchantAccount.mask ? `${merchantAccount.name} · ••${merchantAccount.mask}` : merchantAccount.name }}
-          rows={merchantRows} skipped={merchantReview.skipped} otherAccounts={merchantReview.eligible.length - merchantRows.length} disabled={actionsDisabled}
+          account={{ id: merchantAccount.id, label: merchantAccountLabel ?? 'Account unavailable' }}
+          rows={merchantRows} skipped={merchantReview.skipped} otherAccounts={merchantReview.eligible.length - merchantRows.length}
+          disabled={actionsDisabled || !merchantAccountLabel}
           close={() => setPicker(null)} apply={applyMerchant} />
       ) : null}
       {selectionMode && picker === 'untag' ? (
@@ -1545,7 +1560,9 @@ export default function Transactions() {
 
       {selectedMulti && catalogUnavailable ? (
         <LedgerActionDialog title={FILTER_LABELS[selectedMulti]} onClose={closeFilter}>
-          {catalog?.isPaused || offline ? <ErrorNotice message="Reconnect to load these filters." />
+          {catalog?.isPaused || offline || (accountCatalogUnavailable && entryOffline) ? <ErrorNotice message="Reconnect to load these filters." />
+            : accountCatalogUnavailable && !entryChecking ? <ErrorNotice message="Could not verify accounts."
+              onRetry={() => { if (entryAccessIsCurrent()) { void accounts.refetch(); void profile.refetch(); } }} />
             : catalog?.isError ? <ErrorNotice message={`Could not load ${selectedMulti}.`}
               onRetry={() => { void catalog.refetch(); }} />
               : <Text accessibilityLiveRegion="polite" className="py-2 text-sm text-ink-600 dark:text-ink-300">Loading filters…</Text>}
