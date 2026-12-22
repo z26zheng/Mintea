@@ -36,8 +36,10 @@ export async function captureManualTransaction(client: MinteaClient, input: Manu
   }).single());
 }
 
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+
 export async function checkManualRecording(
-  client: MinteaClient, householdId: string, requestId: string, signal: AbortSignal,
+  client: MinteaClient, householdId: string, requestId: string, signal: RequestSignal,
 ): Promise<string | null> {
   const result = await client.rpc('check_manual_recording', { p_household_id: householdId, p_request_id: requestId })
     .abortSignal(signal);
