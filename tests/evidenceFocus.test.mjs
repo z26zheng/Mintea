@@ -152,3 +152,25 @@ test('sends native focus to a verified disclosure after the original card has di
   view.paint();
   assert.equal(view.state.nativeEvents.length, 1);
 });
+
+test('restores native focus to the new instance of a movement row after access is verified', (t) => {
+  const view = fixture(t);
+  view.state.platform = 'ios';
+  const scope = 'reader:household';
+  const key = 'movements:split';
+  const controls = new Map([[key, {}], ['movements', {}]]);
+  const nativeTarget = (id) => controls.get(id);
+  const { remember } = view.render(true, scope, nativeTarget);
+  remember(key, 'movements');
+  view.blur();
+  controls.delete(key);
+  view.render(false, scope, nativeTarget);
+  view.paint();
+  assert.deepEqual(view.state.nativeEvents, []);
+
+  const remountedRow = {};
+  controls.set(key, remountedRow);
+  view.render(true, scope, nativeTarget);
+  view.paint();
+  assert.deepEqual(view.state.nativeEvents, [[remountedRow, 'focus']]);
+});

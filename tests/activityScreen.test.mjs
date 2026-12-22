@@ -652,6 +652,46 @@ test('filtered review opens the split original whose review flag controls inclus
   assert.equal(ordinaryRow.reviewOriginal, false);
 });
 
+test('bulk review in filtered Assigned to me marks only the explicitly selected, eligible originals', () => {
+  for (const options of [
+    { platform: 'web', wide: true, width: 1180, fontScale: 1 },
+    { platform: 'android', wide: false, width: 320, fontScale: 2 },
+  ]) {
+    const screen = activityScreen({ ...options, params: { categoryId: accountId } });
+    const original = { ...transaction, id: 'purchase', is_hidden: false, needs_review: true };
+    const allocation = { ...original, id: 'allocation', parent_id: 'other-purchase', needs_review: false };
+    screen.page.data.pages[0].transactions = [allocation, original];
+    screen.render();
+    screen.measure(options.width);
+    screen.action('Assigned to me').props.onPress();
+    screen.render();
+    assert.deepEqual(screen.filters(), { includeRowReferences: true, assignedReview: true, categoryIds: [accountId] });
+
+    screen.action('Select transactions').props.onPress();
+    screen.render();
+    screen.list().props.renderItem({ item: allocation }).props.children.props.onToggleSelect();
+    screen.render();
+    assert.equal(screen.action(options.wide ? 'Mark reviewed' : 'Actions').props.disabled, true);
+
+    screen.action('Select loaded').props.onPress();
+    screen.render();
+    assert.ok(screen.find(({ type, props }) => type === 'Text' && renderedText(props.children) === '2 selected'));
+    assert.ok(screen.find(({ type, props }) => type === 'Text' &&
+      renderedText(props.children).startsWith('1 can be marked reviewed. 1 split allocation will be skipped.')));
+    if (!options.wide) {
+      screen.action('Actions').props.onPress();
+      screen.render();
+    }
+    const review = screen.action('Mark reviewed').props;
+    assert.equal(review.disabled, false);
+    review.onPress();
+    assert.deepEqual(screen.request.variables.operation, {
+      action: 'review', rows: [{ id: original.id, updated_at: original.updated_at }],
+      expectedHidden: false, referenceId: undefined,
+    });
+  }
+});
+
 test('daily totals never combine currencies, posting states, or unfinished pages', () => {
   const screen = activityScreen();
   screen.page.data.pages[0].transactions = [

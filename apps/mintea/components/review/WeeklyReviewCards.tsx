@@ -127,7 +127,7 @@ export function CategoryChanges({ model, currency, expanded, setExpanded, idFor,
         const magnitude = amount === null ? null : Math.abs(amount);
         const label = model.compare ? row.decreasing ? 'Less net spending' : 'More net spending' : row.decreasing ? 'Net credit' : 'Net spending';
         const key = `category:${row.id}`;
-        const openEntry = (id: string) => openTransaction(id, undefined, key);
+        const openEntry = (id: string, entryKey?: string) => openTransaction(id, entryKey, key);
         return (
           <View key={row.id} className="border-t border-ink-100 dark:border-ink-800">
             <Pressable ref={(control) => { registerEvidence(key, control); }}
@@ -145,11 +145,13 @@ export function CategoryChanges({ model, currency, expanded, setExpanded, idFor,
             {open ? (
               <View className="gap-2 bg-ink-50 px-3 py-3 dark:bg-ink-950 sm:px-4">
                 <Text className="px-2 text-sm font-semibold text-ink-900 dark:text-ink-50">Latest 7 days · {reviewAmount(row.currentCents, currency)}</Text>
-                {row.currentRows.length ? <SpendingTransactions transactions={row.currentRows} openTransaction={openEntry} /> : <Text className={`px-2 ${detail}`}>No entries in this period.</Text>}
+                {row.currentRows.length ? <SpendingTransactions transactions={row.currentRows} openTransaction={openEntry}
+                  evidence={{ scope: `${key}:current`, idFor, register: registerEvidence }} /> : <Text className={`px-2 ${detail}`}>No entries in this period.</Text>}
                 {model.compare ? (
                   <>
                     <Text className="mt-1 px-2 text-sm font-semibold text-ink-900 dark:text-ink-50">Prior 7 days · {reviewAmount(row.previousCents, currency)}</Text>
-                    {row.previousRows.length ? <SpendingTransactions transactions={row.previousRows} openTransaction={openEntry} /> : <Text className={`px-2 ${detail}`}>No entries in the prior period.</Text>}
+                    {row.previousRows.length ? <SpendingTransactions transactions={row.previousRows} openTransaction={openEntry}
+                      evidence={{ scope: `${key}:prior`, idFor, register: registerEvidence }} /> : <Text className={`px-2 ${detail}`}>No entries in the prior period.</Text>}
                   </>
                 ) : null}
               </View>
@@ -161,15 +163,24 @@ export function CategoryChanges({ model, currency, expanded, setExpanded, idFor,
   );
 }
 
-export function MajorMovements({ model, headingId, openTransaction }: { model: Activity; headingId: string; openTransaction: (id: string) => void }) {
+export function MajorMovements({ model, idFor, registerEvidence, openTransaction }: {
+  model: Activity;
+  idFor: (key: string) => string;
+  registerEvidence: (key: string, control: View | Text | null) => void;
+  openTransaction: (id: string, key?: string, fallbackKey?: string) => void;
+}) {
+  const key = 'movements';
+  const openEntry = (id: string, entryKey?: string) => openTransaction(id, entryKey, key);
   return (
     <Card className="gap-3 rounded-[22px] p-4 sm:p-5">
-      <Text nativeID={headingId} tabIndex={-1} accessibilityRole="header" aria-level={2} className={title}>Largest movements</Text>
+      <Text ref={(control) => { registerEvidence(key, control); }} nativeID={idFor(key)} tabIndex={-1}
+        accessibilityRole="header" aria-level={2} className={title}>Largest movements</Text>
       <View className="gap-4 md:flex-row md:items-start">
         {([{ label: 'Money in', rows: model.incoming }, { label: 'Money out', rows: model.outgoing }]).map(({ label, rows }) => (
           <View key={label} className="min-w-0 gap-1.5 md:flex-1">
             <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
-            {rows.length ? <SpendingTransactions transactions={rows} openTransaction={openTransaction} /> : <Text className={detail}>No posted entries in this period.</Text>}
+            {rows.length ? <SpendingTransactions transactions={rows} openTransaction={openEntry}
+              evidence={{ scope: key, idFor, register: registerEvidence }} /> : <Text className={detail}>No posted entries in this period.</Text>}
           </View>
         ))}
       </View>

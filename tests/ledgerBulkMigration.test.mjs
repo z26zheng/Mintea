@@ -107,9 +107,12 @@ test('atomic ledger edits skip stale data and preserve splits and matched transf
     assert.deepEqual(undone.changed.map((row) => row.id), [eligible]);
     assert.equal((await db.query('select is_hidden from transactions where id = $1', [eligible])).rows[0].is_hidden, false);
 
-    const reviewRows = await revisions([eligible, transfer]);
+    const reviewRows = await revisions([eligible, transfer, child]);
     const firstUnreviewed = await apply('unreview', reviewRows);
+    assert.deepEqual(firstUnreviewed.changed.map(({ id }) => id), [eligible]);
+    assert.equal(firstUnreviewed.unsupported, 2);
     assert.equal(firstUnreviewed.changed[0].previous_review_overridden, false);
+    assert.deepEqual((await db.query('select needs_review from transactions where id = $1', [split])).rows, [{ needs_review: false }]);
     const reviewUndo = ledgerBulkUndo({ action: 'unreview', rows: reviewRows, expectedHidden: false }, firstUnreviewed);
     await apply(reviewUndo.action, reviewUndo.rows, reviewUndo.expectedHidden);
     assert.deepEqual((await db.query('select needs_review, review_overridden from transactions where id = $1', [eligible])).rows,

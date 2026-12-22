@@ -12,13 +12,14 @@ export function PurchaseComparisons({ purchases, currency, idFor, registerEviden
   purchases: PurchaseComparison[];
   currency: string;
   idFor: (key: string) => string;
-  registerEvidence: (key: string, control: View | null) => void;
+  registerEvidence: (key: string, control: View | Text | null) => void;
   openTransaction: (id: string, key: string, fallbackKey: string) => void;
 }) {
   if (!purchases.length) return null;
   return (
     <Card className="gap-2 rounded-[22px] p-4 sm:p-5">
-      <Text nativeID={idFor(evidenceHeading)} tabIndex={-1} accessibilityRole="header" aria-level={2}
+      <Text ref={(control) => { registerEvidence(evidenceHeading, control); }}
+        nativeID={idFor(evidenceHeading)} tabIndex={-1} accessibilityRole="header" aria-level={2}
         className="text-base font-semibold text-ink-900 dark:text-ink-50">Purchases above your earlier high</Text>
       <Text className={detail}>
         Each purchase was at least twice the highest amount at the same merchant on the same private account in the {PURCHASE_HISTORY_DAYS} days before this review week.

@@ -1,11 +1,11 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useIsFocused, useNavigation } from 'expo-router';
-import { AccessibilityInfo, Platform, type View } from 'react-native';
+import { AccessibilityInfo, Platform, type Text, type View } from 'react-native';
 
 import { focusReturnedControl } from './modalRouteFocus';
 
 /** Restore focus after a screen re-verifies and remounts its evidence. */
-export function useEvidenceFocus(scope: string, ready: boolean, fallback: RefObject<unknown>, nativeTarget?: (key: string) => View | undefined) {
+export function useEvidenceFocus(scope: string, ready: boolean, fallback: RefObject<unknown>, nativeTarget?: (key: string) => View | Text | undefined) {
   const prefix = useId();
   const focused = useIsFocused();
   const navigation = useNavigation();

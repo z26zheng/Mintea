@@ -10,11 +10,16 @@ import { Money } from './ui';
 const PAGE_SIZE = 12;
 
 /** Show the exact entries that contribute to a spending subtotal. */
-export function SpendingTransactions({ transactions, openTransaction, showContext = false, currency }: {
+export function SpendingTransactions({ transactions, openTransaction, showContext = false, currency, evidence }: {
   transactions: TransactionView[];
-  openTransaction?: (id: string) => void;
+  openTransaction?: (id: string, evidenceKey?: string) => void;
   showContext?: boolean;
   currency?: string;
+  evidence?: {
+    scope: string;
+    idFor: (key: string) => string;
+    register: (key: string, control: View | null) => void;
+  };
 }) {
   const openModal = useRouteModal();
   const { colors } = useTheme();
@@ -46,17 +51,23 @@ export function SpendingTransactions({ transactions, openTransaction, showContex
           ? `${formatMoney(transaction.amount_cents, { currency: unit })} ${unit}`
           : 'Amount outside the supported range';
         const context = showContext ? [transaction.category?.name ?? 'Uncategorized', transaction.account?.name].filter(Boolean) : [];
+        const evidenceKey = evidence ? `${evidence.scope}:${transaction.id}` : undefined;
         return (
           <Pressable
             key={transaction.id}
-            ref={index === 0 ? firstRow : index === limit - PAGE_SIZE ? firstNewRow : undefined}
+            ref={(control) => {
+              if (index === 0) firstRow.current = control;
+              else if (index === limit - PAGE_SIZE) firstNewRow.current = control;
+              if (evidenceKey) evidence?.register(evidenceKey, control);
+            }}
+            nativeID={evidenceKey ? evidence?.idFor(evidenceKey) : undefined}
             accessibilityRole="button"
             accessibilityLabel={[`View ${transaction.merchant?.name ?? transaction.description}`, formatFullDate(transaction.date),
               amount, transaction.parent_id ? 'split' : null,
               ...context].filter(Boolean).join(', ')}
             onPress={(event) => {
               const id = transaction.parent_id ?? transaction.id;
-              if (openTransaction) openTransaction(id);
+              if (openTransaction) openTransaction(id, evidenceKey);
               else openModal({ pathname: '/transaction/[id]', params: { id } }, event.currentTarget, () => firstRow.current);
             }}
             className="min-h-12 flex-row items-center gap-3 rounded-lg px-2.5 py-2 hover:bg-ink-100 dark:hover:bg-ink-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500"

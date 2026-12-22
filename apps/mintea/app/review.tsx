@@ -24,9 +24,9 @@ function WeeklyReview({ userId, initialCurrency }: { userId: string; initialCurr
   const [category, setCategory] = useState<{ scope: string; id: string } | null>(null);
   const [duplicates, setDuplicates] = useState<{ scope: string; limit: number } | null>(null);
   const close = useRef<View>(null);
-  const evidence = useRef(new Map<string, View>());
+  const evidence = useRef(new Map<string, View | Text>());
   const openedPurchase = useRef(false);
-  const registerEvidence = useCallback((key: string, control: View | null) => {
+  const registerEvidence = useCallback((key: string, control: View | Text | null) => {
     if (control) evidence.current.set(key, control);
     else evidence.current.delete(key);
   }, []);
@@ -133,7 +133,7 @@ function WeeklyReview({ userId, initialCurrency }: { userId: string; initialCurr
                       </View>
                     </View>
                     {activityReady && model.current.entries.length > 0 ? <MajorMovements model={model}
-                      headingId={idFor('movements')} openTransaction={(id) => openTransaction(id, undefined, 'movements')} /> : null}
+                      idFor={idFor} registerEvidence={registerEvidence} openTransaction={openTransaction} /> : null}
                     {activityReady ? (
                       <Text className={`px-1 ${body}`}>Includes today’s posted activity in your household time zone. Transfers, hidden activity, and pending entries are excluded.</Text>
                     ) : null}

@@ -580,10 +580,12 @@ export default function Transactions() {
   const selectionDisabled = !selectionMode && (busy || transactions.length === 0);
   const selectedRows = useMemo(() => activeSelection?.ids.size
     ? transactions.filter(({ id }) => activeSelection.ids.has(id)) : [], [activeSelection, transactions]);
-  const hasSelectedOriginal = selectedRows.some(({ parent_id }) => parent_id === null);
-  const hasSelectedAllocation = selectedRows.some(({ parent_id }) => parent_id !== null);
+  const selectedSplitCount = selectedRows.filter(({ parent_id }) => parent_id !== null).length;
+  const hasSelectedOriginal = selectedRows.length > selectedSplitCount;
+  const reviewableRows = selectedRows.filter(({ parent_id, transfer_pair_id }) => parent_id === null && !transfer_pair_id);
+  const markReviewedRows = reviewableRows.filter(({ needs_review }) => needs_review);
+  const markUnreviewedRows = reviewableRows.filter(({ needs_review }) => !needs_review);
   const inReviewQueue = state.scope === 'review' || state.scope === 'assigned';
-  const reviewOnOriginal = state.scope === 'assigned' && hasSelectedAllocation;
   const merchantReview = reviewBulkMerchantSelection(selectedRows);
   const merchantAccounts = (accounts.data ?? []).filter(({ id }) => merchantReview.countsByAccount.has(id));
   const merchantAccount = merchantAccounts.find(({ id }) => id === merchantAccountId);
@@ -627,12 +629,12 @@ export default function Transactions() {
   function applyAction(action: LedgerBulkOperation['action'], referenceId?: string) {
     if (!activeSelection || actionsDisabled || !hasSelectedOriginal || latestSelection.current !== activeSelection
       || pickerRevision.current !== renderedPickerRevision || nextPicker !== null) return;
-    if (reviewOnOriginal && (action === 'review' || action === 'unreview')) return;
+    const rows = action === 'review' ? markReviewedRows : action === 'unreview' ? markUnreviewedRows : selectedRows;
     runBulk({
       kind: 'apply',
       operation: {
         action,
-        rows: selectedRows.map(({ id, updated_at }) => ({ id, updated_at })),
+        rows: rows.map(({ id, updated_at }) => ({ id, updated_at })),
         expectedHidden: scopeHidden,
         referenceId,
       },
@@ -1374,7 +1376,7 @@ export default function Transactions() {
                   onPress={() => applyAction('restore')} primary />
               ) : (
                 <>
-                  {layout.showColumns ? <BulkButton label="Mark reviewed" disabled={actionsDisabled || !hasSelectedOriginal || reviewOnOriginal} onPress={() => applyAction('review')} /> : null}
+                  {layout.showColumns ? <BulkButton label="Mark reviewed" disabled={actionsDisabled || markReviewedRows.length === 0} onPress={() => applyAction('review')} /> : null}
                   <BulkButton label="Actions" disabled={actionsDisabled || !hasSelectedOriginal} onPress={() => setPicker('actions')} primary />
                 </>
               )}
@@ -1385,9 +1387,10 @@ export default function Transactions() {
               Open a pending, split, or matched transfer transaction to review its visibility.
             </Text>
           ) : null}
-          {inReviewQueue && hasSelectedAllocation ? <Text className="mx-auto mb-2 max-w-[1272px] px-4 text-xs text-ink-600 dark:text-ink-300">
-            Open a split’s original transaction to complete its review.
-          </Text> : !scopeHidden && hasSelectedAllocation ? <Text className="mx-auto mb-2 max-w-[1272px] px-4 text-xs text-ink-600 dark:text-ink-300">
+          {inReviewQueue && selectedCount > 0 ? <Text accessibilityLiveRegion="polite" className="mx-auto mb-2 max-w-[1272px] px-4 text-xs text-ink-600 dark:text-ink-300">
+            {`${markReviewedRows.length} can be marked reviewed.`}
+            {selectedSplitCount > 0 ? ` ${selectedSplitCount} split ${selectedSplitCount === 1 ? 'allocation' : 'allocations'} will be skipped. Open the original transaction to review a split.` : ''}
+          </Text> : !scopeHidden && selectedSplitCount > 0 ? <Text className="mx-auto mb-2 max-w-[1272px] px-4 text-xs text-ink-600 dark:text-ink-300">
             Bulk actions apply to original transactions. Open an allocation to edit it individually.
           </Text> : null}
         </View>
@@ -1407,11 +1410,11 @@ export default function Transactions() {
           <LedgerActionChoice label="Remove tag" disabled={removableTags.length === 0}
             detail={removableTags.length === 0 ? 'The selected transactions have no tags to remove.' : undefined}
             onPress={() => handoffPicker('untag')} />
-          <LedgerActionChoice label="Mark reviewed" disabled={reviewOnOriginal}
-            detail={reviewOnOriginal ? 'Open the original transaction to review a split.' : 'Matched transfers are skipped.'}
+          <LedgerActionChoice label="Mark reviewed" disabled={actionsDisabled || markReviewedRows.length === 0}
+            detail="Split allocations and matched transfers are skipped."
             onPress={() => applyAction('review')} />
-          <LedgerActionChoice label="Mark unreviewed" disabled={reviewOnOriginal}
-            detail={reviewOnOriginal ? 'Reviews belong to the original transaction.' : 'Send transactions back to Needs review. Matched transfers are skipped.'}
+          <LedgerActionChoice label="Mark unreviewed" disabled={actionsDisabled || markUnreviewedRows.length === 0}
+            detail="Send transactions back to Needs review. Split allocations and matched transfers are skipped."
             onPress={() => applyAction('unreview')} />
           <LedgerActionChoice label="Hide from reports" disabled={eligibleVisibilityCount === 0}
             detail="Available for posted transactions without splits or matched transfers."

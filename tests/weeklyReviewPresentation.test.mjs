@@ -212,6 +212,53 @@ test('weekly bills labels unsettled charges separately and opens the chosen occu
   assert.deepEqual(opened, [event]);
 });
 
+test('largest movements registers the exact split evidence row and a native fallback heading', () => {
+  const node = (type, props) => ({ type, props });
+  const modules = {
+    react: { useState: (initial) => [initial], useRef: (current) => ({ current }), useLayoutEffect() {} },
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View', Platform: { OS: 'ios' } },
+    '@mintea/core': { formatFullDate: (value) => value, formatShortDate: (value) => value, formatMoney: () => '$20.00' },
+  };
+  const { SpendingTransactions } = load('../SpendingTransactions.tsx', {
+    ...modules,
+    '../lib/routeModal': { useRouteModal: () => () => assert.fail('Weekly review owns transaction navigation') },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '@expo/vector-icons/Ionicons': 'Ionicons',
+    './ui': { Money: 'Money' },
+  });
+  const { MajorMovements } = load('WeeklyReviewCards.tsx', {
+    ...modules,
+    '../../lib/theme': {},
+    '../overview/MonthlyCards': {},
+    '../SpendingTransactions': { SpendingTransactions },
+    '../ui': { Card: 'Card' },
+  });
+  const row = { id: 'split', parent_id: 'purchase', description: 'Market', amount_cents: -2000, currency: 'USD', date: dates.current.end };
+  const registered = new Map();
+  const opened = [];
+  const nodes = elements(MajorMovements({
+    model: { incoming: [], outgoing: [row] },
+    idFor: (key) => `weekly-${key}`,
+    registerEvidence: (key, control) => { if (control) registered.set(key, control); else registered.delete(key); },
+    openTransaction: (...args) => opened.push(args),
+  }));
+  const { props: heading } = nodes.find(({ props }) => props.children === 'Largest movements');
+  const list = nodes.find(({ type }) => type === SpendingTransactions);
+  const { props: action } = elements(list.type(list.props)).find(({ type }) => type === 'Pressable');
+  const headingControl = {};
+  const rowControl = {};
+  heading.ref(headingControl);
+  action.ref(rowControl);
+  assert.equal(action.nativeID, 'weekly-movements:split');
+  action.onPress({});
+  assert.deepEqual(opened, [['purchase', 'movements:split', 'movements']]);
+  assert.equal(registered.get('movements:split'), rowControl);
+  action.ref(null);
+  assert.equal(registered.get('movements:split'), undefined);
+  assert.equal(registered.get('movements'), headingControl);
+});
+
 function duplicateCard(os) {
   const charges = Array.from({ length: 4 }, (_, i) => ({
     match: 'merchant', entries: ['earlier', 'later'].map((date) => ({
