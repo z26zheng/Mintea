@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { addBillDays, isValidIsoDate, type AssistedBillQuote } from '@mintea/core';
 
 import { useTheme } from '../../lib/theme';
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { AssistedBillOffer } from '../AssistedBillHistory';
 import { BillDateInput } from '../BillDateInput';
 import { Button, DecorativeIcon, ErrorNotice, Field } from '../ui';
@@ -34,15 +35,17 @@ export function DeskChoice<Value extends string>({ label, value, options, onChan
   return (
     <View className="gap-1.5">
       <Text className={detail}>{label}</Text>
-      <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel={label}>
-        {options.map((option) => {
+      <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel={label}
+        {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+        {options.map((option, index) => {
           const checked = value === option.value;
           return (
             <Pressable key={option.value} accessibilityRole="radio" aria-checked={checked} disabled={disabled}
+              tabIndex={Platform.OS === 'web' ? (checked || (!value && index === 0) ? 0 : -1) : undefined}
               accessibilityState={{ checked, disabled: Boolean(disabled) }} onPress={() => onChange(option.value)}
               className={`min-h-11 max-w-full justify-center rounded-xl border px-3 py-2 ${focus} ${checked
                 ? 'border-mint-500 bg-mint-50 dark:border-mint-600 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-800'}`}>
-              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-100">{option.label}</Text>
+              <Text className="min-w-0 text-sm font-semibold text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]">{option.label}</Text>
             </Pressable>
           );
         })}
@@ -95,6 +98,8 @@ export function DeskQuoteForm({ currency, today, busy, publish, onReview }: {
   const [review, setReview] = useState<Omit<AssistedBillQuote, 'type'> | null>(null);
   const [checked, setChecked] = useState(false);
   const [attempted, setAttempted] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const pairedFields = width >= 640 && fontScale <= 1.2;
   const quote = readDeskQuote(draft, today);
   const put = <Key extends keyof QuoteInput>(key: Key, value: QuoteInput[Key]) => setDraft((current) => ({ ...current, [key]: value }));
 
@@ -114,17 +119,17 @@ export function DeskQuoteForm({ currency, today, busy, publish, onReview }: {
     <>
       <Text className={detail}>Enter a verified fixed monthly price in {currency}. Include taxes and required fees. Enter 0 for charges and commitments that do not apply.</Text>
       <Field label="Ongoing monthly charge" inputMode="decimal" value={draft.monthly} onChangeText={(value) => put('monthly', value)} maxLength={16} />
-      <View className="gap-2 sm:flex-row">
-        <Field className="sm:flex-1" label="Introductory monthly charge" inputMode="decimal" value={draft.intro} maxLength={16}
+      <View className={`gap-2 ${pairedFields ? 'flex-row' : ''}`}>
+        <Field className={pairedFields ? 'min-w-0 flex-1' : ''} label="Introductory monthly charge" inputMode="decimal" value={draft.intro} maxLength={16}
           onChangeText={(value) => put('intro', value)} />
-        <Field className="sm:flex-1" label="Introductory months" inputMode="numeric" value={draft.introMonths} maxLength={4}
+        <Field className={pairedFields ? 'min-w-0 flex-1' : ''} label="Introductory months" inputMode="numeric" value={draft.introMonths} maxLength={4}
           onChangeText={(value) => put('introMonths', value)} />
       </View>
       <Text className={detail}>Leave the introductory fields blank for a standard rate.</Text>
-      <View className="gap-2 sm:flex-row">
-        <Field className="sm:flex-1" label="Combined one-time charges" inputMode="decimal" value={draft.setup} maxLength={16}
+      <View className={`gap-2 ${pairedFields ? 'flex-row' : ''}`}>
+        <Field className={pairedFields ? 'min-w-0 flex-1' : ''} label="Combined one-time charges" inputMode="decimal" value={draft.setup} maxLength={16}
           onChangeText={(value) => put('setup', value)} />
-        <Field className="sm:flex-1" label="Maximum early exit fee" inputMode="decimal" value={draft.exit} maxLength={16}
+        <Field className={pairedFields ? 'min-w-0 flex-1' : ''} label="Maximum early exit fee" inputMode="decimal" value={draft.exit} maxLength={16}
           onChangeText={(value) => put('exit', value)} />
       </View>
       <Field label="Commitment in months" inputMode="numeric" value={draft.commitment} maxLength={4}

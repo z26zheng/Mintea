@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import { addBillDays } from '../packages/core/src/domain/recurring.ts';
 import * as desk from '../apps/mintea/lib/assistedBillDesk.ts';
+import { moveInlineRadio } from '../apps/mintea/lib/choiceKeyboard.ts';
 
 const source = (name) => readFileSync(new URL(`../apps/mintea/${name}`, import.meta.url), 'utf8');
 const now = Date.parse('2026-12-22T20:00:00Z');
@@ -24,7 +25,7 @@ const quoteInput = {
   renewal: 'month_to_month', service: 'same',
 };
 
-function deskUi(name) {
+function deskUi(name, { platform = 'web', width = 1024, fontScale = 1 } = {}) {
   const slots = [];
   let cursor = 0;
   const node = (type, props) => ({ type, props });
@@ -35,7 +36,8 @@ function deskUi(name) {
       return [slots[position], (value) => { slots[position] = typeof value === 'function' ? value(slots[position]) : value; }];
     } },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View',
+      useWindowDimensions: () => ({ width, fontScale }) },
     '@mintea/core': { addBillDays, isValidIsoDate },
     '../AssistedBillHistory': { AssistedBillOffer: 'AssistedBillOffer' },
     '../BillDateInput': { BillDateInput: 'BillDateInput' },
@@ -43,9 +45,11 @@ function deskUi(name) {
     '../ui': { Button: 'Button', DecorativeIcon: 'DecorativeIcon', ErrorNotice: 'ErrorNotice', Field: 'Field' },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/assistedBillDesk': desk,
+    '../../lib/choiceKeyboard': { moveInlineRadio },
     './DeskQuoteForm': { DeskCheck: 'DeskCheck', DeskChoice: 'DeskChoice', DeskQuoteForm: 'DeskQuoteForm' },
   };
-  const { outputText } = ts.transpileModule(source(`components/serviceDesk/${name}.tsx`), {
+  const file = name === 'DeskChoice' ? 'DeskQuoteForm' : name;
+  const { outputText } = ts.transpileModule(source(`components/serviceDesk/${file}.tsx`), {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
@@ -185,4 +189,31 @@ test('quote preview requires a separate written-terms attestation before publish
   render().tags.find(({ type, props }) => type === 'Pressable' && props.accessibilityRole === 'checkbox').props.onPress();
   render().get('Button', 'Publish verified offer').onPress();
   assert.equal(published[0].verified_terms, true);
+});
+
+test('quote choice groups use arrow navigation and one tab stop on web', () => {
+  const options = [{ value: 'same', label: 'Same service' }, { value: 'bundle', label: 'Bundled service' }];
+  for (const platform of ['web', 'ios', 'android']) {
+    const { screen } = deskUi('DeskChoice', { platform });
+    for (const value of ['', 'bundle']) {
+      const view = screen({ label: 'Change in service', value, options, onChange: empty });
+      const group = view.tags.find(({ props }) => props.accessibilityRole === 'radiogroup').props;
+      const choices = view.tags.filter(({ props }) => props.accessibilityRole === 'radio').map(({ props }) => props);
+      assert.equal(group.onKeyDown, platform === 'web' ? moveInlineRadio : undefined);
+      assert.deepEqual(choices.map(({ tabIndex }) => tabIndex), platform === 'web'
+        ? (value ? [-1, 0] : [0, -1]) : [undefined, undefined]);
+      assert.deepEqual(choices.map(({ accessibilityState }) => accessibilityState.checked), [false, Boolean(value)]);
+    }
+  }
+});
+
+test('offer amount fields stack on phones and large text and share rows at normal desktop size', () => {
+  for (const [width, fontScale, paired] of [[320, 1, false], [820, 2, false], [1024, 1, true]]) {
+    const { screen } = deskUi('DeskQuoteForm', { width, fontScale });
+    const view = screen({ currency: 'CAD', today: '2026-12-22', busy: false, publish: empty, onReview: empty });
+    for (const label of ['Introductory monthly charge', 'Combined one-time charges', 'Maximum early exit fee']) {
+      const field = view.get('Field', label);
+      assert.equal(field.className, paired ? 'min-w-0 flex-1' : '');
+    }
+  }
 });

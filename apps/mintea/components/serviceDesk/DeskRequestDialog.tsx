@@ -50,6 +50,7 @@ export function DeskRequestDialog({ task, item, snapshot, now, busy, error, clos
             <Text className={detail}>{cancellation
               ? 'Ask how the owner can confirm cancellation directly. The owner reviews fees and the effective date with the provider.'
               : 'Ask for a nonbinding quote. The owner verifies any account details and decides whether to accept directly with the provider.'}</Text>
+            <Button label="Return to service desk" variant="secondary" className="self-start" onPress={close} />
           </View>
         ) : (
           <>

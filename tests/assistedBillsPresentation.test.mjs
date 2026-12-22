@@ -135,6 +135,36 @@ test('intake requires explicit action-specific consent and keeps the self-servic
   assert.deepEqual(available.calls.view, ['new-case']);
 });
 
+test('review Back targets the provider or request row that opened the detail', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const intake = harness('AssistedBillIntake', { platform });
+    const renderIntake = () => intake.render('AssistedBillIntake', {
+      target, name: 'Private bill', currency: 'CAD', current: true, close() {}, history() {},
+    });
+    renderIntake().get('Button', 'Example internet · Canada').onPress();
+    const consent = renderIntake();
+    assert.equal(consent.get('BudgetDialog').focusTarget, undefined);
+    assert.doesNotMatch(consent.text, /Ask a concierge for a quote/);
+    consent.get('Button', 'Back to providers').onPress();
+    const providerList = renderIntake();
+    const providerButton = providerList.get('Button', 'Example internet · Canada');
+    assert.ok(providerButton.ref);
+    assert.equal(providerList.get('BudgetDialog').focusTarget, providerButton.ref);
+
+    const history = harness('AssistedBillHistory', { platform });
+    const renderHistory = () => history.render('AssistedBillHistory', {
+      close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+    });
+    renderHistory().get('Pressable', 'button').onPress();
+    assert.equal(renderHistory().get('BudgetDialog').title, 'Negotiation request');
+    renderHistory().get('Button', 'Back to all requests').onPress();
+    const requestList = renderHistory();
+    const requestRow = requestList.get('Pressable', 'button');
+    assert.ok(requestRow.ref);
+    assert.equal(requestList.get('BudgetDialog').focusTarget, requestRow.ref);
+  }
+});
+
 test('web and native copy or save only the generated request and private evidence checklist', async () => {
   for (const platform of ['web', 'ios', 'android']) {
     const fixture = harness('BillPrivateRequest', { platform });

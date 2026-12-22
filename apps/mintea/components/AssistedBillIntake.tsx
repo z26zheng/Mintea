@@ -36,12 +36,14 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
     retry: false,
   });
   const [selected, setSelected] = useState<AssistedBillProvider | null>(null);
+  const [returnProvider, setReturnProvider] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const active = useRef(false);
   const pending = useRef(false);
+  const providerTrigger = useRef<View>(null);
   const intent = useRef<{ provider: AssistedBillProvider; key: string } | null>(null);
   useEffect(() => {
     active.current = true;
@@ -78,6 +80,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   }
 
   function choose(provider: AssistedBillProvider | null) {
+    setReturnProvider(provider?.id ?? selected?.id ?? null);
     setSelected(provider);
     setConsent(false);
     setError('');
@@ -85,20 +88,20 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
 
   return (
     <BudgetDialog title={reviewingConsent ? 'Authorize concierge help' : cancellation ? 'Get cancellation help' : 'Get a lower price'}
-      subtitle={name} close={close} busy={submitting} visible={visible} focusKey={reviewingConsent ? 'authorization' : 'options'}>
-      <View className="gap-2 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
-        <Text accessibilityRole="header" aria-level={3} className={heading}>Free concierge</Text>
+      subtitle={name} close={close} busy={submitting} visible={visible} focusKey={reviewingConsent ? 'authorization' : 'options'}
+      focusTarget={!reviewingConsent && returnProvider ? providerTrigger : undefined}>
+      {!reviewingConsent ? <View className="gap-2 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
+        <Text accessibilityRole="header" aria-level={3} className={heading}>Concierge help</Text>
         <Text className={detail}>{cancellation
-          ? 'A concierge can ask the provider to start a cancellation handoff or find their verified cancellation steps. You confirm the change directly with the provider.'
-          : 'A concierge can ask the provider for a nonbinding quote and send you the full price, fees, and terms to review.'}</Text>
-        <Text className={detail}>You sign in or verify ownership directly with the provider. You decide whether to proceed there.</Text>
-      </View>
+          ? 'Ask a concierge for verified cancellation steps. You confirm cancellation directly with the provider.'
+          : 'Ask a concierge for a quote with the full price, fees and terms. You decide whether to accept it directly with the provider.'}</Text>
+      </View> : null}
       {reviewingConsent ? (
         <>
           <View className="gap-2">
             <Text accessibilityRole="header" aria-level={3} className={heading}>{selected.name} · {selected.market}</Text>
             <Text className={detail}>Concierge staff see this provider, your request type and currency ({currency}), a Mintea reference, and the request status. Your schedule name, transactions, account details, and Mintea contact information stay private.</Text>
-            <Text className={detail}>This permission ends after 14 days. Withdraw it at any time in Bill requests. Staff may contact this provider about this request through their official channel. You handle any account login, account verification, cancellation, or acceptance directly.</Text>
+            <Text className={detail}>This permission ends after 14 days. Withdraw it at any time in Bill requests. Staff may contact the provider through its official channel. You verify your account and confirm any changes directly with the provider.</Text>
           </View>
           {!current || !providerStillCurrent || options.isError ? <ErrorNotice message="This provider or schedule changed. Review the latest options before continuing." /> : null}
           <Pressable accessibilityRole="checkbox" aria-checked={consent} accessibilityState={{ checked: consent, disabled: submitting }}
@@ -135,7 +138,8 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
               <Text className={detail}>Use the company and region shown on your provider statement.</Text>
               {list.length > 5 ? <Field label="Find a provider" value={search} onChangeText={setSearch} autoCorrect={false} /> : null}
               {matching.map((provider) => (
-                <Button key={provider.id} label={`${provider.name} · ${provider.market}`} variant="secondary" disabled={options.isFetching}
+                <Button key={provider.id} {...(provider.id === returnProvider ? { ref: providerTrigger } : {})}
+                  label={`${provider.name} · ${provider.market}`} variant="secondary" disabled={options.isFetching}
                   onPress={() => choose(provider)} />
               ))}
               {search && !matching.length ? <Text className={detail}>No matching providers. Use the self-service request below.</Text> : null}

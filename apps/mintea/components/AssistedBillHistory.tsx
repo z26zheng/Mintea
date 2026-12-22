@@ -50,6 +50,12 @@ const actionLabels: Record<AssistedBillResolution, string> = {
   withdrawn: 'Confirm withdrawal',
   closed_without_change: 'Confirm close request',
 };
+const decisionTitles: Record<AssistedBillResolution, string> = {
+  confirmed_offer: 'Review accepted offer',
+  confirmed_cancelled: 'Review confirmed cancellation',
+  withdrawn: 'Review permission withdrawal',
+  closed_without_change: 'Review request closure',
+};
 
 export function AssistedBillOffer({ quote, currency, baseline, today }: {
   quote: AssistedBillQuote; currency: string; baseline: number | null; today: string;
@@ -136,6 +142,7 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
   const { client, session, queryViewer } = useAuth();
   const { colors } = useTheme();
   const [selectedId, setSelectedId] = useState(initialId);
+  const [returnId, setReturnId] = useState<string | undefined>();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [date, setDate] = useState('');
   const [ack, setAck] = useState(false);
@@ -143,6 +150,7 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const pending = useRef(false);
+  const requestRow = useRef<View>(null);
   const active = useRef(false);
   const intent = useRef<{ input: string; key: string } | null>(null);
   useEffect(() => {
@@ -194,6 +202,7 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
     : isValidIsoDate(date) && Boolean(published && quote && date >= published && date <= today && date <= quote.expires_on);
 
   function openCase(id?: string) {
+    setReturnId(id ?? selectedId);
     setSelectedId(id);
     setConfirmation(null);
     setError('');
@@ -239,8 +248,10 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
   }
 
   return (
-    <BudgetDialog title={currentConfirmation ? 'Review your decision' : item ? 'Bill request' : 'Bill requests'} close={close} busy={updating} visible={visible}
-      focusKey={currentConfirmation?.action ?? item?.id ?? 'list'}>
+    <BudgetDialog title={currentConfirmation ? decisionTitles[currentConfirmation.action] : item
+      ? item.kind === 'cancel' ? 'Cancellation request' : 'Negotiation request' : 'Bill requests'}
+      close={close} busy={updating} visible={visible} focusKey={currentConfirmation?.action ?? item?.id ?? 'list'}
+      focusTarget={!selectedId && returnId ? requestRow : undefined}>
       {(!selectedId && history.isPending) || (unlisted && detailQuery.isPending) ? <Loading label="Loading private bill requests…" /> : null}
       {history.isError && !unlisted ? <ErrorNotice message="Could not refresh your private requests." onRetry={() => void history.refetch()} /> : null}
       {detailError ? <ErrorNotice message="Could not refresh this private request." onRetry={() => void detailQuery.refetch()} /> : null}
@@ -257,7 +268,8 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
         <>
           <Text className={detail}>Review your private cancellation and negotiation requests, offers, and outcomes.</Text>
           {items.map((entry) => (
-            <Pressable key={entry.id} accessibilityRole="button" className={`min-h-14 flex-row items-center gap-3 ${panel} ${focus}`}
+            <Pressable key={entry.id} ref={entry.id === returnId ? requestRow : undefined}
+              accessibilityRole="button" className={`min-h-14 flex-row items-center gap-3 ${panel} ${focus}`}
               onPress={() => openCase(entry.id)}>
               <CaseSummary item={entry} name={entry.bill_id ? titleFor(entry.bill_id) : undefined} />
               <DecorativeIcon name="chevron-forward" size={17} color={colors.textMuted} />
