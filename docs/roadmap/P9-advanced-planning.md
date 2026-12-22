@@ -202,7 +202,10 @@ closing cash. A same-day bill can clear before the deposit arrives.
   access cannot be rechecked, Overview labels any last loaded balance and
   withholds history, account details, activity, goals, and bill evidence.
 - **Arrange the cards.** Edit overview lets you reorder, hide, or reset
-  eight cards. The device stores card identifiers for the reader.
+  eight cards. Keyboard focus follows the moved card, switching to the
+  opposite arrow at either end. Hiding a card focuses its Show action.
+  On web the two rows slide into place unless reduced motion is on.
+  The device stores card identifiers for the reader.
   Opening Budget, Reports, Bills, or the review queue uses the scope
   shown on Overview even if you last used a different filter.
 
