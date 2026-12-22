@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { addBillDays, addBillMonths, formatFullDate, formatMonthLabel, type BillEvent, type IsoDate } from '@mintea/core';
 import { useTheme } from '../lib/theme';
 import { billCalendarFocusDay, billCalendarKey } from './billCalendarView';
@@ -18,6 +18,7 @@ type Marker = Record<(typeof MARKERS)[number]['key'], number>;
 type MarkerLabels = Partial<Record<keyof Marker, string>>;
 type CalendarKeyEvent = Pick<KeyboardEvent, 'key' | 'preventDefault' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>;
 type CalendarEvent = Pick<BillEvent, 'date' | 'status'> & { tracked: boolean };
+type FocusRequest = { date: IsoDate; origin?: Element };
 
 function CalendarMarker({ item, selected = false }: { item: (typeof MARKERS)[number]; selected?: boolean }) {
   return <View className={`${item.key === 'paid' ? 'h-1.5 w-1.5 rounded-sm border'
@@ -49,7 +50,7 @@ export function BillCalendar({
   const { fontScale } = useWindowDimensions();
   const gridId = useId();
   const [keyboardDay, setKeyboardDay] = useState<IsoDate | null>(null);
-  const [requestedFocus, setRequestedFocus] = useState<IsoDate | null>(null);
+  const [requestedFocus, setRequestedFocus] = useState<FocusRequest | null>(null);
   const nextMonth = addBillMonths(month, 1);
   const firstWeekday = new Date(month + 'T00:00:00Z').getUTCDay();
   const count = Number(addBillDays(nextMonth, -1).slice(8));
@@ -77,13 +78,16 @@ export function BillCalendar({
   }
 
   useEffect(() => {
-    if (Platform.OS !== 'web' || !requestedFocus || monthStart(requestedFocus) !== month) return;
-    const target = document.getElementById(`${gridId}-${requestedFocus}`);
+    if (Platform.OS !== 'web' || !requestedFocus || monthStart(requestedFocus.date) !== month) return;
+    setRequestedFocus(null);
+    const { date, origin } = requestedFocus;
+    if (origin && (document.visibilityState !== 'visible' ||
+        (document.activeElement !== origin && document.activeElement !== document.body))) return;
+    const target = document.getElementById(`${gridId}-${date}`);
     target?.focus({ preventScroll: true });
     if (target && document.activeElement === target) {
       target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     }
-    setRequestedFocus(null);
   }, [gridId, month, requestedFocus]);
 
   function moveFocus(event: CalendarKeyEvent, date: IsoDate) {
@@ -95,8 +99,23 @@ export function BillCalendar({
     const targetMonth = monthStart(next);
     if (targetMonth !== month && (targetMonth < earliestMonth || targetMonth > latestMonth)) return;
     setKeyboardDay(next);
-    setRequestedFocus(next);
+    setRequestedFocus({ date: next });
     if (targetMonth !== month) onMonth(targetMonth);
+  }
+
+  function changeMonth(next: IsoDate, boundary: IsoDate, event?: GestureResponderEvent) {
+    // Keyboard clicks have no pointer click count. At the edge the browser
+    // disables the focused button, so hand focus to the new month’s date grid.
+    if (Platform.OS === 'web' && next === boundary && event?.nativeEvent &&
+        'detail' in event.nativeEvent && event.nativeEvent.detail === 0) {
+      const origin = document.activeElement;
+      if (origin && origin === (event.currentTarget as unknown)) {
+        const date = billCalendarFocusDay(next, today, null, keyboardDay);
+        setKeyboardDay(date);
+        setRequestedFocus({ date, origin });
+      }
+    }
+    onMonth(next);
   }
 
   const navButton = `h-11 w-11 items-center justify-center rounded-xl border border-ink-200 bg-white hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS}`;
@@ -115,11 +134,11 @@ export function BillCalendar({
           </Pressable>
           <View className="flex-row gap-1">
             <Pressable accessibilityRole="button" accessibilityLabel="Previous month" disabled={month <= earliestMonth}
-              onPress={() => onMonth(addBillMonths(month, -1))} className={navButton}>
+              onPress={(event) => changeMonth(addBillMonths(month, -1), earliestMonth, event)} className={navButton}>
               <DecorativeIcon name="chevron-back" size={17} color={colors.text} />
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Next month" disabled={month < earliestMonth || month >= latestMonth}
-              onPress={() => onMonth(nextMonth)} className={navButton}>
+              onPress={(event) => changeMonth(nextMonth, latestMonth, event)} className={navButton}>
               <DecorativeIcon name="chevron-forward" size={17} color={colors.text} />
             </Pressable>
           </View>

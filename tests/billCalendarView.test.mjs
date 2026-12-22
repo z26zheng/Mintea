@@ -9,7 +9,7 @@ import {
   billScheduleDraftStatus, billScheduleStatus, billWorkspaceNeedsProfile, fallsBeforeCancellation, selectedBillCalendarDay,
 } from '../apps/mintea/components/billCalendarView.ts';
 
-function calendar(platform, fontScale) {
+function calendar(platform, fontScale, initialMonth = '2026-09-01') {
   const source = new URL('../apps/mintea/components/BillCalendar.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
     fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -19,9 +19,10 @@ function calendar(platform, fontScale) {
   const state = [];
   const effects = [];
   const today = '2026-09-30';
-  let month = '2026-09-01';
+  let month = initialMonth;
   let slot = 0;
-  const document = { activeElement: null, getElementById: (id) => ({
+  const body = {};
+  const document = { body, activeElement: body, visibilityState: 'visible', getElementById: (id) => ({
     focus(options) { document.activeElement = this; calls.push(['focus', id, options]); },
     scrollIntoView(options) { calls.push(['scroll', id, options]); },
   }) };
@@ -47,6 +48,7 @@ function calendar(platform, fontScale) {
   new Function('require', 'exports', 'document', outputText)((name) => dependencies[name], exports, document);
   return {
     calls,
+    setFocus: (target = body) => { document.activeElement = target; },
     render() {
       slot = 0;
       const elements = [];
@@ -61,7 +63,10 @@ function calendar(platform, fontScale) {
         onSelect(day) { calls.push(['date', day]); }, onToday() { calls.push(['today']); } });
       visit(tree);
       effects.splice(0).forEach((effect) => effect());
-      return { tree, elements, date: (day) => elements.find(({ props }) => props.nativeID === `days-${day}`)?.props };
+      return {
+        tree, elements, date: (day) => elements.find(({ props }) => props.nativeID === `days-${day}`)?.props,
+        control: (label) => elements.find(({ props }) => props.accessibilityLabel === label)?.props,
+      };
     },
   };
 }
@@ -102,6 +107,46 @@ test('web calendar yields modified browser keys and scrolls to the new roving ta
     ['focus', 'days-2026-10-01', { preventScroll: true }],
     ['scroll', 'days-2026-10-01', { block: 'nearest', inline: 'nearest', behavior: 'instant' }],
   ]);
+});
+
+test('a keyboard month button that becomes disabled hands focus to the new month’s date grid', () => {
+  for (const [label, initialMonth, firstDate] of [
+    ['Previous month', '2026-09-01', '2026-08-01'], ['Next month', '2026-10-01', '2026-11-01'],
+  ]) {
+    const view = calendar('web', 1, initialMonth);
+    const button = {};
+    view.setFocus(button);
+    const control = view.render().control(label);
+    assert.equal(control.disabled, false);
+    control.onPress({ currentTarget: button, nativeEvent: { detail: 0 } });
+    view.setFocus(); // The browser blurs the month control when it disables.
+    const arrived = view.render();
+    assert.equal(arrived.control(label).disabled, true);
+    assert.equal(arrived.date(firstDate).tabIndex, 0);
+    assert.deepEqual(view.calls, [
+      ['month', firstDate],
+      ['focus', `days-${firstDate}`, { preventScroll: true }],
+      ['scroll', `days-${firstDate}`, { block: 'nearest', inline: 'nearest', behavior: 'instant' }],
+    ]);
+  }
+});
+
+test('month buttons preserve pointer behavior and leave deliberate focus changes alone', () => {
+  for (const [platform, detail, moved, initialMonth, expectedMonth] of [
+    ['web', 1, false, '2026-10-01', '2026-11-01'],
+    ['web', 0, true, '2026-10-01', '2026-11-01'],
+    ['web', 0, false, '2026-09-01', '2026-10-01'],
+    ['android', 0, false, '2026-10-01', '2026-11-01'],
+    ['ios', 0, false, '2026-10-01', '2026-11-01'],
+  ]) {
+    const view = calendar(platform, 1, initialMonth);
+    const button = {};
+    view.setFocus(button);
+    view.render().control('Next month').onPress({ currentTarget: button, nativeEvent: { detail } });
+    if (moved) view.setFocus({});
+    view.render();
+    assert.deepEqual(view.calls, [['month', expectedMonth]], JSON.stringify({ platform, detail, moved, initialMonth }));
+  }
 });
 
 test('calendar labels distinguish tracked deadlines, suggestions, and payment outcomes', () => {
