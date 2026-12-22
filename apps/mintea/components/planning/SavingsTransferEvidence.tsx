@@ -8,6 +8,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useHouseholdCalendar, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { Button, DecorativeIcon, ErrorNotice, Money, Skeleton } from '../ui';
 import { useTheme } from '../../lib/theme';
 import { useInlineFocus } from '../../lib/useInlineFocus';
@@ -38,8 +39,8 @@ function sameCandidate(current: SavingsTransferCandidateRow, reviewed: SavingsTr
     current.posted_on === reviewed.posted_on && current.amount_cents === reviewed.amount_cents;
 }
 
-export function SavingsTransferEvidence({ id, name, revision, canFindTransfers, active }: {
-  id: string; name: string; revision: number; canFindTransfers: boolean; active: boolean;
+export function SavingsTransferEvidence({ id, name, revision, canFindTransfers, active, visible = true }: {
+  id: string; name: string; revision: number; canFindTransfers: boolean; active: boolean; visible?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
@@ -53,23 +54,27 @@ export function SavingsTransferEvidence({ id, name, revision, canFindTransfers, 
         <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
       </Pressable>
       {open && active ? <View nativeID={bodyId} className="pb-3">
-        <TransferReceipts id={id} name={name} revision={revision} canFindTransfers={canFindTransfers} />
+        <TransferReceipts id={id} name={name} revision={revision} canFindTransfers={canFindTransfers} visible={visible} />
       </View> : null}
     </View>
   );
 }
 
-function TransferReceipts({ id, name, revision, canFindTransfers }: {
-  id: string; name: string; revision: number; canFindTransfers: boolean;
+function TransferReceipts({ id, name, revision, canFindTransfers, visible }: {
+  id: string; name: string; revision: number; canFindTransfers: boolean; visible: boolean;
 }) {
   const { client, session, mfaStatus } = useAuth();
   const online = useSyncExternalStore(listenOnline, isOnline, isOnline);
   const reviewInFlight = useRef(false);
   const reviewFocus = useInlineFocus<'saved'>();
   const queryClient = useQueryClient();
-  const profile = useQuery(profileQuery(client));
+  const calendar = useHouseholdCalendar();
+  const requireCalendar = useRequireHouseholdCalendar();
+  const calendarReady = calendar?.ready ?? true;
+  const standaloneProfile = useQuery({ ...profileQuery(client), enabled: !calendar });
+  const profile = calendar?.profile ?? standaloneProfile;
   const userId = session?.user.id;
-  const householdId = mfaStatus === 'ready' && userId && profile.isSuccess && !profile.isPaused && profile.data.id === userId ? profile.data.household_id : undefined;
+  const householdId = mfaStatus === 'ready' && userId && (calendar || (profile.isSuccess && !profile.isPaused)) && profile.data?.id === userId ? profile.data.household_id : undefined;
   const scope = { householdId: householdId ?? '', id, revision };
   const evidenceKey = savingsTransferEvidenceKey(userId, householdId, id);
   const [searching, setSearching] = useState(false);
@@ -81,7 +86,7 @@ function TransferReceipts({ id, name, revision, canFindTransfers }: {
     initialPageParam: null as Cursor | null,
     getNextPageParam: (page) => page.length === SAVINGS_TRANSFER_PAGE_SIZE
       ? { date: page.at(-1)!.posted_on, id: page.at(-1)!.id } : undefined,
-    enabled: online && !!householdId, gcTime: 0, refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
+    enabled: calendarReady && visible && online && !!householdId, gcTime: 0, refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
   });
   const candidates = useInfiniteQuery({
     queryKey: [...evidenceKey, 'candidates', revision],
@@ -89,7 +94,7 @@ function TransferReceipts({ id, name, revision, canFindTransfers }: {
     initialPageParam: null as Cursor | null,
     getNextPageParam: (page) => page.length === SAVINGS_TRANSFER_PAGE_SIZE
       ? { date: page.at(-1)!.posted_on, id: page.at(-1)!.incoming_id } : undefined,
-    enabled: online && !!householdId && canFindTransfers && searching, gcTime: 0, refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
+    enabled: calendarReady && visible && online && !!householdId && canFindTransfers && searching, gcTime: 0, refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
   });
   const checkingReceipts = receipts.isFetching && !receipts.isFetchingNextPage;
   const checkingCandidates = candidates.isFetching && !candidates.isFetchingNextPage;
@@ -104,6 +109,7 @@ function TransferReceipts({ id, name, revision, canFindTransfers }: {
     networkMode: 'always',
     retry: false,
     mutationFn: async (action: Review) => {
+      requireCalendar();
       if (!isOnline()) throw new Error('Connect to update transfer receipts.');
       if (!householdId || action.revision !== revision) throw new Error('This goal changed. Review the latest transfers.');
       if (action.kind === 'record') await recordSavingsTransferReceipt(client, scope, action.candidate);
@@ -118,7 +124,7 @@ function TransferReceipts({ id, name, revision, canFindTransfers }: {
   });
   const reviewing = review?.kind === 'record' ? reviewedCandidate : reviewedReceipt;
   const source = review?.kind === 'record' ? candidates : receipts;
-  const canConfirm = online && review && review.revision === revision && !!reviewing && !source.isFetching && !source.isPaused && !changing.isPending;
+  const canConfirm = calendarReady && visible && online && review && review.revision === revision && !!reviewing && !source.isFetching && !source.isPaused && !changing.isPending;
 
   function select(action: Review) {
     changing.reset();

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Switch } from '../../components/Switch';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { onlineManager, useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
@@ -39,12 +39,12 @@ import {
   type BudgetIrregularTargetRow,
   type CategoryRow,
   type MonthlyBudgetBucket,
-  type ProfileRow,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { HouseholdCalendar, useRequireHouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
 import { useTheme } from '../../lib/theme';
 import { reportingProfileRefresh, useReportingDate } from '../../lib/useReportingDate';
 import { RequireAuth } from '../../components/RequireAuth';
@@ -68,7 +68,7 @@ import { useBudgetDialogHandoff } from '../../components/budget/useBudgetDialogH
 import { BudgetWeeklyTarget } from '../../components/budget/BudgetWeeklyTarget';
 import { BudgetTagPlans } from '../../components/budget/BudgetTagPlans';
 import { BudgetSavingsPreview, type BudgetSavingsRoom } from '../../components/budget/BudgetSavingsPreview';
-import { Button, Card, EmptyState, ErrorNotice, Field, IconButton, Loading, Money, Screen, SegmentedControl, Skeleton } from '../../components/ui';
+import { Button, Card, EmptyState, ErrorNotice, Field, IconButton, Money, SegmentedControl, Skeleton } from '../../components/ui';
 
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-400';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -101,20 +101,11 @@ function BudgetCalendar() {
   const focused = useIsFocused();
   const reader = session?.user.id;
   const profile = useQuery({ ...profileQuery(client), ...reportingProfileRefresh(focused), enabled: Boolean(reader) });
-  const current = profile.data;
-  if (profile.isSuccess && !profile.isPlaceholderData && reader && current?.id === reader && current.household_id) {
-    return <Budget key={`${reader}:${current.household_id}`} profile={profile} />;
-  }
-  return (
-    <Screen className="p-4" maxWidth="6xl">
-      {profile.isPending && !profile.isPaused ? <Loading label="Checking your household calendar…" />
-        : <ErrorNotice message={profile.isPaused ? 'Reconnect to check your household calendar.' : 'Could not verify your household calendar.'}
-          onRetry={() => { void profile.refetch(); }} />}
-    </Screen>
-  );
+  return <HouseholdCalendar reader={reader} profile={profile}>{(calendar) => <Budget calendar={calendar} />}</HouseholdCalendar>;
 }
 
-function Budget({ profile }: { profile: UseQueryResult<ProfileRow> & { data: ProfileRow } }) {
+function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Calendar }) {
+  const requireCalendar = useRequireHouseholdCalendar();
   const { client, session, mfaStatus } = useAuth();
   const focused = useIsFocused();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
@@ -206,21 +197,21 @@ function Budget({ profile }: { profile: UseQueryResult<ProfileRow> & { data: Pro
   useEffect(() => {
     if (!online) setSavingsRequest((request) => request ? { ...request, checkedAfter: Date.now() } : null);
   }, [online]);
-  const categories = useQuery(categoryTreeQuery(client));
-  const monthCap = useQuery(budgetMonthCapQuery(client, householdId, month));
-  const targets = useQuery(budgetIrregularTargetsQuery(client, householdId));
-  const targetAccessReady = focused && online && mfaStatus === 'ready' && !!viewerId && profile.isSuccess && !profile.isPaused && profile.data.id === viewerId;
-  const plans = useQuery({ ...budgetPlansQuery(client, month, householdId), enabled: !!householdId });
+  const categories = useQuery({ ...categoryTreeQuery(client), enabled: calendarReady });
+  const monthCap = useQuery({ ...budgetMonthCapQuery(client, householdId, month), enabled: calendarReady });
+  const targets = useQuery({ ...budgetIrregularTargetsQuery(client, householdId), enabled: calendarReady });
+  const targetAccessReady = focused && online && mfaStatus === 'ready' && !!viewerId && calendarReady && profile.data.id === viewerId;
+  const plans = useQuery({ ...budgetPlansQuery(client, month, householdId), enabled: calendarReady });
   const spending = useQuery({
     queryKey: [...queryKeys.budgetSpending(month), today, householdId],
     queryFn: () => fetchBudgetSpending(client, month, today, 'personal', householdId),
-    enabled: !!householdId,
+    enabled: calendarReady,
   });
   const editingMonth = editor?.month ?? month;
   const historyEnd = shiftBudgetMonth(editingMonth < currentMonth ? editingMonth : currentMonth, -1);
   const history = useQuery({
     queryKey: ['budget', 'history', historyEnd, householdId],
-    enabled: (!!editor || (picker !== null && picker !== 'irregular')) && !!householdId,
+    enabled: calendarReady && (!!editor || (picker !== null && picker !== 'irregular')),
     queryFn: () => fetchBudgetSuggestions(client, historyEnd, householdId),
     staleTime: 5 * 60 * 1000,
   });
@@ -277,7 +268,10 @@ function Budget({ profile }: { profile: UseQueryResult<ProfileRow> & { data: Pro
 
   const refreshPlans = (targetMonth: string) => queryClient.invalidateQueries({ queryKey: queryKeys.budgetPlans(targetMonth) });
   const save = useMutation({
-    mutationFn: (input: Parameters<typeof saveBudgetPlan>[1]) => saveBudgetPlan(client, input),
+    mutationFn: (input: Parameters<typeof saveBudgetPlan>[1]) => {
+      requireCalendar();
+      return saveBudgetPlan(client, input);
+    },
     onSuccess: async (_, input) => {
       await refreshPlans(input.month);
       setEditor(null);
@@ -286,7 +280,10 @@ function Budget({ profile }: { profile: UseQueryResult<ProfileRow> & { data: Pro
     onError: (error) => setEditor((value) => value ? { ...value, error: error.message } : null),
   });
   const remove = useMutation({
-    mutationFn: ({ id, updatedAt }: { id: string; month: string; updatedAt: string }) => deleteBudgetPlan(client, id, updatedAt),
+    mutationFn: ({ id, updatedAt }: { id: string; month: string; updatedAt: string }) => {
+      requireCalendar();
+      return deleteBudgetPlan(client, id, updatedAt);
+    },
     onSuccess: async (_, input) => {
       await refreshPlans(input.month);
       setEditor(null);
@@ -299,6 +296,7 @@ function Budget({ profile }: { profile: UseQueryResult<ProfileRow> & { data: Pro
   });
   const rollover = useMutation({
     mutationFn: (enabled: boolean) => {
+      requireCalendar();
       if (!editor) throw new Error('Open a category plan to change carry-forward.');
       return updateCategory(client, editor.category.id, { rollover_enabled: enabled });
     },
@@ -392,9 +390,9 @@ function Budget({ profile }: { profile: UseQueryResult<ProfileRow> & { data: Pro
     });
   }
 
-  const loading = profile.isPending || categories.isPending || plans.isPending || spending.isPending;
+  const loading = categories.isPending || plans.isPending || spending.isPending;
   const waitingForConnection = [profile, categories, plans, spending].some((query) => query.isPending && query.isPaused);
-  const error = profile.error ?? categories.error ?? plans.error ?? spending.error;
+  const error = categories.error ?? plans.error ?? spending.error;
   const ready = !loading && !error;
   const overCount = plannedRows.filter((row) => row.progress.status === 'over').length;
   const suggestion = editor ? history.data?.get(editor.category.id) : undefined;
@@ -448,7 +446,7 @@ function Budget({ profile }: { profile: UseQueryResult<ProfileRow> & { data: Pro
   };
 
   function checkSavingsRoom() {
-    if (!savingsScope || !canPreviewSavings) return;
+    if (!calendarReady || !savingsScope || !canPreviewSavings) return;
     setSavingsRequest({ month, scope: savingsScope, checkedAfter: Date.now() });
     void Promise.all(budgetReads.map((query) => query.refetch({ cancelRefetch: false })));
   }
@@ -516,7 +514,7 @@ function Budget({ profile }: { profile: UseQueryResult<ProfileRow> & { data: Pro
               {month <= currentMonth ? <Button label="Open USD report" variant="ghost" onPress={() => openCurrencyReport(BUDGET_CURRENCY)} /> : null}
             </Card>
           ) : null}
-          {profile.isSuccess && categories.isSuccess ? (
+          {categories.isSuccess ? (
             <>
               {ready && summary ? <BudgetSummary key={month} summary={headline} room={flex ?? null} cap={summary.cap} limits={summary.total}
                 allowance={dailyAllowance}

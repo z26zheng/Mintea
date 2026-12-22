@@ -97,10 +97,11 @@ function basis(goal: EditableSavingsGoal) {
     projected?.savedCents, goal.funding?.accountId, goal.funding?.status]);
 }
 
-export function SavingsDeadlineDialog({ goal, today, saving, onClose, onSave }: {
+export function SavingsDeadlineDialog({ goal, today, saving, visible = true, onClose, onSave }: {
   goal: EditableSavingsGoal;
   today: string;
   saving: boolean;
+  visible?: boolean;
   onClose: () => void;
   onSave: (goal: EditableSavingsGoal, change: SavingsEstimateChange) => Promise<unknown>;
 }) {
@@ -146,7 +147,7 @@ export function SavingsDeadlineDialog({ goal, today, saving, onClose, onSave }: 
   }
 
   async function save() {
-    if (saving || submitting.current || changed || !differs) return;
+    if (!visible || saving || submitting.current || changed || !differs) return;
     setAttempted(true);
     if (!validDate) { dateInput.current?.focus(); return; }
     if (monthlyCents === null) { monthlyInput.current?.focus(); return; }
@@ -163,7 +164,7 @@ export function SavingsDeadlineDialog({ goal, today, saving, onClose, onSave }: 
   }
 
   return (
-    <BudgetDialog title="Plan by date" headingLevel={2} subtitle={goal.name} close={() => { if (!submitting.current) onClose(); }}
+    <BudgetDialog visible={visible} title="Plan by date" headingLevel={2} subtitle={goal.name} close={() => { if (!submitting.current) onClose(); }}
       busy={saving}>
       <Text className={DETAIL}>
         Try a date or monthly amount. The estimate starts at the end of next month and assumes no interest.

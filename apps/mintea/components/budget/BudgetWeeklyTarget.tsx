@@ -6,6 +6,7 @@ import {
 } from '@mintea/core';
 import { decimalKeyboardAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field, Money } from '../ui';
+import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
 import { budgetMonthLabel } from './BudgetMonthNavigation';
 import { applyReviewedWeeklyTarget, budgetWeekLabel, fetchReviewedWeeklyTarget, type ReviewedWeeklyTarget } from './weeklyBudgetReview';
@@ -32,6 +33,7 @@ export function BudgetWeeklyTarget({ client, householdId, viewerId, month, weekS
   const weeklyId = useId();
   const reviewId = useId();
   const submitting = useRef(false);
+  const requireCalendar = useRequireHouseholdCalendar();
   const queryClient = useQueryClient();
   const weekly = parseBudgetAmount(decimalKeyboardAmount(draft, Platform.OS) ?? '');
   const reviewed = approved?.preview ?? null;
@@ -42,13 +44,19 @@ export function BudgetWeeklyTarget({ client, householdId, viewerId, month, weekS
   ].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
   const prepare = useMutation({
     networkMode: 'always',
-    mutationFn: (amount: number) => fetchReviewedWeeklyTarget(client, { householdId, viewerId }, month, weekStart, amount),
+    mutationFn: (amount: number) => {
+      requireCalendar();
+      return fetchReviewedWeeklyTarget(client, { householdId, viewerId }, month, weekStart, amount);
+    },
     onSuccess: (fresh) => { setApproved(fresh); setUpdated(false); },
     onSettled: () => { submitting.current = false; },
   });
   const save = useMutation({
     networkMode: 'always',
-    mutationFn: (review: ReviewedWeeklyTarget) => applyReviewedWeeklyTarget(client, { householdId, viewerId }, review),
+    mutationFn: (review: ReviewedWeeklyTarget) => {
+      requireCalendar();
+      return applyReviewedWeeklyTarget(client, { householdId, viewerId }, review);
+    },
     onSuccess: async (changed) => {
       if (changed) {
         setApproved(changed);

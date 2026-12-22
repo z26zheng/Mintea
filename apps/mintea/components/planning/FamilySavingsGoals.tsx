@@ -4,11 +4,12 @@ import { useIsFocused } from 'expo-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createFamilySavingsGoal, familySavingsGoalsQuery, FAMILY_SAVINGS_ACTIVITY_PAGE_SIZE, fetchFamilySavingsActivity,
-  formatFullDate, formatMoney, leaveFamilySavingsGoal, profileQuery, queryKeys, recordFamilySavingsContribution, removeFamilySavingsContribution,
+  formatFullDate, formatMoney, leaveFamilySavingsGoal, queryKeys, recordFamilySavingsContribution, removeFamilySavingsContribution,
   updateFamilySavingsGoal, type FamilySavingsActivityRow, type FamilySavingsGoalSummary,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useHouseholdCalendarReady, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { Button, Card, DecorativeIcon, ErrorNotice, IconButton, Money, Skeleton } from '../ui';
 import { FamilySavingsEditor, type FamilySavingsChange, type FamilySavingsEditorMode } from './FamilySavingsEditor';
 import { GoalProgress } from './GoalProgress';
@@ -16,31 +17,30 @@ import { useTheme } from '../../lib/theme';
 
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
-export function FamilySavingsGoals() {
+export function FamilySavingsGoals({ userId, householdId }: { userId: string; householdId: string }) {
+  const { mfaStatus } = useAuth();
   const focused = useIsFocused();
-  const { client, session, mfaStatus } = useAuth();
-  const user = session?.user.id;
-  const profile = useQuery({ ...profileQuery(client), enabled: focused && !!user && mfaStatus === 'ready' });
-  const householdId = profile.data?.id === user ? profile.data?.household_id : undefined;
   if (!focused || mfaStatus !== 'ready') return null;
-  if (profile.isError) return <ErrorNotice message="Could not verify your Family." onRetry={() => { void profile.refetch(); }} />;
-  if (!user || !householdId) return <Skeleton className="h-36" rounded="2xl" />;
-  return <VerifiedFamilySavings key={`${user}:${householdId}`} userId={user} householdId={householdId} />;
+  return <VerifiedFamilySavings userId={userId} householdId={householdId} />;
 }
 
 function VerifiedFamilySavings({ userId, householdId }: { userId: string; householdId: string }) {
   const { client } = useAuth();
+  const calendarReady = useHouseholdCalendarReady();
+  const requireCalendar = useRequireHouseholdCalendar();
   const queryClient = useQueryClient();
   const [editor, setEditor] = useState<FamilySavingsEditorMode>();
   const [notice, setNotice] = useState<string>();
   const goals = useQuery({
     ...familySavingsGoalsQuery(client, userId, householdId),
+    enabled: calendarReady,
     refetchInterval: 15_000,
   });
   const visible = goals.isSuccess && goals.isFetchedAfterMount && !goals.isPaused && !!goals.data;
   const activeGoal = editor && 'goal' in editor ? goals.data?.find(({ id }) => id === editor.goal.id) : undefined;
 
   async function commit(change: FamilySavingsChange) {
+    requireCalendar();
     try {
       if (change.kind === 'create') await createFamilySavingsGoal(client, householdId, change.requestId, change, change.recipients);
       else if (change.kind === 'contribute') {
@@ -96,7 +96,7 @@ function VerifiedFamilySavings({ userId, householdId }: { userId: string; househ
       {renderGoals()}
       {editor ? (
         <FamilySavingsEditor mode={editor} householdId={householdId} latestGoal={activeGoal}
-          visible={visible && (editor.kind === 'create' || !!activeGoal)}
+          visible={calendarReady && visible && (editor.kind === 'create' || !!activeGoal)}
           close={() => setEditor(undefined)} commit={commit} />
       ) : null}
     </View>
@@ -157,10 +157,12 @@ function FamilySavingsActivity({ userId, householdId, goal, onRemove }: {
 }) {
   const { client } = useAuth();
   const queryClient = useQueryClient();
+  const calendarReady = useHouseholdCalendarReady();
   const activity = useInfiniteQuery({
     queryKey: [...queryKeys.familySavingsGoals(userId, householdId), 'activity', goal.id, goal.revision],
     queryFn: ({ pageParam, signal }) => fetchFamilySavingsActivity(client, householdId, goal, pageParam, signal),
     initialPageParam: null as string | null,
+    enabled: calendarReady,
     getNextPageParam: (page) => page.length === FAMILY_SAVINGS_ACTIVITY_PAGE_SIZE ? page.at(-1)?.id : undefined,
     gcTime: 0,
     refetchOnMount: 'always',

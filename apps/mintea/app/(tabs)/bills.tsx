@@ -68,7 +68,7 @@ type Dialog =
   | { kind: 'move'; event: BillEvent; fromReview?: boolean }
   | { kind: 'remove'; plan: BillPlanRow }
   | { kind: 'cancel-subscription'; bill: VisibleBill }
-  | ({ kind: 'compare-prices' } & BillSavingsTarget);
+  | ({ kind: 'compare-prices'; openedOn: string } & BillSavingsTarget);
 
 function editablePlan(plan: BillPlanRow): BillPlanInput {
   return {
@@ -118,15 +118,15 @@ export default function Bills() {
   const [days, setDays] = useState<BillWindowDays>(30);
   const [mode, setMode] = useState<(typeof MODES)[number]['value']>('upcoming');
   const [opened, setOpened] = useState<{ scope: string; dialog: Dialog } | null>(null);
-  const dialog = opened?.dialog ?? null;
+  const openedDialog = opened?.dialog ?? null;
   const scroll = useRef<ScrollView>(null);
   const addTrigger = useRef<View>(null);
   const savedNotice = useRef<Text>(null);
   const agendaHeading = useRef<Text>(null);
   const upcomingHeading = useRef<Text>(null);
   const changing = useRef(false);
-  const savingsTarget = dialog?.kind === 'compare-prices' ? dialog : undefined;
-  const recurring = useRecurringBills(mode === 'upcoming' && focused, focused ? savingsTarget : undefined, true, focused);
+  const comparison = openedDialog?.kind === 'compare-prices' ? openedDialog : undefined;
+  const recurring = useRecurringBills(mode === 'upcoming' && focused, focused ? comparison : undefined, true, focused);
   const refetchTracking = recurring.refetchTracking;
   const [group, setGroup] = useState<(typeof GROUPS)[number]['value']>('tracked');
   const [monthChoice, setMonthChoice] = useState<string | null>(null);
@@ -160,6 +160,8 @@ export default function Bills() {
   const data = recurring.data;
   const review = recurring.reviewData;
   const reviewScope = recurring.reviewScope;
+  const dialog = opened?.scope === reviewScope ? openedDialog : null;
+  const savingsTarget = dialog?.kind === 'compare-prices' ? dialog : undefined;
   const selectedSubscription = requestedSubscription?.scope === reviewScope ? requestedSubscription : undefined;
   const historyChecked = recurring.historyStatus === 'ready' || recurring.historyStatus === 'partial';
   const completeHistory = recurring.historyStatus === 'ready';
@@ -187,12 +189,11 @@ export default function Bills() {
       : !savingsBill ? 'changed' : undefined;
 
   useEffect(() => {
-    if (!recurring.hasScope) return;
     setSavingsDrafts((previous) => previous.scope === reviewScope ? previous : { scope: reviewScope, values: new Map() });
     setOpened((previous) => previous && previous.scope !== reviewScope ? null : previous);
     setAnnualReviews((previous) => previous?.scope === reviewScope ? previous : null);
     setPriceReviews((previous) => previous?.scope === reviewScope ? previous : null);
-  }, [recurring.hasScope, reviewScope]);
+  }, [reviewScope]);
   useEffect(() => {
     if (!dialogAccountUnavailable || recurring.isSaving || opened?.scope !== reviewScope) return;
     setOpened(null);
@@ -361,8 +362,8 @@ export default function Bills() {
   const actions: BillActions = {
     isSaving: recurring.isSaving,
     onComparePrices: (bill) => {
-      if (bill.plan && canOpenBillSavings(bill)) {
-        openDialog({ kind: 'compare-prices', scope: reviewScope, billId: bill.id, revision: bill.plan.updated_at });
+      if (data && bill.plan && canOpenBillSavings(bill)) {
+        openDialog({ kind: 'compare-prices', scope: reviewScope, billId: bill.id, revision: bill.plan.updated_at, openedOn: data.today });
       }
     },
     onEdit: (bill) => {
@@ -886,14 +887,17 @@ export default function Bills() {
               }, 'Cancellation recorded in Mintea.', true);
             }} />
         ) : null}
-        {focused && savingsTarget?.scope === reviewScope && data ? (
-          <BillSavingsDialog key={draftKey} bill={savingsBill} today={data.today} issue={savingsIssue}
+        {focused && savingsTarget ? (
+          <BillSavingsDialog key={draftKey} bill={savingsBill} today={data?.today ?? savingsTarget.openedOn} visible={!!data} issue={savingsIssue}
             draft={savedDraft?.revision === savingsTarget.revision ? savedDraft.draft : undefined}
             onDraft={(next) => setSavingsDrafts((previous) => ({
               scope: reviewScope, values: new Map([...(previous.scope === reviewScope ? previous.values : []),
                 [savingsTarget.billId, { revision: savingsTarget.revision, draft: next }]]),
             }))}
-            onRetry={() => { void Promise.all([recurring.savingsCheck.refetch(), recurring.refetch()]); }}
+            onRetry={() => {
+              if (recurring.hasScope) void recurring.savingsCheck.refetch();
+              void recurring.refetch();
+            }}
             onClose={closeDialog} />
         ) : null}
         {dialog?.kind === 'remove' ? (

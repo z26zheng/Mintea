@@ -162,11 +162,12 @@ type Step = 'edit' | 'review' | 'guide';
 type BillCheck = 'checking' | 'retry' | 'changed';
 
 export function BillSavingsDialog({
-  bill, draft, today, issue, onRetry, onDraft, onClose,
+  bill, draft, today, visible, issue, onRetry, onDraft, onClose,
 }: {
   bill?: SavingsBill | undefined;
   draft?: BillSavingsDraft | undefined;
   today: string;
+  visible: boolean;
   issue?: BillCheck | undefined;
   onRetry: () => void;
   onDraft: (next: BillSavingsDraft) => void;
@@ -257,7 +258,7 @@ export function BillSavingsDialog({
 
   const title = !available ? 'Compare prices' : step === 'guide' ? 'Prepare to negotiate' : reviewing ? 'First-year comparison' : 'Compare prices';
   return (
-    <BudgetDialog title={title} subtitle={available ? bill.plan.name : undefined} close={onClose}
+    <BudgetDialog visible={visible} title={title} subtitle={available ? bill.plan.name : undefined} close={onClose}
       focusTarget={focusHeading} focusTargetId={focusId} focusKey={available ? step : issue}>
       {!available || !form ? (
         issue === 'checking' ? <Loading label="Checking the bill and linked account…" />

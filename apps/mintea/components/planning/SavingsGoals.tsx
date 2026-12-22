@@ -58,11 +58,12 @@ function newDraft(): Draft {
 }
 
 function GoalCard({
-  goal, today, active, disabled, spacious, contributionScope, onEdit, onSaveEstimate, onContribution, onManageFunding,
+  goal, today, active, visible, disabled, spacious, contributionScope, onEdit, onSaveEstimate, onContribution, onManageFunding,
 }: {
   goal: EditableSavingsGoal;
   today: string;
   active: boolean;
+  visible: boolean;
   disabled: boolean;
   spacious: boolean;
   contributionScope?: string;
@@ -140,7 +141,7 @@ function GoalCard({
   async function addContribution() {
     const pending = contributionScope ? queryClient.getQueryData<PendingContribution | null>(pendingKey) : undefined;
     const request = contributionRequest;
-    if (!request || !active || disabled || (funding && !pending) || contributing.current ||
+    if (!request || !active || !visible || disabled || (funding && !pending) || contributing.current ||
         (pending && pending.request !== request)) return;
     const cents = pending?.cents ?? readPlanMoney(amount);
     if (cents === null || cents <= 0) {
@@ -297,16 +298,16 @@ function GoalCard({
       {spacious ? projection : null}
       <View className="min-w-0 gap-2">
         {goal.revision != null ? <SavingsContributionPlan goal={goal} revision={goal.revision} today={today}
-          active={active} disabled={disabled} renderActions={renderActions} /> : renderActions(false)}
+          active={active} visible={visible} disabled={disabled} renderActions={renderActions} /> : renderActions(false)}
         {contributionNotice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-800 dark:text-mint-200">
           {contributionNotice}
         </Text> : null}
       </View>
       <View className="min-w-0 flex-row flex-wrap items-start gap-x-4 border-t border-ink-200 dark:border-ink-800">
         {goal.revision != null ? <ContributionHistory id={goal.id} name={goal.name} revision={goal.revision}
-          linked={Boolean(funding)} active={active} /> : null}
+          linked={Boolean(funding)} active={active} visible={visible} /> : null}
         {goal.revision != null && funding ? <SavingsTransferEvidence id={goal.id} name={goal.name} revision={goal.revision}
-          canFindTransfers={!!funding.accountId} active={active} /> : null}
+          canFindTransfers={!!funding.accountId} active={active} visible={visible} /> : null}
         <View className={showOptions ? 'w-full min-w-0' : 'max-w-full'}>
           <Pressable accessibilityRole="button" accessibilityLabel={`Goal options for ${goal.name}`} aria-expanded={showOptions}
             aria-controls={showOptions ? optionsId : undefined} accessibilityState={{ expanded: showOptions }} onPress={() => setShowOptions(!showOptions)}
@@ -328,18 +329,19 @@ function GoalCard({
       </View>
       {active && deadlineOpen ? <>
         <DialogFocusReturn fallback={deadlineTrigger} />
-        <SavingsDeadlineDialog goal={goal} today={today} saving={disabled} onSave={onSaveEstimate} onClose={closeDeadline} />
+        <SavingsDeadlineDialog visible={visible} goal={goal} today={today} saving={disabled} onSave={onSaveEstimate} onClose={closeDeadline} />
       </> : null}
     </Card>
   );
 }
 
 export function SavingsGoals({
-  goals, today, active, saving, maxGoals, synced = false, contributionScope, storageLabel, onSave, onSaveEstimate, onContribution, onRemove, onManageFunding,
+  goals, today, active, visible = true, saving, maxGoals, synced = false, contributionScope, storageLabel, onSave, onSaveEstimate, onContribution, onRemove, onManageFunding,
 }: {
   goals: EditableSavingsGoal[];
   today: string;
   active: boolean;
+  visible?: boolean;
   saving: boolean;
   maxGoals?: number;
   synced?: boolean;
@@ -391,7 +393,7 @@ export function SavingsGoals({
   }
 
   async function submit() {
-    if (!draft || saving || conflict) return;
+    if (!draft || !visible || saving || conflict) return;
     setWriteError(undefined);
     const name = draft.name.trim();
     const targetCents = readPlanMoney(draft.target);
@@ -421,7 +423,7 @@ export function SavingsGoals({
   }
 
   async function remove() {
-    if (!draft?.editing || conflict || saving) return;
+    if (!draft?.editing || !visible || conflict || saving) return;
     setWriteError(undefined);
     try {
       await onRemove(draft.id, draft.revision);
@@ -457,7 +459,7 @@ export function SavingsGoals({
       {draft && active ? (
         <>
           <DialogFocusReturn fallback={editTrigger.current ?? addTrigger} />
-          <BudgetDialog headingLevel={2} title={draft.editing ? 'Edit savings goal' : synced ? 'New synced goal' : 'New local goal'}
+          <BudgetDialog visible={visible} headingLevel={2} title={draft.editing ? 'Edit savings goal' : synced ? 'New synced goal' : 'New local goal'}
             subtitle={`${synced ? 'Private sync' : storageLabel ?? 'Local goal'} · USD`} busy={saving}
             close={() => { if (!saving) setDraft(null); }}>
             {writeError ? <ErrorNotice message={writeError} /> : null}
@@ -511,6 +513,7 @@ export function SavingsGoals({
               goal={goal}
               today={today}
               active={active}
+              visible={visible}
               disabled={saving}
               spacious={spacious}
               contributionScope={synced ? contributionScope : undefined}

@@ -78,8 +78,8 @@ type Forecast = Parameters<typeof summarizeForecastShortfall>[0];
 const cushionRangeError = 'This amount exceeds the supported forecast balance. Enter a smaller amount.';
 
 export function ForecastShortfallReview({ result, beforeCushion, cushion, cushionApplied, onCushion, currency, limitations = [], actions }: {
-  result: Forecast;
-  beforeCushion: Forecast;
+  result: Forecast | null | undefined;
+  beforeCushion: Forecast | null | undefined;
   cushion: ForecastCushion | null;
   cushionApplied: boolean;
   onCushion: (value: ForecastCushion | null) => boolean;
@@ -91,6 +91,7 @@ export function ForecastShortfallReview({ result, beforeCushion, cushion, cushio
   const [draft, setDraft] = useState<{ date: string; amount: string; error?: string } | null>(null);
   const focus = useInlineFocus<'amount' | 'cushion' | 'details'>();
   const amountInput = useRef<TextInput>(null);
+  if (!result || !beforeCushion) return null;
   const partial = limitations.length > 0;
   const gap = summarizeForecastShortfall(result);
   const originalGap = summarizeForecastShortfall(beforeCushion);

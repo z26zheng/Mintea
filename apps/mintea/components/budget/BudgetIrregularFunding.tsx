@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { randomUUID } from 'expo-crypto';
 import { Keyboard, Platform, Text, View, type TextInput } from 'react-native';
+import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   budgetMonthRange, formatBudgetAmount, formatFullDate, formatMoney, formatMonthLabel, isValidIsoDate,
@@ -26,6 +27,7 @@ export function BudgetIrregularDueDate({ client, target, today, canSave, onDraft
   client: MinteaClient; target: BudgetIrregularTargetRow; today: string; canSave: boolean;
   onDraftChange?: BudgetDraftChange;
 }) {
+  const requireCalendar = useRequireHouseholdCalendar();
   const cache = useQueryClient();
   const [draft, setDraft] = useState<{ date: string; revision: string } | null>(null);
   useReportBudgetDraft(`due-date:${target.id}`, !!draft, onDraftChange);
@@ -38,8 +40,10 @@ export function BudgetIrregularDueDate({ client, target, today, canSave, onDraft
     ? `Choose a date in ${formatMonthLabel(start)}.` : undefined;
   const refresh = () => cache.invalidateQueries({ queryKey: queryKeys.budgetIrregularTargets(target.household_id) });
   const save = useMutation({
-    mutationFn: ({ date, revision }: NonNullable<typeof draft>) =>
-      setIrregularBudgetDueDate(client, { ...target, updated_at: revision }, date || null),
+    mutationFn: ({ date, revision }: NonNullable<typeof draft>) => {
+      requireCalendar();
+      return setIrregularBudgetDueDate(client, { ...target, updated_at: revision }, date || null);
+    },
     onSuccess: async () => {
       await refresh();
       setDraft(null);
@@ -138,10 +142,14 @@ export function BudgetIrregularFunding({ client, target, today, userId, history,
   const step = useInlineFocus<BudgetIrregularFundingKind | 'amount' | 'review' | 'keep'>();
   const [discard, setDiscard] = useState(false);
   const amountInput = useRef<TextInput>(null);
+  const requireCalendar = useRequireHouseholdCalendar();
   const cache = useQueryClient();
   const refresh = () => cache.invalidateQueries({ queryKey: queryKeys.budgetIrregularFunding(userId, target.household_id) });
   const save = useMutation({
-    mutationFn: ({ input }: FundingReview) => recordIrregularBudgetFunding(client, input),
+    mutationFn: ({ input }: FundingReview) => {
+      requireCalendar();
+      return recordIrregularBudgetFunding(client, input);
+    },
     onSuccess: async () => {
       await refresh();
       setReview(null);

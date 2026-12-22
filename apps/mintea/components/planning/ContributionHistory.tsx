@@ -4,12 +4,13 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchReviewedSavingsContributionActivity, formatFullDate, profileQuery, reportingTimestampFormatter } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useHouseholdCalendar } from '../../lib/householdCalendar';
 import { useTheme } from '../../lib/theme';
 import { Button, DecorativeIcon, ErrorNotice, Money, Skeleton } from '../ui';
 import { SavingsTransferEvidence } from './SavingsTransferEvidence';
 
-export function ContributionHistory({ id, name, revision, linked, active }: {
-  id: string; name: string; revision: number; linked: boolean; active: boolean;
+export function ContributionHistory({ id, name, revision, linked, active, visible = true }: {
+  id: string; name: string; revision: number; linked: boolean; active: boolean; visible?: boolean;
 }) {
   const { colors } = useTheme();
   const [open, setOpen] = useState(false);
@@ -25,25 +26,28 @@ export function ContributionHistory({ id, name, revision, linked, active }: {
       </Pressable>
       {open && active ? (
         <View nativeID={bodyId} className="gap-3">
-          <Entries id={id} revision={revision} />
-          {!linked ? <SavingsTransferEvidence id={id} name={name} revision={revision} canFindTransfers={false} active={active} /> : null}
+          <Entries id={id} revision={revision} visible={visible} />
+          {!linked ? <SavingsTransferEvidence id={id} name={name} revision={revision} canFindTransfers={false} active={active} visible={visible} /> : null}
         </View>
       ) : null}
     </View>
   );
 }
 
-function Entries({ id, revision }: { id: string; revision: number }) {
+function Entries({ id, revision, visible }: { id: string; revision: number; visible: boolean }) {
   const { client, session, mfaStatus } = useAuth();
   const [count, setCount] = useState(6);
-  const profile = useQuery(profileQuery(client));
+  const calendar = useHouseholdCalendar();
+  const calendarReady = calendar?.ready ?? true;
+  const standaloneProfile = useQuery({ ...profileQuery(client), enabled: !calendar });
+  const profile = calendar?.profile ?? standaloneProfile;
   const user = session?.user.id;
-  const household = mfaStatus === 'ready' && user && profile.isSuccess && !profile.isPaused && profile.data.id === user
+  const household = mfaStatus === 'ready' && user && (calendar || (profile.isSuccess && !profile.isPaused)) && profile.data?.id === user
     ? profile.data.household_id : undefined;
   const history = useQuery({
     queryKey: ['goal-contributions', user, household, id, revision],
     queryFn: ({ signal }) => fetchReviewedSavingsContributionActivity(client, { userId: user!, householdId: household! }, { id, revision }, signal),
-    enabled: !!household,
+    enabled: calendarReady && visible && !!household,
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: 'always',

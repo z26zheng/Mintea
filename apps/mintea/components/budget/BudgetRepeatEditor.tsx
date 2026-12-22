@@ -14,6 +14,7 @@ import {
 
 import { decimalKeyboardAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field } from '../ui';
+import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
 import { BudgetRepeatCycles } from './BudgetRepeatCycles';
 
@@ -42,6 +43,7 @@ export function BudgetRepeatEditor({
   close: () => void;
   applied: (message: string) => void;
 }) {
+  const requireCalendar = useRequireHouseholdCalendar();
   const queryClient = useQueryClient();
   const series = targets.filter(isRepeatCycle).filter((cycle) => cycle.series_id === target.series_id)
     .sort((a, b) => a.cycle_number - b.cycle_number);
@@ -59,9 +61,12 @@ export function BudgetRepeatEditor({
   const validAmount = targetCents !== null && targetCents > 0 && future.every((cycle) => cycle.opening_cents <= targetCents);
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.budgetIrregularTargets(householdId) });
   const change = useMutation({
-    mutationFn: (pending: Review) => applyIrregularBudgetRepeatChange(
-      client, { householdId, seriesId: target.series_id }, pending.cycles, pending.targetCents,
-    ),
+    mutationFn: (pending: Review) => {
+      requireCalendar();
+      return applyIrregularBudgetRepeatChange(
+        client, { householdId, seriesId: target.series_id }, pending.cycles, pending.targetCents,
+      );
+    },
     onSuccess: async (_, pending) => {
       await refresh();
       applied(pending.targetCents === undefined ? 'Future target cycles stopped.' : 'Future target amounts updated.');

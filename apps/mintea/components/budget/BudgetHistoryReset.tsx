@@ -18,6 +18,7 @@ import {
 } from '@mintea/core';
 
 import { Button, ErrorNotice, Skeleton } from '../ui';
+import { useHouseholdCalendarReady, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
@@ -31,16 +32,20 @@ export function BudgetHistoryReset({ client, viewerId, householdId, month, close
   close: () => void;
   applied: (message: string) => void;
 }) {
+  const requireCalendar = useRequireHouseholdCalendar();
+  const calendarReady = useHouseholdCalendarReady();
   const queryClient = useQueryClient();
   const [omitted, setOmitted] = useState<Set<string>>(new Set());
   const [showSkipped, setShowSkipped] = useState(false);
   const reviewKey = ['budget', 'history-reset', viewerId, householdId, month] as const;
 
   async function readReview() {
+    requireCalendar();
     const profile = await fetchProfile(client);
     if (profile.id !== viewerId || profile.household_id !== householdId) throw new Error('Your household changed. Open Budget again.');
     const currentMonth = `${toIsoDateInTimeZone(new Date(), profile.timezone).slice(0, 7)}-01`;
     const historyEnd = shiftBudgetMonth(month < currentMonth ? month : currentMonth, -1);
+    requireCalendar();
     const [history, plans, targets] = await Promise.all([
       fetchReviewedBudgetSuggestionHistory(client, historyEnd, householdId),
       fetchBudgetPlans(client, month, householdId),
@@ -52,7 +57,7 @@ export function BudgetHistoryReset({ client, viewerId, householdId, month, close
   }
 
   const review = useQuery({
-    queryKey: reviewKey, queryFn: readReview, gcTime: 0, retry: false, networkMode: 'always',
+    queryKey: reviewKey, queryFn: readReview, enabled: calendarReady, gcTime: 0, retry: false, networkMode: 'always',
     refetchOnMount: 'always', refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
   const options = review.data?.rows.flatMap((row) => !row.skip && row.suggestedCents !== null
@@ -68,6 +73,7 @@ export function BudgetHistoryReset({ client, viewerId, householdId, month, close
         queryClient.setQueryData(reviewKey, latest);
         throw new Error('The history or plan changed. Review the updated limits before applying.');
       }
+      requireCalendar();
       return applyBudgetHistoryReset(client, { householdId, month, accountIds: latest.accountIds, sourceRevision: latest.sourceRevision, rows: reviewed.rows });
     },
     onSuccess: async (count) => {
@@ -76,7 +82,9 @@ export function BudgetHistoryReset({ client, viewerId, householdId, month, close
       close();
     },
     onError: async (error) => {
-      if ('code' in error && (error.code === '40001' || error.code === '40P01')) await review.refetch();
+      if ('code' in error && (error.code === '40001' || error.code === '40P01')) {
+        await queryClient.invalidateQueries({ queryKey: reviewKey });
+      }
     },
   });
 

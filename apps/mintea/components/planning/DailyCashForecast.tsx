@@ -393,6 +393,11 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   ]);
 
   const { everydayCents, inferredPaychecks, scopedActivity, scopedCashIds } = forecastInputs;
+  // A balance recheck can temporarily remove the selected account from the
+  // usable inputs. Keep editor identity tied to its last known currency.
+  const draftCurrency = accountId
+    ? accountData.data?.cashAccounts.find(({ id }) => id === accountId)?.currency ?? currency
+    : currency;
   const paycheckScope = JSON.stringify([scope.timezone, accountId, currency]);
   const scopedPaycheck = enteredPaycheck?.scope === paycheckScope && enteredPaycheck.value.date > today ? enteredPaycheck.value : null;
   const enteredScope = useMemo(() => ({ today, end: lastDay, currency, accountIds: scopedCashIds, activity: scopedActivity }),
@@ -430,6 +435,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const appliedDebt = debtComparison && !('issue' in debtComparison) ? debtComparison : null;
   const hasDebtEvents = Boolean(appliedDebt?.events.length);
   const comparison = hasDebtEvents ? 'extra payments' : scenario ? 'scenario' : undefined;
+  const cushionReviewKey = JSON.stringify([calendarScope, accountId, draftCurrency, range, chosenScenario?.id, debtSelected ? debtPlan?.id : null]);
   const cushionScope = JSON.stringify([calendarScope, accountId, currency, range, scenario?.id, debtSelected ? debtPlan?.id : null]);
   const cushion = cushionPreview?.scope === cushionScope ? cushionPreview.value : null;
   const events = useMemo(() => [...forecastInputs.events, ...paychecks], [forecastInputs.events, paychecks]);
@@ -547,24 +553,22 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
             ))}
           </View>
         ) : null}
-        {result && models?.reviewed ? (
-          <ForecastShortfallReview key={cushionScope} result={result} beforeCushion={models.reviewed} cushion={cushion}
+        <ForecastShortfallReview key={cushionReviewKey} result={result} beforeCushion={models?.reviewed} cushion={cushion}
             currency={currency} limitations={limitations} actions={evidenceActions} cushionApplied={!!activeCushion}
             onCushion={(value) => {
-              if (value && !projectDailyCash({ ...models.adjusted, cushion: value })) return false;
+              if (!models?.reviewed || (value && !projectDailyCash({ ...models.adjusted, cushion: value }))) return false;
               setCushionPreview(value ? { scope: cushionScope, value } : null);
               return true;
             }} />
-        ) : null}
         {!pending && !accountUnavailable ? <ForecastExcludedBills key={`${accountId ?? 'all'}:${currency}`} bills={forecastInputs.unmappedBills}
           currency={currency} onReview={evidenceActions.openBill} /> : null}
         {beforePayday ? <ForecastBeforePayday key={`${cushionScope}:${beforePayday.payday.date}`} summary={beforePayday}
           currency={currency} assumptions={paydayAssumptions} actions={evidenceActions} /> : null}
-        {!accountUnavailable ? <ForecastPaycheckEntry key={`${paycheckScope}:${today}`} value={scopedPaycheck} scope={enteredScope}
+        <ForecastPaycheckEntry key={JSON.stringify([calendarScope, accountId, draftCurrency])} value={accountUnavailable ? null : scopedPaycheck} scope={enteredScope}
           canEdit={canEnterPaycheck} showValue={!beforePayday || !includeEnteredPaycheck}
           pausedMessage={pausedPaycheckMessage} accountName={account?.name}
           scenarioIncome={Boolean(scenario && scenario.assumptions.incomeChangeCents > 0)}
-          onChange={(value) => setEnteredPaycheck(value ? { scope: paycheckScope, value } : null)} /> : null}
+          onChange={(value) => setEnteredPaycheck(value ? { scope: paycheckScope, value } : null)} />
         <ForecastPurchaseCheck scope={purchaseScope} days={verifiedForecastDays} today={today} through={lastDay} currency={currency}
           unavailable={purchaseUnavailable} onEnterCash={!pending && !accountUnavailable && balanceReview ? enterCurrentCash : undefined}
           assumptions={purchaseAssumptions} actions={evidenceActions} />
@@ -792,9 +796,6 @@ export function DailyCashForecast({ active, today, scenarios, debtPlan, onClearD
   active: boolean; today: string; scenarios: readonly SavedCashFlowScenario[];
 }) {
   const { userId, profile, householdId } = usePlanProfile(active);
-  if (profile.isError) {
-    return <ErrorNotice message="Could not load your forecast workspace." onRetry={() => { void profile.refetch(); }} />;
-  }
   if (!profile.data || !userId || !householdId) return <Skeleton className="h-44" />;
   const current = profile.data;
   return (

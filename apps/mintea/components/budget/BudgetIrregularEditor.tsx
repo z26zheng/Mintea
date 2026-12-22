@@ -26,6 +26,7 @@ import {
 
 import { decimalKeyboardAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field } from '../ui';
+import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
 import { BudgetRepeatCycles } from './BudgetRepeatCycles';
 import { budgetFundingLabel } from './budgetFundingLabel';
@@ -57,6 +58,7 @@ export function BudgetIrregularEditor({
   visible?: boolean;
   onDismiss?: () => void;
 }) {
+  const requireCalendar = useRequireHouseholdCalendar();
   const queryClient = useQueryClient();
   const [amount, setAmount] = useState(target ? formatBudgetAmount(target.target_cents) : '');
   const [opening, setOpening] = useState(target?.opening_cents ? formatBudgetAmount(target.opening_cents) : '');
@@ -122,7 +124,10 @@ export function BudgetIrregularEditor({
   }
 
   const repeat = useMutation({
-    mutationFn: (pending: RepeatReview) => createIrregularBudgetRepeat(client, { householdId, categoryId: category.id }, pending),
+    mutationFn: (pending: RepeatReview) => {
+      requireCalendar();
+      return createIrregularBudgetRepeat(client, { householdId, categoryId: category.id }, pending);
+    },
     onSuccess: async () => {
       await refresh();
       applied('Repeating target saved.');
@@ -131,7 +136,10 @@ export function BudgetIrregularEditor({
     onError: refresh,
   });
   const save = useMutation({
-    mutationFn: (draft: IrregularBudgetSchedule) => saveIrregularBudgetTarget(client, { householdId, categoryId: category.id }, draft, target),
+    mutationFn: (draft: IrregularBudgetSchedule) => {
+      requireCalendar();
+      return saveIrregularBudgetTarget(client, { householdId, categoryId: category.id }, draft, target);
+    },
     onSuccess: async () => {
       await refresh();
       applied('Irregular target saved.');
@@ -140,7 +148,10 @@ export function BudgetIrregularEditor({
     onError: refresh,
   });
   const remove = useMutation({
-    mutationFn: (row: BudgetIrregularTargetRow) => deleteIrregularBudgetTarget(client, row),
+    mutationFn: (row: BudgetIrregularTargetRow) => {
+      requireCalendar();
+      return deleteIrregularBudgetTarget(client, row);
+    },
     onSuccess: async () => {
       await refresh();
       applied('Irregular target removed.');

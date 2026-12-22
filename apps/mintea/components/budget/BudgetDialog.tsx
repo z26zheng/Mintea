@@ -4,10 +4,11 @@ import { AccessibilityInfo, Platform, ScrollView, Text, TextInput, View } from '
 
 import { PickerModal } from '../PickerModal';
 import { IconButton } from '../ui';
+import { useHouseholdCalendarReady } from '../../lib/householdCalendar';
 import { focusBudgetDialogTarget } from './budgetDialogFocus';
 
 export function BudgetDialog({
-  title, subtitle, close, busy = false, children, focusTarget, focusTargetId, focusKey, visible = true, onDismiss, headingLevel = 2,
+  title, subtitle, close, busy = false, children, focusTarget, focusTargetId, focusKey, visible: requestedVisible = true, onDismiss, headingLevel = 2,
 }: {
   title: string;
   subtitle?: string;
@@ -21,16 +22,18 @@ export function BudgetDialog({
   onDismiss?: (() => void) | undefined;
   headingLevel?: 2 | 3;
 }) {
+  const calendarReady = useHouseholdCalendarReady();
+  // Native presents a separate window, outside the Activity's hidden host view.
+  const visible = requestedVisible && calendarReady;
   const heading = useRef<Text>(null);
   const panelId = useId();
   const headingId = useId();
   const scroll = useRef<ScrollView>(null);
-  const [shown, setShown] = useState(false);
-  const didShow = useCallback(() => setShown(true), []);
+  const [presentation, setPresentation] = useState(0);
+  const didShow = useCallback(() => setPresentation((count) => count + 1), []);
 
   useEffect(() => {
-    if (!visible) { setShown(false); return; }
-    if (!shown) return;
+    if (!visible || !presentation) return;
     if (Platform.OS !== 'web') {
       const frame = requestAnimationFrame(() => {
         const target = focusTarget?.current ?? heading.current;
@@ -64,12 +67,12 @@ export function BudgetDialog({
       cancelAnimationFrame(frame);
       if (retry !== undefined) cancelAnimationFrame(retry);
     };
-  }, [focusKey, focusTarget, focusTargetId, headingId, panelId, shown, title, visible]);
+  }, [focusKey, focusTarget, focusTargetId, headingId, panelId, presentation, title, visible]);
 
   return (
     <PickerModal visible={visible} transparent surface="bg-black/40" accessibilityLabel={title}
-      animationType={Platform.OS === 'web' ? 'none' : 'fade'} onShow={didShow} onDismiss={onDismiss}
-      onRequestClose={() => { if (!busy) close(); }}>
+      animationType={Platform.OS === 'web' || !calendarReady ? 'none' : 'fade'} onShow={didShow} onDismiss={onDismiss}
+      onRequestClose={() => { if (visible && !busy) close(); }}>
       <View className={`min-h-0 flex-1 justify-end p-2 sm:justify-center sm:p-4 ${Platform.OS === 'web' ? 'bg-black/40' : ''}`}>
         <View nativeID={panelId} accessibilityViewIsModal
           className="min-h-0 max-h-full w-full max-w-xl self-center overflow-hidden rounded-[22px] bg-white shadow-xl dark:bg-ink-900">

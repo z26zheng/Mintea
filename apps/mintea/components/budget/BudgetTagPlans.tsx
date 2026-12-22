@@ -12,6 +12,7 @@ import { decimalKeyboardAmount } from '../../lib/formKeyboard';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { SpendingTransactions } from '../SpendingTransactions';
 import { Button, ErrorNotice, Field, Money, Skeleton } from '../ui';
+import { useHouseholdCalendarReady, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
 import { budgetMonthLabel } from './BudgetMonthNavigation';
 import { useReportBudgetDraft, type BudgetDraftChange } from './useBudgetDialogHandoff';
@@ -131,23 +132,26 @@ export function BudgetTagPlans({ client, householdId, userId, month, today, onDr
   const router = useRouter();
   const queryClient = useQueryClient();
   const focused = useIsFocused();
+  const requireCalendar = useRequireHouseholdCalendar();
+  const calendarReady = useHouseholdCalendarReady();
   const scope = { householdId, userId };
   const planKey = ['budget', 'tag-plans', userId, householdId, month] as const;
   const plans = useQuery({ queryKey: planKey, queryFn: ({ signal }) => fetchBudgetTagPlans(client, scope, month, signal),
-    enabled: focused, refetchOnWindowFocus: 'always', retry: false });
+    enabled: calendarReady && focused, refetchOnWindowFocus: 'always', retry: false });
   const tags = useQuery({ queryKey: [...queryKeys.tags, 'budget', userId, householdId], queryFn: () => fetchTags(client),
-    enabled: focused, refetchOnWindowFocus: 'always', retry: false });
+    enabled: calendarReady && focused, refetchOnWindowFocus: 'always', retry: false });
   const currentPlans = plans.data?.filter((plan) => plan.month === month) ?? [];
   const activityEnabled = currentPlans.some(({ tag_id }) => tag_id !== null);
   const activity = useQuery({ queryKey: [...queryKeys.budgetSpending(month), 'tags', userId, householdId, today],
-    queryFn: ({ signal }) => fetchBudgetTagActivity(client, scope, month, today, signal), enabled: focused && activityEnabled,
+    queryFn: ({ signal }) => fetchBudgetTagActivity(client, scope, month, today, signal), enabled: calendarReady && focused && activityEnabled,
     refetchOnWindowFocus: 'always', retry: false });
   const recheckPlans = plans.refetch;
   const recheckTags = tags.refetch;
   useFocusEffect(useCallback(() => {
+    if (!calendarReady) return;
     void recheckPlans({ cancelRefetch: false });
     void recheckTags({ cancelRefetch: false });
-  }, [recheckPlans, recheckTags]));
+  }, [calendarReady, recheckPlans, recheckTags]));
 
   const [editor, setEditor] = useState<Editor | null>(null);
   useReportBudgetDraft('tag-plan', !!editor, onDraftChange);
@@ -173,6 +177,7 @@ export function BudgetTagPlans({ client, householdId, userId, month, today, onDr
   const previousByTag = new Map(plans.data?.filter((plan) => plan.month !== month).map((plan) => [plan.tag_id, plan]));
   const save = useMutation({
     mutationFn: (input: NonNullable<Editor>) => {
+      requireCalendar();
       if (input.step === 'remove' && input.plan) return removeBudgetTagPlan(client, householdId, input.plan);
       const capCents = parseBudgetAmount(decimalKeyboardAmount(input.cap, Platform.OS) ?? '');
       if (!input.tagId || !catalog.has(input.tagId) || capCents === null) throw new Error('Choose a current tag and enter an amount in USD.');

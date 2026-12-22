@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, Platform, Pressable, Text, View, type TextInput } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useHouseholdCalendarReady } from '../../lib/householdCalendar';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import {
   fetchReviewedSavingsContributions, fetchSyncedSavingsGoals, fetchVerifiedSavingsTransferTotal, formatMoney, isSavingsSyncUnavailable, isValidIsoDate,
@@ -44,6 +45,7 @@ export function BudgetSavingsPreview({
   const refreshRoom = useRef(refreshBudget);
   refreshRoom.current = refreshBudget;
   const { colors } = useTheme();
+  const calendarReady = useHouseholdCalendarReady();
   const { userId, householdId } = scope;
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [adjustments, setAdjustments] = useState<ReadonlyMap<string, Adjustment>>(() => new Map());
@@ -54,18 +56,21 @@ export function BudgetSavingsPreview({
   const device = useBudgetDeviceGoals(userId, householdId);
   const synced = useQuery({
     queryKey: syncedSavingsGoalsKey(userId, householdId),
+    enabled: calendarReady,
     queryFn: () => fetchSyncedSavingsGoals(client, householdId),
     retry: (attempt, error) => attempt < 1 && !isSavingsSyncUnavailable(error),
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
   });
   const reloadGoals = synced.refetch;
   useEffect(() => {
+    if (!calendarReady) return;
     if (!online || goalCheck.date !== today) {
       setGoalCheck({ date: today, after: Date.now() });
       if (online) void reloadGoals({ cancelRefetch: false });
     }
-  }, [goalCheck.date, online, reloadGoals, today]);
+  }, [calendarReady, goalCheck.date, online, reloadGoals, today]);
   useEffect(() => {
+    if (!calendarReady) return;
     function recheck() {
       setGoalCheck({ date: today, after: Date.now() });
       void reloadGoals({ cancelRefetch: false });
@@ -77,7 +82,7 @@ export function BudgetSavingsPreview({
     }
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') recheck(); });
     return () => subscription.remove();
-  }, [reloadGoals, today]);
+  }, [calendarReady, reloadGoals, today]);
   const syncChecking = online && !synced.isPaused && (synced.isFetching || synced.isPending);
   const syncVerified = online && synced.isSuccess && !syncChecking && !synced.isPaused &&
     goalCheck.date === today && synced.dataUpdatedAt >= goalCheck.after;
@@ -98,7 +103,7 @@ export function BudgetSavingsPreview({
         if (cents === null) throw new Error('Could not verify this month’s contributions.');
         return cents;
       },
-      gcTime: 0, refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
+      enabled: calendarReady, gcTime: 0, refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
     })),
   });
   const progressByKey = new Map(selectedManual.map(({ key }, index) => [key, progressQueries[index]!]));
@@ -107,7 +112,7 @@ export function BudgetSavingsPreview({
     queries: selectedLinked.map(({ synced: goal }) => ({
       queryKey: [...savingsTransferEvidenceKey(userId, householdId, goal!.id), 'budget', goal!.revision, month, today],
       queryFn: ({ signal }) => fetchVerifiedSavingsTransferTotal(client, { householdId, id: goal!.id, revision: goal!.revision }, month, today, signal),
-      gcTime: 0, refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
+      enabled: calendarReady, gcTime: 0, refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
     })),
   });
   const transfersByKey = new Map(selectedLinked.map(({ key }, index) => [key, transferQueries[index]!]));

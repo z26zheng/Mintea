@@ -20,6 +20,7 @@ import {
 
 import { decimalKeyboardAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field, Skeleton } from '../ui';
+import { useHouseholdCalendarReady, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
 import { budgetCopyBasis, sameBudgetCopyBasis, sharedBudgetCopySpending, type BudgetCopyBasis } from './budgetCopyReview';
 
@@ -39,12 +40,14 @@ export function BudgetCopyPreview({
 }) {
   const source = shiftBudgetMonth(month, -1);
   const completed = budgetMonthRange(source).end < today;
+  const requireCalendar = useRequireHouseholdCalendar();
+  const calendarReady = useHouseholdCalendarReady();
   const queryClient = useQueryClient();
   const [inputs, setInputs] = useState<Record<string, { amount: string; basis: BudgetCopyBasis }>>({});
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
 
-  const previous = useQuery({ ...budgetPlansQuery(client, source, householdId), ...reviewQueryOptions });
-  const destination = useQuery({ ...budgetPlansQuery(client, month, householdId), ...reviewQueryOptions });
+  const previous = useQuery({ ...budgetPlansQuery(client, source, householdId), ...reviewQueryOptions, enabled: calendarReady });
+  const destination = useQuery({ ...budgetPlansQuery(client, month, householdId), ...reviewQueryOptions, enabled: calendarReady });
   const existingIds = new Set((destination.data ?? []).map((plan) => plan.category_id));
   const candidates = (previous.data ?? []).flatMap((plan) => {
     const category = categories.get(plan.category_id);
@@ -55,7 +58,7 @@ export function BudgetCopyPreview({
     ...reviewQueryOptions,
     queryKey: [...queryKeys.budgetSpending(source), 'reviewed-carry', householdId],
     queryFn: () => fetchReviewedBudgetCarry(client, source, householdId),
-    enabled: completed && hasCarry,
+    enabled: calendarReady && completed && hasCarry,
   });
   const spendByCategory = sharedBudgetCopySpending(completed && !previousActivity.isError ? previousActivity.data : null);
 
@@ -90,6 +93,7 @@ export function BudgetCopyPreview({
   const save = useMutation({
     networkMode: 'always', retry: false,
     mutationFn: async ({ reviewed, sourceRevision }: { reviewed: typeof selectedRows; sourceRevision: string | null }) => {
+      requireCalendar();
       const [latestPlans, latestActivity] = await Promise.all([
         previous.refetch({ throwOnError: true }),
         reviewed.some((row) => row.wantsCarry) ? previousActivity.refetch() : null,
@@ -104,6 +108,7 @@ export function BudgetCopyPreview({
       if (historyChanged || planChanged) {
         throw new Error('The source limits or posted activity changed. Review the updated amounts before adding limits.');
       }
+      requireCalendar();
       return applyReviewedBudgetCopy(client, {
         householdId,
         month,
@@ -132,9 +137,15 @@ export function BudgetCopyPreview({
     },
     onError: async (error) => {
       if ('code' in error && (error.code === '40001' || error.code === '40P01')) {
-        await Promise.all([previous.refetch(), destination.refetch(), completed && hasCarry ? previousActivity.refetch() : null,
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: budgetPlansQuery(client, source, householdId).queryKey }),
+          queryClient.invalidateQueries({ queryKey: budgetPlansQuery(client, month, householdId).queryKey }),
+          completed && hasCarry ? queryClient.invalidateQueries({
+            queryKey: [...queryKeys.budgetSpending(source), 'reviewed-carry', householdId],
+          }) : null,
           queryClient.invalidateQueries({ queryKey: queryKeys.categoryTree }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.budgetIrregularTargets(householdId) })]);
+          queryClient.invalidateQueries({ queryKey: queryKeys.budgetIrregularTargets(householdId) }),
+        ]);
       }
     },
   });

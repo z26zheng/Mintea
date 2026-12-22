@@ -10,6 +10,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Button, ErrorNotice, Skeleton } from '../ui';
@@ -30,6 +31,7 @@ export function SavingsFundingEditor({
   const [unlinking, setUnlinking] = useState(false);
   const [expectedRevision, setExpectedRevision] = useState(goal.revision);
   const changed = goal.revision !== expectedRevision;
+  const requireCalendar = useRequireHouseholdCalendar();
   const choices = useQuery({
     queryKey: ['accounts', 'savings-funding-choices', scope, goal.id, goal.revision],
     queryFn: () => listSavingsFundingAccounts(client),
@@ -43,6 +45,7 @@ export function SavingsFundingEditor({
     networkMode: 'always',
     retry: false,
     mutationFn: (selected: string | null) => {
+      requireCalendar();
       if (!onlineManager.isOnline() || !visible || !scope || mfaStatus !== 'ready' || changed) {
         throw new Error('Verify the current goal before changing its account link.');
       }

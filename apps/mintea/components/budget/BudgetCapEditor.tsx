@@ -14,6 +14,7 @@ import {
 
 import { decimalKeyboardAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field } from '../ui';
+import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
 
 export function BudgetCapEditor({
@@ -26,6 +27,7 @@ export function BudgetCapEditor({
   close: () => void;
   applied: (message: string) => void;
 }) {
+  const requireCalendar = useRequireHouseholdCalendar();
   const queryClient = useQueryClient();
   const [snapshot, setSnapshot] = useState(cap);
   const [draft, setDraft] = useState(cap ? formatBudgetAmount(cap.cap_cents) : '');
@@ -35,9 +37,12 @@ export function BudgetCapEditor({
   const capCents = parseBudgetAmount(decimalKeyboardAmount(draft, Platform.OS) ?? '');
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.budgetMonthCap(householdId, month) });
   const save = useMutation({
-    mutationFn: (cents: number) => saveBudgetMonthCap(client, {
+    mutationFn: (cents: number) => {
+      requireCalendar();
+      return saveBudgetMonthCap(client, {
       householdId, month, capCents: cents, lastUpdated: snapshot?.updated_at,
-    }),
+    });
+    },
     onSuccess: async () => {
       await refresh();
       applied('Overall cap saved.');
@@ -46,7 +51,10 @@ export function BudgetCapEditor({
     onError: refresh,
   });
   const remove = useMutation({
-    mutationFn: (lastUpdated: string) => deleteBudgetMonthCap(client, { householdId, month, lastUpdated }),
+    mutationFn: (lastUpdated: string) => {
+      requireCalendar();
+      return deleteBudgetMonthCap(client, { householdId, month, lastUpdated });
+    },
     onSuccess: async () => {
       await refresh();
       applied('Overall cap removed.');

@@ -31,7 +31,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }) {
   const props = {
     bill: { plan: { name: 'Fixture account 12345', cadence: 'monthly', classification: 'subscription',
       currency: 'USD', amount_cents: 2_400, month_anchor_day: 31 }, nextTrackedDue: '2027-03-31', latestPayment },
-    today: '2027-03-20', onDraft: (draft) => { props.draft = draft; }, onClose: empty, onRetry: empty,
+    today: '2027-03-20', visible: true, onDraft: (draft) => { props.draft = draft; }, onClose: empty, onRetry: empty,
   };
   let cursor = 0;
   const modules = {
@@ -54,7 +54,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }) {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...budget, ...dates, ...money, ...savings },
     '../lib/formKeyboard': keyboard,
-    './budget/BudgetDialog': { BudgetDialog: ({ children, title }) => createElement('section', { 'aria-label': title }, children) },
+    './budget/BudgetDialog': { BudgetDialog: ({ children, title, visible }) => visible ? createElement('section', { 'aria-label': title }, children) : null },
     './BillCancellationDialog': { BILL_CANCELLATION_CHANNELS: [{ label: 'Provider', steps: 'Check your billing settings.' }] },
     './RecurringBills': { BILL_CADENCE_LABELS: { weekly: 'Weekly', biweekly: 'Every two weeks', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' } },
     './BillDateInput': { BillDateInput: ({ label, onChange }) => { inputs.set(label, onChange); return null; } },
@@ -136,4 +136,24 @@ test('uncertain offers, stale payments, and invalidated schedules cannot inform 
   screen.props.issue = 'changed';
   assert.match(screen.render(), /Close this comparison and open it from the current schedule/);
   assert.equal(screen.actions.has('Prepare to negotiate'), false);
+});
+
+
+test('a comparison hides during calendar recovery and resumes at the same step', () => {
+  const screen = dialog();
+  screen.render();
+  screen.press('Prepare to negotiate');
+  assert.match(screen.render(), /Ask about a lower price/);
+
+  const verifiedBill = screen.props.bill;
+  screen.props.bill = undefined;
+  screen.props.issue = 'retry';
+  screen.props.visible = false;
+  assert.equal(screen.render(), '');
+  assert.equal(screen.actions.size, 0);
+
+  screen.props.bill = verifiedBill;
+  screen.props.issue = undefined;
+  screen.props.visible = true;
+  assert.match(screen.render(), /Ask about a lower price/);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,6 +9,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useHouseholdCalendar, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
@@ -27,29 +28,34 @@ const isOnline = () => onlineManager.isOnline();
 
 type PlanStatus = Awaited<ReturnType<typeof readSavingsContributionPlan>>;
 type ReviewedDate = Omit<SavingsContributionOccurrence, 'record'>;
+type PlanDraft = { cadence: SavingsContributionCadence; amount: string; firstDate: string; attempted: boolean; stopping: boolean };
 type Review = { revision: number; householdId: string; userId: string } & (
   { kind: 'plan'; status: PlanStatus } | { kind: 'due'; occurrence: ReviewedDate; savedCents: number }
 );
 type Change = { kind: 'plan'; plan: SavingsContributionPlanInput | null }
   | { kind: 'due'; occurrence: SavingsContributionOccurrence };
 
-export function SavingsContributionPlan({ goal, revision, today, active, disabled, renderActions }: {
-  goal: EditableSavingsGoal; revision: number; today: string; active: boolean; disabled: boolean;
+export function SavingsContributionPlan({ goal, revision, today, active, visible = true, disabled, renderActions }: {
+  goal: EditableSavingsGoal; revision: number; today: string; active: boolean; visible?: boolean; disabled: boolean;
   renderActions: (separateFromPlan: boolean, setupPlan?: ReactNode) => ReactNode;
 }) {
   const { client, session, mfaStatus } = useAuth();
-  const profile = useQuery(profileQuery(client));
+  const calendar = useHouseholdCalendar();
+  const requireCalendar = useRequireHouseholdCalendar();
+  const calendarReady = calendar?.ready ?? true;
+  const standaloneProfile = useQuery({ ...profileQuery(client), enabled: !calendar });
+  const profile = calendar?.profile ?? standaloneProfile;
   const queryClient = useQueryClient();
   const online = useSyncExternalStore(listenOnline, isOnline, isOnline);
   const userId = session?.user.id;
-  const householdId = mfaStatus === 'ready' && userId && profile.isSuccess && !profile.isPaused && profile.data.id === userId
+  const householdId = mfaStatus === 'ready' && userId && (calendar || (profile.isSuccess && !profile.isPaused)) && profile.data?.id === userId
     ? profile.data.household_id : undefined;
   const scope = { householdId: householdId ?? '', id: goal.id, revision };
   const planKey = ['savings-contribution-plan', userId, householdId, goal.id] as const;
   const planQuery = useQuery({
     queryKey: [...planKey, revision, today],
     queryFn: ({ signal }) => readSavingsContributionPlan(client, scope, signal),
-    enabled: active && online && !!householdId,
+    enabled: calendarReady && active && visible && online && !!householdId,
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
     retry: false,
@@ -58,6 +64,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, disable
   const reviewTrigger = useRef<View>(null);
   const savingNow = useRef(false);
   const [review, setReview] = useState<Review>();
+  const [planDraft, setPlanDraft] = useState<PlanDraft>();
   const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -80,8 +87,9 @@ export function SavingsContributionPlan({ goal, revision, today, active, disable
     retry: false,
     meta: { shareChanges: false },
     mutationFn: async (change: Change) => {
+      requireCalendar();
       if (!isOnline()) throw new Error('Connect to update your contribution plan.');
-      if (!review || changed || !householdId || !userId || !active) {
+      if (!review || changed || !householdId || !userId || !active || !visible) {
         throw new Error('Review the latest goal before making this change.');
       }
       if (change.kind === 'plan') await saveSavingsContributionPlan(client, scope, change.plan);
@@ -89,7 +97,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, disable
     },
   });
   const busy = mutation.isPending || checking;
-  const blocked = disabled || busy || !planReady;
+  const blocked = !calendarReady || !visible || disabled || busy || !planReady;
   const dueDate = plan?.nextDueOn;
   const due = Boolean(!linked && dueDate && plan && plan.dueCount > 0);
 
@@ -138,7 +146,16 @@ export function SavingsContributionPlan({ goal, revision, today, active, disable
   if (isSavingsSyncUnavailable(planQuery.error)) return <>{renderActions(false)}</>;
 
   function openPlan() {
-    if (status && userId && householdId) open({ kind: 'plan', revision, householdId, userId, status });
+    if (!status || !userId || !householdId) return;
+    const { lastResolvedOn, reportingDate } = status;
+    setPlanDraft({
+      cadence: plan?.cadence ?? 'weekly',
+      amount: plan ? formatBudgetAmount(plan.amountCents) : '',
+      firstDate: plan?.firstDueOn ?? (!lastResolvedOn || reportingDate > lastResolvedOn ? reportingDate : ''),
+      attempted: false,
+      stopping: false,
+    });
+    open({ kind: 'plan', revision, householdId, userId, status });
   }
 
   const setupPlan = status && !plan && !linked ? (
@@ -183,7 +200,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, disable
       {active && review ? (
         <>
           <DialogFocusReturn fallback={review.kind === 'due' ? reviewTrigger : manageTrigger} />
-          <BudgetDialog headingLevel={2} title={review.kind === 'due' ? 'Review due contribution' : 'Recurring contribution plan'}
+          <BudgetDialog visible={visible} headingLevel={2} title={review.kind === 'due' ? 'Review due contribution' : 'Recurring contribution plan'}
             subtitle={goal.name} busy={busy} close={close}>
             {changed ? <ErrorNotice message="This goal or due date changed. Close this review and check the current plan." /> : null}
             {!online ? <ErrorNotice message="Connect to update your contribution plan." /> : null}
@@ -208,10 +225,10 @@ export function SavingsContributionPlan({ goal, revision, today, active, disable
                     onPress={() => { void confirm({ kind: 'due', occurrence: { ...review.occurrence, record: false } }); }} />
                 </View>
               </View>
-            ) : (
-              <PlanEditor status={review.status} linked={linked} disabled={blocked || changed} saving={mutation.isPending}
+            ) : planDraft ? (
+              <PlanEditor draft={planDraft} setDraft={setPlanDraft} status={review.status} linked={linked} disabled={blocked || changed} saving={mutation.isPending}
                 onSave={(input) => { void confirm({ kind: 'plan', plan: input }); }} />
-            )}
+            ) : null}
             <Button label="Close" variant="ghost" disabled={busy} onPress={close} className="self-start" />
           </BudgetDialog>
         </>
@@ -221,15 +238,16 @@ export function SavingsContributionPlan({ goal, revision, today, active, disable
   );
 }
 
-function PlanEditor({ status, linked, disabled, saving, onSave }: {
+function PlanEditor({ draft, setDraft, status, linked, disabled, saving, onSave }: {
+  draft: PlanDraft;
+  setDraft: Dispatch<SetStateAction<PlanDraft | undefined>>;
   status: PlanStatus; linked: boolean; disabled: boolean; saving: boolean; onSave: (plan: SavingsContributionPlanInput | null) => void;
 }) {
   const { plan, lastResolvedOn, reportingDate } = status;
-  const [cadence, setCadence] = useState<SavingsContributionCadence>(plan?.cadence ?? 'weekly');
-  const [amount, setAmount] = useState(plan ? formatBudgetAmount(plan.amountCents) : '');
-  const [firstDate, setFirstDate] = useState(plan?.firstDueOn ?? (!lastResolvedOn || reportingDate > lastResolvedOn ? reportingDate : ''));
-  const [attempted, setAttempted] = useState(false);
-  const [stopping, setStopping] = useState(false);
+  const { cadence, amount, firstDate, attempted, stopping } = draft;
+  function update(patch: Partial<PlanDraft>) {
+    setDraft((previous) => previous && { ...previous, ...patch });
+  }
   const amountCents = readPlanMoney(amount);
   const firstDueOn = firstDate.trim();
   const dateChanged = cadence !== plan?.cadence || firstDueOn !== plan?.firstDueOn;
@@ -239,7 +257,7 @@ function PlanEditor({ status, linked, disabled, saving, onSave }: {
   const amountError = amountCents === null || amountCents <= 0 ? 'Enter an amount greater than $0.' : undefined;
 
   function save() {
-    setAttempted(true);
+    update({ attempted: true });
     if (amountCents === null || amountError || dateError || disabled || linked) return;
     onSave({ cadence, amountCents, firstDueOn });
   }
@@ -249,7 +267,7 @@ function PlanEditor({ status, linked, disabled, saving, onSave }: {
       <Text className={DETAIL}>Stop future due dates for this goal. Your recorded contributions stay in its history.</Text>
       <View className="flex-row flex-wrap gap-2">
         <Button label="Stop contribution plan" variant="danger" loading={saving} disabled={disabled} onPress={() => onSave(null)} />
-        <Button label="Keep plan" variant="secondary" disabled={saving} onPress={() => setStopping(false)} />
+        <Button label="Keep plan" variant="secondary" disabled={saving} onPress={() => update({ stopping: false })} />
       </View>
     </View>
   );
@@ -260,13 +278,13 @@ function PlanEditor({ status, linked, disabled, saving, onSave }: {
         <>
           <Text className={DETAIL}>Mintea tracks due dates. You review and record each contribution after setting the money aside.</Text>
           <Text className={DETAIL}>Change the monthly amount for the goal estimate under Edit goal.</Text>
-          <MoneyField label="Amount per contribution" value={amount} onChange={setAmount} editable={!disabled} error={attempted ? amountError : undefined} />
+          <MoneyField label="Amount per contribution" value={amount} onChange={(amount) => update({ amount })} editable={!disabled} error={attempted ? amountError : undefined} />
           <View accessibilityLabel="Contribution frequency" role="group" className="gap-1">
             <Text className={DETAIL}>Frequency</Text>
             <View className="flex-row flex-wrap gap-2">
               {(Object.entries(CADENCES) as [SavingsContributionCadence, string][]).map(([value, label]) => (
                 <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: cadence === value, disabled }}
-                  disabled={disabled} onPress={() => setCadence(value)}
+                  disabled={disabled} onPress={() => update({ cadence: value })}
                   className={`min-h-11 justify-center rounded-xl border px-3 focus-visible:ring-2 focus-visible:ring-mint-500 ${cadence === value
                     ? 'border-mint-600 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
                   <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">{label}</Text>
@@ -274,7 +292,7 @@ function PlanEditor({ status, linked, disabled, saving, onSave }: {
               ))}
             </View>
           </View>
-          <DateInput label="First contribution date" value={firstDate} onChange={setFirstDate} today={reportingDate}
+          <DateInput label="First contribution date" value={firstDate} onChange={(firstDate) => update({ firstDate })} today={reportingDate}
             editable={!disabled} error={attempted ? dateError : undefined} />
           {cadence === 'monthly' ? (
             <Text className={DETAIL}>Monthly dates use the same day number as the first contribution. Shorter months use their last day.</Text>
@@ -285,7 +303,7 @@ function PlanEditor({ status, linked, disabled, saving, onSave }: {
       <View className="flex-row flex-wrap gap-2">
         {!linked ? <Button label="Save contribution plan" loading={saving}
           disabled={disabled || (!dateChanged && amountCents === plan?.amountCents)} onPress={save} /> : null}
-        {plan ? <Button label="Stop plan" variant="ghost" disabled={disabled} onPress={() => setStopping(true)} /> : null}
+        {plan ? <Button label="Stop plan" variant="ghost" disabled={disabled} onPress={() => update({ stopping: true })} /> : null}
       </View>
     </View>
   );

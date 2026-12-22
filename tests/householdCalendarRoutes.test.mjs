@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { createElement } from 'react';
+import * as React from 'react';
+import * as runtime from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
@@ -19,6 +20,10 @@ const query = (name) => (...args) => ({ queryKey: [name, ...args] });
 
 function screen(name) {
   let profile = { isPending: true };
+  let viewer = reader.id;
+  let retainedScope = null;
+  const activities = [];
+  const planMounts = [];
   const dates = [];
   const spending = [];
   const queries = [];
@@ -40,8 +45,10 @@ function screen(name) {
       useQuery(options) {
         const [key] = options.queryKey;
         if (key === 'profile') return currentProfile();
-        queries.push(key);
-        if (key === 'spending') options.queryFn();
+        if (options.enabled !== false) {
+          queries.push(key);
+          if (key === 'spending') options.queryFn();
+        }
         return { isSuccess: true, data: key === 'spending' ? { rows: [] } : key === 'cap' ? null : [] };
       },
     },
@@ -54,7 +61,7 @@ function screen(name) {
     },
     '../../components/RequireAuth': { RequireAuth: pass },
     '../../components/ui': ui,
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: viewer ? { user: { id: viewer } } : null, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width: 800 }) },
     '../../lib/formKeyboard': { formKeyboardDismissMode: () => 'none' },
@@ -73,8 +80,7 @@ function screen(name) {
     '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff: noop },
     '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({}) },
     '../../components/planning/usePlanAccounts': {
-      usePlanProfile: () => ({ userId: 'reader', profile: currentProfile(),
-        householdId: profile.data?.id === 'reader' ? profile.data.household_id : undefined }),
+      usePlanProfile: () => ({ userId: viewer, profile: currentProfile() }),
     },
     '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
     '../../lib/retainedReview': { retainedReview: () => null },
@@ -83,18 +89,47 @@ function screen(name) {
       sync: { goals: [], available: false, loading: true },
     }) },
     '../../components/planning/CashFlowWorkspace': {
-      CashFlowWorkspace: ({ today }) => { plans.push(today); return `Plan starts ${today}`; },
+      CashFlowWorkspace: ({ active, today }) => {
+        planMounts.push({ active, today });
+        if (active) plans.push(today);
+        return `Plan starts ${today}`;
+      },
     },
   };
-  const source = readFileSync(new URL(`../apps/mintea/app/(tabs)/${name}.tsx`, import.meta.url), 'utf8');
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
-  const exports = {};
-  new Function('require', 'exports', outputText)((key) => module[key] ?? (key.startsWith('.') ? {} : require(key)), exports);
+  function load(file, resolve) {
+    const source = readFileSync(new URL(`../apps/mintea/${file}.tsx`, import.meta.url), 'utf8');
+    const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
+    const exports = {};
+    new Function('require', 'exports', outputText)(resolve, exports);
+    return exports;
+  }
+
+  // Static rendering has no persistent React state. Model the gate's state and
+  // record its actual Activity keys while allowing hidden children to render.
+  function Activity({ mode, children }) {
+    return React.createElement('div', { hidden: mode === 'hidden' }, children);
+  }
+  const instrumentedReact = {
+    ...React, Activity,
+    useState: () => [retainedScope, (next) => { retainedScope = next; }],
+  };
+  const instrumentedRuntime = {
+    ...runtime,
+    jsx(type, props, key) {
+      if (type === Activity) activities.push({ key, mode: props.mode });
+      return runtime.jsx(type, props, key);
+    },
+  };
+  module['../../lib/householdCalendar'] = load('lib/householdCalendar', (key) =>
+    key === 'react' ? instrumentedReact : key === 'react/jsx-runtime' ? instrumentedRuntime
+      : key === '../components/ui' ? ui : require(key));
+  const exports = load(`app/(tabs)/${name}`, (key) => module[key] ?? (key.startsWith('.') ? {} : require(key)));
   return {
-    dates, queries, spending, plans,
-    render(nextProfile = { isPending: true }) {
+    activities, dates, queries, spending, plans, planMounts,
+    render(nextProfile = { isPending: true }, nextViewer = reader.id) {
       profile = nextProfile;
-      return renderToStaticMarkup(createElement(exports.default));
+      viewer = nextViewer;
+      return renderToStaticMarkup(React.createElement(exports.default));
     },
   };
 }
@@ -126,3 +161,44 @@ test('Plan mounts date-dependent workspaces only after verifying the household t
   assert.match(plan.render({ isSuccess: true, isFetching: true, data: reader }), /Plan starts 2026-12-31/);
   assert.deepEqual(plan.dates, [{ timezone: 'America/Los_Angeles', date: '2026-12-31' }]);
 });
+
+
+for (const route of ['budget', 'plan']) {
+  test(`${route} hides the same workspace on a failed refresh and restores its key after retry`, () => {
+    const view = screen(route);
+    const opened = { isSuccess: true, data: reader };
+    view.render(opened);
+    const [{ key }] = view.activities;
+    const readCount = view.queries.length;
+    const activePlanCount = view.plans.length;
+
+    assert.match(view.render({ isError: true, isRefetchError: true, data: reader }), /Could not verify your household calendar/);
+    assert.deepEqual(view.activities.at(-1), { key, mode: 'hidden' });
+    assert.equal(view.queries.length, readCount);
+    assert.equal(view.plans.length, activePlanCount);
+    if (route === 'plan') assert.deepEqual(view.planMounts.at(-1), { active: false, today: '2026-12-31' });
+
+    assert.match(view.render({ ...opened, isPaused: true }), /Reconnect to check your household calendar/);
+    assert.deepEqual(view.activities.at(-1), { key, mode: 'hidden' });
+    view.render(opened);
+    assert.deepEqual(view.activities.at(-1), { key, mode: 'visible' });
+  });
+
+  test(`${route} discards its retained workspace when the reader or household changes`, () => {
+    const view = screen(route);
+    view.render({ isSuccess: true, data: reader });
+    const [{ key }] = view.activities;
+
+    view.render({ isError: true, isRefetchError: true, data: reader }, 'other');
+    view.render({ isError: true, isRefetchError: true, data: reader });
+    assert.equal(view.activities.length, 1);
+
+    view.render({ isSuccess: true, data: { ...reader, household_id: 'other-home' } });
+    assert.notEqual(view.activities.at(-1).key, key);
+    assert.equal(view.activities.at(-1).mode, 'visible');
+    const count = view.activities.length;
+
+    view.render({ isSuccess: true, isPlaceholderData: true, data: reader });
+    assert.equal(view.activities.length, count);
+  });
+}

@@ -87,7 +87,7 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
   const queryClient = useQueryClient();
   const profile = useQuery({ ...profileQuery(client), ...(trackReportingCalendar ? reportingProfileRefresh(true) : {}) });
   const userId = session?.user.id ?? '';
-  const householdId = profile.data?.id === userId ? profile.data.household_id : '';
+  const householdId = !profile.isPlaceholderData && profile.data?.id === userId ? profile.data.household_id : '';
   const scope = { userId, householdId };
   const timezone = profile.data?.timezone ?? 'UTC';
   const today = useReportingDate(timezone);

@@ -1,4 +1,5 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
+import { HouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform, Pressable, ScrollView, Text, View } from 'react-native';
@@ -15,7 +16,7 @@ import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { SavingsFundingEditor } from '../../components/planning/SavingsFundingEditor';
 import { SavingsGoals } from '../../components/planning/SavingsGoals';
 import { usePlanProfile } from '../../components/planning/usePlanAccounts';
-import { Button, Card, DecorativeIcon, ErrorNotice, IconBadge, IconButton, Loading, Screen, SegmentedControl, Skeleton } from '../../components/ui';
+import { Button, Card, DecorativeIcon, ErrorNotice, IconBadge, IconButton, SegmentedControl, Skeleton } from '../../components/ui';
 import { retainedReview } from '../../lib/retainedReview';
 import { useTheme } from '../../lib/theme';
 import { MAX_LOCAL_GOALS, usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
@@ -64,20 +65,12 @@ function PlanNavigation({ section, select }: { section: Section; select: (sectio
 
 function PlanCalendar() {
   const focused = useIsFocused();
-  const { userId, householdId, profile } = usePlanProfile(focused);
-  if (profile.isSuccess && !profile.isPlaceholderData && userId && householdId) {
-    return <Plan key={`${userId}:${householdId}`} timezone={profile.data.timezone} />;
-  }
-  return (
-    <Screen className="p-4" maxWidth="6xl">
-      {profile.isPending && !profile.isPaused ? <Loading label="Checking your household calendar…" />
-        : <ErrorNotice message={profile.isPaused ? 'Reconnect to check your household calendar.' : 'Could not verify your household calendar.'}
-          onRetry={() => { void profile.refetch(); }} />}
-    </Screen>
-  );
+  const { userId, profile } = usePlanProfile(focused);
+  return <HouseholdCalendar reader={userId} profile={profile}>{(calendar) => <Plan calendar={calendar} />}</HouseholdCalendar>;
 }
 
-function Plan({ timezone }: { timezone: string }) {
+function Plan({ calendar }: { calendar: Calendar }) {
+  const { ready: calendarReady, profile: { data: { timezone, id: reader, household_id: householdId } } } = calendar;
   const router = useRouter();
   const focused = useIsFocused();
   const online = useSyncExternalStore(listenOnline, isOnline, isOnline);
@@ -108,13 +101,13 @@ function Plan({ timezone }: { timezone: string }) {
   const verifiedGoals = workspace.sync.available && !workspace.sync.loadError;
   const [syncedGoalsOpened, setSyncedGoalsOpened] = useState(verifiedGoals);
   if (verifiedGoals && !syncedGoalsOpened) setSyncedGoalsOpened(true);
-  const showSyncedGoals = focused && online && !workspace.sync.paused &&
+  const showSyncedGoals = calendarReady && focused && online && !workspace.sync.paused &&
     !checkingGoals && !!savingsScope && checkedScope === savingsScope && verifiedGoals;
   const fundingGoal = workspace.sync.goals.find((goal) => goal.id === fundingOpened?.id);
   const fundingReview = retainedReview(fundingOpened, showSyncedGoals, fundingGoal);
 
   const refreshGoals = useCallback(async () => {
-    if (!online || !savingsScope) return;
+    if (!calendarReady || !online || !savingsScope) return;
     const check = ++goalCheck.current;
     setCheckingGoals(true);
     setCheckedScope(null);
@@ -124,10 +117,10 @@ function Plan({ timezone }: { timezone: string }) {
     } finally {
       if (check === goalCheck.current) setCheckingGoals(false);
     }
-  }, [online, reloadGoals, savingsScope]);
+  }, [calendarReady, online, reloadGoals, savingsScope]);
 
   useFocusEffect(useCallback(() => {
-    if (section !== 'goals' || goalLocation !== 'synced' || !online || !savingsScope) return;
+    if (!calendarReady || section !== 'goals' || goalLocation !== 'synced' || !online || !savingsScope) return;
     void refreshGoals();
     const hideGoals = () => {
       goalCheck.current += 1;
@@ -146,7 +139,7 @@ function Plan({ timezone }: { timezone: string }) {
       if (Platform.OS === 'web') document.removeEventListener('visibilitychange', onVisibility);
       hideGoals();
     };
-  }, [section, goalLocation, online, savingsScope, refreshGoals]));
+  }, [calendarReady, section, goalLocation, online, savingsScope, refreshGoals]));
 
   useEffect(() => {
     setVisited((previous) => previous.includes(section) ? previous : [...previous, section]);
@@ -154,7 +147,12 @@ function Plan({ timezone }: { timezone: string }) {
   }, [section, params.goalLocation]);
 
   const view = section === 'goals' ? `goals:${goalLocation ?? ''}` : section;
-  useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [view]);
+  const scrolledView = useRef(view);
+  useEffect(() => {
+    if (scrolledView.current === view) return;
+    scrolledView.current = view;
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [view]);
 
   function saveGoal(goal: SavingsGoal) {
     return workspace.update((previous) => {
@@ -242,7 +240,7 @@ function Plan({ timezone }: { timezone: string }) {
                   {goalLocation === 'synced' ? <Button label="Open local goals" variant="secondary" onPress={() => router.setParams({ goalLocation: 'local' })} className="self-start" /> : null}
                 </Card>
               ) : null}
-              {section === 'goals' && goalLocation === 'family' ? <FamilySavingsGoals /> : null}
+              {section === 'goals' && goalLocation === 'family' ? <FamilySavingsGoals userId={reader} householdId={householdId} /> : null}
               <View className={goalLocation === 'local' ? '' : 'hidden'} accessibilityElementsHidden={goalLocation !== 'local'} importantForAccessibility={goalLocation === 'local' ? 'auto' : 'no-hide-descendants'}>
                 {state && !workspace.error ? (
                   <SavingsGoals goals={workspace.localGoals} maxGoals={MAX_LOCAL_GOALS} today={today} saving={workspace.isSaving}
@@ -264,7 +262,7 @@ function Plan({ timezone }: { timezone: string }) {
                   {syncedGoalsOpened ? (
                     <SavingsGoals goals={workspace.sync.goals} today={today} saving={workspace.sync.saving} synced
                       contributionScope={workspace.sync.scope ?? undefined}
-                      active={focused && section === 'goals' && goalLocation === 'synced' && showSyncedGoals}
+                      active={focused && section === 'goals' && goalLocation === 'synced'} visible={showSyncedGoals}
                       onManageFunding={({ id }) => {
                         const goal = workspace.sync.goals.find((entry) => entry.id === id);
                         if (goal) setFundingOpened(goal);
@@ -283,7 +281,7 @@ function Plan({ timezone }: { timezone: string }) {
           ) : null}
           {visited.includes('debt') || section === 'debt' ? (
             <View className={section === 'debt' ? '' : 'hidden'} accessibilityElementsHidden={section !== 'debt'} importantForAccessibility={section === 'debt' ? 'auto' : 'no-hide-descendants'}>
-              <DebtPayoff today={today} active={section === 'debt'} mode={debtMode} onModeChange={setDebtMode} reviewedPortfolio={reviewedPortfolio}
+              <DebtPayoff today={today} active={calendarReady && section === 'debt'} mode={debtMode} onModeChange={setDebtMode} reviewedPortfolio={reviewedPortfolio}
                 onPortfolioChange={() => setDebtForecast((plan) => plan && isPortfolioDebtForecast(plan) ? null : plan)} onForecast={(plan) => {
                 setDebtForecast(plan);
                 router.setParams({ section: 'cashflow' });
@@ -293,7 +291,7 @@ function Plan({ timezone }: { timezone: string }) {
           {visited.includes('cashflow') || section === 'cashflow' ? (
             <View className={section === 'cashflow' ? '' : 'hidden'} accessibilityElementsHidden={section !== 'cashflow'} importantForAccessibility={section === 'cashflow' ? 'auto' : 'no-hide-descendants'}>
               <Text className="mb-3 text-sm text-ink-700 dark:text-ink-200">{state?.remember ? 'Scenarios saved on this device' : 'Scenarios last until you close or reload'}</Text>
-              <CashFlowWorkspace active={focused && section === 'cashflow'} today={today} scenarios={state?.scenarios ?? []}
+              <CashFlowWorkspace active={calendarReady && focused && section === 'cashflow'} today={today} scenarios={state?.scenarios ?? []}
                 debtPlan={debtForecast} onClearDebtPlan={() => setDebtForecast(null)} onEditDebtPlan={() => {
                   if (debtForecast) setDebtMode(reviewedPortfolio ? 'compare' : 'single');
                   router.setParams({ section: 'debt' });

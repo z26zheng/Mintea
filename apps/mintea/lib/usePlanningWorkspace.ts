@@ -20,6 +20,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from './auth';
+import { useHouseholdCalendar, useRequireHouseholdCalendar } from './householdCalendar';
 import { readDevicePlanningValue, removeDevicePlanningValue, writeDevicePlanningValue, type PlanStorage } from './planningStorage';
 
 export const MAX_LOCAL_GOALS = 5;
@@ -103,10 +104,11 @@ export function useBudgetDeviceGoals(userId: string, householdId: string) {
   const subscribe = useCallback((onChange: () => void) => client.getQueryCache().subscribe(onChange), [client]);
   const snapshot = useCallback(() => client.getQueryData<PlanningWorkspace>(planningKey(userId)), [client, userId]);
   const active = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const calendar = useHouseholdCalendar();
   const stored = useQuery({
     queryKey: ['budget-device-goals', userId, householdId],
     queryFn: async () => (await loadWorkspace(userId, householdId, false)).goals,
-    enabled: !active,
+    enabled: (calendar?.ready ?? true) && !active,
     networkMode: 'always',
     gcTime: 0,
   });
@@ -133,20 +135,24 @@ export async function preparePlanningForFamilyJoin(
 export function usePlanningWorkspace() {
   const { client, session } = useAuth();
 
+  const calendar = useHouseholdCalendar();
+  const requireCalendar = useRequireHouseholdCalendar();
+  const calendarReady = calendar?.ready ?? true;
   const userId = session?.user.id;
-  const profile = useQuery({
+  const workspaceProfile = useQuery({
     queryKey: [...queryKeys.profile, userId],
     queryFn: () => fetchProfile(client),
-    enabled: !!userId,
+    enabled: !calendar && !!userId,
     staleTime: 5 * 60 * 1000,
   });
+  const profile = calendar?.profile ?? workspaceProfile;
   const householdId = userId && profile.data?.id === userId ? profile.data.household_id : undefined;
   const key = planningKey(userId);
   const storageKey = userId && householdId ? personalStorageKey(userId) : undefined;
   const workspace = useQuery({
     queryKey: key,
     queryFn: () => loadWorkspace(userId!, householdId!),
-    enabled: !!storageKey,
+    enabled: calendarReady && !!storageKey,
     staleTime: 'static',
     // Category edits and other shell-wide invalidations should never reset an
     // active in-memory workspace. Native data is loaded at first access.
@@ -162,6 +168,7 @@ export function usePlanningWorkspace() {
     meta: { shareChanges: false },
     scope: { id: storageKey ?? 'unscoped-plans' },
     mutationFn: async (update: (previous: PlanningWorkspace) => PlanningWorkspace) => {
+      requireCalendar();
       if (!storageKey) throw new Error('Your workspace is still loading.');
       const previous = queryClient.getQueryData<PlanningWorkspace>(key) ?? EMPTY_WORKSPACE;
       const next = update(previous);
@@ -181,11 +188,11 @@ export function usePlanningWorkspace() {
   });
 
   const syncedKey = syncedSavingsGoalsKey(userId, householdId);
-  const syncScope = userId && householdId && profile.isSuccess && !profile.isPaused ? `${userId}:${householdId}` : null;
+  const syncScope = userId && householdId && (calendar || (profile.isSuccess && !profile.isPaused)) ? `${userId}:${householdId}` : null;
   const synced = useQuery({
     queryKey: syncedKey,
     queryFn: ({ signal }) => fetchSyncedSavingsGoals(client, householdId!, signal),
-    enabled: !!syncScope,
+    enabled: calendarReady && !!syncScope,
     retry: (attempt, error) => attempt < 1 && !isSavingsSyncUnavailable(error),
     refetchOnWindowFocus: true,
   });
@@ -193,6 +200,7 @@ export function usePlanningWorkspace() {
     networkMode: 'always',
     scope: { id: `${storageKey}.synced-goals` },
     mutationFn: async (change: SavingsChange) => {
+      requireCalendar();
       if (!syncScope) throw new Error('Your workspace is still loading.');
       if (!onlineManager.isOnline()) throw new Error('Connect to update your synced savings goals.');
       if (change.kind === 'save') return saveSyncedSavingsGoal(client, change.goal);
@@ -222,13 +230,13 @@ export function usePlanningWorkspace() {
       available: !!syncScope && synced.data !== undefined,
       loading: !!userId && (profile.isPending || (!!syncScope && synced.isPending)),
       paused: profile.isPaused || synced.isPaused,
-      loadError: profile.error ?? synced.error,
+      loadError: (calendar ? null : profile.error) ?? synced.error,
       reload: synced.refetch,
       mutate: syncChange.mutateAsync,
       saving: syncChange.isPending,
     },
     isPending: !!session && (profile.isPending || workspace.isPending),
-    error: profile.error ?? workspace.error,
+    error: (calendar ? null : profile.error) ?? workspace.error,
     retry: () => profile.isError ? profile.refetch() : workspace.refetch(),
     todayTimezone: profile.data?.timezone ?? 'UTC',
     canRemember: Platform.OS !== 'web',
