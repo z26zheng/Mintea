@@ -35,6 +35,8 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   const [appState, setAppState] = useState(AppState.currentState);
   const [identity, setIdentity] = useState<{ token: string; reader: PushReader } | null>(null);
   const [tap, setTap] = useState<Tap | null>(null);
+  // Native callbacks can supersede a lookup before React commits the new tap.
+  const latestTap = useRef<Tap | null>(null);
   const seen = useRef<string[]>([]);
   const snapshot = useSyncExternalStore(pushEnrollment.subscribe, pushEnrollment.getSnapshot);
 
@@ -45,6 +47,7 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   const authenticated = Boolean(reader && mfaStatus === 'ready' && queryViewer === userId &&
     !isRecoveringPassword && access?.managed && access.status === 'ready');
   const unlocked = Boolean(userId && lock && !deviceLockCoversSession(lock, userId));
+  const getLockSnapshot = lock?.getSnapshot;
   const foreground = appState === 'active';
   const monitor = access?.monitor;
   const revision = access?.revision;
@@ -107,7 +110,9 @@ export function NativePushProvider({ children }: PropsWithChildren) {
       const id = pushDeliveryId(response.notification.request.content.data);
       if (!id || !deviceId || seen.current.includes(id)) return;
       seen.current = [...seen.current.slice(-31), id];
-      setTap({ id, deviceId, expiresAt: Date.now() + PUSH_TAP_TTL_MS });
+      const nextTap = { id, deviceId, expiresAt: Date.now() + PUSH_TAP_TTL_MS };
+      latestTap.current = nextTap;
+      setTap(nextTap);
     }
     const subscription = Notifications.addNotificationResponseReceivedListener(receive);
     const cached = Notifications.getLastNotificationResponse();
@@ -118,22 +123,28 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!pushProjectId || !identityKnown || !snapshot.loaded || (deviceId && samePushReader(reader, binding))) return;
     Notifications.clearLastNotificationResponse();
+    latestTap.current = null;
     setTap(null);
   }, [binding, deviceId, identityKnown, reader, snapshot.loaded]);
 
   useEffect(() => {
     if (!tap) return;
-    const timeout = setTimeout(() => setTap((latest) => latest === tap ? null : latest),
-      Math.max(0, tap.expiresAt - Date.now()));
+    const timeout = setTimeout(() => {
+      if (latestTap.current !== tap) return;
+      latestTap.current = null;
+      setTap(null);
+    }, Math.max(0, tap.expiresAt - Date.now()));
     return () => clearTimeout(timeout);
   }, [tap]);
 
   useEffect(() => {
-    if (!tap || !mayRoute || !monitor || !reader || tap.deviceId !== deviceId || !samePushReader(reader, binding)) return;
+    if (!tap || !mayRoute || !monitor || !reader || !getLockSnapshot ||
+      tap.deviceId !== deviceId || !samePushReader(reader, binding)) return;
     let canceled = false;
-    const canNavigate = () => !canceled && AppState.currentState === 'active' &&
+    const canNavigate = () => !canceled && latestTap.current === tap && AppState.currentState === 'active' &&
       live.current.mayRoute && live.current.monitor === monitor && live.current.revision === revision &&
       monitor.getSnapshot().status === 'ready' && monitor.getSnapshot().revision === revision &&
+      !deviceLockCoversSession(getLockSnapshot(), reader.userId) &&
       samePushReader(live.current.reader, reader) && Date.now() < tap.expiresAt &&
       pushEnrollment.getSnapshot().binding?.phase === 'active' && pushEnrollment.getSnapshot().binding?.id === tap.deviceId;
 
@@ -143,13 +154,14 @@ export function NativePushProvider({ children }: PropsWithChildren) {
       const { data, error } = await withPushTimeout((signal) =>
         client.rpc('open_native_push_delivery', { p_id: tap.id, p_device_id: tap.deviceId }).abortSignal(signal));
       if (!canNavigate()) return;
-      setTap((latest) => latest === tap ? null : latest);
+      latestTap.current = null;
+      setTap(null);
       if (error) return;
       if (data === 'review') router.navigate('/review');
       if (data === 'alerts') router.navigate('/(tabs)/notifications');
     })().catch(() => {});
     return () => { canceled = true; };
-  }, [binding, client, deviceId, mayRoute, monitor, reader, revision, router, tap]);
+  }, [binding, client, deviceId, getLockSnapshot, mayRoute, monitor, reader, revision, router, tap]);
 
   const canEnable = authenticated && unlocked && foreground && Boolean(pushProjectId);
   function enable() {
