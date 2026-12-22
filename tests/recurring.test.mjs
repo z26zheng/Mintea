@@ -136,6 +136,20 @@ test('supports weekly, biweekly and quarterly spacing without duplicates', () =>
   );
 });
 
+test('a one-time bill stays available for correction after its due date leaves the calendar window', () => {
+  const date = '2025-09-16';
+  const plan = { id: 'bill', name: 'Hearth', account_id: null, currency: 'USD', cadence: 'once',
+    amount_cents: 1299, anchor_date: date, state: 'tracked', evidence_ids: [] };
+  for (const status of ['paid', 'skipped']) {
+    const override = { bill_id: plan.id, nominal_date: date, moved_date: null, ignored_payment_ids: [], status };
+    const workspace = buildRecurringWorkspace({ plans: [plan], overrides: [override], ledger: [], accounts: [],
+      detected: [], today: '2026-12-21' });
+    assert.deepEqual(workspace.events.map(({ date, status }) => [date, status]), [[date, status]]);
+    assert.deepEqual(workspace.overdue, []);
+    assert.deepEqual(workspace.upcoming, []);
+  }
+});
+
 test('a reviewed estimate keeps the account and all dated charges even if the oldest payment ID stays the same', () => {
   const [recording] = detect(series(['2026-10-31', '2026-11-30', '2026-12-31']), '2027-01-01');
   const reviewed = { ...recording, plan: null };

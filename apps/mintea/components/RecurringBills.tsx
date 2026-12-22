@@ -266,7 +266,7 @@ function BillDetails({
               ) : null}
             </>
           ) : event.status === 'paid' || event.status === 'skipped' ? (
-            <BillActionButton label="Undo status" onPress={() => onStatus(event, 'expected')} disabled={isSaving} />
+            <BillActionButton label={event.status === 'paid' ? 'Undo mark paid' : 'Undo skip'} onPress={() => onStatus(event, 'expected')} disabled={isSaving} />
           ) : event.paymentId ? (
             <BillActionButton label="Not this payment" onPress={() => onMatch(event, true)} disabled={isSaving} />
           ) : null}
@@ -429,12 +429,17 @@ function BillRow({
   );
 }
 
-export function BillEvents({ events, today, agenda = false, hideDateHeading = false, completeHistory = true, onDismiss, ...actions }: {
+function billEventKey(event: BillEvent) {
+  return `${event.bill.id}-${event.nominalDate}-${event.paymentId ?? ''}`;
+}
+
+export function BillEvents({ events, today, agenda = false, hideDateHeading = false, completeHistory = true, onDismiss, initialExpanded, ...actions }: {
   events: BillEvent[]; today: IsoDate; agenda?: boolean; hideDateHeading?: boolean; completeHistory?: boolean;
   onDismiss?: (event: BillEvent) => void;
+  initialExpanded?: BillEvent | undefined;
 } & BillActions) {
   const compact = useCompactBillRows();
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(initialExpanded ? billEventKey(initialExpanded) : null);
   const days = new Map<IsoDate, BillEvent[]>();
   for (const event of events) {
     const list = days.get(event.date) ?? [];
@@ -452,7 +457,7 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
             </Text>
           ) : null}
           {items.map((event, index) => {
-            const key = `${event.bill.id}-${event.nominalDate}-${event.paymentId ?? ''}`;
+            const key = billEventKey(event);
             return (
               <View key={key} className={index ? 'border-t border-ink-100 dark:border-ink-800' : ''}>
                 <BillRow

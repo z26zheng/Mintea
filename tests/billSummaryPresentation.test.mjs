@@ -179,3 +179,29 @@ test('expanded Upcoming, Calendar, and Manage rows expose one wrapping cancellat
   }
   expandedAt = undefined;
 });
+
+test('Calendar can open a particular payment’s Undo action among two occurrences on the same date', () => {
+  dimensions = { width: 360, fontScale: 1 };
+  const date = '2026-12-21';
+  const bill = { id: 'music', name: 'Music', currency: 'USD', cadence: 'weekly', payments: [],
+    estimatedAmountCents: 1000, plan: { classification: 'bill', state: 'tracked' } };
+  const paid = { bill, date, nominalDate: date, amountCents: 1000, status: 'paid' };
+  const skipped = { ...paid, nominalDate: '2026-12-14', status: 'skipped' };
+  const controls = [];
+  const statuses = [];
+  function visit(value) {
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (!value?.props) return;
+    if (typeof value.type === 'function') return visit(value.type(value.props));
+    if (value.type === 'Pressable') controls.push(value.props);
+    visit(value.props.children);
+  }
+  visit(components.BillEvents({ events: [paid, skipped], today: date, initialExpanded: skipped,
+    priceReviewFor: () => undefined, onStatus: (...args) => statuses.push(args) }));
+  assert.deepEqual(controls.filter(({ 'aria-expanded': expanded }) => expanded !== undefined)
+    .map(({ 'aria-expanded': expanded }) => expanded), [false, true]);
+  const undo = controls.filter(({ children }) => children?.props?.children === 'Undo skip');
+  assert.equal(undo.length, 1);
+  undo[0].onPress();
+  assert.deepEqual(statuses, [[skipped, 'expected']]);
+});

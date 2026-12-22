@@ -75,6 +75,8 @@ const GROUPS = [
 ] as const;
 type BillGroup = (typeof GROUPS)[number]['value'];
 type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; nominalDate: string } };
+type PaymentTarget = { scope: string; billId: string; nominalDate: string };
+type PaymentFeedback = { message: string; target: PaymentTarget; status: 'paid' | 'skipped' };
 type Dialog =
   | { kind: 'schedule'; title: string; input: BillPlanInput; id?: string; editedAt?: string; estimate?: VisibleBill; draftVersion?: number }
   | { kind: 'move'; event: BillEvent; fromReview?: boolean }
@@ -154,6 +156,9 @@ export default function Bills() {
   const manageSearchInput = useRef<TextInput>(null);
   const [monthChoice, setMonthChoice] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [calendarPayment, setCalendarPayment] = useState<{
+    target: PaymentTarget; previousMonth: string | null; previousDay: string | null;
+  } | null>(null);
   const [requestedSubscription, setRequestedSubscription] = useState<SubscriptionTarget>();
   const [returnSubscription, setReturnSubscription] = useState<SubscriptionTarget | null>(null);
   const [annualReviews, setAnnualReviews] = useState<{ scope: string; keys: ReadonlySet<string> } | null>(null);
@@ -166,7 +171,7 @@ export default function Bills() {
     () => ({ scope: '', values: new Map() }),
   );
   const [moveDate, setMoveDate] = useState('');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | PaymentFeedback | null>(null);
   const [dismissed, setDismissed] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
   const [showOtherPastDue, setShowOtherPastDue] = useState(false);
   const [showAllOverdueEstimates, setShowAllOverdueEstimates] = useState(false);
@@ -189,6 +194,13 @@ export default function Bills() {
 
   const data = recurring.data;
   const reviewScope = recurring.reviewScope;
+  const paymentFeedback = typeof feedback !== 'string' && feedback?.target.scope === reviewScope ? feedback : null;
+  const feedbackMessage = typeof feedback === 'string' ? feedback : paymentFeedback?.message;
+  const reviewablePayment = paymentFeedback && focused && !recurring.isError && mode === 'upcoming' ? data?.events.find((event) =>
+    event.bill.plan?.id === paymentFeedback.target.billId && event.nominalDate === paymentFeedback.target.nominalDate &&
+    event.status === paymentFeedback.status) : undefined;
+  const paymentLink = mode === 'calendar' && calendarPayment?.target.scope === reviewScope ? calendarPayment : null;
+  const selectedPayment = paymentLink?.target;
   const manageSearchValue = manageSearch?.scope === reviewScope ? manageSearch.value : '';
   const manageSearchTerm = manageSearchValue.trim().normalize('NFKC').toLowerCase();
   const matchesBillName = (bills: VisibleBill[]) => manageSearchTerm
@@ -256,6 +268,8 @@ export default function Bills() {
     setAnnualReviews((previous) => previous?.scope === reviewScope ? previous : null);
     setPriceReviews((previous) => previous?.scope === reviewScope ? previous : null);
     setDuplicateReviews((previous) => previous?.scope === reviewScope ? previous : null);
+    setCalendarPayment((previous) => previous?.target.scope === reviewScope ? previous : null);
+    setFeedback((previous) => typeof previous === 'string' || previous?.target.scope === reviewScope ? previous : null);
   }, [reviewScope]);
   useEffect(() => {
     if (!dialogAccountUnavailable || recurring.isSaving || opened?.scope !== reviewScope) return;
@@ -278,7 +292,22 @@ export default function Bills() {
     });
     return () => cancelAnimationFrame(frame);
   }, [focused, dialog, cancellationFocus, reviewScope]);
-  useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [mode]);
+  useEffect(() => {
+    scroll.current?.scrollTo({ y: 0, animated: false });
+    if (mode !== 'calendar') setCalendarPayment(null);
+  }, [mode]);
+  useEffect(() => {
+    if (!focused || mode !== 'upcoming' || !paymentFeedback) return;
+    const frame = requestAnimationFrame(() => {
+      if (!savedNotice.current) return;
+      if (Platform.OS === 'web') savedNotice.current.focus();
+      else {
+        scroll.current?.scrollTo({ y: 0, animated: false });
+        AccessibilityInfo.sendAccessibilityEvent(savedNotice.current, 'focus');
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focused, mode, paymentFeedback]);
   useEffect(() => {
     if (!savingsTarget || savingsIssue !== 'changed') return;
     setSavingsDrafts((previous) => {
@@ -329,6 +358,7 @@ export default function Bills() {
       setFeedback(missing && completeHistory ? (exact ? 'Could not verify that bill and due date. Review the current calendar.'
         : 'This date is no longer in your upcoming bills. Review the current calendar.') : null);
       setReturnSubscription(null);
+      setCalendarPayment(null);
       setMode('calendar');
       scroll.current?.scrollTo({ y: 0, animated: false });
       if (selected) requestAnimationFrame(() => {
@@ -377,6 +407,7 @@ export default function Bills() {
     const statement = data.events.find(({ bill }) => bill.id === fromStatement && isCardStatementPlan(bill.plan));
     router.setParams({ fromStatement: undefined });
     setReturnSubscription(null);
+    setCalendarPayment(null);
     setMode('calendar');
     if (statement) {
       setMonthChoice(statement.date.slice(0, 7) + '-01');
@@ -433,7 +464,7 @@ export default function Bills() {
     setOpened((previous) => closeBillDialog(previous, reviewScope, activeDialog?.id));
   }
 
-  async function change(input: Parameters<typeof recurring.change>[0], message: string, close = false) {
+  async function change(input: Parameters<typeof recurring.change>[0], message: string | PaymentFeedback, close = false) {
     if (changing.current || recurring.isSaving || recurring.isError || !recurring.hasScope) return false;
     changing.current = true;
     setFeedback(null);
@@ -474,12 +505,43 @@ export default function Bills() {
   }
 
   function setStatus(event: BillEvent, status: 'expected' | 'paid' | 'skipped', fromReview = false) {
+    if (!event.bill.plan) return;
+    const message = status === 'paid' ? 'Marked paid.' : status === 'skipped' ? 'Skipped this due date.' : 'Restored the due date.';
     void change({
       change: 'occurrence', event, status, fromReview,
       movedDate: event.override?.moved_date ?? null,
-    }, status === 'paid' ? 'Marked paid. See it in the calendar.'
-      : status === 'skipped' ? 'Skipped this due date.'
-        : 'Restored the due date.');
+    }, status !== 'expected' && mode === 'upcoming' ? {
+      message, status, target: { scope: reviewScope, billId: event.bill.plan.id, nominalDate: event.nominalDate },
+    } : message);
+  }
+
+  function showUpdatedPayment() {
+    if (!paymentFeedback || !reviewablePayment) return;
+    setCalendarPayment({ target: paymentFeedback.target, previousMonth: monthChoice, previousDay: selectedDay });
+    setReturnSubscription(null);
+    setMonthChoice(`${reviewablePayment.date.slice(0, 7)}-01`);
+    setSelectedDay(reviewablePayment.date);
+    setFeedback(null);
+    setMode('calendar');
+    requestAnimationFrame(() => {
+      if (!agendaHeading.current) return;
+      if (Platform.OS === 'web') agendaHeading.current.focus();
+      else AccessibilityInfo.sendAccessibilityEvent(agendaHeading.current, 'focus');
+    });
+  }
+
+  function returnToUpcoming() {
+    if (!paymentLink || calendarPhase === 'saving') return;
+    if (calendarPhase === 'checking') cancelCalendar();
+    setMonthChoice(paymentLink.previousMonth);
+    setSelectedDay(paymentLink.previousDay);
+    setCalendarPayment(null);
+    setMode('upcoming');
+    requestAnimationFrame(() => {
+      if (!upcomingHeading.current) return;
+      if (Platform.OS === 'web') upcomingHeading.current.focus();
+      else AccessibilityInfo.sendAccessibilityEvent(upcomingHeading.current, 'focus');
+    });
   }
 
   function editBill(bill: VisibleBill, navigation: BillDialogNavigation = 'new') {
@@ -545,6 +607,7 @@ export default function Bills() {
     if (!data?.events.some((event) => event.bill.id === bill.id && event.date === date && event.status === 'expected' &&
         (!nominalDate || event.nominalDate === nominalDate))) return;
     setReturnSubscription({ id: bill.id, scope: reviewScope, charge: nominalDate ? { date, nominalDate } : undefined });
+    setCalendarPayment(null);
     setMonthChoice(date.slice(0, 7) + '-01');
     setSelectedDay(date);
     setMode('calendar');
@@ -687,10 +750,14 @@ export default function Bills() {
             <ErrorNotice message={recurring.offline ? 'Connect to refresh your bill schedules.' : 'Could not load your bill schedules.'} onRetry={() => void recurring.refetch()} />
           ) : null}
           {!dialog && recurring.saveError ? <ErrorNotice message={recurring.saveError.message} /> : null}
-          {feedback ? (
-            <Text ref={savedNotice} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite" className="rounded-xl border border-mint-200 bg-mint-50 p-3 text-sm text-mint-900 dark:border-mint-800 dark:bg-mint-950 dark:text-mint-100">
-              {feedback}
-            </Text>
+          {feedbackMessage ? (
+            <View className="flex-row flex-wrap items-center gap-2 rounded-xl border border-mint-200 bg-mint-50 px-3 py-2 dark:border-mint-800 dark:bg-mint-950">
+              <Text ref={savedNotice} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite" className="min-w-0 shrink py-1 text-sm text-mint-900 dark:text-mint-100">
+                {feedbackMessage}
+              </Text>
+              {reviewablePayment ? <Button label="Review payment" variant="secondary" onPress={showUpdatedPayment}
+                accessibilityLabel={`Review ${reviewablePayment.bill.name} payment for ${formatFullDate(reviewablePayment.date)}`} /> : null}
+            </View>
           ) : null}
 
           {data && !recurring.isError ? (
@@ -704,6 +771,10 @@ export default function Bills() {
                     accessibilityState={{ selected: mode === value }}
                     aria-pressed={mode === value}
                     onPress={() => {
+                      if (value === 'upcoming' && paymentLink) {
+                        returnToUpcoming();
+                        return;
+                      }
                       if (value !== 'calendar' && calendarPhase === 'checking') cancelCalendar();
                       if (value === 'subscriptions' && mode !== value) setRequestedSubscription(undefined);
                       if (value !== 'calendar' || mode !== 'calendar') setReturnSubscription(null);
@@ -980,7 +1051,13 @@ export default function Bills() {
                                   setReturnSubscription(null);
                                   setMode('subscriptions');
                                 }} disabled={calendarPhase === 'saving'} /> : null}
-                              {selectedEvents.length ? <BillEvents events={selectedEvents} today={data.today} completeHistory={completeHistory}
+                              {selectedPayment ? <Button className="mb-2 ml-4 self-start" label="Return to Upcoming" variant="ghost"
+                                onPress={returnToUpcoming}
+                                disabled={calendarPhase === 'saving'} /> : null}
+                              {selectedEvents.length ? <BillEvents key={selectedPayment ? `${selectedPayment.billId}:${selectedPayment.nominalDate}` : undefined}
+                                initialExpanded={selectedPayment ? selectedEvents.find((event) =>
+                                  event.bill.plan?.id === selectedPayment.billId && event.nominalDate === selectedPayment.nominalDate) : undefined}
+                                events={selectedEvents} today={data.today} completeHistory={completeHistory}
                                 hideDateHeading={Boolean(activeDay)} {...actions} /> : completeHistory || (mode === 'calendar' && activeDay) ? (
                                 <View className="items-start gap-2 px-4 pb-4 sm:px-5">
                                   {completeHistory ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
@@ -1043,7 +1120,7 @@ export default function Bills() {
             <Fragment key={id}>
               {dialog.kind === 'assisted-history' ? (
                 <AssistedBillHistory key={dialog.initialId ?? reviewScope} initialId={dialog.initialId} close={closeDialog} visible={active && canShowRequests}
-                  backLabel={backLabel} notice={active ? feedback : null}
+                  backLabel={backLabel} notice={active ? feedbackMessage : null}
                   titleFor={(id) => data?.tracked.find(({ plan }) => plan?.id === id)?.name}
                   canReviewSchedule={(item) => Boolean(scheduleForRequest(item))}
                   reviewSchedule={(item) => {

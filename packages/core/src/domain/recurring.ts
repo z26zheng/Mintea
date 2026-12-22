@@ -1018,8 +1018,8 @@ export function buildRecurringWorkspace({
     for (const nominalDate of dates) {
       const override = storedOverrides.get(nominalDate);
       const date = override?.moved_date ?? nominalDate;
-      const olderUnresolvedOneTime = plan.cadence === 'once' && (override?.status ?? 'expected') === 'expected';
-      if (date > range.end || (date < range.start && !olderUnresolvedOneTime)) continue;
+      // Keep one-time reminders reachable after marking paid or skipped, even if they were already overdue for a year.
+      if (date > range.end || (date < range.start && plan.cadence !== 'once')) continue;
       const expectedAmount = occurrenceMatchAmount(plan, nominalDate);
       const event: BillEvent = {
         bill, nominalDate, date, override,

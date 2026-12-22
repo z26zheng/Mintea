@@ -289,6 +289,79 @@ test('Calendar recovers verified December payments and only shows an empty state
   assert.match(ui.render().text, /No payments shown this month/);
 });
 
+test('paid and skipped confirmations open the exact updated occurrence and return to the previous Upcoming window', async () => {
+  const date = '2026-12-26';
+  const due = { bill, date, nominalDate: plan.anchor_date, status: 'expected', amountCents: plan.amount_cents };
+  const other = { ...due, nominalDate: '2026-12-24' };
+  for (const status of ['paid', 'skipped']) {
+    const wide = status === 'paid';
+    const ui = workspace({ historyStatus: 'ready', bills: [bill], events: [other, due], width: wide ? 1440 : 393 });
+    if (wide) {
+      ui.render().all('View').find(({ onLayout }) => onLayout).onLayout({ nativeEvent: { layout: { width: 1120 } } });
+      ui.render().find('BillCalendar').onSelect(today);
+    }
+    const pending = Promise.withResolvers();
+    const saved = { ...due, status, override: { moved_date: date, updated_at: 'saved-revision' } };
+    const changes = [];
+    ui.result.change = (change) => {
+      changes.push(change);
+      return pending.promise;
+    };
+    ui.render().find('BillSummary').onDays(7);
+    ui.render().find('BillEvents').onStatus(due, status);
+    assert.equal(ui.render().find('Button', 'Review payment'), undefined);
+    ui.data.upcoming = [other];
+    ui.data.events = [other, saved];
+    pending.resolve();
+    await pending.promise;
+
+    const confirmation = ui.render();
+    const announcement = {};
+    confirmation.find('Text', status === 'paid' ? 'Marked paid.' : 'Skipped this due date.').ref.current = announcement;
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [[announcement, 'focus']]);
+    const review = confirmation.find('Button', 'Review payment');
+    assert.match(review.accessibilityLabel, /Review Phone payment for .*December 26/);
+    review.onPress();
+    const calendarPage = ui.render();
+    assert.equal(calendarPage.find('Pressable', 'Calendar')['aria-pressed'], true);
+    assert.equal(calendarPage.find('BillCalendar').selected, date);
+    const calendarHeading = {};
+    calendarPage.find('Text', dates.formatFullDate(date)).ref.current = calendarHeading;
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents.at(-1), [calendarHeading, 'focus']);
+    const rows = calendarPage.find('BillEvents');
+    assert.deepEqual(rows.events, [other, saved]);
+    assert.equal(rows.initialExpanded, saved);
+    rows.onStatus(rows.initialExpanded, 'expected');
+    await pending.promise;
+    assert.deepEqual(changes.map(({ event, status }) => [event, status]), [[due, status], [saved, 'expected']]);
+
+    const returnPage = ui.render();
+    const returnButton = wide ? returnPage.find('Pressable', 'Upcoming') : returnPage.find('Button', 'Return to Upcoming');
+    returnButton.onPress();
+    assert.equal(ui.render().find('Pressable', 'Upcoming')['aria-pressed'], true);
+    assert.equal(ui.render().find('BillSummary').days, 7);
+    if (wide) assert.equal(ui.render().find('BillCalendar').selected, today);
+  }
+});
+
+test('the payment confirmation is scoped and drops a shortcut when the reviewed status changes', async () => {
+  const due = { bill, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: plan.amount_cents };
+  const ui = workspace({ historyStatus: 'ready', bills: [bill], events: [due] });
+  ui.result.change = async () => {
+    ui.data.events = [{ ...due, status: 'paid' }];
+    ui.data.upcoming = [];
+  };
+  ui.render().find('BillEvents').onStatus(due, 'paid');
+  await Promise.resolve();
+  assert.ok(ui.render().find('Button', 'Review payment'));
+  ui.data.events = [due];
+  assert.equal(ui.render().find('Button', 'Review payment'), undefined);
+  ui.result.reviewScope = 'someone-else.home';
+  assert.doesNotMatch(ui.render().text, /Marked paid\./);
+});
+
 test('Upcoming uses its summary status alone and Manage preserves verified schedules', () => {
   const ui = workspace({ bills: [bill] });
   ui.result.reviewError = Error('Other evidence unavailable');
