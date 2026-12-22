@@ -34,6 +34,9 @@ export function useBudgetPurchase(active: boolean, today: string): BudgetPurchas
   const { credentialScope, mfaStatus } = useAuth();
   const calendar = useHouseholdCalendar();
   const refetch = calendar?.profile.refetch;
+  // Read this on the first render. If the server returns the same profile,
+  // Query may only notify subscribers that already observed the fetch status.
+  const profileFetching = calendar?.profile.isFetching;
   const userId = calendar?.profile.data.id;
   const householdId = calendar?.profile.data.household_id;
   const timezone = calendar?.profile.data.timezone;
@@ -76,7 +79,7 @@ export function useBudgetPurchase(active: boolean, today: string): BudgetPurchas
   }, [allowed, request, credentialScope, refetch]);
 
   const scope = userId && householdId && timezone ? { userId, householdId, timezone, today } : null;
-  const offer = allowed && request && request === verifiedRequest && credentialScope && scope && !calendar?.profile.isFetching &&
+  const offer = allowed && request && request === verifiedRequest && credentialScope && scope && !profileFetching &&
     tryToIsoDateInTimeZone(new Date(), scope.timezone) === today ? readBudgetPurchase(request, credentialScope, scope) : null;
   const visibleRequest = offer ? request : null;
   useLayoutEffect(() => {

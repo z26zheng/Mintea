@@ -90,7 +90,10 @@ test('cold Plan entry waits for the current profile and survives a copied creden
     '../../lib/budgetPurchaseHandoff': handoff,
     '../../lib/householdCalendar': { useHouseholdCalendar: () => calendar },
   };
+  let trackingFetch = false;
+  let fetching = true;
   const calendar = { ready: true, requireCurrent() {}, profile: { data: { ...profile, household_id: 'stale-cache' },
+    get isFetching() { trackingFetch = true; return fetching; },
     refetch: ({ cancelRefetch }) => {
       assert.equal(cancelRefetch, false);
       return new Promise((resolve) => reads.push(resolve));
@@ -109,6 +112,9 @@ test('cold Plan entry waits for the current profile and survives a copied creden
 
   stageBudgetPurchase(owner, scope, 725);
   assert.equal(render().status, 'checking');
+  // TanStack Query only notifies the parent about properties observed while
+  // fetching. An unchanged profile can settle before the verification callback.
+  assert.equal(trackingFetch, true);
   credential = transitionCredential(credential, 'SIGNED_IN', { ...session, user: { ...session.user } });
   assert.equal(render().status, 'checking');
   assert.equal(reads.length, 1);
@@ -128,6 +134,8 @@ test('cold Plan entry waits for the current profile and survives a copied creden
   await Promise.resolve();
   assert.equal(render().status, 'checking');
   calendar.profile.data = profile;
+  assert.equal(render().status, 'checking');
+  fetching = false;
   const offer = render();
   assert.equal(offer.amountCents, 999);
   assert.equal(offer.take('CAD'), null);
