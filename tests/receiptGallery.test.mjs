@@ -91,7 +91,7 @@ function gallery({ initiallyAdding = false, read, prepare = async () => ({}), do
       uploadGalleryReceipt: async (...args) => { calls.push(args.slice(1)); },
       downloadTransactionReceipt: (_client, id) => {
         calls.push(['download', id]);
-        return download ? download() : Promise.resolve(new Blob([bytes]));
+        return download ? download(id) : Promise.resolve(new Blob([bytes]));
       },
       receiptFileName: ({ id }) => `${id}.jpg`,
     },
@@ -200,6 +200,26 @@ test('a downloaded receipt cannot be shared after the account access revision ch
   download.resolve(new Blob(['receipt']));
   await pending;
   assert.deepEqual(view.calls, [['download', receipt.id]]);
+});
+
+test('only the most recent open request can choose the receipt preview', async () => {
+  const items = ['first', 'second'].map((id) => ({ id, description: 'Parking', content_type: 'image/jpeg',
+    state: 'available', size_bytes: 6, created_at: '2026-12-21' }));
+  const downloads = { first: Promise.withResolvers(), second: Promise.withResolvers() };
+  const previews = [];
+  const view = gallery({ items, download: (id) => downloads[id].promise, prepare: async (file) => { previews.push(file); return {}; } });
+  view.connect();
+  const get = view.render();
+  get('Button', 'Open', 0).onPress();
+  get('Button', 'Open', 1).onPress();
+  const second = new Blob(['second']);
+  downloads.second.resolve(second);
+  await downloads.second.promise;
+  view.render();
+  downloads.first.resolve(new Blob(['first']));
+  await downloads.first.promise;
+  view.render();
+  assert.deepEqual(previews, [second]);
 });
 
 test('a paused receipt gallery shows reconnect feedback instead of indefinite loading', () => {

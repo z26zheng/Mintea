@@ -149,8 +149,10 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const offline = !online || receipts.isPaused;
   const canUpload = canAttach && !offline && receipts.isSuccess && !receipts.isFetching;
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };
-  function fileRequestIsCurrent() {
-    const requestRevision = fileRequestRevision.current;
+  function startFileRequest() {
+    // A second tap can arrive before disabled controls render. Only the
+    // newest open or share action may disclose the downloaded file.
+    const requestRevision = ++fileRequestRevision.current;
     return () => {
       const access = monitor?.getSnapshot();
       return mounted.current && requestRevision === fileRequestRevision.current && navigation.isFocused() &&
@@ -171,7 +173,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     networkMode: 'always',
     meta: { shareChanges: false },
     mutationFn: async (receipt: TransactionReceiptRow) => {
-      const isCurrent = fileRequestIsCurrent();
+      const isCurrent = startFileRequest();
       if (!isCurrent()) return;
       const file = await downloadTransactionReceipt(client, receipt.id);
       if (isCurrent()) setPanel({ kind: 'preview', receipt, file });
@@ -184,7 +186,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     meta: { shareChanges: false },
     mutationFn: async (receipt: TransactionReceiptRow) => {
       // Recheck access before releasing another copy to the device.
-      const isCurrent = fileRequestIsCurrent();
+      const isCurrent = startFileRequest();
       if (!isCurrent()) return;
       const file = await downloadTransactionReceipt(client, receipt.id);
       if (isCurrent()) await saveReceiptFile(receiptFileName(receipt), file, receipt.content_type, isCurrent);

@@ -20,6 +20,10 @@ export const canUseReceiptFiles = true;
 // Earlier Android camera intents require broad storage access. File and
 // system photo selection still work without this permission.
 export const canCaptureReceipt = Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) >= 29);
+// The image manipulator decodes before resizing. Use the same source bounds
+// as receipt recognition before asking it to load a selected photo.
+const maxReceiptPhotoEdge = 12_000;
+const maxReceiptPhotoPixels = 50_000_000;
 
 async function readReceipt(copy: File, name: string, mime?: string): Promise<PickedReceiptFile> {
   checkFileSize(copy.size, receiptFileSizeLimit, 'receipt');
@@ -78,21 +82,32 @@ export async function pickReceiptFile(source: ReceiptSource = 'file'): Promise<P
     if (!permission.granted) throw new Error('Camera access is off. Allow it in Settings or choose a photo or file.');
   }
   const options: ImagePicker.ImagePickerOptions = {
-    mediaTypes: ['images'], allowsEditing: false, quality: 1, exif: false, base64: false,
+    mediaTypes: ['images'], allowsEditing: false, allowsMultipleSelection: false, quality: 1, exif: false, base64: false,
   };
   const result = await (source === 'camera'
     ? ImagePicker.launchCameraAsync(options)
     : ImagePicker.launchImageLibraryAsync(options)
   ).catch(() => { throw new Error('Could not open photos or the camera. Choose a receipt file instead.'); });
   if (result.canceled) return null;
-  const [asset] = result.assets;
-  if (!asset) return null;
   try {
-    return await preparePhoto(asset);
-  } catch {
-    throw new Error('Could not prepare that photo. Try a smaller image or choose a file up to 5 MB.');
+    const [asset] = result.assets;
+    if (!asset || result.assets.length !== 1 || (asset.type && asset.type !== 'image')) {
+      throw new Error('Choose one receipt photo.');
+    }
+    const { width, height } = asset;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      throw new Error('Could not check this photo’s size. Choose another photo or pick it as a file.');
+    }
+    if (width > maxReceiptPhotoEdge || height > maxReceiptPhotoEdge || width * height > maxReceiptPhotoPixels) {
+      throw new Error('This photo is too large to prepare. Crop it or choose a smaller picture.');
+    }
+    try {
+      return await preparePhoto(asset);
+    } catch {
+      throw new Error('Could not prepare that photo. Try a smaller image or choose a file up to 5 MB.');
+    }
   } finally {
-    discardPickerCopy(asset.uri);
+    for (const { uri } of result.assets) discardPickerCopy(uri);
   }
 }
 

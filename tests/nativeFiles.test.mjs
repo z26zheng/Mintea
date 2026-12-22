@@ -47,8 +47,13 @@ const fakes = {
     };`,
   'expo-document-picker': 'export const getDocumentAsync = async (options) => { d.lastOptions = options; return d.picker; };',
   'expo-file-system': 'export const { File, Directory } = d; export const Paths = { cache: d.cache };',
-  'expo-image-picker': 'export const requestCameraPermissionsAsync = async () => ({ granted: false });',
-  'expo-image-manipulator': 'export const ImageManipulator = {}; export const SaveFormat = {};',
+  'expo-image-picker': `export const requestCameraPermissionsAsync = async () => {
+      d.photoCalls?.push('camera permission'); return { granted: d.cameraGranted ?? false };
+    };
+    export const launchCameraAsync = async (options) => { d.photoCalls.push(['camera', options]); return d.photoPicker; };
+    export const launchImageLibraryAsync = async (options) => { d.photoCalls.push(['photos', options]); return d.photoPicker; };`,
+  'expo-image-manipulator': `export const ImageManipulator = { manipulate: (source) => d.manipulate(source) };
+    export const SaveFormat = { JPEG: 'jpeg' };`,
   'react-native': 'export const Platform = d.platform; export const AppState = d.appState;',
   '@mintea/core': `export const receiptFileSizeLimit = 5 * 1024 * 1024;
     export const MAX_RECEIPT_PASTE_CHARS = ${MAX_RECEIPT_PASTE_CHARS}, MAX_RECEIPT_PASTE_LINES = ${MAX_RECEIPT_PASTE_LINES};
@@ -277,6 +282,71 @@ test('receipt bytes stay binary, are checked against file type and need explicit
   assert.deepEqual(device.shared.at(-1).content, bytes);
   assert.equal(device.shared.at(-1).options.mimeType, 'application/pdf');
   assert.equal(device.storage.size, 0);
+});
+
+test('oversize and unexpected receipt photo selections release picker copies before decoding', async (t) => {
+  t.after(() => { delete device.photoCalls; delete device.photoPicker; delete device.manipulate; });
+  device.photoCalls = [];
+  device.manipulate = () => assert.fail('an invalid selection must not be decoded');
+  const first = root + 'ImagePicker/f30def12-a7a6-4b91-a954-efdd12345678.jpg';
+  const second = root + 'ImagePicker/f30def12-a7a6-4b91-a954-efdd12345679.jpg';
+  const original = 'file:///mock-device/documents/original.jpg';
+  const photo = (uri, width = 1000, height = 800) => ({ uri, width, height, type: 'image' });
+  for (const [assets, message] of [
+    [[photo(first, 9000, 6000)], /too large to prepare/],
+    [[photo(first, 13_000, 200)], /too large to prepare/],
+    [[photo(first, 0, 0)], /Could not check this photo’s size/],
+    [[photo(first), photo(second), photo(original)], /Choose one receipt photo/],
+  ]) {
+    for (const { uri } of assets) device.storage.set(uri, 'photo fixture');
+    device.photoPicker = { canceled: false, assets };
+    await assert.rejects(pickReceiptFile('photos'), message);
+    assert.equal(device.storage.has(first), false);
+    assert.equal(device.storage.has(second), false);
+  }
+  assert.equal(device.storage.get(original), 'photo fixture');
+  device.storage.delete(original);
+  assert.ok(device.photoCalls.every(([kind, options]) => kind === 'photos' && options.allowsMultipleSelection === false));
+});
+
+test('a captured receipt drops the original picker copy and both temporary JPEGs', async (t) => {
+  t.after(() => {
+    delete device.photoCalls; delete device.photoPicker; delete device.manipulate; delete device.cameraGranted;
+  });
+  const original = root + 'ImagePicker/f30def12-a7a6-4b91-a954-efdd12345678.jpg';
+  const rendered = root + 'ImageManipulator/f30def12-a7a6-4b91-a954-efdd12345679.jpg';
+  const thumb = root + 'ImageManipulator/f30def12-a7a6-4b91-a954-efdd12345670.jpg';
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0);
+  device.storage.set(original, 'camera temporary data');
+  device.photoCalls = [];
+  device.cameraGranted = true;
+  device.photoPicker = { canceled: false, assets: [{ uri: original, width: 4000, height: 3000, type: 'image' }] };
+  const resizes = [];
+  const released = [];
+  const image = {
+    width: 2400, height: 1800, release: () => released.push('image'),
+    async saveAsync() { device.storage.set(rendered, jpeg); return { uri: rendered }; },
+  };
+  const thumbnail = {
+    release: () => released.push('thumbnail'),
+    async saveAsync() { device.storage.set(thumb, jpeg); return { uri: thumb, base64: 'fixture-preview' }; },
+  };
+  device.manipulate = (source) => {
+    assert.ok(source === original || source === image);
+    return {
+      resize: (size) => resizes.push(size), renderAsync: () => Promise.resolve(source === original ? image : thumbnail),
+      release: () => released.push(source === original ? 'source context' : 'thumbnail context'),
+    };
+  };
+  const picked = await pickReceiptFile('camera');
+  assert.deepEqual(new Uint8Array(picked.file), jpeg);
+  assert.equal(picked.name, 'receipt.jpg');
+  assert.equal(picked.thumbnail, 'data:image/jpeg;base64,fixture-preview');
+  assert.deepEqual(resizes, [{ width: 2400 }, { width: 420 }]);
+  assert.equal(device.photoCalls[0], 'camera permission');
+  assert.equal(device.photoCalls[1][0], 'camera');
+  assert.deepEqual(released, ['thumbnail', 'thumbnail context', 'image', 'source context']);
+  assert.ok(![original, rendered, thumb].some((uri) => device.storage.has(uri)));
 });
 
 test('an unexpected multiple-file picker response discards only the temporary copies', async () => {
