@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   AccessibilityInfo, Animated, BackHandler, Easing, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, useWindowDimensions, View,
 } from 'react-native';
@@ -7,17 +7,18 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   budgetProgress, budgetTotal, estimateSavingsGoal, formatBudgetAmount, formatFullDate, formatMoney, formatShortDate, parseBudgetAmount,
-  resolveRange, type RangePreset,
+  type RangePreset,
 } from '@mintea/core';
 
 import {
-  createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
-  sampleLimits, sampleRows, sampleSpending, sampleStart, sampleStoryEdits, sampleSummary, toggleSampleBill,
+  createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal,
+  sampleLimits, sampleRows, sampleSpending, sampleStoryEdits, sampleSummary, toggleSampleBill,
 } from '../../lib/sample';
 import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../../lib/sampleBudget';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
+import { defaultSamplePeriod, SampleBalanceCard, useSamplePeriod } from './SampleBalanceCard';
 import { SampleBillCalendar } from './SampleBillCalendar';
 import { MinteaMark } from '../BrandMark';
 import { AuthTextButton } from '../auth/AuthFrame';
@@ -169,7 +170,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   const [page, setPage] = useState<Page>(() => typeof section === 'string' && Object.hasOwn(pages, section) ? section as Page : 'overview');
   const [edits, setEdits] = useState(() => sampleStoryEdits(params));
   const { assignments, limits, paid, monthlyCents } = edits;
-  const [preset, setPreset] = useState<RangePreset>('6M');
+  const [preset, setPreset] = useState<RangePreset>(defaultSamplePeriod);
   const [editing, edit] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState('');
@@ -211,18 +212,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   const entered = parseBudgetAmount(decimalFormAmount(draft) ?? '');
   const validLimit = entered !== null && entered <= 1_000_000;
   const changed = Object.keys(assignments).length > 0 || Object.keys(limits).length > 0 || paid.length > 0 || monthlyCents !== sampleGoal.monthlyCents;
-  const history = useMemo(sampleHistory, []);
-  const chart = useMemo(() => {
-    if (page !== 'accounts') return [];
-    const { start } = resolveRange(preset, { todayIso: sampleDate, earliest: sampleStart });
-    return history.filter(({ date }) => date >= start);
-  }, [history, page, preset]);
-  const recentBalances = useMemo(() => history.flatMap(({ date, netCents }) =>
-    date >= '2026-01-01' && date.endsWith('-20') && netCents !== null ? [{ date, cents: netCents }] : []), [history]);
-  const firstBalance = recentBalances[0];
-  const balanceAmounts = recentBalances.map(({ cents }) => cents);
-  const lowBalance = Math.min(...balanceAmounts);
-  const balanceSpan = Math.max(Math.max(...balanceAmounts) - lowBalance, 1);
+  const chart = useSamplePeriod(preset);
 
   const go = useCallback((next: Page, message = '') => {
     if (next !== page || message || editing) {
@@ -294,7 +284,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
     if (params.section || params.basket || params.monthly || params.paid) {
       router.setParams({ section: undefined, basket: undefined, monthly: undefined, paid: undefined });
     }
-    setPreset('6M');
+    setPreset(defaultSamplePeriod);
     select('1');
     go('overview', 'Sample restored.');
   }
@@ -350,25 +340,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
               <>
                 <View className={`gap-4 ${split ? 'flex-row items-start' : ''}`}>
                   <View className={`gap-4 ${split ? 'min-w-0 flex-1' : ''}`}>
-                    <View className="gap-3 rounded-[26px] bg-[#0B3D30] p-4">
-                      <Figure compact={tight} label={`Net worth · ${formatShortDate(sampleDate)}`} cents={sampleSummary.netCents} />
-                      {firstBalance ? (
-                        <View className="gap-2">
-                          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" className="h-10 flex-row items-end gap-1.5">
-                            {recentBalances.map(({ date, cents }) => (
-                              <View key={date} className={`flex-1 rounded-t-md ${date === sampleDate ? 'bg-mint-200' : 'bg-mint-400/50'}`}
-                                style={{ height: `${18 + ((cents - lowBalance) / balanceSpan) * 82}%` }} />
-                            ))}
-                          </View>
-                          <View className="flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                            <Text className="text-xs text-mint-100">
-                              {formatMoney(sampleSummary.netCents - firstBalance.cents, { signDisplay: 'exceptZero' })} since {formatShortDate(firstBalance.date)}
-                            </Text>
-                            <Text className="text-xs font-medium text-mint-100">{sampleAccounts.length} sample accounts</Text>
-                          </View>
-                        </View>
-                      ) : null}
-                    </View>
+                    <SampleBalanceCard data={chart} compact={tight} onPress={() => go('accounts')} />
                     {split ? browse : null}
                   </View>
                   <Card className={`gap-1 rounded-[22px] p-2 ${split ? 'min-w-0 flex-[1.12]' : ''}`}>

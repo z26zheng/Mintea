@@ -122,7 +122,6 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       Keyboard: { dismiss: empty },
     },
     'react-native-safe-area-context': { SafeAreaView: pass, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0, ...insets }) },
-    './sampleGraph': graph,
     'react-native-svg': { __esModule: true, default: pass, Circle: empty, Defs: pass, LinearGradient: pass, Path: empty, Stop: empty },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...budget, ...dates, ...money, ...planning, addBillDays, addBillMonths },
@@ -140,7 +139,10 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '../../components/ui': { Field: field, Loading: empty },
     '../../assets/welcome-mint.jpg': 1, '../BrandMark': { MinteaLockup: empty, MinteaMark: empty },
     '../auth/AuthFrame': { AuthTextButton: button },
-    '../overview/TrendPanel': { TrendPanel: ({ openAccounts }) => button({ label: 'View account balances', onPress: openAccounts }) },
+    '../overview/TrendPanel': { TrendPanel: ({ data, preset, onPreset, openAccounts }) => {
+      actions.set('Trend', { data, preset, onPreset });
+      return button({ label: 'View account balances', onPress: openAccounts });
+    } },
     '../ui': { Button: button, Card: pass, DecorativeIcon: empty, Field: field,
       IconBadge: empty, Money: ({ cents }) => money.formatMoney(cents) },
   };
@@ -158,6 +160,11 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   if (path === 'app/(auth)/sign-in.tsx') {
     module['../../components/auth/AuthFrame'].AuthFrame = load('components/auth/AuthFrame.tsx').AuthFrame;
+  }
+  if (path === 'components/landing/LandingPage.tsx' || path === 'components/sample/NativeSampleHousehold.tsx') {
+    const card = load('components/sample/SampleBalanceCard.tsx', { ...module, '../landing/sampleGraph': graph });
+    module['../sample/SampleBalanceCard'] = card;
+    module['./SampleBalanceCard'] = card;
   }
   if (path === 'components/sample/NativeSampleHousehold.tsx') {
     module['../../lib/sampleBudget'] = load('lib/sampleBudget.ts');
@@ -216,7 +223,7 @@ test('native welcome puts a disclosed sample before account creation and reflows
 
   const standard = view('components/landing/LandingPage.tsx');
   assert.match(standard.render(), /Your money,\s*in focus\./);
-  assert.match(standard.render(), /Sample net worth\$76,502\.68\+\$9,948\.04 since Jan 20.*Explore a sample household/);
+  assert.match(standard.render(), /Sample net worth\$76,502\.68\+\$9,392\.27 since Dec 20, 2025.*Explore a sample household/);
   const pixels = view('components/landing/LandingPage.tsx', {
     platform: 'android', width: 469, height: 1044, insets: { top: 51, bottom: 56 },
   });
@@ -240,9 +247,41 @@ test('offline releases keep the native chart and sample without personal account
   }
 });
 
+test('tapping the sample net worth chart opens the same dates and preserves a changed range on return', () => {
+  for (const platform of ['ios', 'android']) {
+    const opts = { platform, configured: false };
+    const welcome = view('components/landing/LandingPage.tsx', opts);
+    welcome.render();
+    const balance = (screen) => [...screen.actions].find(([name]) => name?.startsWith('Sample net worth,'));
+    const [label, link] = balance(welcome);
+    assert.equal(link.accessibilityRole, 'button');
+    assert.match(label, /\$76,502\.68.*June 20, 2026.*\+\$9,392\.27 since December 20, 2025.*5 accounts/);
+    link.onPress();
+    assert.deepEqual(welcome.calls, [['push', { pathname: '/preview', params: { section: 'accounts' } }]]);
+    const screen = view('components/sample/NativeSampleHousehold.tsx', { ...opts, params: welcome.calls[0][1].params });
+    assert.match(screen.render(), /Account balances/);
+    const six = screen.actions.get('Trend');
+    assert.equal(six.preset, '6M');
+    assert.equal(six.data[0].date, '2025-12-20');
+    assert.equal(six.data.at(-1).netCents - six.data[0].netCents, 939227);
+    screen.actions.get('Back to Sample household').onPress();
+    screen.render();
+    assert.equal(balance(screen)[0], label);
+    balance(screen)[1].onPress();
+    screen.render();
+    screen.actions.get('Trend').onPreset('1Y');
+    screen.render();
+    screen.actions.get('Back to Sample household').onPress();
+    assert.match(screen.render(), /\+\$19,102\.06 since Jun 20, 2025/);
+    balance(screen)[1].onPress();
+    screen.render();
+    assert.equal(screen.actions.get('Trend').preset, '1Y');
+  }
+});
+
 test('the shared landing plot uses actual balances at both ends of each sample range', () => {
   const history = sample.sampleHistory();
-  for (const start of ['2025-06-20', '2026-01-20', '2026-05-20']) {
+  for (const start of ['2025-06-20', '2025-12-20', '2026-05-20']) {
     const result = graph.sampleGraph(history, start);
     assert.equal(result.firstDate, start);
     assert.equal(result.lastDate, sample.sampleDate);

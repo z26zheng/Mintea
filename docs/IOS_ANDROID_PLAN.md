@@ -10,6 +10,12 @@ reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
 
+The welcome chart opens **Account balances**. The initial six months match
+the web sample, from December 20, 2025 to June 20, 2026. The $76,502.68
+balance rose by $9,392.27 in that period. On both phone platforms, tests
+check that choosing one year and returning to the sample keeps the $19,102.06
+change on the overview card. Opening it again preserves the selected year.
+
 | Evidence | iOS | Android |
 |---|---|---|
 | App identity | `com.mintea.app`, iOS 16.4+, phone and tablet | `com.mintea.app`, minimum API 26, compile and target API 36 |
