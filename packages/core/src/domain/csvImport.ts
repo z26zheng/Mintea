@@ -556,6 +556,7 @@ export function buildImportRows(
   const normalized = (header ?? []).map(normalizedHeader);
   const names = statementNames(normalized);
   const categoryColumn = normalized.findIndex((name) => ['category', 'transaction category'].includes(name));
+  const linkedTransferColumn = isMinteaExport ? normalized.indexOf('linked transfer') : -1;
   const descriptionText = (raw: string) => (isMinteaExport && raw.startsWith("'") ? raw.slice(1) : raw).trim();
   const scopedBody = body.flatMap((cells, index) => !accountScope ||
     (cells.length === header?.length && cells[accountScope.column] === sourceValue)
@@ -695,7 +696,8 @@ export function buildImportRows(
       return;
     }
 
-    const transferCandidate = transferCategories.has((cells[categoryColumn] ?? '').trim().toLowerCase());
+    const transferCandidate = csvFlag(cells[linkedTransferColumn]) === true ||
+      transferCategories.has((cells[categoryColumn] ?? '').trim().toLowerCase());
     rows.push({ line, date, description, amountCents, ...(hidden ? { hidden: true } : {}),
       ...(originalDescription ? { originalDescription } : {}), ...(transferCandidate ? { transferCandidate: true } : {}) });
   });

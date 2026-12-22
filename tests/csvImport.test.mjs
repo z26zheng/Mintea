@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { toCsv, transactionExportColumns } from '../packages/core/src/domain/csv.ts';
 import {
   buildImportRows,
   csvSourceAccounts,
@@ -327,6 +328,49 @@ test('recognizes protected Mintea file text and refuses to combine different sou
   });
   const multi = parseCsv(headings + first + '2026-01-02,Other,Other,-1,-1,savings,no,,two');
   assert.match(buildImportRows(multi, detectColumns(multi[0])).problems[0].reason, /more than one account/);
+});
+
+test('exported transfers keep their review marker and signs without exposing the linked transaction outside the export', () => {
+  const base = { date: '2026-01-15', currency: 'CAD', account_id: 'checking', account: { name: 'Checking' },
+    category: null, merchant: null, tags: [], is_pending: false, is_hidden: false, parent_id: null };
+  const outgoing = { ...base, id: 'checking-leg', transfer_pair_id: 'private-savings-leg',
+    description: '=To, savings', original_description: "'From statement", amount_cents: -4500 };
+  const incoming = { ...base, id: 'private-savings-leg', account_id: 'savings', account: { name: 'Private savings' },
+    transfer_pair_id: 'checking-leg', description: 'From checking', notes: 'Private counterpart note', amount_cents: 4500 };
+  const ordinary = { ...base, id: 'fee', description: 'Account fee', amount_cents: -500, transfer_pair_id: null };
+
+  const scopedCsv = toCsv([outgoing, ordinary], transactionExportColumns());
+  assert.doesNotMatch(scopedCsv, /private-savings-leg|Private savings|Private counterpart note/);
+  assert.deepEqual(parseTransactionCsvFile(scopedCsv).grid[1].slice(1, 3), ["'=To, savings", "''From statement"]);
+
+  const { grid, lines } = parseTransactionCsvFile(toCsv([outgoing, incoming, ordinary], transactionExportColumns()));
+  const columns = detectColumns(grid[0]);
+  const options = { currency: 'CAD', amountSign: 'positive-outflow', lines };
+  assert.deepEqual(buildImportRows(grid, columns, { ...options, sourceAccountValue: 'checking' }).rows, [
+    { line: 2, date: base.date, description: '=To, savings', originalDescription: "'From statement", amountCents: -4500, transferCandidate: true },
+    { line: 4, date: base.date, description: 'Account fee', amountCents: -500 },
+  ]);
+  assert.deepEqual(buildImportRows(grid, columns, { ...options, sourceAccountValue: 'savings' }).rows, [
+    { line: 3, date: base.date, description: 'From checking', amountCents: 4500, transferCandidate: true },
+  ]);
+  const wrongCurrency = buildImportRows(grid, columns, { ...options, currency: 'USD', sourceAccountValue: 'savings' });
+  assert.deepEqual(wrongCurrency.rows, []);
+  assert.match(wrongCurrency.problems[0].reason, /Currency CAD does not match/);
+});
+
+test('transfer hints remain optional for prior exports and hand-edited files', () => {
+  const header = 'Date,Description,Category,Amount,Ledger amount,Account ID,Hidden,Split of,ID';
+  const row = '2026-01-15,Transfer description,,5.00,5.00,checking,no,,record';
+  for (const text of [`${header}\n${row}`, `${header},Linked transfer\n${row},`, `${header},Linked transfer\n${row},unknown`]) {
+    const { grid } = parseTransactionCsvFile(text);
+    const result = buildImportRows(grid, detectColumns(grid[0]));
+    assert.equal(result.rows.length, 1);
+    assert.equal(result.rows[0].transferCandidate, undefined);
+  }
+
+  const thirdParty = parseCsv('Date,Description,Category,Amount,Linked transfer\n2026-01-15,Fee,Fees,-5,yes\n2026-01-15,Payment,Transfer,5,unknown');
+  const result = buildImportRows(thirdParty, detectColumns(thirdParty[0]));
+  assert.deepEqual(result.rows.map(({ transferCandidate }) => transferCandidate), [undefined, true]);
 });
 
 test('debit and credit headers containing Amount are kept separate', () => {

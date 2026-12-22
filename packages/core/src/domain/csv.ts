@@ -163,6 +163,8 @@ export function transactionExportColumns(): Array<CsvColumn<TransactionView>> {
     { header: 'Needs review', value: (t) => (t.needs_review ? 'yes' : 'no') },
     { header: 'Split of', value: (t) => t.parent_id ?? '' },
     { header: 'ID', value: (t) => t.id },
+    // Preserve the row’s transfer classification without disclosing a counterpart outside the selected scope.
+    { header: 'Linked transfer', value: (t) => (t.transfer_pair_id ? 'yes' : 'no') },
   ];
 }
 
