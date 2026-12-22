@@ -288,7 +288,11 @@ into a destination account.
 
 Choose **Reports → Business** and one or more tags. Positive income and
 income reversals appear together. Charges and refunds determine expenses.
-Check uncategorized rows separately before using the net figure. Exclude
+For a tagged split, a bank correction without an assigned category has
+its own **Bank split amount adjustments** line under income or expenses.
+The CSV marks the correction separately. Tagging just one allocation does
+not apply its tag to an untagged correction. Check other uncategorized
+rows separately before using the net figure. Exclude
 pending, hidden, removed and transfer activity. A tag on a split original
 applies to its allocations. An allocation with two selected tags counts
 once. A hidden account still contributes its eligible posted transactions.

@@ -28,11 +28,19 @@ An unused zero debit or credit does not choose the decimal format. Use
 whole cents for statement transactions. A two-digit year that would put a
 charge in a future year is skipped until you supply all four digits.
 
-Choose **Import** in Transactions or **Import transactions** in Accounts.
-Use **Add manual account** in the destination card if an account is missing,
-even after choosing the CSV. Returning keeps the current destination until
-you choose another one. Inspect the detected source accounts and choose one
-at a time. Map each to its destination. Confirm
+Choose **Import** in Transactions or **Import CSV** on the first account
+screen. Searching for Monarch Money, Rocket Money or Mint CSV also opens
+the importer. A new household can choose a file before it has an account.
+Use **Add manual account** in the destination card. Canceling the editor
+keeps the current destination.
+
+Saving one new manual account refreshes access. If the reader, household,
+membership and existing account permissions still match, the same screen
+recovers the file, format choices, source and checklist from memory. Choose
+a destination and preview again. No prior posting approval is reused. Leaving
+Import or switching readers clears the file.
+
+Inspect the detected source accounts one at a time. Map each to its destination. Confirm
 the delimiter, decimal convention, dates and debit or credit direction.
 Preview again for each source. The review leaves the other accounts out
 and flags currency mismatches. Repeat an import to check duplicate handling

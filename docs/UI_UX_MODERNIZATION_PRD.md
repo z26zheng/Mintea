@@ -63,8 +63,9 @@ verification. [Product and design review](PRODUCT_REVIEW.md)
   [Landing page plan](LANDING_PAGE_EVOLUTION_PLAN.md)
 - Offer manual entry and Plaid as distinct ways to add an account. Budget can
   start with a monthly cap or category limit before any account exists.
-  Once an eligible account exists, direct the reader to recording or importing
-  activity. Show the intended account and currency in the form.
+  A first statement can also start from Overview, Accounts or Transactions.
+  Keep the file through account setup and ask the reader to choose the
+  destination and check its currency before previewing.
 - Keep the active destination visible on desktop, collapse to a rail on
   tablets and use five phone tabs with More for occasional tasks.
 - Give the dated balance visual priority. Pair its change with the same
@@ -218,7 +219,8 @@ expanded state alongside the native properties.
 
 Empty states now use the same icon library as the navigation. A quiet
 Reports period can lead to the last comparable range with posted entries.
-For a household with no accounts, the first step is opening Accounts.
+With no accounts, Reports directs the household to Accounts. A reader
+can also start a statement from Overview or Transactions.
 
 The calendar next to an editable date opens on the selected date or the
 household’s reporting day. Arrow keys move the cursor, Enter selects, and

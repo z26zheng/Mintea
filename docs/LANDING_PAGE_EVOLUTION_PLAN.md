@@ -12,6 +12,10 @@ memory until the preview is closed or reset.
 
 - The hero uses a light background, a short headline and an interactive chart.
   Its period control and the demo read the same [sample household](../apps/mintea/lib/sample.ts).
+  Move across the line or use arrow keys to inspect a dated balance and
+  its change from the first plotted day. Home and End reach the endpoints.
+  Escape returns to the latest balance. Touch inspection leaves vertical
+  scrolling available. The selected point follows input without a delay.
 - **Features** lets a visitor put the Cove Market purchase into Groceries,
   mark a sample bill paid or change a monthly contribution. The three budget
   rows add up to all seven plans. The trip estimate leads with months to go.
