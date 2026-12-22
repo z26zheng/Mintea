@@ -43,6 +43,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { budgetMonthFromLink } from '../../lib/authFlow';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { stageBudgetPurchase } from '../../lib/budgetPurchaseHandoff';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
@@ -104,11 +105,6 @@ const CATEGORY_FILTERS: { value: CategoryFilter; label: string }[] = [
 ];
 
 type IrregularEditor = { month: string; category: CategoryRow; target?: BudgetIrregularTargetRow; newScheduleMonth?: string };
-
-function budgetMonthFromLink(value: string | string[] | undefined) {
-  if (typeof value !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])(?:-01)?$/.test(value) || value.slice(0, 4) < '1900') return null;
-  return `${value.slice(0, 7)}-01`;
-}
 
 function BudgetCalendar() {
   const { client, session } = useAuth();

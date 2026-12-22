@@ -25,6 +25,7 @@ import {
   AUTH_INTENT_TTL_MS,
   RECOVERY_INVITE_TTL_MS,
   SIGNED_IN_RESET_PREFIX,
+  WEB_TASK_TTL_MS,
   authReturnFailureMessage,
   authReturnPath,
   cleanAuthReturn,
@@ -83,6 +84,7 @@ type AuthState = {
   resumeInvite: (invite: string | null) => void;
   linkError: string | null;
   clearLinkError: () => void;
+  cancelWebSignIn: () => void;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, invite?: string | null) => Promise<SignUpResult>;
   resendConfirmation: (email: string, invite?: string | null) => Promise<void>;
@@ -128,9 +130,8 @@ function pendingWebReturn(href: string) {
 let initialWebReturn = Platform.OS === 'web' && typeof window !== 'undefined'
   ? pendingWebReturn(window.location.href) : null;
 // Capture the allowlisted task before Expo can change the cold-launch address.
-let initialWebTask = Platform.OS === 'web' && typeof window !== 'undefined'
-  ? webAuthTask(window.location.pathname, window.location.search)
-  : null;
+let initialWebLocation = Platform.OS === 'web' && typeof window !== 'undefined'
+  ? { pathname: window.location.pathname, search: window.location.search, hash: window.location.hash } : null;
 
 async function readFlowStorage(key: string): Promise<string | null> {
   try {
@@ -151,15 +152,29 @@ async function writeFlowStorage(key: string, value: string | null): Promise<void
 
 // Keep a late SecureStore write from recreating a task after sign-out.
 let taskStorage = Promise.resolve();
+function readTaskStorage() {
+  if (Platform.OS !== 'web') return readFlowStorage(TASK_KEY);
+  try { return window.sessionStorage.getItem(TASK_KEY); } catch { return null; }
+}
+
+function writeTaskStorage(value: string | null) {
+  if (Platform.OS !== 'web') return writeFlowStorage(TASK_KEY, value);
+  try {
+    if (value === null) window.sessionStorage.removeItem(TASK_KEY);
+    else window.sessionStorage.setItem(TASK_KEY, value);
+  } catch { /* Browsers can deny storage. */ }
+}
+
 function writeAuthTaskIntent(intent: AuthTaskIntent | null) {
-  taskStorage = taskStorage.then(() => writeFlowStorage(TASK_KEY, intent && JSON.stringify(intent)));
+  taskStorage = taskStorage.then(() => writeTaskStorage(intent && JSON.stringify(intent)));
   return taskStorage;
 }
 
 function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
   const operation = taskStorage.then(async () => {
-    const path = readAuthTaskIntent(await readFlowStorage(TASK_KEY), info, Date.now(), Platform.OS === 'web');
-    if (path) await writeFlowStorage(TASK_KEY, null);
+    const path = readAuthTaskIntent(await readTaskStorage(), info, Date.now(), Platform.OS === 'web');
+    // Once this tab handles a web return, a prior attempt cannot claim a later sign-in.
+    if (path || Platform.OS === 'web') await writeTaskStorage(null);
     return path;
   });
   taskStorage = operation.then(() => undefined);
@@ -179,7 +194,7 @@ async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnTy
     ? { flow, attempt, invite: token, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }
     : null;
   const taskIntent: AuthTaskIntent | null = destination && attempt
-    ? { flow, attempt, path: destination, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }
+    ? { flow, attempt, path: destination, expiresAt: Date.now() + (typeof destination === 'string' ? AUTH_INTENT_TTL_MS : WEB_TASK_TTL_MS) }
     : null;
   await Promise.all([
     writeFlowStorage(INTENT_KEY, intent && JSON.stringify(intent)),
@@ -290,7 +305,20 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const receiveSession = useRef<((event: AuthChangeEvent, session: Session | null) => void) | null>(null);
   const webReturn = useRef(initialWebReturn);
   const webExchange = useRef<Promise<Awaited<ReturnType<MinteaClient['auth']['exchangeCodeForSession']>> | null> | null>(null);
-  const [authTask] = useState(() => createAuthTask(Date.now, initialWebTask));
+  const [authTask] = useState(() => createAuthTask(Date.now,
+    initialWebLocation ? webAuthTask(initialWebLocation.pathname, initialWebLocation.search) : null,
+    Platform.OS === 'web' && typeof window !== 'undefined' ? {
+      location: initialWebLocation ?? window.location, storage: () => window.sessionStorage, newId: Crypto.randomUUID,
+    } : undefined));
+  const runSignInCommand = useCallback(<T,>(command: () => Promise<T>) => runAuthCommand(async () => {
+    const cancel = Platform.OS === 'web' ? authTask.beginWebSignIn(window.location) : undefined;
+    try { return await command(); }
+    catch (error) {
+      cancel?.();
+      if (cancel) void writeAuthTaskIntent(null);
+      throw error;
+    }
+  }), [authTask, runAuthCommand]);
   const [assurance, setAssurance] = useState<Assurance | null>(null);
   const [mfaCheck, setMfaCheck] = useState(0);
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
@@ -333,13 +361,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (expectedCallback !== callbackEpoch.current || nextSession && start.session?.access_token !== nextSession.access_token) return;
     const invite = nativeAttempt ? nativeAttempt.invite : await getReturnIntent(info);
     const reader = nextSession?.user.id ?? null;
-    const path = nativeAttempt ? nativeAttempt.destination : !invite && info.attempt
-      ? await takeAuthTaskIntent(info)
-      : null;
+    const savedPath = nativeAttempt ? nativeAttempt.destination
+      : Platform.OS === 'web' || (!invite && info.attempt) ? await takeAuthTaskIntent(info) : null;
+    const path = invite && !nativeAttempt ? null : savedPath;
     // Link and storage operations can finish after another account takes over.
     if (expectedCallback !== callbackEpoch.current || boundary.snapshot().scope !== start.scope ||
       (reader ? !authTask.isUser(reader) : authTask.getEpoch() !== taskEpoch)) return;
-    const restored = Boolean(path || (info.flow === 'recovery' && nextSession)) && authTask.restore(path, reader, taskEpoch);
+    const restored = Boolean(nextSession && (path || info.flow === 'recovery')) && authTask.restore(path, reader, taskEpoch);
+    if (!nextSession && Platform.OS === 'web') authTask.discardPublicTask();
     if (info.flow) {
       setAuthReturn({
         flow: info.flow,
@@ -434,7 +463,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   }, [handleNativeLink]);
 
   useEffect(() => {
-    initialWebTask = null;
+    initialWebLocation = null;
+    authTask.clearInactiveWebSignIn();
+    if (Platform.OS === 'web' && !webReturn.current) void writeAuthTaskIntent(null);
     let active = true;
     let initialized = false;
     let stopRenewal: ReturnType<typeof watchNativeTokenRefresh> | undefined;
@@ -466,6 +497,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (event === 'PASSWORD_RECOVERY') setMfaCheck((current) => current + 1);
       }
       if (event === 'PASSWORD_RECOVERY' && next) {
+        if (Platform.OS === 'web') authTask.discardPublicTask();
         setRecoveryScope(scope);
         void rememberRecovery(client, next, null, null, () => boundary.snapshot().scope === scope);
       }
@@ -647,14 +679,19 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     resumeInvite: setResumedInvite,
     linkError,
     clearLinkError: () => setLinkError(null),
+    cancelWebSignIn: () => {
+      if (Platform.OS !== 'web') return;
+      authTask.discardPublicTask();
+      void writeAuthTaskIntent(null);
+    },
 
-    signIn: (email, password) => runAuthCommand(async () => {
+    signIn: (email, password) => runSignInCommand(async () => {
       await clearNativeOAuth();
       const { error } = await client.auth.signInWithPassword({ email: normalizeEmail(email), password });
       if (error) throw friendlyAuthError(error, 'Could not sign in. Try again.');
     }),
 
-    signUp: (email, password, invite) => runAuthCommand(async () => {
+    signUp: (email, password, invite) => runSignInCommand(async () => {
       await clearNativeOAuth();
       const { data, error } = await client.auth.signUp({
         email: normalizeEmail(email),
@@ -671,7 +708,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       return data?.session ? { status: 'signed-in' } : { status: 'confirmation-required' };
     }),
 
-    resendConfirmation: (email, invite) => runAuthCommand(async () => {
+    resendConfirmation: (email, invite) => runSignInCommand(async () => {
       await clearNativeOAuth();
       const { error } = await client.auth.resend({
         type: 'signup',
@@ -686,7 +723,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (!PROVIDERS.includes(provider)) throw new AuthActionError('This sign-in option is unavailable.');
       const queryParams = provider === 'google' ? { prompt: 'select_account' } : undefined;
       if (Platform.OS === 'web') {
-        return runAuthCommand(async () => {
+        return runSignInCommand(async () => {
+          if (switching) authTask.discardPublicTask();
           const { error } = await client.auth.signInWithOAuth({ provider, options: {
             redirectTo: await redirectFor('oauth', invite, authTask),
             ...(queryParams && { queryParams }),
@@ -806,6 +844,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     },
 
     requestPasswordReset: (email, invite) => runAuthCommand(async () => {
+      if (Platform.OS === 'web') authTask.discardPublicTask();
       const address = normalizeEmail(email);
       const expected = session?.access_token ?? null;
       async function verifyReader() {
@@ -862,7 +901,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setRecoveryScope((current) => current === dataScope ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
     }),
-  }), [authReturn, authTask, boundary, client, credentialScope, dataClient, dataScope, isLoading, isRecoveringPassword, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, session]);
+  }), [authReturn, authTask, boundary, client, credentialScope, dataClient, dataScope, isLoading, isRecoveringPassword, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

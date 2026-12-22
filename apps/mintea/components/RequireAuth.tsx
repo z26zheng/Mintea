@@ -42,7 +42,9 @@ function Guard({ children }: { children: ReactNode }) {
         authTask.rememberGuarded(pathname, Platform.OS === 'web' && typeof window !== 'undefined' ? window.location : undefined);
       }
       const status = next === '/(auth)/sign-in' ? authTask.signInStatus() : null;
-      router.replace(status ? { pathname: '/(auth)/sign-in', params: { status } } : next);
+      const task = next === '/(auth)/sign-in' && !status ? authTask.prepareWebSignIn() : null;
+      router.replace(status ? { pathname: '/(auth)/sign-in', params: { status } }
+        : task ? { pathname: '/(auth)/sign-in', params: { task } } : next);
     } else {
       authTask.arrived(pathname);
     }

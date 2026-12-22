@@ -20,11 +20,12 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 }).outputText;
 
 function authProvider(path, first, callback, {
-  platform = 'web', flags, initialUrl = null, stored = [], mfaStatus = 'ready', deferAndroidReturn, deferExchange, revokeSession, beforeStorageWrite,
+  platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferAndroidReturn, deferExchange, revokeSession, beforeStorageWrite,
   beforePasswordRequest, passwordResult,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = new Map(stored);
+  const tabItems = new Map(tabStored);
   if (first) items.set(key, JSON.stringify(first));
   const listeners = new Map();
   const slots = [];
@@ -36,6 +37,11 @@ function authProvider(path, first, callback, {
   const location = new URL(`https://example.test${path}`);
   const browser = {
     location,
+    sessionStorage: {
+      getItem: (item) => tabItems.get(item) ?? null,
+      setItem: (item, value) => { tabItems.set(item, value); },
+      removeItem: (item) => { tabItems.delete(item); },
+    },
     history: { replaceState(_state, _title, url) { browser.location.href = `https://example.test${url}`; } },
     addEventListener(name, listener) { listeners.set(name, listener); },
     removeEventListener(name) { listeners.delete(name); },
@@ -44,6 +50,7 @@ function authProvider(path, first, callback, {
   let effects = [];
   let authEvent;
   let offline = false;
+  let passwordSession;
   function store(next) { if (next) items.set(key, JSON.stringify(next)); else items.delete(key); }
   const client = { auth: {
     onAuthStateChange(listener) { authEvent = listener; return { data: { subscription: { unsubscribe() {} } } }; },
@@ -59,6 +66,12 @@ function authProvider(path, first, callback, {
       return { error: null, data: { session: callback } };
     },
     resetPasswordForEmail: async (email, options) => { calls.push([email, options.redirectTo]); return { error: null }; },
+    signInWithPassword: async () => {
+      if (!passwordSession) return { error: { message: 'Invalid login credentials' } };
+      store(passwordSession);
+      authEvent('SIGNED_IN', passwordSession);
+      return { error: null, data: { session: passwordSession } };
+    },
     updateUser: async ({ password }) => {
       beforePasswordRequest?.();
       passwordUpdates.push([JSON.parse(items.get(key)).user.id, password]);
@@ -163,7 +176,9 @@ function authProvider(path, first, callback, {
     },
   });
   return {
-    calls, items, key, store, authorizations, browserOpen, passwordUpdates,
+    calls, items, tabItems, key, store, authorizations, browserOpen, passwordUpdates,
+    visit(path) { browser.location = new URL(`https://example.test${path}`); },
+    setPasswordSession(next) { passwordSession = next; },
     link(url) { linkingListener({ url }); },
     signIn(next) { store(next); authEvent('SIGNED_IN', next); },
     receive(event, next) { store(next); authEvent(event, next); },
@@ -179,6 +194,14 @@ function authProvider(path, first, callback, {
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function openTaskSignIn(view) {
+  const id = view.render().authTask.prepareWebSignIn();
+  assert.ok(id);
+  const pathname = `/sign-in?task=${id}`;
+  view.visit(pathname);
+  return pathname;
+}
 
 function passwordResetRoute() {
   const file = new URL('../apps/mintea/app/(auth)/reset-password.tsx', import.meta.url);
@@ -383,23 +406,31 @@ test('browser recovery removes the code before exchange and keeps financial requ
   await assert.rejects(auth.client.accessToken(), /session changed/);
 });
 
-test('cold signed-out web entries return to the safe task for the first login only', async () => {
+test('cold signed-out web entries survive a sign-in reload and return to the safe task once', async () => {
   for (const [uri, destination] of [
     ['/transaction/new?accountId=old&amount=20', '/transaction/new'],
     ['/account/new?transferSetup=old', '/account/new'],
     ['/import?household=old&next=%2Faccount%2Fprivate', '/import'],
-    ['/budget?month=2027-04&account=old', { pathname: '/(tabs)/budget', params: { month: '2027-04' } }],
+    ['/budget?month=2027-04-01&account=old', { pathname: '/(tabs)/budget', params: { month: '2027-04' } }],
     ['/transactions?review=1&account=old#private', { pathname: '/(tabs)/transactions', params: { review: '1' } }],
   ]) {
-    const view = authProvider(uri, null);
+    const opened = authProvider(uri, null);
+    opened.render();
+    await tick();
+    const signInPath = openTaskSignIn(opened);
+    assert.equal(opened.items.has('mintea.web-sign-in-task'), false);
+    assert.doesNotMatch(JSON.stringify([...opened.tabItems]), /old|foreign|private|amount|accountId/);
+    const view = authProvider(signInPath, null, null, { tabStored: opened.tabItems });
     view.render();
     await tick();
-    view.signIn(knownSession('first'));
+    view.setPasswordSession(knownSession('first'));
+    await view.render().signIn('reader@example.test', 'Fictional password');
     await tick();
     const signedIn = view.render();
     const task = signedIn.finishAuthTask('first');
     assert.deepEqual(flow.signedInDestination(null, task.path, true), destination, uri);
     assert.equal(signedIn.finishAuthTask('first').path, null);
+    assert.equal(view.tabItems.has('mintea.web-sign-in-task'), false);
     view.receive('SIGNED_OUT', null);
     const previous = new URL(`https://example.test${uri}`);
     view.render().authTask.rememberGuarded(previous.pathname, previous);
@@ -413,23 +444,103 @@ test('cold signed-out web entries return to the safe task for the first login on
   assert.equal(existing.render().finishAuthTask('existing').path, null);
 });
 
+test('an unrelated or cross-tab login cannot claim an open web task', async () => {
+  const launch = authProvider('/budget?month=2027-04', null);
+  launch.render();
+  await tick();
+  const signInPath = openTaskSignIn(launch);
+  const taskEntries = launch.tabItems;
+  const expired = new Map(taskEntries);
+  const key = 'mintea.web-sign-in-task';
+  expired.set(key, JSON.stringify({ ...JSON.parse(expired.get(key)), expiresAt: Date.now() - 1 }));
+  for (const [path, tabStored] of [
+    ['/sign-in', taskEntries],
+    [`${signInPath}&status=switch-account`, taskEntries],
+    [`${signInPath}&task=duplicate`, taskEntries],
+    [signInPath, []],
+    [signInPath, expired],
+  ]) {
+    const view = authProvider(path, null, null, { tabStored });
+    view.render();
+    await tick();
+    view.setPasswordSession(knownSession('other'));
+    await view.render().signIn('other@example.test', 'Fictional password');
+    assert.equal(view.render().finishAuthTask('other').path, null);
+  }
+  const outsideLogin = authProvider(signInPath, null, null, { tabStored: taskEntries });
+  outsideLogin.render();
+  await tick();
+  outsideLogin.signIn(knownSession('other'));
+  assert.equal(outsideLogin.render().finishAuthTask('other').path, null);
+  assert.equal(outsideLogin.tabItems.has('mintea.web-sign-in-task'), false);
+});
+
+test('navigation away, a rejected password and password recovery retire the open task', async () => {
+  for (const exit of ['navigation', 'password', 'recovery', 'switch']) {
+    const open = authProvider('/transaction/new?accountId=private', null);
+    open.render();
+    await tick();
+    const signInPath = openTaskSignIn(open);
+    const auth = open.render();
+    if (exit === 'navigation') {
+      auth.authTask.leaveWebSignIn(new URL(`https://example.test${signInPath}`).searchParams.get('task'),
+        new URL('https://example.test/help'));
+    } else if (exit === 'password') {
+      await assert.rejects(auth.signIn('reader@example.test', 'Incorrect password'));
+    } else if (exit === 'recovery') {
+      await auth.requestPasswordReset('reader@example.test');
+      assert.equal(new URL(open.calls.at(-1)[1]).pathname, '/reset-password');
+    } else {
+      open.signIn(knownSession('first'));
+      const signedIn = open.render();
+      open.disconnect();
+      await signedIn.authTask.endSession('switch-account', signedIn.signOut);
+      assert.equal(open.render().authTask.signInStatus(), 'switch-account');
+    }
+    assert.equal(open.tabItems.has('mintea.web-sign-in-task'), false, exit);
+    assert.equal(open.render().authTask.peek(), null, exit);
+    const reopened = authProvider(signInPath, null, null, { tabStored: open.tabItems });
+    reopened.render();
+    await tick();
+    reopened.setPasswordSession(knownSession('new-reader'));
+    await reopened.render().signIn('new@example.test', 'Fictional password');
+    assert.equal(reopened.render().finishAuthTask('new-reader').path, null, exit);
+  }
+});
+
 test('web OAuth keeps a public task out of the callback URL and resumes it only on the matching return', async () => {
   const launch = authProvider('/budget?month=2027-04&account=old&next=foreign', null);
   launch.render();
   await tick();
+  const signInPath = openTaskSignIn(launch);
   await launch.render().signInWithProvider('google');
   const callback = new URL(launch.authorizations[0].options.redirectTo);
   assert.deepEqual([...callback.searchParams.keys()], ['flow', 'attempt']);
-  const task = JSON.parse(launch.items.get('mintea.auth-task'));
+  assert.equal(launch.items.has('mintea.auth-task'), false);
+  assert.equal(launch.tabItems.has('mintea.web-sign-in-task'), false);
+  const task = JSON.parse(launch.tabItems.get('mintea.auth-task'));
   assert.deepEqual(task.path, { kind: 'budget-month', month: '2027-04' });
 
   const reader = knownSession('oauth-reader');
   for (const attempt of [task.attempt, 'different-attempt']) {
-    const view = authProvider(`/auth/callback?flow=oauth&attempt=${attempt}&code=sample`, null, reader, { stored: launch.items });
+    const view = authProvider(`/auth/callback?flow=oauth&attempt=${attempt}&code=sample`, null, reader, { tabStored: launch.tabItems });
     view.render();
     await tick();
     assert.deepEqual(view.render().finishAuthTask(reader.user.id)?.path, attempt === task.attempt ? task.path : null);
+    assert.equal(view.tabItems.has('mintea.auth-task'), false);
   }
+
+  const failed = authProvider(`/auth/callback?flow=oauth&attempt=${task.attempt}&code=expired`, null, null, { tabStored: launch.tabItems });
+  failed.render();
+  await tick();
+  assert.equal(failed.render().authTask.peek(), null);
+  assert.equal(failed.tabItems.has('mintea.auth-task'), false);
+
+  const cancelled = authProvider(signInPath, null, null, { tabStored: launch.tabItems });
+  cancelled.render();
+  await tick();
+  assert.equal(cancelled.tabItems.has('mintea.auth-task'), false);
+  assert.equal(cancelled.render().authTask.peek(), null);
 });
 
 test('the provider retires an old data client and can clear current credentials offline', async () => {
@@ -506,8 +617,8 @@ test('replacement during an offline sign-out cannot fall through to an unconditi
   view.render();
   await tick();
   view.disconnect();
-  // Auth-task cleanup is the first write, then the conditional logout takes its turn.
-  writesBeforeInterruption = 2;
+  // The tab-scoped task cleanup leaves the first shared write for conditional logout.
+  writesBeforeInterruption = 1;
   await assert.rejects(view.render().signOut(), /session changed/);
   assert.deepEqual(JSON.parse(view.items.get(view.key)), next);
   assert.equal(view.items.get(`${view.key}-code-verifier`), 'second-reader');

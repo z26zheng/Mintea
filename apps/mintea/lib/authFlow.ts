@@ -76,6 +76,7 @@ export async function signOutCurrentDevice(client: MinteaClient, forgetLocal?: (
 export const MIN_PASSWORD_LENGTH = 8;
 export const CONFIRMATION_RESEND_DELAY_MS = 60_000;
 export const AUTH_INTENT_TTL_MS = 60 * 60 * 1000;
+export const WEB_TASK_TTL_MS = 15 * 60 * 1000;
 export const RECOVERY_INVITE_TTL_MS = 15 * 60 * 1000;
 export const SIGNED_IN_RESET_PREFIX = 'signed-in.';
 
@@ -174,8 +175,9 @@ function isPublicAction(value: string): value is PublicAction {
   return Object.hasOwn(publicActions, value);
 }
 
-function isBudgetTaskMonth(value: unknown): value is string {
-  return typeof value === 'string' && /^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(value);
+export function budgetMonthFromLink(value: unknown): string | null {
+  return typeof value === 'string' && /^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])(?:-01)?$/.test(value)
+    ? value.slice(0, 7) + '-01' : null;
 }
 
 /** Convert the current browser location into an allowlisted task and discard all other URL data. */
@@ -184,8 +186,9 @@ export function webAuthTask(pathname: string, search = ''): AuthTaskDestination 
   const action = (Object.keys(publicActions) as PublicAction[]).find((kind) => publicActions[kind].href === path);
   if (action) return { kind: action };
   if (path === '/budget') {
-    const [month, ...duplicates] = new URLSearchParams(search).getAll('month');
-    if (duplicates.length === 0 && isBudgetTaskMonth(month)) return { kind: 'budget-month', month };
+    const [value, ...duplicates] = new URLSearchParams(search).getAll('month');
+    const month = budgetMonthFromLink(value);
+    if (duplicates.length === 0 && month) return { kind: 'budget-month', month: month.slice(0, 7) };
   } else if (path === '/transactions') {
     const [review, ...duplicates] = new URLSearchParams(search).getAll('review');
     if (duplicates.length === 0 && review === '1') return { kind: 'transaction-review' };
@@ -198,8 +201,9 @@ function readTaskDestination(value: unknown, web: boolean): AuthTaskDestination 
   if (!web || !value || typeof value !== 'object' || !('kind' in value) || typeof value.kind !== 'string') return null;
   if (isPublicAction(value.kind)) return { kind: value.kind };
   if (value.kind === 'transaction-review') return { kind: 'transaction-review' };
-  if (value.kind === 'budget-month' && 'month' in value && isBudgetTaskMonth(value.month)) {
-    return { kind: 'budget-month', month: value.month };
+  if (value.kind === 'budget-month' && 'month' in value) {
+    const month = budgetMonthFromLink(value.month);
+    if (month) return { kind: 'budget-month', month: month.slice(0, 7) };
   }
   return null;
 }
@@ -236,11 +240,30 @@ export function signInDestinationHint(destination: AuthTaskDestination | null) {
   return publicActions[task.kind].hint;
 }
 
-export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestination | null = null) {
+type WebLocation = Pick<Location, 'pathname' | 'search'> & Partial<Pick<Location, 'hash'>>;
+type WebSignIn = {
+  location: WebLocation;
+  storage: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+  newId: () => string;
+};
+const WEB_SIGN_IN_KEY = 'mintea.web-sign-in-task';
+const webEntryId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+function signInEntry(location: WebLocation) {
+  if (location.pathname.replace(/\/$/, '') !== '/sign-in' || location.hash) return null;
+  const params = new URLSearchParams(location.search);
+  const [id, ...duplicates] = params.getAll('task');
+  if (params.has('status') || params.has('invite') || params.has('resume') || duplicates.length || !id || !webEntryId.test(id)) return null;
+  return id;
+}
+
+export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestination | null = null, web?: WebSignIn) {
   let userId: string | null = null;
   let epoch = 0;
   let blocked = false;
   let pending: { task: AuthTaskDestination; expiresAt: number } | null = null;
+  let entryId: string | null = null;
+  let needsClaim = false;
   let receivedNativeDestination = false;
   // Session changes can unmount Settings before its signOut promise settles.
   // Keep the chosen sign-in prompt in this tab only, never the prior identity.
@@ -248,14 +271,47 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
 
   function remember(task: AuthTaskDestination) {
     pending = { task, expiresAt: now() + AUTH_INTENT_TTL_MS };
+    entryId = null;
+    needsClaim = Boolean(web && typeof task !== 'string');
   }
 
   // A protected tab's navigator may not have mounted when its layout
   // redirects to sign-in. Only the allowlisted task survives that transition.
   const initial = readTaskDestination(initialWebTask, true);
   if (initial) remember(initial);
+  if (web) {
+    const id = signInEntry(web.location);
+    if (id) {
+      try {
+        const record = JSON.parse(web.storage().getItem(WEB_SIGN_IN_KEY) ?? 'null');
+        if (record?.id === id && Number.isFinite(record.expiresAt) && record.expiresAt > now() && record.expiresAt <= now() + WEB_TASK_TTL_MS) {
+          const task = readTaskDestination(record.task, true);
+          if (task && typeof task !== 'string') {
+            pending = { task, expiresAt: record.expiresAt };
+            entryId = id;
+            needsClaim = true;
+          }
+        }
+      } catch {
+        // A browser can deny session storage. Sign-in still works in this page.
+      }
+    }
+  }
+
+  function clearSignInEntry() {
+    try { web?.storage().removeItem(WEB_SIGN_IN_KEY); } catch { /* Storage may be unavailable. */ }
+  }
+
+  function discardPublicTask(expected = pending) {
+    if (pending !== expected) return;
+    clearSignInEntry();
+    if (pending && typeof pending.task !== 'string') pending = null;
+    entryId = null;
+    needsClaim = false;
+  }
 
   function abandon() {
+    discardPublicTask();
     pending = null;
     epoch++;
   }
@@ -289,7 +345,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
       }
     },
     signInStatus: () => userId ? null : exit?.status ?? null,
-    rememberGuarded(pathname: string, webLocation?: Pick<Location, 'pathname' | 'search'>) {
+    rememberGuarded(pathname: string, webLocation?: WebLocation) {
       if (blocked || exit) return;
       const matchesLocation = pathname.replace(/\/$/, '') === webLocation?.pathname.replace(/\/$/, '');
       const task = webLocation && !userId ? webAuthTask(pathname, matchesLocation ? webLocation.search : '') : accountReturnPath(pathname);
@@ -299,9 +355,28 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
       if (task) remember(task);
       else if (matchesLocation && pathname !== '/' && current) abandon();
     },
-    discardPublicTask() {
-      if (pending && typeof pending.task !== 'string') pending = null;
+    prepareWebSignIn() {
+      if (!web || !pending || !peek() || typeof pending.task === 'string') return null;
+      if (entryId) return entryId;
+      pending.expiresAt = Math.min(pending.expiresAt, now() + WEB_TASK_TTL_MS);
+      try {
+        entryId = web.newId();
+        web.storage().setItem(WEB_SIGN_IN_KEY, JSON.stringify({ id: entryId, ...pending }));
+      } catch { /* Refresh is optional when the browser denies storage. */ }
+      return entryId;
     },
+    beginWebSignIn(location: WebLocation) {
+      if (entryId ? entryId !== signInEntry(location) : needsClaim) discardPublicTask();
+      clearSignInEntry();
+      needsClaim = false;
+      const attempt = pending;
+      return () => discardPublicTask(attempt);
+    },
+    leaveWebSignIn(id: string, location: WebLocation) {
+      if (!userId && entryId === id && entryId !== signInEntry(location)) discardPublicTask();
+    },
+    clearInactiveWebSignIn() { if (!entryId) clearSignInEntry(); },
+    discardPublicTask: () => discardPublicTask(),
     requestDeletionReview() {
       if (userId || !blocked) return;
       // This is a deliberate new task even after an earlier sign-out.
@@ -326,8 +401,10 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
     restore(destination: AuthTaskDestination | null, expectedUser: string | null, expectedEpoch: number) {
       if (blocked || exit || expectedEpoch !== epoch || (userId && userId !== expectedUser)) return false;
       const task = readTaskDestination(destination, true);
-      if (task) remember(task);
-      else pending = null;
+      if (task) {
+        remember(task);
+        needsClaim = false;
+      } else pending = null;
       return true;
     },
     peek,
@@ -337,7 +414,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
     suppress,
     take(expectedUser: string) {
       if (expectedUser !== userId) return null;
-      const path = peek();
+      const path = needsClaim ? null : peek();
       abandon();
       blocked = false;
       return path;

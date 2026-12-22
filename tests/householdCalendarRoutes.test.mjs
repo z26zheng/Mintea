@@ -11,6 +11,7 @@ import ts from 'typescript';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
+import { budgetMonthFromLink } from '../apps/mintea/lib/authFlow.ts';
 
 const require = createRequire(import.meta.url);
 const { QueryClient, QueryObserver } = require('@tanstack/react-query');
@@ -53,6 +54,7 @@ function screen(name, limitStore) {
     IconButton: empty, IconBadge: empty, DecorativeIcon: empty, EmptyState: empty, Money: empty, SegmentedControl: empty, Skeleton: empty,
   };
   const module = {
+    '../../lib/authFlow': { budgetMonthFromLink },
     ...(limitStore ? { react: {
       ...React,
       useState(initial) {

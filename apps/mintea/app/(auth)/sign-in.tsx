@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform, Text, TextInput, View } from 'react-native';
-import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { AuthActionError, useAuth } from '../../lib/auth';
 import type { SocialProvider } from '../../lib/nativeAuth';
@@ -31,12 +31,13 @@ export default function SignIn() {
   const {
     session, isLoading, isRecoveringPassword, mfaStatus, signIn, signUp,
     resendConfirmation, providers, signInWithProvider, authReturn, linkError, clearLinkError,
-    resumedInvite, resumeInvite, authTask, setPasswordResetDraft,
+    resumedInvite, resumeInvite, authTask, setPasswordResetDraft, cancelWebSignIn,
   } = useAuth();
   const router = useRouter();
   const params = useLocalSearchParams<{
     mode?: string | string[];
     status?: string | string[];
+    task?: string | string[];
     invite?: string | string[];
     '#'?: string;
     resume?: string;
@@ -71,6 +72,16 @@ export default function SignIn() {
 
   useClearOnLeave(clearPassword);
 
+  const taskEntry = params.task;
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'web' || typeof taskEntry !== 'string') return;
+    return () => {
+      // Expo updates the browser address after the screen loses focus. A
+      // reload keeps the same entry, while Back or a new route retires it.
+      requestAnimationFrame(() => authTask.leaveWebSignIn(taskEntry, window.location));
+    };
+  }, [authTask, taskEntry]));
+
   useLayoutEffect(() => {
     if (iosSignedIn || iosStatus) setEmail('');
     setPassword('');
@@ -88,13 +99,14 @@ export default function SignIn() {
     // user navigates back from the Google account picker.
     const restore = () => {
       if (activeAction.current === 'google') {
+        cancelWebSignIn();
         activeAction.current = null;
         setBusy(null);
       }
     };
     window.addEventListener('pageshow', restore);
     return () => window.removeEventListener('pageshow', restore);
-  }, []);
+  }, [cancelWebSignIn]);
 
   if (isLoading || mfaStatus === 'checking') return <Loading label="Opening Mintea…" />;
   if (session && mfaStatus !== 'ready') {
@@ -306,6 +318,7 @@ export default function SignIn() {
           <AuthTextButton
             label="Forgot your password?"
             onPress={() => {
+              if (Platform.OS === 'web') cancelWebSignIn();
               resumeInvite(invite);
               setPasswordResetDraft(passwordResetPrefill(email));
               router.push({

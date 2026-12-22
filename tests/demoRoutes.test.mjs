@@ -411,7 +411,15 @@ test('web tab checks hide the contents, badge and search while leaving the selec
 
 test('a guarded web entry returns to a blank transaction form after sign-in without copying the old address', () => {
   const href = new URL('https://example.test/transaction/new?accountId=old&amount=500&returnTo=https%3A%2F%2Fother.test#secret');
-  const authTask = authFlow.createAuthTask();
+  const id = '14e14691-77c0-4955-a858-f7c588015922';
+  const stored = new Map();
+  const authTask = authFlow.createAuthTask(Date.now, null, {
+    location: href, newId: () => id, storage: () => ({
+      getItem: (key) => stored.get(key) ?? null,
+      setItem: (key, value) => { stored.set(key, value); },
+      removeItem: (key) => { stored.delete(key); },
+    }),
+  });
   const reader = { session: null, mfaStatus: 'ready', authTask };
   const replaced = [];
   let focus;
@@ -429,19 +437,23 @@ test('a guarded web entry returns to a blank transaction form after sign-in with
   }, { window: { location: href } });
   assert.equal(renderToStaticMarkup(createElement(RequireAuth, null, 'Private form')), 'Checking your sign-in…');
   focus();
-  assert.deepEqual(replaced, ['/(auth)/sign-in']);
+  const signIn = { pathname: '/(auth)/sign-in', params: { task: id } };
+  assert.deepEqual(replaced, [signIn]);
   assert.deepEqual(authTask.peek(), { kind: 'add-transaction' });
+  assert.doesNotMatch(JSON.stringify([...stored]), /accountId|amount|returnTo|secret/);
 
   const { FinishSignIn } = loadRoute('components/auth/FinishSignIn.tsx', {
     'expo-router': expo, 'react-native': native, '../../lib/auth': auth, '../../lib/authFlow': authFlow, '../ui': ui,
   });
+  authTask.beginWebSignIn(new URL(`https://example.test/sign-in?task=${id}`));
   authTask.setUser('reader');
   reader.session = { user: { id: 'reader' } };
   reader.finishAuthTask = (id) => ({ path: authTask.take(id) });
   renderToStaticMarkup(createElement(FinishSignIn));
   focus();
-  assert.deepEqual(replaced, ['/(auth)/sign-in', '/transaction/new']);
+  assert.deepEqual(replaced, [signIn, '/transaction/new']);
   assert.equal(authTask.peek(), null);
+  assert.equal(stored.size, 0);
 });
 
 const landingLink = loadRoute('components/landing/LandingLink.web.tsx', {

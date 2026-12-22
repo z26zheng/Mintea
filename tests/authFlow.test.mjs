@@ -227,7 +227,8 @@ test('public web entry tasks resume only a fixed action or an allowlisted Budget
     '/transaction/new?accountId=old', '/transaction%2Fnew', '/transaction/archive/../new', '/account/new-property', '/import/old-id']) {
     assert.equal(webAuthTask(path, '?month=2027-04&review=1'), null, path);
   }
-  for (const month of ['1899-12', '2027-01-01', '2027-13', '2027-00', '10000-01', '2027-0', '2027-01&month=2027-02']) {
+  assert.deepEqual(webAuthTask('/budget', '?month=2027-01-01'), { kind: 'budget-month', month: '2027-01' });
+  for (const month of ['1899-12', '2027-01-02', '2027-13', '2027-00', '10000-01', '2027-0', '2027-01&month=2027-02']) {
     assert.equal(webAuthTask('/budget', `?month=${month}`), '/budget', month);
   }
   for (const review of ['0', '1&review=1', 'true', 'private-id']) {
