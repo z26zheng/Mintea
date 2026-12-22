@@ -217,6 +217,12 @@ def check_android_launcher(source, application):
         )
 
 def check_android():
+    gradle = (APP / "android/app/build.gradle").read_text()
+    require(
+        "tasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {\n"
+        "    outputs.upToDateWhen { false }\n}" in gradle,
+        "Recheck the Expo client settings when rebuilding a previously bundled Android app.",
+    )
     manifest = ElementTree.parse(APP / "android/app/src/main/AndroidManifest.xml")
     application = manifest.find("application")
     activity = (APP / "android/app/src/main/java/com/mintea/app/MainActivity.kt").read_text()

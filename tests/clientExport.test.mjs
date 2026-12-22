@@ -42,6 +42,22 @@ test('a cached Expo transform cannot silently reuse another project, key, push m
   ]) assert.notEqual(cacheVersion(different), version);
 });
 
+test('Android prebuild always delegates embedded bundle validation to Metro after an environment change', async () => {
+  const { expo } = require('../apps/mintea/app.json');
+  assert.ok(expo.plugins.includes('./plugins/withAndroidBundle.cjs'));
+  const config = require('../apps/mintea/plugins/withAndroidBundle.cjs')({});
+  const generate = async (contents, language = 'groovy') => (await config.mods.android.appBuildGradle({
+    ...config, modRequest: {}, modResults: { language, contents },
+  })).modResults.contents;
+  const existing = 'apply plugin: "com.facebook.react"\n';
+  const result = await generate(existing);
+  assert.equal(result.startsWith(existing), true);
+  assert.match(result, /tasks\.withType\(com\.facebook\.react\.tasks\.BundleHermesCTask\)\.configureEach \{\s+outputs\.upToDateWhen \{ false \}/);
+  assert.equal(await generate(result), result);
+  assert.doesNotMatch(result, /EXPO_PUBLIC_|System\.getenv/);
+  await assert.rejects(generate(existing, 'kotlin'), /bundle check/);
+});
+
 test('only the production EAS profile requires the production Supabase target at Metro startup', () => {
   const store = (env) => cacheVersion({ ...env, EAS_BUILD_PROFILE: 'production' });
   assert.throws(() => store({}), /both public client values for production/);
