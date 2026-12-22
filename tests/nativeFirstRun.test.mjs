@@ -477,6 +477,23 @@ test('the account switch form releases provider and password actions after brows
   assert.deepEqual(starts, [['google', null, true]]);
 });
 
+test('an Apple sign-in retry uses account switch mode only when the route restores it', async () => {
+  for (const status of ['switch-account', undefined]) {
+    const starts = [];
+    const screen = view('app/(auth)/sign-in.tsx', {
+      params: { status }, platform: 'ios',
+      auth: {
+        providers: ['google', 'apple'],
+        linkError: 'Could not finish Apple sign-in. Try again.',
+        signInWithProvider: async (...args) => { starts.push(args); },
+      },
+    });
+    assert.match(screen.render(), /Could not finish Apple sign-in/);
+    await screen.actions.get('Sign in with Apple').onPress();
+    assert.deepEqual(starts, [['apple', null, status === 'switch-account']]);
+  }
+});
+
 test('native Home is disabled while submitting signup and returns on email confirmation', async () => {
   let finishSignup;
   const screen = view('app/(auth)/sign-in.tsx', {

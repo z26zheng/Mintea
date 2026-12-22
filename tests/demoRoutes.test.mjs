@@ -454,6 +454,39 @@ test('release previews show the entire welcome page without offering unavailable
   assert.doesNotMatch(signedIn, /href="\/sign-in/);
 });
 
+test('native cold provider failures restore the switch form alongside any family invitation', () => {
+  const invite = 'a'.repeat(64);
+  const auth = {
+    authTask: authFlow.createAuthTask(),
+    linkError: 'Could not finish Apple sign-in. Try again.',
+    authReturn: { flow: 'oauth', outcome: 'failed', invite, retryAccountSwitch: true },
+  };
+  const Redirect = empty;
+  const { default: Home } = loadRoute('app/index.tsx', {
+    react: { useCallback: (callback) => callback },
+    'expo-router': { Redirect, useFocusEffect: empty },
+    'react-native': { Platform: { OS: 'ios' } },
+    '../lib/supabase': { isSupabaseConfigured: true },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: empty },
+    '../components/auth/FinishSignIn': { FinishSignIn: empty },
+    '../components/SetupScreen': { SetupScreen: empty },
+    '../components/landing/LandingPage': { LandingPage: empty },
+  });
+  const Gate = Home().type;
+  const retry = Gate();
+  assert.equal(retry.type, Redirect);
+  assert.deepEqual(retry.props.href, {
+    pathname: '/(auth)/sign-in', params: { resume: 'family', status: 'switch-account' },
+  });
+
+  delete auth.authReturn.retryAccountSwitch;
+  assert.deepEqual(Gate().props.href, { pathname: '/(auth)/sign-in', params: { resume: 'family' } });
+  auth.authReturn.invite = null;
+  assert.deepEqual(Gate().props.href, { pathname: '/(auth)/sign-in' });
+  auth.linkError = null;
+  assert.equal(Gate().type, empty);
+});
+
 test('landing sample net worth reveals the plotted date, amount and change for mouse, keyboard and touch', () => {
   const slots = [];
   const effects = [];

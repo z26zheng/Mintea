@@ -363,6 +363,7 @@ export function matchesSignedInReset(raw: string | null, attempt: string, sessio
 export type NativeOAuthAttempt = {
   id: string;
   provider: SocialProvider;
+  switching: boolean;
   expiresAt: number;
   invite: string | null;
   destination: AccountPath | null;
@@ -377,6 +378,7 @@ export function readNativeOAuthAttempt(raw: string | null): NativeOAuthAttempt |
     return {
       id: record.id,
       provider: record.provider,
+      switching: record.switching === true,
       expiresAt: record.expiresAt,
       invite: typeof record.invite === 'string' ? normalizeInviteToken(record.invite) : null,
       destination: typeof record.destination === 'string' ? accountReturnPath(record.destination) : null,

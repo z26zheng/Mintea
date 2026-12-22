@@ -23,6 +23,7 @@ import {
   readAuthIntent,
   readAuthReturn,
   readAuthTaskIntent,
+  readNativeOAuthAttempt,
   readRecoveryRecord,
   signedInDestination,
   signInDestinationHint,
@@ -45,6 +46,16 @@ test('normalizes only supported sign-in status values', () => {
   assert.equal(normalizeSignInStatus(['switch-account']), 'switch-account');
   assert.equal(normalizeSignInStatus('unknown'), null);
   assert.equal(normalizeSignInStatus(undefined), null);
+});
+
+test('native OAuth attempts from before the switch flag use normal sign-in', () => {
+  const saved = { id: 'fixture', provider: 'apple', expiresAt: 10, destination: '/bills' };
+  for (const switching of [undefined, false, 'true']) {
+    const attempt = readNativeOAuthAttempt(JSON.stringify({ ...saved, switching }));
+    assert.equal(attempt.switching, false);
+    assert.equal(attempt.destination, '/bills');
+  }
+  assert.equal(readNativeOAuthAttempt(JSON.stringify({ ...saved, switching: true })).switching, true);
 });
 
 test('only the explicit signup route mode opens account creation', () => {

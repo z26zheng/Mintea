@@ -258,6 +258,7 @@ test('native provider sign-in accepts an iOS browser result without a Linking ev
   const signedIn = view.render();
   assert.equal(signedIn.mfaStatus, 'required');
   assert.equal(signedIn.authReturn.invite, invite);
+  assert.equal(signedIn.authReturn.retryAccountSwitch, undefined);
   assert.equal(signedIn.session.user.id, 'apple-reader');
 });
 
@@ -328,6 +329,34 @@ test('a cold native provider return restores only a fresh matching continuation'
       assert.equal(auth.session.user.id, 'cold-reader');
       assert.deepEqual(auth.finishAuthTask('cold-reader'), { path: '/bills' });
     }
+  }
+});
+
+test('failed cold Apple returns distinguish account switches from ordinary sign-in', async () => {
+  const invite = 'a'.repeat(64);
+  for (const switching of [true, false]) {
+    const original = authProvider('/', null, null, ios);
+    original.render();
+    await tick();
+    const opened = original.render().signInWithProvider('apple', invite, switching);
+    await tick();
+    assert.equal(original.browserOpen.options.preferEphemeralSession, switching);
+    const initialUrl = `${original.authorizations[0].options.redirectTo}&code=fixture-apple`;
+    const stored = [...original.items];
+    original.browserOpen.resolve({ type: 'cancel' });
+    await opened;
+
+    const reloaded = authProvider('/', null, null, { ...ios, initialUrl, stored });
+    reloaded.render();
+    await tick();
+    const auth = reloaded.render();
+    assert.equal(auth.session, null);
+    assert.equal(auth.queryViewer, null);
+    assert.equal(auth.authReturn.invite, invite);
+    assert.equal(auth.authReturn.outcome, 'failed');
+    assert.equal(auth.authReturn.retryAccountSwitch, switching ? true : undefined);
+    assert.match(auth.linkError, /Could not finish Apple sign-in/);
+    assert.doesNotMatch(auth.linkError, /Google/);
   }
 });
 

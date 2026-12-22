@@ -61,6 +61,7 @@ type AuthReturnState = {
   outcome: 'success' | 'failed';
   invite: string | null;
   userId: string | null;
+  retryAccountSwitch?: true;
 };
 
 type AuthState = {
@@ -333,7 +334,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       (reader ? !authTask.isUser(reader) : authTask.getEpoch() !== taskEpoch)) return;
     const restored = Boolean(path || (info.flow === 'recovery' && nextSession)) && authTask.restore(path, reader, taskEpoch);
     if (info.flow) {
-      setAuthReturn({ flow: info.flow, outcome: nextSession ? 'success' : 'failed', invite, userId: reader });
+      setAuthReturn({
+        flow: info.flow,
+        outcome: nextSession ? 'success' : 'failed',
+        invite,
+        userId: reader,
+        ...(!nextSession && nativeAttempt?.switching ? { retryAccountSwitch: true } : {}),
+      });
     }
     const provider = nativeAttempt?.provider === 'apple' ? 'Apple' : 'Google';
     setLinkError(nextSession ? null : nativeAttempt ? `Could not finish ${provider} sign-in. Try again.` : authReturnFailureMessage(info.flow));
@@ -687,7 +694,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           }
           await clearNativeOAuth();
           const token = normalizeInviteToken(invite);
-          const attempt = { id, provider, expiresAt: Date.now() + NATIVE_OAUTH_TTL_MS, invite: token,
+          const attempt = { id, provider, switching, expiresAt: Date.now() + NATIVE_OAUTH_TTL_MS, invite: token,
             destination: token ? null : authTask.peekForExternalFlow() } satisfies NativeOAuthAttempt;
           await sessionStorage.setItem(NATIVE_OAUTH_KEY, JSON.stringify(attempt));
 

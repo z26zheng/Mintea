@@ -41,8 +41,14 @@ function AuthGate() {
       if (mfaStatus !== 'ready') return <Redirect href="/(auth)/verify-mfa" />;
       return <FinishSignIn invite={authReturn?.invite ?? null} />;
     }
-    if (linkError || authTask.peek()) return <Redirect href={{ pathname: '/(auth)/sign-in',
-      ...(authReturn?.invite ? { params: { resume: 'family' } } : {}) }} />;
+    if (linkError || authTask.peek()) {
+      const retryAccountSwitch = linkError && authReturn?.retryAccountSwitch;
+      return <Redirect href={{ pathname: '/(auth)/sign-in',
+        ...(authReturn?.invite || retryAccountSwitch ? { params: {
+          ...(authReturn?.invite ? { resume: 'family' } : {}),
+          ...(retryAccountSwitch ? { status: 'switch-account' } : {}),
+        } } : {}) }} />;
+    }
   }
 
   return <LandingPage isAuthenticated={Boolean(session)} />;
