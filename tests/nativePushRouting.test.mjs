@@ -21,8 +21,10 @@ function loadProvider(t) {
   const requests = [];
   const hooks = [];
   const effects = [];
+  const timers = new Map();
   let cursor = 0;
   let receive;
+  let online = true;
   const unlocked = { userId: reader.userId, preference: 'on', locked: false, privacyReady: true, appState: 'active' };
   let lock = unlocked;
   const getLockSnapshot = () => lock;
@@ -36,7 +38,8 @@ function loadProvider(t) {
       assert.equal(name, 'open_native_push_delivery');
       assert.equal(args.p_device_id, deviceId);
       const { promise, resolve } = Promise.withResolvers();
-      requests.push({ id: args.p_id, finish: (data) => resolve({ data }) });
+      requests.push({ id: args.p_id, finish: (data) => resolve({ data, status: 200 }),
+        fail: (status) => resolve({ data: null, error: {}, status }) });
       return { abortSignal: () => promise };
     },
   };
@@ -62,6 +65,7 @@ function loadProvider(t) {
       useSyncExternalStore: (_, getSnapshot) => getSnapshot(),
     },
     'react/jsx-runtime': { jsx: () => null },
+    '@tanstack/react-query': { onlineManager: { isOnline: () => online, subscribe: () => () => {} } },
     'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
     'expo-router': {
       usePathname: () => '/dashboard', useSegments: () => ['(tabs)'],
@@ -90,7 +94,8 @@ function loadProvider(t) {
     },
   };
   const exports = {};
-  new Function('require', 'exports', outputText)((id) => modules[id], exports);
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)((id) => modules[id], exports,
+    (run, delay) => { timers.set(run, delay); return run; }, (run) => timers.delete(run));
   t.after(() => hooks.forEach((hook) => hook?.cleanup?.()));
   return {
     routes, requests,
@@ -101,6 +106,14 @@ function loadProvider(t) {
     },
     tap(deliveryId) {
       receive({ actionIdentifier: 'default', notification: { request: { content: { data: { deliveryId } } } } });
+    },
+    setOnline(value) { online = value; },
+    runRetryTimer() {
+      const retry = [...timers].find(([, delay]) => delay === 1_000)?.[0];
+      if (!retry) return false;
+      timers.delete(retry);
+      retry();
+      return true;
     },
     setLocked(locked) { lock = { ...unlocked, locked }; },
   };
@@ -149,4 +162,62 @@ test('an in-flight lookup waits for unlock when the device locks before React re
   provider.requests[1].finish('review');
   await Promise.resolve();
   assert.deepEqual(provider.routes, ['/review']);
+});
+
+test('an offline tap waits and a transient lookup failure can recover on reconnect', async (t) => {
+  const provider = loadProvider(t);
+  provider.render();
+  await Promise.resolve();
+  provider.render();
+  provider.setOnline(false);
+  provider.tap(firstDelivery);
+  provider.render();
+  await Promise.resolve();
+  assert.equal(provider.requests.length, 0);
+
+  provider.setOnline(true);
+  provider.render();
+  await Promise.resolve();
+  assert.deepEqual(provider.requests.map(({ id }) => id), [firstDelivery]);
+  provider.requests[0].fail(503);
+  await Promise.resolve();
+  provider.setOnline(false);
+  provider.render();
+  assert.equal(provider.runRetryTimer(), false);
+  assert.deepEqual(provider.routes, []);
+
+  provider.setOnline(true);
+  provider.render();
+  await Promise.resolve();
+  assert.deepEqual(provider.requests.map(({ id }) => id), [firstDelivery, firstDelivery]);
+  provider.requests[1].finish('alerts');
+  await Promise.resolve();
+  assert.deepEqual(provider.routes, ['/(tabs)/notifications']);
+});
+
+test('an online transient failure gets one scheduled retry and a denied tap stays closed', async (t) => {
+  const provider = loadProvider(t);
+  await startLookup(provider);
+  provider.requests[0].fail(0);
+  await Promise.resolve();
+  assert.equal(provider.runRetryTimer(), true);
+  provider.render();
+  await Promise.resolve();
+  provider.requests[1].fail(503);
+  await Promise.resolve();
+  assert.equal(provider.runRetryTimer(), false);
+  assert.deepEqual(provider.routes, []);
+
+  provider.tap(secondDelivery);
+  provider.render();
+  await Promise.resolve();
+  provider.requests[2].fail(403);
+  await Promise.resolve();
+  provider.setOnline(false);
+  provider.render();
+  provider.setOnline(true);
+  provider.render();
+  await Promise.resolve();
+  assert.deepEqual(provider.requests.map(({ id }) => id), [firstDelivery, firstDelivery, secondDelivery]);
+  assert.deepEqual(provider.routes, []);
 });

@@ -2,6 +2,7 @@ import {
   createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type PropsWithChildren,
 } from 'react';
+import { onlineManager } from '@tanstack/react-query';
 import * as Notifications from 'expo-notifications';
 import { usePathname, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { AppState } from 'react-native';
@@ -17,6 +18,9 @@ import {
 import { nativePushPermission, pushEnrollment, pushProjectId, withPushTimeout } from './pushEnrollment.native';
 
 const PushContext = createContext<PushSettings | null>(null);
+const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
+const readOnline = () => onlineManager.isOnline();
+const TAP_RETRY_DELAY_MS = 1_000;
 
 export function usePushSettings() {
   return useContext(PushContext);
@@ -35,6 +39,8 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   const [appState, setAppState] = useState(AppState.currentState);
   const [identity, setIdentity] = useState<{ token: string; reader: PushReader } | null>(null);
   const [tap, setTap] = useState<Tap | null>(null);
+  const [retriedTap, setRetriedTap] = useState<Tap | null>(null);
+  const online = useSyncExternalStore(subscribeOnline, readOnline);
   // Native callbacks can supersede a lookup before React commits the new tap.
   const latestTap = useRef<Tap | null>(null);
   const seen = useRef<string[]>([]);
@@ -138,30 +144,46 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   }, [tap]);
 
   useEffect(() => {
-    if (!tap || !mayRoute || !monitor || !reader || !getLockSnapshot ||
+    if (!tap || !online || !mayRoute || !monitor || !reader || !getLockSnapshot ||
       tap.deviceId !== deviceId || !samePushReader(reader, binding)) return;
     let canceled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const canNavigate = () => !canceled && latestTap.current === tap && AppState.currentState === 'active' &&
+      readOnline() &&
       live.current.mayRoute && live.current.monitor === monitor && live.current.revision === revision &&
       monitor.getSnapshot().status === 'ready' && monitor.getSnapshot().revision === revision &&
       !deviceLockCoversSession(getLockSnapshot(), reader.userId) &&
       samePushReader(live.current.reader, reader) && Date.now() < tap.expiresAt &&
       pushEnrollment.getSnapshot().binding?.phase === 'active' && pushEnrollment.getSnapshot().binding?.id === tap.deviceId;
+    function retryLookup() {
+      if (retriedTap === tap || !canNavigate()) return;
+      retryTimer = setTimeout(() => {
+        if (canNavigate()) setRetriedTap(tap);
+      }, TAP_RETRY_DELAY_MS);
+    }
 
     void (async () => {
       await monitor.verify({ maxAgeMs: 0 });
       if (!canNavigate()) return;
-      const { data, error } = await withPushTimeout((signal) =>
+      const { data, error, status } = await withPushTimeout((signal) =>
         client.rpc('open_native_push_delivery', { p_id: tap.id, p_device_id: tap.deviceId }).abortSignal(signal));
       if (!canNavigate()) return;
+      if (error && (status === 0 || status === 408 || status >= 500)) {
+        // Keep the intent briefly so reconnecting can recover it even after the OS dismisses the notification.
+        retryLookup();
+        return;
+      }
       latestTap.current = null;
       setTap(null);
       if (error) return;
       if (data === 'review') router.navigate('/review');
       if (data === 'alerts') router.navigate('/(tabs)/notifications');
-    })().catch(() => {});
-    return () => { canceled = true; };
-  }, [binding, client, deviceId, getLockSnapshot, mayRoute, monitor, reader, revision, router, tap]);
+    })().catch(retryLookup);
+    return () => {
+      canceled = true;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+    };
+  }, [binding, client, deviceId, getLockSnapshot, mayRoute, monitor, online, reader, retriedTap, revision, router, tap]);
 
   const canEnable = authenticated && unlocked && foreground && Boolean(pushProjectId);
   function enable() {
