@@ -57,7 +57,7 @@ function cashFlowPresentation(initialScale = 1) {
     },
     '@mintea/core': { formatMoney },
     '../../lib/theme': { useTheme: () => ({ colors: {}, isDark: false }) },
-    '../SpendingTransactions': { SpendingTransactions: ({ transactions, currency }) => `${transactions[0].id} in ${currency}` },
+    '../SpendingTransactions': { SpendingTransactions: ({ transactions, currency }) => `${transactions.map(({ id }) => id).join(", ")} in ${currency}` },
     '../ui': { Card: pass, DecorativeIcon: empty, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
   };
   const require = createRequire(import.meta.url);
@@ -84,7 +84,7 @@ test('cash-flow rows disclose inline evidence and chart ribbons disclose evidenc
     outflows: [{ id: 'expense', kind: 'expense', label: 'Groceries', amountCents: 3050, transactions: [{ id: 'grocery-receipt' }] }],
   };
   const closed = render(flow);
-  assert.match(closed, /Gross money in.*\$0\.00/);
+  assert.match(closed, /Gross inflow.*\$0\.00/);
   assert.match(closed, /Cash flow shortfall.*Outflows above posted inflows.*\$30\.50/);
   assert.match(closed, /No posted inflows/);
   assert.doesNotMatch(closed, /aria-label="Cash flow shortfall/);
@@ -149,6 +149,46 @@ test('phone-width cash flow matches every band to an exact, wrapping breakdown r
   assert.match(wide, /class="gap-4 flex-row items-start"/);
   chart.fontScale(1.6);
   assert.doesNotMatch(chart.render(flow), /data-direct-label|class="gap-4 flex-row items-start"/);
+});
+
+test('stacked cash-flow lists take their content height when a taller outflow list expands', () => {
+  const chart = cashFlowPresentation();
+  const lane = (label, kind, amountCents, ids = [label]) => ({
+    id: label, label, kind, amountCents, transactions: ids.map((id) => ({ id })),
+  });
+  const flow = {
+    grossInCents: 84_000, grossOutCents: 84_000, volumeCents: 84_000, netCents: 0,
+    inflows: [lane('Salary', 'income', 82_500), lane('Expense credits', 'expense-credit', 1_500)],
+    outflows: [
+      lane('Rent', 'expense', 68_000, ['rent-a', 'rent-b', 'rent-c']), lane('Food', 'expense', 7_000),
+      lane('Transport', 'expense', 2_500), lane('Electric', 'expense', 4_000),
+      lane('Other expenses', 'other-expense', 2_500),
+    ],
+  };
+  const laneStyles = (markup) => [...markup.matchAll(/<div class="([^"]+)"><span>Posted (?:inflows|outflows)<\/span>/g)]
+    .map(([, style]) => style);
+  const rent = 'Rent, $680.00 out, 3 posted entries';
+  chart.render(flow);
+  for (const width of [252, 322]) {
+    chart.measure(width);
+    const collapsed = chart.render(flow);
+    assert.deepEqual(laneStyles(collapsed), ['min-w-0', 'min-w-0']);
+    assert.match(collapsed, /Electric.*Other expenses.*Expense credits count as money in/);
+    assert.ok(collapsed.includes(width === 252
+      ? 'class="gap-x-3 gap-y-2 px-3.5"' : 'class="gap-x-3 gap-y-2 px-3.5 flex-row"'));
+    assert.match(collapsed, /Gross inflow<\/span>\$840\.00.*Gross outflow<\/span>\$840\.00/);
+
+    chart.actions.get(rent)();
+    const expanded = chart.render(flow);
+    assert.deepEqual(laneStyles(expanded), ['min-w-0', 'min-w-0']);
+    assert.match(expanded, /id="flow-evidence">rent-a, rent-b, rent-c in USD<\/div>.*Electric.*Other expenses.*Expense credits count as money in/);
+    chart.actions.get(rent)();
+  }
+
+  chart.measure(710);
+  assert.deepEqual(laneStyles(chart.render(flow)), ['min-w-0 flex-1', 'min-w-0 flex-1']);
+  chart.fontScale(1.6);
+  assert.deepEqual(laneStyles(chart.render(flow)), ['min-w-0', 'min-w-0']);
 });
 
 function reportComponent(file, exportName, provided = {}, options = {}) {

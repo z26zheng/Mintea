@@ -184,7 +184,7 @@ function FlowGraphic({
 }
 
 function LaneList({
-  heading, side, lanes, currency, selected, choose, evidenceId, evidenceByChart,
+  heading, side, lanes, currency, selected, choose, evidenceId, evidenceByChart, sideBySide,
 }: {
   heading: string;
   side: 'in' | 'out';
@@ -194,10 +194,12 @@ function LaneList({
   choose: (id: string) => void;
   evidenceId: string;
   evidenceByChart: boolean;
+  sideBySide: boolean;
 }) {
   const { colors } = useTheme();
+  // Only share width in a row. Stacked lists grow to fit expanded entries.
   return (
-    <View className="min-w-0 flex-1">
+    <View className={sideBySide ? 'min-w-0 flex-1' : 'min-w-0'}>
       <Text accessibilityRole="header" aria-level={3} className="px-2 pb-2 text-sm font-semibold text-ink-900 dark:text-ink-50">{heading}</Text>
       {!lanes.length ? <Text className={`px-2 pb-2 ${muted}`}>No posted {side === 'in' ? 'inflows' : 'outflows'}.</Text> : null}
       {lanes.map((point) => {
@@ -265,7 +267,10 @@ export function ReportCashFlow({
   const outflows = keyLanes(flow?.outflows ?? [], inflows.length, palette);
   const shortfall = inflows.find(({ lane }) => lane.kind === 'deficit');
   const balance = shortfall ?? outflows.find(({ lane }) => lane.kind === 'surplus');
-  const narrowTotals = width > 0 && readableWidth < 236;
+  const sideBySide = readableWidth >= 560;
+  const totalsSideBySide = readableWidth >= 280;
+  const totalClass = totalsSideBySide ? 'min-w-0 flex-1 gap-0.5'
+    : 'min-w-0 flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5';
 
   return (
     <Card className="min-w-0 gap-4 overflow-hidden p-4 sm:p-5">
@@ -281,14 +286,14 @@ export function ReportCashFlow({
       ) : (
         <>
           <View className="gap-2 overflow-hidden rounded-2xl border border-ink-100 bg-ink-50 py-3 dark:border-ink-800 dark:bg-ink-950/70">
-            <View className={`gap-x-3 gap-y-2 px-3.5 ${narrowTotals ? '' : 'flex-row'}`}>
-              <View className={`min-w-0 gap-0.5 ${narrowTotals ? '' : 'flex-1'}`}>
-                <Text className={muted}>Gross money in</Text>
+            <View className={`gap-x-3 gap-y-2 px-3.5${totalsSideBySide ? ' flex-row' : ''}`}>
+              <View className={totalClass}>
+                <Text className={muted}>Gross inflow</Text>
                 <Money cents={flow.grossInCents} currency={currency} size="lg" />
               </View>
-              <View className={`min-w-0 gap-0.5 ${narrowTotals ? '' : 'flex-1 items-end'}`}>
-                <Text className={`${muted} ${narrowTotals ? '' : 'text-right'}`}>Gross money out</Text>
-                <Money cents={flow.grossOutCents} currency={currency} size="lg" className={narrowTotals ? '' : 'text-right'} />
+              <View className={totalsSideBySide ? totalClass + ' items-end' : totalClass}>
+                <Text className={muted}>Gross outflow</Text>
+                <Money cents={flow.grossOutCents} currency={currency} size="lg" className="text-right" />
               </View>
             </View>
             <View onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
@@ -324,11 +329,11 @@ export function ReportCashFlow({
               <SpendingTransactions key={activeLane.id} transactions={activeLane.transactions} showContext currency={currency} />
             </View>
           ) : null}
-          <View className={`gap-4 ${readableWidth >= 560 ? 'flex-row items-start' : ''}`}>
+          <View className={`gap-4 ${sideBySide ? 'flex-row items-start' : ''}`}>
             <LaneList heading="Posted inflows" lanes={inflows.filter(({ lane }) => lane.kind !== 'deficit')} side="in" currency={currency} selected={selected}
-              choose={(id) => choose(id, 'list')} evidenceId={evidenceId} evidenceByChart={evidenceByChart} />
+              choose={(id) => choose(id, 'list')} evidenceId={evidenceId} evidenceByChart={evidenceByChart} sideBySide={sideBySide} />
             <LaneList heading="Posted outflows" lanes={outflows.filter(({ lane }) => lane.kind !== 'surplus')} side="out" currency={currency} selected={selected}
-              choose={(id) => choose(id, 'list')} evidenceId={evidenceId} evidenceByChart={evidenceByChart} />
+              choose={(id) => choose(id, 'list')} evidenceId={evidenceId} evidenceByChart={evidenceByChart} sideBySide={sideBySide} />
           </View>
           {inflows.some(({ lane }) => lane.kind === 'expense-credit') || outflows.some(({ lane }) => lane.kind === 'income-reversal') ? (
             <Text className="text-xs text-ink-600 dark:text-ink-300">
