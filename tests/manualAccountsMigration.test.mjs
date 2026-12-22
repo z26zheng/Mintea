@@ -79,11 +79,15 @@ const snapshots = (db, account) => rows(db, 'select household_id, date::text, ba
 
 test('manual creation is idempotent, household-currency scoped and writes a reporting-day snapshot', async () => {
   await withDb(async (db) => {
+    const findReceipt = () => rows(db, `select id from public.accounts
+      where household_id = $1 and owner_user_id = $2 and manual_create_request_id = $3`,
+    [household, member, 'test-manual-request-0001']);
     await asUser(db, member, async () => {
       await assert.rejects(create(db, { currency: 'USD' }), /currency.*changed|currency.*unavailable/i);
       const account = await create(db);
       const retried = await create(db);
       assert.equal(retried.id, account.id);
+      assert.deepEqual(await findReceipt(), [{ id: account.id }]);
       assert.equal(account.currency, 'CAD');
       assert.equal(account.owner_user_id, member);
       assert.equal(account.current_balance_cents, 2500);
@@ -92,7 +96,10 @@ test('manual creation is idempotent, household-currency scoped and writes a repo
       await assert.rejects(create(db, { name: 'Duplicate key different data' }), /already created/i);
       await assert.rejects(create(db, { household: outsiderHousehold, currency: 'JPY' }), /household could not be verified/i);
     });
-    await asUser(db, other, () => assert.rejects(create(db, { household: outsiderHousehold, currency: 'JPY' }), /unavailable/i));
+    await asUser(db, other, async () => {
+      assert.deepEqual(await findReceipt(), []);
+      await assert.rejects(create(db, { household: outsiderHousehold, currency: 'JPY' }), /unavailable/i);
+    });
   });
 });
 

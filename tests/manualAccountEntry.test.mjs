@@ -90,6 +90,9 @@ function accountEntry(platform) {
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
   const writes = [];
+  const attempts = [];
+  const rpcWrites = [];
+  const receiptReads = [];
   const retries = [];
   const options = [];
   const slots = [];
@@ -98,12 +101,25 @@ function accountEntry(platform) {
   let draftExit;
   let mutation;
   let pending = false;
+  let online = true;
+  let receipt = { data: null };
   let completed = false;
   let taken = false;
   let dismissed = 0;
   let slot = 0;
   const noop = () => {};
   const hosts = new Proxy({}, { get: (_, name) => name });
+  const client = { from(table) {
+    const read = { table, filters: [] };
+    receiptReads.push(read);
+    const query = {
+      select(columns) { read.columns = columns; return query; },
+      eq(key, value) { read.filters.push([key, value]); return query; },
+      filter(key, operator, value) { read.filters.push([key, operator, value]); return query; },
+      async maybeSingle() { return receipt; },
+    };
+    return query;
+  } };
   const { default: Route } = load('app/account/new.tsx', {
     react: {
       useState(initial) {
@@ -123,6 +139,7 @@ function accountEntry(platform) {
     'expo-router': { useIsFocused: () => true, useRouter: () => ({}) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
+      onlineManager: { isOnline: () => online },
       useQueryClient: () => ({ invalidateQueries: noop }),
       useQuery: (query) => {
         const key = query.queryKey[0];
@@ -131,11 +148,12 @@ function accountEntry(platform) {
       },
       useMutation: (callbacks) => {
         mutation = callbacks;
-        return { isPending: pending, mutate: (input) => { writes.push(input); pending = true; } };
+        return { isPending: pending, mutate: (attempt) => { attempts.push(attempt); writes.push(attempt.input); pending = true; } };
       },
     },
     '@mintea/core': { formatMoney, isManualAccountCurrency, manualAccountContribution, parseManualAccountAmount,
-      profileQuery: () => ({ queryKey: ['profile'] }) },
+      profileQuery: () => ({ queryKey: ['profile'] }),
+      createManualAccount: async (_client, input) => { rpcWrites.push(input); return { id: 'created' }; } },
     '../../components/ManualCurrencyPicker': hosts,
     '../../components/RequireAuth': hosts,
     '../../components/family/NewAccountAudience': { useNewAccountAudience: (_client, _profile, visibility) =>
@@ -145,7 +163,7 @@ function accountEntry(platform) {
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed,
       finish: () => { completed = true; }, take: () => { if (taken) return false; taken = true; return true; },
     }) },
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'viewer' } } }) },
+    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'viewer' } } }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/choiceKeyboard': {},
     '../../lib/formKeyboard': formKeyboard,
@@ -171,9 +189,12 @@ function accountEntry(platform) {
       props.options?.some((option) => option.label === label))?.props;
   }
   return {
-    defaultCurrency, options, profile, render, retries, writes, focus,
+    defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads,
+    disconnect() { online = false; },
+    receipt(result) { receipt = result; },
+    run() { return mutation.mutationFn(attempts.at(-1)); },
     get dirty() { return draftExit.dirty; }, get dismissed() { return dismissed; },
-    reject(error) { mutation.onError(error, writes.at(-1)); pending = false; mutation.onSettled(); },
+    reject(error) { mutation.onError(error, attempts.at(-1)); pending = false; mutation.onSettled(); },
     complete() { mutation.onSuccess(); pending = false; mutation.onSettled(); },
   };
 }
@@ -281,7 +302,7 @@ test('a direction-only draft stays dirty across currencies without becoming a bl
   assert.deepEqual(entry.writes, []);
 });
 
-test('the reviewed visibility and signed balance survive errors and a successful save clears the draft guard', () => {
+test('an unconfirmed save checks and replays the exact account details without issuing a second request ID', async () => {
   const entry = accountEntry('web');
   const form = entry.render();
   form('Account name').onChangeText('My cash');
@@ -296,16 +317,23 @@ test('the reviewed visibility and signed balance survive errors and a successful
   assert.equal(first.balanceCents, -103217);
 
   entry.reject(new Error('Connection lost'));
-  entry.render()('Add account').onPress();
+  let retry = entry.render();
+  assert.equal(retry('Account name').editable, false);
+  assert.equal(retry('ManualCurrencyPicker').disabled, true);
+  assert.equal(retry('Add account'), undefined);
+  retry('Check account save').onPress();
   assert.deepEqual(entry.writes[1], first);
   entry.reject(Object.assign(new Error('Household currency changed'), { code: '22023' }));
+  assert.deepEqual(entry.retries, ['manual-account-currency']);
   entry.defaultCurrency.data = 'EUR';
-  const retry = entry.render();
+  retry = entry.render();
   assert.equal(retry('Overdrawn balance (USD)').value, '1032.17');
-  retry('Add account').onPress();
-  assert.notEqual(entry.writes[2].requestId, first.requestId);
-  assert.equal(entry.writes[2].balanceCents, -103217);
-  assert.equal(entry.writes[2].expectedDefaultCurrency, 'EUR');
+  retry('Check account save').onPress();
+  assert.deepEqual(await entry.run(), { id: 'created' });
+  assert.deepEqual(entry.receiptReads, [{ table: 'accounts', columns: 'id', filters: [
+    ['household_id', 'home'], ['owner_user_id', 'viewer'], ['manual_create_request_id', 'eq', first.requestId],
+  ] }]);
+  assert.deepEqual(entry.rpcWrites, [{ ...first, expectedDefaultCurrency: 'EUR' }]);
 
   entry.complete();
   const saved = entry.render();
@@ -314,6 +342,46 @@ test('the reviewed visibility and signed balance survive errors and a successful
   assert.equal(saved('Add account').disabled, true);
   saved('Add account').onPress();
   assert.equal(entry.writes.length, 3);
+});
+
+test('a committed account is confirmed by its receipt even if setup currency can’t load', async () => {
+  const entry = accountEntry('android');
+  const form = entry.render();
+  form('Account name').onChangeText('First savings');
+  form('Balance held (USD)').onChangeText('0');
+  entry.render()('Add account').onPress();
+  entry.reject(new Error('Connection lost'));
+  entry.defaultCurrency.isError = true;
+  entry.receipt({ data: { id: 'already-added' } });
+  entry.render()('Check account save').onPress();
+  assert.deepEqual(await entry.run(), { id: 'already-added' });
+  assert.deepEqual(entry.rpcWrites, []);
+  entry.complete();
+  entry.render();
+  assert.equal(entry.dismissed, 1);
+});
+
+test('a definite first rejection leaves the manual account editable and an offline save does not start', () => {
+  const entry = accountEntry('ios');
+  const form = entry.render();
+  form('Account name').onChangeText('My cash');
+  form('Balance held (USD)').onChangeText('10.17');
+  entry.render()('Add account').onPress();
+  const first = entry.writes[0];
+  entry.reject(Object.assign(new Error('Household currency changed'), { code: '22023' }));
+  entry.defaultCurrency.data = 'EUR';
+  const edit = entry.render();
+  assert.equal(edit('Account name').editable, true);
+  assert.equal(edit('Balance held (USD)').value, '10.17');
+  edit('Account name').onChangeText('My reserve');
+  entry.render()('Add account').onPress();
+  assert.notEqual(entry.writes[1].requestId, first.requestId);
+  assert.equal(entry.writes[1].name, 'My reserve');
+  entry.reject(Object.assign(new Error('Account unavailable'), { code: '42501' }));
+  entry.disconnect();
+  entry.render()('Add account').onPress();
+  assert.equal(entry.writes.length, 2);
+  assert.match(entry.render()('ErrorNotice').message, /Reconnect before adding/);
 });
 
 

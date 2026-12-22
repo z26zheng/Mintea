@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createManualAccount, fetchManualAccountCurrency, formatMoney, isManualAccountCurrency,
   manualAccountContribution, parseManualAccountAmount, profileQuery, type AccountType,
@@ -39,7 +39,9 @@ const accountTypes: Array<{
 ];
 const cash = accountTypes[0]!;
 type BalanceDraft = { amount: string; touched: boolean; direction: 'usual' | 'reverse' };
+type AccountAttempt = { input: CreateManualAccountInput; viewer: string; check?: { defaultCurrency?: string } };
 const emptyBalance: BalanceDraft = { amount: '', touched: false, direction: 'usual' };
+const rejectedBeforeSave = new Set(['22023', '42501', '40001']);
 
 function NewAccount() {
   const { client, session } = useAuth();
@@ -71,7 +73,9 @@ function NewAccount() {
   const [visibility, setVisibility] = useState<AccountVisibility>('private');
   const audience = useNewAccountAudience(client, profile.data, visibility);
   const [nameTouched, setNameTouched] = useState(false);
-  const requestId = useRef<string | null>(null);
+  const attempt = useRef<AccountAttempt | null>(null);
+  const [saveIssue, setSaveIssue] = useState<'unconfirmed' | 'check-accounts' | null>(null);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const saving = useRef(false);
   const { completed, finish, take } = useAccountFormReceipt('new');
   const nameInput = useRef<TextInput>(null);
@@ -88,32 +92,52 @@ function NewAccount() {
     (visibility === 'private' || audience.expectedReaders !== undefined);
 
   const create = useMutation({
-    mutationFn: (input: CreateManualAccountInput) => createManualAccount(client, input),
+    mutationFn: async ({ input, viewer, check }: AccountAttempt) => {
+      if (!check) return createManualAccount(client, input);
+      const receipt = await client.from('accounts').select('id')
+        .eq('household_id', input.householdId).eq('owner_user_id', viewer)
+        .filter('manual_create_request_id', 'eq', input.requestId).maybeSingle();
+      if (receipt.error) throw new Error('Couldn’t check whether the account was added.');
+      if (receipt.data) return receipt.data;
+      if (!check.defaultCurrency) throw new Error('Check your household currency before retrying the account save.');
+      return createManualAccount(client, { ...input, expectedDefaultCurrency: check.defaultCurrency });
+    },
     networkMode: 'always',
+    gcTime: 0,
     onSuccess: () => {
+      attempt.current = null;
+      setSaveIssue(null);
       finish();
       return queryClient.invalidateQueries();
     },
-    onError: (error: Error & { code?: string }, input) => {
-      // A rejected validation or permission check did not create an account.
-      // Keep the original key when the outcome may be unknown after a lost response.
-      if (error.code === '22023' || error.code === '42501') requestId.current = null;
+    onError: (error: Error & { code?: string }, { input, check }) => {
+      // Only a rejection of the original request rules out a save. A retry
+      // can fail a new currency or sharing check before seeing that receipt.
+      if (error.code === '23505') setSaveIssue('check-accounts');
+      else if (error.code && rejectedBeforeSave.has(error.code)) {
+        if (!check) attempt.current = null;
+        else if (error.code === '22023') {
+          setSaveIssue('unconfirmed');
+          void defaultCurrency.refetch();
+        } else setSaveIssue('check-accounts');
+      } else setSaveIssue('unconfirmed');
       if (error.code === '40001' && input.visibility === 'family') void audience.refresh();
     },
     onSettled: () => { saving.current = false; },
   });
+  const inputsLocked = create.isPending || Boolean(saveIssue) || completed;
   const exit = useDraftExit({
     dirty: !completed && Boolean(name.trim() || hasBalanceDraft || kind !== cash ||
       visibility !== 'private' || (selectedCurrency && selectedCurrency !== defaultCurrency.data)),
-    busy: create.isPending, dismiss, onSave: householdReady ? save : undefined,
-    message: 'The new account and its opening balance haven’t been saved.',
+    busy: create.isPending, dismiss, onSave: householdReady && !inputsLocked ? save : undefined,
+    message: saveIssue ? 'Check Accounts before adding this account again.' : 'The new account and its opening balance haven’t been saved.',
   });
   useEffect(() => {
     if (completed && focused && !create.isPending && take()) dismiss();
   }, [completed, create.isPending, focused, dismiss, take]);
 
   function updateBalance(change: Partial<BalanceDraft>) {
-    if (!currency) return;
+    if (!currency || attempt.current || completed) return;
     // A household preference change must not reassign an amount or direction to another currency.
     if (change.amount?.trim() || change.direction) setSelectedCurrency(currency);
     setBalanceDrafts((drafts) => ({
@@ -123,7 +147,7 @@ function NewAccount() {
   }
 
   function changeKind(option: typeof kind) {
-    if (option.key === kind.key || saving.current || completed) return;
+    if (option.key === kind.key || attempt.current || completed) return;
     setKind(option);
     // Keep the amounts, but don't carry an overdraft or credit choice to a different account type.
     setBalanceDrafts((drafts) => Object.fromEntries(Object.entries(drafts).map(([code, draft]) =>
@@ -131,7 +155,7 @@ function NewAccount() {
   }
 
   function reviewVisibility() {
-    if (saving.current || completed) return;
+    if (attempt.current || completed) return;
     updateBalance({ touched: true });
     if (!balanceValid) {
       balanceInput.current?.focus();
@@ -146,8 +170,15 @@ function NewAccount() {
     }
   }
 
+  function send(next: AccountAttempt) {
+    saving.current = true;
+    setConnectionError(null);
+    Keyboard.dismiss();
+    create.mutate(next);
+  }
+
   function save() {
-    if (saving.current || completed || !householdReady || !canUseCurrency) return;
+    if (attempt.current || saving.current || completed || !householdReady || !canUseCurrency) return;
     updateBalance({ touched: true });
     setNameTouched(true);
     if (!name.trim()) {
@@ -158,23 +189,44 @@ function NewAccount() {
       balanceInput.current?.focus();
       return;
     }
-    if (!canSave || !householdId || !currency) return;
+    const viewer = session?.user.id;
+    if (!canSave || !householdId || !currency || !viewer) return;
+    if (!onlineManager.isOnline()) {
+      setConnectionError('Reconnect before adding the account.');
+      return;
+    }
+    const next: AccountAttempt = {
+      viewer,
+      input: {
+        householdId,
+        requestId: `account-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
+        name,
+        type: kind.type,
+        isAsset: kind.isAsset,
+        balanceCents: enteredCents,
+        currency,
+        expectedDefaultCurrency: defaultCurrency.data,
+        visibility,
+        ...(audience.expectedReaders ? { expectedReaders: [...audience.expectedReaders] } : {}),
+      },
+    };
+    attempt.current = next;
+    send(next);
+  }
 
-    saving.current = true;
-    Keyboard.dismiss();
-    requestId.current ??= `account-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
-    create.mutate({
-      householdId,
-      requestId: requestId.current,
-      name,
-      type: kind.type,
-      isAsset: kind.isAsset,
-      balanceCents: enteredCents,
-      currency,
-      expectedDefaultCurrency: defaultCurrency.data,
-      visibility,
-      ...(audience.expectedReaders ? { expectedReaders: audience.expectedReaders } : {}),
-    });
+  function checkSave() {
+    const original = attempt.current;
+    if (!original || saving.current || completed || !focused || saveIssue !== 'unconfirmed') return;
+    if (!onlineManager.isOnline() || profile.isPaused) {
+      setConnectionError('Reconnect to check whether the account was added.');
+      return;
+    }
+    if (session?.user.id !== original.viewer || !profile.isSuccess || profile.isFetching || profile.isError ||
+      householdId !== original.input.householdId) {
+      setConnectionError('Verify the original household before checking this account.');
+      return;
+    }
+    send({ ...original, check: { defaultCurrency: householdReady && !defaultCurrency.isFetching ? defaultCurrency.data : undefined } });
   }
 
   function reloadSetup() {
@@ -202,7 +254,7 @@ function NewAccount() {
         <View className={`gap-4 ${isLarge ? 'flex-row items-start' : ''}`}>
           <Card className={`gap-5 p-5 ${isLarge ? 'min-w-0 flex-1' : ''}`}>
             <Field ref={nameInput} label="Account name" value={name} onChangeText={setName} onBlur={() => setNameTouched(true)}
-              editable={!create.isPending} placeholder="Emergency fund" returnKeyType="next" submitBehavior="submit"
+              editable={!inputsLocked} placeholder="Emergency fund" returnKeyType="next" submitBehavior="submit"
               onSubmitEditing={() => { setNameTouched(true); if (name.trim()) balanceInput.current?.focus(); }}
               error={nameTouched && !name.trim() ? 'Enter an account name.' : undefined} />
             <View>
@@ -214,8 +266,8 @@ function NewAccount() {
                   const selected = option.key === kind.key;
                   return (
                     <Pressable key={option.key} accessibilityRole="radio" accessibilityLabel={option.name}
-                      tabIndex={Platform.OS === 'web' ? (selected && !create.isPending ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: create.isPending }}
-                      disabled={create.isPending} onPress={() => changeKind(option)}
+                      tabIndex={Platform.OS === 'web' ? (selected && !inputsLocked ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: inputsLocked }}
+                      disabled={inputsLocked} onPress={() => changeKind(option)}
                       style={{ flexBasis: columns === 3 ? '30%' : columns === 2 ? '45%' : '100%' }}
                       className={`min-w-0 grow gap-2 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 ${columns === 1 ? 'min-h-12 flex-row items-center' : 'min-h-20 justify-center'} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-950'}`}>
                       <Ionicons name={option.icon} size={20} color={colors.accent} accessible={false} aria-hidden />
@@ -227,17 +279,17 @@ function NewAccount() {
             </View>
             {defaultCurrency.data && currency ? (
               <ManualCurrencyPicker value={currency} household={defaultCurrency.data}
-                disabled={create.isPending} onSelect={(code) => { if (code !== currency) setSelectedCurrency(code); }} />
+                disabled={inputsLocked} onSelect={(code) => { if (!attempt.current && code !== currency) setSelectedCurrency(code); }} />
             ) : null}
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Opening balance</Text>
               <SegmentedControl options={[{ label: usualLabel, value: 'usual' }, { label: reverseLabel, value: 'reverse' }]}
-                value={direction} disabled={create.isPending || !canUseCurrency}
+                value={direction} disabled={inputsLocked || !canUseCurrency}
                 onChange={(value) => { if (!saving.current && !completed && canUseCurrency && direction !== value) updateBalance({ direction: value }); }} />
               <Field ref={balanceInput} label={`${direction === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
                 value={balance} onChangeText={(amount) => updateBalance({ amount })} onBlur={() => updateBalance({ touched: true })} placeholder="0.00"
                 returnKeyType="next" submitBehavior="submit" onSubmitEditing={reviewVisibility}
-                inputMode="decimal" keyboardType="decimal-pad" editable={!create.isPending && canUseCurrency}
+                inputMode="decimal" keyboardType="decimal-pad" editable={!inputsLocked && canUseCurrency}
                 error={balanceTouched && !balanceValid ? 'Enter 0 or a positive amount with up to two decimal places.' : undefined}
                 description={canUseCurrency ? !balance.trim() && otherBalanceEntered
                   ? 'Amounts entered in other currencies are kept in this draft.' : 'Enter 0 if you’re starting with an empty account.' : undefined} />
@@ -248,8 +300,8 @@ function NewAccount() {
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Who can see this account?</Text>
               <SegmentedControl selectedRef={visibilityChoice} options={[{ value: 'private', label: 'Only me' }, { value: 'family', label: 'Family' }]}
-                value={visibility} disabled={create.isPending} onChange={(value) => { if (!create.isPending) setVisibility(value); }} />
-              {visibility === 'family' ? <NewAccountAudience audience={audience} busy={create.isPending} records="this account and its transactions" /> : (
+                value={visibility} disabled={inputsLocked} onChange={(value) => { if (!attempt.current && !completed) setVisibility(value); }} />
+              {visibility === 'family' ? <NewAccountAudience audience={audience} busy={inputsLocked} records="this account and its transactions" /> : (
                 <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">Only you can see this account and its transactions.</Text>
               )}
             </View>
@@ -264,13 +316,24 @@ function NewAccount() {
                 </Text>
               </View>
             </Card>
-            {create.isError ? <ErrorNotice message={create.error.message}
+            {connectionError ? <ErrorNotice message={connectionError} /> : null}
+            {saveIssue === 'unconfirmed' ? (
+              <>
+                <ErrorNotice message="Couldn’t confirm the save. Checking can retry with the original account details." />
+                <Button label="Check account save" onPress={checkSave} loading={create.isPending} />
+              </>
+            ) : saveIssue === 'check-accounts' ? (
+              <>
+                <ErrorNotice message="Check Accounts before adding this account again." />
+                <Button label="Close" variant="secondary" onPress={exit.close} />
+              </>
+            ) : create.isError ? <ErrorNotice message={create.error.message}
               onRetry={create.error.code === '22023' ? reloadSetup : undefined} /> : null}
-            <Button label={create.isPending ? 'Adding account…' : 'Add account'} onPress={save}
-              loading={create.isPending} disabled={!householdReady || !canUseCurrency || completed ||
-                (visibility === 'family' && !audience.expectedReaders)} />
-            <Pressable accessibilityRole="button" accessibilityState={{ disabled: create.isPending }}
-              onPress={() => { if (!saving.current) router.replace('/account/new-property'); }} disabled={create.isPending}
+            {!saveIssue ? <Button label={create.isPending ? 'Adding account…' : 'Add account'} onPress={save}
+              loading={create.isPending} disabled={!householdReady || !canUseCurrency || inputsLocked ||
+                (visibility === 'family' && !audience.expectedReaders)} /> : null}
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: inputsLocked }}
+              onPress={() => { if (!attempt.current && !completed) router.replace('/account/new-property'); }} disabled={inputsLocked}
               className="min-h-11 justify-center rounded-xl px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600">
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Add a property instead</Text>
             </Pressable>
