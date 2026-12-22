@@ -10,6 +10,7 @@ const pages = new Map<string, () => Promise<unknown>>([
   ['bills', () => import('../../app/(tabs)/bills')],
   ['plan', () => import('../../app/(tabs)/plan')],
   ['reports', () => import('../../app/(tabs)/reports')],
+  ['credit', () => import('../../app/credit')],
   ['notifications', () => import('../../app/(tabs)/notifications')],
   ['settings', () => import('../../app/(tabs)/settings')],
   ['more', () => import('../../app/(tabs)/more')],

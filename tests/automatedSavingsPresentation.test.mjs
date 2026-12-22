@@ -39,7 +39,7 @@ function harness(file, width, fontScale, options = {}) {
       useInfiniteQuery: () => ({}),
       useQuery: ({ queryKey }) => queryKey[0] === 'profile'
         ? { isSuccess: true, data: { id: 'viewer', household_id: 'household' } }
-        : { data: options.data ?? { rule, history: [] } },
+        : { isSuccess: true, data: options.data ?? { rule, history: [] }, refetch: options.refetch },
     },
     '@mintea/core': {
       profileQuery: () => ({ queryKey: ['profile'] }), isSavingsSyncUnavailable: () => false,
@@ -82,7 +82,7 @@ function harness(file, width, fontScale, options = {}) {
     }
     visit(exports[component](props));
     return (type, label) => elements.find((element) => element.type === type &&
-      (label === undefined || element.props.label === label || element.props.accessibilityLabel === label));
+      (label === undefined || element.props.label === label || element.props.accessibilityLabel === label || element.props.children === label));
   };
   render.exports = exports;
   return render;
@@ -108,13 +108,22 @@ test('automated savings confirmation moves focus to the confirmation and restore
   assert.equal(render()('BudgetDialog').props.focusTarget, render()('Button', 'Revoke…').props.ref);
 });
 
-test('an ordinary linked goal hides unavailable sandbox setup and an earlier revoked schedule keeps its activity', () => {
+test('revoked history explains eligibility and only offers a new review when setup is available', () => {
   const data = { setup: null, rule: null, history: [] };
-  const screen = harness('AutomatedSavings', 390, 1, { data });
+  let refreshes = 0;
+  const screen = harness('AutomatedSavings', 390, 1, { data, refetch: () => { refreshes++; } });
   const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
   assert.equal(render()('Text'), undefined);
   data.rule = { ...rule, status: 'revoked' };
   assert.ok(render()('SavingsGoalAction', 'Transfer activity'));
+  assert.ok(render()('Text', 'A new schedule needs verified accounts, active test enrollment, and an available transfer service.'));
+  assert.equal(render()('SavingsGoalAction', 'Set up new schedule'), undefined);
+  render()('SavingsGoalAction', 'Check transfer eligibility').props.onPress();
+  assert.equal(refreshes, 1);
+  data.setup = setup;
+  assert.equal(render()('SavingsGoalAction', 'Check transfer eligibility'), undefined);
+  render()('SavingsGoalAction', 'Set up new schedule').props.onPress();
+  assert.equal(render()('BudgetDialog').props.title, 'Schedule automated savings');
 });
 
 test('replacement starts with editable prior settings and requires a new cap and checking choice', () => {

@@ -334,6 +334,7 @@ export default function Bills() {
   const showCalendar = mode === 'calendar' || (sideBySide && mode === 'upcoming');
 
   const ready = focused && !dialog && !recurring.isError && !recurring.isSaving;
+  const requestsReady = focused && !dialog && recurring.hasScope && !recurring.isSaving && calendarPhase !== 'saving';
   const defaultCurrency = data?.defaultCurrency;
   const today = data?.today;
   const resetSave = recurring.resetSave;
@@ -342,13 +343,31 @@ export default function Bills() {
       consumedOverview.current = null;
       return;
     }
-    const intent = billOverviewIntent(fromOverview, ready);
-    if (!intent || intent === consumedOverview.current || !today || !defaultCurrency) return;
+    const intent = billOverviewIntent(fromOverview, fromOverview === 'requests' ? requestsReady : ready);
+    if (!intent || intent === consumedOverview.current || (intent !== 'requests' && (!today || !defaultCurrency))) return;
     if ((intent === 'upcoming' || intent === 'estimate-review' || (intent === 'calendar' && (billDay !== undefined || forecastDay !== undefined))) &&
       (!data || recurring.isRefreshing || recurring.historyStatus === 'checking')) return;
     consumedOverview.current = intent;
     router.setParams({ fromOverview: undefined, billDay: undefined, forecastDay: undefined, billPlanId: undefined, billNominalDate: undefined });
-    if (intent === 'calendar') {
+    if (intent === 'requests') {
+      if (calendarPhase === 'checking') cancelCalendar();
+      resetSave();
+      setFeedback(null);
+      setOpened(openBillDialog(null, reviewScope, { id: ++dialogId.current, dialog: { kind: 'assisted-history' } }, 'new'));
+    } else if (intent === 'cancel' || intent === 'compare-prices') {
+      if (calendarPhase === 'checking') cancelCalendar();
+      setRequestedSubscription(undefined);
+      setReturnSubscription(null);
+      setCalendarPayment(null);
+      if (intent === 'compare-prices') {
+        setGroup('tracked');
+        setManageSearch(null);
+      }
+      setMode(intent === 'cancel' ? 'subscriptions' : 'manage');
+      setFeedback(intent === 'cancel' ? 'Open a tracked subscription to check its cancellation options.'
+        : 'Open a tracked bill to look for Compare prices.');
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    } else if (intent === 'calendar' && today) {
       const exact = billPlanId !== undefined || billNominalDate !== undefined ? { planId: billPlanId, nominalDate: billNominalDate } : undefined;
       const eligible = exact && !completeHistory ? []
         : forecastDay === undefined ? data?.upcoming : data?.events.filter(({ date, status }) => date >= today && status === 'expected');
@@ -393,15 +412,15 @@ export default function Bills() {
         });
         else AccessibilityInfo.sendAccessibilityEvent(title, 'focus');
       });
-    } else {
+    } else if (intent === 'add' && today && defaultCurrency) {
       setMode('upcoming');
       resetSave();
       setFeedback(null);
       const entry = { id: ++dialogId.current, dialog: newBill(today, defaultCurrency, 'bill') };
       setOpened(openBillDialog(null, reviewScope, entry, 'new'));
     }
-  }, [billDay, billNominalDate, billPlanId, completeHistory, data, defaultCurrency, forecastDay, fromOverview, ready,
-    recurring.historyStatus, recurring.isRefreshing, resetSave, reviewScope, router, today]);
+  }, [billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, forecastDay, fromOverview, ready,
+    recurring.historyStatus, recurring.isRefreshing, requestsReady, resetSave, reviewScope, router, today]);
   useEffect(() => {
     if (!fromStatement || !ready || !data || recurring.isRefreshing || recurring.historyStatus === 'checking') return;
     const statement = data.events.find(({ bill }) => bill.id === fromStatement && isCardStatementPlan(bill.plan));
@@ -1121,6 +1140,15 @@ export default function Bills() {
               {dialog.kind === 'assisted-history' ? (
                 <AssistedBillHistory key={dialog.initialId ?? reviewScope} initialId={dialog.initialId} close={closeDialog} visible={active && canShowRequests}
                   backLabel={backLabel} notice={active ? feedbackMessage : null}
+                  browseBills={active && index === 0 && canShowDialog ? () => {
+                    if (changing.current || recurring.isSaving) return;
+                    closeDialog();
+                    setGroup('tracked');
+                    setManageSearch(null);
+                    setMode('manage');
+                    setFeedback('Open a tracked bill to check available options.');
+                    scroll.current?.scrollTo({ y: 0, animated: false });
+                  } : undefined}
                   titleFor={(id) => data?.tracked.find(({ plan }) => plan?.id === id)?.name}
                   canReviewSchedule={(item) => Boolean(scheduleForRequest(item))}
                   reviewSchedule={(item) => {

@@ -105,6 +105,19 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
 const target = { billId: 'own-plan', revision: 'current', kind: 'negotiate' };
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+test('empty private bill history offers a route to check tracked bills without starting a request', () => {
+  const history = harness('AssistedBillHistory', { cases: [] });
+  const screen = history.render('AssistedBillHistory', {
+    close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+    browseBills: () => history.calls.view.push('tracked bills'),
+  });
+  assert.match(screen.text, /Check a tracked bill for cancellation or price options/);
+  screen.get('Button', 'Browse tracked bills').onPress();
+  assert.deepEqual(history.calls.view, ['tracked bills']);
+  assert.deepEqual(history.calls.submits, []);
+  assert.deepEqual(history.calls.writes, []);
+});
+
 test('intake requires explicit action-specific consent and keeps the self-service path when concierge is off', async () => {
   const off = harness('AssistedBillIntake', { providers: [] });
   const props = { target, name: 'Private schedule label', currency: 'CAD', current: true, close() {}, history() {} };

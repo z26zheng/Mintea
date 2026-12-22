@@ -106,7 +106,7 @@ function CreditCenterLink({ link, onPress }: { link: RefObject<View | null>; onP
         </View>
         <View className="min-w-0 flex-1 gap-0.5">
           <Text className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">Credit center</Text>
-          <Text className="text-sm text-ink-600 dark:text-ink-300">Private score history and free U.S. reports</Text>
+          <Text className="text-sm text-ink-600 dark:text-ink-300">Private score history and official report links</Text>
         </View>
         <Ionicons aria-hidden accessible={false} name="chevron-forward" size={17} color={colors.textMuted} />
       </Row>

@@ -46,10 +46,12 @@ test('everyday sign-out and switching phrases open the session settings', () => 
   assert.equal(searchWorkspaceCommands('download my transactions')[0]?.id, 'export');
 });
 
-test('credit report and score queries open Credit center', () => {
-  for (const phrase of ['credit center', 'credit reports', 'my credit score', 'credit freeze']) {
+test('credit journal and exact test-report searches open the private Credit center without promising a test', () => {
+  for (const phrase of ['credit center', 'credit reports', 'my credit score', 'credit freeze', 'credit journal', 'test credit report']) {
     assert.equal(searchWorkspaceCommands(phrase)[0]?.href, '/credit', phrase);
   }
+  assert.match(searchWorkspaceCommands('test credit report')[0]?.detail, /Private score history and official report links/);
+  assert.ok(!searchWorkspaceCommands('test').some(({ id }) => id === 'credit'));
   assert.equal(searchWorkspaceCommands('credit card account')[0]?.id, 'accounts');
 });
 
@@ -79,8 +81,19 @@ test('common tasks lead to the right workspace, with explicit combined currency 
   for (const [phrase, id] of [
     ['ask mintea', 'reports'], ['cash flow report', 'reports'], ['saved searches', 'transactions'],
     ['purchase lots', 'holdings'], ['family permissions', 'family'], ['recurring contributions', 'goals'],
-    ['compare prices', 'bills'], ['irregular budget', 'budget'], ['merge history', 'duplicates'],
+    ['compare prices', 'bill-negotiation'], ['irregular budget', 'budget'], ['merge history', 'duplicates'],
   ]) assert.equal(searchWorkspaceCommands(phrase)[0]?.id, id, phrase);
+});
+
+test('service task searches open the relevant review screen without running an action', () => {
+  for (const [phrase, pathname, params] of [
+    ['cancel subscription', '/(tabs)/bills', { fromOverview: 'cancel' }],
+    ['negotiate bill', '/(tabs)/bills', { fromOverview: 'compare-prices' }],
+    ['assisted bills', '/(tabs)/bills', { fromOverview: 'requests' }],
+    ['automatic savings', '/(tabs)/plan', { section: 'goals', goalLocation: 'synced', task: 'automated-savings' }],
+    ['stop transfer', '/(tabs)/plan', { section: 'goals', goalLocation: 'synced', task: 'automated-savings' }],
+    ['manage bank connections', '/(tabs)/settings', { section: 'banks', task: 'connections' }],
+  ]) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, { pathname, params }, phrase);
 });
 
 test('the five phone tabs stay intact and modal destinations do not register as tabs', async () => {
@@ -89,7 +102,7 @@ test('the five phone tabs stay intact and modal destinations do not register as 
   assert.deepEqual(phone.map(({ route }) => route), ['dashboard', 'accounts', 'transactions', 'budget', 'more']);
   const desktop = [...daily, ...planning, ...tools].map(destinationHref);
   assert.equal(new Set(desktop).size, desktop.length);
-  assert.deepEqual(desktop.filter((item) => !item.startsWith('/(tabs)/')), ['/holdings', '/family']);
+  assert.deepEqual(desktop.filter((item) => !item.startsWith('/(tabs)/')), ['/credit', '/holdings', '/family']);
   for (const tab of destinations) assert.equal(destinationHref(tab), '/(tabs)/' + tab.route);
   const mobile = [...phone, inbox, ...moreGroups.flatMap(({ rows }) => rows)].map(destinationHref);
   assert.deepEqual(new Set(mobile), new Set([...desktop, '/(tabs)/more']));

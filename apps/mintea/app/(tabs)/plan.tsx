@@ -75,7 +75,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
   const router = useRouter();
   const focused = useIsFocused();
   const online = useSyncExternalStore(listenOnline, isOnline, isOnline);
-  const params = useLocalSearchParams<{ section?: string; goalLocation?: string }>();
+  const params = useLocalSearchParams<{ section?: string; goalLocation?: string; task?: string }>();
   const section: Section = params.section === 'debt' || params.section === 'cashflow' ? params.section : 'goals';
   const [visited, setVisited] = useState<Section[]>([section]);
   const [debtMode, setDebtMode] = useState<DebtMode>('compare');
@@ -165,7 +165,8 @@ function Plan({ calendar }: { calendar: Calendar }) {
     if (section !== 'goals' || params.goalLocation === 'local' || params.goalLocation === 'family') setFundingOpened(null);
   }, [section, params.goalLocation]);
 
-  const view = section === 'goals' ? `goals:${goalLocation ?? ''}` : section;
+  const transfersTask = section === 'goals' && goalLocation === 'synced' && params.task === 'automated-savings';
+  const view = section === 'goals' ? `goals:${goalLocation ?? ''}${transfersTask ? ':transfers' : ''}` : section;
   const scrolledView = useRef(view);
   useEffect(() => {
     if (scrolledView.current === view) return;
@@ -230,7 +231,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
           <View className="gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
             <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Plan</Text>
             <View className="w-full sm:max-w-[500px] lg:flex-1">
-              <PlanNavigation section={section} select={(next) => router.setParams({ section: next })} />
+              <PlanNavigation section={section} select={(next) => router.setParams({ section: next, task: undefined })} />
             </View>
           </View>
 
@@ -243,7 +244,8 @@ function Plan({ calendar }: { calendar: Calendar }) {
             <View className={section === 'goals' ? 'gap-4' : 'hidden'} accessibilityElementsHidden={section !== 'goals'} importantForAccessibility={section === 'goals' ? 'auto' : 'no-hide-descendants'}>
               <View className="gap-2 border-y border-ink-200 py-2 dark:border-ink-800 sm:flex-row sm:items-center sm:gap-4">
                 <View role="group" accessibilityLabel="Savings goal location" className="flex-row items-center gap-2 sm:w-[310px]">
-                  <SegmentedControl options={GOAL_LOCATIONS} value={goalLocation ?? 'synced'} onChange={(next) => router.setParams({ goalLocation: next })} className="min-w-0 flex-1" />
+                  <SegmentedControl options={GOAL_LOCATIONS} value={goalLocation ?? 'synced'}
+                    onChange={(next) => router.setParams({ goalLocation: next, task: undefined })} className="min-w-0 flex-1" />
                   {goalLocation === 'synced' && verifiedGoals ? <IconButton name="refresh-outline" label="Refresh synced goals"
                     disabled={workspace.sync.saving || checkingGoals || !online} onPress={() => { void refreshGoals(); }} /> : null}
                 </View>
@@ -278,6 +280,13 @@ function Plan({ calendar }: { calendar: Calendar }) {
                   </Card>
                 ) : !showSyncedGoals && !workspace.sync.loadError ? <Skeleton className="h-36 rounded-2xl" /> : null}
                 <View className={showSyncedGoals ? '' : 'hidden'} accessibilityElementsHidden={!showSyncedGoals} importantForAccessibility={showSyncedGoals ? 'auto' : 'no-hide-descendants'}>
+                  {showSyncedGoals && transfersTask ? (
+                    <Text accessibilityLiveRegion="polite" className="mb-3 text-sm leading-5 text-ink-700 dark:text-ink-200">
+                      {workspace.sync.goals.length
+                        ? 'Check the goal’s transfer options. For active or paused schedules, choose Manage transfers.'
+                        : 'Add a synced goal to review its savings options.'}
+                    </Text>
+                  ) : null}
                   {syncedGoalsOpened ? (
                     <SavingsGoals goals={workspace.sync.goals} today={today} saving={workspace.sync.saving} synced
                       contributionScope={workspace.sync.scope ?? undefined}

@@ -129,11 +129,12 @@ function CaseSummary({ item, name }: { item: AssistedBillCase; name?: string | u
 type Confirmation = { caseId: string; revision: number; action: AssistedBillResolution };
 const confirmsWithDate = (action: AssistedBillResolution) => action === 'confirmed_cancelled' || action === 'confirmed_offer';
 
-export function AssistedBillHistory({ initialId, close, titleFor, canReviewSchedule, reviewSchedule, visible = true, backLabel, notice }: {
+export function AssistedBillHistory({ initialId, close, titleFor, canReviewSchedule, reviewSchedule, visible = true, backLabel, notice, browseBills }: {
   initialId?: string | undefined;
   visible?: boolean;
   backLabel?: string | undefined;
   notice?: string | null;
+  browseBills?: (() => void) | undefined;
   close: () => void;
   titleFor: (billId: string) => string | undefined;
   canReviewSchedule: (item: AssistedBillCase) => boolean;
@@ -275,7 +276,12 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
               <DecorativeIcon name="chevron-forward" size={17} color={colors.textMuted} />
             </Pressable>
           ))}
-          {history.isSuccess && !items.length ? <Text className={detail}>You have no concierge requests yet.</Text> : null}
+          {history.isSuccess && !items.length ? (
+            <View className="items-start gap-2">
+              <Text className={detail}>You have no private bill requests yet. Check a tracked bill for cancellation or price options.</Text>
+              {browseBills ? <Button label="Browse tracked bills" variant="secondary" onPress={browseBills} /> : null}
+            </View>
+          ) : null}
           {history.hasNextPage ? <Button label="Load older requests" variant="secondary" loading={history.isFetchingNextPage} onPress={() => void history.fetchNextPage()} /> : null}
         </>
       ) : null}

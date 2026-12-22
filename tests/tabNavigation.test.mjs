@@ -128,7 +128,9 @@ test('short sidebars and rails conserve height while keeping Search and every ma
       visit(node.props.children);
     }
     visit(scroll);
-    assert.equal(items.length, 11);
+    assert.equal(items.length, 12);
+    const credit = items.find(({ props }) => props.href === '/credit');
+    assert.equal(credit?.props.children.props.accessibilityLabel, width === 900 ? 'Credit' : 'Credit center');
     assert.equal(items.at(-1).props.href, '/(tabs)/settings');
     assert.ok(items.every(({ props }) => props.children.props.className.includes('min-h-11')));
   }

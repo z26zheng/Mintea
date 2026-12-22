@@ -20,6 +20,8 @@ const budget = { route: 'budget', label: 'Budget', icon: 'pie-chart-outline', se
 const bills = { route: 'bills', label: 'Bills', icon: 'calendar-outline', selectedIcon: 'calendar', detail: 'Upcoming payments and subscriptions' } as const;
 const plan = { route: 'plan', label: 'Plan', icon: 'flag-outline', selectedIcon: 'flag', detail: 'Goals, debt payoff and cash forecasts' } as const;
 const reports = { route: 'reports', label: 'Reports', icon: 'stats-chart-outline', selectedIcon: 'stats-chart', detail: 'Spending, income and Ask Mintea' } as const;
+const credit = { route: 'credit', label: 'Credit center', short: 'Credit', modal: '/credit', icon: 'shield-checkmark-outline',
+  selectedIcon: 'shield-checkmark', detail: 'Private score history and official report links' } as const;
 export const inbox = { route: 'notifications', label: 'Notifications', short: 'Alerts', icon: 'notifications-outline', selectedIcon: 'notifications' } as const;
 const settings = { route: 'settings', label: 'Settings', icon: 'settings-outline', selectedIcon: 'settings', detail: 'Banks, categories and security' } as const;
 export const profileIdentityHref = { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } } as const satisfies Href;
@@ -34,13 +36,13 @@ const family = { route: 'family', label: 'Family', modal: '/family', icon: 'peop
 // sidebar on larger browsers and present as sheets on native.
 export const workspacePages = { holdings: investments, family } as const;
 export const daily: readonly Destination[] = [home, accounts, activity];
-export const planning: readonly Destination[] = [budget, bills, plan, reports, investments];
+export const planning: readonly Destination[] = [budget, bills, plan, reports, credit, investments];
 export const tools: readonly Destination[] = [family, inbox, settings];
 export const phone: readonly Destination[] = [...daily, budget, more];
 export const secondary = [bills, plan, reports, inbox, settings];
 export const destinations: readonly Destination[] = [...daily, budget, ...secondary, more];
 export const moreGroups = [
-  { title: 'Money', rows: [bills, plan, reports, investments] },
+  { title: 'Money', rows: [bills, plan, reports, credit, investments] },
   { title: 'Household and settings', rows: [family, settings] },
 ] as const;
 

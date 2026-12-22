@@ -159,6 +159,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   const canStart = !!setup && !canManage;
   const eligibleSavings = data?.eligibleSavingsNames ?? [];
   const canLink = eligibleSavings.length > 0 && !setup && !!onLink;
+  const replacementUnavailable = Boolean(rule && !canManage && !setup && snapshot.isSuccess);
   const changed = openedRevision !== revision;
   const actionBlocked = !ready || disabled;
   const hasHistory = !!rule || !!data?.history.length;
@@ -279,6 +280,13 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
               {canManage && rule.ready === false ? (
                 <Text className={TRANSFER_DETAIL}>Transfers need current verification for the original accounts and an available worker.</Text>
               ) : null}
+              {replacementUnavailable && online ? (
+                <Text accessibilityLiveRegion="polite" className={TRANSFER_DETAIL}>
+                  {snapshot.isFetching ? 'Checking current transfer eligibility…' : canLink
+                    ? 'Link an eligible savings account to review a new schedule.'
+                    : 'A new schedule needs verified accounts, active test enrollment, and an available transfer service.'}
+                </Text>
+              ) : null}
             </>
           ) : !snapshot.isError ? (
             <Text className={TRANSFER_DETAIL}>
@@ -299,6 +307,8 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
           label="Transfer activity" onPress={() => open('history')} /> : null}
         {canLink && onLink ? <SavingsGoalAction goalName={goal.name} prominent={!canManage} disabled={actionBlocked || busy}
           label={goal.funding ? 'Review goal account' : 'Link savings account'} onPress={onLink} /> : null}
+        {replacementUnavailable && !canLink ? <SavingsGoalAction goalName={goal.name} disabled={actionBlocked || busy || snapshot.isFetching}
+          label="Check transfer eligibility" onPress={() => { void snapshot.refetch(); }} /> : null}
       </View> : null}
       {notice ? <Text accessibilityLiveRegion="polite" className="text-sm text-mint-800 dark:text-mint-200">{notice}</Text> : null}
 

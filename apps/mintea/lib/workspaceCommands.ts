@@ -9,6 +9,7 @@ export type WorkspaceCommand = {
   icon: ComponentProps<typeof Ionicons>['name'];
   href: Href;
   keywords: string;
+  exactAliases?: readonly string[];
   quick?: boolean;
 };
 
@@ -18,11 +19,19 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'overview', label: 'Overview', detail: 'Balances and recent activity', icon: 'grid-outline', href: '/(tabs)/dashboard', keywords: 'home dashboard net worth balance chart', quick: true },
   { id: 'transactions', label: 'Transactions', detail: 'Find and review posted activity', icon: 'swap-horizontal-outline', href: '/(tabs)/transactions', keywords: 'activity ledger purchases transaction expenses history saved searches receipts split filters undo bulk edit', quick: true },
   { id: 'accounts', label: 'Accounts', detail: 'Balances, cards and loans', icon: 'wallet-outline', href: '/(tabs)/accounts', keywords: 'bank account savings checking loan credit', quick: true },
-  { id: 'credit', label: 'Credit center', detail: 'Review credit reports and track your scores', icon: 'shield-checkmark-outline', href: '/credit', keywords: 'credit report reports score scores bureau freeze equifax experian transunion' },
+  { id: 'credit', label: 'Credit center', detail: 'Private score history and official report links', icon: 'shield-checkmark-outline', href: '/credit',
+    keywords: 'credit journal report reports score scores bureau freeze equifax experian transunion',
+    exactAliases: ['test credit report', 'test credit reports', 'credit report testing'] },
   { id: 'all-currencies', label: 'All currencies', detail: 'Accounts → Combined net worth', icon: 'globe-outline', href: { pathname: '/(tabs)/accounts', params: { currency: 'combined' } }, keywords: 'converted combined exchange rates currency conversion foreign fx ecb balance net worth' },
   { id: 'budget', label: 'Budget', detail: 'Spending limits and weekly pace', icon: 'pie-chart-outline', href: '/(tabs)/budget', keywords: 'plan cap categories weekly target rollover spending irregular fund set aside tag plans carry forward', quick: true },
   { id: 'settings', label: 'Settings', detail: 'Profile, banks, tools and access', icon: 'settings-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } }, keywords: 'preferences options configuration', quick: true },
-  { id: 'bills', label: 'Bill calendar', detail: 'Upcoming bills and subscriptions', icon: 'calendar-outline', href: { pathname: '/(tabs)/bills', params: { fromOverview: 'calendar' } }, keywords: 'bills recurring calendar due dates subscriptions payments renewals cancellation compare prices agenda' },
+  { id: 'bills', label: 'Bill calendar', detail: 'Upcoming bills and subscriptions', icon: 'calendar-outline', href: { pathname: '/(tabs)/bills', params: { fromOverview: 'calendar' } }, keywords: 'bills recurring calendar due dates subscriptions payments renewals agenda' },
+  { id: 'bill-cancellation', label: 'Cancel a subscription', detail: 'Bills → Subscriptions', icon: 'close-circle-outline',
+    href: { pathname: '/(tabs)/bills', params: { fromOverview: 'cancel' } }, keywords: 'cancellation unsubscribe end recurring renewal options' },
+  { id: 'bill-negotiation', label: 'Compare or negotiate bills', detail: 'Bills → Tracked bills', icon: 'pricetags-outline',
+    href: { pathname: '/(tabs)/bills', params: { fromOverview: 'compare-prices' } }, keywords: 'negotiation lower price compare prices quotes offers provider' },
+  { id: 'bill-requests', label: 'Bill requests', detail: 'Review private request history', icon: 'document-text-outline',
+    href: { pathname: '/(tabs)/bills', params: { fromOverview: 'requests' } }, keywords: 'assisted bills concierge history private request outcome' },
   { id: 'plan', label: 'Plan', detail: 'Goals, debt payoff and cash outlook', icon: 'flag-outline', href: '/(tabs)/plan', keywords: 'planning forecast goals debt cash flow' },
   { id: 'reports', label: 'Reports', detail: 'Income, spending and trends', icon: 'stats-chart-outline', href: '/(tabs)/reports', keywords: 'analytics reports spending breakdown saved report graphs ask mintea question merchants cash flow business rental sankey calendar' },
   { id: 'notifications', label: 'Alerts and notifications', detail: 'Inbox and alert preferences', icon: 'notifications-outline', href: '/(tabs)/notifications', keywords: 'inbox notification emails reminders alert settings unread' },
@@ -32,6 +41,9 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'add-property', label: 'Add real estate', detail: 'Open the property form', icon: 'home-outline', href: '/account/new-property', keywords: 'new property home valuation mortgage net worth' },
   { id: 'add-bill', label: 'Add bill', detail: 'Open a new bill form', icon: 'calendar-outline', href: { pathname: '/(tabs)/bills', params: { fromOverview: 'add' } }, keywords: 'new recurring payment bill scheduled expense' },
   { id: 'goals', label: 'Savings goals', detail: 'Plan → Goals', icon: 'flag-outline', href: { pathname: '/(tabs)/plan', params: { section: 'goals' } }, keywords: 'save savings goal target vacation progress contributions recurring schedule transfer evidence' },
+  { id: 'automated-savings', label: 'Automated savings', detail: 'Review transfer schedules for synced goals', icon: 'repeat-outline',
+    href: { pathname: '/(tabs)/plan', params: { section: 'goals', goalLocation: 'synced', task: 'automated-savings' } },
+    keywords: 'automatic savings set up stop pause resume revoke restart transfer schedule' },
   { id: 'cash-outlook', label: 'Cash outlook', detail: 'Plan → Cash outlook', icon: 'trending-up-outline', href: { pathname: '/(tabs)/plan', params: { section: 'cashflow' } }, keywords: 'cash flow forecast scenarios projection' },
   { id: 'debt-payoff', label: 'Debt payoff', detail: 'Plan → Debt', icon: 'calculator-outline', href: { pathname: '/(tabs)/plan', params: { section: 'debt' } }, keywords: 'loan credit card interest snowball avalanche payoff calculator' },
   { id: 'identity', label: 'Your account', detail: 'Settings → Profile', icon: 'person-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } }, keywords: 'my profile user email identity signed in' },
@@ -45,7 +57,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'connect-bank', label: 'Connect a bank', detail: 'Settings → Banks', icon: 'add-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } }, keywords: 'link bank institution plaid add account' },
 
   { id: 'session', label: 'Sign out or switch account', detail: 'Settings → Access', icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } }, keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea', quick: true },
-  { id: 'bank-settings', label: 'Bank connections', detail: 'Settings → Banks', icon: 'business-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, keywords: 'bank plaid connections sync refresh institution edit change phone number disconnect reconnect' },
+  { id: 'bank-settings', label: 'Bank connections', detail: 'Settings → Banks', icon: 'business-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, keywords: 'manage bank plaid connections sync refresh institution edit change phone number disconnect reconnect' },
   { id: 'tool-settings', label: 'Organization and data tools', detail: 'Settings → Tools', icon: 'options-outline', href: { pathname: '/(tabs)/settings', params: { section: 'tools', task: 'section' } }, keywords: 'organize settings tool files categories rules import export' },
   { id: 'access-settings', label: 'Security and device access', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'section' } }, keywords: 'device lock account security access privacy' },
   { id: 'password', label: 'Password and sign-in', detail: 'Settings → Access', icon: 'lock-open-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'password' } }, keywords: 'change forgot reset recover recovery email google login password update credentials' },
@@ -81,6 +93,9 @@ export function searchWorkspaceCommands(query: string): WorkspaceCommand[] {
   const matches = (words: string[], terms: string[]) =>
     words.every((word) => terms.some((term) => term.startsWith(word)));
   return indexed.flatMap(({ command, title, terms }) => {
+    // A test-report query leads to the neutral Credit center. The protected
+    // report card verifies eligibility there before showing any test option.
+    if (command.exactAliases?.includes(words.join(' '))) return [{ command, rank: 1 }];
     if (!matches(words, terms)) return [];
     const rank = title === text ? 0 : title.startsWith(text) ? 1
       : matches(words, title.split(' ')) ? 2 : 3;

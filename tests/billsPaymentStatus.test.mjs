@@ -32,6 +32,8 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   let retries = 0;
   const trackingRefreshes = [];
   const focusEvents = [];
+  const searchParams = {};
+  const router = { setParams(values) { Object.assign(searchParams, values); } };
   const frames = new Map();
   let frameId = 0;
   const result = {
@@ -66,7 +68,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
       AccessibilityInfo: { sendAccessibilityEvent: (...args) => focusEvents.push(args) },
       Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }) },
     '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
-    'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => ({}), useRouter: () => ({}) },
+    'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => searchParams, useRouter: () => router },
     'react-native-safe-area-context': elements('SafeAreaView'),
     '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width }) },
@@ -103,6 +105,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     result,
     trackingRefreshes,
     focusEvents,
+    searchParams,
     flushFrames() { for (const callback of frames.values()) callback(); frames.clear(); },
     focus(value) { focused = value; },
     get retries() { return retries; },
@@ -131,6 +134,51 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     },
   };
 }
+
+test('Bill Search tasks open contextual views and keep the choice of bill with the reader', () => {
+  const ui = workspace({ historyStatus: 'ready', bills: [bill] });
+  ui.searchParams.fromOverview = 'cancel';
+  ui.render();
+  let screen = ui.render();
+  assert.equal(screen.find('Pressable', 'Subscriptions').accessibilityState.selected, true);
+  assert.match(screen.text, /Open a tracked subscription to check its cancellation options/);
+  assert.equal(screen.find('BillCancellationDialog'), undefined);
+
+  screen.find('Pressable', 'Manage').onPress();
+  screen = ui.render();
+  screen.find('Field', 'Search bills').onChangeText('old filter');
+  ui.searchParams.fromOverview = 'compare-prices';
+  ui.render();
+  screen = ui.render();
+  assert.equal(screen.find('Pressable', 'Manage').accessibilityState.selected, true);
+  assert.equal(screen.find('Field', 'Search bills').value, '');
+  assert.deepEqual(screen.find('BillScheduleRows').bills, [bill]);
+  assert.match(screen.text, /Open a tracked bill to look for Compare prices/);
+  assert.equal(screen.find('BillSavingsDialog'), undefined);
+
+  ui.searchParams.fromOverview = 'requests';
+  ui.render();
+  const history = ui.render().find('AssistedBillHistory');
+  assert.equal(history.visible, true);
+  assert.equal(ui.searchParams.fromOverview, undefined);
+  history.browseBills();
+  assert.equal(ui.render().find('AssistedBillHistory'), undefined);
+  assert.equal(ui.render().find('Pressable', 'Manage').accessibilityState.selected, true);
+});
+
+test('request history waits for a verified scope and remains reachable when schedules fail to load', () => {
+  const ui = workspace({ historyStatus: 'unavailable' });
+  ui.result.data = undefined;
+  ui.result.isError = true;
+  ui.result.hasScope = false;
+  ui.searchParams.fromOverview = 'requests';
+  assert.equal(ui.render().find('AssistedBillHistory'), undefined);
+  assert.equal(ui.searchParams.fromOverview, 'requests');
+  ui.result.hasScope = true;
+  ui.render();
+  assert.equal(ui.render().find('AssistedBillHistory').visible, true);
+  assert.equal(ui.render().find('AssistedBillHistory').browseBills, undefined);
+});
 
 test('the narrow Bills header places refresh with the title and preserves the labeled actions', () => {
   for (const [width, fontScale] of [[320, 1], [560, 1.8]]) {
