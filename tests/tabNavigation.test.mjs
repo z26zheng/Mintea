@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
@@ -6,7 +7,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
-import { destinations, workspacePages } from '../apps/mintea/lib/appDestinations.ts';
+import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
+
+const { destinations, workspacePages } = appDestinations;
 
 const require = createRequire(import.meta.url);
 function load(file, modules, document, globals = {}) {
@@ -20,6 +23,115 @@ function load(file, modules, document, globals = {}) {
   );
   return exports;
 }
+
+function keyboardNavigation(os, compact = true) {
+  const events = new EventEmitter();
+  let keyboardVisible = false;
+  let editing = false;
+  let commit;
+  let disconnect;
+  let changes = 0;
+  const subscribe = (event, listener) => {
+    events.on(event, listener);
+    return { remove: () => events.off(event, listener) };
+  };
+  const appState = { currentState: 'active', addEventListener: subscribe };
+  const node = (type, props) => ({ type, props });
+  const { AppNavigation } = load('AppNavigation.tsx', {
+    react: {
+      useState: () => [editing, (value) => { editing = value; }],
+      useEffect: (effect) => { commit = effect; },
+      useSyncExternalStore: (listen, read) => {
+        commit = () => listen(() => { changes++; });
+        return read();
+      },
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node },
+    'react-native': { AppState: appState, Keyboard: { isVisible: () => keyboardVisible, addListener: subscribe },
+      Platform: { OS: os }, View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView',
+      useWindowDimensions: () => ({ height: 850 }) },
+    'expo-router': { Link: 'Link' },
+    '@expo/vector-icons/Ionicons': { default: 'Icon' },
+    '@tanstack/react-query': { useQuery: () => ({ data: [] }) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    '@mintea/core': { countUnreadNotifications: () => 0, notificationsQuery: () => ({}) },
+    '../lib/appDestinations': appDestinations,
+    '../lib/choiceKeyboard': {},
+    '../lib/routeModal': { useRememberRouteModal: () => () => {} },
+    '../lib/auth': { useAuth: () => ({}) },
+    '../lib/breakpoints': { useBreakpoint: () => ({ width: compact ? 390 : 1100, isCompact: compact }) },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './BrandMark': { MinteaLockup: 'Brand', MinteaMark: 'Brand' },
+    './navigation/usePageIntent': { usePageIntent: () => () => ({}) },
+    './navigation/WorkspaceSearch': { WorkspaceSearchButton: 'Search' },
+  });
+  return {
+    render(route = 'dashboard') {
+      const tree = AppNavigation({ current: route });
+      disconnect ??= commit?.();
+      return tree;
+    },
+    suspend() { disconnect?.(); disconnect = undefined; },
+    setKeyboard(visible) {
+      // React Native updates its own snapshot even with the tab bar detached.
+      keyboardVisible = visible;
+      events.emit(visible ? 'keyboardDidShow' : 'keyboardDidHide');
+    },
+    setAppState(status) { appState.currentState = status; events.emit('change', status); },
+    listeners: (name) => events.listenerCount(name),
+    get changes() { return changes; },
+  };
+}
+
+for (const os of ['android', 'ios']) {
+  test(`${os} restores the bottom bar after the keyboard hides while the scene is suspended`, () => {
+    const nav = keyboardNavigation(os);
+    assert.ok(nav.render());
+    nav.setKeyboard(true);
+    assert.equal(nav.render(), null);
+
+    nav.suspend();
+    assert.equal(nav.listeners('keyboardDidHide'), 0);
+    nav.setAppState('background');
+    nav.setKeyboard(false);
+    nav.setAppState('active');
+    assert.ok(nav.render('bills'), 'Bills has a visible bottom bar when the tab scene reconnects');
+    assert.equal(nav.listeners('keyboardDidShow'), 1);
+
+    nav.setKeyboard(true);
+    nav.suspend();
+    assert.equal(nav.render('bills'), null, 'reconnection respects a keyboard that remained visible');
+    nav.setKeyboard(false);
+    assert.ok(nav.render('bills'));
+    nav.suspend();
+    assert.deepEqual(['keyboardDidShow', 'keyboardDidHide', 'change'].map(nav.listeners), [0, 0, 0]);
+  });
+
+  test(`${os} compact navigation rereads keyboard visibility on app state changes`, () => {
+    const nav = keyboardNavigation(os);
+    nav.render();
+    nav.setKeyboard(true);
+    assert.equal(nav.render(), null);
+    const before = nav.changes;
+    nav.setAppState('background');
+    assert.equal(nav.changes, before + 1);
+    assert.ok(nav.render());
+    nav.setAppState('active');
+    assert.equal(nav.changes, before + 2);
+    assert.equal(nav.render(), null);
+    nav.setKeyboard(false);
+    assert.ok(nav.render());
+  });
+}
+
+test('web and wide navigation do not subscribe to native keyboard events', () => {
+  for (const [os, compact] of [['web', true], ['android', false], ['ios', false]]) {
+    const nav = keyboardNavigation(os, compact);
+    nav.setKeyboard(true);
+    assert.ok(nav.render());
+    assert.deepEqual(['keyboardDidShow', 'keyboardDidHide', 'change'].map(nav.listeners), [0, 0, 0]);
+  }
+});
 
 test('only the focused web tab owns the keyboard target', () => {
   let focused = false;

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
-import { Keyboard, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, Keyboard, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Link } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery } from '@tanstack/react-query';
@@ -22,6 +22,20 @@ const choices = [
   { mode: 'light', title: 'Light appearance', icon: 'sunny-outline' },
   { mode: 'dark', title: 'Dark appearance', icon: 'moon-outline' },
 ] as const;
+
+const keyboardHidden = () => false;
+const ignoreKeyboard = () => () => {};
+
+function readKeyboardVisibility() {
+  return AppState.currentState === 'active' && Keyboard.isVisible();
+}
+
+function subscribeKeyboardVisibility(change: () => void) {
+  const show = Keyboard.addListener('keyboardDidShow', change);
+  const hide = Keyboard.addListener('keyboardDidHide', change);
+  const app = AppState.addEventListener('change', change);
+  return () => { show.remove(); hide.remove(); app.remove(); };
+}
 
 export function AppearancePicker({ showLabels = false }: { showLabels?: boolean }) {
   const { colors, preference, setPreference } = useTheme();
@@ -77,14 +91,14 @@ export function AppNavigation({ current }: { current?: string }) {
   const remember = useRememberRouteModal();
   const count = useUnreadCount();
   const preparePage = usePageIntent(current);
-  const [editing, setEditing] = useState(false);
-  // A custom tab bar owns keyboard and safe area handling on phones.
-  useEffect(() => {
-    if (Platform.OS === 'web') return;
-    const show = Keyboard.addListener('keyboardDidShow', () => setEditing(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setEditing(false));
-    return () => { show.remove(); hide.remove(); };
-  }, []);
+  const trackKeyboard = Platform.OS !== 'web' && isCompact;
+  // The tab scene can miss events while suspended. React Native keeps the
+  // keyboard snapshot current, so read it again when the scene reconnects.
+  const keyboardVisible = useSyncExternalStore(
+    trackKeyboard ? subscribeKeyboardVisibility : ignoreKeyboard,
+    trackKeyboard ? readKeyboardVisibility : keyboardHidden,
+    keyboardHidden,
+  );
 
   const rail = width < 1060;
   const usableHeight = height - insets.top - insets.bottom;
@@ -141,7 +155,7 @@ export function AppNavigation({ current }: { current?: string }) {
     );
   }
 
-  if (isCompact) return editing ? null : (
+  if (isCompact) return keyboardVisible ? null : (
     <View role="navigation" accessibilityLabel="Main"
       className="flex-row border-t border-ink-200 bg-white pt-1 dark:border-ink-800 dark:bg-ink-900"
       style={{ paddingBottom: Math.max(6, insets.bottom), paddingLeft: insets.left, paddingRight: insets.right }}>
