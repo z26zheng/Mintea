@@ -55,7 +55,7 @@ type AskQuestion = (
   | { kind: 'spending-by-day'; period: 'current' | 'previous' }
   | { kind: 'purchase-days'; view: PurchaseDayView; period: 'current' | 'previous' }
   | { kind: 'rank'; dimension: Dimension; period: 'current' | 'previous'; limit: number }
-  | { kind: 'expense-entries'; period: 'current' | 'previous'; limit: number }
+  | { kind: 'expense-entries'; period: 'current' | 'previous'; limit: number; purchasesOnly: boolean }
   | { kind: 'movement'; period: 'current' | 'previous' }
   | { kind: 'change-rank'; dimension: Dimension; direction: 'increase' | 'decrease'; period: 'compare'; limit: number }
   | { kind: 'spending-drivers'; entity?: ExpenseEntity; period: 'compare' }
@@ -493,7 +493,8 @@ export function parseMinteaQuestion(raw: string, scope: AskContext): ParseResult
     const count = expenseEntries[1] ?? expenseEntries[2];
     const limit = count ? rankLimit(count) : /(?:purchase|expense|entry|charge)$/.test(question) ? 1 : 5;
     if (limit < 1 || limit > 10) return { error: unsupported('Choose a shorter ranking', 'Ask for between 1 and 10 expense entries.') };
-    return { question: { kind: 'expense-entries', period, limit, ...scopeDetails } };
+    const purchasesOnly = /(?:purchases?|charges?)$/.test(question);
+    return { question: { kind: 'expense-entries', period, limit, purchasesOnly, ...scopeDetails } };
   }
 
   const rank = rankRequest.exec(question);
@@ -775,10 +776,15 @@ function isPurchaseDebit({ amount_cents, plaid_split_adjustment }: TransactionVi
 }
 
 function purchaseDayDataStatus(period: AskPeriod, range: DateRange) {
-  const inRange = ({ date, plaid_split_adjustment }: TransactionView) =>
-    range.start <= date && date <= range.end && !plaid_split_adjustment;
-  if (period.expenses.some((row) => inRange(row) && !Number.isSafeInteger(row.amount_cents))) return 'unreadable';
-  return period.posted.some((row) => inRange(row) && Number.isSafeInteger(row.amount_cents)) ? 'ready' : 'empty';
+  const inRange = ({ date }: TransactionView) => range.start <= date && date <= range.end;
+  if (period.expenses.some((row) => inRange(row) && !row.plaid_split_adjustment && !Number.isSafeInteger(row.amount_cents))) return 'unreadable';
+  let adjustments = false;
+  for (const row of period.posted) {
+    if (!inRange(row)) continue;
+    if (row.plaid_split_adjustment) adjustments = true;
+    else if (Number.isSafeInteger(row.amount_cents)) return 'ready';
+  }
+  return adjustments ? 'adjustments' : 'empty';
 }
 
 function longestPurchaseGap(range: DateRange, purchaseDates: ReadonlySet<string>) {
@@ -798,8 +804,10 @@ function longestPurchaseGap(range: DateRange, purchaseDates: ReadonlySet<string>
 function purchaseDaysAnswer(main: AskPeriod, view: PurchaseDayView, partialDay: string): AskAnswer {
   const dataStatus = purchaseDayDataStatus(main, main.range);
   if (dataStatus === 'unreadable') return unsupportedRange();
+  if (dataStatus === 'adjustments') return unsupported('Only bank adjustments match',
+    'Change the filters to include the original purchases or refunds before counting days.');
   if (dataStatus === 'empty') return unsupported('No posted activity in these dates',
-    'Choose completed dates with posted activity under the current report filters. Bank split adjustments alone cannot establish purchase days.');
+    'Choose completed dates with posted activity under the current report filters.');
 
   const transactions = main.expenses.filter(isPurchaseDebit);
   const purchaseDates = new Set(transactions.map(({ date }) => date));
@@ -819,10 +827,11 @@ function purchaseDaysAnswer(main: AskPeriod, view: PurchaseDayView, partialDay: 
     occurrences: gap.ties,
   } : undefined;
   const explanation = gap?.length === 0 ? 'Every completed day had a recorded purchase.'
-    : 'Each day with a posted purchase counts once, even after a refund. Bank split adjustments are excluded.';
+    : 'Each day with a posted purchase counts once, even after a refund.';
+  const corrections = main.expenses.some((row) => row.plaid_split_adjustment) ? ' Bank adjustments are excluded.' : '';
   return {
     status: 'answer', title, requestedRange: main.range, figures: [primary], breakdown, longestGap,
-    note: `${explanation} Cash spending may be missing.${partialDay ? ' Today and future dates are excluded.' : ''}`,
+    note: `${explanation}${corrections} Cash spending may be missing.${partialDay ? ' Today and future dates are excluded.' : ''}`,
     evidence: [{ label: 'Posted expense debits', range: main.range, transactions }],
   };
 }
@@ -1161,7 +1170,7 @@ export function suggestAskQuestions(context: AskContext, draft = ''): AnswerChoi
     { label: 'Spending this period', question: 'How much did I spend?' },
     { label: 'Money in and out', question: 'How much money came in and went out?' },
   ];
-  if (current.expenses.some(({ amount_cents }) => amount_cents < 0)) {
+  if (current.expenses.some(isPurchaseDebit)) {
     choices.push({ label: 'Largest expenses', question: 'What were my three largest purchases?' });
   }
   if (current.merchant.some(({ id, transactions }) => id !== 'uncategorized' && transactions.some(({ amount_cents }) => amount_cents < 0))) {
@@ -1354,16 +1363,19 @@ export function answerMinteaQuestion(raw: string, context: AskContext): AskAnswe
   }
 
   if (query.kind === 'expense-entries') {
-    const expenses = main.expenses.filter(({ amount_cents }) => amount_cents < 0);
+    const expenses = main.expenses.filter(query.purchasesOnly ? isPurchaseDebit : (row) => row.amount_cents < 0);
     if (expenses.some(({ amount_cents }) => !Number.isSafeInteger(amount_cents))) return unsupportedRange();
     const transactions = expenses.sort((a, b) => a.amount_cents - b.amount_cents || b.date.localeCompare(a.date) || a.id.localeCompare(b.id))
       .slice(0, query.limit);
     return {
       status: 'answer', requestedRange: main.range, title: scopedTitle(query.limit === 1 ? 'Largest expense entry' : 'Largest expense entries'),
-      note: transactions.length ? 'Ranked by posted debit amount. Split allocations appear separately. Refunds, income reversals, and transfers are excluded.'
-        : 'There are no posted expense debits in these dates.',
+      note: transactions.length
+        ? 'Ranked by posted debit amount. Split allocations appear separately.' + (query.purchasesOnly
+          ? ' Bank adjustments, refunds, income reversals and transfers are excluded.'
+          : ' Refunds, income reversals and transfers are excluded.')
+        : query.purchasesOnly ? 'There are no posted purchases in these dates.' : 'There are no posted expense debits in these dates.',
       figures: transactions.map((row) => ({
-        label: `${row.merchant?.name ?? row.description}${row.parent_id ? ' · Split' : ''}`,
+        label: `${row.merchant?.name ?? row.description}${row.plaid_split_adjustment ? ' · Bank adjustment' : row.parent_id ? ' · Split' : ''}`,
         unit: 'currency', value: -row.amount_cents,
       })),
       evidence: [{ label: mainLabel, range: main.range, transactions }],

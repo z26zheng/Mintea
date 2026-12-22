@@ -1120,8 +1120,29 @@ test('a bank correction to a split refund changes net spending without creating 
   const onlyAdjustment = spendingDaysView(entries, range, '2026-12-04', {
     ...EMPTY_REPORT_FILTERS, categoryIds: ['uncategorized'],
   });
-  assert.equal(answerMinteaQuestion('How many no-spend days did I have?', onlyAdjustment).title, 'No posted activity in these dates');
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have?', onlyAdjustment).title, 'Only bank adjustments match');
   assert.ok(!suggestAskQuestions(onlyAdjustment).some(({ label }) => label === 'Days without recorded purchases'));
+});
+
+test('purchase rankings skip a large bank correction but an explicit ledger ranking can still inspect it', () => {
+  const refund = [
+    transaction('refund', 1500, { has_splits: true }),
+    transaction('allocation', 2000, { parent_id: 'refund' }),
+    transaction('adjustment', -500, { parent_id: 'refund', plaid_split_adjustment: true, category_id: null, category: null }),
+  ];
+  const noPurchase = { ...view(), current: buildPeriod(refund, currentRange) };
+  assert.deepEqual(answerMinteaQuestion('What was my largest purchase?', noPurchase).figures, []);
+  assert.ok(!suggestAskQuestions(noPurchase).some(({ label }) => label === 'Largest expenses'));
+  const mixed = { ...view(), current: buildPeriod([...refund, transaction('coffee', -435)], currentRange) };
+  for (const question of ['What were my largest purchases?', 'Top charges', 'Biggest purchase']) {
+    const result = answerMinteaQuestion(question, mixed);
+    assert.deepEqual(ids(result.evidence[0]), ['coffee']);
+    assert.deepEqual(result.figures.map(({ value }) => value), [435]);
+  }
+  const ledger = answerMinteaQuestion('Largest expense entries', mixed);
+  assert.deepEqual(ids(ledger.evidence[0]), ['adjustment', 'coffee']);
+  assert.match(ledger.figures[0].label, /Bank adjustment/);
+  assert.equal(answerMinteaQuestion('How much did I spend?', mixed).figures[0].value, -1065);
 });
 
 test('merchant purchase comparisons exclude a split bank adjustment even when it has a merchant', () => {
