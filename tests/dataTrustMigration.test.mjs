@@ -340,6 +340,7 @@ test('a reviewed merge preserves source-only balance denominations without certi
   try {
     await applyMigrations(db);
     await seedMergeScenario(db);
+    await db.query('insert into profiles (id, household_id) values ($1, $2)', [ids.user, ids.household]);
     await db.query(`insert into plaid_item_secrets (item_id, access_token) values ($1, 'synthetic')`, [ids.itemA]);
     await db.query(`update account_balances set balance_currency = 'USD' where account_id = $1`, [ids.source]);
     await db.query(`insert into account_balances (household_id, account_id, date, balance_cents, balance_currency)
@@ -354,6 +355,10 @@ test('a reviewed merge preserves source-only balance denominations without certi
     await assert.rejects(db.query('select * from move_verified_duplicate_data($1,$2)', [ids.source, ids.destination]), /permission denied/);
     const review = await reviewMerge(db);
     assert.equal(review.balance_dates_to_copy, 3);
+    assert.equal(review.verified_balance_matches, 1);
+    assert.deepEqual(review.verified_balance_match_dates, ['2026-07-02']);
+    assert.equal(review.verified_balance_conflicts, 0);
+    assert.deepEqual(review.verified_balance_conflict_dates, []);
     const { rows: [result] } = await merge(review);
     assert.equal(result.balance_dates_to_copy, review.balance_dates_to_copy);
     await db.exec('reset role');
@@ -367,6 +372,122 @@ test('a reviewed merge preserves source-only balance denominations without certi
       { date: '2026-07-04', balance_cents: 100200, balance_currency: null },
     ]);
     assert.equal((await history(ids.source))[1].balance_currency, 'USD');
+  } finally {
+    await db.close();
+  }
+});
+
+test('an explicit verified-balance merge retains only reviewed, exact missing denominations', async () => {
+  const db = new PGlite();
+  const member = '00000000-0000-4000-8000-000000000097';
+  const otherHousehold = '00000000-0000-4000-8000-000000000098';
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query("insert into auth.users (id, email) values ($1, 'nonowner-merge@example.test')", [member]);
+    await db.query("insert into households (id, name) values ($1, 'Another household')", [otherHousehold]);
+    await db.query(`insert into household_members (user_id, household_id, role) values ($1,$2,'member'), ($3,$4,'owner')`,
+      [member, ids.household, ids.user, otherHousehold]);
+    await db.query('insert into profiles (id, household_id) values ($1,$3), ($2,$3)', [ids.user, member, ids.household]);
+    await db.query("insert into plaid_item_secrets (item_id, access_token) values ($1, 'synthetic')", [ids.itemA]);
+    await db.exec(`create or replace function auth.uid() returns uuid language sql stable as
+      $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$`);
+    const useIdentity = (id) => db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
+    await useIdentity(ids.user);
+
+    const reviewFields = ({ verified_balance_matches, verified_balance_conflicts, verified_balance_match_dates, verified_balance_conflict_dates }) =>
+      ({ verified_balance_matches, verified_balance_conflicts, verified_balance_match_dates, verified_balance_conflict_dates });
+    const merge = (review, item = ids.itemA) => db.query('select * from merge_duplicate_accounts_with_balances($1,$2,$3,$4)',
+      [ids.source, ids.destination, JSON.stringify(review), item]);
+    const balanceRows = async (account) => (await db.query(`select date::text, balance_cents, balance_currency, investment_currency
+      from account_balances where account_id = $1 order by date`, [account])).rows;
+    const empty = await reviewMerge(db);
+    assert.deepEqual(reviewFields(empty), { verified_balance_matches: 0, verified_balance_conflicts: 0,
+      verified_balance_match_dates: [], verified_balance_conflict_dates: [] });
+    await assert.rejects(merge(empty), { code: '22023' });
+
+    await db.query("update accounts set visibility = 'family' where id in ($1,$2)", [ids.source, ids.destination]);
+    await db.query('update accounts set is_hidden = true where id = $1', [ids.source]);
+    await db.query("update account_balances set balance_currency = 'USD' where account_id = $1", [ids.source]);
+    // Simulate legacy annotation conflicts carried forward from older history.
+    await db.exec('alter table account_balances disable trigger account_balances_sync_investment_currency');
+    await db.query(`insert into account_balances (household_id, account_id, date, balance_cents, balance_currency, investment_currency)
+      values
+        ($1,$2,'2026-07-05',105000,'USD',null), ($1,$3,'2026-07-05',105000,null,null),
+        ($1,$2,'2026-07-06',106000,'USD',null), ($1,$3,'2026-07-06',106000,null,null),
+        ($1,$2,'2026-07-07',107000,'USD',null), ($1,$3,'2026-07-07',107000,null,null),
+        ($1,$2,'2026-07-08',108001,'USD',null), ($1,$3,'2026-07-08',108000,null,null),
+        ($1,$2,'2026-07-09',109000,'CAD',null), ($1,$3,'2026-07-09',109000,null,null),
+        ($1,$2,'2026-07-10',110000,'USD',null), ($1,$3,'2026-07-10',110000,'CAD',null),
+        ($1,$2,'2026-07-11',111000,'USD',null), ($1,$3,'2026-07-11',111000,null,'CAD'),
+        ($1,$2,'2026-07-12',112000,'USD','CAD'), ($1,$3,'2026-07-12',112000,null,null),
+        ($1,$2,'2026-07-13',113000,'USD',null), ($1,$3,'2026-07-13',113000,'USD',null)`,
+    [ids.household, ids.source, ids.destination]);
+    await db.exec('alter table account_balances enable trigger account_balances_sync_investment_currency');
+
+    const earlier = await reviewMerge(db);
+    assert.deepEqual(reviewFields(earlier), { verified_balance_matches: 4, verified_balance_conflicts: 5,
+      verified_balance_match_dates: ['2026-07-07', '2026-07-06', '2026-07-05'],
+      verified_balance_conflict_dates: ['2026-07-12', '2026-07-11', '2026-07-10'] });
+    await db.query("update account_balances set balance_cents = 107100 where account_id in ($1,$2) and date = '2026-07-07'", [ids.source, ids.destination]);
+    const current = await reviewMerge(db);
+    assert.deepEqual(reviewFields(current), reviewFields(earlier));
+    assert.notEqual(current.revision, earlier.revision);
+
+    await db.exec('set role authenticated');
+    await assert.rejects(merge(earlier), { code: '40001' });
+    await assert.rejects(merge({ ...current, verified_balance_matches: 5 }), { code: '40001' });
+    await assert.rejects(merge({ ...current, verified_balance_match_dates: [] }), { code: '40001' });
+    await assert.rejects(merge(current, null), { code: 'MPL01' });
+    await assert.rejects(db.query('select * from verified_merge_balance_overlaps($1,$2)', [ids.source, ids.destination]), { code: '42501' });
+    await assert.rejects(db.query('select review_duplicate_account_merge_bank_history($1,$2)', [ids.source, ids.destination]), { code: '42501' });
+    await db.exec('reset role');
+    for (const role of ['anon', 'service_role']) {
+      await db.exec(`set role ${role}`);
+      await assert.rejects(merge(current), { code: '42501' });
+      await db.exec('reset role');
+    }
+
+    await useIdentity(member);
+    await db.exec('set role authenticated');
+    await assert.rejects(reviewMerge(db), { code: '42501' });
+    await assert.rejects(merge(current), { code: '42501' });
+    await db.exec('reset role');
+    await useIdentity(ids.user);
+    await db.query('update profiles set household_id = $1 where id = $2', [otherHousehold, ids.user]);
+    await assert.rejects(merge(current), { code: '42501' });
+    await db.query('update profiles set household_id = $1 where id = $2', [ids.household, ids.user]);
+    await db.query("insert into auth.mfa_factors (user_id, status) values ($1, 'verified')", [ids.user]);
+    await assert.rejects(merge(current), /Verify your authenticator/);
+    await db.query('delete from auth.mfa_factors where user_id = $1', [ids.user]);
+    await db.query("update accounts set visibility = 'private' where id = $1", [ids.source]);
+    await assert.rejects(reviewMerge(db), /same sharing setting/);
+    await assert.rejects(merge(current), /same sharing setting/);
+    await db.query("update accounts set visibility = 'family' where id = $1", [ids.source]);
+
+    const ready = await reviewMerge(db);
+    const sourceBefore = await balanceRows(ids.source);
+    const destinationBefore = await balanceRows(ids.destination);
+    await db.exec(`create function test_skip_currency_write() returns trigger language plpgsql as $$ begin
+      return null;
+    end $$;
+    create trigger test_skip_currency_write before update of balance_currency on account_balances
+      for each row when (old.account_id = '${ids.destination}' and old.date = '2026-07-07') execute function test_skip_currency_write()`);
+    await assert.rejects(merge(ready), { code: '40001' });
+    await db.exec('drop trigger test_skip_currency_write on account_balances');
+    assert.deepEqual(await balanceRows(ids.source), sourceBefore);
+    assert.deepEqual(await balanceRows(ids.destination), destinationBefore);
+    assert.deepEqual(await reviewMerge(db), ready, 'a short write rolls back the entire merge');
+
+    await db.exec('set role authenticated');
+    const { rows: [result] } = await merge(ready);
+    assert.equal(result.balance_dates_to_copy, ready.balance_dates_to_copy);
+    await assert.rejects(merge(ready), { code: '42501' });
+    await db.exec('reset role');
+    assert.deepEqual(await balanceRows(ids.source), sourceBefore, 'the original snapshots remain intact');
+    const copy = (await balanceRows(ids.destination)).filter(({ date }) => date !== '2026-07-01');
+    const matches = new Set(['2026-07-02', '2026-07-05', '2026-07-06', '2026-07-07']);
+    assert.deepEqual(copy, destinationBefore.map((row) => matches.has(row.date) ? { ...row, balance_currency: 'USD' } : row));
   } finally {
     await db.close();
   }
