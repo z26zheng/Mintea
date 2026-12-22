@@ -144,6 +144,33 @@ entirely), and package imports (`date-fns`, …) are fine. In practice: keep pur
 testable logic in `packages/core/src/domain/*` free of relative runtime imports, and
 re-export it from wrapper modules that need runtime wiring.
 
+### Optional local authentication integration check
+
+Use a disposable GoTrue database and loopback SMTP capture for this check.
+Configure GoTrue with email autoconfirm, a fresh signing key, and the loopback
+origin as its site URL. Allow `/reset-password` on that origin as a redirect.
+Expose the GoTrue API under `/auth/v1`. The mail capture fixture must return
+`{"link":"<local verification URL>"}` from its operator-selected HTTP endpoint
+when a message is available, or HTTP 404 while it waits. The fixture keeps all
+mail local. Use a freshly generated anon key for this instance, stored in a
+private local file.
+
+```sh
+MINTEA_LOCAL_AUTH_QA=1 \
+  MINTEA_LOCAL_AUTH_URL="$LOCAL_AUTH_ORIGIN" \
+  MINTEA_LOCAL_AUTH_MAIL_URL="$LOCAL_MAIL_CAPTURE_ENDPOINT" \
+  MINTEA_LOCAL_AUTH_ANON_KEY_FILE="$LOCAL_ANON_KEY_FILE" \
+  node --experimental-strip-types scripts/test-local-auth.mjs
+```
+
+The script uses the real Supabase SDK and Mintea auth provider with an in-process
+browser harness. It checks password sign-in, rejects a stale reader after an
+account switch, completes a signed-in PKCE password reset through the captured
+email, and checks offline sign-out. It creates fictional accounts in the
+disposable database and prints status messages. Credential files and captured
+messages belong outside version control. Stop the fixture and remove its
+database and credentials after the check.
+
 ### E2E testing
 
 There is no automated E2E harness yet (Playwright for web is the likely first

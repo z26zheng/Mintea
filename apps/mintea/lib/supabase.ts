@@ -41,10 +41,14 @@ export const supabase: MinteaClient | null = isSupabaseConfigured
 
 /** Data requests retain their reader. Authentication uses the single storage-owning client. */
 export function sessionDataClient(client: MinteaClient, accessToken: () => Promise<string | null>): MinteaClient {
+  let constructing = true;
   const data = createClient<Database>(url, anonKey, {
     global: { headers: { 'X-Client-Info': 'mintea/ledger-v2' } },
-    accessToken,
+    // The SDK makes an eager Realtime token read inside its constructor.
+    // Real requests run after construction and always use the session guard.
+    accessToken: () => constructing ? Promise.resolve(null) : accessToken(),
   });
+  constructing = false;
   return Object.assign(data, { auth: client.auth });
 }
 
