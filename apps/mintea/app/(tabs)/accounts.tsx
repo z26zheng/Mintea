@@ -222,7 +222,7 @@ export default function Accounts() {
   const searchRows = acrossCurrencies ? allAccounts.filter(canRead) : selected;
   const listed = filterAccountsForList(searchRows);
   const zeros = listed.filter((account) => account.current_balance_cents === 0).length;
-  const hidden = selected.filter((account) => account.is_hidden && (!acrossCurrencies || canRead(account)));
+  const hidden = searchRows.filter((account) => account.is_hidden);
   const matches = (account: AccountWithInstitution) => searchTerms.every((term) =>
     matchesAccountSearch(account, term, addresses.get(account.id)) ||
     accountQualifiers.get(account.id)?.toLocaleLowerCase('en-US').includes(term));
