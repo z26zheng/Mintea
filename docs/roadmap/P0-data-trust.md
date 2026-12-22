@@ -29,6 +29,10 @@ confirmation. The [creation check](../../supabase/migrations/20261221046400_revi
 verifies the same readers while holding the household lock. A person who
 leaves and rejoins gets a different membership token. Repeating an already
 committed request with the same details returns the original account.
+If a response is lost, the open form keeps the original details and checks
+for the receipt in the same household as the same owner. A retry retains
+the original request ID. A changed household currency cannot silently
+change the proposed opening balance or currency.
 
 Before removing a manual account, review posted, pending and hidden entries,
 linked transfers, balance history and affected plans. Opening a preview leaves
@@ -62,7 +66,7 @@ Changing a manual limit in Mintea has no effect at the card issuer.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261222130000`. Verify the matching Edge revision before publishing the
+`20261222132000`. Verify the matching Edge revision before publishing the
 client. Test write guards during the earlier compatibility cutover and
 the budget and transfer migrations through `20261221057000`. [Release procedure](../RELEASE.md)
 
@@ -170,6 +174,30 @@ Unchanged access keeps mounted drafts. Changes made on another device can take
 up to the next foreground check to appear.
 
 ## Sign-in and recovery
+
+Open **Profile** in the sidebar or **More → Profile** on a phone. The
+identity card shows **Switch account** and **Sign out**. Both are also
+available from **Settings → Access**. Searching for “log out” or “switch
+user” opens the controls for review. Each action asks for confirmation
+and warns about unsaved work. Switching signs out here and offers a fresh
+sign-in. Other signed-in devices and linked banks stay connected.
+
+A local exit can clear stored access while offline. It cannot confirm
+remote revocation during an outage. Open tabs reconcile the changed
+credential, and pending reads cannot take the next user’s token. If the
+account check is unavailable, retry it or sign out on this device.
+
+If a signup confirmation link has expired or was opened on another
+device, request a fresh one from that screen. Use the email address
+from signup and open the replacement in the browser or app that sent
+the new request. The original password is unnecessary for this step.
+
+For an email account, open **Settings → Access → Password and sign-in**
+and request a reset for the current address. The code must return to the
+requesting session in the same app or browser. The local integration test
+uses GoTrue, a local mailbox and PostgreSQL. See [Contributing](../../CONTRIBUTING.md)
+for the opt-in check. Social sign-in availability depends on the platform
+and configured providers.
 
 The email and password form leads on short screens. Choosing password reset
 can reuse a valid email from sign-in in memory. Sending or resending a reset

@@ -16,7 +16,8 @@ the household and its reporting time zone when you return.
 - **Start with one limit** appears for the current month after Mintea verifies
   activity and confirms there is no cap, category limit, or active target.
   Set a monthly cap or start with an eligible expense category and a fixed
-  or flexible limit. You can start without spending history. Use cash in
+  or flexible limit. You can start without spending history. Overview shows
+  the current plan even before account setup. Use cash in
   Accounts and recent expenses in Reports to guide the amount.
 - See planned, spent, and remaining amounts by category and group.
   **View transactions** opens the posted entries behind a total. Credits

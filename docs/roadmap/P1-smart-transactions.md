@@ -7,6 +7,29 @@ review and correction of existing activity. Activity keeps search, filters and
 list position when an entry opens and access stays valid. The editor saves
 related changes together. [Editing saved activity and Undo](#editing-saved-activity)
 
+Opening **Add transaction** from a single eligible account in Activity
+preselects that account. A lost response leaves the submitted details
+locked in the open form. **Retry recording** reuses the same request ID,
+amount, date, account and receipt choice after checking the reader. A
+definitive rejection of the first request allows corrections.
+
+### Undo a manual removal
+
+Review the confirmation before removing an entry. When it offers Undo,
+keep it open to restore the original transaction within ten minutes.
+Only the latest qualifying removal by the owner is recoverable. Closing
+the confirmation ends this route to Undo. The server rechecks the
+membership, account, original revision and tags. A rejected or lost
+response can be checked using the same removal ID.
+
+This option requires a posted entry recorded directly in Mintea on an
+eligible private manual account. It excludes shared or linked accounts,
+imports, transfers, splits, attached receipts and assigned or attributed
+activity. Other removals use their existing review. It does not add
+recovery to past removals. [Eligibility and restore checks](../../supabase/migrations/20261222131000_undo_reviewed_manual_transaction_removal.sql)
+
+### Search and review
+
 **Needs review** can find a purchase through the category or tag of an
 individual split. **Review original** opens the purchase that owns the review
 flag. Ordinary Activity still opens the individual split. A refund, loan

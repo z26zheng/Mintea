@@ -12,6 +12,11 @@ below come from August research. Tier names do not imply that we tested a paid
 plan. A missing competitor feature here means it was absent from the reviewed
 evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
 
+- **Everyday tasks come first.** In the development build a reader can
+  switch from Profile, recover a failed email confirmation, start a budget
+  before connecting a bank and check an interrupted manual save. The
+  [everyday checks](PRODUCT_REVIEW.md#everyday-access-and-recovery-december-22)
+  cover where to find the controls and what should survive a switch.
 - **The ledger is broad.** Manual and linked accounts, real estate, transfer
   pairing, duplicate review, tags, category groups and report breakdowns
   provide a foundation. Verify posted totals, visibility and recovery before
@@ -51,7 +56,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Manual accounts | Implemented — balances, dated history, statement comparison and 30-day recovery for eligible removals | Core | Premium |
+| Manual accounts | Implemented — creation receipts for lost replies, balances, dated history, statement comparison and 30-day recovery for eligible removals | Core | Premium |
 | Net worth tracking | Implemented — original balances plus an optional current estimate in 25 currencies using dated ECB rates | Core | Premium |
 | Balance and net-worth history | Implemented — recorded and carried dates, changes by account, two-date currency comparisons and links to source balances | Core | Premium |
 | Account grouping and visibility | Shipped | Core | Premium |
@@ -66,6 +71,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Custom category tree | Shipped | Core | Premium — 2 free |
 | Category group management | Shipped | Core | Premium |
 | Tags | Shipped | Core | Premium |
+| Manual entry and removal | Implemented — single-account prefill, retry after an interrupted save and up to ten minutes to undo the most recent eligible private manual removal while the confirmation stays open | Undo scope unverified | Undo scope unverified |
 | Transaction splits | Implemented — fixed, percentage and receipt items with revision checks | Core | Premium |
 | Categorization rules | Implemented — merchant, category, tag and flag actions with account, text, amount, currency and direction. Review proposed changes before applying them to history | Core | Premium |
 | Merchant normalization | Shipped | Core | Premium |
@@ -93,11 +99,11 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Category budgets | Implemented — grouped limits, reviewed resets, weekly pacing, posted credits and purchase previews | Core | Premium |
+| Category budgets | Implemented — first limits on Overview before account setup, grouped limits, reviewed resets, weekly pacing, posted credits and purchase previews | Core | Premium |
 | Flex / non-category budgeting | Implemented — flexible pool, fixed reserves, repeating targets, upcoming expenses by month, exact dates, private funding checks and refill estimates, opt-in in-app reminders, weekly plan, daily room through month end and independent tag caps | Core | Absent |
 | Budget rollover and exclusion | Implemented — reviewed carry and exclusions | Core | Premium |
 | Recurring stream detection | Implemented — estimates from posted history, with separate totals by currency and evidence for possible duplicate subscriptions across accounts | Core | Free — signature feature |
-| Upcoming bills list and calendar | Implemented — estimates, month-end schedules, optional read-only Family schedules and private credit card payment plans | Core | Free |
+| Upcoming bills list and calendar | Implemented — search across managed bill groups, estimates, month-end schedules, optional read-only Family schedules and private credit card payment plans | Core | Free |
 | Expected-vs-actual matching, amount-change alerts | Partial — matching, past-due review, private renewal flags, a first-year cost preview, a rolling 12-month calendar, cancellation records and payment history across reviewed price changes | Core | Free |
 | Savings goals | Implemented — private goals, deadline pacing, budget preview, linked balances, recurring reviews, retry-safe contributions, transfer receipts and opt-in Family contributions | Core | Premium |
 | Debt payoff planning | Implemented — single and multi-debt strategies, estimated time and interest saved against fixed minimums, and dated extra payments in daily cash flow | Core | Absent |
@@ -127,6 +133,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
 | Web app | Shipped | Core | Premium |
+| Switching and recovery | Implemented — visible Profile actions, device-only sign-out, cross-tab session changes, replacement confirmation links and signed-in email recovery. Native social sign-in requires configuration | Session behavior unverified | Session behavior unverified |
 | iOS and Android apps | Partial — iOS 27 simulator verified a signed-in synthetic ledger and Android 16 emulator verified local sign-in, Activity, Bills and launcher widgets in a test Release build. Physical device and store checks remain | Core | Free |
 | Mobile home-screen widgets | Implemented locally — static action widgets and shortcuts. Android emulator exercised all three widget destinations. Hardware checks pending | Core | Premium |
 | Push notifications | Implemented locally — device enrollment, per-topic preferences, generic alerts and receipt handling. Disabled by default | Core | Free |

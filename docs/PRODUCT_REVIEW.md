@@ -17,11 +17,28 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | A fresh isolated database applied all 191 migrations through `20261222130000`. The earlier populated rehearsal below reached `20261221057000`. | Verify the hosted upgrade, matching Edge revision, auth returns, actual provider sync and controlled delivery. [Release procedure](RELEASE.md) |
+| Schema and Edge | The isolated services build applied 191 migrations. The populated PostgreSQL 17 database then reached 193 through `20261222132000`, retaining 9 accounts, 303 transactions and 7 memberships across the final cutover. | Verify the hosted upgrade, matching Edge revision, auth returns, actual provider sync and controlled delivery. [Release procedure](RELEASE.md) |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Four offline Android instrumentation tests passed on API 36. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry after invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Current iOS simulator and integrated QA are in progress. Physical capture, assistive technology, file destinations and store-signed runs are deferred. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Everyday access and recovery, December 22
+
+The first pass followed visible controls from the profile card, then repeated
+each task from Search. For account switching, two browser tabs shared the
+same session. The service desk used a separate browser origin. All names,
+purchases, accounts, email addresses and provider responses were fictional.
+
+| Task | What changed and how it was checked |
+|---|---|
+| Find the exit | Sign-out was tucked inside Access. The Profile card now shows **Switch account** and **Sign out** beside the signed-in identity. The sidebar and the top of More link to the card. At 1907 × 949 both buttons were 44 pixels high. At 667 × 375 the search field and title shared a row. At 320 × 530 the confirmation and both actions fit above the bottom tabs. Escape returned focus to the opener. |
+| Use Search | Typing “switch to another account” matched one task. Enter opened the expanded Access controls and focused the row. It took no action on the session. |
+| Change readers | Switching in one tab returned the second to sign-in. Only the initiating tab offered the different-account prompt. After signing in, both tabs showed the new household. Back did not reopen the earlier household. The previous profile draft disappeared. |
+| Recover access | A local GoTrue server and SMTP capture verified password sign-in, offline exit, and a password reset linked to the initiating session. With email confirmation required, a second client requested and redeemed a new confirmation link and retained the family invitation. This used actual SDK requests on loopback. Public email delivery and hosted provider redirects remain unverified. |
+| Correct a purchase | The $11.32 private manual purchase disappeared from both tabs and returned exactly once after Undo. Local database checks covered simultaneous requests and rejected a different household or request ID. A shared $54.99 purchase warned about every reader and the lack of Undo. Cancel kept the charge and returned focus to the removal control. |
+| Keep a task in context | Adding a transaction with one card selected prefilled that card. A bill search reduced six matches to one and offered to switch groups. A new category group appeared even with an unrelated filter active. |
+| Choose a bank connection | Two simulated connections at one institution had the same name, account masks and sync status. Both links opened the correct settings row. Only opening each row revealed which phone label belonged to it. This exposed a labeling gap before disconnection. |
 
 ### Earlier hosted observations
 

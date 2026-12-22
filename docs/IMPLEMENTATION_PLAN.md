@@ -23,8 +23,13 @@ additional policies for new tables and end-to-end tests for each new
 service-role call as part of implementation. Reset financial caches while a
 new identity or sign-in assurance is being established.
 
-The release gate requires schema contract `20261222130000` and the matching
-published Edge revision. A fresh isolated run applied 191 migrations. Hosted
+The immediate priority is the first week of use. A person must be able to
+leave the session, recover access, enter a balance and fix a mistake.
+Requests, recovery links and drafts belong to the original reader. If a
+save response is lost, check the original operation before offering a new one.
+
+The release gate requires schema contract `20261222132000` and the matching
+published Edge revision. The populated isolated run reached 193 migrations. Hosted
 verification, provider connections and signed store review remain pending.
 [Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 

@@ -168,8 +168,16 @@ browser harness. It checks password sign-in, rejects a stale reader after an
 account switch, completes a signed-in PKCE password reset through the captured
 email, and checks offline sign-out. It creates fictional accounts in the
 disposable database and prints status messages. Credential files and captured
-messages belong outside version control. Stop the fixture and remove its
-database and credentials after the check.
+messages belong outside version control.
+
+To verify a signup confirmation from a different device, switch off email
+autoconfirm **only in the disposable fixture**. Allow `/auth/callback` on
+the loopback origin, empty the local mail queue and set the fixture’s SMTP
+minimum interval to one second or less. Run the same command with
+`MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1`. The check requests a replacement
+email, redeems the fresh link from separate client storage and verifies
+that the family invitation survives. Never print the verification links.
+Stop the fixture and remove its database and credentials after the checks.
 
 ### E2E testing
 

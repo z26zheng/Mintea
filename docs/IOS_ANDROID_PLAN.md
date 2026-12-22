@@ -270,8 +270,15 @@ navigation and real hosted returns for the device review.
   the background. A downgrade after a storage upgrade can require sign-in.
   Opening a second invitation on the same screen starts a new review.
   Test that the first household and its confirmation never reappear.
-  Google sign-in is currently offered on web. Confirm provider and store
-  requirements before enabling another mobile sign-in method.
+  Google sign-in is available on web. Android Google and iOS Google plus
+  Apple are opt-in native builds. Check the hosted provider, redirect list
+  and signed callback before enabling either build. The iOS store path
+  also requires verified Apple token revocation on deletion. [Build settings](STORE_BUILDS.md)
+- **Switch readers.** Open **More → Profile**, confirm the current name,
+  try **Switch account**, cancel, then repeat and sign in as another person.
+  Verify that Back, app switching, notification routes and cold launch
+  cannot recover the prior user’s work. Try **Sign out** with the network
+  disabled. Check the email reset path under **Settings → Access**.
 - **Lock the app.** A reader can require enrolled device authentication to
   return to their signed-in session. The setting belongs to that reader on
   that device. On the iPhone simulator, canceling the system passcode
@@ -447,7 +454,7 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261222130000` and
+1. **Staging.** Rehearse a populated upgrade through `20261222132000` and
    verify row access, authentication assurance, private storage and the
    deployed Edge revision. Verify email delivery and suppression in staging
    before enabling hosted delivery. [Release procedure](RELEASE.md)

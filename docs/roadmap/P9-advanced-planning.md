@@ -170,6 +170,11 @@ closing cash. A same-day bill can clear before the deposit arrives.
 
 ## Overview and account history
 
+- **Plan before connecting.** With no accounts, Overview shows the
+  current Budget card alongside setup. Choose **Skip for now** to focus
+  on the plan and **Show account setup** to return. This choice lasts
+  while the view is mounted. Hiding overview details also hides setup.
+  Other cards appear when there is an account to review.
 - **Start an eligible ledger.** Add a manual balance, link a bank, or open
   Budget without an account. A property can be added from the manual
   account form. If the visible accounts cannot take manual transactions,

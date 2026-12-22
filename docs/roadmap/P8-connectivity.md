@@ -22,6 +22,14 @@ when present, including after someone renames the category. Ordinary name
 matches must be unique. The transaction writer preserves applicable user
 category choices and explicit clears during pending-to-posted updates.
 
+## Choose how to add an account
+
+**Accounts → Add account** puts manual entry, CSV import and a bank
+connection together. The bank review opens the selected connection.
+Verify the institution and account before reconnecting or removing it.
+Starting from a manual account does not require a bank login. On phones,
+the import, export and archive headers stay visible over long reviews.
+
 ## Multi-account statement import
 
 Choose a UTF-8 file with a header row, up to 10 MiB. Web, iOS and Android

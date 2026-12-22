@@ -8,6 +8,10 @@ records local results separately from hosted rollout and device checks.
 
 ## Bills & subscriptions
 
+- **Find a bill.** Use **Search bills** in the management view. The counts
+  filter with the search. When a different list has a match, choose
+  **Show matches** to open that list with the same search. Clearing the
+  search leaves the underlying schedules and due totals unchanged.
 - **Track a schedule.** Add a manual bill or track an estimate after reviewing
   its dates and payments. An estimate keeps its account and currency. A
   manual bill lets you choose both. Frequencies include one time, weekly,

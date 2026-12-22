@@ -8,6 +8,20 @@ Updated December 22, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Co
 
 The weekly check-in is the test. Can I tell what changed, whether I have room in my plan and what needs attention before the next payday? Can I open the rows behind each answer, correct a mistake and see all affected totals update? Does the answer stay correct for a partner with different account access?
 
+## Everyday tasks come first
+
+Before expanding a service, verify this sequence on a phone and a laptop.
+Use two unrelated fictional households and start one of them empty.
+
+| Task | Development build | Release check |
+|---|---|---|
+| Leave or switch accounts | Profile offers **Switch account** and **Sign out**. Open Profile from the sidebar or **More**. Find both actions in Search or **Settings → Access**. | Cancel with a draft open. Then switch and try Back, a second tab and a cold start. No earlier household data should appear. |
+| Start with a budget | Overview shows the current budget before the first account exists. **Skip for now** hides account setup until reopened or the view remounts. | Set the first limit, revisit Overview, add a manual account and check the first purchase against the plan. |
+| Get back in | An expired signup link offers a fresh confirmation email. Email users can request a reset from **Password and sign-in** or the sign-in screen. Native social providers are opt-in build choices. | Test recovery on the requesting device, expired links, a replacement session, MFA and a lost connection. |
+| Record money once | Add an account manually, choose a CSV or start a bank connection. Activity carries a single eligible account into a new transaction. Both forms guard against unconfirmed saves. | Lose a confirmation, retry the original save and verify a single account or transaction. |
+| Find and fix a mistake | Search managed bills across lists. Reveal a newly created category group. Undo the latest eligible private manual removal for up to ten minutes while the confirmation is open. | Check a different bill list, a filtered category tree and an ineligible shared transaction. Confirm totals after Undo. |
+| Take data with you | Import, export and archive keep Close within reach on phones. | Check keyboard focus, draft cancellation, filenames and the contents of the exported files. |
+
 ## What works in the development branch
 
 The starting point was main at `f19c439`. The table describes the local
@@ -17,8 +31,9 @@ PostgreSQL 17 database from 19 migrations to 179, including stops on both sides 
 the compatibility cutover and a failed worker rollout with a simulated deployment.
 All 61 local API scenarios passed, including transfer removals, duplicate
 subscriptions, split bill payments, concurrent category imports and cross-household access checks.
-A separate fresh isolated run applied all 191 migrations through contract
-`20261222130000`. Hosted rollout and independent review remain open. Current
+The services run reached 191 migrations. The populated database now has
+193 migrations through contract `20261222132000`. Hosted rollout and
+independent review remain open. Current
 iOS simulator and integrated QA are in progress. Physical device tests are deferred.
 
 | Area | Implemented locally | Remaining work |
@@ -65,20 +80,21 @@ distribution requirements.
 
 ## Next release decisions
 
-1. **Prepare the hosted upgrade.** Confirm the recovery plan, follow the [release procedure](RELEASE.md) and recheck the [upgrade cases](#upgrade-checks). Verify the served schema and worker revision against the approved Git commit.
-2. **Check the data services.** Apply the ordered migrations before publishing clients. Follow the [ECB procedure](roadmap/P10-multi-currency.md#p101--rate-source-and-release-procedure) for combined estimates. Verify the bank and chart functions. Keep email in log-only mode and native push disabled until their separate delivery tests pass. The [email dispatch settings](RELEASE.md#delivery-settings) require both `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send` before queued mail is processed.
-3. **Validate the whole first week.** Repeat the browser checks with disposable test identities on an isolated deployment. Try the [sample household](../apps/mintea/app/preview.tsx). Start with a manual balance, import a statement, review a refund, set a monthly plan and check the next bill. Repeat with a shared account, then hide it from the other member.
-4. **Verify service boundaries.** Exercise hosted sign-in, recovery, bank consent, delivery suppression and interrupted deletion on staging. Verify the approved database contract and Edge revision. Keep concierge off and external credit and transfer integrations restricted to authorized tests.
-5. **Finish native and store verification.** Test the signed build, receipt capture and sharing, local storage, accessibility and Plaid return paths. Check the public support, privacy and deletion URLs, publisher contact and store declarations. [Mobile plan](IOS_ANDROID_PLAN.md) · [Store builds](STORE_BUILDS.md) · [Submission checklist](STORE_SUBMISSION.md)
-6. **Validate the weekly review.** Inspect both entries behind a possible duplicate charge or a purchase above the earlier high. Repeat with too little history, repeated amounts, shared accounts and unequal access.
-7. **Check route recovery.** Interrupt a page download and keep a draft open on a different tab. Confirm the other tab still works before reloading. Verify the signed-out homepage, preview, sign-in and private deep links after upgrading a cached deployment.
-8. **Check the assumptions behind comparisons.** Try a cost before and after payday with the same cash minimum. Compare a time-weighted return with the same dates and currency. Reopen both to check that temporary inputs clear.
+1. **Verify the [everyday tasks](#everyday-tasks-come-first).** Repeat the access, correction and retry checks after each sign-in or navigation change.
+2. **Prepare the hosted upgrade.** Confirm the recovery plan, follow the [release procedure](RELEASE.md) and recheck the [upgrade cases](#upgrade-checks). Verify the served schema and worker revision against the approved Git commit.
+3. **Check the data services.** Apply the ordered migrations before publishing clients. Follow the [ECB procedure](roadmap/P10-multi-currency.md#p101--rate-source-and-release-procedure) for combined estimates. Verify the bank and chart functions. Keep email in log-only mode and native push disabled until their separate delivery tests pass. The [email dispatch settings](RELEASE.md#delivery-settings) require both `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send` before queued mail is processed.
+4. **Validate the whole first week.** Repeat the browser checks with disposable test identities on an isolated deployment. Try the [sample household](../apps/mintea/app/preview.tsx). Start with a manual balance, import a statement, review a refund, set a monthly plan and check the next bill. Repeat with a shared account, then hide it from the other member.
+5. **Verify service boundaries.** Exercise hosted sign-in, recovery, bank consent, delivery suppression and interrupted deletion on staging. Verify the approved database contract and Edge revision. Keep concierge off and external credit and transfer integrations restricted to authorized tests.
+6. **Finish native and store verification.** Test the signed build, receipt capture and sharing, local storage, accessibility and Plaid return paths. Check the public support, privacy and deletion URLs, publisher contact and store declarations. [Mobile plan](IOS_ANDROID_PLAN.md) · [Store builds](STORE_BUILDS.md) · [Submission checklist](STORE_SUBMISSION.md)
+7. **Validate the weekly review.** Inspect both entries behind a possible duplicate charge or a purchase above the earlier high. Repeat with too little history, repeated amounts, shared accounts and unequal access.
+8. **Check route recovery.** Interrupt a page download and keep a draft open on a different tab. Confirm the other tab still works before reloading. Verify the signed-out homepage, preview, sign-in and private deep links after upgrading a cached deployment.
+9. **Check the assumptions behind comparisons.** Try a cost before and after payday with the same cash minimum. Compare a time-weighted return with the same dates and currency. Reopen both to check that temporary inputs clear.
 
 ## Upgrade checks
 
 | Existing records | What to confirm before release |
 |---|---|
-| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Publish only after `20261222130000` and the matching worker revision are verified. |
+| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Publish only after `20261222132000` and the matching worker revision are verified. |
 | Service records and deletion | Check that unresolved credit cleanup or a pending test transfer blocks deletion before bank and receipt cleanup. Retry after resolution. Verify that private credit entries, consent metadata, bill requests and attached files are removed in the authorized scope. [Credit center](CREDIT_CENTER.md) · [Assisted bills](ASSISTED_BILLS.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Matched bank transfers | With [transfer removal review](../supabase/migrations/20261221057000_review_removed_bank_transfers.sql), remove one side of a matched $12 transfer. Confirm that only the owner can approve, withdraw and retry. An unchanged repost should restore the match and zero both totals. A $13 repost should remain separate for review. |
 | Split payments | Divide a posted $140 payment into $85 and $55. Check that Weekly review, the calendar and Before payday still count it as paid. Reject and restore the match, then remove the split. |
