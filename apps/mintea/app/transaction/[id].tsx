@@ -268,7 +268,9 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     queryKey: ['transaction-move-preview', session?.user.id, id, form?.baseline.transaction.updated_at],
     queryFn: ({ signal }) => fetchManualTransactionMoveTargets(client, form!.baseline.transaction, signal),
     enabled: dialog === 'move' && Boolean(form),
-    staleTime: Infinity,
+    // A destination can change without touching the transaction revision.
+    // Reopening the chooser must recheck the same key.
+    staleTime: 0,
     gcTime: 0,
     retry: false,
   });
@@ -829,10 +831,25 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
       return target.source_id === account?.id && target.source_revision === account.updated_at && destination
         ? [{ target, label: accountChoiceLabel(destination, accountQualifiers) }] : [];
     }) : [];
+  const moveReadFailed = moveTargets.isError || accounts.isError;
+  const moveListChanged = moveReviewReady && availableMoveTargets.length !== moveTargets.data.length;
+  function refreshMoveOptions() {
+    if (pendingOperation.current || reloadingRef.current || !navigation.isFocused()) return;
+    void accounts.refetch();
+    void moveTargets.refetch();
+  }
+  function recheckMove() {
+    refreshMoveOptions();
+    requestReload();
+  }
   const moveErrorCode = (move.error as (Error & { code?: string }) | null)?.code;
   const moveNeedsReview = Boolean(staleSnapshot || ['40001', '42501', '22023'].includes(moveErrorCode ?? '') ||
-    (moveDecision && moveReviewReady && !availableMoveTargets.some(({ target }) => target.destination_id === moveDecision.request.target.destination_id
-      && target.destination_revision === moveDecision.request.target.destination_revision)));
+    (moveDecision && moveReviewReady && (moveDecision.source !== accountName ||
+      !availableMoveTargets.some(({ target, label }) => label === moveDecision.destination
+        && target.source_id === moveDecision.request.target.source_id
+        && target.source_revision === moveDecision.request.target.source_revision
+        && target.destination_id === moveDecision.request.target.destination_id
+        && target.destination_revision === moveDecision.request.target.destination_revision))));
   const pairedAccount = accounts.data?.find((entry) => entry.id === pairedRecord?.account_id);
   const reviewedRemoval = removal.isSuccess && !removal.isPaused && !removal.isFetching ? removal.data : undefined;
 
@@ -1019,7 +1036,13 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
               {dirty ? <Text className="text-xs text-ink-600 dark:text-ink-400">Save or reset the form to move or remove the transaction, match transfers, or edit splits.</Text> : null}
               <View className="flex-row flex-wrap gap-2 self-start">
                 {mayMove ? <Button label="Move to another account" variant="secondary" disabled={busy || dirty || staleSnapshot}
-                  onPress={() => { move.reset(); setMoveDecision(null); setUpdateBlocked(null); setDialog('move'); }} /> : null}
+                  onPress={() => {
+                    move.reset();
+                    setMoveDecision(null);
+                    setUpdateBlocked(null);
+                    void accounts.refetch();
+                    setDialog('move');
+                  }} /> : null}
                 <Button label="Remove transaction" variant="danger" disabled={busy || dirty} onPress={() => {
                   action.reset();
                   setRemovalAttempt((previous) => previous + 1);
@@ -1119,8 +1142,9 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
               <Text className="text-sm text-ink-700 dark:text-ink-300">To {moveDecision.destination}</Text>
               <Text className="text-sm text-ink-600 dark:text-ink-400">The transaction, its tags and receipts move together. Account balances are recorded separately.</Text>
               {moveNeedsReview ? <ErrorNotice message="This transaction or the accounts changed. Review the move again."
-                onRetry={requestReload} /> : moveTargets.isPaused || accounts.isPaused
+                onRetry={recheckMove} /> : moveTargets.isPaused || accounts.isPaused
                 ? <ErrorNotice message="Reconnect to confirm this move." />
+                : moveReadFailed ? <ErrorNotice message="Could not check eligible accounts." onRetry={refreshMoveOptions} />
                 : !moveReviewReady ? <Loading label="Checking account details…" />
                 : move.error ? <ErrorNotice message="Could not confirm the move. Try again to check its result." /> : null}
               {updateBlocked && !moveNeedsReview ? <ErrorNotice message={updateBlocked} /> : null}
@@ -1140,9 +1164,10 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
             <>
               {accountName ? <Text className="text-sm text-ink-700 dark:text-ink-300">From {accountName}</Text> : null}
               {moveTargets.isPaused || accounts.isPaused ? <ErrorNotice message="Reconnect to check where this transaction can move." />
-                : moveTargets.isError || accounts.isError ? <ErrorNotice message="Could not check eligible accounts."
-                  onRetry={() => { void accounts.refetch(); void moveTargets.refetch(); }} />
-                : moveTargets.isPending || moveTargets.isFetching || accounts.isFetching ? <Loading label="Checking eligible accounts…" />
+                : moveReadFailed ? <ErrorNotice message="Could not check eligible accounts." onRetry={refreshMoveOptions} />
+                : !moveReviewReady ? <Loading label="Checking eligible accounts…" />
+                : staleSnapshot ? <ErrorNotice message="This transaction changed. Review it again." onRetry={recheckMove} />
+                : moveListChanged ? <ErrorNotice message="The account list changed. Refresh the choices." onRetry={refreshMoveOptions} />
                 : availableMoveTargets.length === 0 ? <Text className="text-sm text-ink-600 dark:text-ink-400">
                   No eligible destination is available. Moves require a private manual account in the same currency without a matching entry.
                 </Text> : availableMoveTargets.map(({ target, label }) => (

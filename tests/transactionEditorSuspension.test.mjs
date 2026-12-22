@@ -12,7 +12,7 @@ import * as editor from '../packages/core/src/domain/transactionEditor.ts';
 
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
-  moveTarget = false, moveError } = {}) {
+  moveTarget = false, moveError, moveRead = {} } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -89,6 +89,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       onlineManager: { isOnline: () => true },
       useQuery: ({ queryKey }) => queryKey[1] === 'editor' ? editorResult()
         : ({ isSuccess: true, ...(queryKey[0] === 'transaction-removal-preview' ? previewStatus : {}),
+          ...(['accounts', 'transaction-move-preview'].includes(queryKey[0]) ? {
+            ...moveRead[queryKey[0]],
+            refetch: async () => { moveRead.refresh?.(queryKey[0], accountRows, targets); },
+          } : {}),
           data: queryKey[0] === 'accounts' ? accountRows
           : queryKey[0] === 'transaction-move-preview' ? targets
           : queryKey[0] === 'transaction-removal-preview' ? {
@@ -456,6 +460,49 @@ test('a manual move shows the reviewed source and destination and reopens the sa
   assert.equal(saved('LedgerActionDialog'), undefined);
   assert.ok(saved('Text', ({ children }) => String(children).startsWith('Wallet')));
   assert.ok(saved('Text', ({ children }) => children === 'Transaction moved.'));
+});
+
+test('a stale destination reloads both account labels and server choices before the next move', async () => {
+  let renamed = false;
+  const refreshed = new Set();
+  const moveRead = { refresh: (resource, rows, targets) => {
+    if (!renamed) return;
+    refreshed.add(resource);
+    if (resource === 'accounts') Object.assign(rows[1], { name: 'New wallet', updated_at: 'second-revision' });
+    if (resource === 'transaction-move-preview') targets[0] = { ...targets[0], destination_revision: 'second-revision' };
+  } };
+  const screen = transactionScreen({ moveTarget: true, moveRead,
+    moveError: Object.assign(new Error('Revision changed'), { code: '40001' }) });
+  reviewMove(screen)('Button', 'Move transaction').onPress();
+  await screen.finishAction();
+  renamed = true;
+  screen.render()('ErrorNotice', ({ message }) => message.includes('Review the move again')).onRetry();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([...refreshed].sort(), ['accounts', 'transaction-move-preview']);
+  const current = screen.render();
+  if (!current('LedgerActionDialog')) current('Button', 'Move to another account').onPress();
+  screen.render()('LedgerActionChoice', 'New wallet').onPress();
+  screen.render()('Button', 'Move transaction').onPress();
+  await screen.finishAction();
+  assert.equal(screen.moves[0].target.destination_revision, 'destination-revision');
+  assert.equal(screen.moves[1].target.destination_revision, 'second-revision');
+});
+
+test('a failed account or move preview read at confirmation offers a retry instead of waiting forever', () => {
+  for (const resource of ['accounts', 'transaction-move-preview']) {
+    const refreshed = new Set();
+    const moveRead = { refresh: (key) => refreshed.add(key) };
+    const screen = transactionScreen({ moveTarget: true, moveRead });
+    reviewMove(screen);
+    refreshed.clear();
+    moveRead[resource] = { isSuccess: false, isError: true };
+    const failed = screen.render();
+    assert.equal(failed('Button', 'Move transaction').disabled, true);
+    assert.equal(failed('Loading', 'Checking account details…'), undefined);
+    failed('ErrorNotice', ({ message }) => message.includes('Could not check eligible accounts')).onRetry();
+    assert.deepEqual([...refreshed].sort(), ['accounts', 'transaction-move-preview']);
+    assert.equal(screen.moves.length, 0);
+  }
 });
 
 test('an unconfirmed move retries the same request and a stale move requires review', async () => {
