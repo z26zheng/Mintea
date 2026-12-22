@@ -111,7 +111,12 @@ integration can start a production build before GitHub Actions finishes.
    add reviewed moves between private manual accounts and the recent
    removal check. The [correction cutover](../supabase/migrations/20261222140000_transaction_corrections_release.sql)
    requires all three new functions and advances the contract to
-   `20261222140000`. Apply the complete sequence before deploying the workers.
+   `20261222140000`. The [account-aware preview](../supabase/migrations/20261222141000_recent_manual_removal_account.sql)
+   keeps the original review available for installed apps. Its
+   [release check](../supabase/migrations/20261222142000_recent_manual_removal_release.sql)
+   verifies that the updated function is available to authenticated readers
+   and inaccessible to anonymous callers. Apply the complete sequence before
+   deploying the workers.
 5. The job verifies that the exact schema is present and the guard is gone.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
@@ -123,7 +128,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261222140000@<full commit SHA>` for the exact build.
+   result must equal `20261222142000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -136,8 +141,9 @@ integration can start a production build before GitHub Actions finishes.
 The everyday controls build extended the populated PostgreSQL 17 environment
 to 193 migrations. The first Undo cutover kept all nine accounts, 303 transactions
 and seven memberships. After adding test accounts, the 194th migration
-kept 14 accounts, 304 transactions and seven memberships. The upgrade to
-197 migrations retained the same counts. PostgREST
+kept 14 accounts, 304 transactions and seven memberships. The upgrades to
+197 and 199 migrations retained the same counts. The new review returned
+the original account ID to a second session belonging to the owner. PostgREST
 rejected another household’s requests and
 an unrelated removal ID. Two simultaneous sends and two Undo requests
 restored one original private entry. The release tests also check that a

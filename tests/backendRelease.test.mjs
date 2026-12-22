@@ -254,9 +254,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         // Legacy writes can resume at the compatibility cutover. Later
         // contracts still require the exact deployment revision to publish.
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
-        // Installing the RPCs alone leaves the services contract in place.
-        // Their cutover remains an incomplete upgrade until MFA is in place.
-        const expected = step >= '20261222133000' ? '20261222133000'
+        // New RPCs keep the prior contract until their release step confirms
+        // the complete set and required permissions.
+        const expected = step >= '20261222140000' ? '20261222140000'
+          : step >= '20261222133000' ? '20261222133000'
           : step >= '20261222132000' ? '20261222132000'
           : step >= '20261222130000' ? '20261222130000'
           : step > '20261221057000' ? '20261221057000' : step;
