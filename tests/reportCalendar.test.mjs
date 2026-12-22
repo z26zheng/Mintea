@@ -50,6 +50,9 @@ function render(reader, params = {}, viewport = { width: 1200 }) {
     '../../components/ui': {
       Card: wrap, Skeleton: () => 'Loading', SegmentedControl: ({ options, columns }) => `Choose view (${columns ?? options.length} columns)`, ErrorNotice: ({ message }) => message,
     },
+    '../../components/UncategorizedIncomeReview': { UncategorizedIncomeReview: () => {
+      throw new Error('Cannot offer an inflow review before the period data arrives');
+    } },
     '../../components/reports/ReportControls': {
       reportRangeLabel: ({ start, end }) => start + ' to ' + end,
       ReportChoice: ({ title }) => title, REPORT_PERIODS: [],
