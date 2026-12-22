@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatFullDate, formatMoney, type BillEvent, type IsoDate, type MissedPaycheck } from '@mintea/core';
 
 import { useTheme } from '../lib/theme';

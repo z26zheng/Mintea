@@ -1,6 +1,6 @@
 import { useId, useState, type Ref } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatMoney, type BudgetProgress, type TransactionView, type budgetDailyAllowance, type budgetFlexibleRoom, type budgetHeadline } from '@mintea/core';
 
 import { useTheme } from '../../lib/theme';

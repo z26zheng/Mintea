@@ -1,6 +1,6 @@
 import type { Ref } from 'react';
 import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useTheme } from '../../lib/theme';
 import { Button } from '../ui';

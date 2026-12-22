@@ -51,7 +51,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }) {
         return children;
       },
     },
-    '@expo/vector-icons': { Ionicons: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...budget, ...dates, ...money, ...savings },
     '../lib/formKeyboard': keyboard,
     './budget/BudgetDialog': { BudgetDialog: ({ children, title }) => createElement('section', { 'aria-label': title }, children) },

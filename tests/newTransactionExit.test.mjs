@@ -113,7 +113,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1 } = {}) {
   const { NewTransaction } = load('app/transaction/new.tsx', {
     ...common,
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ left: 20, right: 10, bottom: 42 }) },
-    '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '@tanstack/react-query': {
       useQuery: (query) => query.key === 'profile' ? profile : query.key === 'accounts' ? catalog : { data: [] },
       useQueryClient: () => ({ invalidateQueries: () => refresh }),

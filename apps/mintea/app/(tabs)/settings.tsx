@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsMutating } from '@tanstack/react-query';
 
 import { moveWorkspaceResult, submittedSearchResult } from '../../lib/workspaceCommands';

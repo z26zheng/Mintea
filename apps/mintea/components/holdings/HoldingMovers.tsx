@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery } from '@tanstack/react-query';
 import {
   compareHoldingMovers, fetchHoldingMoverPrices, formatFullDate, formatHoldingMicros, formatHoldingMoney,

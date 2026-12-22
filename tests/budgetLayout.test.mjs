@@ -86,7 +86,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     },
     'react-native': { Text: pass, View: pass, Pressable: button, Platform: { OS: 'web' }, Keyboard: { dismiss() {} },
       useWindowDimensions: () => ({ width: 1280, fontScale: 1 }) },
-    '@expo/vector-icons': { Ionicons: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { formatMoney, parseBudgetAmount },
     '../../lib/formKeyboard': { decimalKeyboardAmount },
     '../../lib/useInlineFocus': {

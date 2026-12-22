@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { safeFileName, toIsoDateInTimeZone } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';

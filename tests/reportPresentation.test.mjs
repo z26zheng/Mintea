@@ -186,7 +186,7 @@ test('Ask discovers purchase comparisons and opens scoped evidence for both peri
   const previous = period(previousRange, 'previous', [entry('earlier-a', '2026-11-07')]);
   const snapshots = new Map([['current', current.data], ['previous', previous.data]]);
   const { render } = reportComponent('../apps/mintea/components/reports/AskMintea.tsx', 'AskMintea', {
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@mintea/core': { ...core, formatMoney, formatSignedChange },
     '@tanstack/react-query': { useQueryClient: () => ({
       getQueryState: () => ({ status: 'success', fetchStatus: 'idle', isInvalidated: false }),
@@ -385,7 +385,7 @@ async function chartImports() {
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/plot': await import('../apps/mintea/lib/plot.ts'),
     'react-native-svg': svg,
-    '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
   };
 }
 

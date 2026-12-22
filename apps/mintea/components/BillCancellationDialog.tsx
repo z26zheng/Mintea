@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Linking, Platform, Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatFullDate, isValidIsoDate, type VisibleBill } from '@mintea/core';
 import { useTheme } from '../lib/theme';
 import { BillDateInput } from './BillDateInput';

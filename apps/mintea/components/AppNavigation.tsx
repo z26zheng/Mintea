@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { Keyboard, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Link } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { countUnreadNotifications, notificationsQuery } from '@mintea/core';

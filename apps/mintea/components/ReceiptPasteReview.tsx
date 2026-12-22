@@ -5,7 +5,7 @@ import {
   parseReceiptItemAmount, readReceiptPaste, type ReceiptPasteCandidate, type ReceiptPasteExclusion, type ReceiptPasteResult,
 } from '@mintea/core';
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../lib/theme';
 import { formatTransactionAmount } from './transactionPresentation';
 import { Button, ErrorNotice, Field } from './ui';

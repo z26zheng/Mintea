@@ -3,7 +3,7 @@ import { BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } fr
 import { Switch } from '../../components/Switch';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { usePreventRemove, type NavigationAction, type NavigationProp } from 'expo-router/react-navigation';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, applyReviewedTransactionAction, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,

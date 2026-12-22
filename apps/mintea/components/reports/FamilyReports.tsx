@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Pressable, Text, View, type TextInput } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createFamilyReportView, fetchFamilyReportRecipients, fetchFamilyReports, MAX_FAMILY_REPORT_ACCOUNTS,

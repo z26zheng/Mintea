@@ -5,7 +5,7 @@ import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {

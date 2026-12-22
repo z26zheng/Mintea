@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { randomUUID } from 'expo-crypto';
 import { formatHoldingMicros, formatHoldingMoney, holdingValueCents, parseCsvFile, type AccountRow, type MinteaClient } from '@mintea/core';
 import { reviewInvestmentHoldingImport } from '@mintea/core/db/holdings';

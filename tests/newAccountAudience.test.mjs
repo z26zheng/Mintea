@@ -19,7 +19,7 @@ function setup() {
     'react/jsx-runtime': { jsx: element, jsxs: element },
     'react-native': { Text: 'Text', Pressable: 'Pressable', View: 'View' },
     '@tanstack/react-query': { useQuery: () => query },
-    '@expo/vector-icons': { Ionicons: 'Icon' }, '@mintea/core': {}, '../ui': { ErrorNotice: 'ErrorNotice' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' }, '@mintea/core': {}, '../ui': { ErrorNotice: 'ErrorNotice' },
   };
   const exports = {};
   new Function('require', 'exports', outputText)((key) => modules[key], exports);

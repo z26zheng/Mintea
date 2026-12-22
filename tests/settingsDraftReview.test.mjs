@@ -42,7 +42,7 @@ function editor(initial, save) {
   const modules = {
     react: { useMemo: (fn) => fn(), useState: state },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, Pressable: pass },
-    '@expo/vector-icons': { Ionicons: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => current.online },
       useQuery: () => ({ data: current.profile, isSuccess: true }),
@@ -193,7 +193,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
       useIsFocused: () => true, useLocalSearchParams: () => params,
       useRouter: () => ({ setParams: (next) => Object.assign(params, next) }),
     },
-    '@expo/vector-icons': { Ionicons: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@tanstack/react-query': { useIsMutating: () => Number(saving) },
     '../../lib/auth': { useAuth: () => auth },
     '../../lib/workspaceCommands': commands,

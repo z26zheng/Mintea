@@ -35,7 +35,7 @@ function loadComponent(file, additional = {}) {
   const modules = {
     'react-native': reactNative,
     'react-native-safe-area-context': { SafeAreaView: container },
-    '@expo/vector-icons': { Ionicons: (props) => createElement('span', { 'aria-hidden': props['aria-hidden'] }, '\uE001') },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: (props) => createElement('span', { 'aria-hidden': props['aria-hidden'] }, '\uE001') },
     '@mintea/core': { formatMoney },
     nativewind: { cssInterop: (component) => component },
     '../lib/theme': theme,

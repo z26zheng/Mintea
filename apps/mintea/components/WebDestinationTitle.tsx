@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useSegments } from 'expo-router';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { destinations, workspacePages } from '../lib/appDestinations';
 
@@ -43,8 +44,19 @@ const titles = new Map<string, string>([
 export function WebDestinationTitle() {
   // Segments identify the active route file, including on Back and direct links.
   // Only the labels in this map are shown, even for parameterized routes.
-  const label = titles.get(useSegments().join('/'));
+  const route = useSegments().join('/');
+  const label = titles.get(route);
+  const needsIcons = Boolean(label) && route !== 'help' && route !== 'privacy' && route !== '+not-found';
   const landingTitle = useRef<string>(undefined);
+
+  useEffect(() => {
+    if (!needsIcons) return;
+    // Start alongside route loading and access checks. Safari can register
+    // the face without fetching it until it has a glyph to display.
+    void Ionicons.loadFont()
+      .then(() => document.fonts?.load(`16px "${Ionicons.getFontFamily()}"`))
+      .catch(() => { /* Leave loading to the icons when the screen mounts. */ });
+  }, [needsIcons]);
 
   useEffect(() => {
     landingTitle.current ??= document.title || 'Mintea';

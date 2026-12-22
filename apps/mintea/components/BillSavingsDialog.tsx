@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, Text, View, type TextInput } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   BILL_SAVINGS_CADENCES, addBillDays, billIntroductionEnd, billOfferPriceTarget, compareBillCosts, formatBudgetAmount, formatFullDate,
   formatMoney, formatShortDate, isBillSavingsAmount, isRecentBillComparisonCharge, isValidIsoDate, parseBudgetAmount,

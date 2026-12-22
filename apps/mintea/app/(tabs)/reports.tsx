@@ -3,7 +3,7 @@ import { Activity, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useQuery } from '@tanstack/react-query';
 import {
   EMPTY_REPORT_FILTERS,

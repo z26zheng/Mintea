@@ -14,7 +14,7 @@ import {
   type ReportFilters,
 } from '@mintea/core';
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../../lib/theme';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { DateInput } from '../DateInput';

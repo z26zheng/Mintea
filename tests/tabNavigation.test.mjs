@@ -36,12 +36,13 @@ test('only the focused web tab owns the keyboard target', () => {
   assert.doesNotMatch(hidden, /Opening Budget/);
 });
 
-function browserTitles() {
+function browserTitles(loadFont = async () => {}, fonts) {
   let segments = [];
   const landingTitle = 'Mintea — Free budgeting and personal finance';
-  const document = { title: landingTitle };
+  const document = { title: landingTitle, fonts };
   const ref = {};
   const { WebDestinationTitle } = load('WebDestinationTitle.tsx', {
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: { loadFont, getFontFamily: () => 'ionicons' } },
     'expo-router': { useSegments: () => segments },
     '../lib/appDestinations': { destinations, workspacePages },
     react: { useEffect(effect) { effect(); }, useRef: () => ref },
@@ -55,6 +56,29 @@ function browserTitles() {
     },
   };
 }
+
+test('web starts the workspace font on direct app links and skips public reading pages', async () => {
+  const calls = [];
+  const browser = browserTitles(async () => { calls.push('register'); }, { load: (name) => calls.push(name) });
+  for (const route of [[], ['help'], ['privacy'], ['+not-found']]) browser.open(...route);
+  assert.deepEqual(calls, []);
+  assert.equal(browser.open('(tabs)', 'dashboard'), 'Overview · Mintea');
+  assert.deepEqual(calls, ['register']);
+  await Promise.resolve();
+  assert.deepEqual(calls, ['register', '16px "ionicons"']);
+  const offline = browserTitles(async () => { throw new Error('offline'); });
+  assert.equal(offline.open('preview'), 'Product preview · Mintea');
+});
+
+test('app imports select icon families directly so Expo does not bundle every font', () => {
+  for (const folder of ['app', 'components', 'lib']) {
+    const root = new URL(`../apps/mintea/${folder}/`, import.meta.url);
+    for (const file of readdirSync(root, { recursive: true })) {
+      if (!/\.tsx?$/.test(file)) continue;
+      assert.doesNotMatch(readFileSync(new URL(file, root), 'utf8'), /['"]@expo\/vector-icons['"]/, file);
+    }
+  }
+});
 
 test('root title follows direct links and the active destination through nested Back', () => {
   const browser = browserTitles();
@@ -133,7 +157,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
   const platform = { OS: 'web' };
   const { WorkspaceSearchProvider } = load('navigation/WorkspaceSearch.tsx', {
     'expo-router': { useIsFocused: () => focused, useRouter: () => ({}) },
-    'react-native': { Platform: platform }, '@expo/vector-icons': {},
+    'react-native': { Platform: platform }, '@expo/vector-icons/Ionicons': {},
     '../../lib/routeModal': { useRememberRouteModal: () => () => {} },
     '../../lib/theme': {}, '../../lib/accountAccessBoundary': { useTabAccess: () => ({ blocked }) },
     '../../lib/workspaceCommands': {}, './WorkspaceSearchPanel': {},

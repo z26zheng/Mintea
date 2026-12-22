@@ -33,7 +33,7 @@ function loadOverview(file, modules) {
 test('Overview cash flow with no positive income shows posted entries instead of a misleading savings rate', () => {
   const { CashSnapshot } = loadOverview('MonthlyCards.tsx', {
     'react-native': { Pressable: pass, Text: pass, View: pass },
-    'react-native-svg': { default: empty, Path: empty }, '@expo/vector-icons': { Ionicons: empty },
+    'react-native-svg': { default: empty, Path: empty }, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { formatMoney }, '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/overview': { cashFlowBars }, '../reports/spendingDisplay': {}, '../ui': { Card: pass, Money: empty },
   });
@@ -51,7 +51,7 @@ test('hidden Overview summarizes only chosen cards in order and the active curre
   let reveal;
   const { PrivateOverview } = loadOverview('PrivateOverview.tsx', {
     'react-native': { Text: pass, View: pass, Pressable: ({ children, onPress }) => { reveal = onPress; return children; } },
-    '@expo/vector-icons': { Ionicons: empty }, '../ui': { Card: pass, IconBadge: empty }, './MonthlyCards': { LeafContours: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty }, '../ui': { Card: pass, IconBadge: empty }, './MonthlyCards': { LeafContours: empty },
   });
   let clicks = 0;
   const props = {
@@ -107,7 +107,7 @@ test('the action strip keeps each action once and sends the review count to the 
       if (accessibilityHint) actions.set(accessibilityHint, onPress);
       return children;
     } },
-    '@expo/vector-icons': { Ionicons: () => null },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: () => null },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../ui': { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; } },
   };
@@ -318,7 +318,7 @@ test('the 30-day bill card counts hidden preview rows by currency, withholds sta
 test('no included balances is unavailable while zero is still a recorded amount', () => {
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     'react-native': { Platform: { OS: 'web' }, Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1.8 }) },
-    '@expo/vector-icons': { Ionicons: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': {
       buildFinancialChartSeries: () => [], financialMetricHeadline: () => null, balanceTrendComparison: () => ({ observations: 0 }),
       FINANCIAL_METRIC_DEFINITIONS: { netWorth: { emptyMessage: 'No balance snapshots yet.' } }, RANGE_PRESETS: ['6M'],
@@ -342,7 +342,7 @@ test('Overview retains the unverified closing date for evidence without drawing 
   const evidence = [];
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     'react-native': { Platform: { OS: 'web' }, Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }) },
-    '@expo/vector-icons': { Ionicons: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M'] },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/choiceKeyboard': { moveInlineRadio: () => {} },
@@ -401,7 +401,7 @@ test('Overview fades only the next requested chart in the same account scope wit
     },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 400, fontScale: 1 }),
       Pressable: ({ children, accessibilityLabel, onPress }) => { if (accessibilityLabel) press.set(accessibilityLabel, onPress); return children; } },
-    '@expo/vector-icons': { Ionicons: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '3M'] },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/choiceKeyboard': { moveInlineRadio: () => {} },

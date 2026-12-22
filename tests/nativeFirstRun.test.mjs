@@ -106,7 +106,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     'react-native-safe-area-context': { SafeAreaView: pass, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0, ...insets }) },
     './sampleGraph': graph,
     'react-native-svg': { __esModule: true, default: pass, Circle: empty, Defs: pass, LinearGradient: pass, Path: empty, Stop: empty },
-    '@expo/vector-icons': { Ionicons: empty }, '@mintea/core': { ...budget, ...dates, ...money, ...planning },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty }, '@mintea/core': { ...budget, ...dates, ...money, ...planning },
     '../../lib/formKeyboard': keyboard, '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../../lib/sample': sample,
     '../../lib/auth': { useAuth: () => ({ authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth }) },
     '../../lib/authFlow': authFlow,

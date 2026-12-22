@@ -31,7 +31,7 @@ function screen(name) {
   const module = {
     'react-native': { Text: pass, View: pass, Pressable: pass, ScrollView: pass, Platform: { OS: 'web' } },
     'react-native-safe-area-context': { SafeAreaView: pass },
-    '@expo/vector-icons': { Ionicons: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     'expo-router': { useIsFocused: () => true, useFocusEffect: noop,
       useRouter: () => ({}), useLocalSearchParams: () => ({ section: 'cashflow' }) },
     '@tanstack/react-query': {

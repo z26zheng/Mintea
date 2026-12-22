@@ -4,7 +4,7 @@ import { Switch } from '../../components/Switch';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { onlineManager, useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   BUDGET_CURRENCY,
   budgetDailyAllowance,

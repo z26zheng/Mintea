@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { Switch } from './Switch';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { MerchantRow, TransactionRuleRow } from '@mintea/core';
 
 import { useTheme } from '../lib/theme';

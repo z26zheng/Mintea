@@ -46,7 +46,7 @@ test('Family account and recipient checkboxes expose the same state as their vis
   const exports = {};
   const resolve = (name) => {
     if (name === 'react-native') return web;
-    if (name === '@expo/vector-icons') return { Ionicons: () => null };
+    if (name === '@expo/vector-icons/Ionicons') return { __esModule: true, default: () => null };
     if (name.endsWith('/theme')) return { useTheme: () => ({ colors: { surface: '#fff' } }) };
     if (name === 'react' || name.startsWith('react/')) return require(name);
     return {};

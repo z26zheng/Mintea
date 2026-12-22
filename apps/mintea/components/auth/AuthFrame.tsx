@@ -1,6 +1,6 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useCallback, useRef, type ReactNode } from 'react';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, useFocusEffect } from 'expo-router';
 import {
   AccessibilityInfo, ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView,

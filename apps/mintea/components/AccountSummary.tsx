@@ -1,6 +1,6 @@
 import { type ComponentProps, type ReactNode, type Ref } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Path } from 'react-native-svg';
 import { accountDisplayBalance, formatMoney, type AccountWithInstitution } from '@mintea/core';
 import { useTheme } from '../lib/theme';

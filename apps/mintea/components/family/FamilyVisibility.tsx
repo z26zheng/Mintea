@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   accountDisplayBalance, applyFamilyVisibility, previewFamilyVisibility, reportCurrencyCode,
   type AccountRow, type AccountVisibility, type FamilyVisibilityChoice, type FamilyVisibilityReview, type FamilyVisibilityUpdate, type MinteaClient,

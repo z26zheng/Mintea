@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useTheme } from '../lib/theme';
 import { PickerBackdrop, PickerModal } from './PickerModal';

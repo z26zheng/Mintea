@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { searchAddresses, type AddressMatch } from '@mintea/core';
 
 import { useClient } from '../lib/auth';

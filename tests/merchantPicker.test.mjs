@@ -20,7 +20,7 @@ function picker(platform = 'ios') {
     'react/jsx-runtime': { jsx: render, jsxs: render, Fragment: 'Fragment' },
     'react-native': { FlatList: 'FlatList', Platform: { OS: platform }, Pressable: 'Pressable', View: 'View', Text: 'Text',
       TextInput: 'TextInput', useWindowDimensions: () => ({ width: 390, height: 700 }) },
-    '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './PickerModal': { PickerModal: 'PickerModal', usePickerReturnFocus: () => restoreFocus },
     './Switch': {},

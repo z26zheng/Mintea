@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { MANUAL_ACCOUNT_CURRENCIES } from '@mintea/core';
 
 import { useTheme } from '../lib/theme';

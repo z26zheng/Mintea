@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { AccessibilityInfo, BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Link, Redirect, useFocusEffect, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   budgetTotal, estimateSavingsGoal, formatBudgetAmount, formatFullDate, formatMoney,
   parseBudgetAmount, resolveRange, type RangePreset,

@@ -29,7 +29,7 @@ function screen(file, component, platform = 'web', locale = 'en-US', query = {})
     },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-native': { Text: 'Text', View: 'View', Pressable: 'Pressable', Platform: { OS: platform }, Keyboard: { dismiss() {} } },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'expo-router': { Link: 'Link' },
     '@tanstack/react-query': { useQuery: () => query },
     '@mintea/core': { ...core, parseBudgetAmount, formatBudgetAmount, isValidIsoDate, formatFullDate: (date) => date,

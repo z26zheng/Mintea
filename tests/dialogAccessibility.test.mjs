@@ -83,7 +83,7 @@ test('a picker backdrop stays pointer-dismissable without taking keyboard or ini
 test('transaction confirmation exposes its title as the dialog name and a level 2 heading', () => {
   const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
     'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
-    '@expo/vector-icons': { Ionicons: 'icon' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
   });
@@ -101,7 +101,7 @@ test('clearing merchant search returns focus to the input and dismissal restores
       useRef: () => ({ current: { focus() { focused++; } } }) },
     'react-native': { Platform: { OS: 'web' }, useWindowDimensions: () => ({ width: 1024, height: 768 }),
       View: 'view', Pressable: 'pressable', FlatList: 'flatlist', Text: 'text', TextInput: 'input' },
-    '@expo/vector-icons': { Ionicons: 'icon' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     './Switch': {},
     './ui': { Divider: 'divider' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -122,7 +122,7 @@ test('authentication submissions preserve editable web focus and can dismiss the
   let dismissals = 0;
   const { dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx', {
     'react-native': { Platform, Keyboard: { dismiss() { dismissals++; } } },
-    'expo-router': {}, '@expo/vector-icons': {}, 'react-native-safe-area-context': {}, 'react-native-svg': {},
+    'expo-router': {}, '@expo/vector-icons/Ionicons': {}, 'react-native-safe-area-context': {}, 'react-native-svg': {},
     '../BrandMark': {}, '../ui': {}, '../../lib/theme': {}, '../../lib/formKeyboard': {},
     '../../lib/authFlow': { authKeyboardSubmission },
   });

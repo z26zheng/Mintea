@@ -263,7 +263,7 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
     return children;
   };
   const hosts = {
-    '@expo/vector-icons': { Ionicons: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     'react-native': { Image: empty, Pressable, ScrollView: pass, Text: pass, View: pass, Platform: { OS: 'ios' } },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../lib/theme': theme,
@@ -398,7 +398,7 @@ function webPreview(section, width = 320) {
   const inline = loadRoute('lib/useInlineFocus.ts', { react, 'react-native': { Platform: platform } });
   const { default: Preview } = loadRoute('app/preview.tsx', {
     '../sample-preview.css': {},
-    react, '@expo/vector-icons': { Ionicons: empty }, 'react-native-safe-area-context': { SafeAreaView: pass },
+    react, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty }, 'react-native-safe-area-context': { SafeAreaView: pass },
     'react-native': {
       Platform: platform, Pressable: Button, ScrollView: pass,
       View: ({ children, onKeyUp, role, 'aria-live': live }) => {
@@ -477,7 +477,7 @@ test('shared monthly cards expose navigation cues only when attached to a destin
       },
       View: ({ children, className }) => createElement('div', { className }, children), Text: pass,
     },
-    '@expo/vector-icons': { Ionicons: ({ name }) => createElement('span', { 'data-icon': name }) },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: ({ name }) => createElement('span', { 'data-icon': name }) },
     'react-native-svg': { __esModule: true, default: pass, Path: empty },
     '@mintea/core': money, '../../lib/theme': theme, '../../lib/overview': { cashFlowBars },
     '../reports/spendingDisplay': {}, '../ui': { Card: pass, Money: ({ cents }) => money.formatMoney(cents) },

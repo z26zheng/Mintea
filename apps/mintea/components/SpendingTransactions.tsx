@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import { useRouteModal } from '../lib/routeModal';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatFullDate, formatMoney, formatShortDate, type TransactionView } from '@mintea/core';
 
 import { useTheme } from '../lib/theme';

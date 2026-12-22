@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, Platform, Pressable, Text, View, type TextInput } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import {
   fetchReviewedSavingsContributions, fetchSyncedSavingsGoals, fetchVerifiedSavingsTransferTotal, formatMoney, isSavingsSyncUnavailable, isValidIsoDate,

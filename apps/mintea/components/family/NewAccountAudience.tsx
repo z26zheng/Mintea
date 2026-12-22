@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { fetchFamilyReportRecipients, type AccountVisibility, type MinteaClient } from '@mintea/core';
 import { ErrorNotice } from '../ui';
 

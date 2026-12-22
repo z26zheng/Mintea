@@ -24,7 +24,7 @@ function cancellation() {
     } },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View', Pressable: 'Pressable' },
-    '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '@mintea/core': { formatFullDate, isValidIsoDate },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './BillDateInput': { BillDateInput: 'BillDateInput' },

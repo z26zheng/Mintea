@@ -71,7 +71,7 @@ function gallery({ initiallyAdding = false, read, prepare, platform = 'ios', ite
     },
     'react/jsx-runtime': jsxRuntime,
     'react-native': { AppState, Image: 'Image', Platform: { OS: platform }, Text: 'Text', View: 'View' },
-    '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     'expo-crypto': { randomUUID: () => 'synthetic-request' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online, subscribe: () => () => {} },
@@ -212,7 +212,7 @@ test('scanned prices open editable review and Apply returns only the selected na
     'react/jsx-runtime': jsxRuntime,
     'react-native': { Keyboard: { dismiss: () => {} }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': receiptCalculations,
-    '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './transactionPresentation': { formatTransactionAmount: (cents) => String(cents) },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },

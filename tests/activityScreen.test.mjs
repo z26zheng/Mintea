@@ -106,7 +106,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
       useWindowDimensions: () => ({ width, fontScale, height: 768 }),
     },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
       useQuery: ({ queryKey: [key] }) => key === 'accounts' ? accountCatalog : key === 'profile' ? profile : { isSuccess: true, data: [] },
@@ -842,7 +842,7 @@ test('a split original cannot queue a reviewer reassignment after going offline'
   const modules = {
     react: { useState, useRef: (value) => useState({ current: value })[0] },
     'react-native': { Text: 'Text', View: 'View' },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => observed.online },
       useQuery: () => ({ ...context, async refetch() { observed.reads += 1; return context; } }),

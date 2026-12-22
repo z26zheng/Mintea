@@ -28,7 +28,7 @@ function render(reader, params = {}) {
     },
     'react-native': { Platform: { OS: 'web' }, Text: wrap, View: wrap, ScrollView: wrap, Pressable: wrap },
     'react-native-safe-area-context': { SafeAreaView: wrap },
-    '@expo/vector-icons': { Ionicons: skip },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: skip },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => true },
       useQuery(options) {

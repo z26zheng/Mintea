@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { shiftBudgetMonth } from '@mintea/core';
 
 import { useBreakpoint } from '../../lib/breakpoints';

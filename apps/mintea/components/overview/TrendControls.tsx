@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FINANCIAL_METRIC_DEFINITIONS, FINANCIAL_METRICS, type FinancialMetric } from '@mintea/core';
 
 import { useTheme } from '../../lib/theme';
