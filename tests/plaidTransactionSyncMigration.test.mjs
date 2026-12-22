@@ -4,6 +4,7 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { inverseTransactionEdit } from '../packages/core/src/domain/transactionEditor.ts';
 import { summarizePeriod } from '../packages/core/src/domain/reports.ts';
+import { buildCategoryLookup, resolveCategoryId } from '../supabase/functions/_shared/categoryMap.ts';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const id = (number) => `77000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
@@ -688,6 +689,48 @@ test('Plaid conditions apply only to eligible posted activity in the reviewed di
     where plaid_transaction_id in ('posted', 'pending-same-id')
   `);
   assert.deepEqual(posted, Array(2).fill({ merchant_id: merchant, category_id: category, needs_review: false, is_pending: false }));
+}));
+
+test('bank sync excludes renamed transfer categories and preserves an explicit user choice when the entry posts', () => withDatabase(async (db) => {
+  const transferGroup = id(167);
+  const transferCategory = id(168);
+  const paymentCategory = id(169);
+  await db.query("insert into category_groups (id,household_id,name,type) values ($1,$2,'Transfers','transfer')", [transferGroup, household]);
+  await db.query(`insert into categories (id,household_id,group_id,name,system_key) values
+    ($1,$3,$4,'Moves between accounts','transfer'), ($2,$3,$4,'Card payoffs','credit_card_payment'),
+    ($5,$3,$6,'Transfer',null), ($7,$3,$6,'Credit Card Payment',null)`,
+  [transferCategory, paymentCategory, household, transferGroup, id(170), categoryGroup, id(171)]);
+  const lookup = buildCategoryLookup((await db.query('select id,name,system_key from categories order by id')).rows);
+  const movement = { primary: 'TRANSFER_OUT', detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' };
+  const receipt = { primary: 'TRANSFER_IN', detailed: 'TRANSFER_IN_ACCOUNT_TRANSFER' };
+  const payment = { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' };
+  const bankChange = (name, pfc, options = {}) => change({
+    plaid_transaction_id: name, plaid_category: pfc, bank_category_id: resolveCategoryId(pfc, lookup), ...options,
+  });
+  await apply(db, { changes: [
+    bankChange('transfer-out', movement),
+    bankChange('transfer-in', receipt, { amount_cents: 1200 }),
+    bankChange('card-payment', payment, { amount_cents: -2800 }),
+    bankChange('pending-transfer', movement, { is_pending: true }),
+  ] });
+  const result = async () => (await db.query(`select t.*, to_jsonb(c) as category
+    from transactions t join categories c on c.id = t.category_id where t.deleted_at is null order by t.plaid_transaction_id`)).rows;
+  const before = await result();
+  assert.deepEqual(before.map((row) => [row.plaid_transaction_id, row.category_id]), [
+    ['card-payment', paymentCategory], ['pending-transfer', transferCategory], ['transfer-in', transferCategory], ['transfer-out', transferCategory],
+  ]);
+  const groupTypes = new Map([[transferCategory, 'transfer'], [paymentCategory, 'transfer'], [category, 'expense']]);
+  assert.equal(summarizePeriod(before, groupTypes).countedTransactions, 0);
+  const [pending] = (await db.query("select id,updated_at::text as version from transactions where plaid_transaction_id = 'pending-transfer'")).rows;
+  await db.query('select * from save_transaction_edit($1,$2,$3)', [pending.id, pending.version, { category_id: category }]);
+  await apply(db, { start: 'first-cursor', next: 'posted', changes: [
+    bankChange('posted-transfer', movement, { pending_transaction_id: 'pending-transfer' }),
+  ] });
+  const after = await result();
+  const posted = after.find(({ id }) => id === pending.id);
+  assert.deepEqual([posted.plaid_transaction_id, posted.category_id, posted.category_overridden], ['posted-transfer', category, true]);
+  const report = summarizePeriod(after, groupTypes);
+  assert.deepEqual([report.incomeCents, report.spendingCents, report.countedTransactions], [0, 1200, 1]);
 }));
 
 test('posting preserves explicit category and review choices and honors undo', () => withDatabase(async (db) => {
