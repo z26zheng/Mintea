@@ -12,7 +12,7 @@ import { formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate, i
 import * as notificationInbox from '../packages/core/src/domain/notificationInbox.ts';
 import { countUnreadNotifications, isBudgetReminderKind } from '../packages/core/src/domain/notifications.ts';
 import { formatMoney, parseMoney } from '../packages/core/src/domain/money.ts';
-import { addBillMonths, isCalendarBillCadence, previewBillSchedule, SUBSCRIPTION_REVIEW_DAYS, subscriptionPriceChange } from '../packages/core/src/domain/recurring.ts';
+import { addBillMonths, canRecordBillCancellation, isCalendarBillCadence, previewBillSchedule, SUBSCRIPTION_REVIEW_DAYS, subscriptionPriceChange } from '../packages/core/src/domain/recurring.ts';
 import { cardStatementFundingAccounts, isCardStatementPlan } from '../packages/core/src/domain/cardStatements.ts';
 import { isManualAccountCurrency, manualAccountAmountInput } from '../packages/core/src/domain/manualAccounts.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
@@ -108,6 +108,9 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
       ErrorNotice: ({ message }) => message, Button: button, Card: pass, DecorativeIcon: empty, IconButton: button, Money: ({ cents }) => formatMoney(cents),
       Field: (props) => { fields.set(props.label, props); return null; },
     },
+    // This fixture has no verified transfer enrollment. Schedule-specific
+    // rendering and focus have a separate harness in automatedSavingsPresentation.
+    './AutomatedSavings': { AutomatedSavings: empty },
     './BudgetDialog': { BudgetDialog: (props) => { dialog = props; return props.children; } },
     './Switch': { Switch: (props) => { fields.set(props.accessibilityLabel, props); return null; } },
     './BudgetMonthNavigation': { budgetMonthLabel: (month) => month },
@@ -823,7 +826,7 @@ test('upcoming, posted and managed subscription amount changes open review witho
     onUseAmount: () => actions.push(['write']),
   };
   const stubs = {
-    '@mintea/core': { canCompareBill: () => false, formatMoney, formatFullDate, formatShortDate: formatFullDate, isCardStatementPlan },
+    '@mintea/core': { canRecordBillCancellation, canCompareBill: () => false, formatMoney, formatFullDate, formatShortDate: formatFullDate, isCardStatementPlan },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './overview/MonthlyCards': { LeafContours: empty },
     './billCalendarView': { billScheduleStatus: () => 'Tracked' },
@@ -864,7 +867,7 @@ test('opening repeating payments allows transaction inspection and a subscriptio
     onOpenTransaction: (id) => actions.push(['evidence', id]), onHide: () => actions.push(['hide']), onEdit: () => actions.push(['edit']),
   };
   const view = budgetView('RecurringBills', {
-    '@mintea/core': { canCompareBill: () => false, formatMoney, formatFullDate, formatShortDate: formatFullDate, isCardStatementPlan },
+    '@mintea/core': { canRecordBillCancellation, canCompareBill: () => false, formatMoney, formatFullDate, formatShortDate: formatFullDate, isCardStatementPlan },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './overview/MonthlyCards': { LeafContours: empty },
     './billCalendarView': { billScheduleStatus: () => 'Estimate' },
