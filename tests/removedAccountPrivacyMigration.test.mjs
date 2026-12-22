@@ -59,8 +59,11 @@ test('populated upgrades block raw access to removed Family cards and keep recov
     await db.exec('rollback');
   }
 
-  await upgrade();
-  assert.deepEqual(await rows(db, 'select public.mintea_release_version() as contract'), [{ contract: version }]);
+  await upgrade(async (path) => {
+    if (path === migration) {
+      assert.deepEqual(await rows(db, 'select public.mintea_release_version() as contract'), [{ contract: version }]);
+    }
+  });
   for (const reader of [member, owner, outsider]) await assertRemovedIsPrivate(db, reader, card);
 
   const [item] = await asUser(db, owner, () => rows(db, 'select * from public.recent_manual_account_removals()'));

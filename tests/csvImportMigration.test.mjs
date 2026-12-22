@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { buildImportRows, detectColumns, parseTransactionCsvFile } from '../packages/core/src/domain/csvImport.ts';
+import { prepareCsvImport } from '../packages/core/src/db/import.ts';
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
 const overlapMigrations = [
@@ -89,6 +90,141 @@ async function applyV2(db, data, { approved = null, possible = null, overrides =
     $1, $2, $3::jsonb, $4::integer[], $5::integer[], $6::integer[], $7::integer[])`,
   [account, 'CAD', JSON.stringify(data), approved, possible, overrides, pending])).rows[0];
 }
+
+const reviewedDestination = { name: 'CAD account', owner_user_id: owner, household_id: household, visibility: 'family', type: 'other' };
+const reviewedLines = { approved: [3, 5, 7], possible: [5, 6], pending: [4], overrides: [5] };
+const categoryGroup = id(600);
+const categoryId = id(601);
+
+async function setupCsvCategories(db) {
+  await db.exec(`
+    insert into category_groups(id,household_id,name,type) values
+      ('${categoryGroup}','${household}','Everyday','expense'),
+      ('${id(602)}','${household}','Move money','transfer'),
+      ('${id(603)}','${otherHousehold}','Other expenses','expense');
+    insert into categories(id,household_id,group_id,name,system_key) values
+      ('${categoryId}','${household}','${categoryGroup}','Groceries',null),
+      ('${id(604)}','${household}','${categoryGroup}','System expense','test-system-csv'),
+      ('${id(605)}','${household}','${id(602)}','Transfer category',null),
+      ('${id(606)}','${otherHousehold}','${id(603)}','Private category',null);
+  `);
+  return csvCategoryChoice(db, categoryId);
+}
+
+async function csvCategoryChoice(db, category) {
+  return (await db.query(`select c.id as category_id, c.name, c.updated_at::text as updated_at,
+    c.group_id, g.name as group_name, g.type::text as group_type
+    from categories c join category_groups g on c.group_id = g.id where c.id = $1`, [category])).rows[0];
+}
+
+async function applyV4(db, assignments, { lines = reviewedLines, destination = reviewedDestination, data = rows,
+  target = account, currency = 'CAD' } = {}) {
+  return (await db.query(`select * from public.import_reviewed_csv_transactions_v4(
+    $1, $2, $3::jsonb, $4::integer[], $5::integer[], $6::integer[], $7::integer[], $8::jsonb)`,
+  [target, currency, JSON.stringify(data), lines.approved, lines.possible, lines.overrides, lines.pending,
+    JSON.stringify({ destination, assignments })])).rows[0];
+}
+
+test('reviewed categories use the v3 matcher and only apply to newly approved rows', () => withDb(async (db) => {
+  const choice = await setupCsvCategories(db);
+  await db.query('update transactions set category_id = $1, category_overridden = true, needs_review = false where id = $2',
+    [id(604), id(100)]);
+  await asOwner(db);
+  const assignments = [{ line: 3, ...choice }, { line: 5, ...choice }];
+  const preview = (await db.query('select * from import_reviewed_csv_transactions_v3($1, $2, $3::jsonb)',
+    [account, 'CAD', JSON.stringify(rows)])).rows[0];
+  assert.deepEqual(preview.new_lines, [3, 7]);
+  for (const change of [{ approved: [3, 5] }, { approved: [3, 3, 5, 7] }, { possible: [5] },
+    { pending: [] }, { overrides: [5, 5] }, { overrides: [4], approved: [3, 4, 7] }]) {
+    assert.deepEqual(await applyV4(db, assignments, { lines: { ...reviewedLines, ...change } }),
+      { ...preview, preview_changed: true });
+  }
+  for (const line of [2, 4, 6]) await assert.rejects(applyV4(db, [{ line, ...choice }]), /distinct approved CSV row/);
+  await assert.rejects(applyV4(db, [assignments[0], assignments[0]]), /distinct approved CSV row/);
+  await assert.rejects(applyV4(db, {}), /Review the destination/);
+  await assert.rejects(applyV4(db, assignments, { data: rows.map((row) => ({ ...row, date: 'infinity' })) }), /dates/);
+
+  assert.deepEqual(await applyV4(db, assignments), { ...preview, inserted_count: 3 });
+  const retry = await applyV4(db, assignments);
+  assert.equal(retry.inserted_count, 0);
+  assert.equal(retry.preview_changed, true);
+  assert.deepEqual(retry.exact_match_lines, [2, 3, 5, 7]);
+  assert.deepEqual((await db.query(`select description, category_id, category_overridden, needs_review
+    from transactions where account_id = $1 and currency = 'CAD' and (description in ('Existing hidden', 'Bank statement label', 'Preserve hidden')
+      or description = 'Split child' and parent_id is null) order by description`, [account])).rows, [
+    { description: 'Bank statement label', category_id: categoryId, category_overridden: true, needs_review: true },
+    { description: 'Existing hidden', category_id: id(604), category_overridden: true, needs_review: false },
+    { description: 'Preserve hidden', category_id: null, category_overridden: false, needs_review: true },
+    { description: 'Split child', category_id: categoryId, category_overridden: true, needs_review: true },
+  ]);
+  const laterDate = '2026-12-23';
+  const later = await applyV4(db, [{ line: 8, ...choice }], {
+    data: [{ ...rows[0], date: laterDate, line: 8 }], lines: { approved: [8], possible: [], pending: [], overrides: [] },
+  });
+  assert.equal(later.inserted_count, 1);
+  assert.deepEqual((await db.query(`select date::text as date, category_id
+    from transactions where description = 'Existing hidden' order by date`)).rows,
+  [{ date, category_id: id(604) }, { date: laterDate, category_id: categoryId }]);
+}));
+
+test('reviewed category imports reject stale destination and category scope, names and revisions', () => withDb(async (db) => {
+  const choice = await setupCsvCategories(db);
+  const excluded = await Promise.all([id(604), id(605), id(606)].map(async (key) =>
+    ({ ...await csvCategoryChoice(db, key), group_type: 'expense' })));
+  await asOwner(db);
+  for (const change of [{ name: 'Old name' }, { visibility: 'private' }, { owner_user_id: other },
+    { household_id: otherHousehold }, { type: 'credit' }]) {
+    await assert.rejects(applyV4(db, [{ line: 3, ...choice }], { destination: { ...reviewedDestination, ...change } }), /destination account changed/i);
+  }
+  await assert.rejects(applyV4(db, [{ line: 3, ...choice }], { target: privateAccount, currency: 'USD',
+    destination: { ...reviewedDestination, name: 'Private account', household_id: otherHousehold,
+      owner_user_id: other, visibility: 'private' } }), /destination account not found/i);
+  await assert.rejects(applyV4(db, [{ line: 3, ...choice }], { currency: 'USD' }), /currency changed/);
+  await assert.rejects(applyV4(db, [{ line: 3, ...choice, group_type: 'transfer' }]), /distinct approved CSV row/);
+  for (const change of [{ name: 'Old category' }, { group_name: 'Old group' }, { group_type: 'income' },
+    { updated_at: '2020-01-01T00:00:00Z' }, { group_id: id(603) }, ...excluded]) {
+    await assert.rejects(applyV4(db, [{ line: 3, ...choice, ...change }]), /category changed or is no longer available/);
+  }
+  await db.exec(`reset role; update categories set name = 'Renamed groceries' where id = '${categoryId}'`);
+  await asOwner(db);
+  await assert.rejects(applyV4(db, [{ line: 3, ...choice }]), /category changed or is no longer available/);
+  await db.exec(`reset role; update accounts set visibility = 'private' where id = '${account}'`);
+  await asOwner(db);
+  await assert.rejects(applyV4(db, [{ line: 3, ...choice }]), /destination account changed/i);
+  await db.exec(`reset role; update accounts set visibility = 'family', is_hidden = true where id = '${account}'`);
+  await asOwner(db);
+  await assert.rejects(applyV4(db, [{ line: 3, ...choice }]), /destination account changed|destination account not found/i);
+  await db.exec(`reset role; update accounts set is_hidden = false where id = '${account}';
+    insert into auth.mfa_factors (user_id, status) values ('${owner}', 'verified')`);
+  await asOwner(db);
+  await assert.rejects(applyV4(db, [{ line: 3, ...choice }]), /Verify your authenticator/);
+  await db.exec('reset role');
+  assert.equal((await db.query('select count(*)::int as count from transactions')).rows[0].count, 7);
+  assert.equal((await db.query('select mintea_release_version() as version')).rows[0].version, '20261221051000');
+}));
+
+test('CSV adapter uses v4 only for reviewed choices and never falls back after an unavailable v4', async () => {
+  const calls = [];
+  const preview = { new_lines: [2], exact_match_lines: [], possible_match_lines: [], pending_match_lines: [],
+    pending_match_deadlines: {}, inserted_count: 0, preview_changed: false };
+  const client = { rpc(name, args) {
+    calls.push({ name, args });
+    return { single: async () => name.endsWith('_v4') ? { error: { code: 'PGRST202' } } : { data: preview } };
+  } };
+  const input = { accountId: account, currency: 'CAD', rows: [{ line: 2, date, description: 'Purchase', amountCents: -1000,
+    notes: 'private', tags: ['private'], sourceCategory: 'private' }] };
+  const approval = { approved: [2], reviewedPossible: [], reviewedPending: [], overrides: [] };
+  await prepareCsvImport(client, input);
+  await prepareCsvImport(client, input, { ...approval, categoryReview: { destination: reviewedDestination, assignments: [] } });
+  await assert.rejects(prepareCsvImport(client, input, { ...approval, categoryReview: { destination: reviewedDestination,
+    assignments: [{ line: 2, categoryId, name: 'Groceries', updatedAt: '2026-12-20T00:00:00Z',
+      groupId: categoryGroup, groupName: 'Everyday', groupType: 'expense', sourceLabel: 'private' }] } }), /import was not saved/);
+  assert.deepEqual(calls.map(({ name }) => name), [
+    'import_reviewed_csv_transactions_v3', 'import_reviewed_csv_transactions_v3', 'import_reviewed_csv_transactions_v4',
+  ]);
+  assert.doesNotMatch(JSON.stringify(calls).replace('"visibility":"private"', ''), /private/);
+  assert.equal(calls[2].args.p_category_review.assignments[0].category_id, categoryId);
+});
 
 test('one multi-account file can be reviewed and retried independently on each existing destination', () => withDb(async (db) => {
   const second = id(999);

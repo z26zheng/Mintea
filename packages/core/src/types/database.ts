@@ -2086,6 +2086,19 @@ export type Database = {
           preview_changed: boolean;
         }[];
       };
+      import_reviewed_csv_transactions_v4: {
+        Args: {
+          p_account_id: string;
+          p_currency: string;
+          p_rows: Json;
+          p_approved_lines: number[];
+          p_reviewed_possible_lines: number[];
+          p_reviewed_pending_lines: number[];
+          p_override_lines: number[];
+          p_category_review: Json;
+        };
+        Returns: Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'];
+      };
       read_csv_purchase_overlaps: {
         Args: { p_account_id: string; p_start: string; p_end: string };
         Returns: { evidence: string; entries: Json }[];

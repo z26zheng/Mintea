@@ -1,7 +1,7 @@
 import type { MinteaClient } from './client';
 import type { ImportPlan, ParsedRow } from '../domain/csvImport';
 import type { DateRange } from '../domain/dates';
-import type { Json } from '../types/database';
+import type { AccountRow, Json } from '../types/database';
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
@@ -11,11 +11,25 @@ export type CsvImportInput = {
   rows: ParsedRow[];
 };
 
+export type CsvReviewedCategory = {
+  line: number;
+  categoryId: string;
+  name: string;
+  updatedAt: string;
+  groupId: string;
+  groupName: string;
+  groupType: 'income' | 'expense';
+};
+
 export type CsvImportApproval = {
   approved: number[];
   reviewedPossible: number[];
   reviewedPending: number[];
   overrides: number[];
+  categoryReview?: {
+    destination: Pick<AccountRow, 'name' | 'owner_user_id' | 'household_id' | 'visibility' | 'type'>;
+    assignments: CsvReviewedCategory[];
+  };
 };
 
 /** Preview and commit both use the account-scoped, atomic database matcher. */
@@ -24,7 +38,7 @@ export async function prepareCsvImport(
   input: CsvImportInput,
   approval?: CsvImportApproval,
 ): Promise<{ plan: ImportPlan; imported: number; changed: boolean }> {
-  const { data, error } = await client.rpc('import_reviewed_csv_transactions_v3', {
+  const args = {
     p_account_id: input.accountId,
     p_currency: input.currency,
     p_rows: input.rows.map((row) => ({
@@ -41,8 +55,36 @@ export async function prepareCsvImport(
       p_reviewed_pending_lines: approval.reviewedPending,
       p_override_lines: approval.overrides,
     } : {}),
-  }).single();
-  if (error) throw new Error(error.message);
+  };
+  const categoryReview = approval?.categoryReview;
+  const { data, error } = approval && categoryReview?.assignments.length
+    ? await client.rpc('import_reviewed_csv_transactions_v4', {
+      ...args,
+      p_approved_lines: approval.approved,
+      p_reviewed_possible_lines: approval.reviewedPossible,
+      p_reviewed_pending_lines: approval.reviewedPending,
+      p_override_lines: approval.overrides,
+      p_category_review: {
+        destination: {
+          name: categoryReview.destination.name,
+          owner_user_id: categoryReview.destination.owner_user_id,
+          household_id: categoryReview.destination.household_id,
+          visibility: categoryReview.destination.visibility,
+          type: categoryReview.destination.type,
+        },
+        assignments: categoryReview.assignments.map((choice) => ({
+          line: choice.line, category_id: choice.categoryId, name: choice.name, updated_at: choice.updatedAt,
+          group_id: choice.groupId, group_name: choice.groupName, group_type: choice.groupType,
+        })),
+      },
+    }).single()
+    : await client.rpc('import_reviewed_csv_transactions_v3', args).single();
+  if (error) {
+    if (categoryReview?.assignments.length && ['PGRST202', '42883'].includes(error.code)) {
+      throw new Error('Reviewed categories are currently unavailable. Your import was not saved.');
+    }
+    throw new Error(error.message);
+  }
   const newLines = new Set(data.new_lines);
   const exactLines = new Set(data.exact_match_lines);
   const possibleLines = new Set(data.possible_match_lines);
