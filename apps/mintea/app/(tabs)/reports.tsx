@@ -153,7 +153,9 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(overviewCurrency);
   const [reportWidth, setReportWidth] = useState(0);
   const [showFilters, setShowFilters] = useState(false);
-  const [customDates, setCustomDates] = useState(false);
+  const periodAction = useRef<View>(null);
+  const suggestedDatesAction = useRef<View>(null);
+  const [dateOpener, setDateOpener] = useState<typeof periodAction | null>(null);
   const savedAction = useRef<View>(null);
   const closeFamilyAction = useRef<View>(null);
   const [showSaved, setShowSaved] = useState(false);
@@ -226,7 +228,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
     setNotice(dateError ? `Showing this month. ${dateError}` : null);
     setSavedVersion(null);
     setFamilyReportId(null);
-    setCustomDates(false);
+    setDateOpener(null);
     setShowSaved(false);
     setShowFilters(false);
     // Returning from Weekly review can focus an existing tab before the
@@ -498,11 +500,11 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const askPrevious = bounds.previous && previous.isSuccess && previous.fetchStatus === 'idle' && previous.data && !previous.data.truncated
     ? { range: bounds.previous, data: previous.data, queryKey: previousKey } : null;
   const askCurrent = !viewingFamily && !viewingBusiness && mfaStatus === 'ready' && focused && loadEnabled && !error && !loading
-    && !customDates && !showSaved && unavailableAccountCount === 0 && current.isSuccess && current.data && !current.data.truncated
+    && !dateOpener && !showSaved && unavailableAccountCount === 0 && current.isSuccess && current.data && !current.data.truncated
     ? { range: bounds.current, data: current.data, queryKey: currentKey } : null;
   const askKey = JSON.stringify([userId, householdId, visibilityKey, period, bounds.current, bounds.previous, currency, filters]);
   const canShareImage = personal && (analysis === 'flow' || analysis === 'trend') && canSaveView &&
-    !customDates && !showSaved && !current.isPlaceholderData;
+    !dateOpener && !showSaved && !current.isPlaceholderData;
 
   function refresh() {
     setVerifiedScope(null);
@@ -581,10 +583,10 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
             </View>
             {!viewingFamily ? <SegmentedControl options={ANALYSES} columns={reportColumns} value={analysis} onChange={changeAnalysis} className="w-full max-w-[456px]" /> : null}
             {!viewingFamily ? <View className="flex-row flex-wrap items-center gap-1.5 sm:gap-2">
-              <ReportChoice title="Report period" value={period.preset}
+              <ReportChoice title="Report period" triggerRef={periodAction} value={period.preset}
                 options={[...REPORT_PERIODS, { value: 'custom' as const, label: 'Custom dates' }]}
                 icon="calendar-outline"
-                onChange={(preset) => preset === 'custom' ? setCustomDates(true) : changePeriod({ preset })} />
+                onChange={(preset) => preset === 'custom' ? setDateOpener(periodAction) : changePeriod({ preset })} />
               {enabled ? (
                 <>
                   {!viewingBusiness ? <Pressable accessibilityRole="button" accessibilityLabel={`Report filters${filterCount ? ', ' + filterCount + ' selected' : ''}`}
@@ -637,7 +639,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
             <ErrorNotice message="Connect to verify this report and load the selected dates." />
           ) : personalDateError ? (
             <Card><EmptyState icon="calendar-outline" title="Review the selected dates" message={personalDateError}
-              action={<Button label="Edit dates" variant="secondary" onPress={() => setCustomDates(true)} />} />
+              action={<Button ref={suggestedDatesAction} label="Edit dates" variant="secondary" onPress={() => setDateOpener(suggestedDatesAction)} />} />
             </Card>
           ) : loading ? (
             <View className="gap-4">
@@ -659,7 +661,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
           ) : current.data?.truncated ? (
             <Card><EmptyState icon="bar-chart-outline" title="This period exceeded the report limit"
               message={viewingFamily ? 'Ask the publisher to share a shorter period.' : 'Choose a shorter date range to see complete totals, trends, and supporting transactions.'}
-              action={viewingFamily ? undefined : <Button label="Choose dates" variant="secondary" onPress={() => setCustomDates(true)} />} />
+              action={viewingFamily ? undefined : <Button ref={suggestedDatesAction} label="Choose dates" variant="secondary" onPress={() => setDateOpener(suggestedDatesAction)} />} />
             </Card>
           ) : viewingBusiness ? (
 
@@ -667,7 +669,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
               key={JSON.stringify([userId, householdId, bounds.current, currency, visibilityKey, filters])}
               statement={businessStatement} currency={currency}
               filename={`mintea-business-statement-${currency}-${bounds.current.start}-to-${bounds.current.end}.csv`}
-              canExport={online && mfaStatus === 'ready' && !scope.isFetching && !current.isFetching && !customDates && !showSaved}
+              canExport={online && mfaStatus === 'ready' && !scope.isFetching && !current.isFetching && !dateOpener && !showSaved}
               verifyExport={verifyBusinessExport}
             /> : <Card><EmptyState icon="options-outline" title="Review statement filters"
               message={unavailableTagCount ? 'A selected tag is unavailable. Open Tags and review the selection.'
@@ -696,7 +698,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                       <Button label="Clear filters" variant={lastActiveRange ? 'ghost' : 'secondary'}
                         onPress={() => { setFilters(EMPTY_REPORT_FILTERS); setNotice(null); }} />
                     ) : (
-                      <Button label="Choose dates" variant={lastActiveRange ? 'ghost' : 'secondary'} onPress={() => setCustomDates(true)} />
+                      <Button ref={suggestedDatesAction} label="Choose dates" variant={lastActiveRange ? 'ghost' : 'secondary'} onPress={() => setDateOpener(suggestedDatesAction)} />
                     )}
                   </View>
                 )}
@@ -747,8 +749,11 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
           )}
         </View>
       </ScrollView>
-      {!viewingFamily && customDates ? <CustomReportDates range={bounds.current} today={today} apply={changePeriod}
-        compare={!viewingBusiness} close={() => setCustomDates(false)} /> : null}
+      {!viewingFamily && dateOpener ? <CustomReportDates range={bounds.current} today={today} apply={changePeriod}
+        compare={!viewingBusiness} close={() => {
+          setDateOpener(null);
+          focusReportControl(dateOpener, periodAction);
+        }} /> : null}
       {!viewingFamily && showSaved ? (
         <SavedReports
           client={client}

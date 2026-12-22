@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode, type Ref } from 'react';
+import { useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import {
   AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View,
   type TextInput, type View as NativeView,
@@ -57,17 +57,19 @@ export function reportPeriodLabel(period: ReportDateSelection): string {
     : REPORT_PERIODS.find((entry) => entry.value === period.preset)?.label ?? 'This month';
 }
 
-export function ReportChoice<T extends string>({ title, options, value, onChange, icon }: {
+export function ReportChoice<T extends string>({ title, options, value, onChange, icon, triggerRef }: {
   title: string;
   options: { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
   icon: 'calendar-outline' | 'layers-outline' | 'wallet-outline';
+  triggerRef?: RefObject<NativeView | null>;
 }) {
   const { isWide, width } = useBreakpoint();
   const compact = width < 460;
   const { colors } = useTheme();
-  const ref = useRef<NativeView | null>(null);
+  const localRef = useRef<NativeView | null>(null);
+  const ref = triggerRef ?? localRef;
   const pendingChoice = useRef<T | null>(null);
   const [anchor, setAnchor] = useState<FilterAnchor | null>(null);
   const [visible, setVisible] = useState(false);

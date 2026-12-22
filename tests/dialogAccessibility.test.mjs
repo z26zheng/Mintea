@@ -146,6 +146,38 @@ test('web report dialogs name the focus trap, fit short content and scroll longe
   }
 });
 
+test('report dates resolve the opener after dismissal and fall back to the period if the suggestion disappeared', () => {
+  const Platform = { OS: 'web' };
+  const queued = [];
+  const returned = [];
+  const originalFrame = globalThis.requestAnimationFrame;
+  const { focusReportControl } = load('components/reports/reportFocus.ts', {
+    'react-native': { Platform, AccessibilityInfo: { sendAccessibilityEvent: (target, event) => returned.push([target, event]) } },
+    '../../lib/modalRouteFocus': { focusReturnedControl: ({ opener, fallback }) => returned.push([opener, fallback()]) },
+  });
+  const suggestion = { current: 'Choose dates' };
+  const period = { current: 'Report period' };
+  try {
+    globalThis.requestAnimationFrame = (fn) => queued.push(fn);
+    focusReportControl(suggestion, period);
+    assert.deepEqual(returned, []);
+    queued.shift()();
+    focusReportControl(suggestion, period);
+    suggestion.current = null;
+    period.current = 'Restored period';
+    queued.shift()();
+    Platform.OS = 'ios';
+    focusReportControl(suggestion, period);
+    queued.shift()();
+    assert.deepEqual(returned, [
+      ['Choose dates', 'Report period'], [null, 'Restored period'], ['Restored period', 'focus'],
+    ]);
+  } finally {
+    if (originalFrame) globalThis.requestAnimationFrame = originalFrame;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
 test('clearing merchant search returns focus to the input and dismissal restores the picker opener', () => {
   let query = 'grocer';
   let focused = 0;
