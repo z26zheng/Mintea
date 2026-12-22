@@ -76,11 +76,11 @@ export async function updateDisplayName(
   displayName: string,
 ): Promise<boolean> {
   const value = displayName.trim();
-  if (!value || value.length > 60 || /[\u0000-\u001f\u007f]/.test(value)) {
-    throw new Error('Enter a name of 1 to 60 characters.');
+  if (value.length > 60 || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new Error('Enter a name of up to 60 characters.');
   }
   const { data, error } = await client.from('profiles')
-    .update({ display_name: value }).eq('id', profile.id)
+    .update({ display_name: value || null }).eq('id', profile.id)
     .eq('household_id', profile.household_id).eq('updated_at', profile.updated_at)
     .select('id').maybeSingle();
   if (error) throw new Error('Your name couldn’t be saved. Please try again.');

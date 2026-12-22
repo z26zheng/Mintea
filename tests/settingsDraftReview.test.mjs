@@ -55,7 +55,7 @@ function editor(initial, save) {
           assert.equal(options.retry, false);
           try {
             const data = await options.mutationFn(input);
-            await options.onSuccess(data);
+            await options.onSuccess(data, input);
             setStatus({ data, isSuccess: true });
           } catch (error) {
             options.onError(error);
@@ -129,6 +129,43 @@ test('a name draft stays open offline, refreshes after conflict, and needs revie
   assert.equal(view.calls.at(-1)[1].updated_at, 'after');
   assert.equal(props.nameDraft, undefined);
   assert.equal(view.settlements.length, 1);
+});
+
+test('clearing a display name requires confirming removal and keeps the reviewed write preconditions', async () => {
+  const view = editor(profile, () => true);
+  const props = { topic: 'name', onNameDraft: (next) => { props.nameDraft = next; } };
+  view.render(props);
+  assert.equal(view.buttons.get('Save name').disabled, true);
+  assert.match(view.fields.get('Display name').description, /Clear the field to remove your name.*show your email address/);
+  view.fields.get('Display name').onChangeText('  ');
+  assert.deepEqual(view.calls, []);
+  view.render(props);
+  assert.equal(view.buttons.get('Remove name').disabled, false);
+  await view.buttons.get('Remove name').onPress();
+  assert.deepEqual(view.calls, [['name', { id: profile.id, household_id: profile.household_id,
+    updated_at: profile.updated_at, display_name: profile.display_name }, '  ']]);
+  assert.equal(props.nameDraft, undefined);
+  view.current.profile = { ...profile, display_name: null };
+  assert.match(view.render(props), /Display name removed/);
+  assert.equal(view.buttons.get('Save name').disabled, true);
+});
+
+test('removing a display name writes null to the exact reviewed profile', async () => {
+  const { updateDisplayName } = load('../packages/core/src/db/session.ts', () => ({}));
+  let request;
+  const client = createClient('https://local.example.test', 'test-key', {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+    global: { fetch: async (url, init) => {
+      request = new Request(url, init);
+      return Response.json([{ id: profile.id }]);
+    } },
+  });
+  assert.equal(await updateDisplayName(client, profile, '  '), true);
+  assert.equal(request.method, 'PATCH');
+  assert.deepEqual(await request.json(), { display_name: null });
+  assert.deepEqual(Object.fromEntries(new URL(request.url).searchParams), {
+    id: 'eq.reader', household_id: 'eq.home', updated_at: 'eq.before', select: 'id',
+  });
 });
 
 test('a household change with an identical time zone requires discarding the previous household draft', () => {

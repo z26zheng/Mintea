@@ -35,7 +35,7 @@ function DisplayNameForm({ profile, draft, onDraft, close, onSaved }: {
   draft?: NameDraft;
   onDraft: (draft?: NameDraft) => void;
   close: () => void;
-  onSaved: () => void;
+  onSaved: (removed: boolean) => void;
 }) {
   const { client } = useAuth();
   const queries = useQueryClient();
@@ -55,14 +55,14 @@ function DisplayNameForm({ profile, draft, onDraft, close, onSaved }: {
       if (!onlineManager.isOnline()) throw new Error('Connect to save your name.');
       return updateDisplayName(client, submission.profile, submission.value);
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, submission) => {
       if (!saved) {
         void refresh();
         return;
       }
       await Promise.all([queryKeys.profile, queryKeys.family].map((queryKey) => queries.invalidateQueries({ queryKey })));
       onDraft();
-      onSaved();
+      onSaved(!submission.value.trim());
       close();
     },
     onError: () => { void refresh(); },
@@ -81,7 +81,8 @@ function DisplayNameForm({ profile, draft, onDraft, close, onSaved }: {
         ? undefined : { value: next, profile: draft?.profile ?? snapshot })}
         autoFocus={Platform.OS === 'web'}
         maxLength={60} editable={!edit.isPending} autoCapitalize="words" autoComplete="name"
-        description="Your family members can see this name." />
+        description={previous ? 'Clear the field to remove your name. Some family views will show your email address.'
+          : 'Your family members can see this name.'} />
       {stale ? <>
         <ErrorNotice message={profile.display_name === reviewed.display_name
           ? 'Your profile changed while you were editing.'
@@ -95,7 +96,7 @@ function DisplayNameForm({ profile, draft, onDraft, close, onSaved }: {
         : edit.isError ? <ErrorNotice message={edit.error.message} /> : null}
       <View className="flex-row flex-wrap justify-end gap-2">
         <Button label={draft ? 'Discard draft' : 'Cancel'} variant="ghost" disabled={edit.isPending} onPress={() => { onDraft(); close(); }} />
-        <Button label="Save name" loading={edit.isPending} disabled={!value.trim() || !changed || stale}
+        <Button label={changed && !value.trim() ? 'Remove name' : 'Save name'} loading={edit.isPending} disabled={!changed || stale}
           onPress={() => edit.mutate({ value, profile: draft?.profile ?? snapshot })} />
       </View>
     </>
@@ -265,7 +266,7 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, hasD
             <SettingsDisclosure targetRef={topic === 'name' ? targetRef : undefined} label={settingsTopics.name.label} icon={settingsTopics.name.icon}
               detail={nameDraft ? 'Unsaved draft' : name || 'Add a name'} expanded={topic === 'name'} onToggle={() => toggle('name')} disabled={busy}>
               {(close) => <DisplayNameForm profile={data} draft={nameDraft} onDraft={onNameDraft}
-                close={close} onSaved={() => setNotice('Display name saved.')} />}
+                close={close} onSaved={(removed) => setNotice(removed ? 'Display name removed.' : 'Display name saved.')} />}
             </SettingsDisclosure>
             <Divider />
             <SettingsDisclosure targetRef={topic === 'timezone' ? targetRef : undefined} label={settingsTopics.timezone.label} icon={settingsTopics.timezone.icon}

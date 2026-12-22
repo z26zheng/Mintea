@@ -6,15 +6,15 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
-import { createAuthTask, validateAuthEmail } from '../apps/mintea/lib/authFlow.ts';
+import { CONFIRMATION_RESEND_DELAY_MS, createAuthTask, validateAuthEmail } from '../apps/mintea/lib/authFlow.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
 
 const require = createRequire(import.meta.url);
 const pass = ({ children }) => children;
 const empty = () => null;
 
-function load(component, modules) {
-  const source = readFileSync(new URL('../apps/mintea/components/settings/' + component + '.tsx', import.meta.url), 'utf8');
+function load(component, modules, path = '../apps/mintea/components/settings/' + component + '.tsx') {
+  const source = readFileSync(new URL(path, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
@@ -28,9 +28,9 @@ function setup() {
   authTask.setUser('reader');
   const screen = { focused: true, busy: false, profile: { id: 'reader', display_name: 'Taylor', timezone: 'UTC' } };
   const session = { user: { id: 'reader', email: 'taylor@example.test', app_metadata: { provider: 'email' } } };
-  const cooldown = {
-    seconds: 0, canResend: () => cooldown.seconds === 0, start: () => { cooldown.seconds = 60; },
-  };
+  const scope = {};
+  let sessionScope = scope;
+  class AuthActionError extends Error {}
   const buttons = new Map();
   const events = [];
   let pending;
@@ -38,7 +38,7 @@ function setup() {
   const state = [];
   const useState = (initial) => {
     const slot = position++;
-    if (!(slot in state)) state[slot] = initial;
+    if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
     return [state[slot], (value) => { state[slot] = value; }];
   };
   const modules = {
@@ -75,14 +75,13 @@ function setup() {
             setStatus({ isSuccess: true });
           }, (error) => {
             options.onError?.(error);
-            setStatus({ isError: true });
+            setStatus({ isError: true, error });
           }).finally(() => options.onSettled?.());
         } };
       },
     },
     '../../lib/authFlow': { validateAuthEmail },
-    '../auth/useEmailCooldown': { useEmailCooldown: () => cooldown },
-    '../../lib/auth': { useAuth: () => ({ session, authTask, client: {}, requestPasswordReset: async (email) => {
+    '../../lib/auth': { AuthActionError, useAuth: () => ({ session, sessionScope, authTask, client: {}, requestPasswordReset: async (email) => {
       events.push(email);
       if (screen.failReset) throw new Error('Private provider response');
     }, signOut: async () => {
@@ -100,12 +99,17 @@ function setup() {
     './settingsCatalog': catalog, './settingsDrafts': {}, './DeviceLockSettings': { DeviceLockSettings: empty },
     './PushNotificationSettings': { PushNotificationSettings: empty },
   };
+  modules['../auth/useEmailCooldown'] = { useEmailCooldown: load('useEmailCooldown', {
+    react: { ...modules.react, useEffect: empty },
+    '../../lib/authFlow': { CONFIRMATION_RESEND_DELAY_MS },
+  }, '../apps/mintea/components/auth/useEmailCooldown.ts') };
   modules['./PasswordSettings'] = { PasswordSettings: load('PasswordSettings', modules) };
   modules['./SessionSettings'] = { SessionSettings: load('SessionSettings', modules) };
   const Profile = load('ProfileSettings', modules);
   const Access = load('AccessSettings', modules);
   return {
-    screen, buttons, events, authTask, user: session.user, cooldown,
+    screen, buttons, events, authTask, user: session.user,
+    remount(nextScope = scope) { state.length = 0; sessionScope = nextScope; },
     settled: () => pending,
     press: (name) => buttons.get(name).onPress(),
     render({ access = false, hasDrafts = false, topic } = {}) {
@@ -120,23 +124,42 @@ function setup() {
   };
 }
 
-test('a password shortcut never sends an email until a user requests one and honors the cooldown', async () => {
+test('a password shortcut sends only on request and reopening Access honors the initiating session’s resend window', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
   const ui = setup();
   const render = () => ui.render({ access: true, topic: 'password' });
-  assert.match(render(), /taylor@example.test.*reset link.*this browser.*authenticator/);
+  assert.match(render(), /taylor@example\.test.*change your Mintea password.*Stay signed in.*this browser.*authenticator/);
   assert.deepEqual(ui.events, []);
-  ui.press('Send reset link');
-  ui.press('Send reset link');
+  ui.press('Email me a reset link');
+  ui.press('Email me a reset link');
   await ui.settled();
   assert.match(render(), /Check your inbox/);
   assert.equal(ui.buttons.get('Resend in 60s').disabled, true);
+  assert.match(ui.buttons.get('Resend in 60s').accessibilityLabel, /60 seconds/);
   ui.press('Resend in 60s');
   assert.deepEqual(ui.events, ['taylor@example.test']);
-  ui.cooldown.seconds = 0;
+  t.mock.timers.tick(10_000);
+  ui.remount();
+  assert.match(render(), /Check your inbox/);
+  assert.equal(ui.buttons.get('Resend in 50s').disabled, true);
+  t.mock.timers.tick(50_000);
+  ui.remount();
   render();
   ui.press('Resend reset link');
   await ui.settled();
   assert.deepEqual(ui.events, ['taylor@example.test', 'taylor@example.test']);
+  ui.remount({});
+  assert.doesNotMatch(render(), /Reset link requested|Resend/);
+  assert.equal(ui.buttons.get('Email me a reset link').disabled, false);
+  t.mock.timers.tick(60_000);
+  ui.remount();
+  render();
+  ui.screen.failReset = true;
+  ui.press('Resend reset link');
+  await ui.settled();
+  assert.match(render(), /Couldn’t send a reset link/);
+  ui.remount();
+  assert.doesNotMatch(render(), /Reset link requested/);
 });
 
 test('reset is unavailable for Google-only accounts and never queues stale requests or shows provider errors', async () => {
@@ -144,21 +167,21 @@ test('reset is unavailable for Google-only accounts and never queues stale reque
   const render = () => ui.render({ access: true, topic: 'password' });
   ui.user.app_metadata = { providers: ['google'] };
   assert.match(render(), /Manage your Google password/);
-  assert.equal(ui.buttons.has('Send reset link'), false);
+  assert.equal(ui.buttons.has('Email me a reset link'), false);
   ui.user.identities = [{ provider: 'email' }];
   assert.match(render(), /Google password.*reset link/);
   ui.screen.offline = true;
-  ui.press('Send reset link');
+  ui.press('Email me a reset link');
   await ui.settled();
   assert.match(render(), /Connect to the internet/);
   assert.deepEqual(ui.events, []);
   ui.screen.offline = false;
   ui.screen.failReset = true;
-  ui.press('Send reset link');
+  ui.press('Email me a reset link');
   await ui.settled();
   assert.match(render(), /Couldn’t send a reset link/);
   assert.doesNotMatch(render(), /Private provider response/);
-  assert.equal(ui.buttons.get('Send reset link').disabled, false);
+  assert.equal(ui.buttons.get('Email me a reset link').disabled, false);
   assert.deepEqual(ui.events, ['taylor@example.test']);
 });
 
@@ -168,10 +191,10 @@ test('Apple sign-in guidance keeps email recovery separate from provider passwor
   ui.user.app_metadata = { provider: 'apple' };
   assert.match(render(), /Manage your Apple password/);
   assert.doesNotMatch(render(), /Forgot your password/);
-  assert.equal(ui.buttons.has('Send reset link'), false);
+  assert.equal(ui.buttons.has('Email me a reset link'), false);
   ui.user.identities = [{ provider: 'email' }, { provider: 'google' }];
-  assert.match(render(), /Manage your Google password.*Manage your Apple password.*request a reset link/);
-  assert.equal(ui.buttons.has('Send reset link'), true);
+  assert.match(render(), /Manage your Google password.*Manage your Apple password.*Email me a reset link/);
+  assert.equal(ui.buttons.has('Email me a reset link'), true);
   assert.deepEqual(ui.events, []);
 });
 

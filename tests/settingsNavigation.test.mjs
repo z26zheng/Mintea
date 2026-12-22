@@ -53,11 +53,12 @@ test('search opens the matching setting rather than another form in its section'
   const settings = [
     ['time zóne', 'profile', 'timezone'],
     ['edit display name', 'profile', 'name'],
+    ['remove display name', 'profile', 'name'],
     ['dark mode', 'profile', 'appearance'],
     ['connect a bank', 'banks', 'connect'],
     ['disconnect bank', 'banks', 'connections'],
     ['switch account', 'access', 'session'],
-    ['change password', 'access', 'password'], ['reset password', 'access', 'password'],
+    ['change password', 'access', 'password'], ['reset password', 'access', 'password'], ['resend reset link', 'access', 'password'],
   ];
   for (const [query, section, topic] of settings) {
     const [result] = searchSettings(query, false);
