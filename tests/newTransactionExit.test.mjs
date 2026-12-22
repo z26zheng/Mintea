@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as activityRefresh from '../apps/mintea/lib/refreshRecordedActivity.ts';
+import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
@@ -167,13 +168,14 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
         };
       },
     },
-    '@mintea/core': { ...manualAccounts, profileQuery: () => ({ key: 'profile' }),
+    '@mintea/core': { ...manualAccounts, BUDGET_CURRENCY: 'USD', profileQuery: () => ({ key: 'profile' }),
       accountsQuery: () => ({ key: 'accounts' }), categoryTreeQuery: () => ({ key: 'category-tree' }), tagsQuery: () => [], isValidIsoDate,
       captureManualTransaction: async (_client, input) => { captured.push(input); } },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader', sessionScope }) },
     '../../lib/accountAccessBoundary': { useTransferAccountSetup: () => ({ handoff, scene, monitor, revision: accessRevision }) },
     '../../lib/refreshRecordedActivity': activityRefresh,
+    '../../lib/categoryImpact': categoryImpact,
     '../../lib/manualRecording': { manualRecordingScope: () => 'reader:household:session', manualRecordingStore: {
       remember(scope, requestId) { persisted.push([scope, requestId]); return stage; },
       async forget(scope, requestId) { cleared.push([scope, requestId]); },
@@ -915,6 +917,30 @@ function fillRecording(screen) {
   get('Field', 'Description').onChangeText('Coffee');
   return screen.render();
 }
+
+test('ordinary entry explains exceptional reporting effects and records the selected category unchanged', () => {
+  for (const [kind, type, message] of [
+    ['expense', 'income', /Money out reduces income in Reports/],
+    ['income', 'expense', /Money in reduces spending in Reports.*USD credits.*Budget/],
+    ['expense', 'transfer', /Excluded from Reports and Budget.*does not link two transactions/],
+  ]) {
+    const choice = { id: type, name: type, system_key: null };
+    const screen = draftScreen('web', { link: 'checking', categoryGroups: [{ type, categories: [choice] }] });
+    screen.render()('SegmentedControl').onChange(kind);
+    fillRecording(screen)('PickerField', 'Category (optional)').onPress();
+    const picker = screen.render()('CategoryPicker');
+    assert.match(categoryImpact.categoryImpact(choice, type, picker.impact), message);
+    picker.onSelect(choice);
+    picker.onClose();
+    const form = screen.render();
+    assert.ok(form('Text', ({ children }) => typeof children === 'string' && message.test(children)));
+    assert.equal(form('TransactionAmount').cents, kind === 'income' ? 1250 : -1250);
+    form('Header').onSave();
+    assert.equal(screen.requests[0].input.kind, kind);
+    assert.equal(screen.requests[0].input.categoryId, choice.id);
+    assert.equal(screen.requests[0].input.destinationAccountId, undefined);
+  }
+});
 
 test('the capture retains only its request key before dispatch and clears it on a definitive result', async () => {
   const screen = draftScreen('web', { link: 'checking' });

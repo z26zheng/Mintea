@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountsQuery,
   ACTIVITY_SETUP_HELP,
+  BUDGET_CURRENCY,
   captureManualTransaction,
   categoryTreeQuery,
   manualActivityAccounts,
@@ -26,6 +27,7 @@ import { useTransferAccountSetup } from '../../lib/accountAccessBoundary';
 import { refreshRecordedActivity } from '../../lib/refreshRecordedActivity';
 import { manualRecordingScope, manualRecordingStore } from '../../lib/manualRecording';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
+import { categoryImpact, categoryImpactContext } from '../../lib/categoryImpact';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { BREAKPOINTS } from '../../lib/breakpoints';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
@@ -257,6 +259,11 @@ function NewTransaction() {
   const validDescription = isTransfer || Boolean(description.trim());
   const invalid = !source || !validAmount || !validDate || !validDescription || !validRefund || (isTransfer && !destination);
   const selectedTags = (tags.data ?? []).filter(({ id }) => tagIds.includes(id));
+  const manualImpact = !isTransfer && !isRefund
+    ? categoryImpactContext([{ amount_cents: kind === 'expense' ? -1 : 1, currency: source?.currency }], BUDGET_CURRENCY)
+    : undefined;
+  const categoryNote = manualImpact && verifiedCategories && categoryGroup && currentCategory
+    ? categoryImpact(currentCategory, categoryGroup.type, manualImpact) : null;
 
   const receiptEligible = Boolean(canUseReceiptFiles && !isTransfer && ownerId && source?.owner_user_id === ownerId);
   const create = useMutation({
@@ -465,11 +472,11 @@ function NewTransaction() {
             currency={source.currency} size="hero" onGreen />
         )
       ) : null}
-      <Text accessibilityLiveRegion={isRefund ? 'polite' : undefined} className="text-sm leading-5 text-mint-100 web:[overflow-wrap:anywhere]">
+      <Text accessibilityLiveRegion={isRefund || manualImpact ? 'polite' : undefined} className="text-sm leading-5 text-mint-100 web:[overflow-wrap:anywhere]">
         {isTransfer ? 'Records two linked entries and keeps the transfer out of cash flow. Update account balances from Accounts.'
           : isRefund ? expenseCategory ? `Money returned reduces ${expenseCategory.name} spending in Reports.`
             : 'Choose the original expense category so the money returned reduces that spending in Reports.'
-            : 'The entry appears in Activity and your reports. Account balances are managed separately in Accounts.'}
+            : `${categoryNote ?? 'The entry appears in Activity. Its category determines how it counts in Reports and Budget.'} Update account balances from Accounts.`}
       </Text>
     </View>
   );
@@ -678,7 +685,7 @@ function NewTransaction() {
         returnFocusRef={picker === 'destination' ? destinationTrigger : accountTrigger}
       />
       <CategoryPicker visible={picker === 'category'} onClose={() => setPicker(null)} expenseOnly={isRefund}
-        categoryTree={categoryTree}
+        categoryTree={categoryTree} impact={manualImpact}
         title={isRefund ? 'Choose the original expense category' : undefined}
         description={isRefund ? 'Apply the refund to the category used for the original purchase.' : undefined}
         selectedId={category?.id} onSelect={(choice) => {

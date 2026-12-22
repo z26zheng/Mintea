@@ -5,6 +5,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { dismissalHarness } from './support/iosDismissal.mjs';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
+import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
 import * as presentation from '../apps/mintea/components/transactionPresentation.ts';
 import * as bulkPicker from '../apps/mintea/lib/bulkPicker.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
@@ -151,6 +152,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/bulkPicker': bulkPicker,
+    '../../lib/categoryImpact': categoryImpact,
     '../../lib/useIosDismissalRecovery': dismissal.hook,
     '../../lib/segmentStyles': segmentStyles,
     'expo-router': { useLocalSearchParams: () => params, useNavigation: () => navigation },
@@ -1037,6 +1039,35 @@ test('bulk review in filtered Assigned to me marks only the explicitly selected,
       expectedHidden: false, referenceId: undefined,
     });
   }
+});
+
+test('bulk categorization describes the selected originals before applying a transfer category', () => {
+  const screen = activityScreen({ platform: 'ios', wide: false, effects: true });
+  const debit = { ...transaction, id: 'debit', is_hidden: false };
+  const credit = { ...debit, id: 'credit', amount_cents: 175, currency: 'CAD' };
+  const allocation = { ...debit, id: 'allocation', amount_cents: 175, parent_id: 'other-purchase' };
+  screen.page.data.pages[0].transactions = [debit, credit, allocation];
+  screen.render();
+  screen.action('Select transactions').props.onPress();
+  screen.render();
+  screen.action('Select loaded').props.onPress();
+  screen.render();
+  screen.action('Actions').props.onPress();
+  screen.render();
+  screen.action('Categorize').props.onPress();
+  screen.render();
+  screen.find(({ props }) => props.title === 'Update selected transactions').props.onDismiss();
+  screen.render();
+  const picker = screen.find(({ type, props }) => type === 'CategoryPicker' && props.visible).props;
+  assert.equal(picker.impact.moneyIn, true);
+  assert.equal(picker.impact.moneyOut, true);
+  const category = { id: 'transfer-category', system_key: null };
+  assert.match(categoryImpact.categoryImpact(category, 'expense', picker.impact), /Budget only counts USD activity/);
+  assert.match(categoryImpact.categoryImpact(category, 'transfer', picker.impact), /Excluded from Reports and Budget/);
+  assert.equal(screen.request.variables, null);
+  picker.onSelect(category);
+  assert.equal(screen.request.variables.operation.action, 'categorize');
+  assert.equal(screen.request.variables.operation.referenceId, category.id);
 });
 
 test('daily totals never combine currencies, posting states, or unfinished pages', () => {

@@ -7,7 +7,7 @@ import { usePreventRemove, type NavigationAction, type NavigationProp } from 'ex
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  accountsQuery, applyReviewedTransactionAction, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
+  accountsQuery, applyReviewedTransactionAction, BUDGET_CURRENCY, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
   fetchManualTransactionMoveTargets, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
   inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
   moveManualTransaction, parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, sameTransactionEditorSnapshot, sameTransactionTags,
@@ -24,6 +24,7 @@ import { Button, Card, Divider, ErrorNotice, Field, Loading, ModalHeader, Screen
 import { BillDateInput } from '../../components/BillDateInput';
 import { RequireAuth } from '../../components/RequireAuth';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
+import { categoryImpact, categoryImpactContext } from '../../lib/categoryImpact';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
@@ -233,10 +234,11 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const [form, setForm] = useState<EditorForm | null>(null);
   const [newTags, setNewTags] = useState<TagRow[]>([]);
   const [picker, setPicker] = useState<'category' | 'refund' | 'tags' | 'merchant' | null>(null);
-  const reviewingRefund = picker === 'refund' || Boolean(form?.draft.refund);
-  const categoryTree = useQuery({ ...categoryTreeQuery(client), enabled: receiptTextReader.available || reviewingRefund,
-    ...(reviewingRefund ? { staleTime: 0 } : {}) });
   const [section, setSection] = useState<EditorSection>('details');
+  const reviewingRefund = picker === 'refund' || Boolean(form?.draft.refund);
+  const categoryTree = useQuery({ ...categoryTreeQuery(client), enabled: receiptTextReader.available || reviewingRefund ||
+    (section === 'details' && (picker === 'category' || Boolean(form?.draft.categoryId))),
+    ...(reviewingRefund ? { staleTime: 0 } : {}) });
   const [dialog, setDialog] = useState<EditorDialog | null>(null);
   const [moveDecision, setMoveDecision] = useState<MoveDecision | null>(null);
   const [addReceiptOnOpen, setAddReceiptOnOpen] = useState(false);
@@ -808,6 +810,13 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const record = current;
   const pairedRecord = paired.data?.id === record.transfer_pair_id ? paired.data : undefined;
   const categoryById = new Map((categories.data ?? []).map((entry) => [entry.id, entry]));
+  const editingCategoryImpact = !record.transfer_pair_id && !record.has_splits
+    ? categoryImpactContext([{ amount_cents: signedAmount, currency: record.currency }], BUDGET_CURRENCY) : undefined;
+  const reviewedGroup = categoryTree.isSuccess && !categoryTree.isPaused && !categoryTree.isPlaceholderData
+    ? categoryTree.data?.find(({ categories }) => categories.some(({ id }) => id === draft.categoryId)) : undefined;
+  const reviewedCategory = reviewedGroup?.categories.find(({ id }) => id === draft.categoryId);
+  const categoryNote = editingCategoryImpact && !draft.refund && reviewedGroup && reviewedCategory
+    ? categoryImpact(reviewedCategory, reviewedGroup.type, editingCategoryImpact) : null;
   const refundCategories = reviewingRefund ? categoryTree.data?.flatMap(({ type, categories }) =>
     type === 'expense' ? categories.filter(({ system_key }) => system_key !== 'uncategorized') : []) : undefined;
   const refundCategory = draft.refund ? refundCategories?.find(({ id }) => id === draft.categoryId) : undefined;
@@ -1065,6 +1074,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
               ) : null}
               <EditorChoice label="Category" value={transactionCategoryLabel(draft.categoryId, categoryById.get(draft.categoryId ?? '')?.name, categories.isLoading)}
                 onPress={() => setPicker('category')} buttonRef={categoryTrigger} disabled={busy} />
+              {categoryNote ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">{categoryNote}</Text> : null}
               {suggestion && suggestedCategory ? (
                 <View className="gap-1 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
                   <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Suggested category · {suggestedCategory.name}</Text>
@@ -1311,7 +1321,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
           setNewTags((list) => [...list, tag]);
           return tag.id;
         }} />
-      <CategoryPicker visible={picker === 'category'} onClose={() => setPicker(null)}
+      <CategoryPicker visible={picker === 'category'} onClose={() => setPicker(null)} impact={editingCategoryImpact} categoryTree={categoryTree}
         selectedId={draft.categoryId ?? undefined} onSelect={(entry) => change({ categoryId: entry.id, categorySuggestionCount: null, refund: false })} returnFocusRef={categoryTrigger} />
       <CategoryPicker visible={picker === 'refund' && refundAvailable} onClose={() => setPicker(null)}
         title="Choose a refund category" description={`Apply the ${refundAmount} credit to the original purchase category.`}

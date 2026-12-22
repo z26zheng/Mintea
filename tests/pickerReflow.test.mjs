@@ -9,6 +9,7 @@ import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
+import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
 
 function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id: 'food', name: 'Food', categories: [{ id: 'cafes', name: 'Cafes' }] }] } = {}) {
   const source = new URL(`../apps/mintea/components/${file}.tsx`, import.meta.url);
@@ -39,6 +40,7 @@ function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id
     './DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
     '@mintea/core': { accountDisplayBalance, csvSourceAccountLabel, formatMoney, MANUAL_ACCOUNT_CURRENCIES, reportCurrencyCode, categoryTreeQuery: () => ({}) },
     '../lib/breakpoints': { useBreakpoint: () => ({ width, fontScale, isWide: width >= 768 }) },
+    '../lib/categoryImpact': categoryImpact,
     '../lib/accountDisambiguation': accountDisambiguation,
     '../lib/choiceKeyboard': choiceKeyboard,
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -106,6 +108,22 @@ test('a fast refund tap uses the editor snapshot and keeps the search open when 
     assert.equal(find(render(), 'Text', ({ accessibilityRole }) => accessibilityRole === 'alert'), undefined);
     assert.ok(view.queries.every(({ enabled, subscribed }) => !enabled && !subscribed));
   }
+});
+
+test('an exceptional category explains its effect to touch and keyboard readers before selection', () => {
+  const bank = { id: 'transfer', name: 'Bank transfer' };
+  const group = { id: 'transfer', name: 'Transfers', type: 'transfer', categories: [bank] };
+  const view = renderer('CategoryPicker', { os: 'web', categoryGroups: [group] });
+  const chosen = [];
+  const picker = view.render('CategoryPicker', { visible: true,
+    impact: categoryImpact.categoryImpactContext([{ amount_cents: -200 }], 'USD'),
+    onSelect: (entry) => chosen.push(entry), onClose: () => {},
+  });
+  const choice = find(find(picker, 'FlatList').renderItem({ item: group }), 'Pressable');
+  assert.match(choice.accessibilityLabel, /^Bank transfer\. Excluded from Reports and Budget/);
+  assert.ok(find({ props: choice }, 'Text', ({ children }) => /does not link two transactions/.test(children)));
+  choice.onPress();
+  assert.deepEqual(chosen, [bank]);
 });
 
 function nodes(element) {

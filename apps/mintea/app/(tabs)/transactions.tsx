@@ -26,6 +26,7 @@ import {
   applyLedgerBulkAction,
   applyLedgerMerchantChange,
   applyReversibleLedgerBulkAction,
+  BUDGET_CURRENCY,
   canBulkChangeVisibility,
   categoryTreeQuery,
   formatFullDate,
@@ -56,6 +57,7 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { activityAccountCatalog } from '../../lib/accountDisambiguation';
+import { categoryImpactContext } from '../../lib/categoryImpact';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useRouteModal } from '../../lib/routeModal';
 import { useBreakpoint } from '../../lib/breakpoints';
@@ -638,6 +640,8 @@ export default function Transactions() {
   const selectionDisabled = !selectionMode && (busy || transactions.length === 0);
   const selectedRows = useMemo(() => activeSelection?.ids.size
     ? transactions.filter(({ id }) => activeSelection.ids.has(id)) : [], [activeSelection, transactions]);
+  const categorizeImpact = picker === 'category' ? categoryImpactContext(selectedRows.filter((row) =>
+    !row.has_splits && !row.parent_id && !row.transfer_pair_id), BUDGET_CURRENCY) : undefined;
   const selectedSplitCount = selectedRows.filter(({ parent_id }) => parent_id !== null).length;
   const hasSelectedOriginal = selectedRows.length > selectedSplitCount;
   const reviewableRows = selectedRows.filter(({ parent_id, transfer_pair_id }) => parent_id === null && !transfer_pair_id);
@@ -1557,6 +1561,7 @@ export default function Transactions() {
       <CategoryPicker
         visible={selectionMode && picker === 'category'}
         onClose={() => setPicker(null)}
+        impact={categorizeImpact}
         onSelect={(category) => {
           if (pickerRevision.current === renderedPickerRevision) applyAction('categorize', category.id);
         }}

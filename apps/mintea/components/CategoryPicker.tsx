@@ -18,6 +18,7 @@ import { categoryTreeQuery, type CategoryRow, type CategoryTreeNode } from "@min
 
 import { useClient } from "../lib/auth";
 import { useBreakpoint } from "../lib/breakpoints";
+import { categoryImpact, type CategoryImpactContext } from "../lib/categoryImpact";
 import { enterPickerResults, movePickerRadioFocus } from "../lib/choiceKeyboard";
 import { useTheme } from "../lib/theme";
 import { ErrorNotice, IconBadge, Loading } from "./ui";
@@ -38,6 +39,7 @@ export function CategoryPicker({
   excludeTransfers = false,
   expenseOnly = false,
   categoryTree,
+  impact,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -50,6 +52,7 @@ export function CategoryPicker({
   excludeTransfers?: boolean;
   expenseOnly?: boolean;
   categoryTree?: UseQueryResult<CategoryTreeNode[]>;
+  impact?: CategoryImpactContext;
 }) {
   const client = useClient();
   const { isWide } = useBreakpoint();
@@ -218,6 +221,7 @@ export function CategoryPicker({
 
                   {group.categories.map((category) => {
                     const active = category.id === selectedId;
+                    const detail = impact && categoryImpact(category, group.type, impact);
 
                     return (
                       <Pressable
@@ -230,7 +234,7 @@ export function CategoryPicker({
                           close();
                         }}
                         accessibilityRole="radio"
-                        accessibilityLabel={category.name}
+                        accessibilityLabel={detail ? `${category.name}. ${detail}` : category.name}
                         accessibilityState={{ checked: active }}
                         aria-checked={active}
                         tabIndex={Platform.OS === "web" ? 0 : undefined}
@@ -243,15 +247,13 @@ export function CategoryPicker({
                         <View className="h-9 w-9 items-center justify-center rounded-xl bg-ink-100 dark:bg-ink-800">
                           <Text className="text-lg">{category.icon}</Text>
                         </View>
-                        <Text
-                          className={`min-w-0 flex-1 text-sm ${
-                            active
-                              ? "font-semibold text-mint-700 dark:text-mint-300"
-                              : "font-medium text-ink-900 dark:text-ink-50"
-                          }`}
-                        >
-                          {category.name}
-                        </Text>
+                        <View className="min-w-0 flex-1 gap-0.5">
+                          <Text className={`text-sm ${active ? "font-semibold text-mint-700 dark:text-mint-300"
+                            : "font-medium text-ink-900 dark:text-ink-50"}`}>
+                            {category.name}
+                          </Text>
+                          {detail ? <Text className="text-xs leading-4 text-ink-600 dark:text-ink-300">{detail}</Text> : null}
+                        </View>
                         {active ? (
                           <View className="h-6 w-6 items-center justify-center rounded-full bg-mint-600">
                             <Ionicons

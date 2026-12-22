@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
 import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -142,7 +143,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         };
       },
     },
-    '@mintea/core': { ...accounts, ...editor, isValidIsoDate, formatFullDate: (date) => date, formatMoney, canCalculateReceiptItems: () => receiptScan,
+    '@mintea/core': { ...accounts, ...editor, BUDGET_CURRENCY: 'USD', isValidIsoDate, formatFullDate: (date) => date, formatMoney, canCalculateReceiptItems: () => receiptScan,
       accountsQuery: () => ({ queryKey: ['accounts'] }), categoriesQuery: () => ({ queryKey: ['categories'] }),
       categoryTreeQuery: () => ({ queryKey: ['category-tree'] }), profileQuery: query,
       tagsQuery: query, transactionQuery: query, transferCandidatesQuery: query,
@@ -168,6 +169,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/categoryImpact': categoryImpact,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => new Map() },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/receiptScan': { receiptTextReader: { available: receiptScan } },
@@ -374,6 +376,22 @@ test('the refund shortcut respects posted, private, unsplit activity and keeps t
   const picker = screen.render()('CategoryPicker', ({ visible }) => visible);
   assert.ok(picker);
   assert.equal(picker.expenseOnly, undefined);
+});
+
+test('the ordinary editor explains an expense credit without changing the existing amount', () => {
+  const dining = { id: 'dining', name: 'Dining', system_key: null, exclude_from_budget: true };
+  const screen = transactionScreen({ record: { amount_cents: 578 }, categoryGroups: [{ type: 'expense', categories: [dining] }] });
+  screen.render();
+  screen.render()('EditorChoice', 'Category').onPress();
+  const picker = screen.render()('CategoryPicker', ({ visible }) => visible);
+  assert.match(categoryImpact.categoryImpact(dining, 'expense', picker.impact), /reduces spending in Reports.*excluded from Budget/);
+  picker.onSelect(dining);
+  picker.onClose();
+  const form = screen.render();
+  assert.ok(form('Text', ({ children }) => typeof children === 'string' && /reduces spending in Reports.*excluded from Budget/.test(children)));
+  form('TransactionFormHeader').onSave();
+  assert.equal(screen.saves[0].patch.category_id, dining.id);
+  assert.equal(screen.saves[0].patch.amount_cents, undefined);
 });
 
 test('scanned receipt items reveal the measured split panel with the latest preference', () => {
