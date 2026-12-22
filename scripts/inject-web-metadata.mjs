@@ -7,8 +7,11 @@ const description =
   'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
 const siteUrl = 'https://mintea-seven.vercel.app/';
 const socialImage = `${siteUrl}og.png`;
+const socialImageAlt = 'Mintea — Your whole financial life, in focus.';
 
 const metadata = `
+    <title>${title}</title>
+    <meta name="description" content="${description}" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Mintea" />
     <meta property="og:title" content="${title}" />
@@ -17,22 +20,53 @@ const metadata = `
     <meta property="og:image" content="${socialImage}" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Mintea — Your whole financial life, in focus." />
+    <meta property="og:image:alt" content="${socialImageAlt}" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${title}" />
     <meta name="twitter:description" content="${description}" />
-    <meta name="twitter:image" content="${socialImage}" />`;
+    <meta name="twitter:image" content="${socialImage}" />
+    <meta name="twitter:image:alt" content="${socialImageAlt}" />`;
 
-let html = await readFile(indexPath, 'utf8');
-html = html.replace(/<title>.*?<\/title>/, `<title>${title}</title>`);
-html = html.replace(
-  /<meta name="description" content="[^"]*"\s*\/?>/,
-  `<meta name="description" content="${description}" />`,
-);
-
-if (!html.includes('property="og:title"')) {
-  html = html.replace('</head>', `${metadata}\n  </head>`);
+function isPageMetadata(tag) {
+  if (/^<title(?=[\s>])/i.test(tag)) return true;
+  if (!/^<meta(?=[\s/>])/i.test(tag)) return false;
+  const attributes = tag.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g);
+  for (const [, name, doubleQuoted, singleQuoted, bare] of attributes) {
+    if (!/^(name|property)$/i.test(name)) continue;
+    const value = (doubleQuoted ?? singleQuoted ?? bare ?? '').trim().toLowerCase();
+    if (value === 'description' || value.startsWith('og:') || value.startsWith('twitter:')) return true;
+  }
+  return false;
 }
+
+const headOpen = /<head(?=[\s>])(?:"[^"]*"|'[^']*'|[^"'>])*>/i;
+
+function normalizeMetadata(html) {
+  const opening = headOpen.exec(html);
+  if (!opening) throw new Error('Missing Expo web head.');
+  const start = opening.index + opening[0].length;
+  const tail = html.slice(start);
+  // Protect comments and raw/template content so examples of tags within
+  // them aren't mistaken for page metadata. Quoted attributes may contain >.
+  const tags = /[ \t]*(?:\r?\n[ \t]*)?(<!--[\s\S]*?-->|<(script|style|noscript|template)(?=[\s>])(?:"[^"]*"|'[^']*'|[^"'>])*>[\s\S]*?<\/\2\s*>|<title(?=[\s>])[^>]*>[\s\S]*?<\/title\s*>|<meta(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>|<\/head\s*>)/gi;
+  let preserved = '';
+  let cursor = 0;
+  for (const token of tail.matchAll(tags)) {
+    const [whole, tag] = token;
+    const end = token.index + whole.length;
+    if (/^<\/head\s*>$/i.test(tag)) {
+      const content = (preserved + tail.slice(cursor, token.index)).trimEnd();
+      return `${html.slice(0, start)}${content}${metadata}\n  ${tag}${tail.slice(end)}`;
+    }
+    if (isPageMetadata(tag)) {
+      preserved += tail.slice(cursor, token.index);
+      cursor = end;
+    }
+  }
+  throw new Error('Missing closing Expo web head tag.');
+}
+
+let html = normalizeMetadata(await readFile(indexPath, 'utf8'));
 
 // Keep the initial state usable even if the network drops before the router
 // loads. A manual reload preserves the current path and query. Never replay
@@ -55,7 +89,7 @@ if (!html.includes('id="mintea-opening"')) {
       html[data-mintea-opening-theme="light"] { background: #f5f7f6; color-scheme: light; }
       html[data-mintea-opening-theme="dark"] { background: #0d1411; color-scheme: dark; }
     </style>`;
-  html = html.replace('<head>', `<head>${theme}`);
+  html = html.replace(headOpen, (open) => `${open}${theme}`);
   const opening = `
     <style>
       #mintea-opening {

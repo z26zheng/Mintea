@@ -13,6 +13,7 @@ import ts from 'typescript';
 
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const require = createRequire(import.meta.url);
+const metadataInjector = fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url));
 
 test('web release splitting is opt-in only for production web and the generated startup state works before React', () => {
   const { expo } = JSON.parse(read('apps/mintea/app.json'));
@@ -23,7 +24,7 @@ test('web release splitting is opt-in only for production web and the generated 
     mkdirSync(join(cwd, 'dist'));
     const page = join(cwd, 'dist/index.html');
     writeFileSync(page, '<html><head><title>Mintea</title></head><body><div id="root"></div><script src="/entry.js" defer></script></body></html>');
-    const decorate = () => execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url))], { cwd });
+    const decorate = () => execFileSync(process.execPath, [metadataInjector], { cwd });
     decorate();
     const first = readFileSync(page, 'utf8');
     decorate();
@@ -58,6 +59,66 @@ test('web release splitting is opt-in only for production web and the generated 
     assert.equal((first.match(/property="og:title"/g) ?? []).length, 1);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('Expo exports with missing, partial or duplicate page metadata receive one complete, repeatable set', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mintea-metadata-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'dist'));
+  const file = join(cwd, 'dist/index.html');
+  const png = readFileSync(new URL('../apps/mintea/public/og.png', import.meta.url));
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+  const title = 'Mintea — Free budgeting and personal finance';
+  const description = 'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
+  const url = 'https://mintea-seven.vercel.app/';
+  const alt = 'Mintea — Your whole financial life, in focus.';
+  const expected = {
+    description,
+    'og:type': 'website', 'og:site_name': 'Mintea', 'og:title': title, 'og:description': description, 'og:url': url,
+    'og:image': `${url}og.png`, 'og:image:width': '1200', 'og:image:height': '630', 'og:image:alt': alt,
+    'twitter:card': 'summary_large_image', 'twitter:title': title, 'twitter:description': description,
+    'twitter:image': `${url}og.png`, 'twitter:image:alt': alt,
+  };
+  const base = '<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link rel="icon" href="/favicon.ico" />';
+  const inline = '<script type="application/json">{"example":"<meta name=\'description\' content=\'preserve this example\' /></head>"}</script>';
+  const unrelated = '<meta content="preserve name=\'description\' and >" name="theme-color" />';
+  const bodyEnd = '<div id="root"></div><script src="/_expo/static/js/web/entry.js" defer></script></body></html>';
+  const fixtures = [
+    { open: '<head>', close: '</head>', tags: '' },
+    { open: '<HEAD data-export="web">', close: '</HEAD>', tags: `
+      <title data-expo="1">stale Expo title</title>
+      <META content='stale > description' NAME = 'Description'>
+      <meta content='stale OG title' property='og:title' />
+      <meta name=twitter:card content=stale>
+    ` },
+    { open: '<head>', close: '</head>', tags: `
+      <title>stale\nmultiline title</title><TITLE>stale second title</TITLE>
+      <meta name="description" content="stale first description" /><meta property=description content=stale>
+      <meta property="og:title" content="stale title" /><meta name="og:title" content="stale duplicate" />
+      <meta content="stale secure image" property="og:image:secure_url" />
+      <meta content="stale Twitter image" property="twitter:image" />
+      <meta name="twitter:description" content="stale Twitter description" />
+    ` },
+  ];
+  for (const { open, close, tags } of fixtures) {
+    writeFileSync(file, `<!doctype html><html lang="en">${open}${base}${inline}${unrelated}${tags}${close}<body>${bodyEnd}`);
+    execFileSync(process.execPath, [metadataInjector], { cwd });
+    const output = readFileSync(file, 'utf8');
+    const head = output.slice(output.indexOf(open), output.lastIndexOf(close));
+    assert.doesNotMatch(head, /stale/);
+    assert.deepEqual(head.match(/<title>[^<]*<\/title>/gi), [`<title>${title}</title>`]);
+    const fields = [...head.matchAll(/<meta (?:name|property)="(description|(?:og|twitter):[^"]+)" content="([^"]*)" \/>/g)];
+    assert.equal(fields.length, Object.keys(expected).length);
+    assert.deepEqual(Object.fromEntries(fields.map(([, key, value]) => [key, value])), expected);
+    assert.ok(head.includes(base));
+    assert.ok(head.includes(inline));
+    assert.ok(head.includes(unrelated));
+    assert.ok(head.includes('<script id="mintea-startup-theme">'));
+    assert.ok(output.endsWith(bodyEnd));
+    execFileSync(process.execPath, [metadataInjector], { cwd });
+    assert.equal(readFileSync(file, 'utf8'), output);
   }
 });
 
