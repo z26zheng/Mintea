@@ -65,6 +65,9 @@ test('offline sign-out forgets the old credential and PKCE verifier without remo
   assert.equal(data.size, 2);
   assert.equal(await forgetLocalSession(storage, key, 'first-token'), true);
   assert.equal(data.size, 0);
+  data.set(`${key}-code-verifier`, 'orphaned-verifier');
+  assert.equal(await forgetLocalSession(storage, key, undefined), true);
+  assert.equal(data.size, 0);
 });
 
 test('sign-out waits behind a running exchange and a rejected command does not stall the queue', async () => {

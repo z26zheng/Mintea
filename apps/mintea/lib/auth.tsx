@@ -20,11 +20,13 @@ import { sessionAccess, transitionAssurance, transitionCredential, type Assuranc
 import {
   AUTH_INTENT_TTL_MS,
   RECOVERY_INVITE_TTL_MS,
+  SIGNED_IN_RESET_PREFIX,
   accountReturnPath,
   authReturnFailureMessage,
   authReturnPath,
   cleanAuthReturn,
   createAuthTask,
+  matchesSignedInReset,
   normalizeInviteToken,
   readAuthIntent,
   readAuthReturn,
@@ -88,6 +90,7 @@ const APP_SCHEME = Constants.expoConfig?.scheme;
 const INTENT_KEY = 'mintea.auth-intent';
 const TASK_KEY = 'mintea.auth-task';
 const RECOVERY_KEY = 'mintea.auth-recovery';
+const SIGNED_IN_RESET_KEY = 'mintea.auth-signed-in-reset';
 const LINK_FAILED = authReturnFailureMessage(null);
 
 // Expo can replace the address before the auth effect runs. Consume the
@@ -138,12 +141,14 @@ function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
   return operation;
 }
 
-async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>): Promise<string> {
+async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>, resetSessionId?: string): Promise<string> {
   const token = normalizeInviteToken(invite);
   const destination = token ? null : task.peekForExternalFlow();
   // Correlate the local continuation with its return. Supabase independently
   // authenticates the callback using its authorization code and PKCE verifier.
-  const attempt = token || destination ? (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`) : undefined;
+  const nonce = token || destination || resetSessionId
+    ? globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}` : undefined;
+  const attempt = resetSessionId ? SIGNED_IN_RESET_PREFIX + nonce : nonce;
   const intent: AuthIntent | null = token && attempt
     ? { flow, attempt, invite: token, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }
     : null;
@@ -153,6 +158,8 @@ async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnTy
   await Promise.all([
     writeFlowStorage(INTENT_KEY, intent && JSON.stringify(intent)),
     writeAuthTaskIntent(taskIntent),
+    flow === 'recovery' ? writeFlowStorage(SIGNED_IN_RESET_KEY, resetSessionId
+      ? JSON.stringify({ attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }) : null) : undefined,
   ]);
 
   const path = flow === 'recovery' && !attempt ? '/reset-password' : authReturnPath(flow, attempt);
@@ -174,6 +181,15 @@ async function authSessionId(client: MinteaClient, session: Session): Promise<st
   const { data, error } = await client.auth.getClaims(session.access_token);
   const claims = data?.claims;
   return !error && claims?.sub === session.user.id && typeof claims.session_id === 'string' ? claims.session_id : null;
+}
+
+async function canExchangeReturn(client: MinteaClient, info: ReturnType<typeof readAuthReturn>): Promise<boolean> {
+  if (!info.attempt?.startsWith(SIGNED_IN_RESET_PREFIX)) return true;
+  if (info.flow !== 'recovery') return false;
+  const raw = await readFlowStorage(SIGNED_IN_RESET_KEY);
+  const { data, error } = await client.auth.getSession();
+  if (error || !data.session) return false;
+  return matchesSignedInReset(raw, info.attempt, await authSessionId(client, data.session), Date.now());
 }
 
 let recoveryStorage = Promise.resolve();
@@ -317,7 +333,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       () => runAuthCommand(async () => {
         if (linkSession !== nativeLinkSession.current) return false;
         const taskEpoch = authTask.getEpoch();
-        if (link.kind !== 'code' || info.hasError || info.hasTokens) {
+        if (link.kind !== 'code' || info.hasError || info.hasTokens || !await canExchangeReturn(client, info)) {
           await finishLink(info, null, taskEpoch, expectedCallback);
           return false;
         }
@@ -461,7 +477,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (callback && !signedOut) {
         const code = webAuthCode(callback.href);
         if (code && !webExchange.current) {
-          webExchange.current = runAuthCommand(async () => signedOut ? null : client.auth.exchangeCodeForSession(code));
+          webExchange.current = runAuthCommand(async () =>
+            signedOut || !await canExchangeReturn(client, callback.info) ? null : client.auth.exchangeCodeForSession(code));
         }
         const exchanged = await webExchange.current;
         if (!active) return;
@@ -593,24 +610,25 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     }),
 
     signOut: () => {
+      const changed = () => new AuthActionError('Your session changed. Try again.');
+      const initial = boundary.snapshot();
+      if (initial.scope !== dataScope) return initial.session ? Promise.reject(changed()) : Promise.resolve();
       // Invalidate a queued callback as soon as the user confirms sign-out.
       nativeLinkSession.current += 1;
       callbackEpoch.current++;
       const endSession = () => runAuthCommand(async () => {
-        if (boundary.snapshot().scope !== dataScope) {
-          if (!boundary.snapshot().session) return;
-          throw new AuthActionError('Your session changed. Try again.');
+        async function currentToken() {
+          const token = boundary.snapshot().session?.access_token;
+          const stored = authSessionKey ? storedAccessToken(await sessionStorage.getItem(authSessionKey)) : token ?? null;
+          if (boundary.snapshot().scope !== dataScope || stored !== (token ?? null)) throw changed();
+          return token;
         }
-        // Invalidate callbacks received before sign-out, including ones waiting
-        // for an earlier exchange or a slower native fingerprint operation.
+        await currentToken();
         authTask.suppress();
         await writeAuthTaskIntent(null);
         await revokeNativePushForSignOut();
-        const token = boundary.snapshot().session?.access_token;
-        const stored = authSessionKey ? storedAccessToken(await sessionStorage.getItem(authSessionKey)) : token ?? null;
-        if (boundary.snapshot().scope !== dataScope || stored !== (token ?? null)) {
-          throw new AuthActionError('Your session changed. Try again.');
-        }
+        const token = await currentToken();
+        await writeFlowStorage(SIGNED_IN_RESET_KEY, null);
         const forget = authSessionKey ? async () => {
           if (!await forgetLocalSession(sessionStorage, authSessionKey, token)) return false;
           if (boundary.snapshot().session) receiveSession.current?.('SIGNED_OUT', null);
@@ -618,14 +636,35 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         } : undefined;
         if (!onlineManager.isOnline() && await forget?.()) return;
         await signOutCurrentDevice(client, forget);
+        if (forget && !await forget()) throw changed();
       });
       return Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
     },
 
     requestPasswordReset: (email, invite) => runAuthCommand(async () => {
+      const address = normalizeEmail(email);
+      const expected = session?.access_token ?? null;
+      async function verifyReader() {
+        const stored = authSessionKey ? storedAccessToken(await sessionStorage.getItem(authSessionKey)) : expected;
+        const current = boundary.snapshot();
+        if (current.scope !== dataScope || (current.session?.access_token ?? null) !== expected || stored !== expected) {
+          throw new AuthActionError('Your session changed. Open password reset again.');
+        }
+      }
+      await verifyReader();
+      let resetSessionId: string | undefined;
+      if (session) {
+        if (mfaStatus !== 'ready' || isRecoveringPassword || !session.user.email || normalizeEmail(session.user.email) !== address) {
+          throw new AuthActionError('Verify your session and use the email address on your Mintea account.');
+        }
+        resetSessionId = await authSessionId(client, session) ?? undefined;
+        if (!resetSessionId) throw new AuthActionError('Could not verify your session. Try again.');
+      }
+      const redirectTo = await redirectFor('recovery', session ? null : invite ?? null, authTask, resetSessionId);
+      await verifyReader();
       const { error } = await client.auth.resetPasswordForEmail(
-        normalizeEmail(email),
-        { redirectTo: await redirectFor('recovery', invite ?? null, authTask) },
+        address,
+        { redirectTo },
       );
       if (error) throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
     }),

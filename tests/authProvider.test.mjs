@@ -6,7 +6,7 @@ import * as flow from '../apps/mintea/lib/authFlow.ts';
 import * as boundaries from '../apps/mintea/lib/authSession.ts';
 import * as assurance from '../apps/mintea/lib/assuranceState.ts';
 
-const knownSession = (id) => ({ user: { id }, access_token: `header.${Buffer.from(JSON.stringify({ sub: id, session_id: `${id}-session` })).toString('base64url')}.signature` });
+const knownSession = (id) => ({ user: { id, email: `${id}@example.test` }, access_token: `header.${Buffer.from(JSON.stringify({ sub: id, session_id: `${id}-session` })).toString('base64url')}.signature` });
 const source = new URL('../apps/mintea/lib/auth.tsx', import.meta.url);
 const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
   fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -19,7 +19,7 @@ function webProvider(path, first, callback) {
   const slots = [];
   const calls = [];
   const browser = {
-    location: { href: `https://example.test${path}`, pathname: path.split('?')[0] },
+    location: { origin: 'https://example.test', href: `https://example.test${path}`, pathname: path.split('?')[0] },
     history: { replaceState(_state, _title, url) { browser.location.href = `https://example.test${url}`; } },
     addEventListener(name, listener) { listeners.set(name, listener); },
     removeEventListener(name) { listeners.delete(name); },
@@ -41,6 +41,7 @@ function webProvider(path, first, callback) {
       return { error: null, data: { session: callback } };
     },
     signOut: async () => assert.fail('offline sign-out should not contact the server'),
+    resetPasswordForEmail: async (email, options) => { calls.push([email, options.redirectTo]); return { error: null }; },
     mfa: { getAuthenticatorAssuranceLevel: async () => ({}) },
   } };
   function memo(create, deps) {
@@ -97,13 +98,14 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test('browser recovery removes the code before exchange and keeps financial requests blocked', async () => {
   const first = knownSession('first');
-  const returned = knownSession('return');
-  const view = webProvider('/reset-password?flow=recovery&code=fixture-code', first, returned);
+  const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
+  const view = webProvider(`/reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`, first, first);
+  view.items.set('mintea.auth-signed-in-reset', JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 1000 }));
   assert.equal(view.render().isLoading, true);
   await tick();
   const auth = view.render();
   assert.deepEqual(view.calls, [['fixture-code', 'https://example.test/reset-password?flow=recovery']]);
-  assert.equal(auth.session.user.id, 'return');
+  assert.equal(auth.session.user.id, 'first');
   assert.equal(auth.isRecoveringPassword, true);
   assert.equal(auth.queryViewer, null);
   await assert.rejects(auth.client.accessToken(), /session changed/);
@@ -122,9 +124,50 @@ test('the provider retires an old data client and can clear current credentials 
   view.signIn(next);
   const current = view.render();
   assert.equal(await current.client.accessToken(), next.access_token);
+  view.items.set(`${view.key}-code-verifier`, 'pending-verifier');
+  view.items.set('mintea.auth-signed-in-reset', 'pending-reset');
   view.disconnect();
   await current.signOut();
   assert.equal(view.render().session, null);
   assert.equal(view.items.has(view.key), false);
+  assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+  assert.equal(view.items.has('mintea.auth-signed-in-reset'), false);
   await assert.rejects(current.client.accessToken(), /session changed/);
+});
+
+test('a signed-in reset requires the current verified email and attaches a session-bound attempt', async () => {
+  const first = knownSession('first');
+  const view = webProvider('/settings', first);
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const current = view.render();
+  await assert.rejects(current.requestPasswordReset('someone-else@example.test'), /email address on your Mintea account/);
+  assert.deepEqual(view.calls, []);
+  await current.requestPasswordReset(' First@example.test ');
+  const [[email, href]] = view.calls;
+  assert.equal(email, 'first@example.test');
+  const url = new URL(href);
+  assert.equal(url.pathname, '/reset-password');
+  const attempt = url.searchParams.get('attempt');
+  assert.ok(attempt.startsWith(flow.SIGNED_IN_RESET_PREFIX));
+  const stored = view.items.get('mintea.auth-signed-in-reset');
+  assert.ok(flow.matchesSignedInReset(stored, attempt, 'first-session', Date.now()));
+  assert.equal(href.includes('first-session'), false);
+  view.store(knownSession('next'));
+  await assert.rejects(current.requestPasswordReset('first@example.test'), /session changed/);
+  assert.equal(view.calls.length, 1);
+});
+
+test('a signed-in reset link cannot exchange under a different browser session', async () => {
+  const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
+  const view = webProvider(`/reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`, knownSession('next'), knownSession('first'));
+  view.items.set('mintea.auth-signed-in-reset', JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 1000 }));
+  view.render();
+  await tick();
+  const auth = view.render();
+  assert.equal(auth.session.user.id, 'next');
+  assert.equal(auth.isRecoveringPassword, false);
+  assert.deepEqual(view.calls, []);
 });

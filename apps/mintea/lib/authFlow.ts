@@ -75,6 +75,7 @@ export const MIN_PASSWORD_LENGTH = 8;
 export const CONFIRMATION_RESEND_DELAY_MS = 60_000;
 export const AUTH_INTENT_TTL_MS = 60 * 60 * 1000;
 export const RECOVERY_INVITE_TTL_MS = 15 * 60 * 1000;
+export const SIGNED_IN_RESET_PREFIX = 'signed-in.';
 
 export type AuthFlow = 'signup' | 'oauth' | 'recovery';
 
@@ -345,6 +346,17 @@ export function cleanAuthReturn(href: string): string {
 export type AuthIntent = { flow: AuthFlow; attempt: string; invite: string; expiresAt: number };
 
 export type AuthTaskIntent = { flow: AuthFlow; attempt: string; path: AccountPath; expiresAt: number };
+
+export function matchesSignedInReset(raw: string | null, attempt: string, sessionId: string | null, now: number): boolean {
+  if (!raw || !sessionId) return false;
+  try {
+    const intent: { attempt?: unknown; sessionId?: unknown; expiresAt?: unknown } | null = JSON.parse(raw);
+    return intent?.attempt === attempt && intent.sessionId === sessionId &&
+      typeof intent.expiresAt === 'number' && intent.expiresAt > now;
+  } catch {
+    return false;
+  }
+}
 
 export function readRecoveryRecord(raw: string | null, userId: string, sessionId: string | null, now: number) {
   if (!raw || !sessionId) return null;

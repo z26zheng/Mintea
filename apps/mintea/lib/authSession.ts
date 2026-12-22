@@ -74,9 +74,8 @@ export function storedAccessToken(serialized: string | null): string | null {
 /** A retryable auth error can leave a session on disk. Forget only the attempted session. */
 export async function forgetLocalSession(storage: LocalStorage, key: string, expectedToken: string | undefined) {
   const token = storedAccessToken(await storage.getItem(key));
-  if (!token) return true;
-  if (token !== expectedToken) return false;
-  await storage.removeItem(key);
+  if (token && token !== expectedToken) return false;
+  if (token) await storage.removeItem(key);
   await storage.removeItem(`${key}-code-verifier`);
   return storedAccessToken(await storage.getItem(key)) === null;
 }
