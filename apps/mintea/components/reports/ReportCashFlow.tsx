@@ -1,9 +1,10 @@
 import { useEffect, useId, useState } from 'react';
-import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { G as Group, Path, Rect } from 'react-native-svg';
 import { formatMoney, type ReportCashFlow as CashFlow, type ReportFlowLane } from '@mintea/core';
 
 import { useTheme } from '../../lib/theme';
+import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { SpendingTransactions } from '../SpendingTransactions';
 import { Card, DecorativeIcon, Money } from '../ui';
 
@@ -12,12 +13,14 @@ type DrawnLane = KeyedLane & { y: number; middleY: number; height: number; marke
 
 const MARKER_SIZE = 20;
 const MARKER_STEP = 24;
+const SELECTION_MS = 160;
+const webColorMotion = 'web:motion-safe:transition-colors web:motion-safe:duration-150';
 const muted = 'text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 
 const PALETTE = {
   light: {
-    inflows: ['#00774F', '#008078', '#3C8373', '#426F8A'],
-    outflows: ['#337B77', '#5468A2', '#75679B', '#547E8E'],
+    inflows: ['#00774F', '#18746C', '#396F5E', '#3B6580'],
+    outflows: ['#30756D', '#4B609A', '#705E9A', '#496E81'],
     credit: '#866115',
     reversal: '#926047',
     surplus: '#00774F',
@@ -73,15 +76,48 @@ function layoutLanes(lanes: KeyedLane[], height: number, scale: number, gap: num
   });
 }
 
-function LaneMarker({ number, color }: Pick<KeyedLane, 'number' | 'color'>) {
+function LaneMarker({ number, color, selected = false }: Pick<KeyedLane, 'number' | 'color'> & { selected?: boolean }) {
+  const { isDark } = useTheme();
+  const darkInk = selected ? isDark : !isDark;
   return (
     <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      className="h-5 w-5 shrink-0 items-center justify-center rounded-md border bg-white dark:bg-ink-900"
-      style={{ borderColor: color }}>
-      <Text allowFontScaling={false} className="text-[11px] font-semibold tabular-nums leading-[13px] text-ink-900 dark:text-ink-50">
+      className="h-5 w-5 shrink-0 items-center justify-center rounded-md border"
+      style={{ borderColor: color, backgroundColor: selected ? color : color + (isDark ? '29' : '15') }}>
+      <Text allowFontScaling={false} className="text-[11px] font-bold tabular-nums leading-[13px]"
+        style={{ color: darkInk ? '#17221E' : '#FFFFFF' }}>
         {number}
       </Text>
     </View>
+  );
+}
+
+/** One composited fade on native, with the band path fixed throughout. */
+function NativeLaneHighlight({ d, color, width, height, motion }: {
+  d: string;
+  color: string;
+  width: number;
+  height: number;
+  motion: boolean;
+}) {
+  const [opacity] = useState(() => new Animated.Value(motion ? 0 : 1));
+  useEffect(() => {
+    if (!motion) {
+      opacity.setValue(1);
+      return;
+    }
+    const animation = Animated.timing(opacity, {
+      toValue: 1, duration: SELECTION_MS, easing: Easing.out(Easing.quad), useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [motion, opacity]);
+
+  return (
+    <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, opacity }}>
+      <Svg width={width} height={height}>
+        <Path d={d} fill={color} fillOpacity={0.9} />
+      </Svg>
+    </Animated.View>
   );
 }
 
@@ -108,6 +144,8 @@ function FlowGraphic({
   choose: (id: string) => void;
   dark: boolean;
 }) {
+  const web = Platform.OS === 'web';
+  const motion = useMotionAllowed(width >= 120, true);
   const readableWidth = width / fontScale;
   const mostLanes = Math.max(inflows.length, outflows.length);
   const height = Math.max(readableWidth >= 560 ? 192 : 122, mostLanes * MARKER_STEP + 8);
@@ -128,52 +166,75 @@ function FlowGraphic({
     ...from.map((point) => ({ ...point, x: startX, right: false })),
     ...to.map((point) => ({ ...point, x: endX, right: true })),
   ];
-  const ribbonOpacity = (point: DrawnLane) => selected === point.lane.id ? 0.94 : selected ? 0.20 : dark ? 0.52 : 0.44;
+  const bands = [
+    ...from.map((point) => ({ point, d: ribbon(startX + nodeWidth, middle - centerWidth / 2, point.y, point.middleY, point.height) })),
+    ...to.map((point) => ({ point, d: ribbon(middle + centerWidth / 2, endX, point.middleY, point.y, point.height) })),
+  ];
+  const nativeHighlight = web ? undefined : bands.find(({ point }) => selected === point.lane.id);
+  const restOpacity = dark ? 0.72 : 0.78;
+  const ribbonOpacity = (point: DrawnLane) => selected === point.lane.id
+    ? (web ? 0.97 : restOpacity)
+    : selected ? 0.46 : restOpacity;
+  const fillTransition = motion && web ? 'fill-opacity ' + SELECTION_MS + 'ms ease-out' : undefined;
 
-  // react-native-svg forwards native responder props to the DOM when a
-  // web path has onPress. Native SVG nodes use click events directly on web.
+  // SVG pointer targets are paired with the keyboard-accessible breakdown rows.
+  // On web use DOM handlers to avoid forwarding native responder props.
   const drawRibbon = (point: DrawnLane, d: string) => {
     const props = { d, fill: point.color, fillOpacity: ribbonOpacity(point) };
     const press = point.lane.transactions.length ? () => choose(point.lane.id) : undefined;
-    return Platform.OS === 'web'
-      ? <path key={point.lane.id} {...props} onClick={press} style={press ? { cursor: 'pointer' } : undefined} />
+    return web
+      ? <path key={point.lane.id} {...props} onClick={press} style={{ transition: fillTransition, cursor: press ? 'pointer' : undefined }} />
       : <Path key={point.lane.id} {...props} onPress={press} />;
   };
 
   return (
     <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <Svg width={width} height={height}>
-        {from.map((point) => drawRibbon(point,
-          ribbon(startX + nodeWidth, middle - centerWidth / 2, point.y, point.middleY, point.height)))}
-        {to.map((point) => drawRibbon(point,
-          ribbon(middle + centerWidth / 2, endX, point.middleY, point.y, point.height)))}
+        {bands.map(({ point, d }) => drawRibbon(point, d))}
         <Rect x={middle - centerWidth / 2} y={(height - scale * volume) / 2}
           width={centerWidth} height={scale * volume} rx={2} fill={dark ? '#78A997' : '#357E70'} />
         {endpoints.map((point) => {
-          const opacity = selected && selected !== point.lane.id ? 0.5 : 1;
+          const active = selected === point.lane.id;
+          const opacity = selected && !active ? 0.63 : 1;
           const nodeY = point.y + point.height / 2;
           const nodeX = point.right ? point.x + nodeWidth : point.x;
           const direction = point.right ? 1 : -1;
           const props = { fill: point.color, fillOpacity: opacity,
             x: point.x, y: point.y, width: nodeWidth, height: point.height, rx: 2 };
           const press = point.lane.transactions.length ? () => choose(point.lane.id) : undefined;
+          const markerHitArea = { x: point.right ? width - rail : 0, y: point.markerY - MARKER_STEP / 2,
+            width: rail, height: MARKER_STEP, fill: 'transparent' };
+          const leader = { d: `M ${nodeX} ${nodeY} L ${nodeX + direction * 8} ${point.markerY}`,
+            fill: 'none', stroke: point.color, strokeOpacity: opacity, strokeWidth: active ? 2 : 1.25 };
           return (
             <Group key={point.lane.id}>
-              <Path d={`M ${nodeX} ${nodeY} L ${nodeX + direction * 8} ${point.markerY}`} fill="none"
-                stroke={point.color} strokeOpacity={opacity} strokeWidth={1} />
-              {Platform.OS === 'web'
-                ? <rect {...props} onClick={press} style={press ? { cursor: 'pointer' } : undefined} />
-                : <Rect {...props} onPress={press} />}
+              {web ? (
+                <>
+                  <path {...leader} style={{ transition: motion ? 'stroke-opacity ' + SELECTION_MS + 'ms ease-out' : undefined }} />
+                  <rect {...props} onClick={press} style={{ transition: fillTransition, cursor: press ? 'pointer' : undefined }} />
+                  {press ? <rect {...markerHitArea} onClick={press} style={{ cursor: 'pointer' }} /> : null}
+                </>
+              ) : (
+                <>
+                  <Path {...leader} />
+                  <Rect {...props} onPress={press} />
+                  {press ? <Rect {...markerHitArea} onPress={press} /> : null}
+                </>
+              )}
             </Group>
           );
         })}
       </Svg>
+      {nativeHighlight ? (
+        <NativeLaneHighlight key={nativeHighlight.point.lane.id} d={nativeHighlight.d}
+          color={nativeHighlight.point.color} width={width} height={height} motion={motion} />
+      ) : null}
       {endpoints.map((point) => (
         <View key={point.lane.id} pointerEvents="none"
           className={`absolute items-center gap-1 ${point.right ? 'flex-row' : 'flex-row-reverse'}`}
           style={{ top: point.markerY - MARKER_SIZE / 2, height: MARKER_SIZE,
             ...(point.right ? { right: 5 } : { left: 5 }), width: rail - 13 }}>
-          <LaneMarker number={point.number} color={point.color} />
+          <LaneMarker number={point.number} color={point.color} selected={selected === point.lane.id} />
           {showNames ? <Text numberOfLines={1} className={`min-w-0 flex-1 text-xs font-medium text-ink-800 dark:text-ink-100 ${point.right ? '' : 'text-right'}`}>
             {laneName(point.lane)}
           </Text> : null}
@@ -213,12 +274,12 @@ function LaneList({
               accessibilityState={{ expanded }}
               accessibilityLabel={`${name}, ${amount} ${side === 'in' ? 'in' : 'out'}, ${lane.transactions.length} posted ${lane.transactions.length === 1 ? 'entry' : 'entries'}`}
               onPress={() => choose(lane.id)}
-              className={`min-h-12 flex-row items-center gap-2 rounded-lg px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${expanded
-                ? 'bg-mint-50 dark:bg-mint-950/70' : 'hover:bg-ink-50 dark:hover:bg-ink-800/60'}`}>
-              <LaneMarker number={point.number} color={point.color} />
+              className={`min-h-12 flex-row items-center gap-2 rounded-lg border-l-[3px] px-2 py-2 ${webColorMotion} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${expanded
+                ? 'bg-ink-50 dark:bg-ink-800/70' : 'hover:bg-ink-50 dark:hover:bg-ink-800/60'}`} style={{ borderLeftColor: expanded ? point.color : 'transparent' }}>
+              <LaneMarker number={point.number} color={point.color} selected={expanded} />
               <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                 <View className="min-w-0 max-w-full shrink">
-                  <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{name}</Text>
+                  <Text className={`text-sm text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${expanded ? 'font-semibold' : 'font-medium'}`}>{name}</Text>
                   {lane.groupedCount ? <Text className={muted}>{lane.groupedCount} groups</Text> : null}
                 </View>
                 <Money cents={lane.amountCents} currency={currency} size="sm" />
@@ -250,21 +311,21 @@ export function ReportCashFlow({
   const palette = isDark ? PALETTE.dark : PALETTE.light;
   const [width, setWidth] = useState(0);
   const [chosen, setChosen] = useState<{ id: string; from: 'chart' | 'list' } | null>(null);
-  const activeInflow = flow?.inflows.find(({ id }) => id === chosen?.id);
-  const activeLane = activeInflow ?? flow?.outflows.find(({ id }) => id === chosen?.id);
-  const selected = activeLane?.id ?? null;
-  const evidenceByChart = !!activeLane && chosen?.from === 'chart';
+  const inflows = keyLanes(flow?.inflows ?? [], 0, palette);
+  const outflows = keyLanes(flow?.outflows ?? [], inflows.length, palette);
+  const activeInflow = inflows.find(({ lane }) => lane.id === chosen?.id);
+  const activePoint = activeInflow ?? outflows.find(({ lane }) => lane.id === chosen?.id);
+  const selected = activePoint?.lane.id ?? null;
+  const evidenceByChart = !!activePoint && chosen?.from === 'chart';
   const readableWidth = width / fontScale;
   function choose(id: string, from: 'chart' | 'list') {
     setChosen((current) => current?.id === id && (from === 'list' || current.from === from) ? null : { id, from });
   }
   useEffect(() => {
     if (Platform.OS === 'web' && evidenceByChart) {
-      document.getElementById(`${evidenceId}-heading`)?.scrollIntoView({ block: 'nearest' });
+      document.getElementById(`${evidenceId}-heading`)?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     }
   }, [evidenceByChart, evidenceId, selected]);
-  const inflows = keyLanes(flow?.inflows ?? [], 0, palette);
-  const outflows = keyLanes(flow?.outflows ?? [], inflows.length, palette);
   const shortfall = inflows.find(({ lane }) => lane.kind === 'deficit');
   const balance = shortfall ?? outflows.find(({ lane }) => lane.kind === 'surplus');
   const sideBySide = readableWidth >= 560;
@@ -302,7 +363,7 @@ export function ReportCashFlow({
             </View>
             {width >= 120 ? <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
               className="px-3.5 text-xs text-ink-600 dark:text-ink-300">
-              Wider bands show larger amounts. Match the numbers to the breakdown below.
+              Wider bands show larger amounts. Select a posted band or its matching breakdown row for details.
             </Text> : null}
           </View>
           {balance ? (
@@ -317,16 +378,22 @@ export function ReportCashFlow({
               </View>
             </View>
           ) : null}
-          {evidenceByChart && activeLane ? (
+          {evidenceByChart && activePoint ? (
             <View nativeID={evidenceId} className="overflow-hidden rounded-xl border border-ink-100 dark:border-ink-800">
-              <View nativeID={`${evidenceId}-heading`} className="flex-row flex-wrap items-baseline justify-between gap-2 px-3 py-2">
-                <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">{activeLane.label}</Text>
+              <View nativeID={`${evidenceId}-heading`} className="flex-row flex-wrap items-baseline justify-between gap-2 border-l-[3px] bg-ink-50 px-3 py-2 dark:bg-ink-800/70"
+                style={{ borderLeftColor: activePoint.color }}>
+                <View className="min-w-0 max-w-full shrink flex-row items-center gap-2">
+                  <LaneMarker number={activePoint.number} color={activePoint.color} selected />
+                  <Text accessibilityRole="header" aria-level={3} className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                    {activePoint.lane.label}
+                  </Text>
+                </View>
                 <View className="max-w-full flex-row flex-wrap items-baseline gap-x-2">
                   <Text className="text-xs text-ink-600 dark:text-ink-300">{activeInflow ? 'Money in' : 'Money out'}</Text>
-                  <Money cents={activeLane.amountCents} currency={currency} size="sm" />
+                  <Money cents={activePoint.lane.amountCents} currency={currency} size="sm" />
                 </View>
               </View>
-              <SpendingTransactions key={activeLane.id} transactions={activeLane.transactions} showContext currency={currency} />
+              <SpendingTransactions key={activePoint.lane.id} transactions={activePoint.lane.transactions} showContext currency={currency} />
             </View>
           ) : null}
           <View className={`gap-4 ${sideBySide ? 'flex-row items-start' : ''}`}>

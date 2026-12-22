@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { formatMoney, formatSignedChange } from '../packages/core/src/domain/money.ts';
 
-function cashFlowPresentation(initialScale = 1) {
+function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false, motion = false } = {}) {
   const fileName = 'ReportCashFlow.tsx';
   const source = readFileSync(new URL(`../apps/mintea/components/reports/${fileName}`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
@@ -16,23 +16,37 @@ function cashFlowPresentation(initialScale = 1) {
   const endpoints = [];
   let index = 0;
   let fontScale = initialScale;
-  let graphic;
+  const graphics = [];
+  const markerStyles = [];
+  const animations = [];
   let layout;
   const pass = ({ children }) => children;
   const empty = () => null;
+  const NativePath = () => null;
+  const NativeRect = () => null;
+  function svgShapes(children) {
+    return [children].flat(Infinity).filter(Boolean).flatMap((child) => [child, ...svgShapes(child.props?.children)]);
+  }
   const modules = {
     react: {
-      useEffect() {},
+      useEffect(run) { if (platform !== 'web') run(); },
       useId: () => 'flow-evidence',
-      useState(initial) { const slot = index++; if (!(slot in state)) state[slot] = initial;
+      useState(initial) { const slot = index++; if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
         return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }]; },
     },
     'react-native': {
-      Platform: { OS: 'web' },
+      Platform: { OS: platform },
+      Animated: {
+        View: pass,
+        Value: class { constructor(value) { this.value = value; } setValue(value) { this.value = value; } },
+        timing: (_opacity, options) => ({ start: () => animations.push(options), stop() {} }),
+      },
+      Easing: { quad: 'quad', out: (value) => value },
       useWindowDimensions: () => ({ fontScale }),
       View: ({ children, onLayout, nativeID, pointerEvents, style, className, 'aria-hidden': hidden }) => {
         if (onLayout) layout = onLayout;
         if (pointerEvents === 'none') endpoints.push(style);
+        if (hidden && style?.borderColor) markerStyles.push(style);
         return createElement('div', { id: nativeID, style, className, 'aria-hidden': hidden }, children);
       },
       Text: ({ children, numberOfLines, 'aria-hidden': hidden }) =>
@@ -40,7 +54,7 @@ function cashFlowPresentation(initialScale = 1) {
       Pressable: (props) => {
         actions.set(props.accessibilityLabel, props.onPress);
         return createElement('button', {
-          className: props.className,
+          className: props.className, style: props.style,
           'aria-label': props.accessibilityLabel, 'aria-expanded': props['aria-expanded'], 'aria-controls': props['aria-controls'],
         }, props.children);
       },
@@ -48,15 +62,20 @@ function cashFlowPresentation(initialScale = 1) {
     'react-native-svg': {
       __esModule: true,
       default: ({ width, height, children }) => {
-        graphic = { width, height, ribbons: children.flat(Infinity).filter(({ type }) => type === 'path') };
+        const shapes = svgShapes(children);
+        graphics.push({ width, height,
+          ribbons: shapes.filter(({ type, props }) => (type === 'path' || type === NativePath) && props.d?.endsWith(' Z')),
+          markerTargets: shapes.filter(({ type, props }) => (type === 'rect' || type === NativeRect) && props.fill === 'transparent'),
+        });
         return null;
       },
       G: pass,
-      Path: empty,
-      Rect: empty,
+      Path: NativePath,
+      Rect: NativeRect,
     },
     '@mintea/core': { formatMoney },
-    '../../lib/theme': { useTheme: () => ({ colors: {}, isDark: false }) },
+    '../../lib/theme': { useTheme: () => ({ colors: {}, isDark: dark }) },
+    '../../lib/useMotionAllowed': { useMotionAllowed: (enabled) => enabled && motion },
     '../SpendingTransactions': { SpendingTransactions: ({ transactions, currency }) => `${transactions.map(({ id }) => id).join(", ")} in ${currency}` },
     '../ui': { Card: pass, DecorativeIcon: empty, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
   };
@@ -67,13 +86,16 @@ function cashFlowPresentation(initialScale = 1) {
     render(flow) {
       index = 0;
       endpoints.length = 0;
+      graphics.length = 0;
+      markerStyles.length = 0;
+      animations.length = 0;
       actions.clear();
       return renderToStaticMarkup(createElement(exports.ReportCashFlow, { flow, currency: 'USD' }));
     },
     measure: (width) => layout({ nativeEvent: { layout: { width } } }),
     fontScale: (next) => { fontScale = next; },
-    graphic: () => graphic,
-    actions, endpoints,
+    graphic: () => graphics[0],
+    graphics, markerStyles, animations, actions, endpoints,
   };
 }
 
@@ -93,14 +115,69 @@ test('cash-flow rows disclose inline evidence and chart ribbons disclose evidenc
 
   measure(322);
   render(flow);
-  const { ribbons } = graphic();
+  const { ribbons, markerTargets } = graphic();
   assert.equal(ribbons[0].props.onClick, undefined);
-  ribbons[1].props.onClick();
+  assert.equal(markerTargets.length, 1);
+  markerTargets[0].props.onClick();
   const chartEvidence = render(flow);
   assert.match(chartEvidence, /id="flow-evidence".*Groceries.*Money out.*grocery-receipt in USD.*Posted inflows/);
   assert.equal(chartEvidence.match(/grocery-receipt/g).length, 1);
   actions.get('Groceries, $30.50 out, 1 posted entry')();
   assert.doesNotMatch(render(flow), /grocery-receipt/);
+});
+
+function selectableFlow() {
+  const lane = (id, kind, label, amountCents, transactions) => ({ id, kind, label, amountCents, transactions });
+  return {
+    grossInCents: 10_000, grossOutCents: 8_900, volumeCents: 10_000, netCents: 1_100,
+    inflows: [lane('pay', 'income', 'Pay', 10_000, [{ id: 'paycheck' }])],
+    outflows: [lane('rent', 'expense', 'Rent', 8_900, [{ id: 'rent-receipt' }]),
+      lane('surplus', 'surplus', 'Cash flow surplus', 1_100, [])],
+  };
+}
+
+test('selected cash-flow bands and breakdown markers share one color and preserve the quantitative paths', () => {
+  for (const dark of [false, true]) {
+    for (const motion of [false, true]) {
+      const chart = cashFlowPresentation(1, { dark, motion });
+      const flow = selectableFlow();
+      chart.render(flow);
+      chart.measure(252);
+      chart.render(flow);
+      const original = chart.graphic().ribbons.map(({ props }) => props);
+      assert.ok(original.every(({ fillOpacity }) => fillOpacity >= 0.72));
+      assert.equal(chart.graphic().markerTargets.length, 2);
+      chart.actions.get('Rent, $89.00 out, 1 posted entry')();
+      const selected = chart.render(flow);
+      const updated = chart.graphic().ribbons.map(({ props }) => props);
+      assert.deepEqual(updated.map(({ d }) => d), original.map(({ d }) => d));
+      assert.ok(updated[1].fillOpacity > original[1].fillOpacity);
+      assert.ok(updated[0].fillOpacity < original[0].fillOpacity);
+      assert.equal(updated[1].style.transition, motion ? 'fill-opacity 160ms ease-out' : undefined);
+      assert.deepEqual(chart.markerStyles.filter(({ backgroundColor }) => backgroundColor === updated[1].fill),
+        [{ borderColor: updated[1].fill, backgroundColor: updated[1].fill },
+          { borderColor: updated[1].fill, backgroundColor: updated[1].fill }]);
+      assert.match(selected, new RegExp('border-left-color:' + updated[1].fill));
+      assert.match(selected, /aria-expanded="true".*rent-receipt in USD/);
+      assert.match(selected, /Cash flow surplus.*\$11\.00/);
+    }
+  }
+});
+
+test('native cash flow fades a fixed-path highlight with one native driver and honors reduced motion', () => {
+  for (const motion of [false, true]) {
+    const chart = cashFlowPresentation(1, { platform: 'ios', motion });
+    const flow = selectableFlow();
+    chart.render(flow);
+    chart.measure(252);
+    chart.render(flow);
+    const path = chart.graphic().ribbons[1].props.d;
+    chart.actions.get('Rent, $89.00 out, 1 posted entry')();
+    chart.render(flow);
+    assert.equal(chart.graphic().ribbons[1].props.d, path);
+    assert.equal(chart.graphics[1].ribbons[0].props.d, path);
+    assert.deepEqual(chart.animations, motion ? [{ toValue: 1, duration: 160, easing: 'quad', useNativeDriver: true }] : []);
+  }
 });
 
 test('phone-width cash flow matches every band to an exact, wrapping breakdown row', () => {
@@ -125,7 +202,7 @@ test('phone-width cash flow matches every band to an exact, wrapping breakdown r
     assert.equal(chart.graphic().width, width);
     assert.equal(chart.graphic().ribbons.length, 9);
     assert.equal(chart.endpoints.length, 9);
-    assert.match(phone, /Match the numbers to the breakdown below/);
+    assert.match(phone, /Select a posted band or its matching breakdown row/);
     assert.doesNotMatch(phone, /data-direct-label/);
     assert.doesNotMatch(phone, /class="gap-4 flex-row items-start"/);
     assert.match(phone, /aria-label="A merchant with a long descriptive name out, \$89\.00 out, 1 posted entry"/);
