@@ -212,7 +212,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
   return (
     <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
       <View className="w-full max-w-md self-center gap-4 px-6 py-12">
-        <Text ref={heading} accessibilityRole="header" tabIndex={-1}
+        <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1}
           className="text-2xl font-semibold tracking-tight text-ink-950 dark:text-ink-50">
           {confirm ? 'Sign out of Mintea?' : 'Could not verify account access.'}
         </Text>
