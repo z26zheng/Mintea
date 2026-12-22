@@ -27,7 +27,7 @@ import {
 } from '../../lib/overview';
 import { useRecurringBills } from '../../lib/recurringBills';
 import { usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
-import { Button, Card, ErrorNotice, IconButton, Screen, Skeleton } from '../../components/ui';
+import { Button, Card, ErrorNotice, IconButton, Screen, Skeleton, Title } from '../../components/ui';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { overviewCardsForActivity, overviewRowLayout, overviewRows, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
 import { useOverviewLayout } from '../../components/overview/OverviewLayoutEditor';
@@ -86,7 +86,12 @@ export default function Dashboard() {
     return (
       <Screen scroll maxWidth="6xl">
         <View className="mx-4 mt-8 gap-5">
-          <Skeleton className="h-10 w-52" />
+          <View className="gap-1">
+            <Title>Overview</Title>
+            <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
+              Loading overview…
+            </Text>
+          </View>
           <Card><BusyPanel /><Skeleton className="m-5 h-48" /></Card>
           <Card><BusyPanel /></Card>
         </View>
@@ -415,7 +420,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
             </View>
           ) : null}
           <View className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}>
-            {!prefs.ready || !privacy.ready ? <Card><BusyPanel /></Card> : !details ? (
+            {!prefs.ready || !privacy.ready ? (
+              <Card>
+                <Text role="status" accessibilityLiveRegion="polite" className="px-5 pt-5 text-sm text-ink-600 dark:text-ink-300">
+                  Loading overview preferences…
+                </Text>
+                <BusyPanel />
+              </Card>
+            ) : !details ? (
               <PrivateOverview visible={visible} month={monthName} currency={currency} width={layoutWidth} reveal={reveal}
                 budget={periodError || budgetQueries.some(unavailableRead) ? 'unavailable'
                   : period.isFetching || period.isPending || budgetQueries.some((query) => query.isFetching || query.isPending) ? 'checking'

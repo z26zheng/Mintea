@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
-import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useEffect, useId, useRef, useState, type ComponentProps } from 'react';
+import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
-import { SceneModal } from '../SceneModal';
+import { DialogFocusReturn } from '../DialogFocusReturn';
+import { PickerBackdrop, PickerModal } from '../PickerModal';
 import { useTheme } from '../../lib/theme';
 import {
   DEFAULT_OVERVIEW, moveOverviewCard, overviewStorageKey, parseOverviewLayout, toggleOverviewCard,
@@ -41,22 +41,22 @@ export function useOverviewLayout(userId: string) {
   const ready = saved?.key === key;
   const layout = ready ? saved.layout : DEFAULT_OVERVIEW;
 
-  function close() {
-    setEditing(false);
-    if (Platform.OS === 'web') requestAnimationFrame(() => trigger.current?.focus());
-  }
+  const close = () => setEditing(false);
   return {
     trigger,
     layout,
     ready,
     edit: () => setEditing(true),
     editor: editing && ready ? (
-      <LayoutEditor key={key} layout={layout} close={close}
-        save={async (next) => {
-          await AsyncStorage.setItem(key, JSON.stringify(next));
-          setSaved({ key, layout: next });
-          close();
-        }} />
+      <>
+        <DialogFocusReturn fallback={trigger} />
+        <LayoutEditor key={key} layout={layout} close={close}
+          save={async (next) => {
+            await AsyncStorage.setItem(key, JSON.stringify(next));
+            setSaved({ key, layout: next });
+            close();
+          }} />
+      </>
     ) : null,
   };
 }
@@ -65,7 +65,9 @@ function LayoutEditor({ layout, close, save }: {
   layout: OverviewLayout; close: () => void; save: (next: OverviewLayout) => Promise<void>;
 }) {
   const { colors } = useTheme();
-  const initial = useRef<View>(null);
+  const heading = useRef<Text>(null);
+  const headingId = useId();
+  const web = Platform.OS === 'web';
   const [draft, setDraft] = useState(layout);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -83,22 +85,31 @@ function LayoutEditor({ layout, close, save }: {
     setAnnouncement(`${CARDS[id].title} ${next.hidden.includes(id) ? 'hidden' : 'shown'}.`);
   }
   return (
-    <SceneModal visible transparent animationType="none"
-      onShow={() => { if (Platform.OS === 'web') requestAnimationFrame(() => initial.current?.focus()); }}
+    <PickerModal visible transparent animationType="none" surface="bg-black/40"
+      {...(web ? { 'aria-labelledby': headingId } : {})}
+      onShow={() => {
+        requestAnimationFrame(() => {
+          if (!heading.current) return;
+          if (web) heading.current.focus();
+          else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+        });
+      }}
       onRequestClose={() => { if (!busy) close(); }}>
-      <SafeAreaView className="flex-1 items-center justify-end bg-black/40 sm:justify-center">
-        <Pressable accessible={false} tabIndex={-1} onPress={close} disabled={busy} className="absolute inset-0" />
-        <View accessibilityViewIsModal className="max-h-[94%] w-full max-w-[490px] overflow-hidden rounded-t-[28px] bg-white dark:bg-ink-900 sm:rounded-[28px]">
+      <View className={`min-h-0 flex-1 items-center justify-end sm:justify-center ${web ? 'bg-black/40' : ''}`}>
+        <PickerBackdrop onPress={() => { if (!busy) close(); }} />
+        <View accessibilityViewIsModal className="min-h-0 max-h-[94%] w-full max-w-[490px] overflow-hidden rounded-t-[28px] bg-white dark:bg-ink-900 sm:rounded-[28px]">
           <View className="flex-row items-center gap-3 px-5 pb-1 pt-5 sm:px-6">
             <View className="min-w-0 flex-1">
-              <Text accessibilityRole="header" aria-level={2} className="text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-white">Edit overview</Text>
+              <Text ref={heading} nativeID={headingId} tabIndex={web ? -1 : undefined} accessibilityRole="header" aria-level={2}
+                className="text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-white">Edit overview</Text>
             </View>
-            <IconButton ref={initial} label="Close overview editor" name="close" onPress={close} disabled={busy} />
+            <IconButton label="Close overview editor" name="close" onPress={close} disabled={busy} />
           </View>
-          <Text className="px-5 pb-4 text-sm leading-5 text-ink-600 dark:text-ink-300 sm:px-6">
-            Move or hide cards for this account on this device.
-          </Text>
-          <ScrollView showsVerticalScrollIndicator={false} className="shrink px-3 sm:px-4">
+          <ScrollView showsVerticalScrollIndicator={false} className="min-h-0 shrink"
+            contentContainerClassName="px-3 sm:px-4">
+            <Text className="px-2 pb-4 text-sm leading-5 text-ink-600 dark:text-ink-300">
+              Move or hide cards for this account on this device.
+            </Text>
             {rows.map((id, index) => {
               const hidden = draft.hidden.includes(id);
               const last = !hidden && visible.length === 1;
@@ -145,7 +156,7 @@ function LayoutEditor({ layout, close, save }: {
             </View>
           </View>
         </View>
-      </SafeAreaView>
-    </SceneModal>
+      </View>
+    </PickerModal>
   );
 }

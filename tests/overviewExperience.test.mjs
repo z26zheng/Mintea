@@ -13,12 +13,13 @@ import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dat
 import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
+import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
 
 const account = (id, extra = {}) => ({ id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
 const pass = ({ children }) => children;
 const empty = () => null;
 
-function loadOverview(file, modules) {
+function loadOverview(file, modules, globals = {}) {
   const source = readFileSync(new URL(`../apps/mintea/components/overview/${file}`, import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source, {
     fileName: file, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -26,9 +27,62 @@ function loadOverview(file, modules) {
   const require = createRequire(import.meta.url);
   const exports = {};
   if (file === 'TrendPanel.tsx') modules['../../lib/useMotionAllowed'] = loadMotionHook({ react: require('react'), ...modules });
-  new Function('require', 'exports', compiled)((id) => modules[id] ?? require(id), exports);
+  new Function('require', 'exports', ...Object.keys(globals), compiled)(
+    (id) => modules[id] ?? require(id), exports, ...Object.values(globals),
+  );
   return exports;
 }
+
+test('the Overview editor names the web dialog, focuses its heading on every platform and tracks its opener', () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const slots = [{ key: overviewLayout.overviewStorageKey('reader'), layout: overviewLayout.DEFAULT_OVERVIEW }];
+    let slot = 0;
+    let attached;
+    let fallback;
+    let frame;
+    const focus = [];
+    const title = { focus: () => focus.push('web heading') };
+    const { useOverviewLayout } = loadOverview('OverviewLayoutEditor.tsx', {
+      react: {
+        useEffect() {}, useId: () => 'overview-editor-heading', useRef: (initial) => ({ current: initial }),
+        useState(initial) {
+          const index = slot++;
+          slots[index] ??= initial;
+          return [slots[index], (value) => { slots[index] = value; }];
+        },
+      },
+      'react-native': {
+        Platform: { OS: os }, View: pass, Pressable: pass, ScrollView: pass,
+        AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focus.push([target, event]) },
+        Text: ({ children, nativeID, ref, tabIndex }) => {
+          if (!nativeID) return children;
+          ref.current = title;
+          return createElement('h2', { id: nativeID, tabIndex }, children);
+        },
+      },
+      '@react-native-async-storage/async-storage': {},
+      '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+      '../DialogFocusReturn': { DialogFocusReturn: ({ fallback: ref }) => { fallback = ref; return null; } },
+      '../PickerModal': { PickerBackdrop: empty, PickerModal: (props) => { attached = props; return props.children; } },
+      '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+      '../../lib/overviewLayout': overviewLayout,
+      '../ui': { Button: empty, IconButton: empty },
+    }, { requestAnimationFrame: (callback) => { frame = callback; } });
+    const read = () => { slot = 0; return useOverviewLayout('reader'); };
+    assert.equal(read().editor, null);
+    read().edit();
+    const { editor, trigger } = read();
+    const html = renderToStaticMarkup(editor);
+    assert.equal(fallback, trigger);
+    assert.equal(attached['aria-labelledby'], os === 'web' ? 'overview-editor-heading' : undefined);
+    assert.match(html, /<h2 id="overview-editor-heading"(?: tabindex="-1")?>Edit overview<\/h2>/i);
+    attached.onShow();
+    frame();
+    assert.deepEqual(focus, os === 'web' ? ['web heading'] : [[title, 'focus']]);
+    attached.onRequestClose();
+    assert.equal(read().editor, null);
+  }
+});
 
 test('Overview cash flow with no positive income shows posted entries instead of a misleading savings rate', () => {
   const { CashSnapshot } = loadOverview('MonthlyCards.tsx', {

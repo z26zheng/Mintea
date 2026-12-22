@@ -143,7 +143,20 @@ test('compact More represents its own page and keeps the visual highlight on chi
   const bills = moreLink('bills');
   assert.equal(bills['aria-current'], undefined);
   assert.equal(bills.accessibilityState.selected, false);
+  assert.equal(bills.children[0].props.className, more.children[0].props.className);
   assert.equal(bills.children[1].props.className, more.children[1].props.className);
+});
+
+test('compact navigation reserves the same icon space and gives the selected destination a visible pill', () => {
+  const nav = keyboardNavigation('web');
+  const links = nav.render('accounts').props.children.map(({ props }) => props.children.props);
+  for (const link of links) {
+    const [icon, label] = link.children;
+    assert.match(icon.props.className, /h-7 w-11/);
+    assert.equal(icon.props.className.includes('bg-mint-100/70'), link['aria-current'] === 'page');
+    assert.equal(label.props.maxFontSizeMultiplier, 2);
+    assert.equal(label.props.numberOfLines, 2);
+  }
 });
 
 test('native phone navigation announces More as selected while showing a secondary tab', () => {

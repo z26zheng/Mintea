@@ -117,18 +117,21 @@ export function AppNavigation({ current }: { current?: string }) {
     const badge = count > 0 && (dest === inbox || dest === more);
     const label = rail ? dest.short ?? dest.label : dest.label;
     const color = active ? (isDark ? '#A3EFC7' : '#006342') : colors.textMuted;
-    const icon = (
-      <View className="relative shrink-0">
-        <Ionicons name={active ? dest.selectedIcon : dest.icon}
-          size={isCompact ? 21 : 19} color={color} accessible={false} />
-        {badge && (isCompact || rail) ? (
-          <View className="absolute -right-1 -top-0.5 h-2.5 w-2.5 rounded-full border border-white bg-mint-500 dark:border-ink-900" />
-        ) : null}
-      </View>
-    );
     const surface = active
       ? 'bg-mint-100/70 dark:bg-mint-900/80'
       : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700';
+    const glyph = (
+      <View className="relative shrink-0">
+        <Ionicons name={active ? dest.selectedIcon : dest.icon}
+          size={isCompact ? 21 : 19} color={color} accessible={false} aria-hidden />
+        {badge && (isCompact || rail) ? (
+          <View aria-hidden className="absolute -right-1 -top-0.5 h-2.5 w-2.5 rounded-full border border-white bg-mint-500 dark:border-ink-900" />
+        ) : null}
+      </View>
+    );
+    const icon = isCompact ? (
+      <View className={`h-7 w-11 items-center justify-center rounded-full ${active ? surface : ''}`}>{glyph}</View>
+    ) : glyph;
     return (
       <Link key={dest.route} href={href} asChild>
         <Pressable
@@ -139,11 +142,11 @@ export function AppNavigation({ current }: { current?: string }) {
           accessibilityState={{ selected: Platform.OS === 'web' ? isCurrentPage : active }}
           aria-current={isCurrentPage ? 'page' : undefined}
           className={`items-center rounded-2xl ${focus} ${isCompact
-            ? 'min-h-[54px] min-w-0 flex-1 justify-center gap-1 active:bg-ink-100 dark:active:bg-ink-800'
+            ? 'min-h-[54px] min-w-0 flex-1 justify-center gap-0.5 px-0.5 py-1 active:bg-ink-100 dark:active:bg-ink-800'
             : `${surface} ${sideItem}`}`}
         >
           {icon}
-          <Text numberOfLines={2} maxFontSizeMultiplier={isCompact ? 1.6 : 2}
+          <Text numberOfLines={2} maxFontSizeMultiplier={2}
             style={{ color, fontSize: isCompact ? (width < 360 ? 10 : 11) : rail ? 11 : 15 }}
             className={`min-w-0 web:[overflow-wrap:anywhere] ${active ? 'font-semibold' : 'font-medium'} ${rail ? 'max-w-full text-center' : 'flex-1'}`}>
             {label}
