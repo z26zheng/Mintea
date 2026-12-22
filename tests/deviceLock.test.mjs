@@ -17,7 +17,7 @@ test('the Android launcher hides stored and live Recents content without blockin
   assert.match(generated, /val interactive = minteaResumedForRecents && \(isInMultiWindowMode \|\|\s+\(minteaTopResumedForRecents && !minteaLeavingForRecents && roots.any \{ it.hasWindowFocus\(\) \}\)\)/);
   assert.match(generated, /WindowInspector\.getGlobalWindowViews\(\)\.filter \{ root ->\s+root\.isAttachedToWindow && \(root === decor \|\|\s+\(token != null && root\.applicationWindowToken == token\) \|\| minteaOwnsRecentsRoot\(root\)\)/);
   assert.match(generated, /if \(context is android\.app\.Activity\) return context === this/);
-  assert.match(generated, /ColorDrawable\(0xFF[\dA-F]{6}\.toInt\(\)\)\.also \{ root.overlay.add\(it\) \}/);
+  assert.match(generated, /ColorDrawable\(0xFF[\dA-F]{6}\.toInt\(\)\)\.also \{[\s\S]*?it\.setBounds\(0, 0, root.width, root.height\)\s+root\.overlay\.add\(it\)\s+root\.invalidate\(\)/);
   assert.match(generated, /cover\.setBounds\(0, 0, root.width, root.height\)/);
   assert.match(generated, /minteaRecentsRoots\.toList\(\)\.forEach\(::forgetMinteaRecentsRoot\)/);
   assert.match(generated, /observer\.removeOnWindowFocusChangeListener\(minteaRecentsFocus\)/);

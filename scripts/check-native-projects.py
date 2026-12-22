@@ -231,7 +231,8 @@ def check_android():
             "override fun onWindowFocusChanged(", "override fun onTopResumedActivityChanged(",
         ))
         and "WindowInspector.getGlobalWindowViews()" in activity
-        and "root.overlay.add(it)" in activity and "root.overlay.remove(it)" in activity
+        and 0 <= activity.find("it.setBounds(0, 0, root.width, root.height)") < activity.find("root.overlay.add(it)")
+        and "root.overlay.remove(it)" in activity and "root.invalidate()" in activity
         and "FLAG_SECURE" not in activity,
         "Cover the live Android Recents task and its dialogs without disabling foreground screenshots.",
     )

@@ -14,7 +14,10 @@ const livePrivacy = `
     refreshMinteaRecentsPrivacy()
   }
   private val minteaRecentsLayout = android.view.View.OnLayoutChangeListener { root, _, _, _, _, _, _, _, _ ->
-    minteaRecentsCovers[root]?.setBounds(0, 0, root.width, root.height)
+    minteaRecentsCovers[root]?.let { cover ->
+      cover.setBounds(0, 0, root.width, root.height)
+      root.invalidate()
+    }
   }
 
   override fun onResume() {
@@ -96,10 +99,15 @@ const livePrivacy = `
       if (interactive) {
         minteaRecentsCovers.remove(root)?.let { root.overlay.remove(it) }
       } else {
-        val cover = minteaRecentsCovers.getOrPut(root) {
-          android.graphics.drawable.ColorDrawable(0xFF0E1513.toInt()).also { root.overlay.add(it) }
+        minteaRecentsCovers.getOrPut(root) {
+          android.graphics.drawable.ColorDrawable(0xFF0E1513.toInt()).also {
+            // ViewOverlay invalidates just the bounds at insertion. An empty
+            // drawable can leave the previous frame in a live Recents tile.
+            it.setBounds(0, 0, root.width, root.height)
+            root.overlay.add(it)
+            root.invalidate()
+          }
         }
-        cover.setBounds(0, 0, root.width, root.height)
       }
     }
   }
