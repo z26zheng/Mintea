@@ -92,6 +92,32 @@ test('transaction confirmation exposes its title as the dialog name and a level 
   assert.equal(find(dialog, ({ accessibilityRole }) => accessibilityRole === 'header')['aria-level'], 2);
 });
 
+test('web report dialogs name the focus trap, fit short content and scroll longer reviews', () => {
+  const { ReportDialog } = load('components/reports/ReportControls.tsx', {
+    react: { useRef: () => ({ current: null }) },
+    'react-native': { Platform: { OS: 'web' }, Modal: 'modal', ScrollView: 'scroll', Text: 'text', View: 'view' },
+    'react-native-safe-area-context': {}, '@mintea/core': {}, '@expo/vector-icons/Ionicons': {},
+    '../../lib/formKeyboard': {}, '../../lib/theme': {}, '../../lib/breakpoints': {},
+    '../DateInput': {}, '../DesktopFilterDropdown': {}, '../FilterSheet': {}, '../ui': { IconButton: 'close' },
+  });
+  for (const title of ['Custom dates', 'Saved reports', 'Ask Mintea']) {
+    let closed = 0;
+    const props = { title, close: () => { closed++; }, children: 'Report controls' };
+    const dialog = ReportDialog(props);
+    assert.equal(dialog.props['aria-label'], title);
+    assert.equal(find(dialog, (node) => node.accessibilityRole === 'header')['aria-level'], 2);
+    const scroll = find(dialog, (node) => node.keyboardShouldPersistTaps === 'handled');
+    assert.deepEqual(scroll.style, { flexGrow: 0, flexShrink: 1 });
+    const sheet = find(dialog, (node) => node.accessibilityViewIsModal);
+    assert.match(sheet.className, /max-h-\[90%\]/);
+    assert.equal(find(scroll.children, (node) => node.label?.startsWith('Close')), undefined);
+    assert.ok(find(sheet.children, (node) => node.label?.startsWith('Close')));
+    dialog.props.onRequestClose();
+    ReportDialog({ ...props, busy: true }).props.onRequestClose();
+    assert.equal(closed, 1);
+  }
+});
+
 test('clearing merchant search returns focus to the input and dismissal restores the picker opener', () => {
   let query = 'grocer';
   let focused = 0;

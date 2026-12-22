@@ -379,7 +379,7 @@ function AskPanel({ props, checking, canSubmit, question, setQuestion, close, vi
         </Text>
         <Text className={muted}>Uses the dates and filters loaded in Reports. Questions stay on this device.</Text>
       </View>
-      <Field ref={input} label="Your question" placeholder="How much money came in?" value={question}
+      <Field ref={input} label="Your question" placeholder={compact ? 'Money in?' : 'How much money came in?'} value={question}
         onChangeText={(next) => { setQuestion(next); setResponse(null); }}
         onSubmitEditing={({ nativeEvent }) => submit(native ? nativeEvent.text : question)}
         maxLength={MAX_MINTEA_QUESTION_LENGTH} returnKeyType="search" autoFocus={!native && !compact} autoComplete="off" autoCorrect={false} spellCheck={false}
@@ -408,7 +408,7 @@ function AskPanel({ props, checking, canSubmit, question, setQuestion, close, vi
           <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">{answer?.status === 'answer' ? 'Ask next' : 'Try a question'}</Text>
           <View className="flex-row flex-wrap gap-2">
             {(answer?.status === 'answer' ? suggestions.slice(0, 3) : suggestions).map(({ label, question: prompt }) => (
-              <Pressable key={prompt} accessibilityRole="button" accessibilityLabel={`${label}. ${prompt}`} onPress={() => submit(prompt)}
+              <Pressable key={prompt} accessibilityRole="button" accessibilityLabel={`${label}${/[.?!]$/.test(label) ? '' : '.'} ${prompt}`} onPress={() => submit(prompt)}
                 className={`${compact ? 'min-h-12 w-full' : 'min-h-11 max-w-full'} justify-center rounded-xl border border-ink-200 bg-ink-50 px-3 py-2 active:bg-mint-50 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-800 dark:active:bg-ink-700 dark:hover:bg-ink-700 ${focus}`}>
                 <Text className="text-sm font-medium text-ink-800 dark:text-ink-100">{label}</Text>
               </Pressable>

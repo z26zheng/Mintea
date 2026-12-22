@@ -121,6 +121,7 @@ export function ReportDialog({
   // Native back and the web Modal's active-only Escape handler must step back
   // once. A second global key listener would also close the outer dialog.
   const requestBack = () => { if (!busy) back(); };
+  const closeLabel = `Close ${title === 'Ask Mintea' ? title : title.toLowerCase()}`;
 
   const heading = <Text ref={titleRef} accessibilityRole="header" aria-level={2} className="min-w-0 flex-1 text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>;
 
@@ -141,7 +142,7 @@ export function ReportDialog({
               <View accessibilityViewIsModal className="max-h-full w-full max-w-lg overflow-hidden rounded-[22px] bg-white dark:bg-ink-900">
                 <View className="flex-row items-center justify-between gap-3 border-b border-ink-100 px-4 py-2 dark:border-ink-800 sm:px-6">
                   {heading}
-                  <IconButton name="close" label={`Close ${title.toLowerCase()}`} onPress={dismiss} disabled={busy} className="min-h-12 min-w-12" />
+                  <IconButton name="close" label={closeLabel} onPress={dismiss} disabled={busy} className="min-h-12 min-w-12" />
                 </View>
                 <ScrollView ref={scrollRef} style={{ flexGrow: 0, flexShrink: 1 }}
                   keyboardShouldPersistTaps="handled" keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
@@ -157,20 +158,19 @@ export function ReportDialog({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={requestBack}>
+    <Modal visible={visible} aria-label={title} transparent animationType="none" onRequestClose={requestBack}>
       <View className="flex-1 justify-end bg-black/40 p-2 sm:justify-center sm:p-4">
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          accessibilityViewIsModal
-          className="max-h-[90%] w-full max-w-lg self-center rounded-[22px] bg-white shadow-xl dark:bg-ink-900"
-          contentContainerClassName="gap-4 p-4 sm:p-6"
-        >
-          <View className="flex-row items-center justify-between gap-3">
+        <View accessibilityViewIsModal
+          className="max-h-[90%] w-full max-w-lg self-center overflow-hidden rounded-[22px] bg-white shadow-xl dark:bg-ink-900">
+          <View className="flex-row items-center justify-between gap-3 border-b border-ink-100 px-4 py-2 dark:border-ink-800 sm:px-6 sm:py-3">
             {heading}
-            <IconButton name="close" label={`Close ${title.toLowerCase()}`} onPress={close} disabled={busy} />
+            <IconButton name="close" label={closeLabel} onPress={close} disabled={busy} />
           </View>
-          {children}
-        </ScrollView>
+          <ScrollView ref={scrollRef} style={{ flexGrow: 0, flexShrink: 1 }}
+            keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 sm:p-6">
+            {children}
+          </ScrollView>
+        </View>
       </View>
     </Modal>
   );

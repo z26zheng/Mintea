@@ -16,7 +16,7 @@ const { outputText } = ts.transpileModule(source, {
   fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
 const profile = { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles', currency: 'CAD' };
-function render(reader, params = {}) {
+function render(reader, params = {}, viewport = { width: 1200 }) {
   const views = [];
   const clocks = [];
   const wrap = ({ children }) => children;
@@ -39,7 +39,7 @@ function render(reader, params = {}) {
     '@mintea/core': { ...reports, queryKeys: { profile: ['profile'], accounts: ['accounts'] } },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 1200 }) },
+    '../../lib/breakpoints': { useBreakpoint: () => viewport },
     '../../lib/useReportingDate': {
       reportingProfileRefresh: (focused) => ({ refetchInterval: focused ? 300000 : false }),
       useReportingDate: (zone) => {
@@ -48,7 +48,7 @@ function render(reader, params = {}) {
       },
     },
     '../../components/ui': {
-      Skeleton: () => 'Loading', SegmentedControl: () => 'Choose view', ErrorNotice: ({ message }) => message,
+      Skeleton: () => 'Loading', SegmentedControl: ({ options, columns }) => `Choose view (${columns ?? options.length} columns)`, ErrorNotice: ({ message }) => message,
     },
     '../../components/reports/ReportControls': {
       reportRangeLabel: ({ start, end }) => start + ' to ' + end,
@@ -96,4 +96,11 @@ test('a Weekly review link never displays the old period before applying its dat
   assert.match(html, /Reports.*Loading/);
   assert.doesNotMatch(html, /2026-12-01|Report period/);
   for (const query of views.slice(2)) assert.equal(query.enabled, false);
+});
+
+test('compact report navigation has balanced rows at larger system text sizes', () => {
+  for (const [width, fontScale, columns] of [[320, 1, 4], [320, 1.35, 2], [375, 2.5, 1], [430, 1.15, 4], [1024, 1.9, 2]]) {
+    const { html } = render({ isSuccess: true, data: profile }, {}, { width, fontScale });
+    assert.ok(html.includes(`Choose view (${columns} columns)`), `${width}px with ${fontScale}× text`);
+  }
 });

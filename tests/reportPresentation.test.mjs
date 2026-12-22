@@ -206,6 +206,13 @@ test('Ask discovers purchase comparisons and opens scoped evidence for both peri
     householdId: 'home', filters: core.EMPTY_REPORT_FILTERS, visibleIds: new Set(['visible']), filterCount: 0, current, previous };
 
   render(props).find('Pressable', 'Ask Mintea').onPress();
+  const prompt = render(props).find('Field', 'Your question');
+  assert.equal(prompt.placeholder, 'Money in?');
+  prompt.onChangeText(prompt.placeholder);
+  render(props).find('Field', 'Your question').accessory.props.onPress();
+  assert.ok(render(props).headings.some(([, title]) => title === 'Money in'));
+  prompt.onChangeText('');
+  assert.doesNotMatch(render(props).find('Pressable', 'What changed my spending?').accessibilityLabel, /\?\./);
   render(props).find('Pressable', 'More purchases by merchant').onPress();
   const answer = render(props);
   assert.match(answer.text, /Merchants with more purchases.*Corner Market.*1 more.*First 2 · Earlier 1/);

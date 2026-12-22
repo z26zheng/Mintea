@@ -115,7 +115,7 @@ function accountEntry(platform) {
       useWindowDimensions: () => ({ fontScale: 1 }),
     },
     'expo-router': { useIsFocused: () => true, useRouter: () => ({}) },
-    '@expo/vector-icons': hosts,
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       useQueryClient: () => ({}),
       useQuery: (query) => {

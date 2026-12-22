@@ -663,6 +663,7 @@ export function ModalHeader({
 export function SegmentedControl<T extends string>({
   selectedRef,
   options,
+  columns,
   value,
   onChange,
   disabled = false,
@@ -670,6 +671,8 @@ export function SegmentedControl<T extends string>({
 }: {
   selectedRef?: Ref<View>;
   options: Array<{ value: T; label: string }>;
+  /** Force balanced rows for large text or a narrow container. */
+  columns?: 1 | 2;
   disabled?: boolean;
   value: T;
   onChange: (value: T) => void;
@@ -692,7 +695,7 @@ export function SegmentedControl<T extends string>({
             accessibilityLabel={option.label}
             accessibilityState={{ selected, disabled }}
             aria-pressed={selected}
-            className={`flex-1 min-h-11 min-w-11 justify-center rounded-lg items-center px-1.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300 ${
+            className={`${columns === 1 ? 'w-full' : columns === 2 ? 'w-1/2' : 'flex-1'} min-h-11 min-w-11 justify-center rounded-lg items-center ${!columns && options.length >= 4 ? 'px-0.5 sm:px-1.5' : 'px-1.5'} py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300 ${
               selected
                 ? 'bg-white shadow-sm dark:bg-ink-700'
                 : 'hover:bg-white/60 dark:hover:bg-ink-700/60'

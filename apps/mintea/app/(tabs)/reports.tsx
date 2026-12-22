@@ -134,7 +134,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const { client, mfaStatus } = useAuth();
   const router = useRouter();
   const { colors } = useTheme();
-  const { width } = useBreakpoint();
+  const { width, fontScale = 1 } = useBreakpoint();
   const params = useLocalSearchParams<{ currency?: string; fromOverview?: string; reportStart?: string; reportEnd?: string }>();
   const navigation = useNavigation<{ setParams(next: Partial<typeof params>): void }>();
   const { fromOverview, reportStart, reportEnd } = params;
@@ -471,6 +471,11 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const native = Platform.OS !== 'web';
   const sideBySide = reportWidth >= 960;
   const compact = width < 460;
+  // Keep Cash flow, Calendar and Business intact at phone widths. Allow
+  // pairs, then a single column, as native text scales past the available room.
+  const controlWidth = Math.min(456, (reportWidth || width) - (compact ? 32 : 56)) - 8;
+  const labelSpace = controlWidth / Math.max(1, fontScale);
+  const reportColumns = labelSpace < 152 ? 1 : labelSpace < 276 ? 2 : undefined;
   const groupingChoice = !viewingFamily && !viewingBusiness && reportAnalysis !== 'calendar' ? (
     <View className="flex-row items-center gap-2">
       <Text className="text-sm text-ink-600 dark:text-ink-300">Group by</Text>
@@ -574,7 +579,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                 </View>
               ) : null}
             </View>
-            {!viewingFamily ? <SegmentedControl options={ANALYSES} value={analysis} onChange={changeAnalysis} className="w-full max-w-[456px]" /> : null}
+            {!viewingFamily ? <SegmentedControl options={ANALYSES} columns={reportColumns} value={analysis} onChange={changeAnalysis} className="w-full max-w-[456px]" /> : null}
             {!viewingFamily ? <View className="flex-row flex-wrap items-center gap-1.5 sm:gap-2">
               <ReportChoice title="Report period" value={period.preset}
                 options={[...REPORT_PERIODS, { value: 'custom' as const, label: 'Custom dates' }]}
@@ -624,6 +629,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
             <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">Refreshing the selected period…</Text>
           ) : null}
           {showFamilyHeading ? <SegmentedControl options={FAMILY_ANALYSES} value={familyAnalysis}
+            columns={Math.min(labelSpace, 334 / fontScale) < 228 ? 1 : undefined}
             onChange={setFamilyAnalysis} className="w-full max-w-[342px]" /> : null}
           {familyError ? <ErrorNotice message={familyError} onRetry={refresh} /> : error ? (
             <ErrorNotice message="The report couldn’t load. Try refreshing." onRetry={refresh} />
