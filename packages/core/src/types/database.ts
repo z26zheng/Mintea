@@ -1946,6 +1946,13 @@ export type Database = {
         Args: { p_account_id: string; p_expected_updated_at: string; p_name?: string; p_balance_cents?: number };
         Returns: AccountRow[];
       };
+      save_manual_card_account: {
+        Args: {
+          p_account_id: string; p_expected_updated_at: string; p_expected_currency: string;
+          p_limit_cents: number | null; p_name?: string; p_balance_cents?: number;
+        };
+        Returns: AccountRow[];
+      };
       create_property_account: {
         Args: { p_household_id: string; p_request_id: string; p_details: Json; p_expected_readers?: string[] };
         Returns: { account: AccountRow; property: PropertyDetailsRow }[];

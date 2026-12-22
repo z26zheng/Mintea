@@ -250,9 +250,9 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       const step = path.slice(0, 14);
       if (step < '20261221045000' || step === release) return;
       assert.ok(step < release, 'update the release contract for new migrations');
-      if (step === '20261221047000') {
-        // The legacy write paths are ready, but the final household calendar
-        // still has to be installed before client publication.
+      if (step >= '20261221047000') {
+        // Legacy writes can resume at the compatibility cutover. Later
+        // contracts still require the exact deployment revision to publish.
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step }]);
         return;

@@ -157,7 +157,6 @@ export async function updateAccount(
       | 'include_in_net_worth'
       | 'display_order'
       | 'current_balance_cents'
-      | 'limit_cents'
       | 'visibility'
     >
   >,
@@ -183,6 +182,24 @@ export async function saveManualAccount(
     ...(patch.name === undefined ? {} : { p_name: patch.name }),
     ...(patch.balanceCents === undefined ? {} : {
       p_balance_cents: manualAccountContribution(patch.balanceCents, account.is_asset),
+    }),
+  }).single());
+}
+
+/** Save an optional credit limit with the owner's reviewed manual card edits. */
+export async function saveManualCardAccount(
+  client: MinteaClient,
+  account: Pick<AccountRow, 'id' | 'updated_at' | 'currency'>,
+  patch: { name?: string; balanceCents?: number; limitCents: number | null },
+): Promise<AccountRow> {
+  return unwrap(await client.rpc('save_manual_card_account', {
+    p_account_id: account.id,
+    p_expected_updated_at: account.updated_at,
+    p_expected_currency: account.currency,
+    p_limit_cents: patch.limitCents,
+    ...(patch.name === undefined ? {} : { p_name: patch.name }),
+    ...(patch.balanceCents === undefined ? {} : {
+      p_balance_cents: manualAccountContribution(patch.balanceCents, false),
     }),
   }).single());
 }

@@ -9,15 +9,18 @@ import {
   canReconcileManualAccount,
   formatPlaidPhoneNumber,
   formatMoney,
+  hasCardLimit,
   removeReviewedManualAccount,
   type ManualAccountRemovalReview,
   isManualAccountCurrency,
   manualAccountAmountInput,
   reviewAccountEdits,
+  reviewManualCardLimit,
   disconnectPlaidItem,
   removePlaidAccount,
   type PlaidDisconnectMode,
   saveManualAccount,
+  saveManualCardAccount,
   softDeleteAccount,
   updateAccount,
   type AccountRow,
@@ -51,6 +54,14 @@ import { PropertyCard } from '../../components/PropertyCard';
 import { AccountVisibilityReview } from '../../components/family/FamilyVisibility';
 
 type DisconnectReview = { itemId: string; expectedLastAccountId?: string };
+type AccountDraft = {
+  id: string;
+  updatedAt: string;
+  name: string;
+  balance: string;
+  currency: string;
+  limitCents: number | null;
+};
 
 function AccountDetail({ id }: { id: string }) {
   const client = useClient();
@@ -70,6 +81,7 @@ function AccountDetail({ id }: { id: string }) {
   const removing = useRef(false);
   const nameInput = useRef<TextInput>(null);
   const balanceInput = useRef<TextInput>(null);
+  const limitInput = useRef<TextInput>(null);
   const removeButton = useRef<View>(null);
   const scroll = useRef<ScrollView>(null);
   const [propertyState, setPropertyState] = useState({ editing: false, dirty: false, busy: false });
@@ -96,7 +108,8 @@ function AccountDetail({ id }: { id: string }) {
 
   const [name, setName] = useState('');
   const [balance, setBalance] = useState('');
-  const [draft, setDraft] = useState<{ id: string; updatedAt: string; name: string; balance: string } | null>(null);
+  const [limit, setLimit] = useState('');
+  const [draft, setDraft] = useState<AccountDraft | null>(null);
   const [reloadNeeded, setReloadNeeded] = useState(false);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
   const [destructiveAction, setDestructiveAction] = useState<
@@ -115,14 +128,22 @@ function AccountDetail({ id }: { id: string }) {
   function loadDraft(next: AccountRow) {
     const initial = Number.isSafeInteger(next.current_balance_cents)
       ? manualAccountAmountInput(next.current_balance_cents, next.is_asset) : '';
-    setDraft({ id: next.id, updatedAt: next.updated_at, name: next.name, balance: initial });
+    const limitCents = hasCardLimit(next) ? next.limit_cents : null;
+    setDraft({ id: next.id, updatedAt: next.updated_at, name: next.name, balance: initial, currency: next.currency, limitCents });
     setName(next.name);
     setBalance(initial);
+    setLimit(limitCents === null ? '' : manualAccountAmountInput(limitCents, true));
     setReloadNeeded(false);
   }
 
+  const ownsAccount = Boolean(account && account.owner_user_id === session?.user.id);
+  const canEditLimit = Boolean(account && ownsAccount && account.is_manual && account.type === 'credit' && !account.is_asset &&
+    !account.plaid_item_id && !account.plaid_account_id && !account.deleted_at && !account.merged_into_account_id &&
+    isManualAccountCurrency(account.currency));
+  const limitEdit = canEditLimit && draft?.id === id ?
+    reviewManualCardLimit(draft.limitCents, limit, normalizeOpeningBalance(limit, Platform.OS)) : null;
   const edits = draft && draft.id === id ? reviewAccountEdits(draft, name, normalizeOpeningBalance(balance, Platform.OS)) : null;
-  const editing = edits?.dirty ?? false;
+  const editing = Boolean(edits?.dirty || limitEdit?.dirty);
   // Keep a changed draft tied to its original revision. An untouched form
   // should follow the current account after a refresh, import or value edit.
   useEffect(() => {
@@ -154,8 +175,12 @@ function AccountDetail({ id }: { id: string }) {
       if (!account || !draft || draft.id !== account.id) throw new Error('Account not found');
       if (!edits || edits.invalidName) throw new Error('Account name is required.');
       if (edits.invalidBalance) throw new Error('Enter a valid balance.');
+      if (limitEdit?.invalid) throw new Error('Enter a positive credit limit or leave it empty.');
       if (account.is_manual && account.type !== 'real_estate') {
-        if (edits.dirty) await saveManualAccount(client, { ...account, updated_at: draft.updatedAt }, edits.changes);
+        const reviewed = { id: account.id, updated_at: draft.updatedAt, currency: draft.currency, is_asset: account.is_asset };
+        if (limitEdit?.limitCents !== undefined) {
+          await saveManualCardAccount(client, reviewed, { ...edits.changes, limitCents: limitEdit.limitCents });
+        } else if (edits.dirty) await saveManualAccount(client, reviewed, edits.changes);
         return;
       }
 
@@ -244,7 +269,6 @@ function AccountDetail({ id }: { id: string }) {
     onError: () => queryClient.invalidateQueries(),
   });
 
-  const ownsAccount = Boolean(account && account.owner_user_id === session?.user.id);
   const manualRemoval = Boolean(account?.is_manual && !account.plaid_item_id && account.type !== 'real_estate');
   const working = refreshing || save.isPending || toggle.isPending || removeAccount.isPending ||
     disconnectInstitution.isPending || propertyState.busy || visibilityBusy;
@@ -256,12 +280,13 @@ function AccountDetail({ id }: { id: string }) {
     Number.isSafeInteger(account.current_balance_cents) && isManualAccountCurrency(account.currency));
   const parsedBalance = edits?.changes.balanceCents;
   const invalidBalance = edits?.invalidBalance ?? false;
-  const canSave = canRename && !settingsBusy && editing && !invalidBalance && Boolean(name.trim());
+  const canSave = canRename && !settingsBusy && editing && !invalidBalance && !limitEdit?.invalid && Boolean(name.trim());
 
   function submit() {
     if (settingsBusy || saving.current || removing.current) return;
     if (!name.trim()) { nameInput.current?.focus(); return; }
     if (invalidBalance) { balanceInput.current?.focus(); return; }
+    if (limitEdit?.invalid) { limitInput.current?.focus(); return; }
     if (!canSave) return;
     saving.current = true;
     Keyboard.dismiss();
@@ -299,7 +324,7 @@ function AccountDetail({ id }: { id: string }) {
     onEscape: destructiveAction ? cancelRemoval : undefined,
     onSave: settingsBusy ? undefined : submit,
     message: propertyState.editing ? 'Your unsaved property changes will be cleared.'
-      : 'Your changes to the account name or balance haven’t been saved.',
+      : 'Your account edits haven’t been saved.',
   });
 
   useEffect(() => {
@@ -399,10 +424,11 @@ function AccountDetail({ id }: { id: string }) {
             ref={nameInput}
             label="Name"
             maxLength={180}
-            returnKeyType={canEditBalance ? 'next' : 'done'}
+            returnKeyType={canEditBalance || canEditLimit ? 'next' : 'done'}
             submitBehavior="submit"
             onSubmitEditing={() => {
               if (canEditBalance && name.trim()) balanceInput.current?.focus();
+              else if (canEditLimit && name.trim()) limitInput.current?.focus();
               else submit();
             }}
             value={name}
@@ -415,7 +441,11 @@ function AccountDetail({ id }: { id: string }) {
           {canEditBalance ? (
             <View className="min-w-0 gap-1.5 sm:flex-1">
               <Field
-                ref={balanceInput} returnKeyType="done" submitBehavior="submit" onSubmitEditing={submit}
+                ref={balanceInput} returnKeyType={canEditLimit ? 'next' : 'done'} submitBehavior="submit"
+                onSubmitEditing={() => {
+                  if (canEditLimit && !invalidBalance) limitInput.current?.focus();
+                  else submit();
+                }}
                 label={account.is_asset
                   ? `Current balance (${account.currency})` : `Amount owed or credit (${account.currency})`}
                 value={balance}
@@ -437,6 +467,13 @@ function AccountDetail({ id }: { id: string }) {
             </Text>
           ) : null}
         </View>
+        {canEditLimit ? (
+          <Field ref={limitInput} label={`Credit limit (${account.currency})`} value={limit} onChangeText={setLimit}
+            description="Optional. Leave blank to clear the limit." editable={!settingsBusy}
+            keyboardType="decimal-pad" returnKeyType="done" submitBehavior="submit" onSubmitEditing={submit} maxLength={26}
+            error={limitEdit?.invalid ? 'Enter a positive amount with up to two decimal places.' : undefined}
+            className="mt-4 max-w-[480px]" />
+        ) : null}
         {editing && !settingsBusy && draft ? (
           <View className="mt-3 flex-row flex-wrap items-center justify-between gap-x-3 rounded-2xl bg-mint-50 px-3 py-1.5 dark:bg-mint-950">
             <Text className="min-w-[140px] flex-1 text-sm leading-5 text-mint-900 dark:text-mint-100">

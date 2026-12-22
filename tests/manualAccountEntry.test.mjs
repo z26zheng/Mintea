@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
-import { isManualAccountCurrency, manualAccountContribution, parseManualAccountAmount, reviewAccountEdits } from '../packages/core/src/domain/manualAccounts.ts';
+import { isManualAccountCurrency, manualAccountContribution, parseManualAccountAmount, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit } from '../packages/core/src/domain/manualAccounts.ts';
 
+import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 
@@ -316,4 +317,148 @@ test('the reviewed visibility and signed balance survive errors and a successful
   assert.equal(saved('Add account').disabled, true);
   saved('Add account').onPress();
   assert.equal(entry.writes.length, 3);
+});
+
+
+test('credit limit drafts distinguish clearing from zero, a malformed decimal, or unchanged formatting', () => {
+  const review = (original, value, platform = 'web') =>
+    reviewManualCardLimit(original, value, normalizeOpeningBalance(value, platform, 'fr-FR'));
+  assert.deepEqual(review(null, '  '), { dirty: false, invalid: false, limitCents: undefined });
+  assert.deepEqual(review(1500, ''), { dirty: true, invalid: false, limitCents: null });
+  assert.deepEqual(review(1500, '15.0'), { dirty: false, invalid: false, limitCents: undefined });
+  assert.deepEqual(review(null, '15,01', 'ios'), { dirty: true, invalid: false, limitCents: 1501 });
+  for (const value of ['0', '-0.01', '1,234', '.', '90071992547409.92']) {
+    assert.deepEqual(review(1500, value, 'ios'), { dirty: true, invalid: true, limitCents: undefined });
+  }
+  assert.equal(review(null, '90071992547409.91').limitCents, Number.MAX_SAFE_INTEGER);
+});
+
+test('the reviewed card RPC transmits a separate nullable limit and a signed balance', async () => {
+  const { saveManualCardAccount } = load('../../packages/core/src/db/accounts.ts', {
+    './client': { unwrap: (result) => result.data },
+    '../domain/manualAccounts': { manualAccountContribution },
+  });
+  const requests = [];
+  const client = { rpc(name, args) {
+    requests.push({ name, args });
+    return { single: async () => ({ data: { id: 'card' } }) };
+  } };
+  const account = { id: 'card', updated_at: 'revision', currency: 'CAD' };
+  await saveManualCardAccount(client, account, { limitCents: null });
+  await saveManualCardAccount(client, account, { limitCents: 200_075, balanceCents: 15_025, name: 'Travel' });
+  assert.deepEqual(requests, [
+    { name: 'save_manual_card_account', args: {
+      p_account_id: 'card', p_expected_updated_at: 'revision', p_expected_currency: 'CAD', p_limit_cents: null,
+    } },
+    { name: 'save_manual_card_account', args: {
+      p_account_id: 'card', p_expected_updated_at: 'revision', p_expected_currency: 'CAD',
+      p_limit_cents: 200_075, p_balance_cents: -15_025, p_name: 'Travel',
+    } },
+  ]);
+});
+
+function manualCardEditor(owner = 'viewer', initial = {}) {
+  const account = {
+    id: 'card', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
+    updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000, ...initial,
+  };
+  const slots = [];
+  const effects = [];
+  const writes = [];
+  let position = 0;
+  let exit;
+  const virtual = (type, props) => ({ type, props });
+  const noop = () => {};
+  const hosts = new Proxy({}, { get: (_, name) => name });
+  const { default: Route } = load('app/account/[id].tsx', {
+    react: {
+      useState(initialValue) {
+        const index = position++;
+        if (!(index in slots)) slots[index] = initialValue;
+        return [slots[index], (value) => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }];
+      },
+      useRef(initialValue) { return slots[position++] ??= { current: initialValue }; },
+      useEffect: (effect) => effects.push(effect),
+      useCallback: (callback) => callback,
+    },
+    'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
+    'react-native': { Keyboard: { dismiss: noop }, Platform: { OS: 'ios' },
+      Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
+    'expo-router': { useFocusEffect: noop, useLocalSearchParams: () => ({ id: 'card' }), useIsFocused: () => true, useRouter: () => ({}) },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({ invalidateQueries: noop }),
+      useQuery: () => ({ data: [account] }),
+      useMutation: ({ mutationFn }) => ({ isPending: false, mutate: () => mutationFn() }),
+    },
+    '@mintea/core': {
+      accountsWithInstitutionsQuery: noop, canReconcileManualAccount: () => false,
+      formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit,
+      saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
+      saveManualAccount: (_, basis, patch) => writes.push({ legacy: true, basis, patch }),
+    },
+    '../../components/Switch': hosts,
+    '../../components/AccountSummary': hosts,
+    '../../components/ManualRemovalDialog': hosts,
+    '../../components/RequireAuth': hosts,
+    '../../components/ui': hosts,
+    '../../components/PlaidLink': hosts,
+    '../../components/PropertyCard': hosts,
+    '../../components/settings/DisconnectBank': hosts,
+    '../../components/family/FamilyVisibility': hosts,
+    '../../components/useDraftExit': { useDraftExit: (options) => { exit = options; return {}; } },
+    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed: false }) },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'viewer' } } }), useClient: () => ({}) },
+    '../../lib/useDismiss': { useDismiss: () => noop },
+    '../../lib/routeModal': { useRouteModal: () => noop },
+    '../../lib/manualAccountEntry': { normalizeOpeningBalance },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+  });
+  function render() {
+    position = 0;
+    const nodes = [];
+    function visit(node) {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!node?.props) return;
+      if (typeof node.type === 'function') return visit(node.type(node.props));
+      nodes.push(node);
+      visit(node.props.children);
+    }
+    visit(Route());
+    effects.splice(0).forEach((effect) => effect());
+    return (label) => nodes.find(({ type, props }) => [type, props.label].includes(label))?.props;
+  }
+  render();
+  return { render, writes, get exit() { return exit; } };
+}
+
+test('the owner’s credit-limit field saves together with a balance and other viewers retain the legacy editor', () => {
+  const own = manualCardEditor();
+  let find = own.render();
+  const limit = 'Credit limit (CAD)';
+  const balance = 'Amount owed or credit (CAD)';
+  assert.equal(find(limit).value, '20.00');
+  find(limit).onChangeText('1.234');
+  find = own.render();
+  assert.match(find(limit).error, /positive amount/);
+  assert.equal(find('ModalHeader').action.disabled, true);
+  assert.equal(own.exit.dirty, true);
+  find(limit).onChangeText('45,25');
+  find(balance).onChangeText('18,19');
+  find('Name').onChangeText('Travel');
+  find = own.render();
+  assert.equal(find('ModalHeader').action.disabled, false);
+  find('ModalHeader').action.onPress();
+  assert.deepEqual(own.writes, [{
+    basis: { id: 'card', updated_at: 'revision', currency: 'CAD', is_asset: false },
+    patch: { name: 'Travel', limitCents: 4525, balanceCents: 1819 },
+  }]);
+
+  const member = manualCardEditor('another-owner');
+  find = member.render();
+  assert.equal(find(limit), undefined);
+  find(balance).onChangeText('5,00');
+  member.render()('ModalHeader').action.onPress();
+  assert.deepEqual(member.writes.map(({ legacy, patch }) => ({ legacy, patch })), [{ legacy: true, patch: { balanceCents: 500 } }]);
+  assert.equal(manualCardEditor('viewer', { is_manual: false, plaid_item_id: 'bank' }).render()(limit), undefined);
 });

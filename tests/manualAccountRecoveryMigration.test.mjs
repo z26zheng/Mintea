@@ -177,3 +177,20 @@ test('prepared sign-in deletion blocks recovery and cleanup cascades the private
   assert.deepEqual(await rows(db, 'select id from accounts where id=$1', [wallet.id]), []);
   assert.deepEqual(await rows(db, 'select id from accounts where id=$1 and deleted_at is null', [cash]), [{ id: cash }]);
 }));
+
+
+test('manual card limits survive an authorized recovery and the recovered card is private', () => scenario(async (db) => {
+  const [source] = await rows(db, 'select updated_at::text as version,currency from public.accounts where id=$1', [card]);
+  await asUser(db, owner, () => rows(db, 'select id from public.save_manual_card_account($1,$2,$3,$4)', [card, source.version, source.currency, 123_456]));
+  await remove(db, await preview(db, card), card);
+
+  const [receipt] = await recent(db);
+  assert.equal(Object.hasOwn(receipt, 'limit_cents'), false);
+  const evidence = await review(db, receipt.id);
+  assert.equal(Object.hasOwn(evidence, 'limit_cents'), false);
+  await assert.rejects(restore(db, evidence, member), { code: '42501' });
+  assert.equal(await restore(db, evidence), card);
+  assert.deepEqual(await rows(db, 'select limit_cents,visibility,deleted_at from public.accounts where id=$1', [card]),
+    [{ limit_cents: 123_456, visibility: 'private', deleted_at: null }]);
+  assert.deepEqual(await asUser(db, member, () => rows(db, 'select limit_cents from public.accounts where id=$1', [card])), []);
+}));

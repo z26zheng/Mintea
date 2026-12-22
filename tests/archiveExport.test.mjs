@@ -795,3 +795,16 @@ test('the personal archive preserves exact funding checks for removed targets an
   appended = true;
   await assert.rejects(verify(), /private funding history changed/);
 });
+
+
+test('account archives keep exact credit limits on visible accounts outside balance history', async () => {
+  const stub = createStub({
+    accountState: (row) => ({ ...row, type: 'credit', is_manual: true, is_asset: false,
+      limit_cents: row.id === 'mine' ? 9007199254740991n : 50_075n }),
+  });
+  const { archive } = await prepareArchive(stub, options());
+  assert.deepEqual(archive.data.accounts.map(({ id, limit_cents }) => ({ id, limit_cents })), [
+    { id: 'mine', limit_cents: '9007199254740991' }, { id: 'shared', limit_cents: '50075' },
+  ]);
+  assert.ok(archive.data.balance_history.every((row) => !Object.hasOwn(row, 'limit_cents')));
+});

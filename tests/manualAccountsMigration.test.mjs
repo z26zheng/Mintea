@@ -72,6 +72,9 @@ const create = async (db, overrides = {}) => {
 const save = async (db, account, balance, name = null) => (await rows(db,
   'select *, updated_at::text as version from public.save_manual_account($1,$2,$3,$4)',
   [account.id, account.version, name, balance]))[0];
+const saveCard = async (db, account, limit, { balance = null, name = null, currency = account.currency } = {}) => (await rows(db,
+  'select *, updated_at::text as version, limit_cents::text as exact_limit from public.save_manual_card_account($1,$2,$3,$4,$5,$6)',
+  [account.id, account.version, currency, limit, name, balance]))[0];
 const snapshots = (db, account) => rows(db, 'select household_id, date::text, balance_cents from public.account_balances where account_id = $1 order by date', [account]);
 
 test('manual creation is idempotent, household-currency scoped and writes a reporting-day snapshot', async () => {
@@ -125,6 +128,70 @@ test('manual detail changes are atomic, reject stale overwrites and respect exis
   });
 });
 
+test('manual card limits require the owner, verified currency and a current account revision', async () => {
+  await withDb(async (db) => {
+    const card = await asUser(db, owner, () => create(db));
+    const cash = await asUser(db, owner, () => create(db, {
+      key: 'test-manual-cash-000002', name: 'Cash', type: 'depository', isAsset: true,
+    }));
+    const originalHistory = await snapshots(db, card.id);
+    for (const reader of [member, other]) {
+      await asUser(db, reader, () => assert.rejects(saveCard(db, card, 450_000), { code: 'P0002' }));
+    }
+    await asUser(db, owner, async () => {
+      await assert.rejects(saveCard(db, cash, 450_000), { code: 'P0002' });
+      await assert.rejects(saveCard(db, { ...card, id: linked }, 450_000), { code: 'P0002' });
+      await assert.rejects(saveCard(db, { ...card, version: '2000-01-01T00:00:00Z' }, 450_000), { code: '40001' });
+      await assert.rejects(saveCard(db, card, 450_000, { currency: 'USD' }), { code: '40001' });
+      for (const limit of [0, -1, '9007199254740992']) {
+        await assert.rejects(saveCard(db, card, limit), { code: '22023' });
+      }
+      await assert.rejects(rows(db, 'update public.accounts set limit_cents=$1 where id=$2', [450_000, card.id]), { code: '42501' });
+      await assert.rejects(rows(db, 'update public.accounts set limit_cents=$1 where id=$2', [450_000, linked]), { code: '42501' });
+      await assert.rejects(rows(db,
+        'select public.save_manual_account_fields($1,$2,null,null,true,$3,$4)',
+        [card.id, card.version, card.currency, 450_000]), { code: '42501' });
+      await assert.rejects(rows(db, `insert into public.accounts (household_id,owner_user_id,name,type,limit_cents)
+        values ($1,$2,'Direct card','credit',450000)`, [household, owner]), { code: '42501' });
+    });
+    await asUser(db, member, () => assert.rejects(
+      rows(db, 'update public.accounts set limit_cents=$1 where id=$2', [450_000, card.id]), { code: '42501' }));
+    assert.deepEqual(await snapshots(db, card.id), originalHistory);
+
+    const saved = await asUser(db, owner, () => saveCard(db, card, '9007199254740991'));
+    assert.equal(saved.exact_limit, '9007199254740991');
+    assert.equal(saved.current_balance_cents, card.current_balance_cents);
+    assert.notEqual(saved.version, card.version);
+    assert.deepEqual(await snapshots(db, card.id), originalHistory);
+    assert.equal((await asUser(db, owner, () => saveCard(db, card, '9007199254740991'))).version, saved.version);
+
+    const familyEdit = await asUser(db, member, () => save(db, saved, -1900, 'Shared card'));
+    assert.equal(familyEdit.limit_cents, saved.limit_cents);
+    assert.equal(familyEdit.name, 'Shared card');
+    assert.equal((await snapshots(db, card.id))[0].balance_cents, -1900);
+    await asUser(db, owner, () => assert.rejects(saveCard(db, saved, null), { code: '40001' }));
+
+    const cleared = await asUser(db, owner, () => saveCard(db, familyEdit, null, { balance: -1250, name: 'Updated card' }));
+    assert.equal(cleared.exact_limit, null);
+    assert.equal(cleared.name, 'Updated card');
+    const history = await snapshots(db, card.id);
+    assert.equal(history.length, 1);
+    assert.equal(history[0].balance_cents, -1250);
+
+    await rows(db, "update public.households set timezone='Pacific/Kiritimati' where id=$1", [household]);
+    const replayed = await asUser(db, owner, () => saveCard(db, familyEdit, null, { balance: -1250, name: 'Updated card' }));
+    assert.equal(replayed.version, cleared.version);
+    assert.deepEqual(await snapshots(db, card.id), history);
+
+    await rows(db, "insert into auth.mfa_factors (user_id,status) values ($1,'verified')", [owner]);
+    await asUser(db, owner, () => assert.rejects(saveCard(db, cleared, 59_999), { code: '42501' }));
+    const session = id(19);
+    await rows(db, "insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal2')", [session, owner]);
+    await rows(db, "select set_config('request.jwt.claims',$1,false)", [JSON.stringify({ aal: 'aal2', session_id: session })]);
+    assert.equal((await asUser(db, owner, () => saveCard(db, cleared, 59_999))).limit_cents, 59_999);
+  });
+});
+
 test('a failed snapshot rolls back both creation and balance edits', async () => {
   await withDb(async (db) => {
     await db.exec(`create function public.reject_test_snapshot() returns trigger language plpgsql as $$
@@ -138,6 +205,9 @@ test('a failed snapshot rolls back both creation and balance edits', async () =>
       await assert.rejects(save(db, account, 999, 'Should roll back'), /synthetic snapshot failure/);
       assert.equal((await rows(db, 'select name, current_balance_cents from public.accounts where id = $1', [account.id]))[0].name, 'Credit card');
       assert.equal((await snapshots(db, account.id))[0].balance_cents, 2500);
+      await assert.rejects(saveCard(db, account, 411_225, { balance: 999, name: 'Rollback card' }), /synthetic snapshot failure/);
+      assert.deepEqual(await rows(db, 'select name,current_balance_cents,limit_cents,updated_at::text as version from public.accounts where id=$1', [account.id]),
+        [{ name: account.name, current_balance_cents: account.current_balance_cents, limit_cents: null, version: account.version }]);
     });
   });
 });

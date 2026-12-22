@@ -79,3 +79,12 @@ export function reviewAccountEdits(original: { name: string; balance: string }, 
     },
   };
 }
+
+/** A blank limit clears the saved value. An invalid nonblank draft stays dirty. */
+export function reviewManualCardLimit(original: number | null, entered: string, normalized: string) {
+  const blank = !entered.trim();
+  const cents = blank ? null : parseManualAccountAmount(normalized);
+  const invalid = !blank && (cents === null || cents <= 0);
+  const changed = !invalid && cents !== original;
+  return { dirty: invalid || changed, invalid, limitCents: changed ? cents : undefined };
+}
