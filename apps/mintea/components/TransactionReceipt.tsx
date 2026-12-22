@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Image, Platform, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useNavigation } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -10,6 +11,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../lib/auth';
+import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
 import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
 import { useTheme } from '../lib/theme';
@@ -93,10 +95,13 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   transactionId: string; initiallyAdding?: boolean; canAttach?: boolean; scanTarget?: ReceiptScanTarget; onClose: () => void;
 }) {
   const client = useClient();
+  const navigation = useNavigation();
+  const { monitor, revision: accessRevision } = useAccountAccess() ?? {};
   const queryClient = useQueryClient();
   const { colors } = useTheme();
   const selecting = useRef(false);
   const mounted = useRef(false);
+  const fileRequestRevision = useRef(0);
   const scanTicket = useRef(0);
   const latestScanTarget = useRef(scanTarget);
   latestScanTarget.current = scanTarget;
@@ -111,13 +116,15 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const [notice, setNotice] = useState('');
   useEffect(() => {
     mounted.current = true;
-    const subscription = receiptTextReader.available ? AppState.addEventListener('change', (state) => {
+    const subscription = Platform.OS !== 'web' ? AppState.addEventListener('change', (state) => {
       if (state === 'active') return;
+      fileRequestRevision.current++;
       scanTicket.current++;
       setScanReview(null);
     }) : undefined;
     return () => {
       mounted.current = false;
+      fileRequestRevision.current++;
       scanTicket.current++;
       subscription?.remove();
     };
@@ -142,6 +149,15 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const offline = !online || receipts.isPaused;
   const canUpload = canAttach && !offline && receipts.isSuccess && !receipts.isFetching;
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };
+  function fileRequestIsCurrent() {
+    const requestRevision = fileRequestRevision.current;
+    return () => {
+      const access = monitor?.getSnapshot();
+      return mounted.current && requestRevision === fileRequestRevision.current && navigation.isFocused() &&
+        (Platform.OS === 'web' || AppState.currentState === 'active') &&
+        (!access || (access.status === 'ready' && access.revision === accessRevision));
+    };
+  }
   const upload = useMutation({
     gcTime: 0,
     networkMode: 'always',
@@ -155,8 +171,10 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     networkMode: 'always',
     meta: { shareChanges: false },
     mutationFn: async (receipt: TransactionReceiptRow) => {
+      const isCurrent = fileRequestIsCurrent();
+      if (!isCurrent()) return;
       const file = await downloadTransactionReceipt(client, receipt.id);
-      if (mounted.current) setPanel({ kind: 'preview', receipt, file });
+      if (isCurrent()) setPanel({ kind: 'preview', receipt, file });
     },
     onError: refresh,
   });
@@ -166,10 +184,10 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     meta: { shareChanges: false },
     mutationFn: async (receipt: TransactionReceiptRow) => {
       // Recheck access before releasing another copy to the device.
+      const isCurrent = fileRequestIsCurrent();
+      if (!isCurrent()) return;
       const file = await downloadTransactionReceipt(client, receipt.id);
-      if (mounted.current) {
-        await saveReceiptFile(receiptFileName(receipt), file, receipt.content_type, () => mounted.current);
-      }
+      if (isCurrent()) await saveReceiptFile(receiptFileName(receipt), file, receipt.content_type, isCurrent);
     },
     onError: refresh,
   });

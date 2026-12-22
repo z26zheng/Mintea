@@ -8,7 +8,7 @@ import { MAX_RECEIPT_PASTE_CHARS, MAX_RECEIPT_PASTE_LINES, readReceiptPaste } fr
 // sheet so no test can access a developer's files or send a document.
 const device = {
   storage: new Map(), directories: new Set(), shared: [], sequence: 0,
-  picker: null, available: true, platform: { OS: 'ios', Version: 27 },
+  picker: null, available: true, platform: { OS: 'ios', Version: 27 }, appState: { currentState: 'active' },
 };
 const root = 'file:///mock-device/cache/';
 const join = (parts) => parts.map((part) => (typeof part === 'string' ? part : part.uri).replace(/\/+$/, '')).join('/');
@@ -39,7 +39,7 @@ class File {
 Object.assign(device, { File, Directory, cache: { uri: root } });
 const fakes = {
   'expo-crypto': 'export const randomUUID = () => "00000000-0000-4000-8000-" + String(++d.sequence).padStart(12, "0");',
-  'expo-sharing': `export const isAvailableAsync = async () => d.available;
+  'expo-sharing': `export const isAvailableAsync = () => d.availabilityGate ?? Promise.resolve(d.available);
     export const shareAsync = async (uri, options) => {
       d.shared.push({ uri, options, content: d.storage.get(uri) });
       if (d.failed) throw new Error("sensitive file path");
@@ -49,7 +49,7 @@ const fakes = {
   'expo-file-system': 'export const { File, Directory } = d; export const Paths = { cache: d.cache };',
   'expo-image-picker': 'export const requestCameraPermissionsAsync = async () => ({ granted: false });',
   'expo-image-manipulator': 'export const ImageManipulator = {}; export const SaveFormat = {};',
-  'react-native': 'export const Platform = d.platform;',
+  'react-native': 'export const Platform = d.platform; export const AppState = d.appState;',
   '@mintea/core': `export const receiptFileSizeLimit = 5 * 1024 * 1024;
     export const MAX_RECEIPT_PASTE_CHARS = ${MAX_RECEIPT_PASTE_CHARS}, MAX_RECEIPT_PASTE_LINES = ${MAX_RECEIPT_PASTE_LINES};
     export const receiptFileTypes = { "image/jpeg": {}, "image/png": {}, "application/pdf": {} };`,
@@ -268,6 +268,29 @@ test('native handoff validates names, limits exposure to a single file, and clea
   await assert.rejects(saveTextFile('mintea-accounts.csv', 'private'), /sharing availability/);
   assert.equal(device.storage.size, 0);
   device.available = true;
+});
+
+test('a CSV handoff checks the caller and foreground again after sharing availability resolves', async () => {
+  const shares = device.shared.length;
+  try {
+    for (const retired of ['route', 'app']) {
+      let current = true;
+      const availability = Promise.withResolvers();
+      device.availabilityGate = availability.promise;
+      const waiting = saveTextFile('mintea-accounts.csv', 'private', 'text/csv', () => current);
+      if (retired === 'route') current = false;
+      else device.appState.currentState = 'background';
+      availability.resolve(true);
+      const handedOff = await waiting;
+      assert.equal(device.shared.length, shares);
+      assert.equal(device.storage.size, 0);
+      assert.equal(handedOff, false);
+      device.appState.currentState = 'active';
+    }
+  } finally {
+    delete device.availabilityGate;
+    device.appState.currentState = 'active';
+  }
 });
 
 test('Android file access remains valid briefly after chooser dismissal, then expires', async (t) => {

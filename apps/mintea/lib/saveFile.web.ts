@@ -1,6 +1,7 @@
 export const canSaveFiles = true;
 
-export async function saveTextFile(filename: string, contents: string, mimeType = 'text/csv'): Promise<void> {
+export async function saveTextFile(filename: string, contents: string, mimeType = 'text/csv', isCurrent?: () => boolean) {
+  if (isCurrent && !isCurrent()) return false;
   const url = URL.createObjectURL(new Blob([contents], { type: `${mimeType};charset=utf-8` }));
   const link = document.createElement('a');
   link.href = url;
@@ -8,6 +9,7 @@ export async function saveTextFile(filename: string, contents: string, mimeType 
   document.body.appendChild(link);
   try {
     link.click();
+    return true;
   } finally {
     link.remove();
     // Some browsers consume the object URL asynchronously after the click.

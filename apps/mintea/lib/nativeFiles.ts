@@ -2,7 +2,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { checkFileSize, ownsPickerCopy, shareOptions } from './filePolicy';
 
@@ -120,14 +120,16 @@ export async function sharePrivateFile(filename: string, contents: string | Uint
   { encoding, isCurrent }: { encoding?: 'base64'; isCurrent?: () => boolean } = {},
 ) {
   const options = shareOptions(filename, mime);
-  if (isCurrent && !isCurrent()) return;
+  const canPresent = () => AppState.currentState === 'active' && (isCurrent?.() ?? true);
+  if (!canPresent()) return false;
   if (sharing) throw new Error('Close the current share sheet and try again.');
   sharing = true;
   let folder: Directory | undefined;
   let opened = false;
   try {
-    if (!await Sharing.isAvailableAsync()) throw new Error('Sharing unavailable');
-    if (isCurrent && !isCurrent()) return;
+    const available = await Sharing.isAvailableAsync();
+    if (!canPresent()) return false;
+    if (!available) throw new Error('Sharing unavailable');
     cleanInterruptedExports();
     folder = new Directory(exportCache(), `${Date.now()}-${randomUUID()}`);
     folder.create({ intermediates: true });
@@ -135,10 +137,11 @@ export async function sharePrivateFile(filename: string, contents: string | Uint
     file.create();
     file.write(contents, encoding ? { encoding } : undefined);
     if (!file.size) throw new Error('No content');
-    if (isCurrent && !isCurrent()) return;
+    if (!canPresent()) return false;
     await Sharing.shareAsync(file.uri, options);
     // Dismissal is also reported on cancellation. Never claim a file was saved.
     opened = true;
+    return true;
   } catch {
     throw new Error('Could not prepare this file. Check storage space and sharing availability, then try again.');
   } finally {

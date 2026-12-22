@@ -162,7 +162,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
     return () => window.removeEventListener('keydown', escape);
   }, [close, visible]);
 
-  async function run(kind: Action, operation: () => Promise<void>) {
+  async function run(kind: Action, operation: () => Promise<unknown>) {
     if (!visible || action.current) return;
     action.current = kind;
     setBusy(kind);

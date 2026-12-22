@@ -29,7 +29,7 @@ test('CSV only applies a relative date range once the household calendar is know
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    'expo-router': { useRouter: () => ({}) },
+    'expo-router': { useRouter: () => ({}), useNavigation: () => ({ isFocused: () => true }) },
     '@tanstack/react-query': {
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : { data: [] },
       useMutation(options) {
@@ -50,6 +50,7 @@ test('CSV only applies a relative date range once the household calendar is know
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen'].map((name) => [name, name])),
     '../../lib/auth': { useClient: () => ({}) },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => null },
     '../../lib/saveFile': { canSaveFiles: true },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/useReportingDate': { useReportingDate: (zone) => dates.toIsoDateInTimeZone(new Date(instant), zone) },

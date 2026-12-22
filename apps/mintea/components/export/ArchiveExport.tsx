@@ -5,6 +5,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { safeFileName, toIsoDateInTimeZone } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { ARCHIVE_EXCLUSIONS, ARCHIVE_LIMIT } from '../../lib/archive';
 import { prepareArchive, verifyArchiveBeforeSave } from '../../lib/archiveQueries';
 import { saveTextFile } from '../../lib/saveFile';
@@ -76,6 +77,7 @@ function PreviewCounts({ preview }: { preview: Prepared }) {
 
 export function ArchiveExport({ readerId }: { readerId: string }) {
   const { client, session } = useAuth();
+  const { monitor, revision: accessRevision } = useAccountAccess() ?? {};
   const workspace = usePlanningWorkspace();
   const [preview, setPreview] = useState<Prepared | null>(null);
   const [approved, setApproved] = useState(false);
@@ -135,15 +137,20 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
   async function download() {
     if (active.current || !preview || !approved || readerId !== session?.user.id) return;
     const controller = begin('save');
+    const isCurrent = () => {
+      const access = monitor?.getSnapshot();
+      return active.current === controller && !controller.signal.aborted &&
+        (!access || (access.status === 'ready' && access.revision === accessRevision));
+    };
     try {
       await verifyArchiveBeforeSave(client, preview.access, preview.archive.data.account_sharing_history,
         preview.savingsTransfers, preview.openLots, preview.activitySearches, controller.signal,
         { irregularFunding: preview.irregularFunding, investmentDisposals: preview.investmentDisposals });
-      if (active.current !== controller) return;
+      if (!isCurrent()) return;
       const contents = JSON.stringify(preview.archive, null, 2);
       const today = toIsoDateInTimeZone(new Date(preview.archive.created_at), preview.access.timezone);
-      await saveTextFile(safeFileName(`mintea-archive-${today}`, 'json'), contents, 'application/json');
-      if (active.current === controller) setNotice(Platform.OS === 'web' ? 'Archive download started.'
+      const handedOff = await saveTextFile(safeFileName(`mintea-archive-${today}`, 'json'), contents, 'application/json', isCurrent);
+      if (handedOff && isCurrent()) setNotice(Platform.OS === 'web' ? 'Archive download started.'
         : 'Share sheet closed. If you saved a copy, look for it at the destination you chose.');
     } catch (caught) {
       if (active.current === controller) {

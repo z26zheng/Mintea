@@ -458,8 +458,9 @@ export default function Bills() {
       const contents = billCalendarFile(calendar.events, new Date());
       saving = true;
       setCalendarPhase('saving');
-      await saveTextFile(`mintea-bill-reminders-${calendar.today}.ics`, contents, 'text/calendar');
-      if (calendarExport.current === controller) {
+      const handedOff = await saveTextFile(`mintea-bill-reminders-${calendar.today}.ics`, contents, 'text/calendar',
+        () => calendarExport.current === controller && !controller.signal.aborted);
+      if (handedOff && calendarExport.current === controller) {
         setCalendarStatus('Calendar file prepared. Import it into your calendar to add the reminders.' + omitted);
       }
     } catch (error) {

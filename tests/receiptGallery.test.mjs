@@ -32,13 +32,15 @@ function renderedElements(root) {
   return elements;
 }
 
-function gallery({ initiallyAdding = false, read, prepare, platform = 'ios', items = [] } = {}) {
+function gallery({ initiallyAdding = false, read, prepare = async () => ({}), download, platform = 'ios', items = [] } = {}) {
   const state = [];
   const mutations = [];
   const calls = [];
   const bytes = new Uint8Array([1, 2, 3]).buffer;
   const chosen = { file: bytes, name: 'fixture.jpg', contentType: 'image/jpeg' };
   const query = { isPending: true, isPaused: true };
+  const access = { status: 'ready', revision: 0 };
+  const monitor = { getSnapshot: () => access };
   let online = false;
   let index;
   let effects;
@@ -72,6 +74,7 @@ function gallery({ initiallyAdding = false, read, prepare, platform = 'ios', ite
     'react/jsx-runtime': jsxRuntime,
     'react-native': { AppState, Image: 'Image', Platform: { OS: platform }, Text: 'Text', View: 'View' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
+    'expo-router': { useNavigation: () => ({ isFocused: () => true }) },
     'expo-crypto': { randomUUID: () => 'synthetic-request' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online, subscribe: () => () => {} },
@@ -86,10 +89,14 @@ function gallery({ initiallyAdding = false, read, prepare, platform = 'ios', ite
     '@mintea/core': {
       receiptFileTypes: { 'image/jpeg': { label: 'JPEG' } },
       uploadGalleryReceipt: async (...args) => { calls.push(args.slice(1)); },
-      downloadTransactionReceipt: async (_client, id) => { calls.push(['download', id]); return new Blob([bytes]); },
+      downloadTransactionReceipt: (_client, id) => {
+        calls.push(['download', id]);
+        return download ? download() : Promise.resolve(new Blob([bytes]));
+      },
       receiptFileName: ({ id }) => `${id}.jpg`,
     },
     '../lib/auth': { useClient: () => ({}) },
+    '../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...access, monitor }) },
     '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: async () => chosen, prepareReceiptView: prepare,
       saveReceiptFile: async (name, _file, type, isCurrent) => { if (isCurrent()) calls.push(['save', name, type]); } },
     '../lib/receiptScan': { canReadReceiptImage: () => true, receiptTextReader: { available: Boolean(read), read } },
@@ -101,7 +108,7 @@ function gallery({ initiallyAdding = false, read, prepare, platform = 'ios', ite
   const TransactionReceipt = loadComponent('TransactionReceipt', modules);
 
   return {
-    mutations, calls, chosen,
+    mutations, calls, chosen, access,
     connect() { online = true; Object.assign(query, { isPending: false, isPaused: false, isSuccess: true, data: items }); },
     changeAppState(value) { AppState.currentState = value; listeners.forEach((listener) => listener(value)); },
     suspend() {
@@ -143,6 +150,41 @@ test('preview failures leave an authenticated save action for the receipt the us
     await Promise.resolve();
     assert.deepEqual(view.calls, [['download', 'second'], ['download', 'second'], ['save', 'second.jpg', 'image/jpeg']]);
   }
+});
+
+test('a receipt request from before suspension cannot open a preview or share after resume', async () => {
+  const receipt = { id: 'fixture', description: null, content_type: 'image/jpeg', state: 'available', size_bytes: 3,
+    created_at: '2026-12-21' };
+  for (const request of ['open', 'share']) {
+    const download = Promise.withResolvers();
+    const view = gallery({ items: [receipt], download: () => download.promise });
+    view.connect();
+    view.render();
+    const pending = view.mutations[request === 'open' ? 1 : 2].mutationFn(receipt);
+    view.changeAppState('background');
+    view.suspend();
+    view.changeAppState('active');
+    view.render();
+    download.resolve(new Blob(['receipt']));
+    await pending;
+    const resumed = view.render();
+    assert.ok(resumed('Button', 'Open'));
+    assert.equal(resumed('Button', 'Open or share'), undefined);
+    assert.deepEqual(view.calls, [['download', receipt.id]]);
+  }
+});
+
+test('a downloaded receipt cannot be shared after the account access revision changes', async () => {
+  const receipt = { id: 'fixture', content_type: 'image/jpeg' };
+  const download = Promise.withResolvers();
+  const view = gallery({ download: () => download.promise });
+  view.connect();
+  view.render();
+  const pending = view.mutations[2].mutationFn(receipt);
+  view.access.revision++;
+  download.resolve(new Blob(['receipt']));
+  await pending;
+  assert.deepEqual(view.calls, [['download', receipt.id]]);
 });
 
 test('a paused receipt gallery shows reconnect feedback instead of indefinite loading', () => {

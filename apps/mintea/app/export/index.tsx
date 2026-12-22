@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
 import {
   accountExportColumns, exportCurrencyCounts, fetchAccountsForExport, fetchActiveAccountsForExport,
   fetchTransactionsForExport, isValidIsoDate, profileQuery, resolveRange, safeFileName, summarizeExportedTransactions,
@@ -13,6 +13,7 @@ import { DateInput } from '../../components/DateInput';
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen } from '../../components/ui';
 import { useClient } from '../../lib/auth';
+import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { canSaveFiles, saveTextFile } from '../../lib/saveFile';
 import { useDismiss } from '../../lib/useDismiss';
 import { useReportingDate } from '../../lib/useReportingDate';
@@ -52,6 +53,8 @@ type PreparedExport = {
 function Export() {
   const client = useClient();
   const router = useRouter();
+  const navigation = useNavigation();
+  const { monitor, revision: accessRevision } = useAccountAccess() ?? {};
   const dismiss = useDismiss('/(tabs)/settings');
   const profile = useQuery({ ...profileQuery(client), enabled: canSaveFiles });
   const timeZone = profile.isSuccess ? profile.data?.timezone : undefined;
@@ -128,15 +131,20 @@ function Export() {
   const save = useMutation({
     meta: { shareChanges: false },
     mutationFn: async ({ prepared, signal }: { prepared: PreparedExport; signal: AbortSignal }) => {
+      const isCurrent = () => {
+        const access = monitor?.getSnapshot();
+        return mounted.current && !signal.aborted && navigation.isFocused() &&
+          (!access || (access.status === 'ready' && access.revision === accessRevision));
+      };
+      if (!isCurrent()) return false;
       // Recheck account access before handing a prepared snapshot to the file picker.
       const current = await fetchActiveAccountsForExport(client, accountId ?? undefined, signal);
+      if (!isCurrent()) return false;
       const currentIds = new Set(current.map(({ id }) => id));
       if (prepared.accountIds.some((id) => !currentIds.has(id))) {
         throw new Error('Account access changed. Prepare the CSV again.');
       }
-      if (!mounted.current || signal.aborted) return false;
-      await saveTextFile(prepared.filename, prepared.csv);
-      return true;
+      return saveTextFile(prepared.filename, prepared.csv, 'text/csv', isCurrent);
     },
     onSettled: (_result, _error, { signal }) => finishRead(signal),
     gcTime: 0,
