@@ -1,5 +1,5 @@
 import { type Ref, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   canCompareBill,
@@ -39,6 +39,11 @@ export type BillActions = {
 
 export function canOpenBillSavings(bill: VisibleBill) {
   return canCompareBill(bill.plan) && (!bill.plan.account_id || Boolean(bill.accountName));
+}
+
+export function useCompactBillRows() {
+  const { width, fontScale } = useWindowDimensions();
+  return width < 410 * Math.max(1, fontScale);
 }
 
 export const BILL_CADENCE_LABELS: Record<BillCadence, string> = {
@@ -292,7 +297,7 @@ export function BillActionButton({ label, onPress, disabled = false }: { label: 
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       onPress={onPress}
-      className={`min-h-11 justify-center rounded-xl border border-ink-300 bg-white px-3 hover:border-mint-400 disabled:opacity-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-600 ${BUTTON_FOCUS}`}
+      className={`min-h-11 max-w-full justify-center rounded-xl border border-ink-300 bg-white px-3 py-2 hover:border-mint-400 disabled:opacity-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-600 ${BUTTON_FOCUS}`}
     >
       <Text className="text-xs font-semibold text-ink-800 dark:text-ink-100 sm:text-sm">{label}</Text>
     </Pressable>
@@ -304,6 +309,7 @@ function BillRow({
   event,
   expanded,
   onExpand,
+  compact,
   agenda,
   today,
   completeHistory = true,
@@ -314,6 +320,7 @@ function BillRow({
   event?: BillEvent;
   expanded: boolean;
   onExpand: () => void;
+  compact: boolean;
   agenda?: boolean;
   today?: IsoDate;
   completeHistory?: boolean;
@@ -339,6 +346,16 @@ function BillRow({
       : 'text-ink-600 dark:text-ink-400';
   const description = [bill.plan?.classification === 'subscription' ? 'Subscription' : null,
     bill.accountName, bill.categoryName, BILL_CADENCE_LABELS[bill.cadence]].filter(Boolean).join(' · ');
+  const detailAlignment = compact ? '' : 'text-right';
+  const amountDetails = (
+    <View className={compact ? 'mt-1.5 min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'min-w-0 max-w-[38%] items-end'}>
+      <Money cents={amount} currency={bill.currency} size="sm" />
+      {status ? <Text className={`mt-0.5 max-w-full shrink text-xs font-medium ${detailAlignment} ${statusClass}`}>{status}</Text> : null}
+      {(priceStatus || (amountChanged && event?.status !== 'posted')) && !expanded ? (
+        <Text className={`max-w-full shrink text-xs font-medium text-mint-800 dark:text-mint-300 ${detailAlignment}`}>{priceStatus ?? 'Amount changed'}</Text>
+      ) : null}
+    </View>
+  );
   return (
     <View>
       <Pressable
@@ -372,23 +389,17 @@ function BillRow({
         )}
 
         <View className="min-w-0 flex-1">
-          <Text numberOfLines={expanded ? undefined : 2} className="text-sm font-semibold text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]">
+          <Text numberOfLines={expanded || compact ? undefined : 2} className="text-sm font-semibold text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]">
             {bill.name}
           </Text>
           <Text numberOfLines={expanded ? undefined : 2} className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400">
             {description}
           </Text>
+          {compact ? amountDetails : null}
         </View>
 
-        <View className="max-w-[38%] items-end">
-          <Money cents={amount} currency={bill.currency} size="sm" />
-          {status ? <Text className={`mt-0.5 text-right text-xs font-medium ${statusClass}`}>{status}</Text> : null}
-          {(priceStatus || (amountChanged && event?.status !== 'posted')) && !expanded ? (
-            <Text className="text-right text-xs font-medium text-mint-800 dark:text-mint-300">{priceStatus ?? 'Amount changed'}</Text>
-          ) : null}
-        </View>
-
-        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
+        {compact ? null : amountDetails}
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
       </Pressable>
       {expanded ? <BillDetails bill={bill} event={event} priceReview={priceReview} onDismiss={onDismiss} {...actions} /> : null}
     </View>
@@ -399,6 +410,7 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
   events: BillEvent[]; today: IsoDate; agenda?: boolean; hideDateHeading?: boolean; completeHistory?: boolean;
   onDismiss?: (event: BillEvent) => void;
 } & BillActions) {
+  const compact = useCompactBillRows();
   const [expanded, setExpanded] = useState<string | null>(null);
   const days = new Map<IsoDate, BillEvent[]>();
   for (const event of events) {
@@ -426,6 +438,7 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
                   event={event}
                   today={today}
                   completeHistory={completeHistory}
+                  compact={compact}
                   expanded={expanded === key}
                   onExpand={() => setExpanded(expanded === key ? null : key)}
                   onDismiss={onDismiss}
@@ -441,6 +454,7 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
 }
 
 export function BillScheduleRows({ bills, completeHistory = true, ...actions }: { bills: VisibleBill[]; completeHistory?: boolean } & BillActions) {
+  const compact = useCompactBillRows();
   const [expanded, setExpanded] = useState<string | null>(null);
   return (
     <View>
@@ -449,6 +463,7 @@ export function BillScheduleRows({ bills, completeHistory = true, ...actions }: 
           <BillRow
             bill={bill}
             completeHistory={completeHistory}
+            compact={compact}
             expanded={expanded === bill.id}
             onExpand={() => setExpanded(expanded === bill.id ? null : bill.id)}
             {...actions}

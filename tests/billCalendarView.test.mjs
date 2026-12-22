@@ -1,9 +1,108 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import ts from 'typescript';
+import { addBillDays, addBillMonths } from '../packages/core/src/domain/recurring.ts';
+import { formatFullDate, formatMonthLabel } from '../packages/core/src/domain/dates.ts';
 import {
   billCalendarFocusDay, billCalendarKey, billHistoryStatus, billOverviewIntent, overviewCalendarDay,
   billScheduleDraftStatus, billScheduleStatus, billWorkspaceNeedsProfile, fallsBeforeCancellation, selectedBillCalendarDay,
 } from '../apps/mintea/components/billCalendarView.ts';
+
+function calendar(platform, fontScale) {
+  const source = new URL('../apps/mintea/components/BillCalendar.tsx', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
+    fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const node = (type, props) => ({ type, props });
+  const calls = [];
+  const state = [];
+  const effects = [];
+  const today = '2026-09-30';
+  let month = '2026-09-01';
+  let slot = 0;
+  const document = { activeElement: null, getElementById: (id) => ({
+    focus(options) { document.activeElement = this; calls.push(['focus', id, options]); },
+    scrollIntoView(options) { calls.push(['scroll', id, options]); },
+  }) };
+  const dependencies = {
+    react: {
+      useEffect: (effect) => effects.push(effect),
+      useId: () => 'days',
+      useState(initial) {
+        const index = slot++;
+        if (!(index in state)) state[index] = initial;
+        return [state[index], (value) => { state[index] = value; }];
+      },
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node },
+    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View',
+      useWindowDimensions: () => ({ width: 320, fontScale }) },
+    '@mintea/core': { addBillDays, addBillMonths, formatFullDate, formatMonthLabel },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './billCalendarView': { billCalendarFocusDay, billCalendarKey },
+    './ui': { DecorativeIcon: 'DecorativeIcon' },
+  };
+  const exports = {};
+  new Function('require', 'exports', 'document', outputText)((name) => dependencies[name], exports, document);
+  return {
+    calls,
+    render() {
+      slot = 0;
+      const elements = [];
+      function visit(value) {
+        if (Array.isArray(value)) return value.forEach(visit);
+        if (!value?.props) return;
+        elements.push(value);
+        visit(value.props.children);
+      }
+      const tree = exports.BillCalendar({ today, month, earliestMonth: '2026-08-01', latestMonth: '2026-11-01', selected: null,
+        events: [], completeHistory: true, onMonth(next) { month = next; calls.push(['month', next]); },
+        onSelect(day) { calls.push(['date', day]); }, onToday() { calls.push(['today']); } });
+      visit(tree);
+      effects.splice(0).forEach((effect) => effect());
+      return { tree, elements, date: (day) => elements.find(({ props }) => props.nativeID === `days-${day}`)?.props };
+    },
+  };
+}
+
+test('the calendar lets the month and its controls wrap and keeps full date names at large text sizes', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const view = calendar(platform, 2);
+    const { tree, date, elements } = view.render();
+    const [headingRow] = tree.props.children;
+    assert.match(headingRow.props.className, /flex-wrap/);
+    const [heading, controls] = headingRow.props.children;
+    assert.equal(heading.props.children, 'Sep 2026');
+    assert.equal(heading.props.style.flexBasis, 300);
+    assert.deepEqual(controls.props.children.flatMap(({ props }) => props.accessibilityLabel ?? props.children.map((child) => child.props.accessibilityLabel)),
+      ['Go to today', 'Previous month', 'Next month']);
+    const weekdayLabels = elements.filter(({ type, props }) => type === 'Text' && props.className.includes('text-center'));
+    assert.deepEqual(weekdayLabels.map(({ props }) => props.children), ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']);
+    assert.ok(weekdayLabels.every(({ props }) => props.numberOfLines === 1));
+    assert.equal(date('2026-09-30').accessibilityLabel, 'September 30, 2026, Today');
+    date('2026-09-30').onPress();
+    assert.deepEqual(view.calls, [['date', '2026-09-30']]);
+  }
+});
+
+test('web calendar yields modified browser keys and scrolls to the new roving target across months', () => {
+  const view = calendar('web', 1);
+  const current = view.render().date('2026-09-30');
+  assert.equal(current.tabIndex, 0);
+  for (const [key, modifier] of [['ArrowLeft', 'altKey'], ['Home', 'ctrlKey'], ['End', 'metaKey'], ['PageDown', 'shiftKey']]) {
+    current.onKeyDown({ key, [modifier]: true, preventDefault() { assert.fail(`${key} is handled by the browser`); } });
+  }
+  assert.deepEqual(view.calls, []);
+  current.onKeyDown({ key: 'ArrowRight', preventDefault() { view.calls.push(['prevented']); } });
+  const next = view.render();
+  assert.equal(next.date('2026-10-01').tabIndex, 0);
+  assert.deepEqual(view.calls, [
+    ['prevented'], ['month', '2026-10-01'],
+    ['focus', 'days-2026-10-01', { preventScroll: true }],
+    ['scroll', 'days-2026-10-01', { block: 'nearest', inline: 'nearest', behavior: 'instant' }],
+  ]);
+});
 
 test('calendar labels distinguish tracked deadlines, suggestions, and payment outcomes', () => {
   const today = '2026-12-21';

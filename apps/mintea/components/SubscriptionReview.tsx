@@ -7,7 +7,7 @@ import {
 
 import { useTheme } from '../lib/theme';
 import { useInlineFocus } from '../lib/useInlineFocus';
-import { BILL_CADENCE_LABELS, BillScheduleRows, canOpenBillSavings, type BillActions } from './RecurringBills';
+import { BILL_CADENCE_LABELS, BillScheduleRows, canOpenBillSavings, useCompactBillRows, type BillActions } from './RecurringBills';
 import { DialogFocusReturn } from './DialogFocusReturn';
 import { SubscriptionTimeline } from './SubscriptionTimeline';
 import { SubscriptionSavingsDialog } from './SubscriptionSavingsDialog';
@@ -51,6 +51,7 @@ export function SubscriptionReview({
   onRestorePrices: () => void; onKeepPrice: (key: string) => void;
   onShowRenewalDate: (bill: VisibleBill, date: string, nominalDate?: string) => void; onExplore: () => void } & ReviewActions) {
   const { colors } = useTheme();
+  const compact = useCompactBillRows();
   const [expanded, setExpanded] = useState<string | null>(initialExpanded ?? null);
   const [filter, setFilter] = useState<SubscriptionFilter>(() => initialExpanded
     ? agenda.rows.find(({ bill }) => bill.id === initialExpanded)?.ended ? 'ended' : 'active'
@@ -234,6 +235,16 @@ export function SubscriptionReview({
           const priceLabel = perChargeChange > 0
             ? priceChange?.possible ? 'Check a possible price increase' : 'Review a higher charge'
             : reasonLabels['price-change'];
+          const dateStyle = `max-w-full shrink text-xs text-ink-600 dark:text-ink-300 ${compact ? '' : 'text-right'}`;
+          const amountDetails = (
+            <View className={compact ? 'mt-1.5 min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'min-w-0 max-w-[47%] items-end'}>
+              {!effectiveDate || next ? <Money cents={bill.estimatedAmountCents} currency={bill.currency} size="sm" /> : null}
+              {next ? <Text className={`mt-0.5 ${dateStyle}`}>{completeHistory ? 'Due' : 'Scheduled'} {formatShortDate(next.date)}</Text> : null}
+              {effectiveDate ? <Text className={dateStyle}>
+                {effectiveDate > today ? 'Ends' : 'Ended'} {formatShortDate(effectiveDate)}
+              </Text> : null}
+            </View>
+          );
           return (
             <View key={bill.id} className="border-t border-ink-100 dark:border-ink-800">
               <Pressable ref={initialExpanded === bill.id ? scheduleTrigger : undefined}
@@ -241,7 +252,7 @@ export function SubscriptionReview({
                 onPress={() => { setExpanded(open ? null : bill.id); setConfirmAmount(null); setConfirmClear(null); }}
                 className={`min-h-[64px] flex-row flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 sm:px-5 ${focus} ${open
                   ? 'bg-mint-50 dark:bg-mint-950/60' : 'hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
-                <View className="min-w-[110px] flex-1">
+                <View className="min-w-0 flex-1">
                   <Text className="font-semibold text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]">{bill.name}</Text>
                   <Text className="mt-0.5 text-xs text-ink-600 dark:text-ink-300">
                     {BILL_CADENCE_LABELS[bill.cadence]}{bill.accountName ? ` · ${bill.accountName}` : ''}
@@ -251,14 +262,9 @@ export function SubscriptionReview({
                       {reason === 'price-change' ? priceLabel : reasonLabels[reason]}
                     </Text>
                   ))}
+                  {compact ? amountDetails : null}
                 </View>
-                <View className="max-w-[47%] items-end">
-                  {!effectiveDate || next ? <Money cents={bill.estimatedAmountCents} currency={bill.currency} size="sm" /> : null}
-                  {next ? <Text className="mt-0.5 text-right text-xs text-ink-600 dark:text-ink-300">{completeHistory ? 'Due' : 'Scheduled'} {formatShortDate(next.date)}</Text> : null}
-                  {effectiveDate ? <Text className="text-right text-xs text-ink-600 dark:text-ink-300">
-                    {effectiveDate > today ? 'Ends' : 'Ended'} {formatShortDate(effectiveDate)}
-                  </Text> : null}
-                </View>
+                {compact ? null : amountDetails}
                 <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} />
               </Pressable>
               {open ? (

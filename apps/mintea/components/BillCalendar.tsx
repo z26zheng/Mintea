@@ -1,11 +1,11 @@
 import { useEffect, useId, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { addBillDays, addBillMonths, formatFullDate, formatMonthLabel, type BillEvent, type IsoDate } from '@mintea/core';
 import { useTheme } from '../lib/theme';
 import { billCalendarFocusDay, billCalendarKey } from './billCalendarView';
 import { DecorativeIcon } from './ui';
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const MARKERS = [
   { key: 'due', label: 'Tracked due', active: 'bg-[#B4FADA]', color: 'bg-mint-600 dark:bg-mint-400' },
@@ -15,6 +15,7 @@ const MARKERS = [
 ] as const;
 
 type Marker = Record<(typeof MARKERS)[number]['key'], number>;
+type CalendarKeyEvent = Pick<KeyboardEvent, 'key' | 'preventDefault' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>;
 
 function CalendarMarker({ item, selected = false }: { item: (typeof MARKERS)[number]; selected?: boolean }) {
   return <View className={`${item.key === 'paid' ? 'h-1.5 w-1.5 rounded-sm border'
@@ -38,6 +39,7 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
   onToday: () => void;
 }) {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const gridId = useId();
   const [keyboardDay, setKeyboardDay] = useState<IsoDate | null>(null);
   const [requestedFocus, setRequestedFocus] = useState<IsoDate | null>(null);
@@ -59,11 +61,16 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
 
   useEffect(() => {
     if (Platform.OS !== 'web' || !requestedFocus || monthStart(requestedFocus) !== month) return;
-    document.getElementById(`${gridId}-${requestedFocus}`)?.focus({ preventScroll: true });
+    const target = document.getElementById(`${gridId}-${requestedFocus}`);
+    target?.focus({ preventScroll: true });
+    if (target && document.activeElement === target) {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    }
     setRequestedFocus(null);
   }, [gridId, month, requestedFocus]);
 
-  function moveFocus(event: { key: string; preventDefault: () => void }, date: IsoDate) {
+  function moveFocus(event: CalendarKeyEvent, date: IsoDate) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const step = billCalendarKey(event.key, new Date(date + 'T00:00:00Z').getUTCDay());
     if (!step) return;
     event.preventDefault();
@@ -78,29 +85,33 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
   const navButton = `h-11 w-11 items-center justify-center rounded-xl border border-ink-200 bg-white hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS}`;
   return (
     <View role="group" accessibilityLabel="Bill calendar" className="gap-3 px-2.5 pb-4 pt-4 sm:px-4">
-      <View className="flex-row items-center justify-between gap-2 px-1">
-        <Text accessibilityRole="header" aria-level={2} accessibilityLiveRegion="polite" aria-live="polite" className="min-w-0 flex-1 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-100">
+      <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
+        <Text accessibilityRole="header" aria-level={2} accessibilityLiveRegion="polite" aria-live="polite"
+          className="min-w-0 max-w-full grow text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-100"
+          style={{ flexBasis: 150 * Math.max(1, fontScale) }}>
           {formatMonthLabel(month)}
         </Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go to today" onPress={() => { setKeyboardDay(null); onToday(); }}
-          className={`min-h-11 justify-center rounded-xl px-2.5 hover:bg-mint-50 dark:hover:bg-mint-950 ${FOCUS}`}>
-          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Today</Text>
-        </Pressable>
-        <View className="flex-row gap-1">
-          <Pressable accessibilityRole="button" accessibilityLabel="Previous month" disabled={month <= earliestMonth}
-            onPress={() => onMonth(addBillMonths(month, -1))} className={navButton}>
-            <DecorativeIcon name="chevron-back" size={17} color={colors.text} />
+        <View className="max-w-full flex-row flex-wrap items-center gap-1">
+          <Pressable accessibilityRole="button" accessibilityLabel="Go to today" onPress={() => { setKeyboardDay(null); onToday(); }}
+            className={`min-h-11 shrink justify-center rounded-xl px-2.5 hover:bg-mint-50 dark:hover:bg-mint-950 ${FOCUS}`}>
+            <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Today</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Next month" disabled={month < earliestMonth || month >= latestMonth}
-            onPress={() => onMonth(nextMonth)} className={navButton}>
-            <DecorativeIcon name="chevron-forward" size={17} color={colors.text} />
-          </Pressable>
+          <View className="flex-row gap-1">
+            <Pressable accessibilityRole="button" accessibilityLabel="Previous month" disabled={month <= earliestMonth}
+              onPress={() => onMonth(addBillMonths(month, -1))} className={navButton}>
+              <DecorativeIcon name="chevron-back" size={17} color={colors.text} />
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Next month" disabled={month < earliestMonth || month >= latestMonth}
+              onPress={() => onMonth(nextMonth)} className={navButton}>
+              <DecorativeIcon name="chevron-forward" size={17} color={colors.text} />
+            </Pressable>
+          </View>
         </View>
       </View>
 
       <View className="flex-row" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {WEEKDAYS.map((day) => (
-          <Text key={day} className="flex-1 text-center text-[11px] font-medium text-ink-600 dark:text-ink-400">{day}</Text>
+          <Text key={day} numberOfLines={1} className="min-w-0 flex-1 text-center text-[11px] font-medium text-ink-600 dark:text-ink-400">{day}</Text>
         ))}
       </View>
       <View className="gap-0.5">
@@ -116,7 +127,7 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
               const web = Platform.OS === 'web' ? {
                 tabIndex: (focusDay === day ? 0 : -1) as 0 | -1,
                 onFocus: () => setKeyboardDay(day),
-                onKeyDown: (event: { key: string; preventDefault: () => void }) => moveFocus(event, day),
+                onKeyDown: (event: CalendarKeyEvent) => moveFocus(event, day),
                 'aria-current': isToday ? 'date' as const : undefined,
               } : {};
               return (
@@ -126,11 +137,11 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
                     ...MARKERS.flatMap((item) => marker?.[item.key] ? [`${marker[item.key]} ${markerLabel(item).toLowerCase()}`] : [])]
                     .filter(Boolean).join(', ')}
                   onPress={() => onSelect(day)}
-                  className={`min-h-11 flex-1 items-center justify-center gap-1 rounded-[10px] ${FOCUS} ${isSelected
+                  className={`min-h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-[10px] ${FOCUS} ${isSelected
                     ? 'bg-[#0A4937] dark:border dark:border-mint-500 dark:bg-[#164E3B]'
                     : isToday ? 'border border-mint-300 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
                       : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}>
-                  <Text className={`text-sm tabular-nums ${isSelected ? 'font-semibold text-white'
+                  <Text numberOfLines={1} className={`text-sm tabular-nums ${isSelected ? 'font-semibold text-white'
                     : isToday ? 'font-bold text-mint-800 dark:text-mint-200' : 'text-ink-800 dark:text-ink-100'}`}>
                     {Number(day.slice(8))}
                   </Text>

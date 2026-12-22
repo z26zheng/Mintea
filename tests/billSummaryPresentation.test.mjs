@@ -3,20 +3,24 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
-import { formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
+import { billScheduleStatus } from '../apps/mintea/components/billCalendarView.ts';
 
 const source = new URL('../apps/mintea/components/RecurringBills.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
   fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
 const node = (type, props) => ({ type, props });
+let dimensions;
 const modules = {
   'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-  'react-native': { Text: 'Text', View: 'View', Pressable: 'Pressable' },
-  '@mintea/core': { formatShortDate, formatMoney },
+  'react-native': { Text: 'Text', View: 'View', Pressable: 'Pressable', useWindowDimensions: () => dimensions },
+  '@mintea/core': { formatFullDate, formatShortDate, formatMoney },
   './overview/MonthlyCards': { LeafContours: 'LeafContours' },
-  react: {}, '@expo/vector-icons/Ionicons': {}, '../lib/theme': {}, './billCalendarView': {}, './ui': {},
+  react: { useState: (initial) => [initial, () => {}] },
+  '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
+  '../lib/theme': { useTheme: () => ({ colors: {} }) }, './billCalendarView': { billScheduleStatus }, './ui': { Money: 'Money' },
 };
 const components = {};
 new Function('require', 'exports', outputText)((name) => {
@@ -69,5 +73,37 @@ test('unverified history keeps date windows usable and labels visible tracked re
     const empty = summary({ historyStatus, count: 0, trackedCount: 0 });
     assert.ok(empty.text.includes(message));
     assert.doesNotMatch(empty.text, /\$|No payments due|0 scheduled reminders/);
+  }
+});
+
+test('bill rows keep full names and wrap the amount and status beneath them on narrow or large-text layouts', () => {
+  const bill = { id: 'annual', name: 'Neighborhood Internet Service Annual Renewal', currency: 'USD', cadence: 'annual',
+    estimatedAmountCents: 123456, categoryName: 'Utilities', plan: { classification: 'subscription' } };
+  const date = '2026-12-21';
+  const event = { date, nominalDate: date, bill, status: 'expected', amountCents: bill.estimatedAmountCents };
+  for (const [width, fontScale, compact] of [[320, 1, true], [640, 2, true], [1024, 1, false]]) {
+    dimensions = { width, fontScale };
+    const priceReviewFor = () => undefined;
+    const views = [components.BillEvents({ events: [event], today: date, agenda: true, priceReviewFor }),
+      components.BillScheduleRows({ bills: [{ ...bill, nextTrackedDue: date }], priceReviewFor })];
+    for (const view of views) {
+      function findRow(node) {
+        if (Array.isArray(node)) return node.map(findRow).find(Boolean);
+        if (!node?.props) return undefined;
+        if (typeof node.type === 'function') return findRow(node.type(node.props));
+        if (node.type === 'Pressable') return node.props;
+        return findRow(node.props.children);
+      }
+      const row = findRow(view);
+      const [, title, trailingAmount] = row.children;
+      const [name, , inlineAmount] = title.props.children;
+      assert.equal(name.props.children, bill.name);
+      assert.equal(name.props.numberOfLines, compact ? undefined : 2);
+      const amount = compact ? inlineAmount : trailingAmount;
+      assert.equal(amount.props.children[0].props.cents, event.amountCents);
+      assert.match(row.accessibilityLabel, /Neighborhood Internet Service Annual Renewal, \$1,234\.56/);
+      assert.match(amount.props.className, compact ? /flex-wrap/ : /items-end/);
+      assert.equal(row.accessibilityState.expanded, false);
+    }
   }
 });

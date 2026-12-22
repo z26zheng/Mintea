@@ -32,7 +32,7 @@ function agenda(value, { complete, ended, overlap, annual, reviewed }) {
   };
 }
 
-function reviewer({ initialExpanded } = {}) {
+function reviewer({ initialExpanded, compact = false } = {}) {
   const source = new URL('../apps/mintea/components/SubscriptionReview.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
     fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -58,6 +58,7 @@ function reviewer({ initialExpanded } = {}) {
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/useInlineFocus': { useInlineFocus: () => ({ target() {}, request() {} }) },
     './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,
+      useCompactBillRows: () => compact,
       BillScheduleRows: 'BillScheduleRows' },
     './Switch': { Switch: 'Switch' },
     './DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
@@ -129,6 +130,19 @@ test('a first visit surfaces payment evidence, while tracked subscriptions keep 
   assert.equal(existing.render({ savings: { ...savings, savingsFocused: false } }).find('BillScheduleRows'), undefined);
   assert.equal(existing.render({ savings: { ...savings, savingsReady: false } }).find('BillScheduleRows'), undefined);
   assert.match(first.render({ firstVisit: true, savings: { ...savings, estimates: undefined } }).text, /No subscriptions tracked/);
+});
+
+test('compact subscription rows keep the due amount and date together below the schedule name', () => {
+  for (const compact of [true, false]) {
+    const page = reviewer({ compact }).render();
+    const row = page.find('Pressable');
+    const [title, trailingAmount] = row.children;
+    const amount = compact ? title.props.children.at(-1) : trailingAmount;
+    assert.equal(amount.props.children[0].props.cents, 12000);
+    assert.match(amount.props.children[1].props.children.join(''), /Due Jan 22/);
+    assert.match(amount.props.className, compact ? /flex-wrap/ : /items-end/);
+    assert.equal(row.accessibilityState.expanded, false);
+  }
 });
 
 test('a changed schedule requires confirming the currently displayed charge and opens the exact renewal day', () => {
