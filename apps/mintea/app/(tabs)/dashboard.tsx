@@ -273,9 +273,23 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const budgetQueries = [monthCap, plans, targets];
   const monthlyBudgetAmounts = monthly?.budget;
   const showActions = details && hasAccounts;
-  const inlineActions = headerWidth >= 944 && !reviewFailed;
+  const inlineActions = !search && headerWidth >= 944 && !reviewFailed;
+  const controlTarget = search ? 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px]' : undefined;
+  const controls = (
+    <View className={`max-w-full flex-row flex-wrap items-center ${search ? 'justify-center gap-[4px]' : 'gap-1 sm:gap-2'}`}>
+      <IconButton ref={privacyFocus.target('privacy')} label={details ? 'Hide overview details' : 'Show overview details'}
+        className={controlTarget} name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
+        disabled={!privacy.ready} onPress={() => {
+          if (search && hasAccounts) privacyFocus.request('privacy');
+          void privacy.setHidden(details);
+        }} />
+      <IconButton ref={prefs.trigger} label="Edit overview" className={controlTarget} name="options-outline" disabled={!prefs.ready} onPress={prefs.edit} />
+      <IconButton label={refreshing ? 'Refreshing' : 'Refresh overview'} className={controlTarget} name="refresh-outline" onPress={refresh} disabled={refreshing} />
+    </View>
+  );
   const actions = (
     <OverviewActions width={actionWidth} fontScale={fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
+      controls={search ? controls : undefined}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget, () => addAction.current)}
       review={reviewAction} queue={reviewQueue}
       issue={!unavailable && reviewFailed ? (reviewChanged ? 'Account access changed.' : 'Review count unavailable.') : null}
@@ -387,22 +401,16 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       <ScrollView contentContainerClassName="pb-16"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
-          <View className={`flex-row flex-wrap items-center justify-between gap-y-3 pb-3 pt-4 sm:pb-5 sm:pt-7 ${search ? 'gap-x-2' : 'gap-x-3'}`}>
+          <View className={`flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 ${search ? 'gap-x-2 pb-2' : 'gap-x-3 pb-3 sm:pb-5'}`}>
             <View className="min-w-[112px] max-w-full flex-1">
               <Text accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
               <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
             </View>
             {showActions && inlineActions ? actions : null}
-            {search}
-            <View className={`max-w-full flex-row flex-wrap items-center gap-1 sm:gap-2 ${search ? 'ml-auto' : ''}`}>
-              <IconButton ref={privacyFocus.target('privacy')} label={details ? 'Hide overview details' : 'Show overview details'}
-                name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
-                disabled={!privacy.ready} onPress={() => { void privacy.setHidden(details); }} />
-              <IconButton ref={prefs.trigger} label="Edit overview" name="options-outline" disabled={!prefs.ready} onPress={prefs.edit} />
-              <IconButton label={refreshing ? 'Refreshing' : 'Refresh overview'} name="refresh-outline" onPress={refresh} disabled={refreshing} />
-            </View>
+            {search ?? controls}
           </View>
-          {showActions && !inlineActions ? <View className="pb-3 sm:pb-5">{actions}</View> : null}
+          {search ? <View className="pb-3 sm:pb-5">{showActions ? actions : controls}</View>
+            : showActions && !inlineActions ? <View className="pb-3 sm:pb-5">{actions}</View> : null}
           {privacy.error ? (
             <ErrorNotice message={privacy.error === 'read' ? 'Couldn’t read your preference. Details are hidden until you show them.'
               : 'Couldn’t save this view on your device. It may change when you reopen Mintea.'}

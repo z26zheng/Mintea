@@ -564,7 +564,7 @@ test('the phone Overview launcher opens Search, restores focus and routes logout
     assert.equal(launcher.nativeID, 'workspace-search-overview');
     assert.equal(launcher.accessibilityRole, 'button');
     assert.equal(launcher.accessibilityLabel, 'Search Mintea');
-    assert.match(launcher.className, /min-h-11/);
+    assert.match(launcher.className, /min-h-\[44px\] min-w-\[44px\]/);
     if (platform === 'web') assert.equal(launcher['aria-haspopup'], 'dialog');
     search.setLauncher(search.node('Overview Search'));
 

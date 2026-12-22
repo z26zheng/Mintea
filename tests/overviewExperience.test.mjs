@@ -366,6 +366,53 @@ test('compact Overview assigns definite widths to every action and stacks at lar
   assert.ok(buttons.every(({ style }) => style === undefined));
 });
 
+test('the compact toolbar shares a row with Overview controls and gives longer labels room to reflow', () => {
+  const buttons = new Map();
+  const { OverviewActions } = loadOverview('OverviewActions.tsx', {
+    'react-native': {
+      View: ({ children, className }) => createElement('div', { className }, children), Text: pass,
+      Pressable: (props) => {
+        buttons.set(props.accessibilityLabel, props);
+        return createElement('button', { 'aria-label': props.accessibilityLabel }, props.children);
+      },
+    },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../ui': { Button: empty },
+  });
+  const clicks = [];
+  const render = (width, options = {}) => renderToStaticMarkup(createElement(OverviewActions, {
+    controls: createElement('div', { 'data-tools': true }), width, fontScale: 1,
+    add: () => clicks.push('add'), weekly: () => clicks.push('week'), review: null,
+    queue: () => clicks.push('queue'), issue: null, retry() {}, ...options,
+  }));
+  for (const width of [288, 328, 358]) {
+    const html = render(width);
+    assert.match(html, /justify-between gap-\[8px\].*>Add<\/button>.*>This week<\/button><\/div><div data-tools="true"/);
+    const add = buttons.get('Add transaction');
+    const weekly = buttons.get('This week, weekly review');
+    assert.ok([add, weekly].every(({ className }) => className.includes('min-h-[44px]')));
+    assert.ok(add.style.width + weekly.style.width + 3 * 44 + 2 * 4 + 4 + 8 <= width);
+  }
+  buttons.get('Add transaction').onPress();
+  buttons.get('This week, weekly review').onPress();
+  const review = render(288, { review: { count: 2, more: false } });
+  assert.match(review, /data-tools="true".*<button aria-label="2 transactions to review"/);
+  buttons.get('2 transactions to review').onPress();
+  assert.deepEqual(clicks, ['add', 'week', 'queue']);
+
+  const large = render(328, { fontScale: 1.8 });
+  assert.doesNotMatch(large, /justify-between/);
+  assert.match(large, />Add transaction<\/button>.*>Weekly review<\/button><\/div><div data-tools="true"/);
+  assert.doesNotMatch(render(272), /justify-between/);
+  const first = render(328, { firstTransaction: true });
+  assert.doesNotMatch(first, /justify-between/);
+  assert.match(first, />Add your first transaction<\/button>/);
+  const manual = render(328, { needsAccount: true });
+  assert.doesNotMatch(manual, /justify-between/);
+  assert.match(manual, /aria-label="Add manual account">Add account<\/button>/);
+});
+
 test('Overview and Accounts include file import on first use and remember each opener', () => {
   const actions = new Map();
   const manual = { current: {} };
@@ -515,7 +562,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   };
   const ui = {
     Button: ({ label, onPress, ref }) => { actions.set(label, onPress); attach(ref, label); return label; },
-    Card: pass, ErrorNotice: ({ message }) => message, IconButton: empty,
+    Card: pass, ErrorNotice: ({ message }) => message, IconButton: ({ label, className, ref, onPress }) => {
+      actions.set(label, onPress);
+      attach(ref, label);
+      return createElement('button', { 'aria-label': label, className });
+    },
     PageHeader: ({ title, action }) => createElement('header', null, createElement('h1', null, title), action),
     Money: ({ cents }) => formatMoney(cents), Screen: pass, Skeleton: empty,
   };
@@ -583,7 +634,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       createElement('button', { 'data-placement': placement }, 'Search') },
     '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
     '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewLayout.DEFAULT_OVERVIEW }) },
-    '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: true, hidden: hideDetails }) },
+    '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: true, hidden: hideDetails,
+      setHidden: (next) => { hideDetails = next; } }) },
     '../../components/overview/PrivateOverview': { PrivateOverview: () => 'Details hidden' },
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
@@ -657,6 +709,19 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.match(posted, /December budget.*\$137\.25.*\$12\.75 spent.*December cash flow.*Posted entries1/);
   assert.ok(actions.has('Add transaction'));
   assert.ok(!actions.has('Add your first transaction'));
+  width = 320;
+  const small = render();
+  assert.match(small, /Search<\/button>.*AddThis week.*Hide overview details.*Edit overview.*Refresh overview/);
+  assert.equal(small.match(/class="min-h-\[44px\] min-w-\[44px\] max-h-\[44px\] max-w-\[44px\]"/g)?.length, 3);
+  actions.get('Hide overview details')();
+  const privateOverview = render();
+  assert.match(privateOverview, /Search<\/button>.*Show overview details.*Edit overview.*Refresh overview/);
+  assert.doesNotMatch(privateOverview, /AddThis week/);
+  assert.equal(focused.at(-1), 'Show overview details');
+  actions.get('Show overview details')();
+  render();
+  assert.equal(focused.at(-1), 'Hide overview details');
+  width = 390;
 
   const checking = { ...reads.accounts.data[0], name: 'Willow Checking' };
   reads.accounts = successful([checking, { ...checking, id: 'savings' }]);

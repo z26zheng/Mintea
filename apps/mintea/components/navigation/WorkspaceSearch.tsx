@@ -174,7 +174,8 @@ export function WorkspaceSearchButton({ placement, short = false }: { placement:
   const shortSidebar = short && placement === 'sidebar';
   const web = Platform.OS === 'web';
   const shortcut = web && typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
-  const layout = overview ? 'min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-full px-2 py-2'
+  const target = overview ? 'min-h-[44px] min-w-[44px]' : 'min-h-11';
+  const layout = overview ? 'max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-full px-2 py-2'
     : compact ? 'items-center justify-center gap-0.5 rounded-xl py-1'
     : shortSidebar ? 'min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-2'
     : 'flex-row items-center gap-2 rounded-xl px-3';
@@ -187,7 +188,7 @@ export function WorkspaceSearchButton({ placement, short = false }: { placement:
       accessibilityState={{ expanded: search.visible }} aria-expanded={search.visible}
       {...(web ? { 'aria-haspopup': 'dialog', 'aria-keyshortcuts': 'Meta+K Control+K' } : {})}
       onPress={() => { search.open(launcher); }}
-      className={`min-h-11 border border-ink-200 dark:border-ink-700 hover:bg-ink-100 dark:hover:bg-ink-700 ${focus} ${layout} ${surface} ${spacing}`}>
+      className={`${target} border border-ink-200 dark:border-ink-700 hover:bg-ink-100 dark:hover:bg-ink-700 ${focus} ${layout} ${surface} ${spacing}`}>
       <Ionicons name="search-outline" size={overview ? 18 : 20} color={colors.accent} accessible={false} aria-hidden />
       {compact ? <Text className="text-[11px] font-medium text-ink-800 dark:text-ink-100">Search</Text> : (
         <Text className={`min-w-0 font-semibold text-ink-800 dark:text-ink-100 ${overview || shortSidebar ? 'shrink text-sm' : card ? 'flex-1 text-base' : 'flex-1 text-sm'}`}>
