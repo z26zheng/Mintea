@@ -4,9 +4,9 @@ import { useIsFocused, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
-  csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
+  csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   fetchActiveAccountsForExport, fetchProfile, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
-  manualActivityAccounts, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
+  manualActivityAccounts, maskCsvAccountText, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
   type MinteaClient,
@@ -18,7 +18,7 @@ import { CsvColumnMapping } from '../../components/CsvColumnMapping';
 import { CsvImportCategories } from '../../components/CsvImportCategories';
 import { CsvImportChecklist } from '../../components/CsvImportChecklist';
 import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
-import { CsvSourceAccountPicker, csvSourceAccountLabel } from '../../components/CsvSourceAccountPicker';
+import { CsvSourceAccountPicker } from '../../components/CsvSourceAccountPicker';
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useDraftExit } from '../../components/useDraftExit';
@@ -165,6 +165,11 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const resolvedSourceValue = sourceValue ?? soleSource;
   const selectedSource = sourceAccounts?.groups.find(({ value }) => value === resolvedSourceValue);
   const multiSource = (sourceAccounts?.groups.length ?? 0) > 1;
+  const sourceLabel = selectedSource ? csvSourceAccountLabel(selectedSource) : undefined;
+  const sourceName = sourceLabel && selectedSource && sourceAccounts &&
+    sourceAccounts.groups.some((group) => group !== selectedSource && csvSourceAccountLabel(group) === sourceLabel)
+    ? `${sourceLabel} · Source ${sourceAccounts.groups.indexOf(selectedSource) + 1}` : sourceLabel;
+  const sourceNumber = selectedSource?.accountNumber;
   const sourceConfirmed = sourceAccounts ? Boolean(selectedSource && !selectedSource.ambiguous) : confirmedSingleAccount;
   const columnError = source ? importColumnProblem(columns, header) : null;
   const fromMintea = header ? isMinteaTransactionExport(header) : false;
@@ -449,7 +454,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       input: commit && activeReview ? activeReview.input : { accountId: selected.id, currency: selected.currency, rows: parsed.rows },
       scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
         identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
-        sourceName: selectedSource ? csvSourceAccountLabel(selectedSource) : undefined, skipped: parsed.problems.length },
+        sourceName, skipped: parsed.problems.length },
       ...(commit && plan && kept ? { approval: {
         approved: approvedRows.map(({ line }) => line),
         reviewedPossible: plan.possibleMatches.map(({ line }) => line).sort((a, b) => a - b),
@@ -470,7 +475,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       ) : null}
       {canPickCsvFiles ? (
         <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
-          {error ? <View ref={focus.target('response')} tabIndex={-1}><ErrorNotice message={error} /></View> : null}
+          {error ? <View ref={focus.target('response')} tabIndex={-1}><ErrorNotice message={maskCsvAccountText(error, sourceNumber)} /></View> : null}
           {multiSource && sourceAccounts ? (
             <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings} headingRef={focus.target('file')}
               accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={sourceAccounts.unassigned}
@@ -523,7 +528,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                     <IconBadge name="document-text-outline" size={38} />
                     <View className="min-w-0 flex-1">
                       <SectionHeading title="Statement CSV" headingRef={multiSource ? undefined : focus.target('file')}
-                        detail={source?.name ?? 'Include a date, description, and a signed amount or separate debit and credit columns.'} />
+                        detail={source ? maskCsvAccountText(source.name, sourceNumber)
+                          : 'Include a date, description, and a signed amount or separate debit and credit columns.'} />
                     </View>
                   </View>
                   <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose CSV file'} variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={run.isPending} />
@@ -579,7 +585,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                 <Card className="gap-3 p-5">
                   <SectionHeading title="Source account" detail={sourceAccounts
                     ? soleSource !== undefined ? 'All rows identify the same source account.'
-                      : `Choose which rows to use from ${header?.[sourceAccounts.column]?.trim() || `column ${sourceAccounts.column + 1}`}.`
+                      : `Choose which rows to use from ${maskCsvAccountText(header?.[sourceAccounts.column]?.trim() ?? '', sourceNumber)
+                        || `column ${sourceAccounts.column + 1}`}.`
                     : 'Map a source account column if this CSV contains more than one account.'} />
                   {sourceAccounts ? sourceAccounts.groups.length === 0 ? (
                     <ErrorNotice message="This column has no readable account values. Check the column mapping." />
@@ -588,7 +595,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   ) : (
                     <View className="flex-row flex-wrap items-center justify-between gap-2">
                       {selectedSource ? <Text className={detailText}>
-                        {csvSourceAccountLabel(selectedSource)} · {selectedSource.count.toLocaleString()} {selectedSource.count === 1 ? 'row' : 'rows'}
+                        {sourceName} · {selectedSource.count.toLocaleString()} {selectedSource.count === 1 ? 'row' : 'rows'}
                       </Text> : null}
                       {soleSource === undefined ? <Button label={selectedSource ? 'Change source account' : 'Choose source account'} variant="secondary"
                         disabled={busy} onPress={() => setPickingSource(true)} /> : null}
@@ -678,7 +685,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                 </Card>
               ) : null}
 
-              {parsed?.fileProblem ? <ErrorNotice message={parsed.fileProblem} /> : null}
+              {parsed?.fileProblem ? <ErrorNotice message={maskCsvAccountText(parsed.fileProblem, sourceNumber)} /> : null}
               {parsed?.declaredCurrency && currency && parsed.declaredCurrency !== currency.trim().toUpperCase() ? (
                 <ErrorNotice message={`The amount header is labelled ${parsed.declaredCurrency}. Choose a ${parsed.declaredCurrency} destination account.`} />
               ) : null}
@@ -686,7 +693,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                 <Card className="gap-4 p-5">
                   <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response') : undefined}
                     detail={plan && selected
-                    ? `${selectedSource ? `${csvSourceAccountLabel(selectedSource)} → ` : 'Destination: '}${selected.name} · ${selected.currency}.`
+                    ? `${sourceName ? `${sourceName} → ` : 'Destination: '}${selected.name} · ${selected.currency}.`
                     : 'Preview checks your selected account for existing matches before you import.'} />
                   {selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with access to this account can see the new transactions and their categories.</Text>
@@ -701,13 +708,13 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
                   {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
                     <ImportPreview key={`preview-${reviewRevision}`} rows={parsed.rows} skipped={parsed.problems}
-                      unassigned={parsed.unassignedProblems} plan={plan}
+                      unassigned={parsed.unassignedProblems} plan={plan} sourceNumber={sourceNumber}
                       approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy} categories={kept?.byLine}
                       onOverride={(line) => setOverrides((current) => current.includes(line)
                         ? current.filter((value) => value !== line) : [...current, line])} />
                   ) : null}
                   {plan && (checkCategories || choices.size > 0) ? (
-                    <CsvImportCategories key={`categories-${reviewRevision}`} choices={choices} suggestions={suggestions}
+                    <CsvImportCategories key={`categories-${reviewRevision}`} choices={choices} suggestions={suggestions} sourceNumber={sourceNumber}
                       selectedCount={kept?.byLine.size ?? 0} stale={!kept} unavailable={categoriesUnavailable}
                       loading={checkingCategories} busy={busy} onRetry={() => tree.refetch()}
                       onClear={() => setChoices(new Map())}
@@ -820,11 +827,12 @@ type ReviewTab = 'included' | 'duplicates' | 'possible' | 'pending' | 'skipped' 
 const PAGE_SIZE = 8;
 
 function ImportPreview({
-  rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories,
+  rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories, sourceNumber,
 }: {
   rows: ParsedRow[]; skipped: RowProblem[]; unassigned?: RowProblem[]; plan: ImportPlan | null; approvedRows: ParsedRow[];
   overrides: number[]; currency: string | undefined; busy: boolean; onOverride: (line: number) => void;
   categories?: ReadonlyMap<number, string> | undefined;
+  sourceNumber?: string;
 }) {
   const [current, setCurrent] = useState<ReviewTab>(() => {
     if (plan?.toImport.length) return 'included';
@@ -889,17 +897,19 @@ function ImportPreview({
               {'reason' in row ? (
                 <View className="max-w-full gap-1">
                   <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">Line {row.line.toLocaleString()}</Text>
-                  <Text className={detailText}>{row.reason}</Text>
+                  <Text className={detailText}>{maskCsvAccountText(row.reason, sourceNumber)}</Text>
                 </View>
               ) : (
                 <>
                   <View className="min-w-0 max-w-full grow basis-[116px]">
-                    <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{row.description}</Text>
+                    <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                      {maskCsvAccountText(row.description, sourceNumber)}
+                    </Text>
                     <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
                       {row.date} · Line {row.line.toLocaleString()}{row.hidden ? ' · Hidden' : ''}
                       {row.transferCandidate ? ' · Source marked as transfer' : ''}
                       {current === 'included' && selected.has(row.line) ? ' · Included after review' : ''}
-                      {categories?.has(row.line) ? ` · ${categories.get(row.line)}` : ''}
+                      {categories?.has(row.line) ? ` · ${maskCsvAccountText(categories.get(row.line)!, sourceNumber)}` : ''}
                     </Text>
                     {'retryAfter' in row && typeof row.retryAfter === 'string' ? (
                       <Text className={detailText}>

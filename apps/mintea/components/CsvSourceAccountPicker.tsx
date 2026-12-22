@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
-import type { CsvSourceAccount } from '@mintea/core';
+import { csvSourceAccountLabel, type CsvSourceAccount } from '@mintea/core';
 
 import { enterPickerResults, movePickerRadioFocus } from '../lib/choiceKeyboard';
 import { DialogFocusReturn } from './DialogFocusReturn';
@@ -8,21 +8,6 @@ import { LedgerActionDialog } from './LedgerActionDialog';
 import { Button, Field } from './ui';
 
 const PAGE_SIZE = 12;
-
-function maskedLabel(value: string) {
-  const trimmed = value.trim();
-  const compact = trimmed.replace(/[\s-]/g, '');
-  return /^\d{8,}$/.test(compact) ? `•••• ${compact.slice(-4)}` : trimmed;
-}
-
-export function csvSourceAccountLabel(group: CsvSourceAccount) {
-  const label = maskedLabel(group.label);
-  const institution = group.institution !== label ? group.institution : undefined;
-  const detail = group.accountNumber ? `•••• ${group.accountNumber.slice(-4)}`
-    : group.label !== group.value && group.value.trim() !== institution ? maskedLabel(group.value).slice(-10)
-      : group.value !== group.value.trim() ? `${group.value.length} characters, including spaces` : undefined;
-  return [label, detail, institution].filter(Boolean).join(' · ');
-}
 
 export function CsvSourceAccountPicker({ groups, selected, onSelect, onClose }: {
   groups: CsvSourceAccount[];

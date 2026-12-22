@@ -119,6 +119,8 @@ const POSTED_DATE_HEADERS = ['posted date', 'post date', 'posting date', 'date p
 const ACCOUNT_NUMBER_HEADERS = [
   'account number', 'account mask', 'account #', 'account no', 'account no.',
   'card number', 'card #', 'card no', 'card no.',
+  'credit card number', 'credit card #', 'credit card no', 'credit card no.',
+  'debit card number', 'debit card #', 'debit card no', 'debit card no.',
 ];
 const ACCOUNT_NAME_HEADERS = ['source account', 'account name', 'account', 'bank account', 'financial account'];
 const INSTITUTION_HEADERS = ['institution name', 'financial institution', 'institution', 'bank name'];
@@ -201,6 +203,10 @@ const SAFETY_COLUMN_NAMES = {
 } as const;
 const normalizedHeader = (cell: string) => cell.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
 
+export function isCsvAccountNumberHeader(heading: string) {
+  return ACCOUNT_NUMBER_HEADERS.includes(normalizedHeader(heading));
+}
+
 /** Only a single, recognized currency annotation may qualify an exact field name. */
 export function matchesCsvAmountHeader(heading: string, fieldNames: readonly string[]) {
   const cell = normalizedHeader(heading);
@@ -254,7 +260,8 @@ export function detectColumns(header: string[]): ColumnMapping {
       index = normalized.findIndex((cell) =>
         (role !== 'amount' || !/\b(debit|credit|withdrawal|deposit|outflow|inflow|available|balance|ledger|limit|original|rate)\b/.test(cell)) &&
         (role !== 'description' || !/\b(date|original|account|currency|status|category|pending|institution)\b/.test(cell)) &&
-        (role !== 'debit' && role !== 'credit' || !/\b(account|type|direction|available|balance|limit|date|rate)\b|\//.test(cell)) &&
+        (role !== 'debit' && role !== 'credit' ||
+          (!isCsvAccountNumberHeader(cell) && !/\b(account|type|direction|available|balance|limit|date|rate|number)\b|\//.test(cell))) &&
         hints.some((hint) => cell.includes(hint)),
       );
     }
@@ -305,6 +312,37 @@ export type CsvSourceAccount = {
   value: string; label: string; count: number; institution?: string; accountNumber?: string; ambiguous?: boolean;
 };
 
+const accountDigits = (text: string) => text.replace(/[^\p{Nd}]/gu, '');
+
+export function maskCsvAccountNumber(value: string) {
+  const ending = [...accountDigits(value)].slice(-4).join('');
+  return ending ? `•••• ${ending}` : '••••';
+}
+
+/** Mask numeric account or card references in displayed CSV text. Keep date-shaped values readable. */
+export function maskCsvAccountText(text: string, knownNumber?: string) {
+  const knownDigits = accountDigits(knownNumber ?? '');
+  return text.replace(/\p{Nd}(?:[\s\p{Pd}\u200B-\u200F\u2060−]*\p{Nd})+/gu, (value) => {
+    const digits = accountDigits(value);
+    if (digits.length <= 4) return value;
+    if (digits === knownDigits) return maskCsvAccountNumber(value);
+    if (digits.length < 8 || parseCsvDate(value, 'mdy') || parseCsvDate(value, 'dmy')) return value;
+    return maskCsvAccountNumber(value);
+  });
+}
+
+export function csvSourceAccountLabel(group: CsvSourceAccount) {
+  const display = (text: string) => maskCsvAccountText(text.trim(), group.accountNumber);
+  const number = group.accountNumber ? maskCsvAccountNumber(group.accountNumber) : undefined;
+  const label = number && group.label.trim() === group.accountNumber ? number : display(group.label);
+  const bank = group.institution ? display(group.institution) : undefined;
+  const institution = bank !== label ? bank : undefined;
+  const detail = number ? (label.includes(number) || institution?.includes(number) ? undefined : number)
+    : group.label !== group.value && group.value.trim() !== group.institution ? display(group.value).slice(-10)
+      : group.value !== group.value.trim() ? `${group.value.length} characters, including spaces` : undefined;
+  return [label, detail, institution].filter(Boolean).join(' · ');
+}
+
 export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
   const [header, ...body] = grid;
   const detected = detectColumns(header ?? []);
@@ -314,6 +352,7 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
   const isMinteaExport = isMinteaTransactionExport(header);
   const nameColumn = ACCOUNT_NAME_HEADERS.includes(headings[column]!) ? column
     : headings.findIndex((name) => ACCOUNT_NAME_HEADERS.includes(name));
+  const numberColumn = isCsvAccountNumberHeader(headings[column]!) ? column : headings.findIndex(isCsvAccountNumberHeader);
   const institutionColumn = headings.findIndex((name) => INSTITUTION_HEADERS.includes(name));
   const protectedIdentifier = detected.accountId === column;
   const useRocketAccountDetails = !protectedIdentifier && headings[column] === 'account number' &&
@@ -370,7 +409,8 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
     const institutions = labels.get(institutionColumn);
     const ambiguous = !protectedIdentifier && qualifiers.some((index) => index !== column && (labels.get(index)?.size ?? 0) > 1);
     const institution = institutions?.size === 1 ? [...institutions][0] : undefined;
-    const accountNumber = useRocketAccountDetails ? [...labels.get(column) ?? []][0] : undefined;
+    const numbers = labels.get(numberColumn);
+    const accountNumber = numbers?.size === 1 ? [...numbers][0] : undefined;
     return { value, label: names?.size === 1 ? [...names][0]! : value, count,
       ...(institution ? { institution } : {}), ...(accountNumber ? { accountNumber } : {}),
       ...(ambiguous ? { ambiguous: true } : {}) };

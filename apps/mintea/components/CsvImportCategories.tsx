@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import type { CsvCategorySuggestion } from '@mintea/core';
+import { maskCsvAccountText, type CsvCategorySuggestion } from '@mintea/core';
 
 import type { CategoryChoices } from '../lib/csvCategoryReview';
 import { useInlineFocus } from '../lib/useInlineFocus';
@@ -10,7 +10,7 @@ const PAGE_SIZE = 6;
 const detail = 'max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 
 export function CsvImportCategories({
-  suggestions, choices, selectedCount, stale, unavailable, loading, busy, onToggle, onClear, onRetry,
+  suggestions, choices, selectedCount, stale, unavailable, loading, busy, sourceNumber, onToggle, onClear, onRetry,
 }: {
   suggestions: readonly CsvCategorySuggestion[];
   choices: CategoryChoices;
@@ -19,6 +19,7 @@ export function CsvImportCategories({
   unavailable: boolean;
   loading: boolean;
   busy: boolean;
+  sourceNumber?: string;
   onToggle: (choice: CsvCategorySuggestion) => void;
   onClear: () => void;
   onRetry: () => void;
@@ -46,7 +47,7 @@ export function CsvImportCategories({
         const { category, source, group, lines } = suggestion;
         const checked = choices.has(category.id);
         const count = `${lines.length.toLocaleString()} ${lines.length === 1 ? 'transaction' : 'transactions'}`;
-        const label = source === category.name ? category.name : `${source} → ${category.name}`;
+        const label = maskCsvAccountText(source === category.name ? category.name : `${source} → ${category.name}`, sourceNumber);
         return (
           <Pressable key={category.id} accessibilityRole="checkbox" aria-checked={checked}
             accessibilityState={{ checked, disabled: busy }} disabled={busy}

@@ -5,6 +5,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as csv from '../packages/core/src/domain/csvImport.ts';
+import { centsToCsvAmount } from '../packages/core/src/domain/csv.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
@@ -148,14 +149,14 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         };
       },
     },
-    '@mintea/core': { ...csv, ...manualAccounts, accountsQuery: () => ({ queryKey: ['accounts'] }),
+    '@mintea/core': { ...csv, ...manualAccounts, centsToCsvAmount, accountsQuery: () => ({ queryKey: ['accounts'] }),
       profileQuery: () => ({ queryKey: ['profile'] }), categoryTreeQuery: () => ({ queryKey: ['categoryTree'] }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/CsvColumnMapping': { CsvColumnMapping: 'CsvColumnMapping' },
     '../../components/CsvImportCategories': { CsvImportCategories: 'CsvImportCategories' },
     '../../components/CsvImportChecklist': { CsvImportChecklist: 'CsvImportChecklist' },
     '../../components/CsvPurchaseOverlaps': { CsvPurchaseOverlaps: 'CsvPurchaseOverlaps' },
-    '../../components/CsvSourceAccountPicker': { CsvSourceAccountPicker: 'CsvSourceAccountPicker', csvSourceAccountLabel: (row) => row.label },
+    '../../components/CsvSourceAccountPicker': { CsvSourceAccountPicker: 'CsvSourceAccountPicker' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/useDraftExit': draftExit,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
@@ -220,6 +221,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       const route = Import();
       const nodes = elements(typeof route.type === 'function' ? route.type(route.props) : route);
       effects.forEach((effect) => effect());
+      const preview = nodes.find(({ type }) => type.name === 'ImportPreview');
       return {
         button: (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props,
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
@@ -234,7 +236,15 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
           props['aria-checked'] !== undefined)?.props,
         checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
         categories: nodes.find(({ type }) => type === 'CsvImportCategories')?.props,
-        preview: nodes.find(({ type }) => type.name === 'ImportPreview')?.props,
+        preview: preview?.props,
+        previewText() {
+          const routeSlots = slots.length;
+          cursor = routeSlots;
+          const visible = elements(preview.type(preview.props)).flatMap(({ type, props }) =>
+            type === 'Text' ? props.children : []);
+          slots.length = routeSlots;
+          return visible.join(' ');
+        },
         text: nodes.flatMap(({ type, props }) => type === 'Text' && typeof props.children === 'string' ? [props.children] : []).join(' '),
         overlaps: nodes.find(({ type }) => type === 'CsvPurchaseOverlaps')?.props,
         error: nodes.find(({ type }) => type === 'ErrorNotice')?.props,
@@ -639,6 +649,69 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   assert.deepEqual(view.requests[0].input.rows, [
     { line: 2, date: '2026-12-16', amountCents: -1927, description: 'Groceries', originalDescription: 'POS MARKET' },
   ]);
+});
+
+test('the transaction preview and receipt mask repeated card numbers and identify the selected source', async () => {
+  const view = workflow([account], [
+    'Date,Description,Account Name,Institution,Credit Card Number,Transaction Amount',
+    '2026-12-16,Market from 1234 5678 9981,Daily Card 123456789981,Example Bank,1234-5678-9981,-19.27',
+    '2026-12-17,Refund from 2345\u202f6789 9981,Daily Card 234567899981,Example Bank,2345-6789-9981,4.70',
+  ].join('\n'));
+  await view.show().button('Choose CSV file').onPress();
+  const { checklist } = view.show();
+  checklist.onSelect(checklist.groups[1]);
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  const review = view.show();
+  const text = review.previewText();
+  assert.match(text, /Refund from •••• 9981/);
+  assert.doesNotMatch(text, /2345|6789/);
+  review.button('Preview import').onPress();
+  const [row] = view.requests[0].input.rows;
+  assert.equal(row.description, 'Refund from 2345\u202f6789 9981');
+  const plan = { toImport: [row], duplicates: [], possibleMatches: [], pendingMatches: [], rows: [row] };
+  await view.complete({ plan, imported: 0, changed: false });
+  const approved = view.show();
+  assert.equal(approved.section('Review the import').detail, 'Daily Card •••• 9981 · Example Bank · Source 2 → Travel checking · USD.');
+  approved.button('Import 1 transaction').onPress();
+  await view.complete({ plan, imported: 1, changed: false });
+  assert.equal(view.show().section('Imported 1 transaction').detail,
+    'Daily Card •••• 9981 · Example Bank · Source 2 imported into Travel checking. New transactions are marked for review.');
+});
+
+test('mapping examples mask account values even in a different column picker', () => {
+  const slots = [];
+  let cursor;
+  const node = (type, props) => ({ type, props });
+  const { CsvColumnMapping } = loadRouteModule('components/CsvColumnMapping.tsx', {
+    '@mintea/core': csv,
+    '@expo/vector-icons/Ionicons': { default: 'Icon' },
+    './ui': { SegmentedControl: 'SegmentedControl' },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    'react/jsx-runtime': { jsx: node, jsxs: node },
+    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    react: { useState(initial) {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = initial;
+      return [slots[index], (value) => { slots[index] = value; }];
+    } },
+  });
+  const header = ['Date', 'Description', 'Credit Card Number', 'Transaction Amount'];
+  const sample = ['2026-12-19', 'Shop from 1234\u00a05678 9981', '1234-5678-9981', '-38.19'];
+  const nodes = (element) => Array.isArray(element) ? element.flatMap(nodes)
+    : element?.props ? [element, ...nodes(element.props.children)] : [];
+  function render() {
+    cursor = 0;
+    return nodes(CsvColumnMapping({ header, sample, columns: csv.detectColumns(header), detectedSourceAccount: 2,
+      lockedCurrency: false, directionAvailable: true, disabled: false, onChange() {} }));
+  }
+  render().find(({ props }) => props.accessibilityLabel === 'Description column, Description').props.onPress();
+  const visible = render().flatMap(({ type, props }) => type === 'Text' && typeof props.children === 'string' ? props.children : []);
+  assert.ok(visible.includes('Shop from •••• 9981'));
+  assert.ok(visible.includes('•••• 9981'));
+  assert.ok(visible.includes('2026-12-19'));
+  assert.ok(visible.includes('-38.19'));
+  assert.doesNotMatch(visible.join(' '), /1234|5678/);
 });
 
 test('a narrow Mint preview stacks signs and focuses review after the account check', async () => {

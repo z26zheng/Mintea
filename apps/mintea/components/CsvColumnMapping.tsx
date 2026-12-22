@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { ColumnMapping, ColumnRole } from '@mintea/core';
+import { isCsvAccountNumberHeader, maskCsvAccountNumber, maskCsvAccountText, type ColumnMapping, type ColumnRole } from '@mintea/core';
 
 import { useTheme } from '../lib/theme';
 import { SegmentedControl } from './ui';
@@ -34,7 +34,8 @@ export function CsvColumnMapping({
   const [choosing, setChoosing] = useState<EditableRole | null>(null);
   const amountRoles: EditableRole[] = mode === 'split' ? ['debit', 'credit'] : directionAvailable ? ['amount', 'direction'] : ['amount'];
   const roles: EditableRole[] = ['sourceAccount', 'date', 'description', ...amountRoles, 'currency'];
-  const title = (index: number) => header[index]?.trim() || `Column ${index + 1}`;
+  const sampleNumber = sample[header.findIndex(isCsvAccountNumberHeader)];
+  const title = (index: number) => maskCsvAccountText(header[index]?.trim() ?? '', sampleNumber) || `Column ${index + 1}`;
 
   function select(role: EditableRole, index?: number) {
     const next = { ...columns };
@@ -86,13 +87,16 @@ export function CsvColumnMapping({
                   {header.map((_, index) => {
                     const used = Object.entries(columns).some(([other, value]) => other !== role && value === index &&
                       !(role === 'description' && other === 'originalDescription'));
+                    const rawSample = sample[index]?.trim();
+                    const example = rawSample && (isCsvAccountNumberHeader(header[index]!)
+                      ? maskCsvAccountNumber(rawSample) : maskCsvAccountText(rawSample, sampleNumber));
                     return (
                       <Pressable key={index} accessibilityRole="radio" aria-checked={selected === index}
                         accessibilityState={{ checked: selected === index, disabled: used || disabled }}
                         disabled={used || disabled} onPress={() => select(role, index)}
                         className={`min-h-11 justify-center rounded-lg px-3 py-2 ${focus} ${selected === index ? 'bg-mint-100 dark:bg-mint-950' : 'hover:bg-ink-100 dark:hover:bg-ink-800'} ${used ? 'opacity-50' : ''}`}>
                         <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">{title(index)}</Text>
-                        {sample[index]?.trim() ? <Text numberOfLines={1} className="text-xs text-ink-600 dark:text-ink-400">{sample[index]}</Text> : null}
+                        {example ? <Text numberOfLines={1} className="text-xs text-ink-600 dark:text-ink-400">{example}</Text> : null}
                       </Pressable>
                     );
                   })}

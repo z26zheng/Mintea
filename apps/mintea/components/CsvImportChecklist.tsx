@@ -1,9 +1,8 @@
 import { useState, type Ref } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import type { AccountRow, CsvSourceAccount } from '@mintea/core';
+import { csvSourceAccountLabel, type AccountRow, type CsvSourceAccount } from '@mintea/core';
 
 import { csvSourceProgressStatus, type CsvSourceProgress } from '../lib/csvImportChecklist';
-import { csvSourceAccountLabel } from './CsvSourceAccountPicker';
 import { Button, Card } from './ui';
 
 const PAGE_SIZE = 6;

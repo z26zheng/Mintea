@@ -5,11 +5,13 @@ import { toCsv, transactionExportColumns } from '../packages/core/src/domain/csv
 import {
   buildImportRows,
   csvCategorySuggestions,
+  csvSourceAccountLabel,
   csvSourceAccounts,
   defaultCsvSourceAccount,
   detectColumns,
   detectDateOrder,
   importColumnProblem,
+  maskCsvAccountText,
   parseCsv,
   parseCsvFile,
   parseCsvAmount,
@@ -96,6 +98,20 @@ test('available credit and balances are never suggested as transaction amounts',
   for (const heading of ['Available Credit', 'Credit Limit', 'Running Credit Balance', 'Available Amount']) {
     const header = ['Posting Date', 'Description', heading];
     assert.match(importColumnProblem(detectColumns(header), header), /Choose an amount column/);
+  }
+});
+
+test('card-number and balance headers cannot stand in for the transaction amount', () => {
+  for (const heading of ['Credit Card Number', 'Debit Card Number', 'Credit Card #', 'Debit Card No.', 'Available Balance', 'Balance after debit']) {
+    const header = ['Posting Date', 'Text Description', heading];
+    const columns = detectColumns(header);
+    assert.equal(columns.description, 1);
+    assert.match(importColumnProblem(columns, header), /Choose an amount column/);
+    if (heading.includes('Card')) assert.equal(columns.sourceAccount, 2);
+
+    const withAmount = [...header, 'Transaction Amount'];
+    const parsed = buildImportRows([withAmount, ['12/19/2026', 'Market', '1234567890', '-38.19']], detectColumns(withAmount));
+    assert.deepEqual(parsed.rows.map(({ amountCents }) => amountCents), [-3819]);
   }
 });
 
@@ -1298,6 +1314,24 @@ test('card numbers printed in bank exports separate cards before any rows can im
       assert.equal(parsed.sourceScope.otherAccounts, 1);
     }
   }
+});
+
+test('CSV account labels mask repeated identifiers while preserving normalized last four and natural names', () => {
+  const grid = parseCsv([
+    'Date,Description,Account Name,Institution,Credit Card Number,Amount',
+    '2026-12-19,Market,My 360 Card 1234\u202f5678\u00a09981,Example Bank 123456789981,1234-5678-9981,-38.19',
+    '2026-12-20,Refund,My 360 Card 6481 01,Example Bank,648-101,7.45',
+    '2026-12-21,Purchase,Primary checking,Example Bank,2200 3300 9981,-18.15',
+  ].join('\n'));
+  const { groups } = csvSourceAccounts(grid, detectColumns(grid[0]));
+  assert.deepEqual(groups.map(({ value }) => value), ['1234-5678-9981', '648-101', '2200 3300 9981']);
+  assert.deepEqual(groups.map(csvSourceAccountLabel), [
+    'My 360 Card •••• 9981 · Example Bank •••• 9981',
+    'My 360 Card •••• 8101 · Example Bank',
+    'Primary checking · •••• 9981 · Example Bank',
+  ]);
+  assert.equal(maskCsvAccountText('Paid 2026-12-21 at Corner 360 from 1122\t33\u200b4455'), 'Paid 2026-12-21 at Corner 360 from •••• 4455');
+  assert.equal(maskCsvAccountText('Account 12-34-56-78'), 'Account •••• 5678');
 });
 
 test('a second recognized account-name column prevents combining distinct source accounts', () => {

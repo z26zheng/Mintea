@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { accountDisplayBalance } from '../packages/core/src/domain/accounts.ts';
+import { csvSourceAccountLabel } from '../packages/core/src/domain/csvImport.ts';
 import { MANUAL_ACCOUNT_CURRENCIES } from '../packages/core/src/domain/manualAccounts.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
@@ -34,7 +35,7 @@ function renderer(file, { os, width = 320, fontScale = 1 } = {}) {
     '../lib/auth': { useClient: () => ({}) },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
-    '@mintea/core': { accountDisplayBalance, formatMoney, MANUAL_ACCOUNT_CURRENCIES, reportCurrencyCode, categoryTreeQuery: () => ({}) },
+    '@mintea/core': { accountDisplayBalance, csvSourceAccountLabel, formatMoney, MANUAL_ACCOUNT_CURRENCIES, reportCurrencyCode, categoryTreeQuery: () => ({}) },
     '../lib/breakpoints': { useBreakpoint: () => ({ width, fontScale, isWide: width >= 768 }) },
     '../lib/choiceKeyboard': choiceKeyboard,
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
