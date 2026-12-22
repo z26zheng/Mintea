@@ -392,6 +392,9 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
     const add = buttons.get('Add transaction');
     const weekly = buttons.get('This week, weekly review');
     assert.ok([add, weekly].every(({ className }) => className.includes('min-h-[44px]')));
+    assert.ok(weekly.style.width >= 84, 'reserve 74 points for the label plus padding and border');
+    assert.ok(add.style.width >= 44);
+    assert.equal(Boolean(add.children[0]), width >= 306);
     assert.ok(add.style.width + weekly.style.width + 3 * 44 + 2 * 4 + 4 + 8 <= width);
   }
   buttons.get('Add transaction').onPress();

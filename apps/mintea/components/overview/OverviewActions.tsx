@@ -31,10 +31,14 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   const queueLabel = `${visibleCount} ${count === 1 && !review?.more ? 'transaction to review' : 'transactions to review'}`;
   const scale = Math.max(1, fontScale);
   const readableWidth = width / scale;
-  const toolbarAddWidth = Math.ceil(60 * scale);
-  const toolbarWeeklyWidth = Math.ceil(76 * scale);
-  // Three 44-point controls, two internal gaps, and the gaps separating the actions.
-  const toolbarWidth = toolbarAddWidth + toolbarWeeklyWidth + 3 * 44 + 2 * 4 + 4 + 8;
+  // Reserve room for “This week” including the border and padding. At the
+  // narrowest width drop only the decorative plus, keeping both labels.
+  const controlsAndGaps = 3 * 44 + 2 * 4 + 4 + 8;
+  const toolbarWeeklyWidth = Math.ceil(88 * scale);
+  const withPlus = Math.ceil(66 * scale);
+  const roomForPlus = width >= controlsAndGaps + withPlus + toolbarWeeklyWidth;
+  const toolbarAddWidth = roomForPlus ? withPlus : Math.ceil(48 * scale);
+  const toolbarWidth = toolbarAddWidth + toolbarWeeklyWidth + controlsAndGaps;
   const inlineControls = !!controls && !needsAccount && !firstTransaction && width >= toolbarWidth;
   const stacked = readableWidth < 272;
   const short = !stacked && readableWidth < (hasReview ? 588 : 368);
@@ -57,7 +61,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
       <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={addLabel} onPress={add}
         style={inlineControls ? { width: toolbarAddWidth } : short ? { width: addWidth } : undefined}
         className={`${action} ${target} ${size} ${inlineControls ? 'gap-1' : 'gap-1.5'} bg-mint-600 hover:bg-mint-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
-        <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden />
+        {!inlineControls || roomForPlus ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
         <Text className={`${label} text-white`}>{brief && needsAccount ? 'Add account' : brief && !firstTransaction ? 'Add' : addLabel}</Text>
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={brief ? 'This week, weekly review' : 'Weekly review'} onPress={weekly}
