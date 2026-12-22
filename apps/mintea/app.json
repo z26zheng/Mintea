@@ -23,10 +23,7 @@
         "android.permission.SYSTEM_ALERT_WINDOW"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#0E5C4A",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#0E5C4A"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -87,6 +84,7 @@
         }
       ],
       "expo-sharing",
+      "./plugins/withAndroidLauncherIcon.cjs",
       "./plugins/withRecentsPrivacy.cjs",
       "./plugins/withHomeShortcuts.cjs",
       "./plugins/withHomeWidget.cjs"

@@ -166,6 +166,56 @@ def check_android_shortcuts(application):
         )
 
 
+def check_android_launcher(source, application):
+    require(
+        application is not None
+        and application.get(ANDROID + "icon") == "@mipmap/ic_launcher"
+        and application.get(ANDROID + "roundIcon") == "@mipmap/ic_launcher_round",
+        "Declare both Mintea launcher icon references.",
+    )
+    resources = source / "res"
+    color = ElementTree.parse(resources / "values/colors.xml").find("color[@name='iconBackground']")
+    require(color is not None and (color.text or "").upper() == "#0E5C4A", "Keep the Mintea green launcher background.")
+
+    for api in (26, 33):
+        expected = [
+            ("background", "@color/iconBackground"),
+            ("foreground", "@drawable/ic_launcher_foreground"),
+        ]
+        if api == 33:
+            expected.append(("monochrome", "@drawable/ic_launcher_monochrome"))
+        for icon in ("ic_launcher", "ic_launcher_round"):
+            path = resources / f"mipmap-anydpi-v{api}" / f"{icon}.xml"
+            require(path.is_file(), f"Generate {path.parent.name}/{path.name}.")
+            drawable = ElementTree.parse(path).getroot()
+            require(
+                drawable.tag == "adaptive-icon"
+                and [(layer.tag, layer.get(ANDROID + "drawable")) for layer in drawable] == expected,
+                f"Use the Mintea adaptive layers for {path.parent.name}/{path.name}.",
+            )
+
+    for name, edge_colors in (
+        ("foreground", ["#FFFFFF", "#BFF6E3"]),
+        ("monochrome", ["#FFFFFF", "#FFFFFF"]),
+    ):
+        path = resources / "drawable" / f"ic_launcher_{name}.xml"
+        require(path.is_file(), f"Generate the Mintea {name} vector.")
+        vector = ElementTree.parse(path).getroot()
+        require(
+            vector.tag == "vector"
+            and all(vector.get(ANDROID + dimension) == "108dp" for dimension in ("width", "height"))
+            and all(vector.get(ANDROID + dimension) == "108" for dimension in ("viewportWidth", "viewportHeight"))
+            and [child.tag for child in vector] == ["group"],
+            f"Use a transparent 108dp canvas for the {name} vector.",
+        )
+        group = vector[0]
+        require(
+            [child.tag for child in group] == ["path", "path"]
+            and all(node.get(ANDROID + "pathData") and node.get(ANDROID + "fillColor") == "#00000000" for node in group)
+            and [node.get(ANDROID + "strokeColor") for node in group] == edge_colors,
+            f"Draw only the Mintea monogram and leaf in the {name} vector.",
+        )
+
 def check_android():
     manifest = ElementTree.parse(APP / "android/app/src/main/AndroidManifest.xml")
     application = manifest.find("application")
@@ -183,6 +233,7 @@ def check_android():
         any(item.get(ANDROID + "scheme") == "mintea" for item in manifest.findall(".//intent-filter/data")),
         "The mintea URL scheme is missing on Android.",
     )
+    check_android_launcher(APP / "android/app/src/main", application)
     check_android_shortcuts(application)
     check_android_widget(application)
     blocked = {
@@ -216,13 +267,19 @@ def check_android_release(path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release-manifest", type=Path, help="XML produced by apkanalyzer manifest print")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--release-manifest", type=Path, help="XML produced by apkanalyzer manifest print")
+    mode.add_argument("--android-launcher", type=Path, help="Android app/src/main directory to check only launcher icons")
     args = parser.parse_args()
-    if args.release_manifest:
+    if args.android_launcher:
+        manifest = ElementTree.parse(args.android_launcher / "AndroidManifest.xml")
+        check_android_launcher(args.android_launcher, manifest.find("application"))
+        print("Checked the Android adaptive launcher and themed icon resources.")
+    elif args.release_manifest:
         check_android_release(args.release_manifest)
         print("Checked backup, debugging, network and media permissions in the Android release manifest.")
     else:
         check_ios()
         check_ios_widget()
         check_android()
-        print("Expo generated scene startup, deep links, Home Screen shortcuts and widgets, platform privacy settings and permission exclusions.")
+        print("Expo generated scene startup, deep links, Home Screen shortcuts, widgets, adaptive launcher icons, platform privacy settings and permission exclusions.")

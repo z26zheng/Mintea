@@ -8,6 +8,8 @@ import Svg, {
   Stop,
 } from 'react-native-svg';
 
+import { leaf, monogram } from '../assets/mintea-mark.json';
+
 export function MinteaMark({
   size = 44,
   accessibilityLabel = 'Mintea',
@@ -41,18 +43,18 @@ export function MinteaMark({
         fill={`url(#${gradient})`}
       />
       <Path
-        d="M14.5 43.5 22.5 18 32 37.5 41.5 18l8 25.5"
+        d={monogram.path}
         fill="none"
-        stroke="#FFFFFF"
-        strokeWidth="6.5"
+        stroke={monogram.color}
+        strokeWidth={monogram.width}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <Path
-        d="M41.5 13.5c4-4.6 8.2-4.8 11.7-3.2-1 5.6-4.3 8.8-10.4 9.2"
+        d={leaf.path}
         fill="none"
-        stroke="#BFF6E3"
-        strokeWidth="2.6"
+        stroke={leaf.color}
+        strokeWidth={leaf.width}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
