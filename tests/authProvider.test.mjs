@@ -21,6 +21,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 
 function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], mfaStatus = 'ready', deferAndroidReturn, deferExchange, revokeSession, beforeStorageWrite,
+  beforePasswordRequest, passwordResult,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = new Map(stored);
@@ -58,6 +59,7 @@ function authProvider(path, first, callback, {
     },
     resetPasswordForEmail: async (email, options) => { calls.push([email, options.redirectTo]); return { error: null }; },
     updateUser: async ({ password }) => {
+      beforePasswordRequest?.();
       passwordUpdates.push([JSON.parse(items.get(key)).user.id, password]);
       return { error: null };
     },
@@ -139,7 +141,26 @@ function authProvider(path, first, callback, {
   new Function('require', 'exports', 'window', 'process', 'globalThis', compiled)((specifier) => {
     assert.ok(Object.hasOwn(modules, specifier), specifier);
     return modules[specifier];
-  }, exports, browser, { env: { EXPO_PUBLIC_SUPABASE_URL: 'https://example.test' } }, { crypto: { randomUUID }, navigator: {} });
+  }, exports, browser, { env: {
+    EXPO_PUBLIC_SUPABASE_URL: 'https://example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture-public-key',
+  } }, {
+    crypto: { randomUUID }, navigator: {},
+    fetch: async (url, options) => {
+      beforePasswordRequest?.();
+      assert.equal(url, 'https://example.test/auth/v1/user');
+      assert.equal(options.method, 'PUT');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.headers.apikey, 'fixture-public-key');
+      const authorization = options.headers.Authorization;
+      assert.match(authorization, /^Bearer header\./);
+      const id = JSON.parse(Buffer.from(authorization.split('.')[1], 'base64url')).sub;
+      const body = JSON.parse(options.body);
+      assert.deepEqual(Object.keys(body), ['password']);
+      passwordUpdates.push([id, body.password]);
+      return passwordResult ? passwordResult() : Response.json({ id });
+    },
+  });
   return {
     calls, items, key, store, authorizations, browserOpen, passwordUpdates,
     link(url) { linkingListener({ url }); },
@@ -225,6 +246,85 @@ function passwordResetRoute() {
     };
   };
 }
+
+test('a replacement between recovery preflight and password submission never receives the draft', async () => {
+  const original = knownSession('first');
+  const replacement = knownSession('replacement');
+  const password = 'Fixture-only draft';
+  let replaced = false;
+  let view;
+  view = authProvider('/reset-password', original, null, {
+    beforePasswordRequest: () => {
+      // SDK updateUser would now read shared storage for the account to update.
+      // Simulate its selection point before the other tab broadcasts the change.
+      view.store(replacement);
+      view.items.set(view.key + '-code-verifier', 'replacement verifier');
+      view.items.set('mintea.auth-recovery', 'replacement recovery');
+      replaced = true;
+    },
+  });
+  view.render();
+  await tick();
+  view.receive('PASSWORD_RECOVERY', original);
+  view.render();
+  await tick();
+  const reset = view.render();
+  assert.equal(reset.isRecoveringPassword, true);
+  await assert.rejects(reset.updatePassword(password), /session changed/);
+  assert.equal(replaced, true);
+  assert.deepEqual(view.passwordUpdates, [[original.user.id, password]]);
+  assert.deepEqual(JSON.parse(view.items.get(view.key)), replacement);
+  assert.equal(view.items.get(view.key + '-code-verifier'), 'replacement verifier');
+  assert.equal(view.items.get('mintea.auth-recovery'), 'replacement recovery');
+  assert.equal(view.render().queryViewer, null);
+});
+
+test('recovery cannot erase another tab’s newer recovery record while waiting on storage', async () => {
+  const original = knownSession('first');
+  let replace = false;
+  const view = authProvider('/reset-password', original, null, {
+    beforeStorageWrite: () => {
+      if (!replace) return;
+      replace = false;
+      view.items.set('mintea.auth-recovery', 'newer recovery');
+    },
+  });
+  view.render();
+  await tick();
+  view.receive('PASSWORD_RECOVERY', original);
+  view.render();
+  await tick();
+  const reset = view.render();
+  assert.ok(view.items.has('mintea.auth-recovery'));
+  replace = true;
+  await reset.updatePassword('Fictional recovery only');
+  assert.equal(view.items.get('mintea.auth-recovery'), 'newer recovery');
+});
+
+test('an unverified recovery response cannot complete recovery or display private server details', async () => {
+  for (const result of [
+    () => Response.json({ id: 'other' }),
+    () => Response.json({ code: 'same_password', msg: 'private details' }, { status: 422 }),
+    () => Response.json({ error_code: 'weak_password', msg: 'private details' }, { status: 422 }),
+    () => new Response('private details', { status: 504 }),
+    () => { throw Error('private details'); },
+  ]) {
+    const first = knownSession('first');
+    const view = authProvider('/reset-password', first, null, { passwordResult: result });
+    view.render();
+    await tick();
+    view.receive('PASSWORD_RECOVERY', first);
+    view.render();
+    await tick();
+    await assert.rejects(view.render().updatePassword('Fixture password'), (error) => {
+      assert.doesNotMatch(error.message, /private details|Fixture password/);
+      assert.match(error.message, /Could not save|different from|stronger password|internet connection/);
+      return true;
+    });
+    assert.equal(view.render().isRecoveringPassword, true);
+    assert.equal(view.render().queryViewer, null);
+  }
+});
 
 test('a reset draft survives token refresh but cannot cross a recovery event on the same route', async () => {
   const first = knownSession('first');
