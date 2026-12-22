@@ -1,0 +1,360 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import { runSavingsWorker } from '../supabase/functions/savings-transfer-worker/run.ts';
+
+const alice = '00000000-aaaa-4000-8000-000000000001';
+const bob = '00000000-aaaa-4000-8000-000000000002';
+const migrations = new URL('../supabase/migrations/', import.meta.url);
+
+async function withDatabase(run) {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create role anon;
+      create role authenticated;
+      create role service_role;
+      create schema auth;
+      create table auth.mfa_factors (user_id uuid not null, status text not null);
+      create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
+      grant usage on schema auth to anon, authenticated;
+      create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb not null default '{}');
+      create function auth.uid() returns uuid language sql stable as $$
+        select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+      $$;
+      alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+    `);
+    for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+      let sql = await readFile(new URL(file, migrations), 'utf8');
+      if (file === '20260727000100_initial_schema.sql') {
+        sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
+          .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
+      }
+      await db.exec(sql);
+    }
+    await db.query("insert into auth.users (id, email) values ($1, 'alice@example.com'), ($2, 'bob@example.com')", [alice, bob]);
+    const { rows: [profile] } = await db.query('select household_id from profiles where id = $1', [alice]);
+    const household = profile.household_id;
+    await db.query(`update households set timezone = 'UTC' where id = $1`, [household]);
+    await db.query(`insert into household_members (household_id, user_id, role) values ($1, $2, 'member')`, [household, bob]);
+    await db.query('update profiles set household_id = $1 where id = $2', [household, bob]);
+    await run(db, household);
+  } finally {
+    await db.close();
+  }
+}
+
+async function asRole(db, role, viewer, execute) {
+  await db.exec(`set request.jwt.claim.sub = '${viewer ?? ''}'; set role ${role};`);
+  try {
+    return await execute();
+  } finally {
+    await db.exec('reset role; reset request.jwt.claim.sub;');
+  }
+}
+
+async function rpc(db, name, ...args) {
+  const params = args.map((_, index) => `$${index + 1}`).join(',');
+  const { rows: [row] } = await db.query(`select public.${name}(${params}) as result`, args);
+  return row.result;
+}
+
+async function seedAccount(db, household, name, subtype, owner, available, behavior = 'settle', provider = 'simulator') {
+  const { rows: [account] } = await db.query(`
+    insert into accounts (household_id, owner_user_id, name, type, subtype, is_manual, visibility, current_balance_cents)
+      values ($1, $2, $3, 'depository', $4, true, 'family', 1234) returning id`, [household, owner, name, subtype]);
+  await db.query(`insert into automated_savings_bindings
+      (account_id, household_id, owner_user_id, provider, customer_reference, funding_reference, verified_until)
+    values ($1, $2, $3, $4, 'synthetic-customer-' || $3::uuid::text, $1::uuid::text, now() + interval '1 year')`,
+  [account.id, household, owner, provider]);
+  if (provider === 'simulator') {
+    await db.query('insert into automated_savings_simulator_accounts values ($1, $2, $3)', [account.id, available, behavior]);
+  }
+  return account.id;
+}
+
+async function privateGoal(db, destination, suffix) {
+  return asRole(db, 'authenticated', alice, async () => {
+    const { rows: [created] } = await db.query(
+      `select * from save_savings_goal(null, null, $1, $2, 20000, 200, 100, null)`,
+      [`savings-automation-e2e-${suffix}`, `Goal ${suffix}`]);
+    if (destination) await rpc(db, 'set_savings_goal_funding', created.id, created.revision, destination);
+    const { rows: [goal] } = await db.query('select id, revision from savings_goals where id = $1', [created.id]);
+    return goal;
+  });
+}
+
+async function enableProgram(db, household, provider = 'simulator') {
+  await db.query("update households set plaid_environment = 'sandbox' where id = $1", [household]);
+  await db.query('insert into automated_savings_programs values ($1, $2, true)', [household, provider]);
+  await asRole(db, 'service_role', null, () => rpc(db, 'stage_automated_savings', provider));
+}
+
+async function preview(db, household, goal, source, values = {}) {
+  const { rows: [dates] } = await db.query(`
+    select (current_date + 1)::text as start_on, (current_date + 60)::text as end_on`);
+  return rpc(db, 'preview_automated_savings', household, goal.id, goal.revision, source,
+    values.amount ?? 5000, values.reserve ?? 2500, values.cap ?? 12000, values.cadence ?? 'weekly', dates.start_on, dates.end_on);
+}
+
+async function activate(db, household, goal, source) {
+  const offer = await asRole(db, 'authenticated', alice, () => preview(db, household, goal, source));
+  return asRole(db, 'authenticated', alice, () => rpc(db, 'activate_automated_savings', household, goal.id, offer.id, 1, true));
+}
+
+async function setDue(db, ruleId, elapsedDays = 0) {
+  await db.query(`
+    update automated_savings_rules
+      set start_on = current_date - $2::integer, next_due_on = current_date - $2::integer where id = $1`,
+  [ruleId, elapsedDays]);
+}
+
+function simulator(db, work) {
+  const call = (submit) => rpc(db, 'run_automated_savings_simulator', work.intent.id, work.leaseToken, submit);
+  return {
+    readAvailability: () => rpc(db, 'read_automated_savings_simulator_balance', work.intent.id, work.leaseToken),
+    submit: () => call(true),
+    lookup: () => call(false),
+  };
+}
+
+const store = (db) => ({
+  stage: (provider) => rpc(db, 'stage_automated_savings', provider),
+  claim: (provider) => rpc(db, 'claim_automated_savings', provider),
+  authorize: (work, balance) => rpc(db, 'authorize_automated_savings_submission',
+    work.intent.id, work.leaseToken, balance?.availableCents ?? null, balance?.observedAt ?? null),
+  observe: (work, observation) => rpc(db, 'record_automated_savings_observation',
+    work.intent.id, work.leaseToken, observation.state, observation.transferId, observation.requiresReview === true),
+});
+
+async function work(db, load = (item) => simulator(db, item), provider = 'simulator') {
+  return asRole(db, 'service_role', null, () => runSavingsWorker(store(db), provider, load));
+}
+
+test('private enrollment requires verified ownership, a bound server preview and explicit consent', async () => {
+  await withDatabase(async (db, household) => {
+    const source = await seedAccount(db, household, 'Fixture checking', 'checking', alice, 50000);
+    const otherSource = await seedAccount(db, household, 'Bob checking', 'checking', bob, 50000);
+    const destination = await seedAccount(db, household, 'Fixture savings', 'savings', alice, 1000);
+    const goal = await privateGoal(db, destination, 'private');
+
+    const before = await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id));
+    assert.equal(before.setup, null);
+    await enableProgram(db, household);
+    await db.query("update households set plaid_environment = 'production' where id = $1", [household]);
+    assert.equal((await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id))).setup, null);
+    await db.query("update households set plaid_environment = 'sandbox' where id = $1", [household]);
+    await asRole(db, 'authenticated', bob, async () => {
+      await assert.rejects(rpc(db, 'read_automated_savings', household, goal.id), { code: '42501' });
+      await assert.rejects(db.query('select * from automated_savings_bindings'), { code: '42501' });
+      await assert.rejects(rpc(db, 'claim_automated_savings', 'simulator'), { code: '42501' });
+    });
+    await asRole(db, 'authenticated', alice, async () => {
+      const eligible = await rpc(db, 'read_automated_savings', household, goal.id);
+      assert.deepEqual(eligible.setup.sources, [{ id: source, name: 'Fixture checking' }]);
+      assert.equal(eligible.setup.destination, 'Fixture savings');
+      await assert.rejects(preview(db, household, goal, otherSource), { code: '42501' });
+      await assert.rejects(preview(db, household, goal, source, { amount: 100001 }), { code: '22023' });
+      await assert.rejects(preview(db, household, goal, source, { reserve: 0 }), { code: '22023' });
+
+      const first = await preview(db, household, goal, source);
+      const offer = await preview(db, household, goal, source);
+      assert.equal(offer.maxTransfers, 2);
+      assert.equal(offer.maxScheduledCents, 10000);
+      assert.equal(offer.scheduledDates.length, 2);
+      assert.equal(JSON.stringify(offer).includes('synthetic-customer'), false);
+      await assert.rejects(rpc(db, 'activate_automated_savings', household, goal.id, first.id, 1, true), { code: '40001' });
+      await assert.rejects(rpc(db, 'activate_automated_savings', household, goal.id, offer.id, 1, false), { code: '22023' });
+      const rule = await rpc(db, 'activate_automated_savings', household, goal.id, offer.id, 1, true);
+      assert.equal(rule.status, 'active');
+      assert.deepEqual(await rpc(db, 'activate_automated_savings', household, goal.id, offer.id, 1, true), rule);
+      const paused = await rpc(db, 'change_automated_savings', household, goal.id, rule.id, rule.revision, 'pause');
+      assert.equal(paused.status, 'paused');
+      await assert.rejects(rpc(db, 'change_automated_savings', household, goal.id, rule.id, rule.revision, 'resume'),
+        { code: '40001' });
+      const resumed = await rpc(db, 'change_automated_savings', household, goal.id, paused.id, paused.revision, 'resume');
+      assert.equal(resumed.status, 'active');
+      const revoked = await rpc(db, 'change_automated_savings', household, goal.id, resumed.id, resumed.revision, 'revoke');
+      assert.equal(revoked.status, 'revoked');
+      assert.equal((await rpc(db, 'activate_automated_savings', household, goal.id, offer.id, 1, true)).status, 'revoked');
+    });
+
+    await db.query("update automated_savings_bindings set verified_until = now() - interval '1 second' where account_id = $1", [source]);
+    assert.equal((await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id))).setup, null);
+    const february = await rpc(db, 'automated_savings_next_date', '2027-01-31', '2027-01-31', 'monthly');
+    const march = await rpc(db, 'automated_savings_next_date', '2027-02-28', '2027-01-31', 'monthly');
+    assert.equal(february.toISOString().slice(0, 10), '2027-02-28');
+    assert.equal(march.toISOString().slice(0, 10), '2027-03-31');
+  });
+});
+
+test('scheduled worker reconciles a lost submission response once and leaves Mintea balances and ledger untouched', async () => {
+  await withDatabase(async (db, household) => {
+    const source = await seedAccount(db, household, 'Test checking', 'checking', alice, 50000, 'timeout');
+    const destination = await seedAccount(db, household, 'Test savings', 'savings', alice, 1000);
+    const goal = await privateGoal(db, destination, 'timeout');
+    await enableProgram(db, household);
+    const rule = await activate(db, household, goal, source);
+    await setDue(db, rule.id, 14);
+
+    const initial = await work(db);
+    assert.deepEqual(initial, { staged: 3, submitted: 1, reconciled: 0, skipped: 0, uncertain: 1 });
+    const { rows: dates } = await db.query('select status, reason from automated_savings_occurrences order by due_on');
+    assert.deepEqual(dates, [
+      { status: 'skipped', reason: 'missed-date' }, { status: 'skipped', reason: 'missed-date' },
+      { status: 'unknown', reason: null },
+    ]);
+    assert.equal(await asRole(db, 'service_role', null, () => rpc(db, 'automated_savings_deletion_blocked', alice)), true);
+    await assert.rejects(asRole(db, 'authenticated', alice, () => rpc(db, 'delete_savings_goal', goal.id, goal.revision)),
+      { code: '55000' });
+
+    const otherDestination = await seedAccount(db, household, 'Other fixture savings', 'savings', alice, 1000);
+    const otherGoal = await privateGoal(db, otherDestination, 'concurrent');
+    const other = await activate(db, household, otherGoal, source);
+    await setDue(db, other.id);
+    assert.deepEqual(await work(db), { staged: 1, submitted: 0, reconciled: 0, skipped: 1, uncertain: 0 });
+    const { rows: [skipped] } = await db.query('select status, reason from automated_savings_occurrences where rule_id = $1', [other.id]);
+    assert.deepEqual(skipped, { status: 'skipped', reason: 'another-transfer' });
+
+    await asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'change_automated_savings', household, goal.id, rule.id, rule.revision, 'revoke'));
+    await db.exec(`
+      update automated_savings_occurrences set check_after = now() - interval '1 second' where status = 'unknown';
+      update automated_savings_simulator_entries set ready_at = now() - interval '1 second';
+    `);
+    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0 });
+    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 0, skipped: 0, uncertain: 0 });
+    const { rows: [summary] } = await db.query(`
+      select count(*)::int as count, max(status) as status from automated_savings_simulator_entries`);
+    assert.deepEqual(summary, { count: 1, status: 'settled' });
+    const { rows: [balances] } = await db.query(`
+      select
+        (select available_cents::int from automated_savings_simulator_accounts where account_id = $1) as source,
+        (select available_cents::int from automated_savings_simulator_accounts where account_id = $2) as destination,
+        (select max(current_balance_cents)::int from accounts where id in ($1, $2)) as ledger_balance,
+        (select count(*)::int from transactions) as transactions,
+        (select count(*)::int from savings_goal_contributions) as contributions`, [source, destination]);
+    assert.deepEqual(balances, { source: 45000, destination: 6000, ledger_balance: 1234, transactions: 0, contributions: 0 });
+    assert.equal(await rpc(db, 'automated_savings_deletion_blocked', alice), false);
+  });
+});
+
+test('worker enforces reserve, expires a stale availability check and pauses an invalidated mandate', async () => {
+  await withDatabase(async (db, household) => {
+    const source = await seedAccount(db, household, 'Test checking', 'checking', alice, 7000);
+    const destination = await seedAccount(db, household, 'Test savings', 'savings', alice, 1000);
+    const goal = await privateGoal(db, destination, 'reserve');
+    await enableProgram(db, household);
+    const firstRule = await activate(db, household, goal, source);
+    await setDue(db, firstRule.id);
+    assert.equal((await work(db)).skipped, 1);
+    const { rows: [reserve] } = await db.query('select status, reason from automated_savings_occurrences where rule_id = $1', [firstRule.id]);
+    assert.deepEqual(reserve, { status: 'skipped', reason: 'reserve' });
+    await asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'change_automated_savings', household, goal.id, firstRule.id, firstRule.revision, 'revoke'));
+    const secondRule = await activate(db, household, goal, source);
+    await setDue(db, secondRule.id);
+    await work(db, (item) => ({
+      ...simulator(db, item),
+      readAvailability: async () => ({ availableCents: 50000, observedAt: new Date(Date.now() - 400000).toISOString() }),
+    }));
+    const { rows: [stale] } = await db.query('select status, reason from automated_savings_occurrences where rule_id = $1', [secondRule.id]);
+    assert.deepEqual(stale, { status: 'skipped', reason: 'unverified-balance' });
+
+    await asRole(db, 'authenticated', alice, () => rpc(db, 'set_savings_goal_funding', goal.id, goal.revision, null));
+    const { rows: [paused] } = await db.query('select status, reason, committed_cents::int from automated_savings_rules where id = $1', [secondRule.id]);
+    assert.deepEqual(paused, { status: 'paused', reason: 'prerequisites', committed_cents: 0 });
+    assert.deepEqual((await db.query('select * from automated_savings_simulator_entries')).rows, []);
+
+    await db.query(`update automated_savings_simulator_accounts set available_cents = 20000, behavior = 'return' where account_id = $1`, [source]);
+    const returnGoal = await privateGoal(db, destination, 'return');
+    const returnedRule = await activate(db, household, returnGoal, source);
+    await setDue(db, returnedRule.id);
+    assert.equal((await work(db)).submitted, 1);
+    await db.exec(`
+      update automated_savings_occurrences set check_after = now() - interval '1 second' where status = 'pending';
+      update automated_savings_simulator_entries set ready_at = now() - interval '1 second';
+    `);
+    assert.equal((await work(db)).reconciled, 1);
+    const { rows: [returnState] } = await db.query(`
+      select work.status, rule.committed_cents::int,
+        (select available_cents::int from automated_savings_simulator_accounts where account_id = $2) as source,
+        (select available_cents::int from automated_savings_simulator_accounts where account_id = $3) as destination
+        from automated_savings_occurrences work join automated_savings_rules rule on rule.id = work.rule_id
+        where rule.id = $1`, [returnedRule.id, source, destination]);
+    assert.deepEqual(returnState, { status: 'returned', committed_cents: 5000, source: 20000, destination: 1000 });
+  });
+});
+
+test('sandbox reconciliation preserves settlement during an outage and blocks further debits on confirmed ambiguity', async () => {
+  await withDatabase(async (db, household) => {
+    const provider = 'dwolla-sandbox';
+    const source = await seedAccount(db, household, 'Checking', 'checking', alice, 0, 'settle', provider);
+    const destination = await seedAccount(db, household, 'Savings', 'savings', alice, 0, 'settle', provider);
+    const goal = await privateGoal(db, destination, 'external');
+    await enableProgram(db, household, provider);
+    const rule = await activate(db, household, goal, source);
+    await setDue(db, rule.id);
+
+    let writes = 0;
+    let next = { state: 'unknown', transferId: null };
+    const processor = () => ({
+      readAvailability: async () => ({ availableCents: 50000, observedAt: new Date().toISOString() }),
+      submit: async (_intent, authorizeBy) => {
+        assert.ok(Date.parse(authorizeBy) > Date.now());
+        assert.ok(Date.parse(authorizeBy) <= Date.now() + 45000);
+        writes += 1;
+        return { state: 'settled', transferId: 'synthetic-debit' };
+      },
+      lookup: async (_intent, transferId) => {
+        assert.equal(transferId, 'synthetic-debit');
+        return next;
+      },
+    });
+    const state = async () => {
+      const { rows: [entry] } = await db.query(
+        'select status, check_after is not null as monitored from automated_savings_occurrences where rule_id = $1', [rule.id]);
+      return entry;
+    };
+    async function checkAgain() {
+      await db.query(`update automated_savings_occurrences set check_after = now() - interval '1 second' where rule_id = $1`, [rule.id]);
+      assert.equal((await work(db, processor, provider)).reconciled, 1);
+    }
+
+    assert.equal((await work(db, processor, provider)).submitted, 1);
+    assert.deepEqual(await state(), { status: 'settled', monitored: true });
+    await checkAgain();
+    assert.deepEqual(await state(), { status: 'settled', monitored: true });
+    next = { state: 'unknown', transferId: 'synthetic-debit', requiresReview: true };
+    await checkAgain();
+    assert.deepEqual(await state(), { status: 'unknown', monitored: true });
+    assert.equal(await rpc(db, 'automated_savings_deletion_blocked', alice), true);
+    next = { state: 'returned', transferId: 'synthetic-debit' };
+    await checkAgain();
+    assert.deepEqual(await state(), { status: 'returned', monitored: false });
+    assert.equal(writes, 1);
+  });
+});
+
+test('a worker returning after its dispatch deadline makes no provider write', async () => {
+  let claimed = false;
+  let observed;
+  const result = await runSavingsWorker({
+    stage: async () => 0,
+    claim: async () => {
+      if (claimed) return null;
+      claimed = true;
+      return { kind: 'evaluate', checkAvailability: true, intent: { provider: 'simulator' } };
+    },
+    authorize: async () => new Date(Date.now() - 1000).toISOString(),
+    observe: async (_work, observation) => { observed = observation; return true; },
+  }, 'simulator', () => ({
+    readAvailability: async () => ({ availableCents: 20000, observedAt: new Date().toISOString() }),
+    submit: async () => { assert.fail('Expired work attempted a provider write'); },
+    lookup: async () => { assert.fail('The authorized call has not reached reconciliation'); },
+  }));
+  assert.deepEqual(observed, { state: 'failed', transferId: null });
+  assert.equal(result.skipped, 1);
+  assert.equal(result.submitted, 0);
+});

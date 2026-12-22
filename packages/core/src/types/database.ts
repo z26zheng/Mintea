@@ -802,6 +802,69 @@ export type InvestmentDisposalRow = {
 
 export type SavingsContributionCadence = 'weekly' | 'biweekly' | 'monthly';
 
+export type AutomatedSavingsProvider = 'simulator' | 'dwolla-sandbox';
+export type AutomatedSavingsAction = 'pause' | 'resume' | 'revoke';
+export type AutomatedSavingsRuleStatus = 'active' | 'paused' | 'revoked' | 'completed';
+export type AutomatedSavingsRuleReason = 'owner' | 'prerequisites' | 'ended' | 'cap';
+export type AutomatedSavingsSchedule = {
+  provider: AutomatedSavingsProvider;
+  amountCents: number;
+  reserveCents: number;
+  capCents: number;
+  cadence: SavingsContributionCadence;
+  startOn: string;
+  endOn: string;
+  timezone: string;
+};
+export type AutomatedSavingsSetup = {
+  provider: AutomatedSavingsProvider;
+  today: string;
+  timezone: string;
+  destination: string;
+  sources: { id: string; name: string }[];
+};
+export type AutomatedSavingsReview = AutomatedSavingsSchedule & {
+  id: string;
+  expiresAt: string;
+  sourceName: string;
+  destinationName: string;
+  scheduledDates: string[];
+  termsVersion: number;
+  maxTransfers: number;
+  maxScheduledCents: number;
+};
+export type AutomatedSavingsRule = AutomatedSavingsSchedule & {
+  id: string;
+  revision: number;
+  status: AutomatedSavingsRuleStatus;
+  reason: AutomatedSavingsRuleReason | null;
+  acceptedAt: string;
+  nextOn: string | null;
+  committedCents: number;
+  sourceName: string | null;
+  destinationName: string | null;
+};
+export type AutomatedSavingsOccurrence = {
+  id: string;
+  ruleId: string;
+  date: string;
+  amountCents: number;
+  provider: AutomatedSavingsProvider;
+  status: 'scheduled' | 'submitting' | 'pending' | 'unknown' | 'settled' | 'failed' | 'returned' | 'skipped';
+  reason: 'missed-date' | 'inactive' | 'prerequisites' | 'unverified-balance' | 'reserve' |
+    'another-transfer' | 'cap' | 'provider' | null;
+};
+export type AutomatedSavingsSnapshot = {
+  setup: AutomatedSavingsSetup | null;
+  rule: AutomatedSavingsRule | null;
+  history: AutomatedSavingsOccurrence[];
+  events: {
+    action: 'activated' | 'paused' | 'resumed' | 'revoked' | 'completed';
+    reason: AutomatedSavingsRuleReason | null;
+    at: string;
+  }[];
+};
+
 export type SavingsContributionPlanRow = {
   goal_id: string;
   id: string;
@@ -1755,6 +1818,28 @@ export type Database = {
           p_journal_revision: number | null; p_allocations: Json | null;
         };
         Returns: InvestmentDisposalRow[];
+      };
+      read_automated_savings: {
+        Args: { p_household_id: string; p_goal_id: string; p_before_on?: string; p_before_id?: string };
+        Returns: AutomatedSavingsSnapshot;
+      };
+      preview_automated_savings: {
+        Args: {
+          p_household_id: string; p_goal_id: string; p_goal_revision: number; p_source_id: string;
+          p_amount_cents: number; p_reserve_cents: number; p_cap_cents: number; p_cadence: SavingsContributionCadence;
+          p_start_on: string; p_end_on: string;
+        };
+        Returns: AutomatedSavingsReview;
+      };
+      activate_automated_savings: {
+        Args: { p_household_id: string; p_goal_id: string; p_preview_id: string; p_terms_version: number; p_consent: boolean };
+        Returns: AutomatedSavingsRule;
+      };
+      change_automated_savings: {
+        Args: {
+          p_household_id: string; p_goal_id: string; p_rule_id: string; p_revision: number; p_action: AutomatedSavingsAction;
+        };
+        Returns: AutomatedSavingsRule;
       };
       read_savings_contribution_plan: {
         Args: { p_household_id: string; p_goal_id: string; p_revision: number };

@@ -53,6 +53,7 @@ export * from './domain/debtForecast';
 export * from './domain/portfolioDebtForecast';
 export * from './db/cashForecast';
 export * from './db/savingsGoals';
+export * from './db/automatedSavings';
 export * from './db/familySavings';
 export * from './db/session';
 export * from './db/family';

@@ -19,6 +19,7 @@ import {
 } from '@mintea/core';
 
 import { BudgetDialog } from '../budget/BudgetDialog';
+import { AutomatedSavings } from './AutomatedSavings';
 import { ContributionHistory } from './ContributionHistory';
 import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
@@ -303,6 +304,8 @@ function GoalCard({
           {contributionNotice}
         </Text> : null}
       </View>
+      {goal.revision != null ? <AutomatedSavings goal={goal} revision={goal.revision}
+        active={active} visible={visible} disabled={disabled} /> : null}
       <View className="min-w-0 flex-row flex-wrap items-start gap-x-4 border-t border-ink-200 dark:border-ink-800">
         {goal.revision != null ? <ContributionHistory id={goal.id} name={goal.name} revision={goal.revision}
           linked={Boolean(funding)} active={active} visible={visible} /> : null}
@@ -495,7 +498,9 @@ export function SavingsGoals({
             </View>
             {confirmRemoval && draft.editing && !conflict ? (
               <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-                <Text className="text-sm text-ink-600 dark:text-ink-300">{synced ? 'Remove this goal and release any account link on all synced devices?' : 'Remove this local goal and its tracked savings?'}</Text>
+                <Text className="text-sm text-ink-600 dark:text-ink-300">{synced
+                  ? 'Remove this goal and release its account link on all synced devices? Any automated savings schedule for this goal will end.'
+                  : 'Remove this local goal and its tracked savings?'}</Text>
                 <View className="flex-row flex-wrap gap-2">
                   <Button label="Remove" variant="danger" disabled={saving} onPress={() => { void remove(); }} />
                   <Button label="Keep goal" variant="ghost" disabled={saving} onPress={() => setConfirmRemoval(false)} />
