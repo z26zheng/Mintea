@@ -1,6 +1,5 @@
 import { reportingProfileRefresh, useReportingDate } from './useReportingDate';
-import { useCallback, useMemo, useState } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   addBillMonths,
@@ -82,10 +81,10 @@ export function billInputFromEstimate(bill: VisibleBill, state: 'tracked' | 'dis
 
 export type BillSavingsTarget = { scope: string; billId: string; revision: string };
 
-export function useRecurringBills(review = false, savings?: BillSavingsTarget, verifyHistoryOnFocus = false, trackReportingCalendar = false) {
+export function useRecurringBills(review = false, savings?: BillSavingsTarget, verifyHistoryOnFocus = false, focused = false) {
   const { client, session } = useAuth();
   const queryClient = useQueryClient();
-  const profile = useQuery({ ...profileQuery(client), ...(trackReportingCalendar ? reportingProfileRefresh(true) : {}) });
+  const profile = useQuery({ ...profileQuery(client), ...(focused ? reportingProfileRefresh(true) : {}) });
   const userId = session?.user.id ?? '';
   const householdId = !profile.isPlaceholderData && profile.data?.id === userId ? profile.data.household_id : '';
   const scope = { userId, householdId };
@@ -105,19 +104,26 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
   const query = billPlansQuery(client, scope);
   const tracking = useQuery({ ...query, enabled: hasScope });
   const reviewScope = `${userId}.${householdId}`;
-  const historyScope = `${reviewScope}.${today}`;
+  const historyScope = verifyHistoryOnFocus && focused && hasScope ? `${reviewScope}.${timezone}.${today}` : null;
   const [checkedHistoryScope, setCheckedHistoryScope] = useState<string | null>(null);
+  const historyRequest = useRef(0);
   const refetchHistory = history.refetch;
-  useFocusEffect(useCallback(() => {
-    if (!verifyHistoryOnFocus || !hasScope) return;
-    let active = true;
-    void refetchHistory({ cancelRefetch: false }).then(() => {
-      if (active) setCheckedHistoryScope(historyScope);
-    });
-    return () => { active = false; setCheckedHistoryScope(null); };
-  }, [hasScope, historyScope, refetchHistory, verifyHistoryOnFocus]));
+  const refreshHistory = useCallback(async (cancelRefetch: boolean) => {
+    const request = ++historyRequest.current;
+    const result = await refetchHistory({ cancelRefetch });
+    if (historyScope && historyRequest.current === request) setCheckedHistoryScope(historyScope);
+    return result;
+  }, [historyScope, refetchHistory]);
+  // A shortcut can reveal this tab while the previous editor is dismissing.
+  // The tab's focus context survives a missed navigation event, and this effect
+  // reconnects when the privacy screen reveals the same tab again.
+  useEffect(() => {
+    if (!historyScope) return;
+    void refreshHistory(false);
+    return () => { historyRequest.current++; setCheckedHistoryScope(null); };
+  }, [historyScope, refreshHistory]);
   const historyStatus = billHistoryStatus({
-    checking: verifyHistoryOnFocus && (checkedHistoryScope !== historyScope || history.isFetching),
+    checking: verifyHistoryOnFocus && (!historyScope || checkedHistoryScope !== historyScope || history.isFetching),
     unavailable: history.isError || history.isPaused,
     hasResult: Boolean(history.data), truncated: Boolean(history.data?.truncated),
   });
@@ -326,8 +332,8 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
       queryClient.getQueryState(query.queryKey)?.isInvalidated === false && !profile.isFetching && !update.isPending,
     isRefreshing: profile.isRefetching || history.isRefetching || tracking.isRefetching || reviewQuery.isRefetching,
     refetch: hasScope ? () => Promise.all([
-      history.refetch(), tracking.refetch(), ...(review ? [reviewQuery.refetch()] : []),
-      ...(trackReportingCalendar ? [profile.refetch()] : []),
+      refreshHistory(true), tracking.refetch(), ...(review ? [reviewQuery.refetch()] : []),
+      ...(focused ? [profile.refetch()] : []),
     ]) : profile.refetch,
     refetchTracking: hasScope ? tracking.refetch : undefined,
     isSaving: update.isPending,

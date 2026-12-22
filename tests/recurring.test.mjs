@@ -168,8 +168,8 @@ test('tracking a subscription checks current scope and payments before every sav
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
   const hooks = {};
   const dependencies = {
-    react: { useCallback: (fn) => fn, useMemo: (fn) => fn(), useState: () => [null, () => {}] },
-    'expo-router': { useFocusEffect() {} },
+    react: { useCallback: (fn) => fn, useEffect() {}, useRef: (current) => ({ current }),
+      useMemo: (fn) => fn(), useState: () => [null, () => {}] },
     '@tanstack/react-query': {
       useQueryClient: () => ({ getQueryState: () => ({ isInvalidated: false }),
         invalidateQueries: ({ queryKey }) => refreshed.push(queryKey[0]) }),
@@ -267,6 +267,122 @@ test('tracking a subscription checks current scope and payments before every sav
   currentHistory = { ...lateHistory, overdueEstimates: [], bills: [] };
   await assert.rejects(change({ change: 'save', input: hide, estimate: overdue }), /changed/);
   assert.equal(saved.length, 3);
+});
+
+test('Bills rechecks a revealed tab and ignores work from previous focuses, households and days', async () => {
+  const profile = { id: 'reader', household_id: 'home', timezone: 'America/New_York' };
+  let today = '2027-01-01';
+  const pending = [];
+  const history = {
+    isSuccess: true, isFetching: false, isError: false,
+    data: { accounts: [REFERENCE.accounts[0]], payments: [], bills: [], truncated: false },
+    refetch(options) {
+      const request = Promise.withResolvers();
+      pending.push({ ...request, options });
+      return request.promise;
+    },
+  };
+  let checked = null;
+  const counter = { current: 0 };
+  let callback;
+  let effect;
+  let commit;
+  const same = (a, b) => a?.length === b.length && b.every((value, index) => Object.is(a[index], value));
+  const react = {
+    useMemo: (fn) => fn(), useRef: () => counter, useState: () => [checked, (value) => { checked = value; }],
+    useCallback(fn, deps) {
+      if (!same(callback?.deps, deps)) callback = { fn, deps };
+      return callback.fn;
+    },
+    useEffect(fn, deps) {
+      if (!same(effect?.deps, deps)) commit = () => {
+        effect?.cleanup?.();
+        effect = { deps, cleanup: fn() };
+      };
+    },
+  };
+  const modules = {
+    react,
+    '@tanstack/react-query': {
+      useQueryClient: () => ({ getQueryState: () => ({ isInvalidated: false }) }),
+      useMutation: () => ({}),
+      useQuery({ queryKey: [key] }) {
+        if (key === 'history') return history;
+        const data = key === 'profile' ? profile : key === 'tracking' ? { plans: [], overrides: [] } : undefined;
+        return { data, isSuccess: true, error: null, fetchStatus: 'idle', refetch: async () => ({ data }) };
+      },
+    },
+    '@mintea/core': {
+      profileQuery: () => ({ queryKey: ['profile'] }), recurringBillsQuery: () => ({ queryKey: ['history'] }),
+      billPlansQuery: () => ({ queryKey: ['tracking'] }), buildRecurringWorkspace,
+    },
+    './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
+    './useReportingDate': { useReportingDate: () => today, reportingProfileRefresh: () => ({}) },
+    '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
+  };
+  const source = new URL('../apps/mintea/lib/recurringBills.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const hooks = {};
+  new Function('require', 'exports', outputText)((name) => modules[name], hooks);
+  function render(focused = true) {
+    commit = undefined;
+    const result = hooks.useRecurringBills(false, undefined, true, focused);
+    commit?.();
+    return result;
+  }
+  async function finish(index) {
+    pending[index].resolve(history);
+    await pending[index].promise;
+  }
+
+  // The route can regain focus without receiving a navigation focus event.
+  assert.deepEqual(render(false).data.accounts, []);
+  assert.equal(pending.length, 0);
+  assert.equal(render().historyStatus, 'checking');
+  assert.deepEqual(pending[0].options, { cancelRefetch: false });
+  render(false);
+  render();
+  await finish(0);
+  assert.equal(render().historyStatus, 'checking');
+  assert.deepEqual(render().data.accounts, []);
+  await finish(1);
+  assert.equal(render().historyStatus, 'ready');
+  assert.deepEqual(render().data.accounts, history.data.accounts);
+  assert.equal(pending.length, 2);
+
+  // React Activity disconnects and reconnects effects while preserving state.
+  effect.cleanup();
+  effect = undefined;
+  assert.equal(render().historyStatus, 'checking');
+  const manual = render().refetch();
+  assert.deepEqual(pending[3].options, { cancelRefetch: true });
+  await finish(2);
+  assert.equal(render().historyStatus, 'checking');
+  await finish(3);
+  await manual;
+  assert.equal(render().historyStatus, 'ready');
+  history.isFetching = true;
+  assert.deepEqual(render().data.accounts, []);
+  history.isFetching = false;
+  profile.household_id = 'other';
+  assert.equal(render().historyStatus, 'checking');
+  today = '2027-01-02';
+  assert.equal(render().historyStatus, 'checking');
+  history.isError = true;
+  await finish(5);
+  assert.equal(render().historyStatus, 'unavailable');
+  assert.deepEqual(render().data.accounts, []);
+  const retry = render().refetch();
+  history.isError = false;
+  await finish(6);
+  await retry;
+  await finish(4);
+  assert.equal(render().historyStatus, 'ready');
+  assert.equal(pending.length, 7);
+  assert.deepEqual(render(false).data.accounts, []);
+  profile.id = 'different-reader';
+  assert.equal(render().data, undefined);
+  assert.equal(pending.length, 7);
 });
 
 test('a newer payment can change the amount of an established pattern', () => {
