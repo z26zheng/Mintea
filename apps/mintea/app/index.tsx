@@ -1,9 +1,11 @@
-import { Redirect } from 'expo-router';
+import { useCallback } from 'react';
+import { Redirect, useFocusEffect } from 'expo-router';
 import { Platform } from 'react-native';
 
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { Loading } from '../components/ui';
+import { FinishSignIn } from '../components/auth/FinishSignIn';
 import { SetupScreen } from '../components/SetupScreen';
 import { LandingPage } from '../components/landing/LandingPage';
 
@@ -17,7 +19,11 @@ export default function Index() {
 }
 
 function AuthGate() {
-  const { session, isLoading, isRecoveringPassword } = useAuth();
+  const { session, isLoading, isRecoveringPassword, linkError, mfaStatus, authTask } = useAuth();
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS === 'web' && !isLoading && !session) authTask.abandon();
+  }, [authTask, isLoading, session]));
 
   if (isLoading) return <Loading />;
 
@@ -26,11 +32,12 @@ function AuthGate() {
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
 
   if (Platform.OS !== 'web') {
-    return session ? (
-      <Redirect href="/(tabs)/dashboard" />
-    ) : (
-      <Redirect href="/(auth)/sign-in" />
-    );
+    if (session) {
+      if (mfaStatus === 'checking') return <Loading label="Checking your sign-in…" />;
+      if (mfaStatus !== 'ready') return <Redirect href="/(auth)/verify-mfa" />;
+      return <FinishSignIn />;
+    }
+    if (linkError || authTask.peek()) return <Redirect href="/(auth)/sign-in" />;
   }
 
   return <LandingPage isAuthenticated={Boolean(session)} />;

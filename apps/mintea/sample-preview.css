@@ -1,0 +1,18 @@
+@media (prefers-reduced-motion: no-preference) {
+  [data-sample-motion="control"] {
+    transition: background-color .18s ease-out, border-color .18s ease-out;
+  }
+
+  [data-sample-motion="meter"] {
+    transition: width .32s cubic-bezier(.22, .68, .28, 1), background-color .18s ease-out;
+  }
+
+  [data-sample-motion="result"] {
+    animation: sample-result .24s cubic-bezier(.22, .68, .28, 1);
+  }
+}
+
+@keyframes sample-result {
+  from { transform: translateY(3px); }
+  to { transform: none; }
+}

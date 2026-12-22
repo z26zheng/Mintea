@@ -1,4 +1,6 @@
 import type * as ThreeNamespace from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 /*
  * Served from /static/, not /assets/.
@@ -150,11 +152,6 @@ function tuneMaterial(
 export async function loadMintLeafModel(
   THREE: ThreeModule,
 ): Promise<MintLeafModel> {
-  const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
-    import('three/addons/loaders/GLTFLoader.js'),
-    import('three/addons/libs/meshopt_decoder.module.js'),
-  ]);
-
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
 
@@ -166,15 +163,18 @@ export async function loadMintLeafModel(
   // which is exactly how this failed in production, silently. Awaiting it here
   // makes the dependency explicit, and the deadline converts a hang into a
   // real rejection that the callers below can report.
-  await Promise.race([
-    MeshoptDecoder.ready,
-    new Promise<never>((_, reject) => {
-      setTimeout(
-        () => reject(new Error('MeshoptDecoder.ready did not resolve within 8s')),
-        8000,
-      );
-    }),
-  ]);
+  let decoderTimeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    decoderTimeout = setTimeout(
+      () => reject(new Error('MeshoptDecoder.ready did not resolve within 8s')),
+      8000,
+    );
+  });
+  try {
+    await Promise.race([MeshoptDecoder.ready, deadline]);
+  } finally {
+    clearTimeout(decoderTimeout);
+  }
 
   const gltf = await loader.loadAsync(MINT_LEAF_MODEL_URL);
   const authoredLeaf = gltf.scene;

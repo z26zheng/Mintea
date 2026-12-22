@@ -1,0 +1,242 @@
+/** Public help is the same for every reader. No account, search history or server input. */
+export type GuideKind = 'help' | 'privacy';
+export type GuideTopic = {
+  id: string;
+  group: string;
+  title: string;
+  paragraphs: readonly string[];
+  aliases?: string;
+  command?: string;
+};
+
+const help: readonly GuideTopic[] = [
+  {
+    id: 'manual', group: 'Getting started', title: 'Can I start without a bank connection?',
+    aliases: 'free cash first setup manual add account plaid',
+    paragraphs: [
+      'Yes. Choose Accounts → Add manually. Pick the account type, enter its name and balance, then check who can see it. A checking or savings account is a good place to start.',
+      'Use Add transaction to record a purchase. A manual balance is a separate reading. Update it in Accounts when your balance changes.',
+    ], command: 'add-account',
+  },
+  {
+    id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
+    aliases: 'upload csv excel monarch mint apple card file duplicates',
+    paragraphs: [
+      'Download a CSV from your bank. In Settings → Tools → Import transactions, choose the file and match its columns. Check dates, currency and the direction of one purchase before importing.',
+      'Choose a destination for each source account. Mintea sets aside possible duplicates and charges that may still be pending. Review those matches before importing again.',
+    ], command: 'import',
+  },
+  {
+    id: 'budget', group: 'Getting started', title: 'How do I set my first spending limit?',
+    aliases: 'category cap weekly rollover currency usd',
+    paragraphs: [
+      'Open Budget, choose a month and set a limit for one expense category, such as groceries. Budget uses US dollars. For other currencies, choose that currency in Reports.',
+      'A fixed limit reserves money for a specific category. Flexible categories share the remaining room. Open a category to see which purchases and credits count.',
+    ], command: 'budget',
+  },
+  {
+    id: 'worth', group: 'Accounts and activity', title: 'What changed my net worth?',
+    aliases: 'track assets liabilities debt chart missing history carried forward currency exchange rate fx',
+    paragraphs: [
+      'Choose a period on the Overview chart, then open What changed? to compare each account’s starting and ending balance. View values shows the dates. A carried balance uses the most recent earlier reading.',
+      'For accounts in different currencies, go to Accounts → Combined net worth. Check the exchange rate dates and any missing balances before comparing two totals.',
+    ], command: 'overview',
+  },
+  {
+    id: 'transfer', group: 'Accounts and activity', title: 'Is a credit card payment an expense?',
+    aliases: 'transfer pair duplicates match double counting card purchase',
+    paragraphs: [
+      'A card purchase is spending. Paying the card from checking moves money between your accounts. Counting both as expenses would count the purchase twice.',
+      'In Transactions, open the payment and check both sides of a suggested transfer before pairing them. Check the accounts, dates and amounts. If a fee is separate, keep it as an expense.',
+    ], command: 'transactions',
+  },
+  {
+    id: 'bank', group: 'Accounts and activity', title: 'Why is my bank missing new transactions?',
+    aliases: 'stale disconnected plaid reconnect delayed refresh sync balance',
+    paragraphs: [
+      'Open Settings → Banks → Bank connections and check the latest update. A bank can send a balance before its transaction history. Follow any reconnect prompt for the existing connection.',
+      'If history is still loading, retry the update there. Adding the same bank again can create duplicate accounts. Check your bank directly for the latest available funds.',
+    ], command: 'bank-settings',
+  },
+  {
+    id: 'totals', group: 'Accounts and activity', title: 'Why do spending totals differ?',
+    aliases: 'reports budget net income credit refund pending split categories transfer balance',
+    paragraphs: [
+      'First match the dates, currency and accounts. Posted spending excludes pending charges and transfers. Splits count once, across their categories.',
+      'A $50 purchase and a $10 refund in the same expense category leave $40 of spending. A view of money moving in and out shows $50 out and $10 in. Both leave you $40 lower.',
+      'Open a total to see its entries. Check the Budget exclusions and the reporting time zone under Settings → Profile if a purchase still looks out of place.',
+    ], command: 'reports',
+  },
+  {
+    id: 'restore', group: 'Accounts and activity', title: 'Where did my manual account go?',
+    aliases: 'recently removed hidden private recover deleted missing',
+    paragraphs: [
+      'Check the hidden accounts in Accounts. If you removed an eligible manual account in the last 30 days, open Recently removed and review its entries before choosing Restore privately.',
+      'Restoring keeps the account private. Check any transfer matches and sharing choices again. Some removals, including properties and investment accounts, have no recovery option.',
+    ], command: 'accounts',
+  },
+  {
+    id: 'subscriptions', group: 'Bills and planning', title: 'Can Mintea cancel a subscription for me?',
+    aliases: 'unsubscribe stop payment charge renewal recurring bill saving price',
+    paragraphs: [
+      'Cancel with the provider and keep its confirmation. In Bills, record what happened and check the next expected charge. A later payment may still need a review.',
+      'Marking a bill paid or canceled only updates your records in Mintea. It never sends money, contacts the provider or stops a bank payment.',
+    ], command: 'bills',
+  },
+  {
+    id: 'forecast', group: 'Bills and planning', title: 'Will a purchase leave enough cash?',
+    aliases: 'plan afford shortfall cushion paycheck payday scenario test future',
+    paragraphs: [
+      'In Plan, open Cash flow and choose Test a purchase. Check the opening cash, pay dates and bills. Enter a cost, purchase date and the minimum balance you want to keep.',
+      'Compare the lowest projected balance with your minimum. Review excluded payments and estimates before acting. A projection cannot guarantee that a bank will approve a payment.',
+    ], command: 'cash-outlook',
+  },
+  {
+    id: 'goals', group: 'Bills and planning', title: 'How can I plan for a savings goal?',
+    aliases: 'monthly contribution transfer target deadline vacation',
+    paragraphs: [
+      'Open Plan → Savings. Enter your goal, amount already saved and monthly contribution. Add a deadline to compare that pace with the amount needed each month.',
+      'Recording a contribution tracks progress in Mintea. Make any transfer yourself through your bank. Confirm that the same deposit is counted only once.',
+    ], command: 'goals',
+  },
+  {
+    id: 'debt', group: 'Bills and planning', title: 'Which debt should I pay first?',
+    aliases: 'loan interest rate credit card avalanche snowball payoff apr',
+    paragraphs: [
+      'Open Plan → Debt and enter your balances, annual rates and minimum payments. Avalanche prioritizes the highest rate. Snowball prioritizes the smallest balance.',
+      'Use the same extra monthly payment to compare total interest and payoff dates. These estimates assume stable rates and payments. Check the terms on your statements.',
+    ], command: 'debt-payoff',
+  },
+  {
+    id: 'holdings', group: 'Bills and planning', title: 'How do I track investment returns?',
+    aliases: 'portfolio stocks investments holdings price history deposits lots gain loss',
+    paragraphs: [
+      'In Investments, review the account’s recorded balances. Record deposits and withdrawals so changes in invested cash can be separated from gains and losses.',
+      'Add holdings or import positions to see how your investments are allocated. Entered prices and comparison returns are manual. Check their dates and currency against your statements.',
+    ], command: 'holdings',
+  },
+  {
+    id: 'sign-in', group: 'Sign-in and access', title: 'How do I get back into my account?',
+    aliases: 'login forgot password reset locked out confirmation email recovery link verify 2fa mfa two factor code',
+    paragraphs: [
+      'For an email and password account, choose Forgot your password? on the sign-in screen. Open the newest email on the same device and in the same browser that requested the link. Check spam if the email is missing.',
+      'If you signed up through Google, try Continue with Google on the web. If you enabled two-factor sign-in, use one of your enrolled authenticators. A password reset still requires that second step.',
+    ],
+  },
+  {
+    id: 'invitation', group: 'Sign-in and access', title: 'Why can’t I join a Family?',
+    aliases: 'invite partner household member invitation shared link merge',
+    paragraphs: [
+      'Open the newest invitation and sign in with the address it was sent to. Choose Check invitation to see the Family name, your role and anything that would prevent you from joining.',
+      'An existing household with bank connections or account history cannot move automatically. Keep your records. Removing an account can still leave history that blocks a move.',
+    ], command: 'family',
+  },
+];
+
+const privacy: readonly GuideTopic[] = [
+  {
+    id: 'family', group: 'What others can see', title: 'Who can see my balances and purchases?',
+    aliases: 'privacy visibility private partner spouse shared family members hide',
+    paragraphs: [
+      'Private accounts and their transactions are visible only to their owner in the household. Members with Family access can see the shared account’s balance and its past and future transactions. People who join later can see them too.',
+      'New manual accounts and properties start private. Sharing a property includes its address, value and history. Open Family → People & access to review your choices. Hiding an account from a list does not change who can see it.',
+    ], command: 'family',
+  },
+  {
+    id: 'sharing', group: 'What others can see', title: 'Are budgets, bills and receipts shared?',
+    aliases: 'family private photos scan goals report limits',
+    paragraphs: [
+      'Monthly category limits are shared. Members can see different spending totals because each person sees the activity they can access. A saved personal report or private bill stays with you unless you choose to share a view.',
+      'Family goals, reports and eligible bill schedules have separate sharing choices. Receipt files belong to the person who attached them, even on a shared transaction. Someone who already saved a copy of a file can keep it after access changes.',
+    ],
+  },
+  {
+    id: 'screen', group: 'What others can see', title: 'How do I hide details on a shared screen?',
+    aliases: 'hide overview presentation password biometric lock screenshot security device',
+    paragraphs: [
+      'On Overview, select the eye button to hide figures, names and charts. Other pages still show your records. Sign out before leaving a shared device.',
+      'In the mobile app, Settings → Access → Device app lock can require a passcode or biometrics when you return. Two-factor sign-in is a separate setting for your Mintea account.',
+    ], command: 'access-settings',
+  },
+  {
+    id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
+    aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in',
+    paragraphs: [
+      'The website is hosted on Vercel. Mintea uses Supabase for sign-in, account records, transactions, saved plans and uploaded receipt files. Your email identifies your sign-in. A profile name can be visible to your Family.',
+      'Your browser stores sign-in information locally. The mobile apps use device secure storage for the session. Settings such as appearance and Overview layout can stay on this device. Sign out from Settings → Access.',
+    ], command: 'session',
+  },
+  {
+    id: 'providers', group: 'Data and services', title: 'What goes to a bank or property service?',
+    aliases: 'plaid rentcast estimate address valuation credentials disconnect consent bank connection',
+    paragraphs: [
+      'Bank linking is optional. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
+      'Use Settings → Banks to review a disconnection and what happens to saved history. For a property, you can enter a value manually. Requesting a RentCast estimate sends the property address to RentCast.',
+    ], command: 'bank-settings',
+  },
+  {
+    id: 'device', group: 'Data and services', title: 'What stays on my device?',
+    aliases: 'ask mintea ai ocr images search receipt camera photos csv',
+    paragraphs: [
+      'Ask Mintea works with the activity the app loads for you. Its supported questions are answered on this device. Help searches also run here.',
+      'When available, receipt text recognition runs on the device. Applying reviewed items saves the transaction split. Choosing Save receipt separately uploads the file. Opening the system picker lets you choose which file to use.',
+    ], command: 'reports',
+  },
+  {
+    id: 'alerts', group: 'Data and services', title: 'How do alerts reach me?',
+    aliases: 'push opt out email notification unsubscribe resend',
+    paragraphs: [
+      'Open Notifications to choose alerts. Where available, email reminders use your sign-in address and push delivery uses a device token. These services can involve Resend for email and Expo and your platform’s notification service for push.',
+      'You can turn off optional reminders. Confirmation, recovery and sign-in security emails are separate.',
+    ], command: 'notifications',
+  },
+  {
+    id: 'export', group: 'Your records', title: 'How can I take a copy with me?',
+    aliases: 'export backup download csv archive json portability data receipts',
+    paragraphs: [
+      'Open Settings → Tools → Export data. Use CSV for selected account or transaction data. Review the portable JSON archive for a broader copy of the records you can access.',
+      'The archive includes receipt details. Download the files separately from each transaction. Exports can contain names, notes and amounts in plain text. Choose a private destination before saving or sharing.',
+    ], command: 'export',
+  },
+  {
+    id: 'delete', group: 'Your records', title: 'How do I delete my Mintea account?',
+    aliases: 'deletion erase remove sign in close permanently data recovery retention',
+    paragraphs: [
+      'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. Check the list of accounts and bank connections. You can cancel before confirming.',
+      'In a solo household, deletion removes your sign-in and household records. If others remain, your sign-in, private accounts, personal records and bank connections are removed. The Family keeps its shared history and other members’ data. The review explains any ownership issues to resolve first.',
+      'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If interrupted, sign back in with the same account and use Check account deletion status when shown. Deleting the app alone leaves your account in place.',
+    ], command: 'access-settings',
+  },
+];
+
+export const guides = { help, privacy };
+const normalize = (value: string) => value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
+  .replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const index = new Map([...help, ...privacy].map((entry) => [entry, {
+  title: normalize(entry.title).split(' '),
+  terms: normalize([entry.group, entry.aliases, ...entry.paragraphs].join(' ')).split(' '),
+}]));
+const filler = new Set(['a', 'an', 'and', 'can', 'do', 'does', 'for', 'how', 'i', 'is', 'mintea', 'my', 'the', 'to', 'what', 'why']);
+
+export function guideResults(kind: GuideKind, value: string) {
+  const query = normalize(value);
+  if (!query) return value.trim() ? [] : guides[kind];
+  const words = query.split(' ').filter((word) => !filler.has(word));
+  if (!words.length) return guides[kind];
+  const topics = kind === 'help' ? [...help, ...privacy] : privacy;
+  return topics.flatMap((entry) => {
+    const { title, terms } = index.get(entry)!;
+    let score = 0;
+    for (const word of words) {
+      if (title.includes(word)) score += 4;
+      else if (title.some((part) => part.startsWith(word))) score += 2;
+      else if (terms.includes(word)) score++;
+      else if (!terms.some((part) => part.startsWith(word))) return [];
+    }
+    return [{ entry, score }];
+  }).sort((a, b) => b.score - a.score).map(({ entry }) => entry);
+}
+
+export function guideTopic(kind: GuideKind, value: string | string[] | undefined) {
+  return typeof value === 'string' ? guides[kind].find((entry) => entry.id === value) : undefined;
+}

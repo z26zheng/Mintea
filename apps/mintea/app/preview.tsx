@@ -1,0 +1,528 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AccessibilityInfo, BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Link, Redirect, useFocusEffect, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  budgetTotal, estimateSavingsGoal, formatBudgetAmount, formatFullDate, formatMoney,
+  parseBudgetAmount, resolveRange, type RangePreset,
+} from '@mintea/core';
+import { useAuth } from '../lib/auth';
+import { useBreakpoint } from '../lib/breakpoints';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { useTheme } from '../lib/theme';
+import { inlineEscape } from '../lib/useInlineFocus';
+import {
+  createSampleEdits, sampleAccounts, sampleBills, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
+  sampleLimits, sampleRows, sampleSpending, sampleStart, sampleStoryEdits, sampleSummary, toggleSampleBill,
+  type SampleEdits,
+} from '../lib/sample';
+import { previewPages, previewPanel, previewSession, previewStack, type PreviewPage } from '../lib/samplePreviewNavigation';
+import { MinteaLockup, MinteaMark } from '../components/BrandMark';
+import { ActivityGlyph } from '../components/ActivityGlyph';
+import { Activity, ComingUp } from '../components/overview/Activity';
+import { BudgetSnapshot, CashSnapshot } from '../components/overview/MonthlyCards';
+import { TrendPanel } from '../components/overview/TrendPanel';
+import { Button, Card, Field, IconBadge, IconButton, Loading, Money } from '../components/ui';
+import '../sample-preview.css';
+
+const noSubscription = () => () => {};
+const noSnapshot = () => null;
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+// React Native Web forwards dataSet as DOM data attributes.
+const sampleMotion = {
+  control: { dataSet: { sampleMotion: 'control' } },
+  meter: { dataSet: { sampleMotion: 'meter' } },
+  result: { dataSet: { sampleMotion: 'result' } },
+};
+
+const sampleTasks = [
+  { page: 'budget', icon: 'pie-chart-outline', label: 'Budget', action: 'Adjust budget' },
+  { page: 'bills', icon: 'calendar-outline', label: 'Bills', action: 'Check bills' },
+  { page: 'goal', icon: 'flag-outline', label: 'Goal', action: 'Plan a goal' },
+] as const;
+
+function SampleActions({ width, onOpen }: { width: number; onOpen: (page: PreviewPage) => void }) {
+  const { colors } = useTheme();
+  const small = width < 540;
+  return (
+    <View role="group" accessibilityLabel="Try a change" className={`flex-row flex-wrap gap-2 ${width < 780 ? 'w-full' : ''}`}>
+      {sampleTasks.map(({ page, icon, label, action }) => (
+        <Pressable key={page} accessibilityRole="button" accessibilityLabel={action} onPress={() => onOpen(page)}
+          {...sampleMotion.control}
+          className={`min-h-11 flex-row items-center justify-center gap-1.5 rounded-full border border-mint-100 bg-mint-50 py-2 hover:bg-mint-100 dark:border-mint-900 dark:bg-mint-950 dark:hover:bg-mint-900 ${width < 780 ? 'min-w-[78px] flex-1 px-2' : 'px-4'} ${focus}`}>
+          {width >= 360 ? <Ionicons name={icon} size={small ? 16 : 18} color={colors.accent} accessible={false} /> : null}
+          <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">{small ? label : action}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function Progress({ ratio }: { ratio: number }) {
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+      className="h-2 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
+      <View {...sampleMotion.meter} className={`h-full rounded-full ${ratio > 1 ? 'bg-orange-500' : 'bg-mint-600 dark:bg-mint-400'}`}
+        style={{ width: `${Math.min(100, Math.max(0, ratio * 100))}%` }} />
+    </View>
+  );
+}
+
+/** Auth is used only to choose the exit destination and honor recovery links. */
+function SessionPreview() {
+  const { session, isRecoveringPassword, isLoading } = useAuth();
+  if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
+  if (isLoading) return <Loading />;
+  return <Preview signedIn={!!session} />;
+}
+
+export default function PreviewRoute() {
+  return isSupabaseConfigured ? <SessionPreview /> : <Preview signedIn={false} />;
+}
+
+function Preview({ signedIn }: { signedIn: boolean }) {
+  const router = useRouter();
+  const navigation = useNavigation();
+  const route = useRoute();
+  const { width } = useBreakpoint();
+  const { colors } = useTheme();
+  const params = useLocalSearchParams<{ section?: string; entry?: string; limit?: string; monthly?: string; basket?: string; paid?: string }>();
+  const isWeb = Platform.OS === 'web';
+  const panel = previewPanel(params);
+  const stack = isWeb ? previewStack(navigation.getState()?.routes ?? [], route.key) : null;
+  const session = stack ? previewSession(stack.anchor, params) : null;
+  const webState = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.read ?? noSnapshot, session?.read ?? noSnapshot);
+  const wide = width >= 980;
+  const [localPage, setPage] = useState(panel.page);
+  const page = isWeb ? panel.page : localPage;
+  const [localSample, setLocalSample] = useState(() => sampleStoryEdits(params));
+  const { assignments, limits, paid, monthlyCents } = webState?.edits ?? localSample;
+  const [localEditing, edit] = useState<string | null>(null);
+  const editing = isWeb ? panel.limit : localEditing;
+  const [draftValue, setDraft] = useState<string>();
+  const draft = draftValue ?? (editing ? formatBudgetAmount(limits[editing] ?? sampleLimits.find(({ category }) => category === editing)?.limit ?? 0) : '');
+  const [transactionId, select] = useState('1');
+  const [reviewFrom, setReviewFrom] = useState<PreviewPage>('overview');
+  const [localNotice, setNotice] = useState('');
+  const notice = isWeb ? webState?.notice?.page === page ? webState.notice.text : '' : localNotice;
+  const [version, resetChart] = useState(0);
+  const revision = webState?.revision ?? version;
+  const [range, setRange] = useState<{ preset: RangePreset; revision: number }>({ preset: '6M', revision: 0 });
+  const preset = range.revision === revision ? range.preset : '6M';
+  const setPreset = (preset: RangePreset) => setRange({ preset, revision });
+  const scroll = useRef<ScrollView>(null);
+  const heading = useRef<Text>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const focusHeading = useRef(false);
+  useEffect(() => {
+    if (!focusHeading.current || !heading.current) return;
+    focusHeading.current = false;
+    AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+  }, [page, notice, editing]);
+  useFocusEffect(useCallback(() => {
+    if (!isWeb || editing) return;
+    const frame = requestAnimationFrame(() => {
+      const target = opener.current;
+      opener.current = null;
+      if (target?.isConnected && !target.closest('[hidden],[inert],[aria-hidden="true"]') && target.getClientRects().length) {
+        target.focus({ preventScroll: true });
+        if (document.activeElement === target) {
+          target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          return;
+        }
+      }
+      heading.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editing, isWeb, page, revision]));
+  useFocusEffect(useCallback(() => {
+    if (isWeb && (params.basket !== undefined || params.monthly !== undefined || params.paid !== undefined)) {
+      router.setParams({ basket: undefined, monthly: undefined, paid: undefined });
+    }
+  }, [isWeb, router, params.basket, params.monthly, params.paid]));
+  const history = useMemo(sampleHistory, []);
+  const chart = useMemo(() => {
+    const range = resolveRange(preset, { todayIso: sampleDate, earliest: sampleStart });
+    return history.filter((point) => point.date >= range.start);
+  }, [history, preset]);
+  const rows = sampleRows(assignments);
+  const row = rows.find((item) => item.id === (isWeb ? panel.entry : transactionId)) ?? rows[0]!;
+  const needsReview = rows.find((item) => item.category === 'Uncategorized');
+  const spending = sampleSpending(rows, limits);
+  const report = sampleCashFlow(rows);
+  const budget = budgetTotal(spending);
+  const goal = estimateSavingsGoal({ ...sampleGoal, monthlyCents }, sampleDate);
+  const upcoming = sampleBills.filter((payment) => !paid.includes(payment.bill.id));
+  const dueCents = upcoming.reduce((total, { amountCents }) => total + amountCents, 0);
+  const amount = parseBudgetAmount(draft);
+  const invalidAmount = amount == null || amount > 1_000_000;
+  const priorPanel = previewPanel(stack?.previous?.params ?? {});
+  const previous = editing ? 'budget' : page === 'review' ? isWeb ? priorPanel.page : reviewFrom : 'overview';
+  const backLabel = previous === 'overview' ? 'Back to sample overview' : `Back to ${previewPages[previous]}`;
+  const goLocal = useCallback((next: PreviewPage, message = '') => {
+    focusHeading.current = next !== page || message !== notice || editing !== null;
+    setPage(next);
+    setNotice(message);
+    edit(null);
+    if (editing !== null) Keyboard.dismiss();
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [editing, notice, page]);
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android' || page === 'overview') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      goLocal(previous);
+      return true;
+    });
+    return () => back.remove();
+  }, [goLocal, page, previous]));
+
+  function updateSample(update: (current: SampleEdits) => SampleEdits) {
+    if (session) session.update(update);
+    else setLocalSample(update);
+  }
+  function go(next: PreviewPage, detail?: { entry: string } | { limit: string }) {
+    if (!session) return goLocal(next);
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
+    session.notify(null);
+    router.push({ pathname: '/preview', params: { section: next, ...detail } });
+  }
+  function returnTo(next: PreviewPage, message = '') {
+    if (!session) return goLocal(next, message);
+    session.notify(message ? { page: next, text: message } : null);
+    if (stack?.previous && priorPanel.page === next && !priorPanel.limit) router.back();
+    else router.setParams({ section: next === 'overview' ? undefined : next, entry: undefined, limit: undefined });
+  }
+  const reset = () => {
+    if (session) {
+      opener.current = null;
+      session.reset();
+      session.notify({ page: 'overview', text: 'Sample restored.' });
+      router.setParams({ section: undefined, entry: undefined, limit: undefined, basket: undefined, monthly: undefined, paid: undefined });
+      scroll.current?.scrollTo({ y: 0, animated: false });
+      return;
+    }
+    setLocalSample(createSampleEdits());
+    if (params.section || params.basket || params.monthly || params.paid) {
+      router.setParams({ section: undefined, basket: undefined, monthly: undefined, paid: undefined });
+    }
+    select('1');
+    resetChart((key) => key + 1);
+    goLocal('overview', 'Sample restored.');
+  };
+  const inspect = (id: string) => {
+    if (session) return go('review', { entry: id });
+    setReviewFrom(page);
+    select(id);
+    goLocal('review');
+  };
+  const editLimit = (category: string, amount: number) => {
+    if (session) return go('budget', { limit: category });
+    edit(editing === category ? null : category);
+    setDraft(formatBudgetAmount(amount));
+  };
+  const saveLimit = (category: string) => {
+    if (amount == null || invalidAmount) return;
+    updateSample((current) => ({ ...current, limits: { ...current.limits, [category]: amount } }));
+    returnTo('budget', `${category} limit updated to ${formatMoney(amount)}.`);
+  };
+  const exit = () => {
+    if (!isSupabaseConfigured) return router.dismissTo('/');
+    if (signedIn) return router.replace('/(tabs)/dashboard');
+    router.push({ pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } });
+  };
+  const categorize = (category: string) => {
+    const updated = { ...assignments, [row.id]: category };
+    const remaining = budgetTotal(sampleSpending(sampleRows(updated), limits)).remainingCents;
+    const change = remaining - budget.remainingCents;
+    updateSample((current) => ({ ...current, assignments: updated }));
+    const result = remaining < 0
+      ? `${formatMoney(-remaining)} over your June budget`
+      : `${formatMoney(remaining)} left in June`;
+    const note = change
+      ? `${result} after including this ${formatMoney(Math.abs(change))} ${change < 0 ? 'purchase' : 'credit'}.`
+      : 'Your cash flow stays the same.';
+    returnTo(previous, `${row.name} moved to ${category}. ${note}`);
+  };
+  const accounts = (
+    <Card className="gap-5 p-5 sm:p-6">
+      <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Five sample accounts</Text>
+      {sampleAccounts.map((account) => (
+        <View key={account.name} className="flex-row flex-wrap items-center justify-between gap-2">
+          <View className="min-w-[124px] flex-1 gap-1">
+            <Text className="text-base font-medium text-ink-900 dark:text-ink-50">{account.name}</Text>
+            <Text className="text-sm text-ink-500 dark:text-ink-400">{account.group}</Text>
+          </View>
+          <Money cents={account.cents} />
+        </View>
+      ))}
+      <View className="flex-row flex-wrap items-center justify-between gap-2 border-t border-ink-200 pt-4 dark:border-ink-800">
+        <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50">Net worth</Text>
+        <Money size="lg" cents={sampleSummary.netCents} />
+      </View>
+    </Card>
+  );
+
+  return (
+    <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950" edges={['top', 'bottom', 'left', 'right']}>
+      <View className="border-b border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900">
+        <View className="w-full max-w-[1232px] flex-row flex-wrap items-center justify-between gap-2 self-center px-4 py-3 sm:px-8">
+          {isSupabaseConfigured ? (
+            <Link href="/" replace asChild>
+              <Pressable accessibilityRole="link" accessibilityLabel="Mintea home"
+                className={`min-h-11 min-w-11 flex-row items-center gap-2 rounded-xl px-1 ${focus}`}>
+                {isWeb ? <MinteaMark size={34} /> : <Ionicons name="arrow-back" size={21} color={colors.text} accessible={false} />}
+                {!isWeb || width >= 540 ? <Text className="text-xl font-bold tracking-tight text-ink-900 dark:text-ink-50">Mintea</Text> : null}
+              </Pressable>
+            </Link>
+          ) : <MinteaLockup compact />}
+          <View className="max-w-full flex-row flex-wrap items-center gap-2 sm:gap-4">
+            <Pressable accessibilityRole="button" accessibilityLabel="Reset demo" onPress={reset} className={`min-h-11 flex-row items-center gap-1 rounded-xl px-2 ${focus}`}>
+              <Ionicons name="refresh-outline" size={16} color={colors.textMuted} accessible={false} />
+              <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Reset</Text>
+            </Pressable>
+            {isSupabaseConfigured && !signedIn ? (
+              <Link href="/(auth)/sign-in" asChild>
+                <Pressable accessibilityRole="link" className={`min-h-11 justify-center rounded-xl px-2 ${focus}`}>
+                  <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Sign in</Text>
+                </Pressable>
+              </Link>
+            ) : null}
+            <Pressable accessibilityRole="button" onPress={exit}
+              className={`min-h-11 justify-center rounded-full bg-ink-900 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 hover:bg-ink-700 dark:bg-mint-300 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 dark:hover:bg-mint-200`}>
+              <Text className="text-sm font-semibold text-white dark:text-ink-950">
+                {!isSupabaseConfigured ? 'Exit demo' : signedIn ? 'Open app' : 'Start free'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+      <ScrollView ref={scroll} contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
+        <View role={isWeb ? 'main' : undefined}
+          className={`w-full gap-4 self-center px-4 pt-5 sm:gap-5 sm:px-8 sm:pt-8 ${page === 'overview' ? 'max-w-[1232px]' : 'max-w-[820px]'}`}>
+          <View className="flex-row flex-wrap items-center justify-between gap-3">
+            <View className="min-w-[144px] flex-1 gap-1">
+              <Text className="text-sm font-medium text-mint-700 dark:text-mint-300">Interactive demo · June 20, 2026</Text>
+              <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1} className="max-w-full self-start rounded-md text-3xl font-semibold tracking-[-1.35px] text-ink-900 dark:text-ink-50 sm:text-[42px] sm:leading-tight">{previewPages[page]}</Text>
+              <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">Fictional data. Edits stay here.</Text>
+            </View>
+            {page === 'overview'
+              ? <SampleActions width={width} onOpen={go} />
+              : <IconButton name="arrow-back" label={backLabel} onPress={() => returnTo(previous)} />}
+          </View>
+          <View accessibilityLiveRegion="polite" aria-live="polite" className={notice ? 'rounded-2xl bg-mint-100 p-4 dark:bg-mint-950' : 'absolute h-0 w-0 overflow-hidden'}>
+            {notice ? <Text className="text-sm font-medium leading-5 text-mint-900 dark:text-mint-100">{notice}</Text> : null}
+          </View>
+          {page === 'overview' ? (
+            <>
+              {needsReview ? (
+                <Pressable onPress={() => inspect(needsReview.id)} accessibilityRole="button"
+                  accessibilityLabel={`Choose a category for the ${formatMoney(Math.abs(needsReview.amountCents))} ${needsReview.name} purchase${width > 620 ? '. Review now' : ''}`}
+                  className={`min-h-14 flex-row items-center gap-3 rounded-2xl bg-mint-100 px-4 py-3 hover:bg-mint-200 dark:bg-mint-950 sm:px-5 ${focus}`}>
+                  <Ionicons name="file-tray-outline" color={colors.accent} size={20} accessible={false} />
+                  <Text className="min-w-0 flex-1 text-sm font-medium leading-5 text-mint-900 dark:text-mint-100">
+                    Choose a category for the {formatMoney(Math.abs(needsReview.amountCents))} {needsReview.name} purchase.
+                  </Text>
+                  {width > 620 ? <Text className="text-sm font-semibold text-mint-700 dark:text-mint-300">Review now</Text> : null}
+                  <Ionicons name="arrow-forward" color={colors.accent} size={17} accessible={false} />
+                </Pressable>
+              ) : null}
+              <View className={`gap-4 sm:gap-5 ${wide ? 'flex-row' : ''}`}>
+                <View className={wide ? 'min-w-0 flex-[1.8]' : ''}>
+                  <TrendPanel key={revision} data={chart} summary={sampleSummary} currency="USD" currencies={['USD']}
+                    onCurrency={() => {}} preset={preset} onPreset={setPreset} error={false} retry={reset} openAccounts={() => go('accounts')} />
+                </View>
+                <View className={`gap-4 sm:gap-5 ${wide ? 'min-w-0 flex-1' : width > 720 ? 'flex-row' : ''}`}>
+                  <View className={!wide && width > 720 ? 'min-w-0 flex-1' : 'grow'}>
+                    <BudgetSnapshot total={budget} month="June" onPress={() => go('budget')} navigationHint="Opens the sample budget" />
+                  </View>
+                  <View className={!wide && width > 720 ? 'min-w-0 flex-1' : 'grow'}>
+                    <CashSnapshot month="June" report={report} currency="USD" onPress={() => go('report')} navigationHint="Opens the sample cash flow report" />
+                  </View>
+                </View>
+              </View>
+              <View className={`gap-4 sm:gap-5 ${wide ? 'flex-row' : ''}`}>
+                <View className={wide ? 'min-w-0 flex-[1.8]' : ''}>
+                  <Activity rows={rows.slice(0, 6)} today={sampleDate} onAll={() => go('activity')} onRow={inspect} />
+                </View>
+                <View className={`gap-4 sm:gap-5 ${wide ? 'min-w-0 flex-1' : ''}`}>
+                  <ComingUp entries={upcoming} today={sampleDate} onPress={() => go('bills')} />
+                  <Card className="overflow-hidden">
+                    <Pressable accessibilityRole="button" onPress={() => go('goal')} className={`gap-3 rounded-2xl p-5 hover:bg-ink-50 dark:hover:bg-ink-800 sm:p-6 ${focus}`}>
+                      <View className="flex-row items-center gap-3">
+                        <Ionicons name="flag-outline" color={colors.accent} size={20} />
+                        <Text className="flex-1 text-base font-semibold text-ink-900 dark:text-ink-50">{sampleGoal.name}</Text>
+                        <Ionicons name="arrow-forward" color={colors.textMuted} size={18} />
+                      </View>
+                      <Progress ratio={goal.progress} />
+                      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+                        {formatMoney(sampleGoal.savedCents)} of {formatMoney(sampleGoal.targetCents)} · {goal.months ? `${goal.months} months to go` : 'No target date'}
+                      </Text>
+                    </Pressable>
+                  </Card>
+                </View>
+              </View>
+            </>
+          ) : null}
+          {page === 'accounts' ? accounts : null}
+          {page === 'activity' ? (
+            <Card className="gap-1 overflow-hidden py-2">
+              {rows.map((item) => (
+                <Pressable key={item.id} accessibilityRole="button" onPress={() => inspect(item.id)}
+                  className={`min-h-16 flex-row items-center gap-3 px-4 py-3 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+                  <ActivityGlyph name={item.name} category={item.category} />
+                  <View className="min-w-0 flex-1 gap-1">
+                    <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{item.name}</Text>
+                    <Text className="text-xs leading-4 text-ink-500 dark:text-ink-400">Jun {Number(item.date.slice(-2))} · {item.category}</Text>
+                  </View>
+                  <Money cents={item.amountCents} size="sm" colorize="income-only" />
+                </Pressable>
+              ))}
+            </Card>
+          ) : null}
+          {page === 'review' ? (
+            <Card className="gap-5 p-5 sm:p-7">
+              <View className="items-center gap-2 py-2">
+                <ActivityGlyph name={row.name} category={row.category} />
+                <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50">{row.name}</Text>
+                <Money cents={row.amountCents} size="xl" />
+                <Text className="text-center text-sm text-ink-500 dark:text-ink-400">{formatFullDate(row.date)} · {row.account}</Text>
+              </View>
+              <Text className="text-base leading-6 text-ink-700 dark:text-ink-300">
+                {row.category === 'Paycheck' ? 'This paycheck counts toward June income.' : 'Choose a category to update your budget. The transaction amount stays the same.'}
+              </Text>
+              {row.category !== 'Paycheck' ? (
+                <View className="flex-row flex-wrap gap-2">
+                  {sampleLimits.map(({ category }) => (
+                    <Pressable accessibilityRole="button" key={category} onPress={() => categorize(category)}
+                      accessibilityState={{ selected: row.category === category }}
+                      aria-pressed={row.category === category} disabled={row.category === category}
+                      className={`min-h-12 flex-row items-center gap-2 rounded-full px-4 ${focus} ${row.category === category ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700'}`}>
+                      {row.category === category ? <Ionicons name="checkmark" size={16} color={colors.accent} /> : null}
+                      <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">{category}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              <Button variant="secondary" label="View all activity" onPress={() => go('activity')} />
+            </Card>
+          ) : null}
+          {page === 'report' ? (
+            <>
+              <CashSnapshot month="June" report={report} currency="USD" />
+              <Card className="gap-3 p-5">
+                <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Where it went</Text>
+                {[...spending, { category: 'Uncategorized', spentCents: report.spendingCents - budget.spentCents }].filter((item) => item.spentCents).map((item) => (
+                  <View className="flex-row items-center justify-between gap-2" key={item.category}>
+                    <Text className="flex-1 text-sm text-ink-600 dark:text-ink-300">{item.category}</Text>
+                    <Money size="sm" cents={item.spentCents} />
+                  </View>
+                ))}
+                <Button label="View all activity" variant="secondary" onPress={() => go('activity')} />
+              </Card>
+            </>
+          ) : null}
+          {page === 'budget' ? (
+            <>
+              <BudgetSnapshot total={budget} month="June" />
+              {needsReview ? <Button variant="secondary" label="Review unplanned purchase" onPress={() => inspect(needsReview.id)} /> : null}
+              <Card className="gap-5 p-5 sm:p-7">
+                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Select a category to try a different limit. The amount above covers planned categories.</Text>
+                {spending.map((item) => (
+                  <View key={item.category} className="gap-2">
+                    <Pressable onPress={() => editing === item.category ? returnTo('budget') : editLimit(item.category, item.plannedCents)}
+                      accessibilityRole="button" accessibilityLabel={`Edit ${item.category} limit`}
+                      aria-expanded={editing === item.category}
+                      accessibilityState={{ expanded: editing === item.category }}
+                      className={`min-h-11 flex-row items-center gap-3 rounded-lg ${focus}`}>
+                      <View className="min-w-0 flex-1 gap-2">
+                        <View className="flex-row flex-wrap items-center justify-between gap-1">
+                          <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{item.category}</Text>
+                          <Text className="text-sm tabular-nums text-ink-600 dark:text-ink-300">{formatMoney(item.spentCents)} of {formatMoney(item.plannedCents)}</Text>
+                        </View>
+                        <Progress ratio={item.spentCents / Math.max(item.plannedCents, 1)} />
+                      </View>
+                      <Ionicons name="pencil-outline" color={colors.textMuted} size={17} />
+                    </Pressable>
+                    {editing === item.category ? (
+                      <View {...inlineEscape(() => returnTo('budget'))} className="gap-3 rounded-xl bg-ink-50 p-4 dark:bg-ink-950">
+                        <Field label={`${editing} limit (USD)`} value={draft} keyboardType="decimal-pad" onChangeText={setDraft}
+                          autoFocus selectTextOnFocus returnKeyType="done" submitBehavior="submit" onSubmitEditing={() => saveLimit(item.category)}
+                          {...(invalidAmount ? { error: 'Enter $0 to $10,000, with up to two decimal places.' } : {})} />
+                        <Button disabled={invalidAmount} label="Apply limit" onPress={() => saveLimit(item.category)} />
+                        <Button variant="ghost" label="Cancel" onPress={() => returnTo('budget')} />
+                      </View>
+                    ) : null}
+                  </View>
+                ))}
+              </Card>
+            </>
+          ) : null}
+          {page === 'bills' ? (
+            <Card className="gap-5 p-5 sm:p-7">
+              <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className="gap-1 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
+                <Text className="text-sm text-ink-700 dark:text-ink-300">Still expected in the next 30 days</Text>
+                <View key={dueCents} {...sampleMotion.result}><Money cents={dueCents} size="xl" /></View>
+              </View>
+              <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">Marking a bill paid updates the calendar only. No money moves.</Text>
+              {sampleBills.map(({ bill, date, amountCents }) => {
+                const complete = paid.includes(bill.id);
+                return (
+                  <View key={bill.id} className="flex-row flex-wrap items-center gap-3 border-t border-ink-100 pt-4 dark:border-ink-800">
+                    <View className="min-w-[116px] flex-1 gap-1">
+                      <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">{bill.name}</Text>
+                      <Text className="text-sm text-ink-500 dark:text-ink-400">{formatFullDate(date)}</Text>
+                    </View>
+                    <Money size="sm" cents={amountCents} />
+                    <Pressable accessibilityRole="checkbox" accessibilityLabel={`Paid, ${bill.name}`}
+                      accessibilityState={{ checked: complete }} aria-checked={complete}
+                      {...sampleMotion.control}
+                      className={`min-h-11 flex-row items-center gap-1.5 rounded-xl border px-3 py-2 ${focus} ${complete
+                        ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950'
+                        : 'border-ink-300 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}
+                      onPress={() => updateSample((current) => ({
+                        ...current,
+                        paid: toggleSampleBill(current.paid, bill.id),
+                      }))}>
+                      <Ionicons name={complete ? 'checkmark-circle' : 'ellipse-outline'} color={complete ? colors.accent : colors.textMuted}
+                        size={17} accessible={false} aria-hidden />
+                      <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Paid</Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </Card>
+          ) : null}
+          {page === 'goal' ? (
+            <Card className="gap-5 p-5 sm:p-7">
+              <IconBadge name="airplane-outline" />
+              <Text className="text-2xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">{sampleGoal.name}</Text>
+              <Progress ratio={goal.progress} />
+              <Text className="text-base text-ink-700 dark:text-ink-300">{formatMoney(sampleGoal.savedCents)} saved toward {formatMoney(sampleGoal.targetCents)}</Text>
+              <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">Change the monthly contribution to see how soon you could reach your goal.</Text>
+              <View className="flex-row flex-wrap gap-2" role="group" accessibilityLabel="Monthly contribution">
+                {[20_000, 40_000, 80_000].map((cents) => (
+                  <Pressable key={cents} accessibilityRole="button" aria-pressed={monthlyCents === cents}
+                    accessibilityState={{ selected: monthlyCents === cents }}
+                    onPress={() => updateSample((current) => ({ ...current, monthlyCents: cents }))}
+                    {...sampleMotion.control}
+                    className={`min-h-12 justify-center rounded-full px-5 ${focus} ${monthlyCents === cents ? 'bg-mint-700 dark:bg-mint-900' : 'bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700'}`}>
+                    <Text className={`font-semibold ${monthlyCents === cents ? 'text-white' : 'text-ink-800 dark:text-ink-100'}`}>{formatMoney(cents, { hideCents: true })}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className="rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
+                <Text key={goal.completionDate ?? 'none'} {...sampleMotion.result} className="text-lg font-semibold tabular-nums text-mint-700 dark:text-mint-300">
+                  {goal.completionDate ? `${goal.months} months to go · ${formatFullDate(goal.completionDate)}` : 'No estimate'}
+                </Text>
+              </View>
+              <Text className="text-sm text-ink-500 dark:text-ink-400">Assumes monthly contributions starting next month, with no interest or withdrawals.</Text>
+            </Card>
+          ) : null}
+          {page !== 'overview' ? <Button variant="ghost" label={backLabel} onPress={() => returnTo(previous)} /> : null}
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
