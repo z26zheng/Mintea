@@ -29,6 +29,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const requests = [];
   const destinations = [];
   const focus = [];
+  let nextFile = { name: 'travel.csv', text: csvText };
+  const opener = {};
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' }, refetch() {} };
   const render = (type, props) => ({ type, props });
   let handlers;
@@ -68,9 +70,13 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/csvImportChecklist': checklist,
     '../../lib/useDismiss': { useDismiss: () => () => {} },
-    '../../lib/useInlineFocus': { useInlineFocus: () => ({ request: (key) => focus.push(key), target: (key) => key, cancel() {} }) },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({
+      captureOrigin: () => opener,
+      request: (key, origin) => { if (origin !== undefined) assert.equal(origin, opener); focus.push(key); },
+      target: (key) => key, cancel() {},
+    }) },
     '../../lib/useReportingDate': { useReportingDate: (zone) => zone === 'UTC' ? '2027-01-01' : '2026-12-31' },
-    '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => ({ name: 'travel.csv', text: csvText }) },
+    '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => nextFile },
   };
   const exports = {};
   new Function('require', 'exports', outputText)((name) => {
@@ -85,6 +91,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     requests,
     destinations,
     focus,
+    choose: (result) => { nextFile = result; },
     profile,
     async complete(result) {
       await handlers.onSuccess(result, requests.at(-1));
@@ -213,6 +220,41 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
   }
 });
 
+test('a canceled picker keeps a reviewed file but a failed replacement revokes its approval', async () => {
+  const view = workflow();
+  await view.show().button('Choose CSV file').onPress();
+  assert.equal(view.focus.at(-1), 'file');
+  assert.equal(view.show().section('Statement CSV').headingRef, 'file');
+  assert.match(view.show().text, /Choose a destination account to preview/);
+  view.show().accountPicker.onSelect(account);
+  assert.match(view.show().text, /Choose the date order/);
+  view.show().control('mdy').onChange('mdy');
+  assert.match(view.show().text, /under Amount signs/);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().button('Preview import').onPress();
+  const rows = view.requests[0].input.rows;
+  await view.complete({ plan: { toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [], rows },
+    imported: 0, changed: false });
+  const action = 'Import 2 transactions';
+  assert.equal(view.show().button(action).disabled, false);
+  view.choose(null);
+  await view.show().button('Choose another file').onPress();
+  assert.equal(view.focus.at(-1), 'picker');
+  assert.equal(view.show().button(action).disabled, false);
+  view.choose({ name: 'no-rows.csv', text: 'Date,Description,Amount' });
+  await view.show().button('Choose another file').onPress();
+  const failed = view.show();
+  assert.equal(view.focus.at(-1), 'response');
+  assert.match(failed.error.message, /previous file is still selected/);
+  assert.equal(failed.section('Statement CSV').detail, 'travel.csv');
+  assert.equal(failed.button(action), undefined);
+  assert.equal(failed.button('Preview import').disabled, false);
+  failed.button('Preview import').onPress();
+  assert.equal(view.requests.length, 2);
+  assert.equal(view.requests.at(-1).approval, undefined);
+  assert.deepEqual(view.requests.at(-1).input.rows, rows);
+});
+
 test('detailed Rocket Money preview separates reused account numbers and explains source exclusions', async () => {
   const view = workflow([account], [
     'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Custom Name,Amount,Description,Category,Note,Ignored From',
@@ -221,6 +263,9 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   ].join('\r\n'));
   await view.show().button('Choose CSV file').onPress();
   const { checklist } = view.show();
+  assert.equal(view.focus.at(-1), 'file');
+  assert.equal(checklist.headingRef, 'file');
+  assert.equal(view.show().section('Statement CSV').headingRef, undefined);
   assert.deepEqual(checklist.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1], ['Maple Bank', 1]]);
   checklist.onSelect(checklist.groups[0]);
   assert.equal(view.focus.at(-1), 'destination');

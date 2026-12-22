@@ -68,6 +68,21 @@ test('late results respect subsequent focus, cancellation and a hidden app', () 
   assert.deepEqual(editor.events, []);
 });
 
+test('a file result can choose its heading after the picker closes without stealing newer focus', () => {
+  const editor = createFocus();
+  const opener = editor.captureOrigin();
+  editor.document.activeElement = { other: true };
+  editor.request('checklist', opener);
+  editor.target('checklist')(editor.control('checklist'));
+  editor.commit();
+  assert.deepEqual(editor.events, []);
+  editor.document.activeElement = editor.document.body;
+  editor.request('file', opener);
+  editor.target('file')(editor.control('statement'));
+  editor.commit();
+  assert.deepEqual(editor.events, ['statement']);
+});
+
 test('a native step focuses the input and announces the next heading without a keyboard', () => {
   const editor = createFocus('ios');
   editor.request('amount');

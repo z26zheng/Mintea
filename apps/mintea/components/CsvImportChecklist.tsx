@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import type { AccountRow, CsvSourceAccount } from '@mintea/core';
 
@@ -13,7 +13,7 @@ const statuses = {
   review: 'Review remaining rows', imported: 'Imported', matched: 'Already in the destination',
 };
 
-export function CsvImportChecklist({ groups, mappings, accounts, unassigned, selected, onSelect, busy }: {
+export function CsvImportChecklist({ groups, mappings, accounts, unassigned, selected, onSelect, busy, headingRef }: {
   groups: readonly CsvSourceAccount[];
   mappings: ReadonlyMap<string, CsvSourceProgress>;
   accounts: readonly AccountRow[];
@@ -21,6 +21,7 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
   selected?: string;
   onSelect: (group: CsvSourceAccount) => void;
   busy: boolean;
+  headingRef?: Ref<Text>;
 }) {
   const [page, setPage] = useState(0);
   const eligible = new Map(accounts.map((account) => [account.id, account]));
@@ -38,7 +39,8 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
   return (
     <Card className="gap-3 p-4 sm:p-5">
       <View className="flex-row flex-wrap items-baseline justify-between gap-2">
-        <Text accessibilityRole="header" aria-level={2} className="max-w-full text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">Migration checklist</Text>
+        <Text ref={headingRef} tabIndex={-1} accessibilityRole="header" aria-level={2}
+          className="max-w-full text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">Migration checklist</Text>
         <Text accessibilityLiveRegion="polite" className={muted}>{completed.toLocaleString()} of {rows.length.toLocaleString()} sources complete</Text>
       </View>
       <Text className={muted}>Preview and confirm each account separately. This checklist clears when you close Import or change files.</Text>

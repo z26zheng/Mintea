@@ -28,8 +28,13 @@ export function inlineEscape(close: () => void) {
  * Async responses must leave a subsequent choice of focus alone. */
 export function useInlineFocus<K extends Key = string>() {
   const pending = useRef<{ key: K; origin: Element | null; target?: Control; input?: boolean } | null>(null);
-  function request(key: K) {
-    pending.current = { key, origin: Platform.OS === 'web' ? document.activeElement : null };
+  // A file picker can finish in several places. Record the opener before
+  // waiting for the file, then choose the destination once the result is known.
+  function captureOrigin() {
+    return Platform.OS === 'web' ? document.activeElement : null;
+  }
+  function request(key: K, origin = captureOrigin()) {
+    pending.current = { key, origin };
   }
   function target<T extends Control>(key: K, input?: RefObject<T | null>) {
     return (node: T | null) => {
@@ -52,5 +57,5 @@ export function useInlineFocus<K extends Key = string>() {
     } else if (intent.input) node.focus();
     else AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
   });
-  return { request, target, cancel() { pending.current = null; } };
+  return { request, target, captureOrigin, cancel() { pending.current = null; } };
 }

@@ -112,7 +112,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const [reviewRevision, setReviewRevision] = useState(0);
   const activeRequest = useRef(false);
   const fileRevision = useRef(0);
-  const focus = useInlineFocus<'response' | 'destination'>();
+  const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker'>();
   const { width, fontScale } = useWindowDimensions();
   // Three equal desktop columns have less room than a wide phone.
   const formatWidth = (width >= 1024 ? 290 : width - 74) / fontScale;
@@ -175,6 +175,12 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const overlapKey = overlappingSources.length ? JSON.stringify([reviewKey, overlappingSources.sort()]) : null;
   const canPreview = !profileUnavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
     formatConfirmed && !limitExceeded && (!overlapKey || overlapKey === acknowledgedOverlap);
+  const previewHelp = !selected ? 'Choose a destination account to preview this file.'
+    : overlapKey && overlapKey !== acknowledgedOverlap ? 'Confirm that the sources belong in the same destination account.'
+    : parsed?.dateOrderAssumed ? 'Choose the date order in Statement format.'
+    : needsSign ? 'Choose how the file marks money in and out under Amount signs.'
+    : parsed?.amountFormatAssumed ? 'Choose a decimal separator in Statement format.'
+    : null;
   const previousDestination = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue)?.destination;
   const reusableDestination = previousDestination && !selected ? importable.find((account) =>
     csvImportDestinationIdentity(account) === previousDestination.identity) : undefined;
@@ -307,10 +313,14 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   async function chooseFile() {
     if (activeRequest.current) return;
     activeRequest.current = true;
+    const opener = focus.captureOrigin();
     setChoosingFile(true);
     try {
       const picked = await pickCsvFile();
-      if (!picked) return;
+      if (!picked) {
+        focus.request('picker', opener);
+        return;
+      }
       const file = parseTransactionCsvFile(picked.text);
       if (file.grid.length < 2) throw new Error('The file needs a header and at least one transaction.');
       const matched = detectColumns(file.grid[0]!);
@@ -327,8 +337,18 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       setAmountSign(null);
       setAmountFormat(null);
       resetPreview();
+      focus.request('file', opener);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not open the CSV.');
+      const message = caught instanceof Error ? caught.message : 'Could not open the CSV.';
+      if (source && !done) {
+        // A failed replacement must never leave the old file one tap from posting.
+        if (plan) invalidateCurrentOutcome();
+        resetPreview();
+        setError(`${message} The previous file is still selected. Preview it again or choose another file.`);
+      } else {
+        setError(message);
+      }
+      focus.request('response', opener);
     } finally {
       activeRequest.current = false;
       setChoosingFile(false);
@@ -366,7 +386,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
         <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
           {error ? <View ref={focus.target('response')} tabIndex={-1}><ErrorNotice message={error} /></View> : null}
           {multiSource && sourceAccounts ? (
-            <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings}
+            <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings} headingRef={focus.target('file')}
               accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={sourceAccounts.unassigned}
               selected={resolvedSourceValue} onSelect={selectSource} busy={busy} />
           ) : null}
@@ -374,7 +394,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
             <Card className="gap-4 p-5">
               <IconBadge name="checkmark-outline" size={42} />
               <View accessibilityLiveRegion="polite">
-                <SectionHeading headingRef={focus.target('response')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
+                <SectionHeading headingRef={error ? undefined : focus.target('response')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
                   detail={`${done.scope.sourceName ? `${done.scope.sourceName} imported into` : 'Imported into'} ${done.scope.destination.name}. New transactions are marked for review.`} />
               </View>
               {done.totals ? <ImportTotals currency={done.currency} amounts={done.totals} /> :
@@ -401,7 +421,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                 {multiSource ? (
                   <Button label="Choose another account from this file" variant="secondary" onPress={anotherSource} disabled={busy} />
                 ) : null}
-                <Button label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} />
+                <Button ref={focus.target('picker')} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} />
               </View>
             </Card>
           ) : (
@@ -411,10 +431,11 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   <View className="flex-row items-start gap-3">
                     <IconBadge name="document-text-outline" size={38} />
                     <View className="min-w-0 flex-1">
-                      <SectionHeading title="Statement CSV" detail={source?.name ?? 'Include a date, description, and a signed amount or separate debit and credit columns.'} />
+                      <SectionHeading title="Statement CSV" headingRef={multiSource ? undefined : focus.target('file')}
+                        detail={source?.name ?? 'Include a date, description, and a signed amount or separate debit and credit columns.'} />
                     </View>
                   </View>
-                  <Button label={source ? 'Choose another file' : 'Choose CSV file'} variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={run.isPending} />
+                  <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose CSV file'} variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={run.isPending} />
                 </Card>
                 <Card className="min-w-0 gap-4 p-5 lg:flex-1">
                   <View className="flex-row items-start gap-3">
@@ -624,8 +645,13 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                       </View>
                     )
                   ) : (
-                    <Button label="Preview import" onPress={() => submit(false)}
-                      loading={run.isPending && run.variables?.approval === undefined} disabled={!canPreview || busy} />
+                    <>
+                      {previewHelp ? (
+                        <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>{previewHelp}</Text>
+                      ) : null}
+                      <Button label="Preview import" onPress={() => submit(false)}
+                        loading={run.isPending && run.variables?.approval === undefined} disabled={!canPreview || busy} />
+                    </>
                   )}
                   {plan && plan.pendingMatches.length > 0 ? <Button label="Preview again" variant="secondary"
                     onPress={() => submit(false)} loading={run.isPending && run.variables?.approval === undefined}
