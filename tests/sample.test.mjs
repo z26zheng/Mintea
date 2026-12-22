@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  createSampleEdits, sampleAccounts, sampleBills, sampleCashFlow, sampleContribution, sampleDate, sampleGoal, sampleHistory,
+  createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleContribution, sampleDate, sampleGoal, sampleHistory,
   sampleRows, sampleSpending, sampleStart, sampleSummary, sampleBudgetGroups, samplePurchase,
   sampleStoryEdits, sampleStoryLink, toggleSampleBill,
 } from '../apps/mintea/lib/sample.ts';
@@ -52,6 +52,19 @@ test('demo goals and calendar use the visible sample date', () => {
     estimateSavingsGoal({ ...sampleGoal, monthlyCents }, sampleDate).completionDate),
     ['2027-02-28','2026-10-31','2026-08-31']);
   assert.ok(sampleBills.every((item) => item.date > sampleDate && item.date <= '2026-07-20'));
+});
+
+test('both calendar months reconcile to the same outstanding and marked-paid totals', () => {
+  const paid = ['music', 'home', 'music', 'unknown'];
+  const summary = sampleBillSummary(paid);
+  assert.deepEqual(summary.upcoming.map((item) => item.bill.id), ['wifi', 'video']);
+  assert.equal(summary.paidCount, 2);
+  assert.equal(summary.paidCents, 186499);
+  assert.equal(summary.dueCents, 7099);
+  assert.equal(summary.paidCents + summary.dueCents, sampleBillSummary([]).dueCents);
+  assert.deepEqual(sampleBillSummary(sampleBills.map(({ bill }) => bill.id)), {
+    upcoming: [], dueCents: 0, paidCents: 193598, paidCount: 4,
+  });
 });
 
 test('resetting the demo restores each editable area and clears a deep-linked goal contribution', () => {

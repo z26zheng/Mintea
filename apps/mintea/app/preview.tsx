@@ -15,7 +15,7 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { useTheme } from '../lib/theme';
 import { inlineEscape } from '../lib/useInlineFocus';
 import {
-  createSampleEdits, sampleAccounts, sampleBills, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
+  createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
   sampleLimits, sampleRows, sampleSpending, sampleStart, sampleStoryEdits, sampleSummary, toggleSampleBill,
   type SampleEdits,
 } from '../lib/sample';
@@ -97,6 +97,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   const session = stack ? previewSession(stack.anchor, params) : null;
   const webState = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.read ?? noSnapshot, session?.read ?? noSnapshot);
   const wide = width >= 980;
+  const billsSideBySide = Math.min(width - 64, 756) / Math.max(1, fontScale) >= 690;
   const [localPage, setPage] = useState(panel.page);
   const page = isWeb ? panel.page : localPage;
   const [localSample, setLocalSample] = useState(() => sampleStoryEdits(params));
@@ -148,8 +149,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   const report = sampleCashFlow(rows);
   const budget = budgetTotal(spending);
   const goal = estimateSavingsGoal({ ...sampleGoal, monthlyCents }, sampleDate);
-  const upcoming = sampleBills.filter((payment) => !paid.includes(payment.bill.id));
-  const dueCents = upcoming.reduce((total, { amountCents }) => total + amountCents, 0);
+  const { upcoming, dueCents, paidCents, paidCount } = sampleBillSummary(paid);
   const amount = parseBudgetAmount(decimalFormAmount(draft) ?? '');
   const invalidAmount = amount == null || amount > 1_000_000;
   const priorPanel = previewPanel(stack?.previous?.params ?? {});
@@ -346,9 +346,9 @@ function Preview({ signedIn }: { signedIn: boolean }) {
                   <Card className="overflow-hidden">
                     <Pressable accessibilityRole="button" onPress={(event) => go('goal', event.currentTarget)} className={`gap-3 rounded-2xl p-5 hover:bg-ink-50 dark:hover:bg-ink-800 sm:p-6 ${focus}`}>
                       <View className="flex-row items-center gap-3">
-                        <Ionicons name="flag-outline" color={colors.accent} size={20} />
+                        <Ionicons name="flag-outline" color={colors.accent} size={20} aria-hidden accessible={false} />
                         <Text className="flex-1 text-base font-semibold text-ink-900 dark:text-ink-50">{sampleGoal.name}</Text>
-                        <Ionicons name="arrow-forward" color={colors.textMuted} size={18} />
+                        <Ionicons name="arrow-forward" color={colors.textMuted} size={18} aria-hidden accessible={false} />
                       </View>
                       <Progress ratio={goal.progress} />
                       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
@@ -394,7 +394,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
                       accessibilityState={{ selected: row.category === category }}
                       aria-pressed={row.category === category} disabled={row.category === category}
                       className={`min-h-12 flex-row items-center gap-2 rounded-full px-4 ${focus} ${row.category === category ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700'}`}>
-                      {row.category === category ? <Ionicons name="checkmark" size={16} color={colors.accent} /> : null}
+                      {row.category === category ? <Ionicons name="checkmark" size={16} color={colors.accent} aria-hidden accessible={false} /> : null}
                       <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">{category}</Text>
                     </Pressable>
                   ))}
@@ -456,15 +456,33 @@ function Preview({ signedIn }: { signedIn: boolean }) {
           ) : null}
           {page === 'bills' ? (
             <>
-              <Card className="gap-3 p-4 sm:p-5">
-                <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className="gap-1 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
-                  <Text className="text-sm text-ink-700 dark:text-ink-300">Still expected in the next 30 days</Text>
-                  <View key={dueCents} {...sampleMotion.result}><Money cents={dueCents} size="xl" /></View>
+              <View className="gap-2.5">
+                <View className="gap-4 rounded-[22px] bg-[#0B3D30] p-5 sm:flex-row sm:items-end sm:gap-9 sm:p-6">
+                  <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className="gap-1 sm:flex-1">
+                    <Text className="text-sm font-medium leading-5 text-mint-100">Still expected in the next 30 days</Text>
+                    <View key={dueCents} {...sampleMotion.result}>
+                      <Text className="text-4xl font-semibold tracking-[-1px] tabular-nums text-white">{formatMoney(dueCents)}</Text>
+                    </View>
+                  </View>
+                  <View className="gap-2.5 sm:flex-1 sm:pb-1">
+                    <View className="flex-row flex-wrap justify-between gap-x-2 gap-y-1">
+                      <Text className="text-sm font-semibold text-white">{paidCount} of {sampleBills.length} bills marked paid</Text>
+                      <Text className="text-sm tabular-nums text-mint-100">{formatMoney(paidCents)}</Text>
+                    </View>
+                    <View aria-hidden className="flex-row gap-1.5">
+                      {sampleBills.map(({ bill }, index) => (
+                        <View key={bill.id} className="h-2 flex-1 overflow-hidden rounded-full bg-white/20">
+                          <View {...sampleMotion.meter} className="h-full rounded-full bg-mint-200"
+                            style={{ width: index < paidCount ? '100%' : '0%' }} />
+                        </View>
+                      ))}
+                    </View>
+                  </View>
                 </View>
-                <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">Mark a bill paid to update the sample calendar and total. No money moves.</Text>
-              </Card>
+                <Text className="px-1 text-sm leading-5 text-ink-600 dark:text-ink-300">Mark a bill paid to update the sample calendar and total. No money moves.</Text>
+              </View>
               <SampleBillCalendar key={revision} paid={paid}
-                sideBySide={Math.min(width - 64, 756) / Math.max(1, fontScale) >= 690}
+                sideBySide={billsSideBySide}
                 renderBills={(bills) => bills.map(({ bill, date, amountCents }) => {
                   const complete = paid.includes(bill.id);
                   return (
@@ -491,6 +509,11 @@ function Preview({ signedIn }: { signedIn: boolean }) {
                     </View>
                   );
                 })} />
+              {!billsSideBySide && paidCount > 0 ? (
+                <Text className="px-1 text-center text-sm font-medium leading-5 tabular-nums text-mint-800 dark:text-mint-200">
+                  {dueCents ? `${formatMoney(dueCents)} still expected in the next 30 days.` : 'All sample bills are marked paid.'}
+                </Text>
+              ) : null}
             </>
           ) : null}
           {page === 'goal' ? (

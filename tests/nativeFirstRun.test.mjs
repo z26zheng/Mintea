@@ -375,8 +375,15 @@ test('native sample budget, bill, and savings controls recompute their fictional
   bills.actions.get('Mark Radio Wave paid').onPress();
   assert.match(bills.render(), /\$1,920\.99/);
   assert.ok(bills.actions.has('June 22, 2026, 1 paid'));
+  assert.match(bills.render(), /1 of 4 bills marked paid · \$14\.99/);
+  assert.deepEqual(bills.accessibilityEvents, [
+    ['focus', 'Upcoming bills'],
+    ['announcement', 'Radio Wave marked paid in the sample. $1,920.99 still expected.', { queue: true }],
+  ]);
   bills.actions.get('Undo Radio Wave payment').onPress();
   assert.match(bills.render(), /\$1,935\.98/);
+  assert.deepEqual(bills.accessibilityEvents.at(-1),
+    ['announcement', 'Radio Wave restored to upcoming bills. $1,935.98 still expected.', { queue: true }]);
 
   const savings = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'goal' } });
   assert.match(savings.render(), /4 months at this pace/);
@@ -394,7 +401,7 @@ test('native sample interrupts motion when guests undo a bill or enable Reduce M
   bills.actions.get('Mark Radio Wave paid').onPress();
   assert.match(bills.render(), /\$1,920\.99/);
   const [, paidTarget] = bills.animations[0];
-  assert.ok(paidTarget > 0);
+  assert.equal(paidTarget, 25);
   bills.actions.get('Undo Radio Wave payment').onPress();
   assert.match(bills.render(), /\$1,935\.98/);
   assert.deepEqual(bills.animations, [['start', paidTarget], ['stop', paidTarget], ['start', 0]]);

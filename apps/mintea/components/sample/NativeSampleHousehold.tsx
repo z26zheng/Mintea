@@ -11,7 +11,7 @@ import {
 } from '@mintea/core';
 
 import {
-  createSampleEdits, sampleAccounts, sampleBills, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
+  createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
   sampleLimits, sampleRows, sampleSpending, sampleStart, sampleStoryEdits, sampleSummary, toggleSampleBill,
 } from '../../lib/sample';
 import { decimalFormAmount } from '../../lib/formKeyboard';
@@ -199,8 +199,15 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   const budget = budgetTotal(plans);
   const selectedPlan = page === 'budget' ? plans.find((plan) => plan.category === editing) : undefined;
   const goal = estimateSavingsGoal({ ...sampleGoal, monthlyCents }, sampleDate);
-  const activeBillTotal = sampleBills.reduce((sum, entry) => paid.includes(entry.bill.id) ? sum : sum + entry.amountCents, 0);
-  const allBillTotal = sampleBills.reduce((sum, entry) => sum + entry.amountCents, 0);
+  const { dueCents: activeBillTotal, paidCents, paidCount } = sampleBillSummary(paid);
+  const billResult = page === 'bills' && notice
+    ? `${notice} ${activeBillTotal ? `${formatMoney(activeBillTotal)} still expected.` : 'All sample bills are marked paid.'}`
+    : '';
+  useEffect(() => {
+    if (Platform.OS === 'ios' && billResult) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(billResult, { queue: true });
+    }
+  }, [billResult]);
   const reportScale = Math.max(report.incomeCents, Math.abs(report.spendingCents), 1);
   const selected = rows.find(({ id }) => id === transactionId) ?? rows[0]!;
   const entered = parseBudgetAmount(decimalFormAmount(draft) ?? '');
@@ -292,7 +299,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   const showSignIn = configured && !signedIn && page === 'overview' && startedAtAuth !== 'sign-in';
   const feedback = notice ? (
     <View accessibilityLiveRegion="polite" className="rounded-xl bg-mint-50 p-3 dark:bg-mint-950">
-      <Text className="text-sm font-medium leading-5 text-mint-900 dark:text-mint-100">{notice}</Text>
+      <Text className="text-sm font-medium leading-5 text-mint-900 dark:text-mint-100">{billResult || notice}</Text>
     </View>
   ) : null;
   const browse = (
@@ -501,8 +508,8 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
             {page === 'bills' ? <>
               <View className="gap-3 rounded-[26px] bg-[#0B3D30] p-4">
                 <Figure compact={tight} label="Still expected in the next 30 days" cents={activeBillTotal} />
-                <Progress ratio={(allBillTotal - activeBillTotal) / allBillTotal} dark tone="pale" motion={motion} />
-                <Text className="text-sm leading-5 text-mint-100">{formatMoney(allBillTotal - activeBillTotal)} marked paid · {paid.length} of {sampleBills.length} bills</Text>
+                <Progress ratio={paidCount / sampleBills.length} dark tone="pale" motion={motion} />
+                <Text className="text-sm leading-5 text-mint-100">{paidCount} of {sampleBills.length} bills marked paid · {formatMoney(paidCents)}</Text>
               </View>
               <Text className={detail}>Mark a bill paid to update the sample calendar and total. No money moves.</Text>
               <SampleBillCalendar paid={paid} sideBySide={readableWidth >= 760}

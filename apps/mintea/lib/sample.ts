@@ -112,6 +112,14 @@ export function toggleSampleBill(paid: readonly string[], id: string) {
   return paid.includes(id) ? paid.filter((saved) => saved !== id) : [...paid, id];
 }
 
+/** The calendar and its day filters show a slice of the same 30-day agenda. */
+export function sampleBillSummary(paid: readonly string[]) {
+  const upcoming = sampleBills.filter(({ bill }) => !paid.includes(bill.id));
+  const dueCents = upcoming.reduce((sum, item) => sum + item.amountCents, 0);
+  const totalCents = sampleBills.reduce((sum, item) => sum + item.amountCents, 0);
+  return { upcoming, dueCents, paidCents: totalCents - dueCents, paidCount: sampleBills.length - upcoming.length };
+}
+
 /** Landing links carry only named fictional choices. No arbitrary amount, ID
  * or category supplied by the address bar becomes part of a sample statement. */
 export function sampleStoryLink(section: SampleStory, edits: SampleEdits): string {

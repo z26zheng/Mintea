@@ -702,6 +702,7 @@ test('web sample calendar filters the agenda and synchronizes bill markers and t
     const screen = webPreview('bills', width);
     const june = screen.render();
     assert.match(june, /aria-live="polite">Still expected in the next 30 days<div>\$1,935\.98<\/div>/);
+    assert.match(june, /0 of 4 bills marked paid\$0\.00/);
     assert.match(june, /<h2>Jun 2026<\/h2>/);
     assert.doesNotMatch(june, /Apartment rent|Paid or posted|Skipped/);
     assert.equal(screen.actions.get('June 20, 2026, Demo date').tabIndex, 0);
@@ -720,7 +721,10 @@ test('web sample calendar filters the agenda and synchronizes bill markers and t
     assert.equal(bill.accessibilityRole, 'checkbox');
     assert.equal(bill.accessibilityState.checked, false);
     bill.onPress();
-    assert.match(screen.render(), /aria-live="polite">Still expected in the next 30 days<div>\$1,920\.99<\/div>/);
+    const marked = screen.render();
+    assert.match(marked, /aria-live="polite">Still expected in the next 30 days<div>\$1,920\.99<\/div>/);
+    assert.match(marked, /1 of 4 bills marked paid\$14\.99/);
+    if (width === 320) assert.match(marked, /\$1,920\.99 still expected in the next 30 days/);
     assert.equal(screen.actions.get('Paid, Radio Wave').accessibilityState.checked, true);
     assert.equal(screen.actions.get('June 22, 2026, 1 paid')['aria-pressed'], true);
     screen.press('Next month');

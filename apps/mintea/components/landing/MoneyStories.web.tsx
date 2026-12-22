@@ -1,7 +1,7 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { budgetTotal, estimateSavingsGoal, formatMoney, formatShortDate } from '@mintea/core';
 import {
-  createSampleEdits, sampleBills, sampleBudgetGroups, sampleDate, sampleGoal, samplePurchase,
+  createSampleEdits, sampleBills, sampleBillSummary, sampleBudgetGroups, sampleDate, sampleGoal, samplePurchase,
   sampleRows, sampleSpending, sampleStoryLink, toggleSampleBill, type SampleEdits, type SampleStory,
 } from '../../lib/sample';
 
@@ -81,8 +81,7 @@ function BudgetExample({ edits, onChange }: ExampleProps) {
 }
 
 function BillsExample({ edits, onChange }: ExampleProps) {
-  const upcoming = sampleBills.filter(({ bill }) => !edits.paid.includes(bill.id));
-  const total = upcoming.reduce((sum, item) => sum + item.amountCents, 0);
+  const { upcoming, dueCents: total } = sampleBillSummary(edits.paid);
   return (
     <>
       <div className="mt-example-head"><b>Next 30 days</b><span>Sample · Jun 20</span></div>
