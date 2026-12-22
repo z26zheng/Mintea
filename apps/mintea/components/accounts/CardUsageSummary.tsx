@@ -7,6 +7,7 @@ import {
 } from '@mintea/core';
 
 import { useReportingDate } from '../../lib/useReportingDate';
+import { accountChoiceLabel, type AccountQualifiers } from '../../lib/accountDisambiguation';
 import { useTheme } from '../../lib/theme';
 import { Card, DecorativeIcon, ErrorNotice, IconBadge, Loading, Row } from '../ui';
 
@@ -29,10 +30,11 @@ function UsageMeter({ owed, limit }: { owed: bigint; limit: bigint }) {
   );
 }
 
-function CurrencyUsage({ group, onOpenCard, register }: {
+function CurrencyUsage({ group, onOpenCard, register, qualifiers }: {
   group: UsageGroup;
   onOpenCard: (id: string, event: GestureResponderEvent) => void;
   register: (id: string, node: View | null) => void;
+  qualifiers?: AccountQualifiers;
 }) {
   const { colors } = useTheme();
   const { currency, oldest, newest, included, cards } = group;
@@ -90,7 +92,7 @@ function CurrencyUsage({ group, onOpenCard, register }: {
             <Row ref={(node) => register(card.id, node)} className="min-h-12 px-3.5 py-2.5 sm:px-4"
               onPress={(event) => onOpenCard(card.id, event)}>
               <View className="min-w-0 flex-1 gap-0.5">
-                <Text className={strong}>{card.name}</Text>
+                <Text className={strong}>{accountChoiceLabel(card, qualifiers)}</Text>
                 {detail ? <Text className={muted}>{detail}</Text> : null}
                 {card.state === 'included' && !sharedDate ? <Text className={muted}>
                   {card.manual ? 'Manual balance dated' : 'Balance dated'} {formatFullDate(card.date)}
@@ -106,7 +108,7 @@ function CurrencyUsage({ group, onOpenCard, register }: {
 }
 
 export function CardUsageSummary({
-  client, cards, scope, ready, onRetry, onOpenCard,
+  client, cards, scope, ready, onRetry, onOpenCard, qualifiers,
 }: {
   client: MinteaClient;
   cards: readonly AccountRow[];
@@ -114,6 +116,7 @@ export function CardUsageSummary({
   ready: boolean;
   onRetry: () => void;
   onOpenCard: CardOpener;
+  qualifiers?: AccountQualifiers;
 }) {
   const { colors } = useTheme();
   const today = useReportingDate(scope.timezone);
@@ -154,7 +157,7 @@ export function CardUsageSummary({
           {!ready || balances.isPaused ? <Text accessibilityLiveRegion="polite" className={muted}>Refresh Accounts to verify card balances and limits.</Text>
             : balances.isError ? <ErrorNotice message="Couldn’t verify card balances and limits." onRetry={onRetry} />
               : !groups ? <Loading label="Checking card balances…" />
-                : groups.map((group) => <CurrencyUsage key={group.currency} group={group} onOpenCard={openCard} register={register} />)}
+                : groups.map((group) => <CurrencyUsage key={group.currency} group={group} onOpenCard={openCard} register={register} qualifiers={qualifiers} />)}
         </View>
       ) : null}
     </Card>

@@ -7,6 +7,7 @@ import {
 } from '@mintea/core';
 
 import { AccountPicker } from './AccountPicker';
+import { accountChoiceLabel, type AccountQualifiers } from '../lib/accountDisambiguation';
 import { BillDateInput } from './BillDateInput';
 import { TransactionAmount } from './TransactionAmount';
 import { Button, Card, ErrorNotice } from './ui';
@@ -28,12 +29,13 @@ function pairKey(pair: CsvPurchaseOverlap) {
 }
 
 export function CsvPurchaseOverlaps({
-  client, readerId, householdId, accounts, suggestedAccountId, today, disabled, openTransaction,
+  client, readerId, householdId, accounts, suggestedAccountId, today, disabled, openTransaction, qualifiers,
 }: {
   client: MinteaClient;
   readerId: string;
   householdId: string;
   accounts: AccountRow[];
+  qualifiers?: AccountQualifiers;
   suggestedAccountId?: string;
   today: string;
   disabled: boolean;
@@ -132,7 +134,7 @@ export function CsvPurchaseOverlaps({
       {!open ? <Button label="Review overlaps" variant="secondary" className="self-start" disabled={disabled} onPress={() => setOpen(true)} /> : (
         <>
           <View className="flex-row flex-wrap gap-2">
-            <Button label={account ? `Account: ${account.name}` : 'Choose account to review'} variant="secondary"
+            <Button label={account ? `Account: ${accountChoiceLabel(account, qualifiers)}` : 'Choose account to review'} variant="secondary"
               disabled={busy || !eligibleAccounts.length} onPress={() => setPicking(true)} />
             <Button label="Close overlap review" variant="ghost" disabled={busy} onPress={() => { resetDecision(); setOpen(false); }} />
           </View>
@@ -180,7 +182,7 @@ export function CsvPurchaseOverlaps({
       {error ? <ErrorNotice message={error} /> : null}
       {receipt ? <Button label="Undo hide" variant="secondary" className="self-start" disabled={busy}
         onPress={() => submit({ kind: 'undo', undoId: receipt })} /> : null}
-      <AccountPicker visible={picking} accounts={eligibleAccounts} selectedId={account?.id}
+      <AccountPicker visible={picking} accounts={eligibleAccounts} selectedId={account?.id} qualifiers={qualifiers}
         subtitle="Choose an account you own" onClose={() => setPicking(false)} onSelect={(next) => {
           if (inFlight.current) return;
           setAccountId(next.id);

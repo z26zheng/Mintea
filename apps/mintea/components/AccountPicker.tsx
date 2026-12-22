@@ -17,23 +17,14 @@ import {
   formatMoney,
   reportCurrencyCode,
   type AccountRow,
-  type AccountType,
 } from "@mintea/core";
 
+import { accountChoiceLabel, accountTypeLabels, type AccountQualifiers } from "../lib/accountDisambiguation";
 import { useBreakpoint } from "../lib/breakpoints";
 import { enterPickerResults, movePickerRadioFocus } from "../lib/choiceKeyboard";
 import { useTheme } from "../lib/theme";
 import { PickerBackdrop, PickerModal, usePickerReturnFocus } from "./PickerModal";
 import { DecorativeIcon, IconBadge, Money } from "./ui";
-
-const TYPE_LABELS: Record<AccountType, string> = {
-  depository: "Cash account",
-  investment: "Investment",
-  credit: "Credit card",
-  loan: "Loan",
-  real_estate: "Property",
-  other: "Other asset",
-};
 
 function lastFour(mask: AccountRow["mask"]) {
   return mask?.trim().slice(-4);
@@ -42,6 +33,7 @@ function lastFour(mask: AccountRow["mask"]) {
 export function AccountPicker({
   visible,
   accounts,
+  qualifiers,
   selectedId,
   onSelect,
   onClose,
@@ -50,6 +42,7 @@ export function AccountPicker({
 }: {
   visible: boolean;
   accounts: AccountRow[];
+  qualifiers?: AccountQualifiers;
   selectedId?: string | null;
   onSelect: (account: AccountRow) => void;
   onClose: () => void;
@@ -70,11 +63,11 @@ export function AccountPicker({
     if (!term) return accounts;
 
     return accounts.filter((account) =>
-      [account.name, lastFour(account.mask), TYPE_LABELS[account.type], reportCurrencyCode(account.currency)]
+      [accountChoiceLabel(account, qualifiers), lastFour(account.mask), accountTypeLabels[account.type], reportCurrencyCode(account.currency)]
         .filter(Boolean)
         .some((value) => value!.toLowerCase().includes(term)),
     );
-  }, [accounts, search]);
+  }, [accounts, qualifiers, search]);
 
   const close = () => {
     setSearch("");
@@ -190,7 +183,8 @@ export function AccountPicker({
             renderItem={({ item: account }) => {
               const selected = selectedId === account.id;
               const { cents } = accountDisplayBalance(account);
-              const typeLabel = TYPE_LABELS[account.type];
+              const typeLabel = accountTypeLabels[account.type];
+              const label = accountChoiceLabel(account, qualifiers);
               const mask = lastFour(account.mask);
               const currency = reportCurrencyCode(account.currency);
               const balanceLabel = !currency ? "Currency unavailable" : Number.isSafeInteger(cents)
@@ -204,7 +198,7 @@ export function AccountPicker({
                     close();
                   }}
                   accessibilityRole="radio"
-                  accessibilityLabel={[account.name, typeLabel, mask ? `ending in ${mask}` : null, balanceLabel].filter(Boolean).join(", ")}
+                  accessibilityLabel={[label, typeLabel, mask ? `ending in ${mask}` : null, balanceLabel].filter(Boolean).join(", ")}
                   accessibilityState={{ checked: selected }}
                   aria-checked={selected}
                   tabIndex={web ? 0 : undefined}
@@ -232,7 +226,7 @@ export function AccountPicker({
                       <Text className={`text-sm web:[overflow-wrap:anywhere] ${selected
                         ? "font-semibold text-mint-700 dark:text-mint-300"
                         : "font-medium text-ink-900 dark:text-ink-50"}`}>
-                        {account.name}
+                        {label}
                       </Text>
                       <View className="mt-0.5 flex-row flex-wrap gap-x-2">
                         <Text className="min-w-0 max-w-full text-xs text-ink-600 dark:text-ink-400">{typeLabel}</Text>

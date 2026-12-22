@@ -11,12 +11,14 @@ import {
 } from '@mintea/core';
 
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
+import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { bankConnectionLabels } from '../../lib/bankConnectionLabels';
 import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
+import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useRouteModal } from '../../lib/routeModal';
 import { accountCurrencies, activeCurrency } from '../../lib/overview';
 import { Badge, Button, Card, Divider, ErrorNotice, IconBadge, IconButton, Loading, Money, PageHeader, Row } from '../../components/ui';
@@ -168,6 +170,7 @@ export default function Accounts() {
     openModal('/credit', creditLink.current, () => creditLink.current ?? heading.current);
   };
   const householdId = !profile.isError && !profile.isPaused && profile.data?.id === readerId ? profile.data?.household_id : undefined;
+  const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, householdId, institutions.data);
   const recentRemovals = readerId && householdId ? (
     <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId} />
   ) : null;
@@ -212,7 +215,10 @@ export default function Accounts() {
   const listed = filterAccountsForList(selected);
   const zeros = listed.filter((account) => account.current_balance_cents === 0).length;
   const hidden = selected.filter((account) => account.is_hidden);
-  const matches = (account: AccountWithInstitution) => matchesAccountSearch(account, search, addresses.get(account.id));
+  const searchTerms = search.trim().toLocaleLowerCase('en-US').split(/\s+/).filter(Boolean);
+  const matches = (account: AccountWithInstitution) => searchTerms.every((term) =>
+    matchesAccountSearch(account, term, addresses.get(account.id)) ||
+    accountQualifiers.get(account.id)?.toLocaleLowerCase('en-US').includes(term));
   const showing = filterAccountsForList(selected, hideZero).filter(matches);
   const matchingHidden = hidden.filter(matches);
   const hiddenMatches = showHidden ? matchingHidden : [];
@@ -239,7 +245,7 @@ export default function Accounts() {
       {items.map((account, index) => (
         <View key={account.id}>
           {index > 0 ? <Divider /> : null}
-          <AccountRow account={account} subtitle={addresses.get(account.id)}
+          <AccountRow account={account} label={accountChoiceLabel(account, accountQualifiers)} subtitle={addresses.get(account.id)}
             ref={Platform.OS === 'web' ? (node) => {
               if (node) accountRows.current.set(account.id, node);
               else accountRows.current.delete(account.id);
@@ -308,7 +314,7 @@ export default function Accounts() {
               {!desktop ? <CreditCenterLink link={creditLink} onPress={openCredit} /> : null}
               {cardScope && cards.length ? (
                 <CardUsageSummary key={JSON.stringify([cardScope.readerId, cardScope.householdId])}
-                  client={client} cards={cards} scope={cardScope}
+                  client={client} cards={cards} scope={cardScope} qualifiers={accountQualifiers}
                   ready={cardUsageReady} onRetry={() => { void accounts.refetch(); }}
                   onOpenCard={(id, event, returnTarget) => openAccount(id, event.currentTarget, returnTarget)} />
               ) : null}

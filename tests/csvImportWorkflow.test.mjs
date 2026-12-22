@@ -10,6 +10,7 @@ import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { accountAccessFingerprint, createAccountFormReceipt } from '../apps/mintea/lib/accountAccess.ts';
 
 const account = {
@@ -163,6 +164,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
       .map((name) => [name, name])),
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (accounts, viewerId, householdId) =>
+      accountDisambiguation.distinguishAccounts(accounts ?? [], new Map(), { viewerId, householdId }) },
     '../../lib/accountAccessBoundary': { useStatementSetup: () => setup },
     '../../lib/csvImportChecklist': checklist,
     '../../lib/csvCategoryReview': categoryReview,
@@ -275,6 +279,20 @@ test('a failed profile refresh preserves CSV mapping and blocks actions until re
   Object.assign(view.profile, { isSuccess: true, isError: false });
   view.show().button('Preview import').onPress();
   assert.equal(view.requests[0].input.rows[0].date, '2026-03-04');
+});
+
+test('CSV destination review keeps a duplicate label while preview uses the selected account ID', async () => {
+  const twin = { ...account, id: 'manual-other' };
+  const view = workflow([account, twin]);
+  await view.show().button('Choose CSV file').onPress();
+  const picker = view.show().accountPicker;
+  assert.equal(picker.qualifiers.get(twin.id), 'Account 2');
+  picker.onSelect(twin);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().control('mdy').onChange('mdy');
+  view.show().button('Preview import').onPress();
+  assert.equal(view.requests[0].input.accountId, twin.id);
+  assert.match(view.show().section('Destination account').detail, /Travel checking · Account 2 · USD/);
 });
 
 test('the statement uses the household year and explains how to correct a rejected short date', async () => {

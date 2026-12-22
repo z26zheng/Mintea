@@ -8,6 +8,7 @@ import { createClient } from '@supabase/supabase-js';
 import ts from 'typescript';
 
 import * as usage from '../packages/core/src/domain/cardUsage.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { formatFullDate } from '../packages/core/src/domain/dates.ts';
 import { formatExactMoney } from '../packages/core/src/domain/money.ts';
 
@@ -227,6 +228,7 @@ function usageDisclosure(observations, connections = [connection]) {
       return { isSuccess: true, isFetchedAfterMount: true, data: { observations, connections }, ...queryState };
     } },
     '@mintea/core': { ...usage, formatFullDate, formatExactMoney, cardUsageBalancesQuery },
+    '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useReportingDate': { useReportingDate: () => today },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../ui': {

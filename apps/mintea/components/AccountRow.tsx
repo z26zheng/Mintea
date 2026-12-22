@@ -26,11 +26,13 @@ const detail = 'text-xs leading-4 text-ink-600 dark:text-ink-400 sm:text-sm';
 
 export function AccountRow({
   account,
+  label = account.name,
   ref,
   onPress,
   subtitle: subtitleOverride,
 }: {
   account: AccountWithInstitution;
+  label?: string;
   ref?: Ref<View>;
   onPress?: (event: GestureResponderEvent) => void;
   /** Replaces the institution line — a property shows its address instead. */
@@ -58,7 +60,7 @@ export function AccountRow({
       <View className="min-w-0 flex-1 gap-1">
         <View className="flex-row flex-wrap items-start justify-between gap-x-2 gap-y-1">
           <Text className="min-w-[96px] flex-1 text-sm font-semibold leading-5 sm:min-w-[112px] text-ink-900 dark:text-ink-50 sm:text-base">
-            {account.name}
+            {label}
           </Text>
           <Money cents={cents} currency={account.currency} size="sm" className="max-w-full leading-5 sm:text-base" />
         </View>

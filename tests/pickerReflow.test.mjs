@@ -8,6 +8,7 @@ import { MANUAL_ACCOUNT_CURRENCIES } from '../packages/core/src/domain/manualAcc
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 
 function renderer(file, { os, width = 320, fontScale = 1 } = {}) {
   const source = new URL(`../apps/mintea/components/${file}.tsx`, import.meta.url);
@@ -37,6 +38,7 @@ function renderer(file, { os, width = 320, fontScale = 1 } = {}) {
     './DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
     '@mintea/core': { accountDisplayBalance, csvSourceAccountLabel, formatMoney, MANUAL_ACCOUNT_CURRENCIES, reportCurrencyCode, categoryTreeQuery: () => ({}) },
     '../lib/breakpoints': { useBreakpoint: () => ({ width, fontScale, isWide: width >= 768 }) },
+    '../lib/accountDisambiguation': accountDisambiguation,
     '../lib/choiceKeyboard': choiceKeyboard,
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/useInlineFocus': { useInlineFocus: () => ({ request: (target) => focus.push(target), target: () => undefined }) },
@@ -131,6 +133,24 @@ test('the account chooser keeps its wide layout and does not assign an unknown d
   assert.match(row.props.accessibilityLabel, /Currency unavailable$/);
   assert.equal(find(row, 'Money'), undefined);
   assert.ok(find(row, 'View', ({ className }) => className?.includes('flex-row flex-wrap')));
+});
+
+test('duplicate option qualifiers stay visible and searchable when the picker narrows', () => {
+  const view = renderer('AccountPicker', { os: 'web', width: 320 });
+  const account = { id: 'one', name: 'Debit', type: 'depository', is_asset: true, current_balance_cents: 100, currency: 'USD', mask: '0001' };
+  const second = { ...account, id: 'two' };
+  const qualifiers = new Map([['one', 'Phone ending in 0101'], ['two', 'Phone ending in 0102']]);
+  const selected = [];
+  const render = () => view.render('AccountPicker', { visible: true, accounts: [account, second], qualifiers,
+    onClose() {}, onSelect: (choice) => selected.push(choice) });
+  find(render(), 'TextInput').onChangeText('0102');
+  const list = find(render(), 'FlatList');
+  assert.deepEqual(list.data, [second]);
+  const row = list.renderItem({ item: second });
+  assert.match(row.props.accessibilityLabel, /Debit · Phone ending in 0102/);
+  assert.ok(find(row, 'Text', ({ children }) => children === 'Debit · Phone ending in 0102'));
+  row.props.onPress();
+  assert.deepEqual(selected, [second]);
 });
 
 test('currency choices give the code a flexible row and preserve selected, keyboard and return-focus behavior', () => {

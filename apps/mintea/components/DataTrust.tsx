@@ -13,6 +13,7 @@ import {
 } from "@mintea/core";
 
 import { useTheme } from "../lib/theme";
+import { accountChoiceLabel, type AccountQualifiers } from "../lib/accountDisambiguation";
 import { moveInlineRadio } from "../lib/choiceKeyboard";
 import { useInlineFocus } from "../lib/useInlineFocus";
 import { Badge, Button, Card, IconBadge, Money } from "./ui";
@@ -456,6 +457,7 @@ export function TransferMatchPanel<Candidate extends TransferCandidateRow>({
   transaction,
   pairedTransaction,
   pairedAccountName,
+  accountQualifiers,
   candidates,
   loading = false,
   error,
@@ -468,6 +470,7 @@ export function TransferMatchPanel<Candidate extends TransferCandidateRow>({
   transaction: TransactionRow;
   pairedTransaction?: TransactionRow | null;
   pairedAccountName?: string | null;
+  accountQualifiers?: AccountQualifiers;
   candidates: Candidate[];
   loading?: boolean;
   error?: string | null;
@@ -550,48 +553,53 @@ export function TransferMatchPanel<Candidate extends TransferCandidateRow>({
           </Text>
         ) : (
           <View className="gap-2 mt-3">
-            {candidates.map((candidate) => (
-              <View
-                key={candidate.id}
-                className="rounded-xl bg-ink-50 dark:bg-ink-800 p-3"
-              >
-                <View className="flex-row items-center gap-3">
-                  <View className="flex-1 min-w-0">
-                    <Text
-                      numberOfLines={1}
-                      className="text-sm font-semibold text-ink-900 dark:text-ink-50"
-                    >
-                      {candidate.description}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      className="text-xs text-ink-500 dark:text-ink-400 mt-0.5"
-                    >
-                      {candidate.account_name} ·{" "}
-                      {formatFullDate(candidate.date)}
-                      {candidate.days_apart === 0
-                        ? " · same day"
-                        : ` · ${candidate.days_apart} ${
-                            candidate.days_apart === 1 ? "day" : "days"
-                          } apart`}
+            {candidates.map((candidate) => {
+              const accountName = accountChoiceLabel({ id: candidate.account_id, name: candidate.account_name }, accountQualifiers);
+              const disambiguated = accountQualifiers?.has(candidate.account_id);
+              return (
+                <View
+                  key={candidate.id}
+                  className="rounded-xl bg-ink-50 dark:bg-ink-800 p-3"
+                >
+                  <View className="flex-row items-center gap-3">
+                    <View className="flex-1 min-w-0">
+                      <Text
+                        numberOfLines={1}
+                        className="text-sm font-semibold text-ink-900 dark:text-ink-50"
+                      >
+                        {candidate.description}
+                      </Text>
+                      <Text
+                        numberOfLines={disambiguated ? undefined : 1}
+                        className="text-xs text-ink-500 dark:text-ink-400 mt-0.5"
+                      >
+                        {accountName} ·{" "}
+                        {formatFullDate(candidate.date)}
+                        {candidate.days_apart === 0
+                          ? " · same day"
+                          : ` · ${candidate.days_apart} ${
+                              candidate.days_apart === 1 ? "day" : "days"
+                            } apart`}
+                      </Text>
+                    </View>
+                    <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">
+                      {formatMoney(candidate.amount_cents, {
+                        currency: candidate.currency,
+                      })}
                     </Text>
                   </View>
-                  <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">
-                    {formatMoney(candidate.amount_cents, {
-                      currency: candidate.currency,
-                    })}
-                  </Text>
+                  <Button
+                    label="Match transfer"
+                    accessibilityLabel={disambiguated ? `Match transfer with ${accountName}` : undefined}
+                    variant="secondary"
+                    onPress={() => onMatch(candidate)}
+                    loading={matchingId === candidate.id}
+                    disabled={disabled || Boolean(matchingId && matchingId !== candidate.id)}
+                    className="mt-3"
+                  />
                 </View>
-                <Button
-                  label="Match transfer"
-                  variant="secondary"
-                  onPress={() => onMatch(candidate)}
-                  loading={matchingId === candidate.id}
-                  disabled={disabled || Boolean(matchingId && matchingId !== candidate.id)}
-                  className="mt-3"
-                />
-              </View>
-            ))}
+              );
+            })}
           </View>
         )}
 

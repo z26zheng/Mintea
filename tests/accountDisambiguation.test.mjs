@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { accountChoiceLabel, distinguishAccounts } from '../apps/mintea/lib/accountDisambiguation.ts';
+import { bankConnectionLabelParts } from '../apps/mintea/lib/bankConnectionLabels.ts';
+
+const owner = { viewerId: 'owner', householdId: 'home' };
+const family = { ...owner, viewerId: 'family' };
+const checking = {
+  id: 'account-a', household_id: 'home', owner_user_id: 'owner', visibility: 'private',
+  name: 'QA debit', type: 'depository', currency: 'USD', plaid_item_id: 'bank-a', mask: '0001',
+};
+const sameChecking = { ...checking, id: 'account-b', plaid_item_id: 'bank-b' };
+const bank = {
+  id: 'bank-a', owner_user_id: 'owner', institution_name: 'Test Bank', plaid_phone_number: '+12025550101',
+};
+const banks = [bank, { ...bank, id: 'bank-b', plaid_phone_number: '+12025550102' }];
+
+function connections(scope) {
+  const parts = bankConnectionLabelParts(banks, scope.viewerId);
+  return new Map(banks.map(({ id, owner_user_id: ownerId }) => [id, { ...parts.get(id), ownerId }]));
+}
+
+test('linked twins use the owner-visible connection labels from the bank settings', () => {
+  const labels = distinguishAccounts([checking, sameChecking], connections(owner), owner);
+  assert.equal(accountChoiceLabel(checking, labels), 'QA debit · Phone ending in 0101');
+  assert.equal(accountChoiceLabel(sameChecking, labels), 'QA debit · Phone ending in 0102');
+  assert.deepEqual(distinguishAccounts([sameChecking], connections(owner), owner), new Map());
+  assert.doesNotMatch([...labels.values()].join(' '), /1202555|bank-[ab]|account-[ab]/);
+});
+
+test('family labels ignore other readers’ private accounts, private connection hints and stale household rows', () => {
+  const shared = [checking, sameChecking].map((account) => ({ ...account, visibility: 'family' }));
+  const unreadable = [checking, { ...checking, household_id: 'old-home', id: 'stale' },
+    { ...checking, visibility: 'family', deleted_at: 'yesterday', id: 'deleted' },
+    { ...checking, visibility: 'family', merged_into_account_id: 'account-a', id: 'merged' }];
+  const labels = distinguishAccounts([...shared, ...unreadable], connections(family), family);
+  assert.deepEqual([...labels.values()], ['Connection 1', 'Connection 2']);
+  // Guard at the label boundary even if another owner's cached phone hints are supplied.
+  assert.deepEqual([...distinguishAccounts(shared, connections(owner), family).values()], ['Account 1', 'Account 2']);
+  assert.deepEqual(distinguishAccounts([shared[0], sameChecking], connections(family), family), new Map());
+});
+
+test('manual duplicates preserve currency, type and stable tie labels without using balances', () => {
+  const manual = { ...checking, name: 'Wallet', is_manual: true, plaid_item_id: null, mask: null };
+  const twin = { ...manual, id: 'account-b', name: ' wallet ', current_balance_cents: 10_000 };
+  const foreign = { ...manual, id: 'account-c', currency: 'CAD' };
+  const credit = { ...manual, id: 'account-d', type: 'credit' };
+  const labels = distinguishAccounts([twin, manual, foreign, credit], new Map(), owner);
+  assert.equal(labels.get(manual.id), 'Cash account · USD · Account 1');
+  assert.equal(labels.get(twin.id), 'Cash account · USD · Account 2');
+  assert.equal(labels.get(foreign.id), 'Cash account · CAD');
+  assert.equal(labels.get(credit.id), 'Credit card');
+  assert.deepEqual(distinguishAccounts([{ ...manual, current_balance_cents: 500 }, foreign, credit, twin], new Map(), owner), labels);
+  assert.equal(accountChoiceLabel(twin, labels), 'wallet · Cash account · USD · Account 2');
+});

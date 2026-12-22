@@ -23,12 +23,14 @@ import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useDraftExit } from '../../components/useDraftExit';
 import { useStatementSetup } from '../../lib/accountAccessBoundary';
+import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
 import { csvCategoryApproval, reviewedCsvCategories, toggleCsvCategory, type CategoryChoices } from '../../lib/csvCategoryReview';
 import { csvImportDestinationIdentity, csvImportOutcome, type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress } from '../../lib/csvImportChecklist';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { useInlineFocus } from '../../lib/useInlineFocus';
+import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { canPickCsvFiles, pickCsvFile } from '../../lib/pickCsvFile';
 
@@ -98,6 +100,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const dismiss = useDismiss('/(tabs)/settings');
   const queryClient = useQueryClient();
   const accounts = useQuery({ ...accountsQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
+  const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, profileUnavailable ? undefined : householdId);
   const focused = useIsFocused();
   const { receipt, revision, scope, monitor } = useStatementSetup();
   // A new account rotates the entire financial cache and remounts this form.
@@ -159,6 +162,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   }, [accounts.data, householdId, readerId]);
   const importable = destinations.eligible;
   const selected = importable.find((account) => account.id === accountId);
+  const selectedLabel = selected ? accountChoiceLabel(selected, accountQualifiers) : '';
   const currency = selected?.currency;
   const header = source?.grid[0];
   const detected = useMemo(() => detectColumns(header ?? []), [header]);
@@ -517,6 +521,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
           {error ? <View ref={focus.target('response')} tabIndex={-1}><ErrorNotice message={maskCsvAccountText(error, sourceNumber)} /></View> : null}
           {multiSource && sourceAccounts ? (
             <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings} headingRef={focus.target('file')}
+              qualifiers={accountQualifiers}
               accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={sourceAccounts.unassigned}
               selected={resolvedSourceValue} onSelect={selectSource} busy={busy} />
           ) : null}
@@ -525,7 +530,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
               <IconBadge name="checkmark-outline" size={42} />
               <View accessibilityLiveRegion="polite">
                 <SectionHeading headingRef={error ? undefined : focus.target('response')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
-                  detail={`${done.scope.sourceName ? `${done.scope.sourceName} imported into` : 'Imported into'} ${done.scope.destination.name}. New transactions are marked for review.`} />
+                  detail={`${done.scope.sourceName ? `${done.scope.sourceName} imported into` : 'Imported into'} ${accountChoiceLabel(done.scope.destination, accountQualifiers)}. New transactions are marked for review.`} />
               </View>
               {done.totals ? <ImportTotals currency={done.currency} amounts={done.totals} /> :
                 <ErrorNotice message="The import did not confirm all reviewed rows. Preview this source again to see what remains." />}
@@ -578,7 +583,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                     <IconBadge name="wallet-outline" size={38} />
                     <View className="min-w-0 flex-1">
                       <SectionHeading title="Destination account" headingRef={focus.target('destination')}
-                        detail={selected ? `${selected.name} · ${selected.currency}` : 'Choose the account and currency for this statement.'} />
+                        detail={selected ? `${selectedLabel} · ${selected.currency}` : 'Choose the account and currency for this statement.'} />
                     </View>
                   </View>
                   {accounts.isPaused ? (
@@ -605,7 +610,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                       ) : null}
                     </View>
                   )}
-                  {reusableDestination ? <Button label={`Use previous destination: ${reusableDestination.name}`} variant="ghost"
+                  {reusableDestination ? <Button label={`Use previous destination: ${accountChoiceLabel(reusableDestination, accountQualifiers)}`} variant="ghost"
                     disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination)} /> : null}
                   {overlapKey ? (
                     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: acknowledgedOverlap === overlapKey, disabled: busy }}
@@ -732,7 +737,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                 <Card className="gap-4 p-5">
                   <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response') : undefined}
                     detail={plan && selected
-                    ? `${sourceName ? `${sourceName} → ` : 'Destination: '}${selected.name} · ${selected.currency}.`
+                    ? `${sourceName ? `${sourceName} → ` : 'Destination: '}${selectedLabel} · ${selected.currency}.`
                     : 'Preview checks your selected account for existing matches before you import.'} />
                   {selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with access to this account can see the new transactions and their categories.</Text>
@@ -854,6 +859,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       <View className="px-4 pb-8 md:px-7">
         {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}
         {importable.length > 0 ? <CsvPurchaseOverlaps client={client} readerId={readerId} householdId={householdId} today={today}
+          qualifiers={accountQualifiers}
           accounts={accounts.isSuccess && !accounts.isPaused ? importable : []}
           suggestedAccountId={selected?.id} disabled={busy || profileUnavailable || !accounts.isSuccess || accounts.isPaused}
           openTransaction={(id) => router.push({ pathname: '/transaction/[id]', params: { id } })} /> : null}
@@ -861,6 +867,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       {canPickCsvFiles ? <AccountPicker
         visible={pickingAccount}
         accounts={importable}
+        qualifiers={accountQualifiers}
         selectedId={accountId}
         subtitle="Where this statement’s transactions should post"
         onClose={() => setPickingAccount(false)}

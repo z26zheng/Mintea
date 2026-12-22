@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import * as exit from '../apps/mintea/lib/transactionEditorExit.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
@@ -134,6 +135,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       },
     },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => new Map() },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/receiptScan': { receiptTextReader: { available: receiptScan } },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },

@@ -21,6 +21,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { BREAKPOINTS } from '../../lib/breakpoints';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
@@ -28,6 +29,7 @@ import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useTheme } from '../../lib/theme';
+import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { AccountPicker } from '../../components/AccountPicker';
 import { BillDateInput } from '../../components/BillDateInput';
 import { CategoryPicker } from '../../components/CategoryPicker';
@@ -125,6 +127,7 @@ function NewTransaction() {
   const tags = useQuery(tagsQuery(client));
   const householdId = profile.data?.household_id;
   const ownerId = profile.data?.id;
+  const accountQualifiers = useAccountDisambiguation(accounts.data, ownerId, profile.isSuccess && !profile.isPaused ? householdId : undefined);
   const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
   const today = ownerId === queryViewer && profile.data?.timezone && profile.isSuccess ? householdDay : '';
 
@@ -191,6 +194,8 @@ function NewTransaction() {
     account.id !== source.id && account.currency === source.currency,
   ) : [];
   const destination = isTransfer ? transferDestinations.find((account) => account.id === destinationId) : undefined;
+  const sourceLabel = source ? accountChoiceLabel(source, accountQualifiers) : '';
+  const destinationLabel = destination ? accountChoiceLabel(destination, accountQualifiers) : '';
 
   const keyboardAmount = decimalFormAmount(amount);
   const magnitude = keyboardAmount === null ? null : parseManualAccountAmount(keyboardAmount);
@@ -393,7 +398,7 @@ function NewTransaction() {
             <View className="gap-1.5">
               <PickerField
                 label={isTransfer ? 'From account' : 'Account'}
-                value={source?.name ?? (accounts.isPending || profile.isPending ? 'Loading accounts…' : 'Choose an account')}
+                value={sourceLabel || (accounts.isPending || profile.isPending ? 'Loading accounts…' : 'Choose an account')}
                 icon={isTransfer ? 'arrow-up-circle-outline' : 'wallet-outline'}
                 detail={accountHint(source)}
                 error={!source && !queryError && !checking && selectedId && sourceOptions.length
@@ -412,7 +417,7 @@ function NewTransaction() {
             {isTransfer ? (
               <PickerField
                 label="To account"
-                value={destination?.name ?? 'Choose a destination'}
+                value={destinationLabel || 'Choose a destination'}
                 icon="arrow-down-circle-outline"
                 detail={accountHint(destination)}
                 error={attempted && !destination ? 'Choose a destination account.' : undefined}
@@ -527,8 +532,8 @@ function NewTransaction() {
               {validAmount && source ? (
                 isTransfer ? (
                   <View className="gap-2">
-                    <PreviewLeg name={source.name} currency={source.currency} amountCents={-magnitude} />
-                    {destination ? <PreviewLeg name={destination.name} currency={source.currency} amountCents={magnitude} />
+                    <PreviewLeg name={sourceLabel} currency={source.currency} amountCents={-magnitude} />
+                    {destination ? <PreviewLeg name={destinationLabel} currency={source.currency} amountCents={magnitude} />
                       : <Text className="text-sm text-mint-100">Choose a destination to complete the pair.</Text>}
                   </View>
                 ) : (
@@ -551,6 +556,7 @@ function NewTransaction() {
       <AccountPicker
         visible={picker === 'account' || picker === 'destination'}
         accounts={picker === 'destination' ? transferDestinations : sourceOptions}
+        qualifiers={accountQualifiers}
         selectedId={picker === 'destination' ? destination?.id ?? null : source?.id ?? null}
         subtitle={isTransfer ? (picker === 'destination'
           ? 'Choose the account money went to' : 'Choose the account money came from') : undefined}

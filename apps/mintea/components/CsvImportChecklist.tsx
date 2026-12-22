@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { csvSourceAccountLabel, type AccountRow, type CsvSourceAccount } from '@mintea/core';
 
 import { csvSourceProgressStatus, type CsvSourceProgress } from '../lib/csvImportChecklist';
+import { accountChoiceLabel, type AccountQualifiers } from '../lib/accountDisambiguation';
 import { Button, Card } from './ui';
 
 const PAGE_SIZE = 6;
@@ -12,7 +13,7 @@ const statuses = {
   review: 'Review remaining rows', imported: 'Imported', matched: 'Already in the destination',
 };
 
-export function CsvImportChecklist({ groups, mappings, accounts, unassigned, selected, onSelect, busy, headingRef }: {
+export function CsvImportChecklist({ groups, mappings, accounts, unassigned, selected, onSelect, busy, headingRef, qualifiers }: {
   groups: readonly CsvSourceAccount[];
   mappings: ReadonlyMap<string, CsvSourceProgress>;
   accounts: readonly AccountRow[];
@@ -21,6 +22,7 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
   onSelect: (group: CsvSourceAccount) => void;
   busy: boolean;
   headingRef?: Ref<Text>;
+  qualifiers?: AccountQualifiers;
 }) {
   const [page, setPage] = useState(0);
   const eligible = new Map(accounts.map((account) => [account.id, account]));
@@ -51,6 +53,7 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
           const active = group.value === selected;
           const caption = group.ambiguous ? 'Source values overlap. Change the source column or split the CSV by account.' : statuses[status];
           const outcome = status === 'unavailable' ? undefined : progress?.outcome;
+          const destinationLabel = progress ? accountChoiceLabel(progress.destination, qualifiers) : undefined;
           const details = outcome ? [
             outcome.imported ? `${outcome.imported.toLocaleString()} imported` : '',
             outcome.exact ? `${outcome.exact.toLocaleString()} exact ${outcome.exact === 1 ? 'match' : 'matches'}` : '',
@@ -62,7 +65,7 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
           return (
             <Pressable key={group.value} accessibilityRole="button"
               accessibilityState={{ selected: active, disabled: busy || group.ambiguous }}
-              accessibilityLabel={[`Source ${start + index + 1}`, label, caption, progress?.destination.name, details].filter(Boolean).join(', ')}
+              accessibilityLabel={[`Source ${start + index + 1}`, label, caption, destinationLabel, details].filter(Boolean).join(', ')}
               disabled={busy || group.ambiguous} onPress={() => onSelect(group)}
               className={`min-h-12 gap-0.5 rounded-xl border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${active
                 ? 'border-mint-300 bg-mint-50 dark:border-mint-800 dark:bg-mint-950'
@@ -75,7 +78,7 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
               </View>
               {active ? <Text className={muted}>{caption}</Text> : null}
               {progress ? <Text className={muted}>
-                {status === 'unavailable' ? 'Previous destination' : 'Destination'}: {progress.destination.name} · {progress.destination.currency}
+                {status === 'unavailable' ? 'Previous destination' : 'Destination'}: {destinationLabel} · {progress.destination.currency}
               </Text> : null}
               {details ? <Text className="text-xs text-ink-600 dark:text-ink-300">{details}</Text> : null}
             </Pressable>

@@ -2,8 +2,9 @@ import type { BankConnection } from '@mintea/core';
 
 type Connection = Pick<BankConnection, 'id' | 'institution_name' | 'owner_user_id' | 'plaid_phone_number'>;
 type NamedConnection = { id: string; name: string; suffix?: string };
+type LabelParts = { name: string; qualifier?: string; privateHint?: boolean };
 
-export function bankConnectionLabels(items: readonly Connection[], viewerId?: string) {
+export function bankConnectionLabelParts(items: readonly Connection[], viewerId?: string) {
   const groups = new Map<string, NamedConnection[]>();
   for (const item of items) {
     const name = item.institution_name?.trim().replace(/\s+/g, ' ') || 'Bank connection';
@@ -20,11 +21,11 @@ export function bankConnectionLabels(items: readonly Connection[], viewerId?: st
     else groups.set(key, [entry]);
   }
 
-  const labels = new Map<string, string>();
+  const labels = new Map<string, LabelParts>();
   for (const group of groups.values()) {
     const [only] = group;
     if (group.length === 1 && only) {
-      labels.set(only.id, only.name);
+      labels.set(only.id, { name: only.name });
       continue;
     }
 
@@ -37,11 +38,15 @@ export function bankConnectionLabels(items: readonly Connection[], viewerId?: st
     // same labels across screens. The list retains its original order.
     group.sort((a, b) => a.id.localeCompare(b.id, 'en-US'));
     for (const { id, name, suffix } of group) {
-      const qualifier = suffix && suffixCounts.get(suffix) === 1
-        ? `Phone ending in ${suffix}`
-        : `Connection ${++fallback}`;
-      labels.set(id, `${name} · ${qualifier}`);
+      if (suffix && suffixCounts.get(suffix) === 1) {
+        labels.set(id, { name, qualifier: `Phone ending in ${suffix}`, privateHint: true });
+      } else labels.set(id, { name, qualifier: `Connection ${++fallback}` });
     }
   }
   return labels;
+}
+
+export function bankConnectionLabels(items: readonly Connection[], viewerId?: string) {
+  return new Map<string, string>(Array.from(bankConnectionLabelParts(items, viewerId), ([id, { name, qualifier }]) =>
+    [id, qualifier ? `${name} · ${qualifier}` : name]));
 }

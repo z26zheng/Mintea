@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
@@ -143,6 +144,9 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
       accountsQuery: () => ({ key: 'accounts' }), tagsQuery: () => [], isValidIsoDate },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader' }) },
+    '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (accounts, viewerId, householdId) =>
+      accountDisambiguation.distinguishAccounts(accounts ?? [], new Map(), { viewerId, householdId }) },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/breakpoints': { BREAKPOINTS: { lg: 1024 } },
     '../../lib/formKeyboard': { ...formKeyboard, decimalFormAmount: (amount) => formKeyboard.decimalFormAmount(amount, locale) },
@@ -345,6 +349,28 @@ test('Transfer can open manual account setup without replacing or posting its dr
     assert.equal(screen.requests[0].input.destinationAccountId, 'new');
     assert.equal(screen.requests[0].input.amountCents, 4560);
   }
+});
+
+test('the destination retains its account label when a transfer excludes the source', () => {
+  const screen = draftScreen('web');
+  const [source, destination] = screen.catalog.data;
+  screen.catalog.data = [source, { ...destination, name: source.name }];
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('PickerField', 'From account').onPress();
+  let picker = screen.render()('AccountPicker');
+  picker.onSelect(screen.catalog.data[0]);
+  picker.onClose();
+
+  screen.render()('PickerField', 'To account').onPress();
+  picker = screen.render()('AccountPicker');
+  assert.deepEqual(picker.accounts.map(({ id }) => id), [destination.id]);
+  const qualifier = picker.qualifiers.get(destination.id);
+  assert.match(qualifier, /^Account [12]$/);
+  picker.onSelect(picker.accounts[0]);
+  picker.onClose();
+  const get = screen.render();
+  assert.equal(get('PickerField', 'To account').value, `${source.name} · ${qualifier}`);
+  assert.notEqual(get('PickerField', 'From account').value, get('PickerField', 'To account').value);
 });
 
 test('an edited activity draft keeps its reporting date through a year rollover and profile retry', () => {

@@ -23,6 +23,8 @@ import { useTheme } from '../../lib/theme';
 import { Button, Card, Divider, ErrorNotice, Field, Loading, ModalHeader, Screen, SegmentedControl, SettingRow } from '../../components/ui';
 import { BillDateInput } from '../../components/BillDateInput';
 import { RequireAuth } from '../../components/RequireAuth';
+import { accountChoiceLabel } from '../../lib/accountDisambiguation';
+import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useRouteModal } from '../../lib/routeModal';
@@ -211,6 +213,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   });
   const accounts = useQuery(accountsQuery(client));
   const profile = useQuery(profileQuery(client));
+  const accountQualifiers = useAccountDisambiguation(accounts.data, session?.user.id,
+    profile.isSuccess && !profile.isPaused && profile.data?.id === session?.user.id ? profile.data?.household_id : undefined);
   const reportingDate = useReportingDate(profile.data?.timezone ?? 'UTC');
   const pairedId = candidate?.transfer_pair_id ?? '';
   const paired = useQuery({ ...transactionQuery(client, pairedId), enabled: Boolean(pairedId) });
@@ -785,7 +789,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   }
 
   const account = accounts.data?.find((entry) => entry.id === record.account_id);
-  const accountName = account?.name;
+  const accountName = account ? accountChoiceLabel(account, accountQualifiers) : undefined;
+  const pairedAccount = accounts.data?.find((entry) => entry.id === pairedRecord?.account_id);
   const reviewedRemoval = removal.isSuccess && !removal.isPaused && !removal.isFetching ? removal.data : undefined;
 
   function revealScannedItems() {
@@ -980,7 +985,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
             <View className={isLarge ? 'min-w-0 flex-1' : ''}>
               {canAutomate && !account?.is_hidden ? <>
                 <TransactionAutomationCard matchDescription={current.original_description ?? current.description}
-                  accountName={accounts.data?.find((account) => account.id === current.account_id)?.name}
+                  accountName={accountName}
                   enabled={draft.automation} existingRule={Boolean(original.rule_id)} loading={busy}
                   hasAction={hasAutomationAction || (original.rule_enabled && !draft.updateRule)}
                   onToggle={(automation) => change({ automation })} />
@@ -998,7 +1003,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
               </> : null}
 
               <TransferMatchPanel transaction={record} pairedTransaction={pairedRecord}
-                pairedAccountName={accounts.data?.find((account) => account.id === pairedRecord?.account_id)?.name}
+                pairedAccountName={pairedAccount ? accountChoiceLabel(pairedAccount, accountQualifiers) : undefined}
+                accountQualifiers={accountQualifiers}
                 candidates={candidates.data?.filter((entry) => entry.source_updated_at === record.updated_at) ?? []}
                 loading={pairedId ? paired.isFetching : candidates.isFetching}
                 error={candidates.error?.message ?? (paired.isError ? 'The linked transaction is unavailable.' : null)}
