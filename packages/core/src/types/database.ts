@@ -2177,6 +2177,10 @@ export type Database = {
         };
         Returns: { transaction_id: string; counterpart_id: string | null }[];
       };
+      check_manual_recording: {
+        Args: { p_household_id: string; p_request_id: string };
+        Returns: { transaction_id: string }[];
+      };
       save_manual_balance_history: {
         Args: { p_account_id: string; p_currency: string; p_entries: Json };
         Returns: { added: number; corrected: number }[];

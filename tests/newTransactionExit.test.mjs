@@ -54,6 +54,10 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
   let motionAllowed = false;
   let online = true;
   const requests = [];
+  const persisted = [];
+  const cleared = [];
+  const captured = [];
+  let stage = Promise.resolve();
   const modalOpeners = [];
   const account = (id) => ({ id, household_id: 'household', owner_user_id: 'reader', name: id, currency: 'USD',
     visibility: 'private', type: 'depository', is_manual: true });
@@ -151,10 +155,15 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
       },
     },
     '@mintea/core': { ...manualAccounts, profileQuery: () => ({ key: 'profile' }),
-      accountsQuery: () => ({ key: 'accounts' }), tagsQuery: () => [], isValidIsoDate },
+      accountsQuery: () => ({ key: 'accounts' }), tagsQuery: () => [], isValidIsoDate,
+      captureManualTransaction: async (_client, input) => { captured.push(input); } },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader' }) },
     '../../lib/accountAccessBoundary': { useTransferAccountSetup: () => ({ handoff, scene, monitor, revision: accessRevision }) },
+    '../../lib/manualRecording': { manualRecordingScope: () => 'reader:household:session', manualRecordingStore: {
+      remember(scope, requestId) { persisted.push([scope, requestId]); return stage; },
+      async forget(scope, requestId) { cleared.push([scope, requestId]); },
+    } },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (accounts, viewerId, householdId) =>
       accountDisambiguation.distinguishAccounts(accounts ?? [], new Map(), { viewerId, householdId }) },
@@ -171,6 +180,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/BillDateInput': { BillDateInput: 'BillDateInput' },
     '../../components/CategoryPicker': { CategoryPicker: 'CategoryPicker' },
+    '../../components/ManualRecordingCheck': { ManualRecordingCheck: 'ManualRecordingCheck' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/TagChip': { TagList: 'TagList' },
     '../../components/TagPicker': { TagPicker: 'TagPicker' },
@@ -199,7 +209,9 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
         || (node.type === 'Pressable' && [].concat(node.props.children).some((child) => child?.props?.children === label))))?.props;
   }
   return {
-    render, commands, requests, catalog, profile, modalOpeners, handoff,
+    render, commands, requests, catalog, profile, modalOpeners, handoff, persisted, cleared, captured,
+    waitForStage(promise) { stage = promise; },
+    dispatchCapture() { return mutationOptions.mutationFn(result.variables); },
     rotateAccess() {
       for (const prior of slots) prior?.cleanup?.();
       slots.length = 0;
@@ -714,6 +726,38 @@ function fillRecording(screen) {
   get('Field', 'Description').onChangeText('Coffee');
   return screen.render();
 }
+
+test('the capture retains only its request key before dispatch and clears it on a definitive result', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const staged = Promise.withResolvers();
+  screen.waitForStage(staged.promise);
+  assert.equal(screen.render()('ManualRecordingCheck').householdId, 'household');
+  fillRecording(screen)('Header').onSave();
+  const request = screen.requests[0];
+  const sending = screen.dispatchCapture();
+  assert.deepEqual(screen.persisted, [['reader:household:session', request.input.requestId]]);
+  assert.deepEqual(screen.captured, []);
+  assert.equal(screen.render()('ManualRecordingCheck'), undefined);
+  staged.resolve();
+  await sending;
+  assert.deepEqual(screen.captured, [request.input]);
+
+  screen.failed(new Error('Connection lost'));
+  assert.deepEqual(screen.cleared, []);
+  assert.ok(screen.render()('Button', 'Retry recording'));
+  screen.render()('Button', 'Retry recording').onPress();
+  assert.equal(screen.requests[1].input.requestId, request.input.requestId);
+  await screen.dispatchCapture();
+  assert.equal(screen.persisted.length, 1, 'an in-editor retry keeps the original lookup window');
+  await screen.saved();
+  assert.deepEqual(screen.cleared, screen.persisted);
+
+  const rejected = draftScreen('web', { link: 'checking' });
+  fillRecording(rejected)('Header').onSave();
+  await rejected.dispatchCapture();
+  rejected.failed(Object.assign(new Error('Account unavailable'), { code: 'P0002' }));
+  assert.deepEqual(rejected.cleared, rejected.persisted);
+});
 
 test('an unconfirmed recording locks the draft and retries the original request including its receipt handoff', async () => {
   const screen = draftScreen('ios', { link: 'checking' });

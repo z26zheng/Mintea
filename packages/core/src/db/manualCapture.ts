@@ -35,3 +35,13 @@ export async function captureManualTransaction(client: MinteaClient, input: Manu
     p_transfer_account_id: input.destinationAccountId,
   }).single());
 }
+
+export async function checkManualRecording(
+  client: MinteaClient, householdId: string, requestId: string, signal: AbortSignal,
+): Promise<string | null> {
+  const result = await client.rpc('check_manual_recording', { p_household_id: householdId, p_request_id: requestId })
+    .abortSignal(signal);
+  const rows = unwrap(result);
+  const id = Array.isArray(rows) && rows.length === 1 ? rows[0]?.transaction_id : null;
+  return typeof id === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) ? id : null;
+}

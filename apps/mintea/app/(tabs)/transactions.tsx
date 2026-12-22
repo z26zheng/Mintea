@@ -67,6 +67,7 @@ import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../l
 import { ErrorNotice, Skeleton } from '../../components/ui';
 import { TransactionAmount } from '../../components/TransactionAmount';
 import { RecentManualRemoval } from '../../components/RecentManualRemoval';
+import { ManualRecordingCheck } from '../../components/ManualRecordingCheck';
 import { LedgerAmountFilter, LedgerDateFilter, LEDGER_PERIODS, type LedgerPeriod as Period } from '../../components/LedgerFilters';
 import {
   activityLayout, clearHandledActivityUndo, formatLedgerBound, formatTransactionAmount, ledgerColumnWidths, ledgerDaySections,
@@ -1035,8 +1036,11 @@ export default function Transactions() {
         ) : null}
 
         {session && householdId && profile.isSuccess && !profile.isPaused ? (
-          <RecentManualRemoval client={client} viewerId={session.user.id} householdId={householdId} online={online} heading={heading}
-            accounts={accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData ? accounts.data : undefined} />
+          <>
+            {!profile.isPlaceholderData ? <ManualRecordingCheck householdId={householdId} className="mx-4 mb-2" /> : null}
+            <RecentManualRemoval client={client} viewerId={session.user.id} householdId={householdId} online={online} heading={heading}
+              accounts={accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData ? accounts.data : undefined} />
+          </>
         ) : null}
         <View className={`gap-2 px-4 pb-2 ${layout.inlineScopes ? 'flex-row items-center gap-4' : ''}`}>
           {scopes}

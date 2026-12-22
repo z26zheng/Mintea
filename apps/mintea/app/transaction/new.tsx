@@ -22,6 +22,7 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { useTransferAccountSetup } from '../../lib/accountAccessBoundary';
+import { manualRecordingScope, manualRecordingStore } from '../../lib/manualRecording';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { BREAKPOINTS } from '../../lib/breakpoints';
@@ -34,6 +35,7 @@ import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { AccountPicker } from '../../components/AccountPicker';
 import { BillDateInput } from '../../components/BillDateInput';
 import { CategoryPicker } from '../../components/CategoryPicker';
+import { ManualRecordingCheck } from '../../components/ManualRecordingCheck';
 import { RequireAuth } from '../../components/RequireAuth';
 import { TagList } from '../../components/TagChip';
 import { TagPicker } from '../../components/TagPicker';
@@ -50,7 +52,9 @@ const MODES: { value: ManualCaptureKind; label: string }[] = [
 ];
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 
-type RecordingRequest = { input: ManualCaptureInput; viewerId: string; openReceipt: boolean; checking?: boolean };
+type RecordingRequest = {
+  input: ManualCaptureInput; viewerId: string; openReceipt: boolean; localScope: string | null; checking?: boolean;
+};
 const DEFINITIVE_REJECTIONS = new Set(['22023', '42501', 'P0002', '23503', '23514']);
 
 function PickerField({
@@ -108,7 +112,7 @@ function accountHint(account: AccountRow | undefined) {
 }
 
 function NewTransaction() {
-  const { client, queryViewer } = useAuth();
+  const { client, queryViewer, session } = useAuth();
   const router = useRouter();
   const openModal = useRouteModal();
   const focused = useIsFocused();
@@ -235,8 +239,12 @@ function NewTransaction() {
   const create = useMutation({
     networkMode: 'always',
     gcTime: 0,
-    mutationFn: ({ input }: RecordingRequest) => captureManualTransaction(client, input),
-    onSuccess: () => {
+    mutationFn: async ({ input, localScope, checking }: RecordingRequest) => {
+      if (localScope && !checking) await manualRecordingStore.remember(localScope, input.requestId).catch(() => {});
+      return captureManualTransaction(client, input);
+    },
+    onSuccess: (_, request) => {
+      if (request.localScope) void manualRecordingStore.forget(request.localScope, request.input.requestId).catch(() => {});
       setRecordingIssue(null);
       // The recording RPC has committed. A background list refresh must not
       // delay dismissal or the handoff to the receipt editor.
@@ -249,6 +257,7 @@ function NewTransaction() {
       if (code === '23505') {
         setRecordingIssue('check-activity');
       } else if (!request.checking && DEFINITIVE_REJECTIONS.has(code ?? '')) {
+        if (request.localScope) void manualRecordingStore.forget(request.localScope, request.input.requestId).catch(() => {});
         pendingRequest.current = null;
       } else {
         setRecordingIssue('unconfirmed');
@@ -316,6 +325,7 @@ function NewTransaction() {
     const request: RecordingRequest = {
       viewerId: ownerId,
       openReceipt,
+      localScope: manualRecordingScope(session, queryViewer, householdId),
       input: {
         requestId: globalThis.crypto?.randomUUID?.() ?? `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         householdId,
@@ -411,6 +421,9 @@ function NewTransaction() {
         contentContainerStyle={native ? { paddingBottom: Math.max(56, insets.bottom + 24) } : undefined}
         contentContainerClassName="gap-4 px-4 py-5 pb-14 sm:px-6">
         {errorNotice}
+        {householdId && !checking && !queryError && !busy && !pendingRequest.current ? (
+          <ManualRecordingCheck householdId={householdId} />
+        ) : null}
         {returningFromSetup ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
           Checking the new account…
         </Text> : null}

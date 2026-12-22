@@ -147,6 +147,96 @@ test('manual capture saves integer cents in the account currency and safely retr
   assert.deepEqual((await db.query('select id from transactions')).rows, []);
 }));
 
+test('an interrupted capture can only be confirmed in its original authorized session', () => scenario(async (db) => {
+  const original = id(20);
+  const replacement = id(21);
+  const familySession = id(22);
+  const requestId = 'interrupted-manual-capture';
+  const check = async (request = requestId, householdId = home) => (await db.query(
+    'select * from check_manual_recording($1, $2)', [householdId, request],
+  )).rows;
+  const claim = (sessionId, aal = 'aal1') => db.query(
+    "select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ session_id: sessionId, aal })],
+  );
+  await db.exec('reset role');
+  await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$4,'aal2'),($2,$4,'aal1'),($3,$5,'aal1')",
+    [original, replacement, familySession, owner, member]);
+  await useIdentity(db, owner);
+  await claim(original, 'aal2');
+  assert.deepEqual(await check(), []);
+  const recorded = await capture(db, { requestId, accountId: otherMember });
+  const expected = [{ transaction_id: recorded.transaction_id }];
+  const entries = await db.query('select id, updated_at from transactions order by id');
+  assert.deepEqual(await check(), expected);
+  assert.deepEqual(await check(), expected);
+  assert.deepEqual(await db.query('select id, updated_at from transactions order by id'), entries);
+  assert.deepEqual(await check(requestId, otherHome), []);
+  assert.deepEqual(await check('unknown-recording-id'), []);
+  assert.deepEqual(await check(''), []);
+  const transferRequest = 'interrupted-manual-transfer';
+  const pair = await capture(db, { ...transfer, requestId: transferRequest });
+  assert.deepEqual(await check(transferRequest), [{ transaction_id: pair.transaction_id }]);
+  await db.exec('reset role');
+  await db.query('update transactions set deleted_at=statement_timestamp(), is_hidden=true where id=$1', [pair.counterpart_id]);
+  await useIdentity(db, owner);
+  assert.deepEqual(await check(transferRequest), []);
+
+  await claim(replacement);
+  assert.deepEqual(await check(), []);
+  assert.deepEqual(await capture(db, { requestId, accountId: otherMember }), recorded);
+  assert.deepEqual(await check(), []);
+  await useIdentity(db, member);
+  await claim(familySession);
+  assert.deepEqual(await check(), []);
+  await db.exec('reset role');
+  for (const role of ['anon', 'service_role']) {
+    await db.exec(`set role ${role}`);
+    await assert.rejects(check(), { code: '42501' });
+    await db.exec('reset role');
+  }
+  await db.query("insert into auth.mfa_factors(user_id,status) values ($1,'verified')", [owner]);
+  await useIdentity(db, owner);
+  await claim(original);
+  assert.deepEqual(await check(), []);
+  await claim(original, 'aal2');
+  assert.deepEqual(await check(), expected);
+
+  await useIdentity(db, member);
+  await claim(familySession);
+  await db.query("update accounts set visibility='private' where id=$1", [otherMember]);
+  await useIdentity(db, owner);
+  await claim(original, 'aal2');
+  assert.deepEqual(await check(), []);
+  await useIdentity(db, member);
+  await claim(familySession);
+  await db.query("update accounts set visibility='family' where id=$1", [otherMember]);
+  await useIdentity(db, owner);
+  await claim(original, 'aal2');
+  assert.deepEqual(await check(), expected);
+
+  await db.exec('reset role');
+  await db.exec(`
+    do $$
+    begin
+      update manual_transaction_requests set created_at=statement_timestamp()-interval '24 hours'+interval '1 millisecond'
+      where request_id='${requestId}';
+      if not exists (select 1 from public.check_manual_recording('${home}', '${requestId}')) then
+        raise exception 'a recording just inside its lookup window was omitted';
+      end if;
+      update manual_transaction_requests set created_at=statement_timestamp()-interval '24 hours'
+      where request_id='${requestId}';
+      if exists (select 1 from public.check_manual_recording('${home}', '${requestId}')) then
+        raise exception 'an expired recording was disclosed';
+      end if;
+    end
+    $$;
+  `);
+  await db.query("update manual_transaction_requests set created_at=clock_timestamp() where request_id=$1", [requestId]);
+  await db.query('delete from auth.sessions where id=$1', [original]);
+  await useIdentity(db, owner);
+  assert.deepEqual(await check(), []);
+}));
+
 test('one transfer creates two matched legs and leaves account balances and snapshots unchanged', () => scenario(async (db) => {
   const result = await capture(db, transfer);
   assert.ok(result.counterpart_id && result.counterpart_id !== result.transaction_id);
