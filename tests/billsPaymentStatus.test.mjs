@@ -1,0 +1,227 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+import * as dates from '../packages/core/src/domain/dates.ts';
+import * as recurringBills from '../packages/core/src/domain/recurring.ts';
+import * as calendar from '../apps/mintea/components/billCalendarView.ts';
+
+const file = new URL('../apps/mintea/app/(tabs)/bills.tsx', import.meta.url);
+const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+  fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+});
+const node = (type, props) => ({ type, props });
+const elements = (...names) => Object.fromEntries(names.map((name) => [name, name]));
+const today = '2026-12-21';
+const plan = { id: 'phone', name: 'Phone', state: 'tracked', classification: 'bill', amount_cents: 3200,
+  anchor_date: '2026-12-23', account_id: null, currency: 'USD', updated_at: 'revision' };
+const bill = { id: plan.id, name: plan.name, plan, accountId: '', currency: 'USD' };
+
+function workspace({ historyStatus = 'checking', bills = [], events = [], initialFocus = true, canSaveFiles = false } = {}) {
+  const slots = [];
+  const data = { today, defaultCurrency: 'USD', bills, events, tracked: bills, upcoming: events, accounts: [],
+    overdue: [], overdueEstimates: [], suggestions: [], hidden: [] };
+  let cursor;
+  let effects;
+  let focused = initialFocus;
+  let retries = 0;
+  const trackingRefreshes = [];
+  const result = {
+    data, historyStatus, reviewScope: 'reader.home', hasScope: true, savingsCheck: {},
+    resetSave() {}, refetch() { retries++; },
+    refetchTracking(options) { trackingRefreshes.push(options); },
+  };
+  const react = {
+    useState(initial) {
+      const slot = cursor++;
+      if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial;
+      return [slots[slot], (next) => { slots[slot] = typeof next === 'function' ? next(slots[slot]) : next; }];
+    },
+    useRef: (current) => react.useState(() => ({ current }))[0],
+    useMemo: (calculate) => calculate(),
+    useEffect(effect, dependencies) {
+      const slot = cursor++;
+      const previous = slots[slot];
+      if (previous?.dependencies && dependencies?.length === previous.dependencies.length &&
+        dependencies.every((value, index) => Object.is(value, previous.dependencies[index]))) return;
+      effects.push(() => {
+        previous?.cleanup?.();
+        slots[slot] = { dependencies, cleanup: effect() };
+      });
+    },
+  };
+  const modules = {
+    react,
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { ...elements('Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View'),
+      Platform: { OS: 'android' }, useWindowDimensions: () => ({ fontScale: 1 }) },
+    '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
+    'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => ({}), useRouter: () => ({}) },
+    'react-native-safe-area-context': elements('SafeAreaView'),
+    '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 393 }) },
+    '../../lib/billEstimateReview': {},
+    '../../lib/recurringBills': { useRecurringBills: () => result },
+    '../../lib/saveFile': { canSaveFiles },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../components/RecurringBills': elements('BillEvents', 'BillScheduleRows', 'BillSummary'),
+    '../../components/BillDateInput': elements('BillDateInput'),
+    '../../components/BillEditor': elements('BillDialog', 'BillEditor'),
+    '../../components/FamilyBillSchedules': elements('FamilyBillSchedules'),
+    '../../components/BillCalendar': elements('BillCalendar'),
+    '../../components/BillCancellationDialog': elements('BillCancellationDialog'),
+    '../../components/DialogFocusReturn': elements('DialogFocusReturn'),
+    '../../components/BillSavingsDialog': elements('BillSavingsDialog'),
+    '../../components/billCalendarView': calendar,
+    '../../components/MissedBillReview': { ...elements('MissedBillReview'), billReviewKey: (event) => event.bill.id },
+    '../../components/SubscriptionReview': elements('SubscriptionReview'),
+    '../../components/ui': elements('Button', 'Card', 'DecorativeIcon', 'ErrorNotice', 'Loading'),
+  };
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => {
+    assert.ok(Object.hasOwn(modules, name), name);
+    return modules[name];
+  }, exports);
+  return {
+    data,
+    result,
+    trackingRefreshes,
+    focus(value) { focused = value; },
+    get retries() { return retries; },
+    render() {
+      cursor = 0;
+      effects = [];
+      const nodes = [];
+      function visit(value) {
+        if (Array.isArray(value)) return value.flatMap(visit);
+        if (typeof value === 'string') return [value];
+        if (!value?.props) return [];
+        if (typeof value.type === 'function') return visit(value.type(value.props));
+        nodes.push(value);
+        return visit(value.props.children);
+      }
+      const text = visit(exports.default()).join(' ');
+      effects.forEach((effect) => effect());
+      return {
+        text,
+        all: (type) => nodes.filter((item) => item.type === type).map(({ props }) => props),
+        find: (type, label) => nodes.find((item) => item.type === type &&
+          (label === undefined || label === (item.props.label ?? item.props.accessibilityLabel ?? item.props.children)))?.props,
+      };
+    },
+  };
+}
+
+test('Calendar with unverified history shows one accessible status and keeps date actions usable', () => {
+  const ui = workspace();
+  ui.render().find('Pressable', 'Calendar').onPress();
+  for (const [historyStatus, message] of [
+    ['checking', 'Checking linked accounts and posted payments…'],
+    ['partial', 'Payment history is incomplete. Some payments and estimates may be missing.'],
+    ['unavailable', 'Could not check linked accounts and payment history.'],
+  ]) {
+    ui.result.historyStatus = historyStatus;
+    const month = ui.render();
+    assert.match(month.text, /Entries this month/);
+    assert.doesNotMatch(month.text, /No payments shown/);
+    assert.equal(month.find('BillCalendar').completeHistory, false);
+    if (historyStatus === 'unavailable') {
+      assert.deepEqual(month.all('ErrorNotice').map(({ message }) => message), [message]);
+      month.find('ErrorNotice').onRetry();
+      assert.equal(ui.retries, 1);
+    } else {
+      assert.equal(month.all('Text').filter(({ children }) => children === message).length, 1);
+      assert.equal(month.find('Text', message).accessibilityLiveRegion, 'polite');
+      assert.equal(month.find('Text', message)['aria-live'], 'polite');
+    }
+    month.find('BillCalendar').onSelect('2026-12-23');
+    const day = ui.render();
+    assert.doesNotMatch(day.text, /No payments shown/);
+    day.find('Button', 'Add bill for this date').onPress();
+    const editor = ui.render().find('BillEditor');
+    assert.equal(editor.visible, true);
+    assert.equal(editor.initial.anchor_date, '2026-12-23');
+    editor.onClose();
+    ui.render().find('BillCalendar').onSelect('2026-12-23');
+  }
+  const scheduled = { date: '2026-12-23', nominalDate: '2026-12-23', status: 'expected', bill, amountCents: plan.amount_cents };
+  ui.data.events = [scheduled];
+  const knownSchedule = ui.render();
+  assert.deepEqual(knownSchedule.find('BillCalendar').events, [scheduled]);
+  assert.deepEqual(knownSchedule.find('BillEvents').events, [scheduled]);
+  assert.equal(knownSchedule.find('BillEvents').completeHistory, false);
+});
+
+test('Calendar recovers verified December payments and only shows an empty state for verified dates', () => {
+  const ui = workspace();
+  ui.render().find('Pressable', 'Calendar').onPress();
+  ui.result.historyStatus = 'ready';
+  const postedEvents = ['2026-12-02', '2026-12-14', '2026-12-20'].map((date) =>
+    ({ date, nominalDate: date, status: 'posted', bill, amountCents: plan.amount_cents }));
+  ui.data.events = postedEvents;
+  const month = ui.render();
+  assert.match(month.text, /Payments this month/);
+  assert.deepEqual(month.find('BillCalendar').events, postedEvents);
+  assert.deepEqual(month.find('BillEvents').events, postedEvents);
+  assert.doesNotMatch(month.text, /No payments shown|Checking linked accounts/);
+  month.find('BillCalendar').onSelect('2026-12-23');
+  assert.match(ui.render().text, /No payments shown on this date/);
+  ui.render().find('BillCalendar').onMonth('2027-01-01');
+  assert.match(ui.render().text, /No payments shown this month/);
+});
+
+test('Upcoming uses its summary status alone and Manage preserves verified schedules', () => {
+  const ui = workspace({ bills: [bill] });
+  ui.result.reviewError = Error('Other evidence unavailable');
+  for (const historyStatus of ['checking', 'partial', 'unavailable']) {
+    ui.result.historyStatus = historyStatus;
+    const upcoming = ui.render();
+    assert.equal(upcoming.find('BillSummary').historyStatus, historyStatus);
+    assert.equal(upcoming.find('ErrorNotice'), undefined);
+    assert.doesNotMatch(upcoming.text, /Checking linked accounts|history is incomplete|Plan your next payment/);
+  }
+  ui.render().find('Pressable', 'Manage').onPress();
+  const manage = ui.render();
+  assert.match(manage.text, /Tracked/);
+  assert.doesNotMatch(manage.text, /Tracked \(1\)|Estimates \(0\)/);
+  assert.deepEqual(manage.find('BillScheduleRows').bills, [bill]);
+  manage.find('BillScheduleRows').onEdit(bill);
+  assert.equal(ui.render().find('BillEditor').visible, true);
+  assert.equal(ui.render().find('BillEditor').initial.name, 'Phone');
+  ui.render().find('BillEditor').onClose();
+  ui.result.historyStatus = 'ready';
+  assert.match(ui.render().text, /Tracked \(1\)|Estimates \(0\)/);
+});
+
+test('rendered focus starts tracking refreshes and a blur cancels calendar export', async () => {
+  const ui = workspace({ initialFocus: false, canSaveFiles: true });
+  const pending = Promise.withResolvers();
+  let exportSignal;
+  ui.result.prepareCalendar = (signal) => {
+    exportSignal = signal;
+    return pending.promise;
+  };
+  ui.render();
+  assert.deepEqual(ui.trackingRefreshes, []);
+  ui.focus(true);
+  ui.render().find('Pressable', 'Calendar').onPress();
+  assert.deepEqual(ui.trackingRefreshes, [{ cancelRefetch: false }]);
+  ui.render().all('Pressable').find(({ children }) =>
+    Array.isArray(children) && children.some((item) => item?.props?.children === 'Calendar reminders')).onPress();
+  ui.render().find('Button', 'Save or share calendar').onPress();
+  assert.equal(exportSignal.aborted, false);
+  assert.ok(ui.render().find('Button', 'Cancel calendar preparation'));
+  assert.equal(ui.trackingRefreshes.length, 1);
+
+  ui.focus(false);
+  ui.render();
+  assert.equal(exportSignal.aborted, true);
+  pending.resolve({ events: [] });
+  await pending.promise;
+  ui.focus(true);
+  const returning = ui.render();
+  assert.deepEqual(ui.trackingRefreshes, [{ cancelRefetch: false }, { cancelRefetch: false }]);
+  assert.equal(returning.find('Button', 'Cancel calendar preparation'), undefined);
+  assert.doesNotMatch(returning.text, /There are no eligible unpaid reminders/);
+});

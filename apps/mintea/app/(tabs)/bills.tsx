@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, RefreshControl, ScrollView, Text, View, useWindowDimensions, type ViewProps } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   OVERDUE_ESTIMATE_DAYS,
@@ -154,21 +154,26 @@ export default function Bills() {
   const [calendarPhase, setCalendarPhase] = useState<'checking' | 'saving' | null>(null);
   const [showExport, setShowExport] = useState(false);
   const calendarExport = useRef<AbortController | null>(null);
-  useFocusEffect(useCallback(() => () => {
-    calendarExport.current?.abort();
-    calendarExport.current = null;
-    setCalendarPhase(null);
-  }, []));
-  useFocusEffect(useCallback(() => { void refetchTracking?.({ cancelRefetch: false }); }, [refetchTracking]));
+  useEffect(() => {
+    if (!focused) return;
+    return () => {
+      calendarExport.current?.abort();
+      calendarExport.current = null;
+      setCalendarPhase(null);
+    };
+  }, [focused]);
+  useEffect(() => {
+    if (focused) void refetchTracking?.({ cancelRefetch: false });
+  }, [focused, refetchTracking]);
 
   const data = recurring.data;
-  const review = recurring.reviewData;
   const reviewScope = recurring.reviewScope;
   const dialog = opened?.scope === reviewScope ? openedDialog : null;
   const savingsTarget = dialog?.kind === 'compare-prices' ? dialog : undefined;
   const selectedSubscription = requestedSubscription?.scope === reviewScope ? requestedSubscription : undefined;
   const historyChecked = recurring.historyStatus === 'ready' || recurring.historyStatus === 'partial';
   const completeHistory = recurring.historyStatus === 'ready';
+  const review = completeHistory ? recurring.reviewData : undefined;
   const overdueEstimates = completeHistory ? data?.overdueEstimates ?? [] : [];
   const reviewedAnnual = annualReviews?.scope === reviewScope ? annualReviews.keys : undefined;
   const reviewedPrices = priceReviews?.scope === reviewScope ? priceReviews.keys : undefined;
@@ -252,7 +257,7 @@ export default function Bills() {
       const { selected, missing } = overviewCalendarDay(forecastDay ?? billDay, eligible ?? [], exact);
       setMonthChoice(selected ? selected.slice(0, 7) + '-01' : null);
       setSelectedDay(selected);
-      setFeedback(missing ? (exact ? 'Could not verify that bill and due date. Review the current calendar.'
+      setFeedback(missing && completeHistory ? (exact ? 'Could not verify that bill and due date. Review the current calendar.'
         : 'This date is no longer in your upcoming bills. Review the current calendar.') : null);
       setReturnSubscription(null);
       setMode('calendar');
@@ -268,8 +273,8 @@ export default function Bills() {
       setDays(30);
       setMonthChoice(null);
       setSelectedDay(null);
-      setFeedback(intent === 'estimate-review' && (!completeHistory || !data?.overdueEstimates?.length)
-        ? completeHistory ? 'No overdue estimates to review.' : 'Could not verify overdue estimates.' : null);
+      setFeedback(intent === 'estimate-review' && completeHistory && !data?.overdueEstimates?.length
+        ? 'No overdue estimates to review.' : null);
       setReturnSubscription(null);
       scroll.current?.scrollTo({ y: 0, animated: false });
       requestAnimationFrame(() => {
@@ -310,9 +315,9 @@ export default function Bills() {
     } else {
       setMonthChoice(null);
       setSelectedDay(null);
-      setFeedback('This statement is unavailable on the calendar.');
+      setFeedback(completeHistory ? 'This statement is unavailable on the calendar.' : null);
     }
-  }, [data, fromStatement, ready, recurring.historyStatus, recurring.isRefreshing, router]);
+  }, [completeHistory, data, fromStatement, ready, recurring.historyStatus, recurring.isRefreshing, router]);
 
   function openDialog(input: Dialog) {
     if (!recurring.hasScope || recurring.isError || changing.current || calendarPhase === 'saving') return;
@@ -571,13 +576,6 @@ export default function Bills() {
           {recurring.isError ? (
             <ErrorNotice message={recurring.offline ? 'Connect to refresh your bill schedules.' : 'Could not load your bill schedules.'} onRetry={() => void recurring.refetch()} />
           ) : null}
-          {recurring.historyError ? (
-            <ErrorNotice message="Could not check linked accounts and payment history. Linked bills and estimates are hidden until you can refresh."
-              onRetry={() => void recurring.refetch()} />
-          ) : null}
-          {data && recurring.historyStatus === 'checking' ? (
-            <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">Checking linked accounts and posted payments…</Text>
-          ) : null}
           {!dialog && recurring.saveError ? <ErrorNotice message={recurring.saveError.message} /> : null}
           {feedback ? (
             <Text ref={savedNotice} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite" className="rounded-xl border border-mint-200 bg-mint-50 p-3 text-sm text-mint-900 dark:border-mint-800 dark:bg-mint-950 dark:text-mint-100">
@@ -587,12 +585,6 @@ export default function Bills() {
 
           {data && !recurring.isError ? (
             <View className="gap-4 sm:gap-5">
-              {recurring.historyStatus === 'partial' ? (
-                <Text className="rounded-xl border border-ink-200 bg-white px-4 py-3 text-sm leading-5 text-ink-700 dark:border-ink-800 dark:bg-ink-900 dark:text-ink-300">
-                  The review reached its history limit. Some estimates and posted matches may be missing.
-                </Text>
-              ) : null}
-
               <View className="flex-row flex-wrap rounded-[16px] bg-ink-200/65 p-1 dark:bg-ink-900 sm:self-start">
                 {MODES.map(({ value, label, icon }) => (
                   <Pressable
@@ -619,9 +611,22 @@ export default function Bills() {
                 ))}
               </View>
 
+              {mode !== 'upcoming' && !completeHistory ? (
+                recurring.historyStatus === 'unavailable' ? (
+                  <ErrorNotice message="Could not check linked accounts and payment history." onRetry={() => void recurring.refetch()} />
+                ) : (
+                  <Text accessibilityLiveRegion="polite" aria-live="polite"
+                    className="rounded-xl border border-ink-200 bg-white px-4 py-3 text-sm leading-5 text-ink-700 dark:border-ink-800 dark:bg-ink-900 dark:text-ink-300">
+                    {recurring.historyStatus === 'partial' ? 'Payment history is incomplete. Some payments and estimates may be missing.'
+                      : 'Checking linked accounts and posted payments…'}
+                  </Text>
+                )
+              ) : null}
+
               {mode === 'upcoming' && due ? (
                 <BillSummary headingRef={upcomingHeading} totals={due.totals} start={data.today} end={due.end} count={due.upcoming.length}
-                  trackedCount={due.trackedCount} days={days} historyStatus={recurring.historyStatus} onDays={setDays} />
+                  trackedCount={due.trackedCount} days={days} historyStatus={recurring.historyStatus} onDays={setDays}
+                  onRetry={() => void recurring.refetch()} />
               ) : null}
 
               {mode === 'subscriptions' && subscriptionAgenda ? (
@@ -700,7 +705,7 @@ export default function Bills() {
                               </Pressable>
                             </Card>
                           ) : null}
-                          {recurring.reviewError ? (
+                          {completeHistory && recurring.reviewError ? (
                             <ErrorNotice message="Could not check past-due payments and deposits." onRetry={() => void recurring.refetch()} />
                           ) : null}
                           {review ? <MissedBillReview {...review} today={data.today} dismissed={dismissedIds}
@@ -729,7 +734,7 @@ export default function Bills() {
                             <Card className={SURFACE}>
                               <BillEvents events={due.upcoming} today={data.today} completeHistory={completeHistory} agenda {...actions} />
                             </Card>
-                          ) : !data.truncated ? (
+                          ) : completeHistory ? (
                             <Card className="items-start gap-2 p-4 sm:p-5">
                               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
                                 {days < 30 && data.upcoming.length ? 'Look a little further ahead' : 'Plan your next payment'}
@@ -767,22 +772,21 @@ export default function Bills() {
                                     : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
                                 >
                                   <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
-                                    {label} ({data[value].length})
+                                    {completeHistory ? `${label} (${data[value].length})` : label}
                                   </Text>
                                 </Pressable>
                               ))}
                             </View>
                           </View>
                           {data[group].length ? <BillScheduleRows bills={data[group]} completeHistory={completeHistory} {...actions} /> : (
-                            <View>
-                              <EmptyMessage>{!historyChecked ? 'Linked bills and estimates will appear after payment history is checked.'
-                                : group === 'tracked' ? 'Add a bill or track an estimate to manage its schedule.'
+                            <>
+                              {completeHistory ? <EmptyMessage>{group === 'tracked' ? 'Add a bill or track an estimate to manage its schedule.'
                                 : group === 'suggestions' ? 'Estimates appear when posted payments form a regular pattern.'
-                                  : 'Hidden bills and estimates will appear here.'}</EmptyMessage>
+                                  : 'Hidden bills and estimates will appear here.'}</EmptyMessage> : null}
                               {group === 'tracked' && data.suggestions.length ? (
                                 <Button label="Review estimates" variant="secondary" className="mb-4 ml-4 self-start" onPress={() => setGroup('suggestions')} />
                               ) : null}
-                            </View>
+                            </>
                           )}
                         </Card>
                       ) : null}
@@ -812,7 +816,7 @@ export default function Bills() {
                               : 'w-full border-t border-ink-100 dark:border-ink-800'}>
                               <View className="min-h-14 flex-row flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-5">
                                 <Text ref={agendaHeading} tabIndex={-1} accessibilityRole="header" aria-level={2} accessibilityLiveRegion="polite" aria-live="polite" className="text-sm font-semibold text-ink-900 dark:text-ink-100">
-                                  {activeDay ? formatFullDate(activeDay) : 'Payments this month'}
+                                  {activeDay ? formatFullDate(activeDay) : completeHistory ? 'Payments this month' : 'Entries this month'}
                                 </Text>
                                 {activeDay ? (
                                   <Button label="Show full month" variant="ghost" onPress={() => {
@@ -834,14 +838,14 @@ export default function Bills() {
                                   setMode('subscriptions');
                                 }} disabled={calendarPhase === 'saving'} /> : null}
                               {selectedEvents.length ? <BillEvents events={selectedEvents} today={data.today} completeHistory={completeHistory}
-                                hideDateHeading={Boolean(activeDay)} {...actions} /> : (
+                                hideDateHeading={Boolean(activeDay)} {...actions} /> : completeHistory || (mode === 'calendar' && activeDay) ? (
                                 <View className="items-start gap-2 px-4 pb-4 sm:px-5">
-                                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                                  {completeHistory ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                                     {activeDay ? 'No payments shown on this date.' : 'No payments shown this month.'}
-                                  </Text>
+                                  </Text> : null}
                                   {mode === 'calendar' && activeDay ? <Button label="Add bill for this date" variant="secondary" onPress={addBill} disabled={recurring.isSaving} /> : null}
                                 </View>
-                              )}
+                              ) : null}
                             </View>
                           ) : null}
                         </View>

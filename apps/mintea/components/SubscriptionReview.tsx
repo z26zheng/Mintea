@@ -101,11 +101,13 @@ export function SubscriptionReview({
   const active = agenda.rows.filter(({ ended }) => !ended);
   const ended = agenda.rows.filter((row) => row.ended);
   const ending = active.filter(({ bill }) => bill.plan?.cancellation_effective_date).length;
-  const visible = filter === 'review' ? agenda.review : filter === 'ended' ? ended : active;
+  const savedFilter = active.length ? 'active' : 'ended';
+  const visibleFilter = completeHistory || filter !== 'review' ? filter : savedFilter;
+  const visible = visibleFilter === 'review' ? agenda.review : visibleFilter === 'ended' ? ended : active;
   const filters: { value: SubscriptionFilter; label: string }[] = [
     { value: 'review', label: `Review · ${agenda.review.length}` },
-    { value: 'active', label: `Active · ${active.length}` },
-    { value: 'ended', label: `Ended · ${ended.length}` },
+    { value: 'active', label: completeHistory ? `Active · ${active.length}` : 'Active' },
+    { value: 'ended', label: completeHistory ? `Ended · ${ended.length}` : 'Ended' },
   ];
 
   const firstVisit = !agenda.rows.length;
@@ -142,7 +144,7 @@ export function SubscriptionReview({
         <IconBadge name="repeat-outline" size={42} />
         <Text ref={reviewFocus.target('heading')} tabIndex={-1} accessibilityRole="header" aria-level={2}
           className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
-          {completeHistory && savingsReady ? 'No subscriptions tracked' : 'No subscriptions shown'}
+          {completeHistory && savingsReady ? 'No subscriptions tracked' : 'Subscriptions'}
         </Text>
         {completeHistory && savingsReady ? <Text className={subdued}>Add a subscription to review renewal dates and scheduled charges.</Text> : null}
         <Button label="Manage existing bills" variant="secondary" onPress={onExplore} />
@@ -153,69 +155,65 @@ export function SubscriptionReview({
 
   return (
     <View className="gap-4">
-      <View className="flex-row flex-wrap items-start gap-x-10 gap-y-5 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 sm:p-6">
-        <View className="min-w-0 max-w-full grow basis-[274px] gap-1">
-          <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-white">Next 12 months</Text>
-          <Text className="text-sm leading-5 text-mint-100">Through {formatFullDate(addBillDays(agenda.through, -1))}</Text>
-          {completeHistory ? (
-            <>
-              <View className="mt-2 flex-row flex-wrap items-end gap-x-6 gap-y-3">
-                {agenda.totals.length ? agenda.totals.map(({ currency, amountCents, hasOverlap }) => (
-                  <View key={currency} className="min-w-0 max-w-full flex-row flex-wrap items-baseline gap-x-2">
-                    <Text className="max-w-full text-[32px] font-semibold leading-10 tracking-[-1px] tabular-nums text-white sm:text-[38px] sm:leading-[46px] web:[overflow-wrap:anywhere]">
-                      {hasOverlap ? 'Review overlap' : Number.isSafeInteger(amountCents) ? formatMoney(amountCents, { currency }) : 'Out of range'}
-                    </Text>
-                    <Text className="text-sm font-semibold text-mint-100">{currency}</Text>
-                  </View>
-                )) : <Text className="text-lg font-semibold text-white">No scheduled charges</Text>}
-              </View>
-              <Text className="text-sm leading-5 text-mint-100">
-                {active.length.toLocaleString()} active{ending ? ` · ${ending} ending` : ''}
-                {agenda.upcoming.length ? ` · ${agenda.upcoming.length.toLocaleString()} expected ${agenda.upcoming.length === 1 ? 'charge' : 'charges'}` : ''}
-              </Text>
-              {agenda.possiblePayments ? <Text className="text-sm leading-5 text-mint-100">
-                {agenda.possiblePayments.toLocaleString()} with possible posted matches
-              </Text> : null}
-              {savingsOptions.length ? <Button ref={savingsTrigger} label="Compare potential savings" variant="secondary" className="mt-3 self-start"
-                disabled={!savingsReady || !savingsFocused} onPress={() => setPlanning(true)} /> : null}
-            </>
-          ) : (
-            <Text className="mt-4 text-sm leading-5 text-mint-100">Complete payment history is needed to show upcoming charges and flag reviews.</Text>
-          )}
+      {completeHistory ? (
+        <View className="flex-row flex-wrap items-start gap-x-10 gap-y-5 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 sm:p-6">
+          <View className="min-w-0 max-w-full grow basis-[274px] gap-1">
+            <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-white">Next 12 months</Text>
+            <Text className="text-sm leading-5 text-mint-100">Through {formatFullDate(addBillDays(agenda.through, -1))}</Text>
+            <View className="mt-2 flex-row flex-wrap items-end gap-x-6 gap-y-3">
+              {agenda.totals.length ? agenda.totals.map(({ currency, amountCents, hasOverlap }) => (
+                <View key={currency} className="min-w-0 max-w-full flex-row flex-wrap items-baseline gap-x-2">
+                  <Text className="max-w-full text-[32px] font-semibold leading-10 tracking-[-1px] tabular-nums text-white sm:text-[38px] sm:leading-[46px] web:[overflow-wrap:anywhere]">
+                    {hasOverlap ? 'Review overlap' : Number.isSafeInteger(amountCents) ? formatMoney(amountCents, { currency }) : 'Out of range'}
+                  </Text>
+                  <Text className="text-sm font-semibold text-mint-100">{currency}</Text>
+                </View>
+              )) : <Text className="text-lg font-semibold text-white">No scheduled charges</Text>}
+            </View>
+            <Text className="text-sm leading-5 text-mint-100">
+              {active.length.toLocaleString()} active{ending ? ` · ${ending} ending` : ''}
+              {agenda.upcoming.length ? ` · ${agenda.upcoming.length.toLocaleString()} expected ${agenda.upcoming.length === 1 ? 'charge' : 'charges'}` : ''}
+            </Text>
+            {agenda.possiblePayments ? <Text className="text-sm leading-5 text-mint-100">
+              {agenda.possiblePayments.toLocaleString()} with possible posted matches
+            </Text> : null}
+            {savingsOptions.length ? <Button ref={savingsTrigger} label="Compare potential savings" variant="secondary" className="mt-3 self-start"
+              disabled={!savingsReady || !savingsFocused} onPress={() => setPlanning(true)} /> : null}
+          </View>
+          {timeline.length ? <SubscriptionTimeline key={today} series={timeline} initialCharge={restoreCharge}
+            chargeTrigger={chargeTrigger} onOpen={onShowRenewalDate} /> : null}
         </View>
-        {timeline.length ? <SubscriptionTimeline key={today} series={timeline} initialCharge={restoreCharge}
-          chargeTrigger={chargeTrigger} onOpen={onShowRenewalDate} /> : null}
-      </View>
+      ) : null}
 
       {repeats}
       <Card className="overflow-hidden">
         <View className="gap-2 px-4 pb-3 pt-4 sm:px-5">
           <Text ref={reviewFocus.target('heading')} tabIndex={-1} accessibilityRole="header" aria-level={2}
-            className="text-lg font-semibold text-ink-900 dark:text-ink-50">Review subscriptions</Text>
-          <SegmentedControl options={filters} value={filter} onChange={(next) => {
+            className="text-lg font-semibold text-ink-900 dark:text-ink-50">{completeHistory ? 'Review subscriptions' : 'Saved subscriptions'}</Text>
+          <SegmentedControl options={completeHistory ? filters : filters.filter(({ value }) => value !== 'review')} value={visibleFilter} onChange={(next) => {
             setFilter(next);
             setExpanded(null);
             setConfirmAmount(null);
             setConfirmClear(null);
           }} />
-          {filter === 'review' && completeHistory ? (
+          {visibleFilter === 'review' ? (
             <Text className={subdued}>Check changed charges, flagged dates, and annual renewals in the next {ANNUAL_RENEWAL_REVIEW_DAYS} days.</Text>
           ) : null}
         </View>
-        {filter === 'review' && canRestoreAnnual ? (
+        {visibleFilter === 'review' && canRestoreAnnual ? (
           <Button label="Restore reviewed annual dates" variant="ghost" className="ml-4 self-start" onPress={onRestoreAnnual} />
         ) : null}
-        {filter === 'review' && agenda.rows.some(({ priceReviewed }) => priceReviewed) ? (
+        {visibleFilter === 'review' && agenda.rows.some(({ priceReviewed }) => priceReviewed) ? (
           <Button ref={reviewFocus.target('restore-prices')} label="Restore reviewed amount changes" variant="ghost" className="ml-4 self-start"
             onPress={() => { reviewFocus.request('heading'); onRestorePrices(); }} />
         ) : null}
-        {!visible.length ? (
+        {completeHistory && !visible.length ? (
           <View className="items-start gap-2 px-4 pb-4 sm:px-5">
             <Text className={subdued}>
-              {filter === 'review' ? completeHistory ? 'No subscriptions need review.' : 'Refresh payment history to review subscriptions.'
-                : filter === 'ended' ? 'No subscriptions have ended.' : 'No active subscriptions.'}
+              {visibleFilter === 'review' ? 'No subscriptions need review.'
+                : visibleFilter === 'ended' ? 'No subscriptions have ended.' : 'No active subscriptions.'}
             </Text>
-            {filter === 'review' && active.length ? <Button label="View active subscriptions" variant="secondary" onPress={() => setFilter('active')} /> : null}
+            {visibleFilter === 'review' && active.length ? <Button label="View active subscriptions" variant="secondary" onPress={() => setFilter('active')} /> : null}
           </View>
         ) : null}
         {visible.map(({ bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed }) => {

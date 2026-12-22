@@ -20,7 +20,7 @@ const modules = {
   './overview/MonthlyCards': { LeafContours: 'LeafContours' },
   react: { useState: (initial) => [initial, () => {}] },
   '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
-  '../lib/theme': { useTheme: () => ({ colors: {} }) }, './billCalendarView': { billScheduleStatus }, './ui': { Money: 'Money' },
+  '../lib/theme': { useTheme: () => ({ colors: {} }) }, './billCalendarView': { billScheduleStatus }, './ui': { Button: 'Button', Money: 'Money' },
 };
 const components = {};
 new Function('require', 'exports', outputText)((name) => {
@@ -31,19 +31,24 @@ new Function('require', 'exports', outputText)((name) => {
 function summary({ trackedCount = 1, count = 2, historyStatus, days = 14 }) {
   const selections = [];
   const buttons = [];
+  let retry;
+  let retries = 0;
+  let region;
   function visit(value) {
     if (typeof value === 'string' || typeof value === 'number') return String(value);
     if (Array.isArray(value)) return value.map(visit).join('');
     if (!value?.props) return '';
     if (typeof value.type === 'function') return visit(value.type(value.props));
     if (value.type === 'Pressable') buttons.push(value.props);
+    if (value.type === 'Button' && value.props.label === 'Try again') retry = value.props.onPress;
+    if (value.props.accessibilityLiveRegion) region = value.props;
     return visit(value.props.children);
   }
   const text = visit(components.BillSummary({
     historyStatus, days, count, trackedCount, start: '2026-12-21', end: '2027-01-03',
-    totals: count ? [{ currency: 'USD', amountCents: 4200 }] : [], onDays: (value) => selections.push(value),
+    totals: count ? [{ currency: 'USD', amountCents: 4200 }] : [], onDays: (value) => selections.push(value), onRetry: () => { retries++; },
   }));
-  return { text, buttons, selections };
+  return { text, buttons, selections, region, retry, get retries() { return retries; } };
 }
 
 test('the due summary shows amounts and a verified empty state with complete history', () => {
@@ -61,10 +66,13 @@ test('unverified history keeps date windows usable and labels visible tracked re
     ['unavailable', 'Payment history unavailable'],
   ]) {
     for (const days of [7, 14, 30]) {
-      const { text, buttons, selections } = summary({ historyStatus, days });
+      const { text, buttons, selections, region } = summary({ historyStatus, days });
       assert.ok(text.includes(message));
+      assert.match(text, /Upcoming schedules/);
       assert.match(text, /1 scheduled reminder/);
-      assert.doesNotMatch(text, /\$|No payments due|1 tracked|1 estimated/);
+      assert.doesNotMatch(text, /\$|No payments due|Due soon|1 tracked|1 estimated/);
+      assert.equal(region.accessibilityLiveRegion, 'polite');
+      assert.equal(region['aria-live'], 'polite');
       assert.deepEqual(buttons.map((button) => button.accessibilityLabel), ['Next 7 days', 'Next 14 days', 'Next 30 days']);
       assert.deepEqual(buttons.map((button) => button.accessibilityState.selected), [7, 14, 30].map((length) => length === days));
       buttons.forEach((button) => button.onPress());
@@ -73,6 +81,12 @@ test('unverified history keeps date windows usable and labels visible tracked re
     const empty = summary({ historyStatus, count: 0, trackedCount: 0 });
     assert.ok(empty.text.includes(message));
     assert.doesNotMatch(empty.text, /\$|No payments due|0 scheduled reminders/);
+    if (historyStatus === 'unavailable') {
+      empty.retry();
+      assert.equal(empty.retries, 1);
+    } else {
+      assert.equal(empty.retry, undefined);
+    }
   }
 });
 

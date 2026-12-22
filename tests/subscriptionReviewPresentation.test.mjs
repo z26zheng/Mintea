@@ -132,6 +132,23 @@ test('a first visit surfaces payment evidence, while tracked subscriptions keep 
   assert.match(first.render({ firstVisit: true, savings: { ...savings, estimates: undefined } }).text, /No subscriptions tracked/);
 });
 
+test('unverified subscription history keeps saved plans accessible without empty or aggregate claims', () => {
+  const ui = reviewer();
+  const verified = ui.render();
+  assert.equal(verified.find('SegmentedControl').value, 'review');
+  const checking = ui.render({ complete: false });
+  assert.match(checking.text, /Saved subscriptions.*Annual music.*Scheduled/);
+  assert.doesNotMatch(checking.text, /Next 12 months|No subscriptions|Refresh payment history/);
+  assert.deepEqual(checking.find('SegmentedControl').options,
+    [{ value: 'active', label: 'Active' }, { value: 'ended', label: 'Ended' }]);
+  assert.equal(checking.find('SegmentedControl').value, 'active');
+  checking.find('SegmentedControl').onChange('ended');
+  assert.doesNotMatch(ui.render({ complete: false }).text, /No subscriptions have ended/);
+  const firstVisit = reviewer().render({ complete: false, firstVisit: true });
+  assert.doesNotMatch(firstVisit.text, /No subscriptions/);
+  assert.ok(firstVisit.find('Button', 'Manage existing bills'));
+});
+
 test('compact subscription rows keep the due amount and date together below the schedule name', () => {
   for (const compact of [true, false]) {
     const page = reviewer({ compact }).render();
@@ -166,8 +183,8 @@ test('a changed schedule requires confirming the currently displayed charge and 
 test('incomplete or overlapping data withholds the total and does not offer an uncertain amount adoption', () => {
   const uncertain = reviewer();
   const partial = { complete: false };
-  assert.match(uncertain.render(partial).text, /Complete payment history is needed/);
-  assert.doesNotMatch(uncertain.render(partial).text, /\$120\.00/);
+  assert.match(uncertain.render(partial).text, /Saved subscriptions/);
+  assert.doesNotMatch(uncertain.render(partial).text, /Next 12 months|\$120\.00/);
   uncertain.render(partial).find('Pressable').onPress();
   assert.equal(uncertain.render(partial).find('Button', 'Review new amount'), undefined);
   const overlap = reviewer({ initialExpanded: 'annual' });

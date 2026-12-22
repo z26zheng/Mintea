@@ -18,7 +18,7 @@ import {
 import { useTheme } from '../lib/theme';
 import { LeafContours } from './overview/MonthlyCards';
 import { billScheduleStatus, type BillHistoryStatus } from './billCalendarView';
-import { Money } from './ui';
+import { Button, Money } from './ui';
 
 export type BillActions = {
   isSaving: boolean;
@@ -85,7 +85,7 @@ const BILL_HISTORY_MESSAGES = {
   unavailable: 'Payment history unavailable',
 };
 
-export function BillSummary({ totals, start, end, count, trackedCount, days, historyStatus, onDays, headingRef }: {
+export function BillSummary({ totals, start, end, count, trackedCount, days, historyStatus, onDays, onRetry, headingRef }: {
   totals: { currency: string; amountCents: number }[];
   start: IsoDate;
   end: IsoDate;
@@ -94,15 +94,18 @@ export function BillSummary({ totals, start, end, count, trackedCount, days, his
   days: BillWindowDays;
   historyStatus: BillHistoryStatus;
   onDays: (days: BillWindowDays) => void;
+  onRetry: () => void;
   headingRef?: Ref<Text>;
 }) {
   return (
     <View className="overflow-hidden rounded-[22px] bg-[#0A4937] p-4 sm:p-6">
       <LeafContours />
       <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-3">
-        <View className="min-w-0 max-w-full grow gap-1.5" accessibilityLiveRegion="polite">
+        <View className="min-w-0 max-w-full grow gap-1.5" accessibilityLiveRegion="polite" aria-live="polite">
           <View className="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
-            <Text ref={headingRef} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-base font-semibold text-white">Due soon</Text>
+            <Text ref={headingRef} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-base font-semibold text-white">
+              {historyStatus === 'ready' ? 'Due soon' : 'Upcoming schedules'}
+            </Text>
             <Text className="text-sm tabular-nums text-[#CBECDD]">{formatShortDate(start)} – {formatShortDate(end)}</Text>
           </View>
           {historyStatus !== 'ready' ? (
@@ -113,6 +116,7 @@ export function BillSummary({ totals, start, end, count, trackedCount, days, his
                   {trackedCount} {trackedCount === 1 ? 'scheduled reminder' : 'scheduled reminders'}
                 </Text>
               ) : null}
+              {historyStatus === 'unavailable' ? <Button label="Try again" variant="secondary" className="mt-1 self-start" onPress={onRetry} /> : null}
             </>
           ) : count === 0 ? (
             <Text className="text-xl font-semibold tracking-tight text-white">No payments due</Text>
