@@ -15,7 +15,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context);
 } });
-const { readBalanceHistoryCsv, prepareBalanceHistoryChanges } = await import(new URL('balanceHistory.ts', directory));
+const { readBalanceHistoryCsv, previewBalanceHistoryCsv, prepareBalanceHistoryChanges } = await import(new URL('balanceHistory.ts', directory));
 hooks.deregister();
 
 const csv = 'Date,Balance,Currency\n2026-10-11,22.48,CAD\n2026-10-12,0,CAD\n2026-10-13,-1.25,CAD\n2026-10-14,11.09,CAD';
@@ -27,6 +27,22 @@ const snapshots = [
   { date: '2026-10-14', balanceCents: -2000 },
 ];
 const preview = { file: 'card.csv', changes: prepareBalanceHistoryChanges(readBalanceHistoryCsv(csv, account, today), snapshots) };
+
+test('international balance CSVs keep exact debt signs and ask before interpreting ambiguous amounts', () => {
+  const file = 'Date;Balance;Currency\n2026-10-09;12,350;CAD';
+  const pending = previewBalanceHistoryCsv(file, account, today);
+  assert.deepEqual(pending.choice, { line: 2, field: 'balance', raw: '12,350', point: '12350', comma: '12.35' });
+  assert.equal(pending.snapshots, null);
+  assert.throws(() => readBalanceHistoryCsv(file, account, today), /Choose a number format/);
+  assert.equal(readBalanceHistoryCsv(file, account, today, 'decimal-point')[0].balanceCents, -1235000);
+  assert.equal(readBalanceHistoryCsv(file, account, today, 'decimal-comma')[0].balanceCents, -1235);
+  const leadingZero = 'Date,Balance,Currency\n2026-10-09,"0,250",CAD';
+  assert.equal(readBalanceHistoryCsv(leadingZero, account, today)[0].balanceCents, -25);
+  assert.throws(() => readBalanceHistoryCsv(leadingZero, account, today, 'decimal-point'), /CSV record 2/);
+  const comma = 'Date\tBalance\tCurrency\n2026-10-09\t−1.240,80\tCAD';
+  assert.equal(readBalanceHistoryCsv(comma, account, today)[0].balanceCents, 124080);
+  assert.throws(() => readBalanceHistoryCsv(file.replace('12,350', '12,355'), account, today, 'decimal-comma'), /two decimal/);
+});
 
 test('history parsing and selection preserve signed debt, credit and zero, and leave other dates alone', () => {
   const initial = new Set();

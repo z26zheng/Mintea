@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
-import { parseCsvFile } from '../packages/core/src/domain/csvImport.ts';
+import { parseDelimitedCsvFile } from '../packages/core/src/domain/csvImport.ts';
 import * as holdings from '../packages/core/src/domain/holdings.ts';
 
 const csv = 'Name,Asset class,Quantity,Unit price,Price date,Symbol,Alternate symbol\n' +
@@ -18,6 +18,7 @@ function compile(path) {
 }
 
 const loadImport = compile('components/holdings/HoldingImport.tsx');
+const loadFormat = compile('components/CsvNumberFormat.tsx');
 const loadFocus = compile('lib/useInlineFocus.ts');
 
 function workflow(platform = 'web', eligibleAccounts = accounts) {
@@ -59,13 +60,14 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
     },
     '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
     'expo-crypto': { randomUUID: () => 'receipt' },
-    '@mintea/core': { ...holdings, parseCsvFile },
+    '@mintea/core': { ...holdings, parseDelimitedCsvFile },
     '@mintea/core/domain/holdings': holdings,
     '@mintea/core/db/holdings': { reviewInvestmentHoldingImport(_, input) {
       requests.push(input);
       return new Promise((complete) => { resolve = complete; });
     } },
     '../SceneModal': { SceneModal: 'SceneModal' },
+    '../CsvNumberFormat': {},
     '../../lib/pickCsvFile': { pickCsvFile: async () => pickedFile },
     '../../lib/saveFile': { saveTextFile: async () => {} },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -76,6 +78,7 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
   const load = (code, exports) => code((id) => modules[id], exports, platform === 'web' ? document : nativeDocument,
     (callback) => { frames.set(++frameId, callback); return frameId; }, (id) => frames.delete(id));
   load(loadFocus, modules['../../lib/useInlineFocus']);
+  load(loadFormat, modules['../CsvNumberFormat']);
   const exports = {};
   load(loadImport, exports);
 
@@ -133,6 +136,30 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
     },
   };
 }
+
+test('the number choice gates the review and expires on a replacement file', async () => {
+  const flow = workflow('web', accounts.slice(0, 1));
+  const file = { name: 'broker.csv', text: 'Name;Quantity;Price;Price date;Asset class\nFund;0,250;12,375;2026-12-20;ETF' };
+  await flow.file();
+  await flow.replace(file);
+  const step = flow.render();
+  assert.equal(step.group, 'CSV number format');
+  assert.equal(step.button('Review import').disabled, true);
+  step.button('Review import').onPress();
+  assert.equal(flow.requests.length, 0);
+  await new Promise(setImmediate);
+  step.choice('radio', 'Decimal point').onPress();
+  assert.equal(flow.render().button('Review import').disabled, true);
+  flow.render().choice('radio', 'Decimal comma').onPress();
+  assert.equal(flow.render().button('Review import').disabled, false);
+  await flow.replace(file);
+  assert.equal(flow.render().button('Review import').disabled, true);
+  flow.render().choice('radio', 'Decimal comma').onPress();
+  flow.render().button('Review import').onPress();
+  assert.equal(flow.requests[0].rows[0].quantity_micros, 250000);
+  assert.equal(flow.requests[0].rows[0].unit_price_micros, 12375000);
+  await flow.finish();
+});
 
 test('a replacement holdings CSV needs a fresh destination and focuses its chooser', async () => {
   for (const platform of ['web', 'ios', 'android']) {

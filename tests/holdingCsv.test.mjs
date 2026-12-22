@@ -1,12 +1,44 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseCsvFile } from '../packages/core/src/domain/csvImport.ts';
-import { detectHoldingImportColumns, HOLDING_IMPORT_TEMPLATE, prepareHoldingImport } from '../packages/core/src/domain/holdings.ts';
+import { parseCsvFile, parseDelimitedCsvFile } from '../packages/core/src/domain/csvImport.ts';
+import { detectHoldingImportColumns, holdingValueCents, HOLDING_IMPORT_TEMPLATE, prepareHoldingImport } from '../packages/core/src/domain/holdings.ts';
 
 const date = '2026-12-21';
 const source = (text) => parseCsvFile(HOLDING_IMPORT_TEMPLATE + text);
 const prepare = (file, currency = 'USD') => prepareHoldingImport(file, detectHoldingImportColumns(file.grid[0]), currency, date);
+
+test('broker files never turn decimal shares into thousands without a format decision', () => {
+  for (const file of [
+    source('Fund,F,ETF,"0,250","12,375",2026-12-20,"2,80",EUR'),
+    parseDelimitedCsvFile('Name;Quantity;Price;Price date;Asset class\nFund;0,250;12,375;2026-12-20;ETF'),
+  ]) {
+    const columns = detectHoldingImportColumns(file.grid[0]);
+    const initial = prepare(file, 'EUR');
+    assert.deepEqual(initial.rows, []);
+    assert.deepEqual(initial.choice, { raw: '12,375', field: 'unit price', line: 2, point: '12375', comma: '12.375' });
+    const wrong = prepareHoldingImport(file, columns, 'EUR', date, 'decimal-point');
+    assert.equal(wrong.rows.length, 0);
+    assert.match(wrong.issues[0].message, /positive quantity/);
+    const parsed = prepareHoldingImport(file, columns, 'EUR', date, 'decimal-comma');
+    assert.deepEqual(parsed.issues, []);
+    const [row] = parsed.rows;
+    assert.equal(row.quantity_micros, 250000);
+    assert.equal(row.unit_price_micros, 12375000);
+    assert.equal(holdingValueCents(row.quantity_micros, row.unit_price_micros), 309);
+  }
+});
+
+test('one interpretation applies to every row and a decimal choice never rounds costs', () => {
+  const file = source('Fund,F,stock,"1,234",32,2025-02-03,,USD');
+  const columns = detectHoldingImportColumns(file.grid[0]);
+  assert.equal(prepareHoldingImport(file, columns, 'USD', date, 'decimal-point').rows[0].quantity_micros, 1234000000);
+  assert.equal(prepareHoldingImport(file, columns, 'USD', date, 'decimal-comma').rows[0].quantity_micros, 1234000);
+  const mixed = source('Fund,F,stock,"1,25",34.56,2025-02-03,,USD');
+  assert.match(prepare(mixed).issues[0].message, /unit price/);
+  const invalid = source('Fund,F,stock,1,32,2025-02-03,"12,375",USD');
+  assert.match(prepareHoldingImport(invalid, columns, 'USD', date, 'decimal-comma').issues[0].message, /cost basis/);
+});
 
 test('the template maps all columns without containing a position to import', () => {
   const template = source('');

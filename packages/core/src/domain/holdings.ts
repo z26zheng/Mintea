@@ -1,4 +1,5 @@
-import { csvAmountHeaderCurrency, csvCurrencySymbolsMatch, matchesCsvAmountHeader } from '@mintea/core/domain/csvImport';
+import { csvAmountHeaderCurrency, csvCurrencySymbolsMatch, matchesCsvAmountHeader, type CsvAmountFormat } from '@mintea/core/domain/csvImport';
+import { csvDecimal, csvNumberFormat, type CsvNumberChoice } from '@mintea/core/domain/csvNumbers';
 import { formatExactMoney } from '@mintea/core/domain/money';
 import type { AccountRow, HoldingAssetClass, InvestmentHoldingPriceRow, InvestmentHoldingRow, InvestmentOpenLot, InvestmentOpenLotPosition } from '../types/database';
 
@@ -419,11 +420,13 @@ export function detectHoldingImportColumns(header: readonly string[]): HoldingIm
   return mapping;
 }
 
-export function prepareHoldingImport(source: HoldingImportGrid, mapping: HoldingImportMapping, currency: string, today: string) {
+export function prepareHoldingImport(
+  source: HoldingImportGrid, mapping: HoldingImportMapping, currency: string, today: string, format?: CsvAmountFormat,
+) {
   const [headers, ...data] = source.grid;
   const rows: HoldingImportRow[] = [];
   const issues: { line: number; message: string }[] = [];
-  const fail = (problem: string) => ({ rows, issues, problem });
+  const fail = (problem: string, choice: CsvNumberChoice | null = null) => ({ rows, issues, problem, choice });
   if (!headers || !data.length) return fail('Choose a CSV with a header and at least one holding.');
   if (data.length > MAX_HOLDING_IMPORT_ROWS || headers.length > MAX_HOLDING_IMPORT_COLUMNS) {
     return fail(`Choose a CSV with up to ${MAX_HOLDING_IMPORT_ROWS} holdings and ${MAX_HOLDING_IMPORT_COLUMNS} columns.`);
@@ -443,6 +446,16 @@ export function prepareHoldingImport(source: HoldingImportGrid, mapping: Holding
     return labels.some((code) => code !== currency) || !csvCurrencySymbolsMatch(symbols, currency) ? [{ key, label }] : [];
   });
 
+  const numericColumns = HOLDING_IMPORT_FIELDS.filter(({ key }) =>
+    (key === 'quantity_micros' || key === 'unit_price_micros' || key === 'cost_basis_cents') && mapping[key] !== undefined);
+  const { choice, detected } = csvNumberFormat(data.flatMap((cells, index) => numericColumns.map(({ key, label }) => ({
+    field: label.toLowerCase(), raw: cells[mapping[key]!] ?? '', line: source.lines[index + 1] ?? index + 2,
+  }))));
+  if (choice && !format) {
+    issues.push({ line: choice.line, message: 'Choose the number format for ' + choice.field + '.' });
+    return fail('Choose the number format before reviewing this file.', choice);
+  }
+  const number = (raw: string) => csvDecimal(raw, format ?? detected) ?? '';
   data.forEach((cells, index) => {
     const line = source.lines[index + 1] ?? index + 2;
     const cell = (key: HoldingImportField) => (cells[mapping[key] ?? -1] ?? '').trim();
@@ -450,11 +463,11 @@ export function prepareHoldingImport(source: HoldingImportGrid, mapping: Holding
     const ticker = cell('ticker').toUpperCase() || null;
     const asset = cell('asset_class').toLowerCase().replace(/\s+/g, ' ');
     const asset_class = Object.hasOwn(assetClassAliases, asset) ? assetClassAliases[asset] : undefined;
-    const quantity_micros = parseHoldingMicros(cell('quantity_micros'));
-    const unit_price_micros = parseHoldingMicros(cell('unit_price_micros'));
+    const quantity_micros = parseHoldingMicros(number(cell('quantity_micros')));
+    const unit_price_micros = parseHoldingMicros(number(cell('unit_price_micros')));
     const price_as_of = cell('price_as_of');
     const basis = cell('cost_basis_cents');
-    const cost_basis_cents = basis ? parseHoldingDecimal(basis, 2) : null;
+    const cost_basis_cents = basis ? parseHoldingDecimal(number(basis), 2) : null;
     const rowCurrency = cell('currency').toUpperCase() || currency;
     const mismatchedAmount = mismatchedAmounts.find(({ key }) => cell(key) !== '');
     let message: string | null = null;
@@ -480,7 +493,7 @@ export function prepareHoldingImport(source: HoldingImportGrid, mapping: Holding
       issues.push({ line, message: 'The position value exceeds the supported amount.' });
     }
   });
-  return { rows, issues, problem: null };
+  return { rows, issues, problem: null, choice };
 }
 
 function groupHoldings<T>(positions: readonly T[], keyOf: (position: T) => string | null) {

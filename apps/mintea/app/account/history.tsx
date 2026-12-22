@@ -16,12 +16,14 @@ import {
   manualAccountContribution,
   parseManualAccountAmount,
   prepareBalanceHistoryChanges,
+  previewBalanceHistoryCsv,
   profileQuery,
-  readBalanceHistoryCsv,
   saveManualBalanceHistory,
   type AccountRow,
   type BalanceHistoryChange,
   type BalanceSnapshot,
+  type CsvAmountFormat,
+  type CsvNumberChoice,
 } from '@mintea/core';
 
 import { BalanceHistorySummary } from '../../components/accounts/BalanceHistorySummary';
@@ -29,12 +31,13 @@ import { BalanceImportReview, type CsvPreview } from '../../components/accounts/
 import { BalanceDateComparison } from '../../components/accounts/BalanceDateComparison';
 import { BalanceSnapshotValue } from '../../components/accounts/BalanceSnapshotValue';
 import { BillDateInput } from '../../components/BillDateInput';
+import { CsvNumberFormat } from '../../components/CsvNumberFormat';
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, EmptyState, ErrorNotice, Field, Loading, ModalHeader, Money, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { focusReturnedControl, type FocusTargets } from '../../lib/modalRouteFocus';
-import { canPickCsvFiles, pickCsvFile } from '../../lib/pickCsvFile';
+import { canPickCsvFiles, pickCsvFile, type PickedCsvFile } from '../../lib/pickCsvFile';
 import { useDraftExit } from '../../components/useDraftExit';
 import { useInlineFocus } from '../../lib/useInlineFocus';
 import { normalizeOpeningBalance } from '../../lib/manualAccountEntry';
@@ -43,6 +46,7 @@ import { useDismiss } from '../../lib/useDismiss';
 const PAGE_SIZE = 20;
 
 type Editor = { date: string; amount: string; original?: BalanceSnapshot };
+type PendingFile = { file: PickedCsvFile; sample: CsvNumberChoice; format?: CsvAmountFormat };
 
 function AccountHistoryScreen() {
   const { id, add } = useLocalSearchParams<{ id?: string; add?: string }>();
@@ -94,6 +98,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   const [editor, setEditor] = useState<Editor | null>(() => startAdd && canManage ? { date: '', amount: '' } : null);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [preview, setPreview] = useState<CsvPreview | null>(null);
+  const [pendingFile, setPendingFile] = useState<PendingFile | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
   const [reloading, setReloading] = useState(false);
   const [readingFile, setReadingFile] = useState(false);
@@ -129,22 +134,22 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
 
   const busy = save.isPending || readingFile || reloading;
   const exit = useDraftExit({
-    dirty: Boolean(preview || (editor && (editor.original
+    dirty: Boolean(preview || pendingFile || (editor && (editor.original
       ? !unchanged
       : editor.date || editor.amount))),
     busy, dismiss,
-    message: preview ? 'The file preview will close. No balances will be imported.' : 'Your unsaved snapshot will be cleared.',
+    message: preview || pendingFile ? 'The file preview will close. No balances will be imported.' : 'Your unsaved snapshot will be cleared.',
     onSave: editor && canEdit ? saveEntry : undefined,
   });
 
   useEffect(() => {
-    if (Platform.OS !== 'web' || editor || preview || busy || !returnFocus.current) return;
+    if (Platform.OS !== 'web' || editor || preview || pendingFile || busy || !returnFocus.current) return;
     const target = returnFocus.current;
     returnFocus.current = null;
     if (!focused) return;
     const frame = requestAnimationFrame(() => { focusReturnedControl(target); });
     return () => cancelAnimationFrame(frame);
-  }, [busy, editor, focused, preview]);
+  }, [busy, editor, focused, preview, pendingFile]);
 
   function startEditor(original?: BalanceSnapshot, opener?: unknown) {
     if (!canEdit || requestInFlight.current || readingFile) return;
@@ -155,6 +160,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
       };
     }
     setPreview(null);
+    setPendingFile(null);
     setEditorError(null);
     setFileError(null);
     setStatus(null);
@@ -203,23 +209,30 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
     }]);
   }
 
-  async function chooseFile() {
-    if (!canEdit || readingFile || requestInFlight.current) return;
-    if (Platform.OS === 'web') {
+  async function chooseFile(pending?: PendingFile) {
+    if (!canEdit || busy || requestInFlight.current) return;
+    if (!pending && Platform.OS === 'web') {
       returnFocus.current = { opener: fileButton.current, fallback: () => fileButton.current ?? snapshotsHeading.current };
     }
-    page.request('file');
+    const origin = page.captureOrigin();
     setReadingFile(true);
     setFileError(null);
     setStatus(null);
     save.reset();
     try {
-      const picked = await pickCsvFile();
-      if (!picked) { page.cancel(); return; }
+      const picked = pending?.file ?? await pickCsvFile();
+      if (!picked) return;
       const latest = csvContext.current;
       if (!latest.canEdit) throw new Error('Could not verify the calendar and balance history. Try the file again after refreshing.');
-      const incoming = readBalanceHistoryCsv(picked.text, account, latest.today);
-      setPreview({ file: picked.name, changes: prepareBalanceHistoryChanges(incoming, latest.snapshots) });
+      const incoming = previewBalanceHistoryCsv(picked.text, account, latest.today, pending?.format);
+      if (incoming.choice) {
+        page.request('format', origin);
+        setPendingFile({ file: picked, sample: incoming.choice });
+        return;
+      }
+      page.request('file', origin);
+      setPendingFile(null);
+      setPreview({ file: picked.name, changes: prepareBalanceHistoryChanges(incoming.snapshots, latest.snapshots) });
       setPreviewRevision((revision) => revision + 1);
     } catch (error) {
       page.cancel();
@@ -319,6 +332,18 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
                     <Button label={editor.original ? 'Save correction' : sameDate ? 'Review correction' : 'Save snapshot'}
                       onPress={saveEntry} loading={save.isPending} disabled={!canEdit || busy || unchanged || unchangedNew} />
                     <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => exit.confirmReset(() => { setEditor(null); save.reset(); })} />
+                  </View>
+                ) : pendingFile ? (
+                  <View className="gap-3">
+                    <Text ref={page.target('format')} tabIndex={-1} accessibilityRole="header" aria-level={3}
+                      className="text-base font-semibold text-ink-900 dark:text-ink-50">Check the number format</Text>
+                    <Text selectable className="text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{pendingFile.file.name}</Text>
+                    <CsvNumberFormat sample={pendingFile.sample} selected={pendingFile.format} disabled={busy}
+                      onChange={(format) => { setPendingFile({ ...pendingFile, format }); setFileError(null); }} />
+                    <Button label="Review snapshots" onPress={() => void chooseFile(pendingFile)}
+                      disabled={busy || !pendingFile.format || !canEdit} />
+                    <Button label="Cancel" variant="ghost" disabled={busy}
+                      onPress={() => exit.confirmReset(() => { setPendingFile(null); setFileError(null); })} />
                   </View>
                 ) : !preview ? (
                   <View className="gap-2">

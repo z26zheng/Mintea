@@ -1,4 +1,5 @@
-import { parseCsv } from './csvImport';
+import { parseDelimitedCsvFile, type CsvAmountFormat } from './csvImport';
+import { csvDecimal, csvNumberFormat } from './csvNumbers';
 import { isValidIsoDate, type IsoDate } from './dates';
 import { manualAccountContribution, parseManualAccountAmount } from './manualAccounts';
 
@@ -15,8 +16,21 @@ export function readBalanceHistoryCsv(
   source: string,
   account: { currency: string; is_asset: boolean },
   today: IsoDate,
+  format?: CsvAmountFormat,
 ): BalanceSnapshot[] {
-  const [head, ...rows] = parseCsv(source);
+  const result = previewBalanceHistoryCsv(source, account, today, format);
+  if (result.choice) throw new Error('CSV record ' + result.choice.line + ' · Choose a number format for the balance.');
+  return result.snapshots;
+}
+
+export function previewBalanceHistoryCsv(
+  source: string,
+  account: { currency: string; is_asset: boolean },
+  today: IsoDate,
+  format?: CsvAmountFormat,
+) {
+  const { grid, lines } = parseDelimitedCsvFile(source);
+  const [head, ...rows] = grid;
   const columns = head?.map((cell) => cell.trim().toLowerCase()) ?? [];
   const [dateIndex, balanceIndex, currencyIndex] = ['date', 'balance', 'currency']
     .map((name) => columns.indexOf(name)) as [number, number, number];
@@ -27,9 +41,14 @@ export function readBalanceHistoryCsv(
     throw new Error('Include between 1 and 500 snapshots in the CSV.');
   }
 
+  const { choice, detected } = csvNumberFormat(rows.map((row, index) => ({
+    field: 'balance', raw: row[balanceIndex] ?? '', line: lines[index + 1] ?? index + 2,
+  })));
+  if (choice && !format) return { choice, snapshots: null };
+
   const seen = new Set<IsoDate>();
-  return rows.map((row, index) => {
-    const message = (problem: string) => new Error('CSV record ' + (index + 2) + ' · ' + problem);
+  const snapshots = rows.map((row, index) => {
+    const message = (problem: string) => new Error('CSV record ' + (lines[index + 1] ?? index + 2) + ' · ' + problem);
     const date = row[dateIndex]?.trim() ?? '';
     if (row.length !== 3 || !isHistoricalBalanceDate(date, today)) {
       throw message('Enter a date before today as YYYY-MM-DD.');
@@ -37,12 +56,13 @@ export function readBalanceHistoryCsv(
     if (row[currencyIndex]?.trim().toUpperCase() !== account.currency) {
       throw message('Use ' + account.currency + ', the selected account currency.');
     }
-    const amount = parseManualAccountAmount(row[balanceIndex] ?? '');
+    const amount = parseManualAccountAmount(csvDecimal(row[balanceIndex] ?? '', format ?? detected) ?? '');
     if (amount === null) throw message('Enter a balance with up to two decimal places.');
     if (seen.has(date)) throw message('Include only one balance per date.');
     seen.add(date);
     return { date, balanceCents: manualAccountContribution(amount, account.is_asset) };
   }).sort((a, b) => b.date.localeCompare(a.date));
+  return { choice: null, snapshots };
 }
 
 export function prepareBalanceHistoryChanges(

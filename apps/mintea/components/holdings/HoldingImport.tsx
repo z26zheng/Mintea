@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { randomUUID } from 'expo-crypto';
-import { formatHoldingMicros, formatHoldingMoney, holdingValueCents, parseCsvFile, type AccountRow, type MinteaClient } from '@mintea/core';
+import { formatHoldingMicros, formatHoldingMoney, holdingValueCents, parseDelimitedCsvFile, type AccountRow, type CsvAmountFormat, type MinteaClient } from '@mintea/core';
 import { reviewInvestmentHoldingImport } from '@mintea/core/db/holdings';
 import {
   detectHoldingImportColumns, HOLDING_IMPORT_FIELDS, HOLDING_IMPORT_TEMPLATE, MAX_HOLDING_IMPORT_COLUMNS,
@@ -10,6 +10,7 @@ import {
   type HoldingImportReview, type HoldingImportRow, type HoldingImportStatus,
 } from '@mintea/core/domain/holdings';
 
+import { CsvNumberFormat } from '../CsvNumberFormat';
 import { SceneModal } from '../SceneModal';
 import { pickCsvFile } from '../../lib/pickCsvFile';
 import { saveTextFile } from '../../lib/saveFile';
@@ -18,7 +19,7 @@ import { useInlineFocus } from '../../lib/useInlineFocus';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Button, Card, ErrorNotice, ModalHeader } from '../ui';
 
-type Source = ReturnType<typeof parseCsvFile> & { name: string };
+type Source = ReturnType<typeof parseDelimitedCsvFile> & { name: string };
 type Reviewed = { accountId: string; currency: string; result: HoldingImportReview; requestId: string };
 type Action = 'file' | 'template' | 'preview' | 'confirm';
 type Chooser = 'account' | HoldingImportField;
@@ -125,6 +126,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   const [discardAsked, setDiscardAsked] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
   const [mapping, setMapping] = useState<HoldingImportMapping>({});
+  const [numberFormat, setNumberFormat] = useState<CsvAmountFormat>();
   const [review, setReview] = useState<Reviewed | null>(null);
   const [completed, setCompleted] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -137,8 +139,8 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   const navigation = useInlineFocus<Chooser | 'keep'>();
   const current = accounts.find(({ id }) => id === accountId);
   const currency = current?.currency;
-  const prepared = useMemo(() => source && currency ? prepareHoldingImport(source, mapping, currency, today) : null,
-    [currency, mapping, source, today]);
+  const prepared = useMemo(() => source && currency ? prepareHoldingImport(source, mapping, currency, today, numberFormat) : null,
+    [currency, mapping, source, today, numberFormat]);
   const mappingValid = !!prepared && !prepared.problem && !prepared.issues.length && prepared.rows.length > 0;
   const confirmed = review && current?.id === review.accountId && currency === review.currency && mappingValid &&
     review.result.rows.length === prepared?.rows.length && review.result.rows.every((row, index) => row.line === prepared.rows[index]?.line)
@@ -199,7 +201,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
     const opener = navigation.captureOrigin();
     const file = await pickCsvFile();
     if (!file) return;
-    const parsed = parseCsvFile(file.text);
+    const parsed = parseDelimitedCsvFile(file.text);
     if (parsed.grid.length < 2 || !parsed.grid[0]?.length) throw new Error('Choose a CSV with a header and at least one holding.');
     if (parsed.grid.length > MAX_HOLDING_IMPORT_ROWS + 1 || parsed.grid[0].length > MAX_HOLDING_IMPORT_COLUMNS) {
       throw new Error(`Choose a CSV with up to ${MAX_HOLDING_IMPORT_ROWS} holdings and ${MAX_HOLDING_IMPORT_COLUMNS} columns.`);
@@ -209,6 +211,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
       navigation.request('account', opener);
     }
     setSource({ ...parsed, name: file.name });
+    setNumberFormat(undefined);
     setMapping(detectHoldingImportColumns(parsed.grid[0]));
     setChooser(null);
     clearReview();
@@ -316,9 +319,19 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
                     {!current ? <Text className={body}>Choose a destination account for this CSV before reviewing the import.</Text> : null}
                     <Mapping source={source} mapping={mapping} open={chooser === 'account' ? null : chooser} disabled={Boolean(busy)}
                       openerRef={navigation.target} onToggle={toggleChooser}
-                      onChange={(next) => { setMapping(next); dismissChooser(); clearReview(); }} />
-                    {prepared?.problem ? <Text accessibilityLiveRegion="polite" className={body}>{prepared.problem}</Text> : null}
-                    {prepared?.issues.length ? (
+                      onChange={(next) => {
+                        if (next.quantity_micros !== mapping.quantity_micros || next.unit_price_micros !== mapping.unit_price_micros ||
+                            next.cost_basis_cents !== mapping.cost_basis_cents) setNumberFormat(undefined);
+                        setMapping(next);
+                        dismissChooser();
+                        clearReview();
+                      }} />
+                    {prepared?.choice ? (
+                      <CsvNumberFormat sample={prepared.choice} selected={numberFormat} disabled={Boolean(busy)}
+                        onChange={(next) => { setNumberFormat(next); setChooser(null); clearReview(); }} />
+                    ) : null}
+                    {prepared?.problem && !prepared.choice ? <Text accessibilityLiveRegion="polite" className={body}>{prepared.problem}</Text> : null}
+                    {prepared?.issues.length && !prepared.problem ? (
                       <View accessibilityLiveRegion="polite" className="gap-1 rounded-xl bg-amber-50 p-3 dark:bg-amber-950">
                         <Text className={label}>Correct {prepared.issues.length} {prepared.issues.length === 1 ? 'row' : 'rows'} before reviewing.</Text>
                         {prepared.issues.slice(0, 8).map(({ line, message }) => <Text key={line} className={body}>Line {line} · {message}</Text>)}
