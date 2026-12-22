@@ -1,248 +1,143 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
-Last updated: August 11, 2026
+Updated December 21, 2026. The Mintea column includes the current local branch
+and the [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation.
 
-Mintea is described in its own README as "a personal finance app in the mold of
-Monarch Money." This document checks that claim against the two products it will
-actually be compared to, and converts the difference into a build order.
+## Method and findings
 
-## Method
+We checked routes, query functions, migrations and a local synthetic household.
+[Monarch](https://www.monarch.com/) and [Rocket Money](https://www.rocketmoney.com/)
+were checked for their current feature claims. Older tier and pricing details
+below come from August research. Tier names do not imply that we tested a paid
+plan. A missing competitor feature here means it was absent from the reviewed
+evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
 
-Mintea's column is derived from the repository at commit `c4efb23` — the routes
-under `apps/mintea/app`, the queries in `packages/core`, and the nineteen
-migrations in `supabase/migrations` — rather than from
-[PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md). Reading the code rather than the
-roadmap caught two things the roadmap had wrong: self-service account deletion
-was listed as planned but had shipped, and monthly budgets shipped while this
-analysis was being written. Both are corrected in that document.
-
-The matrix compares Mintea against Monarch and Rocket Money only. Those are the
-two products it will actually be measured against — one is the feature
-benchmark, the other sets the free-tier floor — and a six-column matrix would be
-unreadable. The rest of the field is covered in *The wider field* below, which
-is about positioning rather than feature counts.
-
-Competitor rows come from vendor documentation and 2026 reviews. Where a
-capability could not be confirmed from a primary source it is recorded as absent
-rather than assumed, so the competitors' columns are conservative.
-
-A capability counts as shipped under the same rule the roadmap uses: reachable
-through a safe user experience, not merely present as a field or a table.
-
-## Summary
-
-Across 67 compared capabilities, Mintea ships 27, partially ships 7, and has no
-form of 33. Monarch ships 28 capabilities that Mintea has in no form at all.
-
-The distribution matters more than the total. Mintea is at or above parity on
-connectivity, accounts and net worth, and it is genuinely ahead on data
-correctness. Planning is where it is thinnest: of the ten budgeting, bill and
-goal capabilities compared, one exists. Monthly category budgets shipped in
-August 2026 and are the only planning capability Mintea has.
-
-| Domain | Shipped | Partial | Absent |
-|---|---|---|---|
-| A · Connectivity and data foundation | 5 | 2 | 1 |
-| B · Accounts and net worth | 6 | 0 | 0 |
-| C · Transactions | 7 | 3 | 3 |
-| D · Reports and insight | 4 | 0 | 4 |
-| E · Planning — budgets, bills, goals | 1 | 0 | 9 |
-| F · Investments | 0 | 0 | 4 |
-| G · Collaboration | 1 | 0 | 3 |
-| H · Engagement and platform | 1 | 2 | 4 |
-| I · Money-saving services | 0 | 0 | 4 |
-| J · Account security and portability | 2 | 0 | 1 |
-| **Total** | **27** | **7** | **33** |
-
-## Findings
-
-### Mintea is not a worse Monarch; it is one layer behind
-
-Almost everything shipped answers *is this number right?* — duplicate-account
-merging with a dry run, reversible transfer pairing, one-to-one overlap
-fingerprinting, import matching on date and amount rather than description,
-connection staleness reported even when Plaid returns success. Neither
-competitor markets any of this, and on the evidence available neither offers a
-guided duplicate merge at all.
-
-Monthly budgets are the first shipped feature that answers *what should I do?*
-instead, and they are one capability against Monarch's ten. Correctness is a
-real asset and not a product on its own: nobody pays for a clean ledger, they
-pay for what a clean ledger lets them decide.
-
-### Nothing brings a user back, and one missing job is why
-
-This finding used to read that Mintea sent nothing to anyone, ever. Most of that
-is now fixed: there is an in-app notification centre, connection-health and
-budget conditions that resolve themselves, family events, a durable email outbox
-with cross-channel dedup, and Resend delivery behind it.
-
-What is missing is the trigger. `notification-evaluate` and
-`notification-dispatch` both exist and nothing calls them on a schedule — there
-is still no `pg_cron` and no workflow cron in the repository. So conditions are
-evaluated when something happens to ask, and the outbox drains when something
-happens to drain it.
-
-The practical effect is unchanged from before, which is what makes it worth
-keeping as a finding: a user whose bank connection died still finds out by
-opening the app. The difference is that the remaining work is now one scheduled
-job rather than a package, which is why the build order puts it first.
-
-### Collaboration is half paid for, and the other half is bigger than it looks
-
-Every table carries `household_id`, and every RLS policy already gates on
-household membership — the deliberate cost the schema paid up front so that
-"partner sharing is a later feature rather than a migration that rewrites every
-RLS policy." That is the market Monarch built its business on, and Rocket Money
-puts account sharing behind Premium.
-
-P6.1 has since shipped: invitations with roles, per-account Family or Private
-visibility enforced by `current_visible_account_ids()`, and an atomic join. The
-schema foresight paid off exactly as intended.
-
-The estimate was still too low, and the part that remains is the part that was
-underestimated. A member who joins with existing data needs their household
-migrated and deduplicated, and P6.1 explicitly refuses to try — a populated
-household is turned away with *"Use the family migration flow instead."* So the
-feature currently serves only new signups, and the honest comparison for what is
-left is against P4 or P5 rather than against a screen.
-
-### Rocket Money is a services business, not a feature competitor
-
-Its premium value is concierge subscription cancellation, bill negotiation at a
-35–60% success fee, and credit bureau data. Those require staff on phones,
-carrier relationships and a bureau agreement. They are not engineering problems,
-and they are precisely why Rocket Money can afford to give the ledger away.
-
-Mintea should not chase them. What Rocket Money does set is a *free-tier floor* —
-subscription list, upcoming bills, credit score — and Mintea is below it today
-on the first two.
-
-### Monarch has moved twice since this roadmap was written
-
-Monarch Core absorbed a natural-language assistant, receipt scanning, and
-item-level Amazon and Target categorization. In April 2026 it added a second
-paid tier, Monarch Plus, carrying scenario forecasting, business and rental
-tracking, Morningstar fund analysis, and gains and losses with tax lots.
-
-Two consequences. Forecasting, filed here under "P9 — advanced planning and
-polish," is now a shipped competitor tier. And Mintea's deterministic-only
-stance on categorization is now a visible difference rather than a quiet one; it
-is defensible, but it has to be argued rather than left to look like a product
-that has not caught up.
+- **The ledger is broad.** Manual and linked accounts, real estate, transfer
+  pairing, duplicate review, tags, category groups and report breakdowns
+  provide a foundation. Verify posted totals, visibility and recovery before
+  widening automated delivery.
+- **Planning now spans several time horizons.** Recurring bills have a
+  calendar and payment evidence. Weekly review compares posted spending with the prior week, checks unusually large purchases against private history and shows upcoming bills. Monthly spending limits, savings goals and debt payoff scenarios are also free. Daily forecasts show
+  when projected cash could dip below zero. Keep the schedule inspectable
+  and make omissions clear when the history is incomplete.
+- **Service work has different prerequisites.** Assisted bill negotiation, credit data,
+  automatic transfers and assisted cancellation require partner agreements,
+  controls or staffing. Estimating a recurring charge does not cancel it.
+- **The current Mintea product is free.** Earlier subscription designs are
+  deferred. Neither account access nor roadmap sequencing depends on them.
 
 ## The matrix
 
-Mintea's status uses the roadmap's own vocabulary. For competitors, the tier
-name records where the capability sits: Monarch **Core** or **Plus**, Rocket
-Money **Free** or **Premium**.
+**Shipped** refers to earlier versions on main at `f19c439`. **Implemented**
+indicates working code in this development branch. **Partial** names the available
+subset. The comparison does not certify equivalent coverage or a public release.
 
 ### A · Connectivity and data foundation
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Bank aggregation | Shipped — Plaid only | Core — Plaid, Finicity and MX | Free |
+| Bank aggregation | Implemented — Plaid with owner review for split and transfer corrections | Core — Plaid, Finicity and MX | Free |
 | User-selectable data provider | **Absent** | Core — recommended default, alternates behind a `…` | Absent |
 | Plain-language connection errors | Shipped | Core | Free |
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
-| Guided duplicate-account merge | Shipped | No equivalent | No equivalent |
-| CSV import | Partial — web only | Core | Absent |
-| CSV export | Partial — web only | Core | Premium |
+| Guided duplicate-account merge | Implemented — owner review tied to records and settings, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
+| CSV import | Implemented — per-source checklist, header currency checks, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
+| CSV export | Implemented — account and date scope, browser download or system share sheet | Core | Premium |
 
 ### B · Accounts and net worth
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Manual accounts | Shipped | Core | Premium |
-| Net worth tracking | Shipped | Core | Premium |
-| Balance and net-worth history | Shipped | Core | Premium |
+| Manual accounts | Implemented — balances, dated history, statement comparison and 30-day recovery for eligible removals | Core | Premium |
+| Net worth tracking | Implemented — original balances plus an optional current estimate in 25 currencies using dated ECB rates | Core | Premium |
+| Balance and net-worth history | Implemented — recorded and carried dates, changes by account, two-date currency comparisons and links to source balances | Core | Premium |
 | Account grouping and visibility | Shipped | Core | Premium |
 | Credit utilization | Shipped | Core | Free |
-| Automatic property valuation | Shipped — RentCast | Core | Absent |
+| Automatic property valuation | Implemented — optional RentCast with consent | Core | Absent |
 
 ### C · Transactions
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Search and filters | Shipped | Core | Free |
+| Search and filters | Implemented — private saved searches, checked filters and original or split matches | Core | Free |
 | Custom category tree | Shipped | Core | Premium — 2 free |
 | Category group management | Shipped | Core | Premium |
 | Tags | Shipped | Core | Premium |
-| Transaction splits | Partial — fixed only | Core | Premium |
-| Categorization rules | Partial — exact match only | Core | Premium |
+| Transaction splits | Implemented — fixed, percentage and receipt items with revision checks | Core | Premium |
+| Categorization rules | Implemented — merchant, category, tag and flag actions with account, text, amount, currency and direction. Review proposed changes before applying them to history | Core | Premium |
 | Merchant normalization | Shipped | Core | Premium |
-| Transfer detection and pairing | Shipped | Core | Premium |
-| Bulk editing | Partial — tag add only | Core | Premium |
-| Review queue | Shipped | Core | Absent |
-| Receipt capture and attachments | **Absent** | Core — AI scan | Absent |
-| Item-level retail categorization | **Absent** | Core | Absent |
-| Learned auto-categorization | **Absent** — deterministic by choice | Core | Free |
+| Transfer detection and pairing | Implemented — reviewed pairing and unlinking with revision checks | Core | Premium |
+| Bulk editing | Implemented — reviewed batches and selective undo, including tag behavior and eligible review assignments | Core | Premium |
+| Review queue | Implemented — personal and assigned Family reviews, plus unusually high private purchases with earlier posted evidence | Core | Absent |
+| Receipt capture and attachments | Partial — private files, photos and reviewed on-device text on iOS. Android scanning disabled by default | Core — AI scan | Absent |
+| Item-level retail categorization | Partial — manual, pasted or scanned prices, category review, proportional tax and discount allocation | Core | Absent |
+| Learned auto-categorization | Partial — suggests categories after consistent private corrections. The reader decides whether to save | Core | Free |
 
 ### D · Reports and insight
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Income, spending, net cash flow, savings rate | Shipped | Core | Free |
+| Income, spending, net cash flow, savings rate | Implemented — summary evidence, net change by category and exact comparisons | Core | Free |
 | Category breakdown with drilldown | Shipped | Core | Premium |
 | Merchant and account breakdowns | Shipped | Core | Premium |
-| Tag-based reporting | **Absent** | Core | Absent |
-| Monthly trends and multi-period comparison | Shipped | Core | Premium |
-| Sankey cash-flow diagram | **Absent** | Core — web | Absent |
-| Saved reports and sharing | **Absent** | Core | Absent |
-| Customizable dashboard | **Absent** | Core | Premium |
+| Tag-based reporting | Implemented — filters, private tag caps and tagged statements | Core | Absent |
+| Monthly trends and multi-period comparison | Implemented — linked chart and entry selection, date comparisons and a spending calendar | Core | Premium |
+| Sankey cash-flow diagram | Implemented — interactive with supporting entries | Core — web | Absent |
+| Saved reports and sharing | Implemented locally — private views, withdrawable Family reports and locally rendered PNGs with optional amounts | Core | Absent |
+| Customizable dashboard | Implemented — per-reader card order, visibility and an Overview control to hide amounts, names and charts on this device | Core | Premium |
 
 ### E · Planning — budgets, bills, goals
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Category budgets | Shipped — transfers still inflate spend | Core | Premium |
-| Flex / non-category budgeting | **Absent** | Core | Absent |
-| Budget rollover and exclusion | **Absent** | Core | Premium |
-| Recurring stream detection | **Absent** | Core | Free — signature feature |
-| Upcoming bills list and calendar | **Absent** | Core | Free |
-| Expected-vs-actual matching, amount-change alerts | **Absent** | Core | Free |
-| Savings goals | **Absent** | Core | Premium |
-| Debt payoff planning | **Absent** | Core | Absent |
+| Category budgets | Implemented — grouped limits, reviewed resets, weekly pacing and posted credits | Core | Premium |
+| Flex / non-category budgeting | Implemented — flexible pool, fixed reserves, repeating targets, upcoming expenses by month, exact dates, private funding checks and refill estimates, opt-in in-app reminders, weekly plan, daily room through month end and independent tag caps | Core | Absent |
+| Budget rollover and exclusion | Implemented — reviewed carry and exclusions | Core | Premium |
+| Recurring stream detection | Implemented — history-based estimates | Core | Free — signature feature |
+| Upcoming bills list and calendar | Implemented — estimates, month-end schedules, optional read-only Family schedules and private credit card payment plans | Core | Free |
+| Expected-vs-actual matching, amount-change alerts | Partial — matching, past-due review, prioritized renewals, scheduled costs over 12 months, cancellation records, payment history across reviewed price changes and a projection over the next 12 months | Core | Free |
+| Savings goals | Implemented — private goals, deadline pacing, budget preview, linked balances, recurring reviews, retry-safe contributions, transfer receipts and opt-in Family contributions | Core | Premium |
+| Debt payoff planning | Implemented — single and multi-debt strategies, estimated time and interest saved against fixed minimums, and dated extra payments in daily cash flow | Core | Absent |
 | Automated savings transfers | **Absent** | Absent | Premium |
-| Forecasting and scenario modelling | **Absent** | Plus | Absent |
+| Forecasting and scenario modelling | Implemented — pooled and single-account forecasts, a test cushion on the first shortfall, a purchase test with alternative amounts and dates against a cash minimum, and dated scenario comparisons | Plus | Absent |
 
 ### F · Investments
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Holdings and securities | **Absent** | Core | Premium |
-| Allocation and performance | **Absent** | Core | Absent |
-| Fund analysis and diversification | **Absent** | Plus — Morningstar | Absent |
-| Gains, losses and tax lots | **Absent** | Plus | Absent |
+| Holdings and securities | Partial — recorded investment account values before positions are entered, manual positions and reviewed holdings CSV import | Core | Premium |
+| Allocation and performance | Partial — allocation, price and quantity changes, recorded values, Modified Dietz, time-weighted account returns and comparison to a user-entered total return over the same dates and currency | Core | Absent |
+| Fund analysis and diversification | Partial — combined exposure across accounts and class targets with a hypothetical deposit. No fund constituent data | Plus — Morningstar | Absent |
+| Gains, losses and tax lots | Partial — private journals reconcile recorded sales to selected whole or partial lots. Annual statement CSV and gains using recorded basis. Tax adjustments remain manual | Plus | Absent |
 
 ### G · Collaboration
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Partner / household sharing | Shipped — invitations, roles, per-account privacy | Core — unlimited | Premium |
-| Per-member transaction attribution | **Absent** — scoped in P6.4 | Core | Absent |
+| Partner / household sharing | Implemented — reviewed invitations, roles, private defaults for manual accounts and property, Family reader confirmation, owner-only sharing history and reviewed exit for eligible members without dependent records | Core — unlimited | Premium |
+| Per-member transaction attribution | Implemented — explicit attribution and personal filtering on shared accounts | Core | Absent |
 | Advisor / professional access | **Absent** — explicit P6 non-goal | Core — portal | Premium |
-| Business and rental tracking | **Absent** | Plus | Absent |
+| Business and rental tracking | Partial — income, expenses, uncategorized items and CSV for selected tags and currency | Plus | Absent |
 
 ### H · Engagement and platform
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
 | Web app | Shipped | Core | Premium |
-| iOS and Android apps | Partial — configured, not submitted | Core | Free |
-| Mobile home-screen widgets | **Absent** | Core | Premium |
-| Push notifications | **Absent** — no dependency installed | Core | Free |
-| Email digests | **Absent** | Core — weekly recap | Free |
-| Balance and spending alerts | Partial — conditions built, nothing schedules them | Core | Premium |
-| Natural-language assistant | **Absent** | Core | Absent |
+| iOS and Android apps | Partial — iOS 27 simulator verified a signed-in synthetic ledger and Android 16 emulator ran the sample in a local Release build. Physical device and store checks remain | Core | Free |
+| Mobile home-screen widgets | Implemented locally — static action widgets and shortcuts. Device checks pending | Core | Premium |
+| Push notifications | Implemented locally — device enrollment, per-topic preferences, generic alerts and receipt handling. Disabled by default | Core | Free |
+| Email digests | Partial — a generic opt-in reminder opens the private weekly review. Hosted dispatch pending | Core — weekly recap | Free |
+| Balance and spending alerts | Partial — owner thresholds, recipient budget alerts and a dispatch endpoint. Hosted schedule pending | Core | Free alerts for low balance and high credit spend |
+| Natural-language assistant | Partial — local questions, money in and out, daily and weekly rates, weekend comparisons, spending changes within a category or merchant, named merchant purchase counts and prior merchant highs with linked entries on web and mobile | Core | Rowan advertised, availability varies |
 
 ### I · Money-saving services
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Subscription cancellation concierge | Absent | Absent | Premium — signature feature |
-| Bill negotiation | Absent | Absent | Free to start, 35–60% success fee |
+| Subscription cancellation concierge | Self-service guide, records and a comparison of potential 12-month subscription savings. Users cancel with providers | Absent | Premium — signature feature |
+| Bill negotiation | Self-service comparison of rates, fees and promotions with a discussion guide | Absent | Free to start, 35–60% success fee |
 | Credit score | Absent | Absent | Free |
 | Full credit report | Absent | Absent | Premium — FICO 2, Experian |
 
@@ -250,160 +145,40 @@ Money **Free** or **Premium**.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Multi-factor authentication | **Absent** | Core | Free |
-| Self-service account deletion | Shipped | Core | Free |
-| Full data export | Shipped — web | Core | Premium |
+| Multi-factor authentication | Implemented — TOTP, pending hosted checks | Core | Free |
+| Self-service account deletion | Implemented — scope review, safeguards and retry | Core | Free |
+| Full data export | Implemented — scoped CSV and reviewed JSON, receipt files excluded | Core | Premium |
 
 ## The wider field
 
-Monarch and Rocket Money are the two Mintea is measured against, but they are not
-the whole market, and the rest of it locates Mintea more usefully than either
-does alone.
+Use [YNAB](https://www.ynab.com/) to compare planning habits and envelope
+workflows, [Copilot Money](https://copilot.money/) for transaction review,
+[Quicken Simplifi](https://www.quicken.com/products/simplifi/) for spending
+plans, [Lunch Money](https://lunchmoney.app/) for multi-currency and APIs, and
+[Actual Budget](https://actualbudget.org/) for local ownership and portability.
+Pricing and bank coverage vary over time and by country.
 
-| Product | Model | What it is good at | Why it matters here |
-|---|---|---|---|
-| **Monarch** | Closed SaaS, paid only | Breadth, couples, three aggregators | The feature benchmark |
-| **Rocket Money** | Freemium, services | Cancellation, negotiation, credit | Sets the free-tier floor |
-| **YNAB** | Paid only, $109/yr | Changing behaviour through method | Owns budgeting *discipline*, which no amount of features buys |
-| **Copilot** | Paid only, Apple only | Design and learned categorization | Nearest thing to a design benchmark — and it has **no Android** |
-| **Quicken Simplifi** | Paid only, ~$48/yr | Goals, price | Undercuts the premium tier by half |
-| **Lunch Money** | Paid, hosted | Multi-currency, crypto, a public API | The indie hosted end |
-| **Actual Budget** | Free, MIT, self-hosted | Ownership, privacy, local-first | The ownership end — but no real bank sync |
+Mintea already has useful points of comparison. Duplicate merges expose a
+preview and preserve unique history. CSV imports ask about ambiguous dates.
+Manual property valuations can include reconstructed history. Keep these
+features easy to find and distinguish derived values from observed snapshots.
 
-Three things follow.
+## Product implications
 
-**The position Mintea occupies is genuinely unoccupied.** Every product above
-sits at one of two poles. The polished ones — Monarch, Copilot, Simplifi, YNAB —
-are closed SaaS you rent, and only Rocket Money has a free tier. The ones you own
-— Actual Budget above all — trade away bank sync, polish, or both; Actual's users
-import files because it has no aggregation. Nobody offers *freemium, self-hostable,
-real Plaid sync, and correctness machinery* at once. That is Mintea's combination,
-and it is not one competitors can casually copy: Monarch cannot become
-self-hostable, and Actual cannot become an aggregator.
-
-**Copilot's gap is Mintea's structural advantage.** The design leader in this
-category has shipped iPhone, iPad, Mac and web, and still has no Android app with
-no public commitment to one. Mintea builds all three from one codebase. That
-advantage is currently unrealised — nothing is in a store — which makes the
-submission in *Parity finishers* worth more than its size suggests.
-
-**YNAB is the reminder that features are not the only axis.** It is the most
-expensive product here, has no free tier, and wins on method rather than
-capability. Mintea's roadmap is a feature roadmap, and there is no equivalent
-claim about *what using it does to you*. That is not an argument to copy envelope
-budgeting; it is an argument that the correctness story needs to become a story
-about outcomes rather than a list of guarantees.
-
-## What Mintea has that neither competitor does
-
-These are shipped and verified against a clone of the production household. They
-are also the only available basis for a positioning claim other than "cheaper
-Monarch."
-
-- **Reviewed duplicate-account merge.** Detection across separate Plaid Items, a
-  dry-run impact summary, one-to-one overlap fingerprinting, and archival rather
-  than deletion. Both competitors leave double-counted accounts to the user.
-- **An import that refuses to guess.** Ambiguous date order is surfaced rather
-  than silently resolved, and duplicates match on date and amount instead of
-  description — the only rule that survives a bank CSV landing in an account
-  Plaid also feeds.
-- **Staleness that gets reported.** A connection returning success but producing
-  nothing for five days is called out. Every competitor's quiet failure mode is a
-  stale balance that looks current, and everything downstream inherits it.
-- **Self-hostable, with no data monetization.** Both competitors are closed SaaS,
-  and Rocket Money's revenue depends on acting on the user's accounts. Mintea's
-  whole stack runs in a Supabase project the user controls.
-- **Reconstructed property history.** A valuation is backfilled monthly from
-  purchase price and date, so a house bought in 2019 does not draw a flat line
-  and then jump. Monarch tracks home value; it does not rebuild the curve.
-- **Per-household Plaid environment.** Sandbox and production coexist in one
-  project, which is why verification runs against a copy of real data rather than
-  a fixture. Invisible to users, and the reason several of the bugs above were
-  caught.
-
-## Structural gaps that are not features
-
-- **No monetization surface exists.** There is no plan, entitlement or billing
-  concept anywhere in the schema. If Mintea ever intends to charge, that boundary
-  should exist *before* features are built across it — retrofitting one means
-  touching every query, which is the same argument that put `household_id` on
-  every table from the first migration.
-- **"Universal codebase" is a claim until something is in a store.** The
-  groundwork is further along than the gap suggests: `eas.json` defines a
-  production profile with store distribution and a `submit` block, and CI already
-  exports both native bundles on every run. What is missing is the submission
-  itself — plus both CSV import and export, which are explicitly disabled on
-  native. Money apps are used on phones; Rocket Money charges for its iOS widget,
-  which is a fair measure of what mobile presence is worth.
-- **Single aggregator.** Monarch routes through three — Plaid, Finicity and MX —
-  and lets a user retry a failed institution through a different one. Mintea is
-  Plaid-only, so Plaid's coverage gaps and outages are Mintea's, and a bank that
-  will not connect has no self-service answer at all. Deferring this to P8 is
-  still correct, because it is an operational cost rather than a feature, but
-  the gap is a missing escape hatch as much as missing coverage. Note that
-  Monarch's own handling of the aftermath is weak — switching provider creates a
-  duplicate the user must resolve by hand with a Transfer Tool — which is ground
-  Mintea's existing merge already covers better.
-- **MFA is filed as a decision, and it is a small one.** The roadmap blocks it on
-  which factors to support and whether enrolment is forced. Supabase ships TOTP,
-  and optional enrolment is the ordinary answer. It is the cheapest credibility
-  gap on this list.
-
-## What they charge
-
-| Product | Price | What it buys |
-|---|---|---|
-| Monarch Core | $14.99/mo or $99.99/yr | Unlimited accounts, budgets, goals, recurring, investments, household collaboration, AI assistant |
-| Monarch Plus | $199–299/yr | Forecasting, business and rental tracking, Morningstar fund analysis, gains and losses with tax lots. Sources disagree on list price |
-| Rocket Money Premium | $7–14/mo, "pay what you think is fair" | Unlimited budgets, goals, net worth, rules, splits, export, sharing, web, widgets. Bill negotiation charges 35–60% of first-year savings on top |
-| YNAB | $109/yr | Zero-based envelope budgeting. **No free tier.** The most expensive and the most opinionated |
-| Copilot Money | $95/yr, or $13/mo | Design-led, machine-learned categorization, investments included. **Apple only — no Android** |
-| Quicken Simplifi | ~$48/yr | Roughly half of Monarch or YNAB. Unlimited savings goals, subscription tracking |
-| Lunch Money | Paid, hosted | Native multi-currency, crypto, a developer API |
-| Actual Budget | Free, MIT | Local-first, self-hosted, envelope-only. **No real bank sync** — file import |
-| Mintea | **Freemium**, not yet priced | No billing, tiers or entitlement model; [P12](roadmap/P12-subscriptions.md) scopes it |
-
-## What this changes in the roadmap
-
-The rows in this document are ranked by customer value and sequenced by
-dependency in [CAPABILITY_SEQUENCE.md](CAPABILITY_SEQUENCE.md), which is where
-the answer to *what should we build next* lives.
-
-
-The package numbering in [PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md), whose packages
-now live one per file under `docs/roadmap/`, is unchanged —
-P0 through P9 are stable identifiers referenced throughout that document. What
-changes is the order they are built in, recorded there under *What to build
-next*. Two departures from numeric order come out of this analysis:
-
-1. The notification substrate moves out of P4 and becomes P3.4, ahead of P3.2,
-   because budgets, bills, goals and re-engagement all depend on it. P3.1
-   shipped without it, which is the argument rather than a counter-example: the
-   product now knows a user is over budget and has no way to say so.
-2. P6 household collaboration moves ahead of P5 goals and P4 recurring, on the
-   grounds that its schema cost is already sunk and its differentiation per unit
-   of remaining work is the highest available.
-
-That document also absorbed `docs/BUDGETING_ROADMAP.md`, which had been added
-separately and carried its own competitor survey and its own P3–P6 numbering
-meaning different things. Its planning detail now lives in P3.1–P3.3, its P4–P6
-items were folded into those packages, and its competitor comparison is here.
-
-Since then the roadmap has split one file per package under `docs/roadmap/`, and
-monetization has been scoped in two: [P12](roadmap/P12-subscriptions.md) for
-entitlement and store integration, [P13](roadmap/P13-subscription-experience.md)
-for the subscribe, cancel and household flows. Two decisions there are
-competitive positions as much as engineering ones, and belong in this document
-rather than only in that one. Entitlement is **per household with unlimited
-seats**, matching Monarch — which includes unlimited members under one
-subscription — rather than Rocket Money, whose sharing is effectively one
-partner. And Mintea is **freemium**, which neither Monarch, YNAB, Copilot nor
-Simplifi offers; every lifecycle failure ends at the free tier rather than a
-locked door, which is why the departure and lapse cases can be handled more
-generously than any of them manage.
+- Check changed prices, cancellation dates and late charges against the payment evidence.
+- Reconcile flexible room, cap and fixed commitments as charges and refunds arrive.
+- Measure whether a new user can complete a first check-in from the demo or a manual account.
+- Test the same jobs on a phone, including transfers into and out of CSV.
+- Give each member a reliable view of their own permitted data.
+- Keep purchase flows deferred. The previous
+  [August pricing and positioning notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/COMPETITIVE_GAP_ANALYSIS.md)
+  are historical research.
 
 ## Sources
 
+- [Monarch features](https://www.monarch.com/)
+- [Rocket Money free and premium comparison](https://www.rocketmoney.com/)
+- [Rocket Money Rowan](https://www.rocketmoney.com/rowan)
 - [Monarch Plus announcement](https://www.monarch.com/blog/monarch-plus)
 - [Monarch Plus launch release](https://www.prnewswire.com/news-releases/monarch-launches-premium-tier-monarch-plus-302748653.html)
 - [Rocket Money premium membership features](https://help.rocketmoney.com/en/articles/2677184-premium-membership-features)

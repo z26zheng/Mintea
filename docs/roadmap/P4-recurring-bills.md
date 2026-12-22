@@ -2,20 +2,206 @@
 
 # P4 — Recurring bills and subscriptions
 
-Status: not started.
+**Development branch.** Bills combines estimated payment patterns with
+schedules you choose to track. The [product review](../PRODUCT_REVIEW.md)
+records local results separately from hosted rollout and device checks.
 
-Scope:
+## Bills & subscriptions
 
-- **Planned** — recurring-stream detection from merchant, amount, cadence, and
-  history
-- **Planned** — user confirmation, rejection, and manual creation
-- **Planned** — upcoming list and monthly calendar
-- **Planned** — expected-versus-actual matching
-- **Planned** — amount-change, missed-payment, and cancellation status
-- **Planned** — pre-bill reminders, delivered over the substrate built in P3
-- **Planned** — subscription visibility and a cancellation handoff; Mintea must
-  never claim a cancellation occurred until a provider confirms it
+- **Track a schedule.** Add a manual bill or track an estimate after reviewing
+  its dates and payments. An estimate keeps its account and currency. A
+  manual bill lets you choose both. Frequencies include one time, weekly,
+  every two weeks, monthly, quarterly, and annual.
+- **Choose the date rule.** For a monthly, quarterly, or annual bill, use
+  the first payment's day or choose **Last day of the month** for later
+  payments. A February 28 first payment with the last-day rule recurs on
+  March 31. Tracked estimates carry their detected day into the schedule.
+- **Work a due date.** Move one date, mark it paid, skip it, or undo the
+  mark from the calendar. The agenda follows the moved date. Each mark
+  updates the schedule revision. An older editor or review needs a refresh
+  before it can save, pause, restore, or remove a bill.
+- **Check what's due.** Upcoming totals unpaid charges over 7, 14, or 30 days
+  by currency. The calendar distinguishes estimates, tracked due dates,
+  posted or paid items, and skipped dates. **Today** follows the household
+  reporting date. A date you picked remains tied to that calendar day.
+  On web, arrow keys move by days or weeks and Page Up or Down changes months.
+- **Open from Overview.** The card shows the full 30-day total by currency
+  and up to three rows. A row opens its calendar date after Mintea
+  rechecks access and the due list. **See all** opens the same 30-day window.
+  Pending or unavailable reads withhold the total.
 
-Credit-report bill sync, statement balances, minimum payments, and credit scores
-are later integrations — and credit scores likely never, since they need a
-bureau agreement rather than engineering.
+Schedules and date marks belong to their owner in the current household.
+Bills refreshes household, account access, date, and payment history on return.
+When linked account access cannot be verified, unlinked schedules remain
+available. Tracking and marking dates leave the ledger alone.
+
+### Calendar reminders
+
+Save a calendar file for the next 12 months, excluding the first
+anniversary. It contains bill names, dates, and a reminder one day before
+each due date. Web downloads the file and mobile opens the system share
+sheet. Anyone who receives the file can read it. Import it separately.
+Changes in Bills affect new exports. An older import needs a calendar edit.
+
+Mintea rechecks household access, schedules, date marks, and visible posted
+evidence before saving. It omits estimates, paid or skipped dates, and bills
+on hidden or inaccessible accounts. Changed inputs or incomplete payment
+history require a retry.
+
+## Subscription review
+
+- **Find subscriptions.** Estimates open automatically while you have
+  no subscriptions. After the first save, expand the estimate count to
+  see the remaining candidates in date order. Open recent charges before
+  choosing **Track as subscription**. Mintea rechecks the dates, account,
+  household, and supporting evidence before saving.
+- **Review the next 12 months.** The total uses scheduled dates, including
+  moves and dates before a planned cancellation. It omits paid, skipped,
+  and matched charges. Possible matches stay in the scheduled count until
+  reviewed. Currencies stay separate. Incomplete history withholds the
+  totals. Shared payment evidence or indistinguishable schedules withhold
+  the affected currency's subtotal and chart.
+- **Inspect a month or date.** The chart uses the same 12-month window,
+  with partial months at either end when applicable. **View charges**
+  shows date moves and possible matches. Open a date in the calendar, then
+  use **Return to monthly charges** to restore the list and focus.
+- **Work the review queue.** Check later charges, overlapping schedules,
+  possible payments, price changes, and renewals. Unpaid annual renewals
+  appear in the next 90 days. The optional renewal flag appears within 14
+  days. Annual reviews can be cleared for the session. A changed date or
+  schedule can require another review.
+
+### Review a changed price
+
+The review shows the posted amount and date, match status, scheduled
+amount, and difference per charge. It can also show the effect across
+unambiguous scheduled dates in the next year. Open the source transaction
+from the review. **Keep scheduled amount** clears the price review for the
+current session. A possible payment stays open in the calendar. You can
+restore the price review from the Review tab.
+
+For a manual subscription, adoption starts the new price on the reviewed
+occurrence's original due date, even when the charge posts early or late,
+the occurrence moves, or you review it after the due date. A direct amount
+edit uses the household reporting day, subject to the last recorded price
+boundary. Earlier occurrences keep their prior expected price for matching.
+Upcoming estimates, forecasts, and reminders use the saved current price.
+
+A past charge still needs current, unique posted evidence. Matching uses
+the effective date and respects account, currency, payee, skips, ignored
+payments, and competing claims. Removing or correcting a transaction can
+reopen its due date. A replacement at the historical price can match when
+it is eligible and unique. Changing the schedule's identity, such as its
+account, currency, payee, or cadence, clears incompatible price history.
+
+The reviewed write rechecks the payment, date, household, and schedule
+revision. An older or changed review cannot write that price boundary.
+Migration `20261221046300` adds private price history to the plan and its
+personal archive. It starts recording from installation. Earlier price
+changes cannot be reconstructed from the current amount alone.
+
+### Record a cancellation
+
+Cancel with the provider or store. Once confirmed there, record the
+effective date in Mintea. The remaining dates before it can still appear
+in the total, be moved within that period, or prompt a price or renewal review.
+Bills, new reminder exports, and forecasts stop projecting charges from the
+effective date. Clear the record to resume Mintea's schedule after a
+fresh confirmation.
+
+A later posted charge can appear when it has one plausible canceled
+schedule and no competing active match or price claim. Review shows the
+most recent matching candidates, up to 12, with amounts, dates, the
+account, and transaction links. Check the provider's final bill or
+cancellation confirmation. A possible charge is evidence to review.
+
+## How matching works
+
+Detection groups eligible posted outflows by account, currency, and
+merchant or normalized bank description. It excludes generic descriptions,
+hidden accounts and transactions, pending activity, transfers, credits,
+and split rows. Patterns need at least three monthly, quarterly, or annual
+payments, or four weekly or biweekly payments. Mintea scans up to 37 months
+and flags history beyond 12,000 candidate payments as incomplete. An
+estimate retains at most 60 pieces of payment evidence.
+
+A manual bill with an account needs an exact normalized payee and amount
+near its due date, along with the same account and currency. Multiple
+payments or dates can leave an occurrence open. The calendar shows and
+links the possible payments. Rejecting a posted match reopens that date
+and ignores that transaction for the occurrence. A plausible changed charge
+on a manual subscription remains possible until matched or reviewed. A
+due reminder can ask you to check the charge.
+
+### Past-due review
+
+The latest eligible unpaid date per tracked bill can appear after a grace
+period. A mark, cancellation, or plausible payment can explain the date
+and keep it out of the review. Bill and payment evidence is refreshed before
+a review can save a change. The same review can surface an estimated
+paycheck four to ten days after its date. A nearby possible deposit or
+unavailable history can suppress it. Dismissals are reversible in the session.
+
+## Share a schedule with Family
+
+Under **Bills → Family bills**, review an eligible manual schedule and
+select its readers. Recipients see its name, amount, currency, frequency,
+and next date. They can dismiss it. Account-linked bills, card statements,
+payment-linked schedules, and cancellation records stay private.
+
+A Family schedule is read-only and stays outside recipients' totals,
+forecasts, reminders, and exports. Changes to its schedule, date marks,
+household time zone, or reader access require a fresh sharing review.
+Review sharing shows the current audience and who will lose access.
+[Family accounts](P6-family-accounts.md)
+
+## Credit card statements
+
+Open **Card statements** from an active credit account. Enter the closing
+date, due date, statement balance, and minimum. Choose a cash account in
+the same currency. Leave the planned amount blank for the statement
+balance, or enter a positive amount between the minimum and the balance.
+
+Each statement adds a private due date and an outflow from the selected
+account. Corrections retain the original date identity and paid or skipped
+marks. Both accounts must remain available. A unique posted transfer pair
+for the planned amount can settle the date and suppress the outflow and
+reminder. Both entries must post between the statement close and seven
+days after the effective due date, through today. Ambiguous pairs stay open.
+You can reject a match or mark payment yourself.
+
+## Compare prices and savings
+
+**Compare prices** models a tracked recurring bill against terms you
+enter. Both options start on the chosen date and include charges before
+the first anniversary. Include fees, a promotional rate, and the price
+after it ends. The break-even date requires the offer to stay at least
+as favorable through the rest of the year. A $20 monthly service costs
+$240. Three months at $10, nine at $25, and a $5 fee cost $260.
+One-time bills and statements are outside this comparison.
+
+**Prepare to negotiate** shows the most you can pay per regular charge
+without exceeding the current plan’s first-year cost. It uses the offer’s
+billing frequency, fees, and any introductory charges, even before you have
+a regular-price quote. If those upfront costs already exceed the current
+plan or the promotion covers every charge in the year, the guide explains
+what to confirm instead. Select the call notes to keep the questions handy.
+Check the full price, first regular charge, and expiration with the provider.
+For variable charges, multiple promotional rates, or a different currency,
+ask for fixed terms in the bill’s currency before comparing.
+
+In Subscriptions, select tracked plans to estimate which charges would
+be avoided if they stopped before their next payment. Totals use the
+same adjusted dates and separate currencies as the agenda. The comparison
+leaves out paid or skipped dates, possible matches, overlaps, and plans
+already marked to end. Both previews leave schedules and provider
+accounts unchanged.
+
+## Planned
+
+- Verified provider-specific links and confirmed missed-payment alerts.
+- Authorized bill and statement imports.
+- Push reminders. See [Alerts](P11-notifications.md) for in-app due
+  reminders and delivery checks.
+
+See [Release](../RELEASE.md) for deployment order and older-client checks.

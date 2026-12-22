@@ -2,8 +2,9 @@
 
 # P12 — Subscription infrastructure
 
-Status: scoped, not started. Not in the current top five, with one exception
-called out under sequencing.
+**Deferred for the free release, December 2026.** The following proposal is
+retained for future planning. No purchase, subscription, entitlement or paid
+feature gate is part of the current product direction.
 
 This package is the plumbing: entitlement, store purchases, receipts and
 webhooks. The first release charges through in-app purchase on both platforms
@@ -14,7 +15,7 @@ cancellation and every state in between — is
 
 Mintea has no monetization surface at all: no plan, no tier, no entitlement
 concept anywhere in the schema. Monarch charges $99.99 a year and Rocket Money
-$7–14 a month, and Mintea charges nothing because it cannot.
+$7–14 a month, and Mintea is free by choice.
 
 ## Entitlement is per household, not per user
 

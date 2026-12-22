@@ -2,20 +2,125 @@
 
 # P5 — Goals
 
-Status: not started.
+Plan in the development branch includes savings tracking and debt payoff estimates.
 
-Ship savings goals first:
+- **Implemented** — named savings goals with a target amount, optional target date,
+  monthly contribution, manual contribution recording, and progress.
+  A small positive contribution is visible below 1%. Only a fully funded
+  goal shows 100%. The goal card leads with the amount and target and
+  includes the contribution action and history.
+- **Implemented** — estimated completion and the monthly amount needed to reach a
+  deadline. **Review pace** opens **Plan by date**. The estimate starts at
+  the end of next month and counts only month-ends on or before the deadline.
+  Moving a February 27 deadline to February 28 in 2027 adds a contribution.
+  Try a monthly amount, preview the completion date, or use the amount needed
+  to reach the target rounded up to the next cent. Save the date, estimate or
+  both. The recurring contribution schedule and recorded savings stay intact.
+  A changed goal, reporting month or linked balance calls for a fresh review.
+  Estimates omit interest. [Budget](P3-budgeting.md#private-savings-preview)
+  shows the current or a later month separately.
+- **Implemented** — single-debt payoff estimates from entered values or a visible
+  loan or card balance. Users supply APR, minimum and extra payment and can
+  review dates, interest saved and a monthly schedule. The model assumes a
+  fixed APR, monthly accrual and monthly payments. The daily forecast checks
+  same-currency payment evidence across eligible cash accounts. It counts each
+  confirmed pair once. A conflicting posting pauses the affected extra, and a
+  payment above the modeled installment pauses subsequent extras until the
+  remaining balance can be reviewed.
+- **Implemented** — compare avalanche and snowball in Plan with one USD monthly
+  budget across multiple debts. Both strategies cover minimums first. Each
+  estimates interest, a payoff month, and monthly payments by debt. Users may
+  copy a name and balance from their own visible USD credit or loan accounts
+  and supply the APR and minimum. The comparison stays in the session.
+  The minimum-only estimate stops each payment when its debt is paid off.
+  Avalanche and snowball redirect the freed amount to the next debt. Compare
+  the months and interest saved against that baseline. If a minimum cannot
+  cover interest or the debt outlasts the 50-year model, the comparison
+  withholds savings. Actual lender minimums can change.
+- **Implemented** — separate local and synced goals. Local goals stay in memory for
+  the session, with secure device-only storage available on native. Savings opens synced
+  goals when available, except when a local plan exists and there are no synced
+  goals. Goals sync privately in the current household. Local goals remain usable
+  when goal sync is unavailable. Accepting a
+  family invite carries private goals from the signup household to the new one.
+- **Implemented** — synced edits and deletes check the latest revision. After
+  an unconfirmed save, reopen the goal in the same verified workspace and choose
+  **Review pending contribution** to retry the original amount. The request
+  counts once. Open **Goal activity** or **Recorded contributions** on a synced
+  goal to see its dated additions. The list omits the starting balance and direct
+  corrections to the saved amount, so its sum may differ from current progress.
+  Only the current owner can read these additions.
+- **Implemented** — private synced goals can link to a visible USD savings or
+  money-market account, or a manually recorded USD cash account set aside for
+  savings. One account backs at most one goal per person. Family-shared accounts
+  can be tracked independently in personal workspaces, which are never pooled.
+- **Implemented** — linked progress counts the lower of recorded and available
+  cash when both are present, floors it at zero, and caps it at the goal
+  amount. Withdrawals lower progress on refresh. A connected account needs a
+  matching recent balance. Losing access pauses tracking and hides the source
+  details. The manual record stays separate and resumes when the user unlinks.
+- **Implemented** — a per-goal savings trajectory uses the current progress and
+  the user’s planned future contributions. Account links only track balances.
+- **Implemented locally** — Family goals have their own USD targets and
+  a dated journal. Choose the participants and review the audience before
+  sharing. Each person can record and remove their own contributions.
+  Leaving removes that person’s additions from progress. The creator can
+  edit the target or stop sharing. This never moves funds or exposes a
+  private goal or account. See [Family goals](P6-family-accounts.md#family-goals).
+- **Implemented locally** — in One debt, choose a card or loan you own,
+  supply its payment terms, then test extra payments in Cash flow. Pick a
+  funding account you own in the same currency and a first payment date.
+  The [daily forecast](P9-advanced-planning.md) compares cash with and
+  without those extras. Keep regular payments in Bills. The preview ends
+  with the session and cannot submit a payment to a lender.
+- **Implemented locally** — compare extra payments across multiple eligible
+  USD debts in daily cash flow. Use tracked regular payments and a funding
+  account you own. A $260 payment budget with two $100 minimums leaves
+  $60 for extra payments. If one tracked statement already uses $125,
+  at most $35 remains for extras. Resolve a missing payment date or
+  changed balance before relying on the projection. See
+  [Cash flow](P9-advanced-planning.md).
+- **Implemented locally** — set a weekly, every-two-weeks or monthly
+  contribution plan for a private synced goal. Review the oldest due date to
+  record one contribution or skip it. The plan shows the next date, outstanding
+  dates and the number of contributions recorded on the current schedule.
 
-- **Planned** — target amount and date
-- **Planned** — planned monthly contribution
-- **Planned** — linked accounts
-- **Planned** — progress and projected completion
+## Recurring contribution plans
 
-Then add debt payoff:
+In **Plan → Savings**, open a private synced goal that tracks savings manually.
+Choose an amount, frequency and first contribution date. Monthly plans use the
+first date’s day number. A shorter month uses its last day, then the schedule
+returns to the original day when the calendar allows it. For example, January
+31 is followed by February 28 in a non-leap year and March 31.
 
-- **Planned** — APR, minimum payment, and planned payment
-- **Planned** — payoff date and projected interest
-- **Planned** — extra-payment scenarios, and projected finish dates under an
-  income change
-- **Planned** — monthly contribution plans that connect to budget categories
-  without double counting transfers
+Use **Review due contribution** after setting the money aside. Confirm the
+reviewed amount to add it to the contribution history and saved total. If the
+money is already included or you missed the contribution, skip that due date.
+History shows the original planned date alongside the time the addition was
+recorded. Skipped dates stay in the plan’s decisions.
+Each confirmation resolves one date. Changing the amount keeps the schedule.
+Changing the frequency or first date replaces outstanding dates and keeps
+previous decisions. Linking an account pauses reviews, and unlinking restores
+the open dates. Stop the plan to end the schedule and keep its history.
+
+The schedule uses the household reporting date. It never moves money or
+records contributions automatically. The monthly estimate in Edit goal remains
+available separately. The owner’s archive includes the active plan and each
+recorded or skipped due date. Apply migrations `20261221015400` and
+`20261221015500` before enabling the app update.
+
+## Transfer receipts
+
+For a private goal linked to an eligible savings account, open **Transfer
+receipts**, then choose **Find posted transfers**. Review a posted pair
+between two accounts you own and the incoming amount
+and date. Confirm once to keep a private receipt. Removing the receipt is a
+separate reviewed action. The linked balance still determines progress.
+A receipt creates no transaction, contribution, automatic transfer or second
+increase in savings. After you switch back to manual tracking, prior receipts
+stay available under **Goal activity → Transfer receipts**.
+
+Apply `20261221014300` with the archive update. Verify retries, reversed
+or unmatched transfers, unlink and relink, loss of access and owner-only
+exports. The [Budget preview](P3-budgeting.md#private-savings-preview)
+keeps the actual cash amount and the planned contribution distinct.

@@ -1,0 +1,145 @@
+# Releasing Mintea
+
+Production runs the public site and the Supabase project named in
+[production-supabase.json](../scripts/production-supabase.json). A pull request
+to main runs tests and builds. Merging starts the deployment. Vercel’s Git
+integration can start a production build before GitHub Actions finishes.
+
+## Before the first upgrade
+
+- Use an isolated populated database to rehearse from the 19 original
+  migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
+  Confirm the hosted project's recovery point and how to restore it. Keep
+  existing bank connections and credentials out of test fixtures.
+- Check that the deployment token can link the intended project, read the
+  migration history, use the linked SQL API and deploy functions. The
+  pinned CLI reads email notification templates relative to `supabase/`.
+  Other email templates use the project root. Check any existing PostgREST
+  pre-request hook with the [MFA policy](roadmap/P0-data-trust.md#authenticator-sign-in).
+- Provide the web project’s public URL and anon key in Vercel production.
+  Keep Vercel system environment variables enabled so the build can
+  distinguish production from previews. Use a publishable key or a legacy
+  anonymous key for this project. Metro rejects user sessions, privileged
+  keys and incomplete client configuration before it bundles any platform.
+  A GitHub-driven prebuilt deployment
+  also needs those values in GitHub. Check [the deployment settings](../README.md#deployment).
+- Allow for a maintenance window. Bank actions, property lookups, alerts
+  and account deletion will be temporarily unavailable. Keep notification
+  delivery in log-only mode and native push off. Tell active testers to
+  finish edits before the window and reopen Mintea after it.
+
+## What runs on main
+
+1. The [CI jobs](../.github/workflows/ci.yml) verify migration history,
+   both TypeScript workspaces, app tests, the web export and the Edge
+   entry points and tests. PRs also check both native bundles and generated
+   project settings.
+2. [Backend deployment](../scripts/deploy-backend.mjs) links the pinned
+   project, runs a dry run and reads the schema state. A new project and a
+   project that completed this upgrade skip the one-time maintenance steps.
+   The check rejects a conflicting pre-request hook, including a database
+   override that would disable the MFA hook by setting it to a blank value.
+   After migration, the hook must exist and be configured on the gateway
+   role. Retries check the same requirement.
+3. On an existing pre-upgrade project, the original eleven Edge endpoints
+   temporarily serve a retryable 503. The gateway keeps its JWT policies.
+   No webhook is acknowledged during the pause. After the last endpoint
+   reports maintenance in every region listed by the installed Supabase
+   SDK, the job waits seven minutes, past the documented
+   [400-second maximum worker lifetime](https://supabase.com/docs/guides/functions/limits).
+   It checks the endpoints again before changing the database. A response
+   served from another region fails the check.
+4. [A temporary write guard](../scripts/release/hold-writes.sql) blocks old
+   client and service writes to the existing application tables, including
+   writes through security-definer functions. A blocked write returns
+   `PT503`. The migration session remains able to write. This prevents a
+   worker using household-wide merchant matching or old removal behavior
+   from updating account-scoped records. Keep the guard through the interim
+   markers at `20261221045000` and `20261221046000`. The
+   [last compatibility migration](../supabase/migrations/20261221047000_complete_account_upgrade.sql)
+   updates the private contract to `20261221047000` with an empty revision,
+   removes only the triggers bound to the temporary guard function in that
+   same transaction and requests a schema reload. The following
+   [calendar fix](../supabase/migrations/20261221048000_household_currency_calendar.sql)
+   requires the household time zone for historical currency comparisons
+   and advances the contract to `20261221048000` before clients may publish.
+5. The job verifies that the exact schema is present and the guard is gone.
+   It deploys the new Edge Functions and checks the version on the
+   client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
+   integrations for email feedback and native dispatch require their own
+   [provider checks](roadmap/P11-notifications.md) before enablement. Only
+   after every region passes does the job record the full Git SHA in
+   `mintea_deploy.backend`. Clients can read the version RPC. The deployment
+   record stays outside the public API.
+6. Both Vercel paths verify the project and the compiled web entry. The
+   [readiness probe](../scripts/verify-production-readiness.mjs) checks the
+   anonymous version RPC before and after checking Edge preflights. Each
+   result must equal `20261221048000@<full commit SHA>` for the exact build.
+   A bare schema version, a different commit or a maintenance response
+   cannot promote a client. The check performs
+   no bank operations or household queries. An early Git build can wait
+   for the backend. It stops accepting results after 35 minutes, including
+   request time.
+   A failed probe leaves the last production web version in place.
+
+## Rehearsal and verification
+
+The local rehearsal used PostgreSQL 17 and Supabase CLI 2.111.0. A
+two-person fixture with six accounts and 11 transactions moved from the
+19 original migrations to 170. The rehearsal counted 22 guarded tables and
+verified `PT503` on representative signed-in and service writes. The guard
+survived an interruption before the compatibility cutover. Two incomplete
+upgrades stopped before worker deployment, once while the guard was active
+and once with the compatibility migration complete but the calendar fix
+missing. Applying the remaining migrations and retrying preserved the records.
+The rehearsal used simulated worker deployment and regional checks. It also
+verified that a failed subsequent rollout cleared the prior SHA and that a
+retry published the new SHA.
+
+In production, check the public version and regional headers against the
+approved main commit after deployment. Use the demo for public UI checks.
+Run write tests, account removal, import and recovery in disposable local
+households. Avoid sending email, bank requests or notifications to real
+households during verification.
+
+## Delivery settings
+
+Keep notification email paused during the upgrade. After verifying the
+sending domain, feedback signature, suppression and test recipient, configure
+`RESEND_API_KEY` and `EMAIL_FROM` in the Edge environment. Dispatch requires
+both `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send`.
+A paused or log-only dispatch returns HTTP 503 with a 60-second retry
+interval and leaves queued messages untouched. Review pending reminders
+before enabling the schedule. Native push has separate configuration and
+consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
+
+## Recovery
+
+- **Before maintenance**, fix the failed preflight. No cutover has begun.
+- **After maintenance starts**, check which functions report the maintenance
+  header and which migrations have run. Fix the cause and rerun the main
+  deployment on the reviewed commit. The drain repeats on a populated
+  database until the private deployment table exists. The guard can be
+  applied twice before that point. Migrations resume from
+  the recorded history. Keep the hold in place while versions are mixed.
+  Do not mark unapplied migrations as complete or deploy the old bank writer
+  after a schema change.
+- **From `20261221046000` onward**, a retry clears any recorded revision,
+  resumes remaining migrations and rechecks the schema without another
+  drain. If an interim upgrade still has the guard, leave it in place
+  until the compatibility cutover runs. A failed function rollout leaves the
+  revision empty. If the backend passed but promotion timed out,
+  rebuild the same approved web revision against it. Confirm the served
+  client uses the correct project before asking people to reload. Reopen
+  old reviews, especially duplicate account merges. A stale confirmation
+  must fail.
+- Reconcile pending bank updates from the latest committed cursor. Check
+  missed schedules and delivery records before retrying external actions.
+  Follow the [connection checks](roadmap/P8-connectivity.md) and the
+  [mobile matrix](IOS_ANDROID_PLAN.md). A successful preflight does not
+  verify a provider connection, a delivered notification or a device login.
+
+For a future incompatible release, plan the transition separately. The
+one-time drain handles the original schema only. Publish a new version
+marker in an appended migration and corresponding Edge and web checks
+when changing their contract.

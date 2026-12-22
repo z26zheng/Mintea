@@ -22,7 +22,7 @@ flow. Remove the worktree after the branch is no longer needed.
 
 ## Onboarding
 
-1. **Prerequisites:** Node ≥ 20, npm, and the
+1. **Prerequisites** include a current Node 22 release (22.15 or later), npm, and the
    [Supabase CLI](https://supabase.com/docs/guides/cli). For iOS builds you also need
    Xcode 26+ (see the README's toolchain note); Docker only if you want a fully local
    database via `supabase start`. You need your own free
@@ -64,8 +64,10 @@ flow. Remove the worktree after the branch is no longer needed.
    npm run typecheck && npm test && npm run web
    ```
 
-   All three should pass on a clean checkout. If `npm run web` boots to the setup
-   screen instead of the sign-in screen, `apps/mintea/.env.local` is missing or empty.
+   All three should pass on a clean checkout. The welcome screen and demo
+   work without a backend. If only the demo is available, check that
+   `apps/mintea/.env.local` defines both public Supabase values. Restart
+   Expo after changing the file.
 
 ## Test accounts
 
@@ -130,7 +132,10 @@ The free tier needs no card — see the README's *Real estate* section.
 npm test
 ```
 
-Tests run with `node --experimental-strip-types --test tests/*.test.mjs`, importing
+The full suite runs two files at a time because many tests start an isolated
+PostgreSQL database in memory. To run a single file, use
+`node --experimental-strip-types --test tests/overviewLayout.test.mjs`.
+The tests import
 TypeScript source directly. That imposes one non-obvious constraint: **a module
 imported by a test may not have relative *runtime* imports** — Node's ESM resolver
 wants file extensions the type-stripper doesn't add, so they fail with
@@ -245,6 +250,14 @@ npm test
 npm run build:web --workspace=@mintea/app
 ```
 
+For a configured export, verify the bundled public client settings before
+installing or sharing it. From the root, run
+`node --env-file=apps/mintea/.env.local scripts/check-client-export.mjs web apps/mintea/dist`.
+Use the same environment as the export. Omit `--env-file` if the shell already
+supplies both values. The checker reads the entry files referenced by the
+export and never prints either value. Demo-only builds omit both settings.
+Restart a running development server after changing project or push settings.
+
 If you touched anything the mobile targets compile — components, styles, or
 `global.css` — also run the native exports, from `apps/mintea` (they fail from the
 repo root):
@@ -291,10 +304,11 @@ with green CI. Force-pushes and deletion of `main` are blocked too.
 5. Open the PR with a description of *why*, not just *what*. All CI checks must pass
    before merging.
 
-**Merging to `main` deploys.** It applies your migrations to the hosted Supabase
-project, deploys the Edge Functions, and promotes the web app to Vercel production —
-in that order, because the frontend calls RPCs the migrations add. Review PRs with
-that in mind; a PR is the last point at which a schema change is cheap to reconsider.
+**Merging to `main` deploys.** Follow the [release procedure](docs/RELEASE.md).
+The initial upgrade pauses legacy workers, protects old writes and applies
+the ordered migrations. The web production build checks the compiled client,
+schema and Edge endpoints before promotion. Use the deployment workflow for
+the shared installation. A standalone database push would skip the drain.
 
 ## Credentials and secrets
 

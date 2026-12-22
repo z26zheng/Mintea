@@ -2,7 +2,146 @@
 
 # P8 — Connectivity and specialty integrations
 
-Status: not started.
+The current integration uses Plaid. Its transaction sync stages a full set of
+changes before committing the cursor. Newly discovered accounts start private.
+A pending charge that posts retains applicable user edits. Local fixtures
+exercise interrupted pages, retries and concurrent refreshes. Validate provider
+behavior and Link return paths against Sandbox separately.
+
+When an older pending charge has a revision later than its creation time, the
+upgrade preserves its saved category and review state when the charge posts.
+Both a bank refresh and a person could have advanced that revision. If the
+category matters, check it against the final posting. Category suggestions
+use separate evidence from explicit corrections on posted purchases. A
+populated upgrade fixture checks that three matching bank-updated charges keep
+their earlier categories without creating a suggestion. Three new owner
+corrections on those purchases then produce a suggestion.
+
+## Multi-account statement import
+
+In the transaction CSV review, inspect the detected source accounts and
+choose one source at a time. Map it to the intended destination. Confirm
+the delimiter, decimal convention, dates and debit or credit direction.
+Preview again for each source. The review leaves the other accounts out
+and flags currency mismatches. Repeat an import to check duplicate handling
+before accepting any additional entries.
+
+A file with one fully identified source selects that source automatically.
+Use the account and date controls to review Mint-style debit/credit exports
+and signed exports. A currency named in an amount header, such as Apple Card’s
+`Amount (USD)`, must agree with the destination and any row currency. If a CSV
+includes an original bank description, such as Monarch’s `Original Statement`,
+Mintea uses it to recognize a charge when its display name changed. Rows that
+use an amount column with an unrecognized currency label are skipped.
+If several columns are labeled as the row currency, keep the verified one
+in the source file before importing. Date and decimal suggestions use only
+otherwise readable transactions that match the selected destination currency.
+An out-of-currency transaction or a statement subtotal can leave the date
+order ambiguous, in which case choose the order before previewing.
+If a file provides both transaction and clearing dates, check the mapped
+date against the dates in the destination account before importing.
+
+For Monarch-style exports, a blank merchant can fall back to the original
+statement text. Detailed Rocket Money-style headers can preserve the custom
+or regular merchant name alongside the bank description and use the mapped
+`Date`. Confirm the amount signs against a purchase and a refund before
+previewing. Money in, money out and net totals are available once the format
+is confirmed. Identical source names or account endings at different
+institutions require a distinguishing source column or separate files.
+
+Mintea skips explicitly pending, voided, and unfamiliar posting statuses.
+The importer recognizes Status, Transaction Status, Posting Status, Pending
+and Is Pending. Duplicate status or pending columns require review in the
+source file before importing.
+These rows stay out of date and decimal format detection. Transfer categories
+appear as review cues. Source categories, notes, and tags stay in the CSV.
+After importing the relevant accounts, review and link transfer pairs in Activity.
+
+Local synthetic export fixtures cover a purchase and refund, missing
+merchant names, duplicate source labels across different institutions, and
+pending rows with a different date format. The import database tests verify
+that an original bank description still finds an existing charge after its
+merchant name changed.
+
+For a file with multiple sources, the migration checklist keeps the destination
+and result of each review visible until you close Import or open another file.
+A source with only exact matches can be complete without writing transactions.
+Skipped lines and unresolved possible matches stay visible for review. Preview
+and commit each source separately. After importing, use **Preview again** to
+recheck unresolved possible matches or unconfirmed results. If two sources
+map to one destination, confirm that choice before previewing the second
+source. Mintea rechecks the account and household before preview and import.
+
+The **Awaiting bank posting** tab shows CSV rows that could correspond to
+pending bank activity. Import the other rows while those holds are pending,
+then preview the same source again after the bank posts them. On a linked
+account, a hold removed by the bank stays eligible for matching for seven days
+after the removal, since the posted charge can arrive in a later update.
+Mintea shows when to preview again. A user-deleted hold does not start a wait,
+and disconnecting releases the wait on accounts you keep. A posted exact
+match counts as covered. If the bank changed the ledger since the preview,
+review the updated result before accepting any rows. Apply migrations
+`20261221020400` and `20261221020500` before deploying these clients.
+
+The preview also flags a same-day, same-amount entry from a manual or
+statement source when the description differs. Include the CSV line only
+after checking that it is another purchase. Exact matches still count
+occurrences so a file can contain legitimate repeated purchases.
+
+If a bank posts a charge after the wait, open **Import transactions → Review
+purchase overlaps**. Choose an account you own and a date range of up to 93
+days. Mintea compares posted debits with the same original description and
+amount. It looks for the same day, a matching bank authorization date, or a
+bank posting within seven days. A matching authorization can fall outside the
+selected range. A competing purchase outside the range can also make the
+pair ambiguous and keep it out of review. Older imports without recorded
+provenance appear as other ledger entries.
+
+Compare the source, dates and details before choosing an extra entry to hide.
+A bank posting stays visible. The hidden entry keeps its edits and
+attachments and can be restored from Activity → Hidden. Undo is also
+available in the review after a confirmed hide. The server rechecks both
+entries and the candidate pair at confirmation. Apply migrations
+`20261221026000`, `20261221026010`, and `20261221038010` before using this review.
+
+A local database test found a December 3 authorization from a December 18–21
+posting review. Hiding and undoing the extra entry preserved the bank posting
+and restored the review pair. After a competing charge appeared, the server
+withheld the pair and rejected a stale hide confirmation.
+
+## Review a bank correction
+
+A changed batch needs a new cursor. An incomplete page or a failed batch
+leaves the previous cursor available for retry. When a bank removes a
+posted payment, it drops out of activity. A repost can recover the original
+transaction, notes, tags and splits. A user deletion stays in effect.
+
+A bank correction that would change a split’s currency or invalidate a
+paired transfer pauses that update. The connection owner can compare the
+original and corrected amounts, currency and dates in Settings → Banks →
+Bank activity reviews. Approval covers only that revision and can be
+withdrawn before sync. A later sync keeps the old allocations in their
+original currency and outside current spending. If the bank returns to the
+exact earlier amount and currency, the owner can restore the original split.
+
+The review list and connection refresh use cursor-based pages. Recheck
+ownership, the original revision and the current bank change before acting.
+If the bank restores its prior figure, inspect the amount, currency, memo
+and allocation identities after recovery. A local split restored the two
+original rows of $35 and $3.57 after a correction to CA$49.26 was reversed.
+The provider sequence still needs Sandbox confirmation. Deploy the paged
+review API in `20261221012600` alongside the updated clients.
+
+Link update mode verifies that the same Item returned. If disconnection
+stops partway through, **Finish disconnection** continues the original choice
+to keep or archive the accounts. A refresh without a usable balance keeps
+the prior observation. Apply `20261221011800`, `20261221011900` and
+`20261221011930` with the matching Edge functions. Repeat these cases
+with the Sandbox provider, including a webhook racing a manual refresh.
+When reconnect verification succeeds and history is still preparing, the
+next retry continues the import without repeating consent verification.
+
+## Additional providers
 
 Scope:
 
@@ -107,6 +246,40 @@ The provider must never be a *required* decision and should always be an
 to a recommended provider and hides the alternates behind a `…` icon beside the
 institution name. That escape hatch exists because when a bank will not connect,
 *try another way* is the only self-service answer there is.
+
+### Finish linking a bank
+
+Mintea saves the bank authorization before importing account balances. The
+first balances and their dated snapshots save together. A retry resumes the
+same connection. If some accounts are still missing values, Refresh in
+Accounts resumes setup using cached bank balances. New accounts are private
+until their owner shares them.
+
+### Balance freshness
+
+Cached and real-time reads receive distinct, ordered start times under the
+connection lock. The database recognizes retries of the same request type.
+A late cached response cannot claim credit for an earlier real-time write.
+A local test simulated equal and slightly reversed clock readings, then
+verified the latest account balance and the paid-read cooldown.
+
+### Disconnect a bank
+
+The member who connected the bank can disconnect it and keep its accounts
+as manual accounts, with their last recorded balances, history, visibility,
+and reporting settings. Pending bank activity stays pending. Choose Remove
+from reports to archive those accounts and exclude their activity from Mintea
+lists, reports, and exports.
+
+Disconnect stops new refreshes and asks Plaid to revoke the connection. It
+uses the balances Mintea already has. After Plaid confirms, Mintea applies
+the chosen disposition and removes the connection and credential together.
+Retry with the original account choice if the request is interrupted.
+
+Individual linked accounts can be removed while the connection still has
+another active account. Removing the last account opens the disconnection
+choice. Mintea checks the current account list before sending the request to
+Plaid, so a newly added account requires a fresh review.
 
 ### What happens after a switch
 

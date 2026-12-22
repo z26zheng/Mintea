@@ -1,0 +1,363 @@
+# Product, bug and design review
+
+December 21, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
+
+## Scope and method
+
+Three reviews covered the ledger and connections, planning and reports, and the first session and native clients. The baseline findings come from routes, queries, migrations, tests and the running web app. The next section records observations after the fixes. Follow the linked packages for implementation details.
+
+The baseline passed both workspace typechecks and 297 tests. A local staging instance ran PostgreSQL 17, PostgREST with the project's 1,000-row limit, all 19 migrations and a local authentication substitute. Six synthetic accounts and 298 entries included a private account, a refund, a pending charge, recurring activity and two people with different access. The two members saw five and six accounts respectively. The empty household saw zero. No live account, bank login or payment was used. This does not verify hosted OAuth, email delivery, bank sync or signed device builds.
+
+## Verification in the development branch
+
+Unless stated otherwise, these results came from synthetic fixtures in a local
+development environment. Hosted release checks remain separate.
+
+The production website served the August build. Read-only checks confirmed
+that the authentication settings advertise email and Google sign-in and
+that Plaid sync and webhook preflights respond. Plaid sync answered in
+all 14 SDK regions with the requested region header. The new schema version
+was unavailable, so the release probe correctly withheld readiness. No
+production record was changed by these checks.
+
+### Populated upgrade and API checks
+
+On PostgreSQL 17, Supabase CLI 2.111.0 found an extra `supabase/` in two
+notification template paths. With the paths corrected, the CLI installed
+the original 19 migrations and upgraded to 170 through `20261221048000`.
+A synthetic household retained six accounts, 11 transactions and both
+members. The rehearsal counted 22 guarded tables and checked representative
+signed-in and service writes. A partial upgrade kept the guards in place.
+The compatibility migration released the guards. A checkout still missing
+the household calendar fix stopped before deploying any workers. A second
+push with the full set preserved the records.
+
+The rehearsal used simulated Edge rollouts. A failed rollout cleared the
+published revision and a retry published the expected SHA. The preflight
+rejected a blank database override and a missing MFA hook. See the
+[release and recovery procedure](RELEASE.md) for hosted checks.
+
+All 55 local integration scenarios passed against PostgreSQL and PostgREST.
+The data and identity service were local. Tests of external messaging, bank
+events, receipt storage and failed worker deployments used substitutes.
+They do not establish bank availability, email delivery or production readiness.
+
+### Release review
+
+| Area | What changed and how it was checked |
+|---|---|
+| Household calendar | A member who had moved between UTC+14 and UTC−12 could lose a valid endpoint and gain a date outside the 90-day comparison window. The four failing boundary cases now pass using the household calendar. A same-value bank refresh verifies only the household day of the observation. |
+| Spending questions | On Dec 21, $2,821.72 of net expenses over 20 completed days gave $141.09 per day and $987.60 per week. Weekend groceries opened three charges totaling $325.48. All six weekend days counted. |
+| Negotiation | A $15.99 monthly plan and $24 in switching fees gave a break-even target of $13.99 monthly. A $12.99 quote saved $12 over 12 charges, with a July 26 break-even date for a Dec 26 start. No provider was contacted. |
+| Forecast | A past-due bill without a funding account now prevents an unqualified purchase or payday comparison. Blank or reference-only payroll descriptions can no longer create a paycheck prediction. |
+| Overview | At 1,366 pixels the chart metric, range and currency share the first row. At 320 and 390 pixels the range moves to its own row. The account totals are labeled as latest balances while exploring a previous date. |
+| Connections | Setup can be retried after an unavailable script or a stalled token request. Tests use SDK substitutes. The 45-second deadline ends before the bank flow opens. A missing native exit can require restarting the app. |
+| Loading | The label keeps its space during a save. The indicator follows the action color and stays out of the accessibility tree. A live Reduce Motion change overrides a pending platform read. |
+| Email | Paused dispatch returned a retryable response and left 14 queued reminders unchanged. A separate simulated provider exercised successful handoffs, suppression, complaints and bounces. |
+
+### Findings after the first review
+
+| Area | What changed and how it was checked |
+|---|---|
+| Manual setup | With only a $254,317.99 property, Add transaction explained which accounts can hold entries. Creating a private $30.15 cash account returned to that account and brought net worth to $254,348.14. Both fixtures were removed after the test. |
+| Family sharing | Selecting Family listed the other member and blocked creation until confirmation. Changing visibility cleared the choice. The API rejected stale membership and unreviewed sharing. Simultaneous identical requests created one account. |
+| Older clients | Stale writes returned 409. The new private visibility, revised name and $67 budget survived. A bank disconnect requires a reviewed choice about keeping its history. |
+| Subscription prices | With two prior $15 payments, two concurrent reviews of a $20 payment produced one change. Earlier dates still matched at $15. A duplicate earlier charge reopened that month for review. Price changes made before this migration cannot be reconstructed. |
+| Privacy | Hiding Overview removed amounts, names and chart values from the visible controls and accessibility tree on web and iOS. A second web tab concealed its contents too. Revealing one tab left the other concealed. Other destinations continue to show details. |
+| Keyboard | Closing an Overview transaction returned to its $6.28 purchase. Closing Weekly review and account creation restored their opening controls. Account types used three columns on desktop, two at 390px and one at 320px. |
+| Cash forecast | With $100 entered as opening cash, the first shortfall was $2,104.07 on Jan 2 and the largest was $2,173.60 on Jan 19. Adding the first amount delayed the shortfall by a day. Adding the second brought the low point to $0. The form refused $0.001. |
+| Family and Reports | Incoming and outgoing cash were $8,523.36 and $2,843.72. Reports paired a $22 credit with its expense and showed $8,501.36 income and $2,821.72 spending. Both calculations left $5,679.64. |
+
+### Earlier development checks
+
+These checks describe the fixture and build at the time of each trial.
+See the [mobile verification record](IOS_ANDROID_PLAN.md) for device coverage.
+
+| Flow | Observed result |
+|---|---|
+| Demo feedback | In the web preview, assigning Cove Market to Groceries left $781.90 in planned categories. Escape restored the $550 grocery limit and the opener. Space marked Radio Wave paid, changing scheduled bills from $1,935.98 to $1,920.99, and restored the original amount on a second press. |
+| Currency evidence | A later unknown observation superseded an earlier verified one. A USD observation in a CAD account stayed separate. The chart preserved known zeroes, identified partial coverage and retained source dates. The same checks covered the older chart entry points. |
+| Upgrade and currency history | PostgreSQL 17 applied the new migrations through `20261221043000` to the local household database. All 2,708 manual balance records kept their account currency. Across two viewers, 50 independently calculated comparisons matched the API results. In separate upgrade fixtures, a bank observation for 7,500 cents rejected USD, then verified CAD on refresh. The older date stayed unverified. |
+| Existing bank splits | An upgrade fixture with a previously changed parent received one adjustment. Hide, Restore, both Undo paths and a later bank correction kept the generated row aligned with the original while leaving the user’s allocations unchanged. |
+| Monthly renewals | At 320px and 1280px, three subscriptions totaled $575.64 for 36 charges. May showed $47.97. Opening Forma Studio’s $12.99 payment selected May 18, 2027. **Return to monthly charges** reopened May’s three charges and restored focus to that payment. |
+| Activity search | A Cove Coffee search returned 16 matches with −$95.22 posted and −$6.75 pending at 320px, 390px and desktop width. At 320px, the text area grew from 48px to 204px and the whole merchant name fit. |
+| Goal cards | At 320px and 768px a $240 balance and $1,200 goal appeared together. The card showed 20% progress and $960 remaining. At $100 per month the estimate was October 2027. |
+| Sign-in continuation | A fresh /budget visit lost its destination when the router mounted before the private tabs. After the fix, the local sign-in screen identified Budget. Signing in opened Budget with $1,198.28 remaining. Only fixed page names can be resumed. |
+| Keyboard and small screens | In the in-app browser, Tab, Enter and Tab moved from Skip to content to Budget and then Previous month. The title was Budget · Mintea. At 320px both themes showed $2,821.72 posted and $4,020.00 in category limits on single lines. At 1280 × 720 the appearance controls ended at 712px. |
+| Subscription comparison | Two tracked monthly estimates of $12.99 and $18.99 produced 24 expected charges from Dec 21, 2026 through Dec 20, 2027. Selecting Cinema Club showed $227.88. Adding Forma Studio gave $383.76. No cancellation was requested. |
+| Spending questions | A question about rising restaurant spending returned the actual decrease. The drop from $117.77 to $101.50 matched $11.68 less at River Kitchen and $4.59 less at Elm Bakery. Cove Coffee had one purchase in each comparison period. Each opened the corresponding $6.28 or $7.29 charge. |
+| Recorded sales | The downloaded CSV kept 1.25 units, $105.01 gross, $1.02 in fees, $80 basis and a $23.99 realized gain. The second sale preserved 0.000001 units and $12.33 net with blank basis and gain. Annual net proceeds were $116.32. A year with no records offered no export. The $182,455.01 account balance stayed unchanged. |
+| Build configuration | A cached QA client leaked into a normal export. After isolating Metro transforms, [nine exports](IOS_ANDROID_PLAN.md#verify-which-backend-the-app-uses) distinguished local, demo and ordinary builds. All 21 Expo Doctor checks passed. |
+| Bills from Overview | In Chrome Person 1 the seven-day view showed $119.98 for Dec 21–27. Overview showed $2,251.96 for Dec 21–Jan 19. **See all** set the window to 30 days, focused Due soon and showed all six charges, including the three in January. |
+| Daily room | December’s $1,198.28 left across 11 days including Dec 21 yielded $108.93 per day, rounded down. The same $4,020 plan before spending gave $129.67 per day across 31 days, a difference of $20.74. |
+| Web recovery | With the local Budget script unavailable, the app showed a reload option. Plan still held a $500.01 purchase on Jan 5 and a $29,500 minimum. Restoring the file and reloading opened December with $1,198.28 remaining. See [initial script sizes](LANDING_PAGE_EVOLUTION_PLAN.md#web-startup-and-page-recovery). |
+| Purchase preview | The lowest close went from $29,867.54 to $29,367.53. The suggested $367.54 cost left $29,500.00 at the lowest date. A date beyond the forecast returned focus to the date field. Reset returned to amount entry. |
+| Investments without positions | The $182,455.01 recorded balance was visible before entering positions. With no cash flows the $182,066.07 starting value gave +0.21% over Nov 20–Dec 20. A hypothetical −0.37% benchmark showed a difference of 0.58 percentage points. Editing the rate cleared the comparison. |
+| Family goal retry | Concurrent $10.13 requests recorded one addition. After the partner withdrew $2.01, replaying that request reported removal. The $10.38 total, progress revision and journal stayed unchanged. |
+| Report download | The saved PNG from Chrome Person 1 showed Net inflow, Amounts hidden and Activity recorded for income and spending. It included the dates and USD, with no amounts, account names, merchant names or transactions. With explicit inclusion, the downloaded image showed $8,501.36 income, $2,821.72 spending and $5,679.64 net. A fresh preview opened with Include exact amounts off. |
+| Settings draft navigation | Searching for drafts and pressing Down and Return opened the time zone draft. After discarding it, Review 1 draft focused the name. Discard and reload restored the original name. |
+| Signed-in iPhone | The [iPhone 17e simulator](IOS_ANDROID_PLAN.md#signed-in-checks-on-iphone) showed $197,375.64 in net worth, $1,198.28 in budget room and $5,679.64 in monthly cash flow. Ask Mintea and the comparison screen reconciled to the same cash flow. |
+| Settings drafts | Two concurrent saves for each of display name, household time zone and bank phone label produced one accepted change and one stale save. A partner could not change the owner's phone label. In Chrome Person 1 a name and time zone edit produced a two-result list without either draft value. |
+| Statement overlap | A CSV hold blocked import until expiry. Two simultaneous approvals then added one purchase. A late bank posting matched its authorization date 12 days earlier. An edit invalidated the original review. Hide preserved the note, Undo restored the entry, and a second candidate outside the selected range withheld the suggestion. The bank balance stayed unchanged. |
+| Recurring savings | A January 31 contribution retried concurrently added $130.01 once. Skipping February 29 advanced the next review to March 31. A $30.01 linked deposit counted in December, the receiving account's posting month. A later edit removed it from verified totals. Receipt actions changed neither saved cash nor account balances. |
+| Budget deadlines | With a two-day deadline, a private funding check of $450.01 changed the owner's alert to a scheduled expense while a partner kept an unread funding review. Snoozing one notice left the partner's visible. An unrelated reader had no access. No email delivery was queued. |
+| Android keyboard | In the Pixel 8 emulator, the preview and Apply and Cancel buttons stayed above the numeric keypad. A $10.01 Subscriptions limit showed $0.98 over and left $798.33 across planned categories. Doubling the monthly contribution from $400 to $800 moved the projected date from October 31 to August 31. Android Back returned to the sample and Reset restored $868.32. |
+| Android Release | Installed the locally signed ARM64 test APK on an Android 16 Pixel 8 emulator. The $86.42 purchase preview and resulting Subscriptions budget both showed $97.41. The packaged permission check detected gallery access from a dependency, then passed after the exclusion. |
+| Family bills and keyboard search | Chrome Person 1 confirmed a $48.50 received schedule. Selecting Jules, reviewing and stepping back kept the checked state. The $67.35 share reached Jules only and withdrawal removed it. Escape restored focus and the 30-day total stayed $2,319.31. Command-K and two Down keys opened Display name. A draft survived switching to Reporting time zone. Discard restored Alex. |
+| Sale reconciliation | Local API checks covered partial units down to one millionth, $64.71 of selected cost and fees, $64.31 remaining, concurrent duplicate requests, undo, a later edit that blocked undo and release for correction. A member could see the holding and could not read the private journal. Cash, positions and transactions stayed unchanged. |
+| Merge evidence | Local API checks showed the same owner-only archive counts and kept account before and after a simulated disconnect. A second household member and an unrelated user could not read the merge. |
+| First visit | Chrome displayed the revised homepage and preview at desktop and phone sizes. A proposed $800 limit carried into the fictional household. Changes to activity, bills and goals reset without a sign-in. The compact sign-up form remained reachable at 320px. |
+| Weekly check-in | Overview, Budget and Reports agreed on $2,821.72 of posted spending. Reports showed $8,501.36 income and $5,679.64 net. The review shortcut opened three eligible rows. Hiding and restoring an account worked in the browser. |
+| History | The local API returned all 1,827 daily points in a five-year interval. The chart query now disambiguates the account relationship in PostgREST. Keyboard input exposed the dated value of $197,602.50 on December 19. |
+| Transaction corrections | A $6.28 transaction split 75/25 into $4.71 and $1.57. A 125% allocation was blocked. Removing the split restored the original row. |
+| New household | Manual balance entry rejected $2,450.825 and saved $2,450.82. A CSV preview accepted two transactions and excluded three pending, split or currency-mismatched rows. Both new entries went to review. |
+| Portability and privacy | API checks covered a 1,204-row CAD round trip, a 1,487-row paged export, private plans, stale edits, and account-dependent alert visibility and delivery suppression. |
+| Plaid simulation | Real local Edge handlers with simulated upstream responses recovered an interrupted transaction page, discovered two private accounts, enforced refresh cooldown and preserved user edits through posting. No bank was contacted. |
+| Manual history and budget | A second dated balance of $2,210.47 and current $2,450.82 reconciled to +$240.35. Two posted groceries entries ($25.23 less $4.99) left $20.01 under a $40.25 limit. Overview reopened December after Budget had been set to November. |
+| Responsive navigation | Browser checks at 320, 390 and 768 CSS pixels exposed a clipped monthly cap and controls crowding an empty setup. Both were corrected. The Overview editor saved order, reset it, and restored keyboard focus on Escape. |
+| Demo-only build | A direct link to New transaction opened the welcome screen. Assigning the fictional $86.42 purchase reduced remaining room from $868.32 to $781.90. Exit and re-entry restored $868.32. |
+| Weekly targets | December 1–6 received $7.79 of a $40.25 plan. December 7–13 showed $20.24 posted, $9.09 allowed and $11.15 over. Entering $14 a week proposed $62 for December. A second view set $55.50 during review, and the first view required another confirmation before changing that cap. |
+| Scenarios | A $300 monthly income reduction plus a one-time $720.49 February expense left $4,679.51 over six months. A three-month alternative compared only the first three months. The difference was $1,170.49. The 60-day daily forecast also incorporated both income changes and the February cost. |
+| Navigation | In the production web build, Overview, Accounts, Budget and Weekly review matched their URLs. The review opened Reports for December 15–21 in USD. Keyboard search opened the intended Plan and Settings sections. Escape returned focus to the original control. |
+| Archive | A local API trial read 2,255 and 2,706 balance rows in different access scopes. Tests check integer precision and changed visibility before saving. |
+| Interrupted operations | Local Edge tests covered private receipt upload, download and removal, owner-only duplicate merges, and retry after a failed last-connection removal. |
+| Receipts and exports | A synthetic PNG uploaded through Chrome matched the downloaded file byte for byte. Scoped CSV and JSON files matched the two entries and omitted receipt filenames, owner IDs and bank connection details. |
+| Savings | A dated $79.68 addition raised $420.32 to $500 against a $2,000 goal. The contribution history and projection agreed. |
+| Weekly review | At 320px, the current seven dates had no spending. The prior seven showed $20.24 and opened both supporting transactions. Ask Mintea returned the same total and evidence for groceries. |
+| Subscription review | A $9.49 monthly bill showed $113.88 annualized. Recording a cancellation removed future dates. Undo restored them. The exported calendar held 12 distinct reminders from December 24, 2026 through November 24, 2027, each with a one-day alarm. |
+| Cross-tab updates | Marking the bill paid removed it from a second, already open Overview. Undo restored the bill without a manual refresh. Only a refresh signal travels between tabs. |
+| Midnight rollover | At 1280px and 375px, Overview advanced from December 20 to 21 in the Pacific time zone without a reload. The net worth series grew from 31 to 32 dated values. |
+| Layout and context | The monthly cards align with the chart on the desktop. A reader selected the one-month bar chart, changed appearance, navigated to Accounts and returned. Both the URL and the selected graph matched the screen. |
+| Dated questions | Chrome showed $25.23 for December 10 in either English or ISO format. December 10–11 returned $20.24, including the $4.99 credit. The prior Monday through Sunday had $0. A request crossing a gap in the loaded periods prompted a new date selection. |
+| Calendar | Keyboard navigation reached February 29, 2024. The end-date calendar blocked days before the start and after the reporting day. The first Escape closed the picker and restored focus. The second closed the form. |
+| Receipt items | Two $10 items on a $25.23 purchase received adjustments of $2.62 and $2.61. The grocery refund left $7.63 in groceries and $12.61 in pharmacy. Reports, Ask and Budget agreed. Removing the split restored $20.24 in groceries and $20.01 left. |
+| Concurrent edits | A second household member’s tag change blocked a pending split replacement and removal. Reloading preserved both child IDs and the new tag. A stale budget destination rolled back a two-limit reset. Reopening saved both limits and preserved the fixed assignment. |
+| Account forecast | An API trial included $21.11 on checking and $28.21 on savings. An unassigned $9.83 payment appeared separately. Only the pooled forecast included all three. Another member could neither see nor mark a private overdue bill. |
+| Merchant undo | A member changed three merchants and restored all prior assignments and override flags. Retrying did not write again. Another editor, a newer batch, a lost sharing grant or one stale memo blocked the undo. |
+| Shared activity | A local API trial assigned two shared purchases to different members. Each filter returned its one matching row. The archive kept the grouping without user IDs. Making the account Private removed both labels, including after sharing it again. |
+| Native startup | The initial iOS 27 simulator build crashed before loading JavaScript. Enabling Expo scene support fixed launch. Xcode built and installed the app, React Native ran its main entry point and the native Plaid module loaded. |
+| Native runtime | The locally signed iOS 27 simulator passed [18 runtime checks](IOS_ANDROID_PLAN.md#current-state) in Hermes. The test used a loopback identity service and a separate entry point. See the signed-in simulator results above. Physical device checks remain. |
+| Budget concurrency | One database session posted a $49.02 Family charge while another tried to carry a $100 limit. Copy waited for the first write, then rejected the stale preview. The refreshed preview carried $50.98 and wrote a fixed $150.98 limit once. A private charge left the Family preview unchanged. |
+| Bill concurrency | Only one of two requests marking a due date paid succeeded. That mark prevented an outdated stop-tracking request, amount change and hide action. Editing the amount blocked an old date confirmation. Undo with fresh revisions removed the mark. |
+| Organization | The local API returned 1,006 test tags. One member saw one use and the other saw two. A shared category with an inaccessible charge or a budget was protected. Reviewed reassignment preserved both dates and amounts. Direct category and group deletion were denied. |
+| Family reports | The local API paged through 1,005 personal views and 1,006 publications. A chosen member opened five checking entries. Other accounts stayed outside the view. The service rejected a private account, an outsider and a stale recipient. Only the publisher could withdraw. |
+| Spending calendar | Chrome showed December 7–13 with $25.23 in charges, $4.99 in credits and $20.24 in spending. Both supporting entries appeared under the week. The first week stopped at the month boundary and showed no spending. Keyboard focus advanced from December 1 to 2. |
+| Balance dates | The chart distinguished the recorded November 20 and December 20 balances from the carried December 21 amount. The one-month view labeled November 21 as carried from November 20. The exact change was $240.35. |
+| Plan layout | At 1280px the initial screen showed the $2,441.33 forecast and first low date. Starting from $5.12 produced a December 24 shortfall of $4.37. Checking alone excluded the unassigned bill. At 375px, contribution, account link, editing, projection and history were visible together. |
+| Refocusing the browser | Chrome showed Budget with an Accounts address after switching focus. Repeating the sequence after the fix retained the Budget address and an unsaved $55.56 draft. Escape returned to Set monthly cap. Back and Forward restored Budget and Reports. |
+| Weekly cap | With two sessions, the cap save waited for a $49.02 charge and rejected the stale preview. The same happened for a change from fixed to flexible. A private charge affected only its reader. A fresh shared review updated $62.00 to $83.33. |
+| Family review queue | With one result per page, two assigned entries went to one member and one to the other. Filtering by both reviewer and attribution found the intended row. Completing the review cleared its assignment and preserved attribution. A private account returned to Family with no reviewer. |
+| Investment return | Two manual balance observations and a $200 midpoint deposit returned 5.00% for a $55 increase after deposits. The owner could correct a daily total. Repeating the original save was idempotent. A stale correction, duplicate day and partner write were denied. The journal left the partner's archive after a change to Private. |
+| Family savings | A $10.13 contribution and a $2.01 addition made $12.14 for both readers. Duplicate requests counted once. Two pages reconciled 27 entries. Removing a contribution, leaving, closing and a concurrent edit affected only the authorized scope. |
+| Transfer archive | A paired transfer kept both references for a reader who could see both accounts. The partner with access to just one account saw no identifier for the private counterpart. |
+| Time-weighted return | The same balance series from $1,000 to $1,430 with a $200 midpoint deposit showed 20.91% Modified Dietz and 21.00% time-weighted in the local API trial. Moving the deposit to an unvalued date disabled the second result. Correcting the recorded balance invalidated the prior review. |
+| Card statements | A $1,313.78 statement with a $39.91 minimum produced one $408.82 payment plan after concurrent saves. A unique paired payment on the chosen account settled it. An ambiguous pair or a different account left it open. Access loss hid the plan. |
+| Draft protection | In Chrome, Back, Escape and the editor’s Close action offered a choice for a changed transaction. Keeping the draft restored memo focus and the URL. Discard returned to the Reports calendar. Forward reopened a clean entry. |
+| Entry forms | In Chrome, Return on a malformed email kept focus on the offending field in sign-in and reset. A four-character sign-up password focused the password field. Returning from recovery preserved the draft address and cleared the password. |
+| Settings search | In Chrome, Return on “dark” focused the chosen theme. Up and Down switched between CSV import and export. With that search open, ⌘K found sign-out and opened Access. Escape returned to the correct action for both Sign out and Switch account. |
+| Upgrade | [A populated upgrade test](../tests/populatedUpgradeMigration.test.mjs) applies the branch migrations over the earlier schema, including pending edits, ambiguous rule recovery, existing property values, balances and private goal history. |
+| Portfolio | Local API trials covered dated quantities and prices, corrected observations, owner-only writes, private account visibility and export scope. |
+| Tagged statement | In Chrome, two overlapping tags returned six USD entries. Income was $2,000 less a $250 reversal. Expenses were $720 plus $280 less a $150 refund. Net was $900. The $2.49 unclassified entry stayed outside totals. The 656-byte CSV matched the reviewed file, including its byte-order mark. |
+| Foreign entry in a USD account | Business initially lost the currency switcher. A separate scoped read found a posted CA$600 entry. Switching back to USD restored six rows and $900 net. Both tags stayed selected. The other household member received no currencies for this private account. |
+| Split filters | Searching Flooring returned the $1,000 original and the $150 refund. Adding Short stay returned the $720 allocation. The parent tag Workshop and Home & Garden returned $280. Pending and posted daily amounts and CAD and USD were separate. |
+| Tag plans | A private $1,000 Workshop cap included $1,002.49 in charges and $150 of credits. Four posted entries explained $852.49 net and $147.51 left. A hidden account stayed in scope. Removing the cap returned focus to the empty state. |
+| Keyboard and cents | At 320px, a $350.75 weekly amount produced a $1,553.32 December allowance. Edit target returned to the saved input. A $101.01 quarterly target with $20 already set aside scheduled $27.01, $27 and $27. Later three-month cycles proposed $33.67 per month. |
+| Statement validation | A $20 payment remained focused with a range of $39.91 to $1,313.78. Return on $408.82 moved to the funding accounts. Review showed January 12, 2027. Back retained the amount. Cancel and both Close buttons restored the two opening controls without saving. |
+| Account visibility | At 320×600 the first account now fits before the navigation bar. Searching Workshop identified a hidden match. Revealing the $897.51 account left net worth at $198,273.15. The account link narrowed Activity to that account. |
+| Receipt gallery | The local receipt service returned an existing PDF and two new PNG fixtures. Repeating the same request returned one attachment. Different bytes of the same size and a replay after deletion were rejected. A partner who could read the transaction could not download the owner’s receipt. Storage was simulated. |
+| Recovery after bank changes | A synthetic USD split of $35 and $3.57 was set aside after a bank correction to CA$49.26. A reversal restored the original allocation IDs, amounts and memo. Live provider order and timing remain unverified. |
+| Investment performance | On recorded balances of $1,000, $1,300 and $1,430 with a $200 midpoint deposit, the local API and return calculation produced 20.91% Modified Dietz and 21.00% time-weighted. |
+| Household transitions | Populated database fixtures blocked a join that would remove a private cap for a deleted tag or a creator’s still-open Family goal. Removing the cap or stopping sharing allowed the otherwise eligible join. |
+| Statement check | Five posted CAD entries moved an opening $500 to $595. A closing $590 showed a $5 shortfall. $595 matched. The check counted a hidden fee, a split and a linked transfer once each and left out pending activity. A posted USD row paused the result. The API also returned 1,013 entries. Balances and snapshots stayed unchanged. |
+| Category suggestion | After three independent corrections at the same merchant, a $17.13 purchase offered Groceries. Discard kept Restaurants. Saving the suggestion updated the category without adding training evidence. A partner could not read that personal suggestion. |
+| Bill windows | A synthetic agenda showed $219.98 for seven days, $2,359.98 for 14 and $2,391.96 for 30. The one-time concert had no offer comparison. At 320px the date, amount and bill name remained visible. |
+| Offer review | A $20 monthly bill cost $240 a year. Three $10 months followed by $25, plus a $5 fee, cost $260. For an $80 bill, a $60 offer with a $70 fee first broke even on April 30 and stayed ahead. A promotion ending before February 28 moved that date to March 31. |
+| Savings and Budget | $40 recorded against a $100 plan left $60 to set aside. The preview reduced $1,198.28 of room to $1,138.28. A $15.25 adjustment left $84.75 and $115.25 of a $200 cash amount. An $85 adjustment was blocked. The next month started with the full $100. |
+| Deadline pacing | With $240 saved toward $1,200, moving a February 27 deadline to February 28 added one month-end. The required pace fell from $960 to $480. The projected amount at $100 per month rose from $340 to $440. Removing the date preserved the plan. |
+| Alert delivery | On loopback servers, 15 email recipients and 14 push users exercised opt-outs, quiet hours, read state, late access changes and retries. Signed synthetic bounce and complaint events suppressed eligible mail. Transient failures, changed addresses and unrelated messages did not. No real messages left the machine. |
+| Manual edits | A negative balance typed with a decimal comma saved as −CA$20.25. Back and Escape protected the draft. Re-entering the identical amount left Save disabled. Discarding a history edit restored focus to History. |
+| Stale removal | A second writer changed an entry while removal was open. The app refused the stale review, focused **Review latest details** and returned to Cancel after refreshing. |
+| Pasted receipt | A CA$11 receipt accepted two item amounts and explained five excluded lines. The saved split contained CA$4.51 and CA$6.49. The original stayed at −CA$11 and none of the pasted text was stored. |
+| Family history | The owner saw 20 changes followed by two older records in Chrome. The archive preview counted all 22 changes, five Family-visible and two Private accounts. |
+| Dated rates | A local administrator import loaded 65 ECB publications. Overlapping daily and historical imports added zero duplicate records. A material quote change rolled back the test batch. |
+| Combined net worth | The browser and PostgreSQL agreed on US$197,444.73, CA$285,044.23 and €184,458.83 using the December 18 rates. A second member could not see the two private CAD accounts. |
+
+### Follow-up review
+
+| Flow | Observation |
+|---|---|
+| Explaining net worth | In Chrome the six-month increase was $10,503 across five USD accounts. Assets rose $8,481.99 and debt fell $2,021.01. The auto loan opened at $17,391.64 on June 21 and $15,356 on December 21, carried from December 20. The local API matched all 27 account comparisons in eight visible metric views across three readers. |
+| Narrow chart | At 320px all six ranges fit. View values paged from 1–12 to 13–24 and back. Home selected $186,872.64 and Escape returned to $197,375.64. |
+| Navigation | The web link callback used to replace Expo Router navigation. In Chrome, closing Family returned to its launcher on Overview and closing Weekly review restored focus in More. |
+| Scanned items | On an iOS 27 simulator, Apple Vision read the first letter of Tax as Cyrillic on a synthetic PNG. The calculator treated it as a third purchase. With the fix both PNG and JPEG returned $4.49 and $6.46, three excluded lines and an $11 total. Invalid bytes were refused. |
+| Statement import | Synthetic Apple Card headers showed that USD amounts could enter a CAD account. The parser now checks amount header, row and destination currency. Monarch’s Original Statement is also used for matching. |
+| Interactive homepage | In Person 1, assigning the $86.42 charge reduced planned room to $781.90. A $14.99 bill left the agenda and the $800 monthly choice cut the estimated time to two months. The full preview kept all three edits. Reset cleared the link parameters. Refresh showed the original budget, bill and goal again. |
+| Direct links | A fresh visit to `/#how` used to show the top of the page. The section now receives focus when the page mounts and Tab advances to See sample accounts. |
+| History dates | A reversed range was refused. Comparing December 20 and 21 identified a shared reading, and the auto loan comparison showed $2,035.64 less owed since June 21. |
+| Currency comparison | For November 21 to December 21, Chrome and PostgreSQL showed $196,682.25 to $197,444.73. The $762.48 change consisted of $777.27 in balance changes, −$0.76 from FX and −$14.03 from a newly represented account. Rates came from November 20 and December 18. Both members’ estimates matched separate calculations across all 25 display currencies. One missing closing observation withheld the comparison. |
+| Duplicate accounts | Matching manual entries remained separate and bank overlaps counted once. Changing a memo without changing the count blocked an older review. A simulated final disconnect was resumable. |
+| Budget target | In a nine-month schedule, January’s reserve stayed separate from February’s $450.01 expense. Two simultaneous checks wrote one record. A partner could set the due date and could not read the other member’s balance. A correction invalidated an older archive preview. |
+| Pending import | A synthetic $12 charge previously counted twice after CSV import and bank posting. The preview now sets possible matches aside. A separate review covers posted overlaps when the bank arrives after that wait. |
+| Overview actions | At 320px the Weekly review action was cut off. Add, This week and 3 to review now fit in one row. The review shortcut opened the three identified transactions. At 375px and 390px all six chart ranges shared one row. At 1280px the header, chart and monthly summaries fit above the first rows of activity and bills. |
+| Dated history corrections | A CAD file contained 19 new dates, two differences and one identical reading. Keeping one stored value and accepting the other saved 20 changes. Returning to the expanded comparison showed a US$756.51 increase. The latest CA$120 reading stayed unchanged. A missing closing observation withheld the total. |
+| Budget keyboard flow | A $450.01 target opened from its February calendar item. The saved date was ineligible for a repeat save. Escape returned first to the date field, then to the edit control. Correcting $159.99 to $160.01 kept both records, restored focus and showed $290 still needed. |
+| Manual creation | In Chrome, `221.499` showed the cents error and kept focus. `221,49` showed $221.49 and moved to the selected sharing control without saving. Creating and removing the account each returned to Accounts. |
+| Private recovery | A $221.49 account was initially visible to a partner. After removal only the owner could review it. A stale revision was rejected. The restored account had two posted transactions, one hidden, one pending transaction and one balance snapshot. Neither the partner nor the unrelated reader could read the private records. Back restored focus to the selected removal. Return on the success link opened the account. Closing it returned focus to the link. |
+| Family exit | The local API rejected a stale departure after a new alert and kept the original ledger visible to its owner. A retry returned the same personal workspace. A later deletion originally failed because of former alerts. The migration now retires them and lets the old household and departing sign-in be deleted independently. |
+| Family bills | A named recipient could read a $67.35 schedule without access to the owner's bill record. Editing it to $67.80 revoked the old view. A dismissal also invalidated an older sharing review. In Chrome, sharing and withdrawing the original schedule left the 30-day agenda at $2,319.31. |
+| Native sample | In the iOS Release app, Groceries reduced available room by $86.42 to $781.90. The $14.99 Radio Wave payment left $1,920.99 expected. Revisiting the sample menu retained both changes. |
+
+At `cc9e633`, both workspace typechecks, the append-only migration check,
+all 1,328 Node tests and a production-format web export passed. Local
+PostgreSQL applied 145 migrations through `20261221036000`. The iOS 27
+simulator installed and launched a locally signed Release build. These
+checks used synthetic data and local providers.
+
+### Earlier test runs
+
+At `720eaaf`, 1,299 tests and 43 local integration scenarios passed.
+Both workspace typechecks and the migration validation passed.
+
+At `dd41594`, all 1,234 Node tests, both workspace typechecks, migration
+validation and a local production web export passed. PostgreSQL 17 applied
+134 migrations through `20261221024000`. These results cover a synthetic
+environment. They do not establish hosted compatibility or app-store readiness.
+
+At `0051281` both typechecks and 328 targeted tests passed. The loopback
+database applied 128 migrations through `20261221020300`. The preceding
+full run at `1003c62` passed both typechecks, migration validation and
+1,099 Node tests. These are development checks.
+
+The earlier branch at `d0f33c1` passed both workspace typechecks, all
+1,038 tests, migration validation and a production web export. The loopback
+database applied 108 migrations. All 37 local integration scenarios passed.
+Generated iOS and Android projects passed the project check
+after adding the optional notification dependency. These checks cover
+the local build. No provider tokens, remote deliveries or hosted
+migration results are implied.
+
+The earlier integration build at `b8aa2e3` passed both workspace typechecks, 868 tests
+and a production web export. All 28 local integration scenarios passed with
+87 migrations. The next bank-correction migration pair brought that total
+to 89. The 34 focused upgrade, bank, assurance and search checks passed.
+The local service uses PostgreSQL 17, PostgREST and loopback-only endpoints
+with simulated identities and providers. Expo Doctor and both native exports
+passed at the earlier `93935af` checkpoint. Hosted configuration, provider availability,
+real email delivery and mobile release readiness require separate checks.
+
+## Follow-up design and interaction review
+
+The 320px and 390px views have a bottom bar. The 768px view keeps a rail
+and labels. Use the same account in all three and verify the first task,
+the next keyboard action and the full amount together. The Reports calendar
+now puts the selected view ahead of the summary. The month fits at 320×600.
+A sky-blue credit keeps the same sign and color in the calendar and ledger.
+
+A return to an already visible browser window used to swallow the first
+click. The access monitor now distinguishes a visible refocus from a hidden
+or expired session. Six consecutive first clicks opened their intended
+controls. A hidden page still requires fresh access checks. Verify browser
+Back fallback behavior in Safari and Firefox, and repeat with assistive
+technology and large text.
+
+## Bugs found during follow-up review
+
+| Finding | Change and regression check |
+|---|---|
+| The Overview bill preview ended at three rows and opened only one month. | Compare all 30 days across the year boundary. Check a prior seven-day selection, two currencies and a hidden, newly shared or withdrawn account. |
+| A retry could report success after a shared contribution was withdrawn. | A removed request now reports the withdrawal. Preserve the original request and amount after an uncertain private contribution until it can be reviewed. |
+| A newly published web build could strand a tab with an older page reference. | Give failed downloads a recovery screen, keep unaffected forms mounted and warn that reloading can discard drafts. |
+| A filtered hidden split could open a visible allocation. Its own switch could not restore the original. | Open the original when the allocation inherited its visibility. Independently hidden allocations open their own editor. |
+| A tag changed between a bulk action and Undo. | The database tests confirmed that renaming keeps the original tag, recreating a name does not transfer its identity and a later removal stays in effect during partial Undo. |
+| On iPhone, whole balances could disappear and savings rate text could cover its comparison. | Measure the available width and scale, give date segments explicit rows and reserve room for savings rate and comparison controls. Inspect the rendered screen as well as the announced value. |
+| Native currency formatting could drop a sign or throw. | Test exact string amounts and signs in the Hermes runtime. Keep native decimal normalization separate from statement files and reject excess fractional precision in decimal-comma locales. |
+| An unsupported reporting zone could stop the reader reaching the fix. | Keep Settings reachable, use the household day for date questions and show a recovery message when the time zone cannot be resolved. |
+| Receipt access and merchant selection could fail without a useful recovery action. | Verify file bytes against the expected type, keep a download fallback available where appropriate and offer a retry for merchant data. |
+| Account updates replaced the screen while the form was closing. | Keep a completion marker for the verified viewer and route. After a recovery or merge, resolve the destination against current account access before showing the result. |
+| A link styled as an account action responded to the mouse and ignored Return. | Give navigation a real destination. Test Enter on the recovery result and the selected access control on the new account form. |
+| Inspecting a different month in Reports could silently replace the selected day’s evidence. | Separate keyboard focus from the selected date. Show a new selection only after activation. |
+| Business statement monthly totals and their lists treated uncategorized entries differently. | Keep unsupported rows separate in both the calculation and the list. Verify that a month without posted activity has no empty drilldown. |
+| A goal and its linked balance could come from different revisions. | Recheck both reads and withhold progress when the current balance cannot be verified. |
+| A changed transaction or failed split refresh could mix old and new details or hide Cancel. | Fetch the entry and edit checks together. Preserve the reviewed split and a reachable Cancel during an interrupted request. |
+| Following a reminder could drop an unsaved private check. | Retain the check while Budget is covered. Delay navigation until the draft closes, then verify the target, date and current member. |
+| Daily and historical ECB feeds used different trailing zeros for the same quote. | Preserve the first publication and compare exact decimal values on replay. Verify that 24.500 equals 24.5 and a change of 0.0000000000000001 still blocks the import. |
+| Undoing an added tag could create a new automation suppression. Undoing a review could lose the assignee. | Restore tag state and eligible Family assignments for changed rows. Recheck access and preserve newer changes. Retry the same Undo without a second write. |
+| A private savings preview treated unused fixed spending limits as flexible money. | Compare against available flexible room and show a tighter month alongside the weekly pace. |
+| The final page of Family history dropped keyboard focus when the load button disappeared. | Move focus to the first new entry unless the person has moved elsewhere. Announce the number added. |
+| A failed profile read left Bills retrying only dependent requests. | Retry the profile and keep the open draft through temporary verification. Require a second confirmation after the cancellation date changes. |
+| Reports could display a partial total or zero after losing a selected account. | Require an explicit scope change before showing figures again. Keep comparison-only currencies from changing the current default. |
+| The Accounts list did not begin until after the entire 320×600 viewport. | Compress the allocation key, summarize hidden and excluded balances by count and move Hidden beside search. At 390px the first two cash accounts and credit card now fit above navigation. |
+| A scroll to a focused input could immediately blur it on web. | Limit drag-to-dismiss to native and let the form own Return validation. Test weekly review, repeat review and statement amount corrections with the keyboard. |
+| Business could only see the currency already being fetched. | Discover eligible posted currency codes separately from the statement limit. A 20,001-row USD fixture still offered both older CAD entries. |
+| Searching an allocation or using a tag and category together could disagree with Reports. | Text search finds the original once. Allocation filters inherit tags and return each matching part once. Test the same two tags on both views. |
+| Hiding an account from the list changed private tag spending. | Share the personal report scope. Retain an accessible hidden account, excluding hidden transactions, deleted records and lost access. Compare the CSV before and after hiding the account. |
+| The holdings import receipt table was missing the restrictive MFA policy. | Keep the table internal, add the common policy and delete only the former importer’s retry records on identity deletion. A regression fixture preserves holdings after ownership changes. |
+| Returning to Chrome could change an open tab’s address to Accounts. | Keep the browser navigator mounted. Hide financial pages, search and navigation counts separately during verification. Check an unsaved draft, the address and browser history. |
+| Small forecast changes could look like a balance drop to zero. | Keep a minimum vertical range for positive balances. Draw steps on the projected date and show exact high and low values. |
+| At 320px the monthly cap used four lines, and an auto-focused editor could lose its trigger. | Shorten the captions, retain full accessible names and bring focus back after the editor or category picker closes. |
+| A savings goal could show 100% before the final contribution. | Only a fully funded goal reaches 100%. Display a positive contribution under 1% explicitly. |
+| A bill schedule could be removed after another device updated its due dates. | Refresh the parent revision on each date write and check it on removal. Verify concurrent marks and cancellation edits. |
+| The Plan comparison displayed a selected scenario while Chrome exposed every radio option as unchecked. | Pass the web checked, pressed and expanded states explicitly. In the production build, choosing a scenario moved the checked state from No changes to the chosen option. January alone had a pressed chart button. |
+| Weekly review could leave an already visited Reports tab loading indefinitely. | Apply the dates on the focused route and load once local selection and access checks pass. Repeated browser visits opened December 15–21, then the prior seven dates and $20.24 without reloading. |
+| A saved category appeared as Uncategorized while its name loaded. | Distinguish missing and loading names from an unassigned category. Check the same entry in Overview, Transactions and the editor. |
+| A second Android share could remove the first file too soon. | Protect files through the post-share interval, schedule cleanup of abandoned exports after relaunch and distinguish sheet dismissal from a verified save. Unit checks cover the timing. Hardware verification remains open. |
+| A cached bank response could be mistaken for a retry of a fresh refresh when the request times were identical. | Order attempts under the connection lock, verify the request type and test a clock that temporarily moves backward. |
+| A native session write could drop the previous complete version before saving its replacement. | Serialize operations per key, publish completed chunks together and prevent old plaintext sessions from returning after sign-out. Check interruption and Unicode boundaries. |
+| The mobile runtime lacked the browser APIs required for the S256 sign-in challenge. | Provide the missing primitives through Expo Crypto. Verify S256 with the Supabase SDK on a locally signed iOS simulator. |
+| Empty screens mixed emoji and icon names rendered as text. | Use typed icons and a common hierarchy. Offer the previous report range when that period has verified matching entries. |
+| Native calendar and archive exports depended on a browser-only cancellation method. | Check the abort flag directly and reject an interrupted read. Exercise completion and interruption with a native-style signal lacking that method. |
+| Native planning data could outgrow a single keystore item. | Write bounded chunks before publishing the new version and verify an interrupted write preserves the prior plan. |
+| A session renewal could discard a draft or plans saved only in memory. | Retain them on verified renewal by the same person. Clear financial state on identity or assurance change. |
+| Reopening a tab could resume stale financial screens, and a second focus callback could keep the screen on “Checking account access”. | Recheck access on foreground and navigation, periodically refresh while active, and replace the query cache after a verified change. Tests exercise reentry, blocked loads and retry. Server policies still authorize every read. |
+| A view previously filtered to another month or category could disagree with an Overview shortcut. | Scope the destination to the selected card. Verify the entry list and totals after deliberately using another filter. |
+| The budget and Overview could show different amounts when a cap, flexible limits and reserves overlapped. | Use one calculation on both screens. Exercise caps below fixed obligations, refunds, irregular targets, and data too large to summarize. |
+| A successful household cleanup followed by a failed Auth deletion could strand the user behind the account access gate. | Keep an authenticated, assurance-checked recovery route outside the financial screens. Verify an in-progress deletion and require fresh scope confirmation. |
+| Moving focus to a system file chooser could destroy a selected receipt or unfinished report question. | Preserve the draft above the temporary dialog and resume only after access is verified. Recheck and withhold answers if the relevant inputs changed. |
+| A budget copy could use a stale balance from another month. | Re-read source plans and shared posted spending before saving. Ask for another review on change and preserve manual amounts. The save now verifies shared history under a database lock. Weekly cap saves now verify category, account, allocation and activity changes under the same lock. |
+| The reporting day could stay on yesterday in an open tab. | Refresh date-scoped views in the reporting time zone at minute boundaries and when the app returns to the foreground. |
+| Formatting a pasted authenticator code could truncate the final digit. | Normalize the pasted value before applying the six-digit limit. Verify focus after changing preview sections and Enter in the sample limit editor. |
+| Very large signed balances could round during addition even when the result fits. | Add whole cents before converting totals for display. Large subtotals can be unavailable independently of an exact net. Test offsetting balances and monthly cash flow. |
+| A person could adjust a monthly savings contribution by more than the recorded amount. | Keep the input in focus, explain the maximum, and leave the personal preview and the shared plan unchanged. |
+| Reusing a previous statement search could hide new evidence. | Keep search and focus on return from an entry. Clear them for a different statement. Withhold the total when another posted currency appears. |
+| A reviewer change could leave a previously opened removal or transfer confirmation valid. | Advance the transaction revision when the assignment changes. Compare related rows at the time of the write. |
+| A bulk tag change could include entries that already had the requested tag state. | Undo changes only the rows affected by the operation. Preserve each original tag set. |
+
+## What the baseline browser and API showed
+
+| Observation | Why it matters | Acceptance test |
+|---|---|---|
+| At desktop width the hero scroll hint intersected the primary action. The small-screen rule also hides Sign in. | Both new and returning visitors need an obvious way in. | Keep signup and sign-in reachable at 320px, short landscape and large desktop widths. Remove overlapping instructions. Provide a useful product preview with reduced motion. |
+| A failed account request produced a welcome screen even though five accounts were visible after retry. Accounts surfaced the request failure. | A user might link the same bank twice. | Simulate a failed read, retry without a reload and preserve known balances during a refresh. Show onboarding only after a successful empty read. |
+| The dashboard showed three transactions to review. Following it included already-reviewed rows and an unrelated pending charge. | Every check-in required a second filter. | Open the queue on fresh and previously visited tabs. Review one item and verify the count, results and remaining selection. |
+| The budget picker offered Paycheck, Transfer and Credit Card Payment. | A plan could include categories that never contribute to expense actuals. | Offer eligible expense categories. Keep old plans removable. Explain unplanned and excluded spending separately. |
+| A five-year daily request from Jan 1, 2021 to Jan 1, 2026 returned 1,000 points ending Sep 27, 2023. | A chart labeled as current can end years early. | Check the first day, last day and every boundary across multiple pages. Compare the last point with Accounts for the same day and scope. |
+| The signed-in desktop showed a second logo, three layers of chart labels and settings, five equal-weight side cards and an undated activity list. The accessible chart name had a point count but no amount. | The current value, its date and the next decision had weak visual priority. | Lead with a readable figure and dated comparison, keep chart controls compact, expose values without dragging and show dates on activity. |
+
+## Original code review and regression targets
+
+| Priority | Area and evidence | Verification target |
+|---|---|---|
+| First | [Reporting](../packages/core/src/domain/reports.ts) and [budget reads](../packages/core/src/db/budget.ts) use different credit and pending rules. The existing transfer exclusion is real. | For a $50 grocery purchase, a $10 grocery refund, a pending $5 debit and a paired transfer, posted groceries are $40. The refund adds no income. Check the drilldown, category, merchant, trend and grand total separately. |
+| First | [Chart history](../packages/core/src/db/financialCharts.ts), split edits and [transaction writes](../packages/core/src/db/transactions.ts) need lifecycle coverage. | Remove a row, hide a split parent and interrupt a replacement. No removed activity should count and a failed edit must leave the original allocations intact. |
+| First | [Household visibility](roadmap/P6-family-accounts.md) must hold across [alerts](roadmap/P11-notifications.md), merchant rules, app caches, exports and historical data. | Compare members, then change visibility, sign out and switch users. An inaccessible balance, description or count must not appear in another view or delayed delivery. Verify this before scheduling. |
+| First | [Bank refresh](../apps/mintea/lib/usePlaidConnect.ts) and [sync](../supabase/functions/_shared/sync.ts) distinguish connection success from transaction import incompletely. | Exercise partial failure, concurrent manual/webhook calls, unknown accounts and pending-to-posted changes. A failed delta must be retryable without duplicating rows or losing user edits. |
+| Next | [Auth](../apps/mintea/lib/auth.tsx) returns to the marketing origin. Invite intent and recovery need a complete return path. | Exercise email confirmation, resend, expired links, Google return, switch-account and reset. Never expose an invitation in a provider redirect or bypass password recovery. |
+| Next | [Transaction filters](../apps/mintea/app/%28tabs%29/transactions.tsx) lack a clear path to hidden rows. Bulk actions depend on long press. | Find and restore a hidden item, search by merchant, clear a custom date and change a filter mid-selection. Only visible selected rows may change. |
+| Next | [CSV import](../packages/core/src/db/import.ts) uses staged reads and batched writes. | Import more than one batch, repeat a failed attempt and confirm no split child masks a genuine bank entry. |
+| Next | [Budget editing](../apps/mintea/app/%28tabs%29/budget.tsx) and [money input](../packages/core/src/domain/money.ts) need cent-level checks. | Open and save $12.34 unchanged, distinguish blank input from zero and retain a draft after a failed save. |
+| Next | [Shared fields](../apps/mintea/components/ui.tsx) and [appearance](../apps/mintea/lib/theme.tsx) need accessible names and contrast. | Verify errors are announced and use at least 4.5:1 for normal text. Baseline light muted ink measured about 4.0:1 on white. |
+| Later | [Native release](IOS_ANDROID_PLAN.md) includes prior build evidence, while CI checks JS bundles. | Install a current build for each target. Test file selection, sharing, keyboard, secure storage, auth and sandbox redirects before claiming release readiness. |
+
+## Design direction
+
+Keep the original leaf and wordmark. Use the landing page to demonstrate a concrete task before asking anyone to connect a financial account. Preserve a simple path for people who use manual accounts.
+
+Inside the app, give the most important number the most space. Lead with a date and a clear comparison. Let the person choose the metric, then explore the entries behind it. Put monthly spending and upcoming obligations within reach of the trend. Reserve warning color for a condition someone can act on. Use aligned tabular digits and dates, quiet dividers, distinct hover and focus states, and fewer outlines around unrelated controls.
+
+Desktop needs a persistent sidebar with a clear active destination and independent space for account controls. Tablet needs a narrower rail. A phone needs at most five bottom destinations, safe-area clearance and a predictable way to reach secondary tools. Test at 320, 390, 768, 1024 and 1440 CSS pixels, keyboard only, with large text and in both themes. Preserve functionality with animation disabled.
+
+## Competitive check
+
+[Monarch](https://www.monarch.com/) currently emphasizes flexible budgeting, partner collaboration, goals, subscription detection, custom reports and synchronized web and mobile access. [Rocket Money](https://www.rocketmoney.com/) lists automatic subscription and bill detection, spending tracking and balance alerts among its free features. It distinguishes assisted cancellation and automated savings as premium services. Its site also promotes [Rowan](https://www.rocketmoney.com/rowan), so the older comparison's absence claim for assistants is stale.
+
+The most useful free additions are a calendar backed by real payment history, a budget that explains each amount and scenarios that answer when a goal or debt can be finished. Preserve the ability to inspect a match, correct it, leave the service and export data. A detected payment is an estimate. An account balance alone cannot establish holdings or investment performance.

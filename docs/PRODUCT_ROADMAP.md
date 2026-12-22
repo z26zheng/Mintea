@@ -1,293 +1,96 @@
-# Mintea Product Roadmap
+# Mintea product roadmap
 
-Last updated: August 9, 2026
+Updated December 21, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
 
-## Product direction
+## What a household should be able to do
 
-Mintea should become the most trustworthy way for a household to understand and
-organize its money. The product should earn breadth in layers:
+**Mintea is free for now.** A person should be able to try it, track accounts, review a week of spending, plan for bills and export their own history without buying a subscription. No trial, card collection or purchase gate belongs in the current release. P12 and P13 preserve earlier design work in case that decision changes.
 
-1. make connected financial data correct and explainable;
-2. make daily transaction cleanup fast and increasingly automatic;
-3. turn clean history into useful reports and a practical monthly plan;
-4. add recurring obligations, goals, collaboration, and portfolio depth.
+The weekly check-in is the test. Can I tell what changed, whether I have room in my plan and what needs attention before the next payday? Can I open the rows behind each answer, correct a mistake and see all affected totals update? Does the answer stay correct for a partner with different account access?
 
-[CAPABILITY_SEQUENCE.md](CAPABILITY_SEQUENCE.md) ranks every capability by
-customer value and dependency in one ordered list; this document groups the same
-work by implementation concern. When the two disagree about what comes next, the
-sequence is the argument and this is the plan.
+## What works in the development branch
 
-This roadmap prioritizes user reach, frequency of use, trust, and leverage from
-the code already shipped. It does not attempt feature-for-feature Monarch parity
-in one release. Where Mintea currently stands against Monarch and Rocket Money,
-capability by capability, is recorded in
-[COMPETITIVE_GAP_ANALYSIS.md](COMPETITIVE_GAP_ANALYSIS.md).
+The starting point was main at `f19c439`. The table describes the local
+implementation. The [review and verification log](PRODUCT_REVIEW.md) separates
+observed results from planned tests. The local rehearsal upgraded a populated
+PostgreSQL 17 database from 19 migrations to 170, including stops on both sides of
+the compatibility cutover and a failed worker rollout with a simulated deployment.
+The integrated API passed 55 scenarios. Hosted rollout, independent review
+and physical device checks remain open.
 
-## Current foundation
-
-Mintea already ships:
-
-- **Shipped** — Plaid account and transaction sync, connection health,
-  reauthentication, disconnection, and throttled real-time balance refreshes
-- **Shipped** — linked and manual accounts, credit utilization, account
-  grouping, account visibility controls, and durable account removal
-- **Shipped** — manual and automatically valued real estate
-- **Shipped** — net worth, cash, assets, liabilities, and cash-flow history
-- **Shipped** — transaction search, filters, review, editing, notes, hiding,
-  removal, fixed splits, and manual entry
-- **Shipped** — a household-scoped category tree with full group management,
-  and canonical merchant editing
-- **Shipped** — tags: creation, assignment, filtering, and management with
-  usage counts
-- **Shipped** — reviewed duplicate-account detection and merging with
-  conservative transaction reconciliation, balance-history transfer, and source
-  archival
-- **Shipped** — suggested and manual transfer pairing with reversible cash-flow
-  exclusion
-- **Shipped** — exact-description transaction cleanup rules with previews,
-  historical application, future-sync application, and rule management
-- **Shipped** — period reporting: income, spending, net cash flow and savings
-  rate, with category, group, merchant and account breakdowns, monthly trend
-  charts and drilldown
-- **Shipped** — monthly category budgets: a month navigator, per-category
-  planned amounts, planned/spent/remaining totals, and copy-last-month
-- **Shipped** — family accounts: invitations with roles, per-account Family or
-  Private visibility enforced in SQL, and an empty-household join
-- **Shipped** — an in-app notification centre with connection-health and budget
-  conditions, family events, and a durable email outbox
-- **Shipped** — transactional email: Resend delivery, branded templates, and
-  Supabase Auth template overrides
-- **Shipped** — self-service account deletion
-- **Shipped** — row-level security and isolated Plaid access tokens
-- **Partial** — CSV export and duplicate-aware CSV import, both web only
-- **Partial** — bulk editing; applying a tag to a selection only
-
-These capabilities are the base for the roadmap below. A field or table that is
-not reachable through a safe user experience does not count as a shipped
-feature.
-
-## Shipped implementation status
-
-As of August 9, 2026, twelve vertical slices are deployed to production across
-six packages. P4, P5, P7, P8, P9, P10, P12 and P13 have not been started.
-
-Two things shipped outside the slice count. Self-service account deletion
-arrived alongside the mobile release baseline rather than as a slice of its own,
-which is why the P0 row lists it without changing that package's count. The
-transactional email foundation landed as infrastructure ahead of P11 and is
-counted inside P11's row rather than on its own.
-
-Three packages are now partly open. P3 has P3.1; P6 has P6.1 and is fenced
-against a populated household joining; P11 has most of its first three slices
-and no scheduler.
-
-A slice counts as shipped only when it is reachable through a safe user
-experience, covered by tests, and verified in a browser against production data.
-A field or table that exists but has no interface does not count.
-
-Concretely, a slice ships only after schema and RLS coverage, domain tests, web
-and native exports, and browser end-to-end verification against the disposable
-sandbox fixture. One pull request per completed slice keeps migrations
-reviewable and makes a bad financial rule easy to roll back.
-
-| Package | Shipped | Still planned |
+| Area | Implemented locally | Remaining work |
 |---|---|---|
-| **P0 — Data Trust** (3 slices) | Duplicate-account detection across Plaid Items; reviewed keep-account choice with a dry-run impact summary; atomic merge with one-to-one overlap archival, transfer of unique transactions, splits and missing balance dates, archived source and audit metadata; transfer suggestions with manual match/unmatch. CSV export of transactions and accounts. Connection health: plain-language Plaid errors, consent-expiry and staleness warnings, and in-place reconnect via Link update mode. Self-service account deletion with typed confirmation, Plaid disconnection and household-aware departure. | Pre-merge backup; MFA; user-facing merge undo; export on native |
-| **P1 — Smart Transactions** (3 slices) | Canonical merchant search and creation; exact bank-description match preview; historical merchant/category cleanup; saved rules for future imports with pause, resume and delete; preservation of explicit merchant edits across the pending-to-posted transition. Tags: create, rename, recolour, delete with usage counts; inline creation while assigning; assignment and row display; filtering; bulk application reporting server-side change counts. Category groups: create, rename, retype, reorder, and delete with categories relocated rather than destroyed. | Percentage splits; additional rule conditions and actions; quick-rule suggestions; retroactive rule runs; bulk tag *removal*; broader bulk actions |
-| **P2 — Reports Lite** (3 slices) | Income, spending, net cash flow and savings rate per period, compared against the preceding period; spending broken down by category, group, merchant or account with shares; monthly trend charts and multi-period comparison; drilldown from a breakdown row into the transactions behind it. Duplicate-aware CSV import with column detection, date-order disambiguation, per-line error reporting and a preview. | Balance-history import; shared filters across report views; saved reports, Sankey and image sharing; import on native |
-| **P3 — Budgeting** (1 slice) | P3.1 monthly category plans: `budget_category_plans` with household RLS, a month navigator, per-category planned amounts, spend derived from transactions, planned/spent/remaining totals with an over-budget state, copy-last-month, and per-category add/edit/remove; first P11 over-budget and unallocated-income notification evaluator. | P3.2 rollover and flexible planning; P3.3 targets and irregular expenses; group subtotals; historical-average setup |
-| **P6 — Family accounts** (1 slice) | P6.1 family sharing: invitations that are expiring, revocable and email-bound; owner and member roles; `owner_user_id` and `family`/`private` visibility on every account, enforced by `current_visible_account_ids()`; visibility chosen at account creation and editable later by the owner; an atomic empty-household join that refuses a cross-environment family; a Family settings screen. | P6.2 joining with existing data — currently refused with *"Use the family migration flow instead"*; P6.3 leaving a family; P6.4 attribution and activity log; Share-all enablement; distinct Family and My views |
-| **P11 — Notifications** (2 slices) | An in-app centre with unread counts, severity, deep links, read/dismiss state and an affirming empty state; the Accounts and Budget banners retired into it; connection-health and budget/unallocated-income conditions with automatic resolution; family joined and left events; a durable email outbox with cross-channel dedup, provider suppression checks and a log-only mode; transactional email via Resend. | A scheduler — nothing invokes `notification-evaluate` or `notification-dispatch` on a schedule; a provider bounce webhook; a preferences UI; `List-Unsubscribe`; grouping; import and merge events; retention; push |
-| **P4, P5, P7 — P10, P12, P13** | Nothing | Recurring bills, goals, investments, specialty integrations and MX, advanced planning, multi-currency, subscription infrastructure and experience |
+| [P0 · Data trust](roadmap/P0-data-trust.md) | Connection health, statement checks, protected account drafts, per-date CSV corrections, reviewed removal and 30-day private recovery for eligible manual accounts, merges that recheck the exact records and pending activity, property consent, guarded deletion, optional authenticator verification, CSV and a reviewed version 2 archive | Rehearse provider failures, archive upgrades, recovery after lost factors and merge undo |
+| [P1 · Transactions](roadmap/P1-smart-transactions.md) | Private saved searches across originals and splits, match counts and separate posted and pending totals by currency, filtered split reviews that open the original, higher-than-usual purchase checks with links to both entries, recovery from a hidden original, assignments, reviewed changes and undo that restores tag behavior and eligible reviewers, pasted items, reviewed iOS receipt scans, checked transfer pairs, currency conditions, exact rule previews and a single read of each entry and its edit context, private receipts and suggestions from repeated corrections | Verify hosted legacy-client behavior and mobile scanning on real receipts |
+| [P2 · Reports](roadmap/P2-reports.md) | Cash flow with posted evidence, day and week calendar, linked trend selection and Sankey drilldowns, private and Family views, Ask Mintea cash movements and spending changes by category or merchant and purchase counts with supporting entries from both periods, personal report images that hide exact amounts by default, and tagged business or rental statements with CSV | Hosted saved-view recovery and withdrawal checks, more supported questions and bookkeeper review of statement exports |
+| [P3 · Budget](roadmap/P3-budgeting.md) | First-limit guidance, USD fixed and flexible limits, an upcoming target calendar, exact deadlines and private funding checks, weekly pacing, cap and carry reviews, exclusions, history resets, private tag caps, a savings preview, a daily allowance compared with the current plan before spending, a refill calculator and opt-in reminders for funding and due dates | Test reminders across time zones. A personal refill calculation is temporary |
+| [P4 · Bills](roadmap/P4-recurring-bills.md) | 7-, 14- and 30-day agendas, recurring estimates, card plans, calendar, month-end schedules, prioritized renewals, 12-month schedules with a monthly chart and calendar links, subscription savings by currency and cancellation records, reminders, reviewed payment matches, reviewed price changes that preserve previous matching amounts, offer comparisons with fees and promotions and opt-in, read-only Family schedules | Imported statements and verified provider delivery |
+| [P5 · Goals](roadmap/P5-goals.md) | Private goals with editable monthly pace and deadline estimates, linked balances, recurring contribution reviews, private transfer receipts and opt-in Family goals. Compare debt strategies against fixed minimums and preview extra payments in daily cash flow | Reconcile linked savings across institutions. No money moves through a contribution review |
+| [P6 · Households](roadmap/P6-family-accounts.md) | Invitation review, roles, shared summaries, withdrawable reports, named readers for eligible bills, participant-only goals, assignments, attribution, reviewed readers on account creation, owner-only visibility history and a two-step exit for eligible non-owners without dependent data | Account moves between populated households, ownership transfers and more history of shared changes |
+| [P7 · Investments](roadmap/P7-investments.md) | Manual positions, reviewed CSV, cross-account overlap and allocation comparisons, private open purchase lots, statement sales with reviewed lot reconciliation and gains where basis is known, private annual sales CSV, allocation, price and quantity changes, unrealized gains, cash flows, Modified Dietz and time-weighted returns with a manually entered benchmark | Verified quotes, fund contents, benchmark feeds and provider reconciliation |
+| [P8 · Connectivity](roadmap/P8-connectivity.md) | Plaid and manual entry, a progress checklist and independent review for each CSV source, pending-match holds, late bank and statement overlap review with Undo, balance histories, resumable setup, paged sync, recovery after removal and reviewed split, transfer and reversal handling | Rehearse late postings, sync and recovery in Sandbox. Measure connection failures before a second provider |
+| [P9 · Planning and usability](roadmap/P9-advanced-planning.md) | Linked sample decisions, web pages loaded on demand with per-page recovery, responsive navigation, sign-in return to requested pages, keyboard search and a skip link, Settings with private draft search and conflict review, a configurable Overview with a per-reader detail switch and dated changes by account, cash-flow bars and the 30-day bill total by currency, weekly review, purchase tests with alternative amounts and dates against a minimum cash balance, a before-payday low balance, manual pay dates, explicit forecast omissions and custom cash cushions, unlinked bills in Weekly review even without a matching account, five local scenarios, native shortcuts and launcher widgets | Inspect widget links and locked-app behavior on hardware and test with assistive technology |
+| [P10 · Currency](roadmap/P10-multi-currency.md) | Optional current and recent net worth in 25 display currencies with source-history links and separate changes for original balances, exchange rates and newly represented accounts | Hosted rate imports, longer history, freshness monitoring and a household planning currency |
+| [P11 · Notifications](roadmap/P11-notifications.md) | Recipient-specific alerts, private preferences, in-app budget deadlines, weekly review reminders, optional email with signed bounce and complaint handling, and separately authorized native push | Hosted schedule, real delivery and suppression checks, and consent on physical devices |
+| [P12 · Billing infrastructure](roadmap/P12-subscriptions.md) and [P13 · Billing screens](roadmap/P13-subscription-experience.md) | Deferred | Keep free access independent of purchases |
 
-### What the remaining work is waiting on
+## Mobile progress
 
-Most of what is left is ordinary engineering. Four items are not, and need a
-product decision before they can be built:
+An iPhone 17e simulator running iOS 27 ran Debug and Release builds. Signed in to a local synthetic household, Overview, Activity, Budget, Reports and Ask Mintea matched the underlying ledger. A separate Hermes test entry checked native storage, signed cents, dates, sign-in, reporting and Apple Vision on synthetic receipts. Android receipt recognition is off pending SDK disclosure review.
+The Android 16 emulator ran a locally signed ARM64 Release test build.
+Its budget matched the selected category preview and overall sample total.
+A packaged manifest check now guards media access and backup settings. Both
+clients have the native welcome screen, demo, device lock, CSV picker,
+share sheet, receipt photos and reports with local questions. Both generated
+projects include shortcuts and a static home-screen widget. These actions
+expose no balances. The iOS simulator build included the WidgetKit
+extension. Opt-in push requires a configured build, device permission and
+a verified session. The [mobile verification matrix](IOS_ANDROID_PLAN.md)
+tracks launcher and lock transitions, remaining hardware checks and
+distribution requirements.
 
-| Item | Decision needed |
+## Next release decisions
+
+1. **Prepare the hosted upgrade.** Confirm the recovery plan, follow the [release procedure](RELEASE.md) and recheck the [upgrade cases](#upgrade-checks). Verify the served schema and worker revision against the approved Git commit.
+2. **Check the data services.** Apply the ordered migrations before publishing clients. Follow the [ECB procedure](roadmap/P10-multi-currency.md#p101--rate-source-and-release-procedure) for combined estimates. Verify the bank and chart functions. Keep email in log-only mode and native push disabled until their separate delivery tests pass. The [email dispatch settings](RELEASE.md#delivery-settings) require both `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send` before queued mail is processed.
+3. **Validate the whole first week.** Repeat the browser checks with disposable test identities on an isolated deployment. Try the [sample household](../apps/mintea/app/preview.tsx). Start with a manual balance, import a statement, review a refund, set a monthly plan and check the next bill. Repeat with a shared account, then hide it from the other member.
+4. **Verify the service boundaries.** Exercise email and Google return, recovery, authenticator enrollment and revocation, bank consent and reauthentication, delivery suppression and interrupted deletion on staging. Confirm database and Edge changes are live before publishing client changes.
+5. **Finish native verification.** Follow the [mobile plan](IOS_ANDROID_PLAN.md) for device builds, local files, secure storage, keyboards, OAuth and Plaid return paths. Track a JavaScript export, an installed client and a store release separately.
+6. **Validate the weekly review.** Inspect both entries behind a possible duplicate charge or a purchase above the earlier high. Repeat with too little history, repeated amounts, shared accounts and unequal access.
+7. **Check route recovery.** Interrupt a page download and keep a draft open on a different tab. Confirm the other tab still works before reloading. Verify the signed-out homepage, preview, sign-in and private deep links after upgrading a cached deployment.
+8. **Check the assumptions behind comparisons.** Try a cost before and after payday with the same cash minimum. Compare a time-weighted return with the same dates and currency. Reopen both to check that temporary inputs clear.
+
+## Upgrade checks
+
+| Existing records | What to confirm before release |
 |---|---|
-| MFA | Which factors to support, and whether enrolment is optional or forced |
-| User-facing merge undo | How far back a merge can be reversed, and what happens to edits made after it |
-| Pre-merge backup | Whether the CSV export already satisfies this, or a snapshot needs to be restorable in place |
+| Partly upgraded database | Stop at `20261221046000` and again after `20261221046400`. Confirm the guards still reject representative old writes. Only `20261221047000` should release the guards. Confirm that the version check still waits for `20261221048000` and the deployed revision. |
+| Family calendars | After `20261221048000`, compare opening and closing balances on household days 89 and 0. Repeat with a member who joined from a time zone on the other side of the date line. Reject day 90 and tomorrow. |
+| Older clients | Apply `20261221045100` through `20261221046200` in sequence. Retry unreviewed writes from a cached tab against a newer account name, privacy choice, budget, invite, rule, split, disconnect and removal. Reopen the latest review before saving. |
+| Subscription history | With `20261221046300`, accept a new price after two payments at the old price. Verify that the older dates remain settled, then change one earlier payment and check for a new review. |
+| New Family accounts | With `20261221046400`, add and remove a Family member between review and creation. Check that the new account or property cannot be shared from that older review. Repeat an accepted save and verify a single account. |
+| Bank accounts and property | A monthly valuation requires consent. Bank corrections preserve earlier user choices. Account removal detects changed records, including private receipt metadata. |
+| Manual accounts | With `20261221027000`, try an eligible removal, recovery and a stale retry. Check the original hidden entries, surviving transfer and private ownership. Older removals remain unavailable. |
+| Existing bank splits | Apply `20261221042000` and `20261221042100`. Check a split whose bank amount already changed. A single generated adjustment reconciles the original. Hide, restore, undo and resync it. Confirm the user’s allocations stay intact. |
+| Historic balances | Apply `20261221043000`, `20261221044000`, `20261221044500` and `20261221044600`. Compare a date with unknown bank currency against a newer observation in Overview, account history, forecasts, exports and merge review. A matching refresh verifies only the date it covers. A mismatch must leave the prior amount untouched. |
+| Statements and late postings | `20261221020400` and `20261221020500` separate possible pending matches. Apply `20261221026000` and `20261221026010` together. Try repeated purchases, a late posting, the reviewed hide and Undo. The bank entry stays visible. |
+| Rules and category edits | Rules with ambiguous source accounts pause. Legacy usage counts reset. Review the exact effects of currency and flag changes after `20261221021000` and `20261221021010`. Reopen older reviews. |
+| Transactions | Apply `20261221030000` for the authorized edit snapshot before updating clients. Use [revision checks](roadmap/P1-smart-transactions.md#editing-saved-activity) when replacing a split. Exercise mixed undo, saved searches, reassignment, tag rules, assignments and removal with older clients. |
+| Budgets and planning | Check history resets, weekly caps, exact due dates, repeating targets, private funding, bill edits, card statements, savings evidence and investment journals. |
+| Alerts | Apply `20261221028000`. Check both opt-ins off by default. Follow a reminder on two devices, reschedule the cost, and verify a private funding check affects only its owner’s inbox. |
+| Family | Apply `20261221025000`, `20261221026100` and `20261221033000` for reviewed exit, retry records and alert cleanup. Check both households after a retry, a blocked departure, and a new invitation. Confirm that a snooze in the original household does not silence alerts in the new one. |
+| Family savings | Apply `20261221041000`. Retry a recorded contribution, then remove it and retry again. A removed amount must stay removed. Verify the total and receipt from both members’ views. |
+| Settings | Apply `20261221040000` for reviewed name, reporting zone and phone label writes. Race two devices and try reconnecting with a draft after a household or connection change. |
+| Family bills | Apply `20261221032000` and `20261221036000`. Choose two readers, dismiss one copy and try to share from an older review. Check the new audience, edit the bill and verify reader access closes. |
+| Sales and lots | Apply `20261221035000`. Check quantity and basis against a statement. Exercise undo with an unchanged journal and release after a later edit. Confirm private archive scope. |
+| History and merging | Install `20261221023000` for two-date currency comparison. After `20261221024000` open a new merge review. An outdated client cannot confirm. Check overlapping imports, unmatched holds, split details, and final disconnect. |
+| Portability | Compare the version 2 archive with the older export, including holdings, private lots and sales, savings, tag caps, searches and receipt metadata. Verify it again after a sharing change. |
 
-Self-service account deletion was on this list and is now shipped; the retention
-question was settled by deleting outright rather than retaining, which the
-confirmation screen states before the user commits.
+## Release evidence
 
-Two shipped features are deliberately incomplete rather than blocked: CSV export
-and CSV import are web-only. The native path needs `expo-file-system` and
-`expo-sharing`, which are not installed and require a native rebuild; rather
-than ship a route that fails the first time it is tapped, native says so and
-the action is disabled.
+- Use synthetic households and disposable Sandbox identities only. Check permissions with two members who see different account sets and a user in another household. Keep live financial data, bank credentials and authentication links out of QA artifacts.
+- Verify one cent, refund-only activity, split families, transfers, deleted records, month boundaries, mixed currencies and histories longer than the API page size. A fresh account, an empty range and an unavailable request need different states.
+- Check compact, tablet and desktop widths, both appearance modes, keyboard access, reduced motion, retry and account switching. Test the controls that change a number and then revisit the other screens that should reflect it.
+- Run the [contribution checks](../CONTRIBUTING.md), including native exports after shared changes. Exercise changes end to end on an isolated populated database. Record hosted deployment, provider and signed-device results separately when observed.
 
-### How the shipped work was verified
-
-269 automated tests pass: unit tests for the domain layer and executable
-migration tests that run the real schema under PGlite, so the SQL is exercised
-rather than described. TypeScript checks and the production web export pass on
-every pull request.
-
-Browser verification runs at phone, tablet and desktop widths in both themes,
-exercising success, loading, empty, error and destructive-confirmation states.
-It runs against a **clone of the production household** — a throwaway user
-holding a copy of the real data, created and destroyed by
-`scripts/e2e_household.py`. Testing against realistic volume is what caught an
-empty-state bug, a reconnect button gated on the wrong condition, and duplicate
-UI that a hand-built fixture had hidden.
-
-Supabase migrations and Edge Functions deploy from CI. The web app deploys
-through Vercel's GitHub integration; the `Deploy to Vercel` workflow step is
-skipped for missing `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`, so
-it is currently redundant.
-
-## What to build next
-
-The package numbers below are stable identifiers, not a build order. This is the
-build order, and it comes out of
-[COMPETITIVE_GAP_ANALYSIS.md](COMPETITIVE_GAP_ANALYSIS.md): across 67
-capabilities compared against Monarch and Rocket Money, Mintea ships 24,
-partially ships 7, and has no form of 36.
-
-Two packages opened since this order was last written, which changes what is at
-the top. P11 built its centre, its conditions and its outbox, and P6 built
-family sharing. Both stopped one step short of being usable end to end, and
-finishing those two steps now beats starting anything new.
-
-| Order | Package | Why here |
-|---|---|---|
-| 1 | **P11's scheduler** | Everything else in P11 works and nothing runs it; `notification-evaluate` and `notification-dispatch` exist with no trigger |
-| 2 | **P6.2 joining with data** | P6.1 refuses a populated household and names a flow that does not exist, so only new signups can join a family |
-| 3 | **P3.2 rollover, then P4 recurring bills** | P3.2 finally has an alert path; Rocket Money gives recurring away free, so its absence reads as missing rather than unbundled |
-| 4 | **Parity finishers** | Individually small, collectively the "unfinished" tax — but the store submission inside it is now a prerequisite for any revenue |
-| 5 | **P5 goals, then P7 investments** | Real gaps, but expensive and late-binding |
-
-The first two are unfinished work rather than new work, and both are small
-relative to what they unlock. The rest departs from numeric order for the
-reasons below.
-
-### 1. The scheduler is the only thing standing between P11 and working
-
-P3.1 shipped a working monthly plan, and its first alert path now exists in P11.
-The durable notification store and server-only email transport are in place, but
-there is still no scheduled job that evaluates every household or drains the
-outbox automatically. Without that final trigger, an over-budget category is
-still a red bar on a screen the user has to remember to open.
-
-A budget nobody is told they blew is a spreadsheet. The substrate — a scheduled
-job, transactional email, an `expo-notifications` native rebuild, and a per-user
-preferences table — is small next to what it unblocks: P3.2's over-budget and
-unallocated-income alerts, P4's pre-bill reminders, P5's goal milestones, and
-every later re-engagement surface.
-
-Build it before P3.2 rather than alongside, since P3.2's alerts are the first
-thing that needs it and would otherwise ship half-finished for the same reason
-P3.1 did.
-
-### 2. Family accounts move ahead of recurring and goals
-
-Every table already carries `household_id`, and every RLS policy already gates on
-household membership — the cost the schema deliberately paid up front so that
-partner sharing would be a feature rather than a migration. What is missing is an
-invitation flow, per-account privacy, safe household migration and deduplication,
-a members screen, and a way to leave without deleting a person's Mintea account.
-
-That is a fraction of what budgeting costs. It is also the market Monarch built
-its business on, and Rocket Money puts account sharing behind Premium. Holding
-collaboration at P6 spends the schema's foresight on nothing, and the original
-note on that package — "move this package earlier if couples become Mintea's
-primary customer" — is the decision being made here.
-
-### 3. Recurring bills close the free-tier floor
-
-Rocket Money gives subscription detection and an upcoming-bills list away for
-free, so their absence reads as a missing feature rather than a withheld tier.
-Detection from merchant, amount and cadence needs no new provider and no new
-data — the P0 and P1 correctness work is exactly what makes the history clean
-enough to derive it.
-
-### 4. Parity finishers
-
-Each is a scoped follow-on slice with its groundwork already laid, and none needs
-new architecture: MFA over Supabase TOTP, percentage splits, further rule
-conditions, bulk tag removal, merchant and account breakdowns, monthly trend
-charts, native CSV import and export, and an actual store submission — `eas.json`
-already defines a production profile with store distribution, and CI already
-exports both native bundles, so what is missing is the submission itself.
-Together they close most of the remaining daily-use complaints.
-
-The store submission is no longer only a polish item. [P12](roadmap/P12-subscriptions.md)
-charges through in-app purchase on both platforms and nothing else, so until the
-apps are published there is no way to charge anyone at all. It is a revenue
-prerequisite sitting in a list of nice-to-haves, and should be pulled forward if
-billing is wanted before the rest of this tier.
-
-### 5. Goals, then investments
-
-Savings goals are cheap once budgets exist and can share their interface.
-Investments are not: Plaid Investments is a separately priced product, holdings
-and securities are new schema, and Monarch has already moved that bar to
-Morningstar fund analysis and tax lots.
-
-### Not worth building
-
-Subscription cancellation, bill negotiation and credit scores are Rocket Money's
-actual moat, and none of them is a code problem — they need staff on phones,
-carrier relationships, and a bureau agreement with the compliance surface that
-follows. They are also why Rocket Money can afford to give the ledger away.
-Mintea should compete on the ledger.
-
-## Prioritization model
-
-Feature packages are ordered using four questions:
-
-1. **Reach:** How many users benefit?
-2. **Trust and frequency:** Does it affect correctness or a repeated workflow?
-3. **Leverage:** How much of the necessary model and UI already exists?
-4. **Dependency:** Which later features become useful only after this one?
-
-## Roadmap
-
-Every scope item below carries its build status, so the roadmap can be read as an
-inventory rather than a wish list. The three labels mean:
-
-| Label | Meaning |
-|---|---|
-| **Shipped** | Reachable through a safe user experience, covered by tests, and verified in a browser against production data |
-| **Partial** | Part of the item meets that bar; the remainder is named in the same line |
-| **Planned** | Not started |
-
-A field or table that exists but has no interface is **Planned**, not
-**Shipped** — the same rule the shipped-status section above uses.
-
-Every bullet naming a user-facing capability carries one of these labels,
-throughout the document. Bullets that are not capabilities do not: design goals
-and non-goals, duplicate-detection and transfer-matching criteria, authorization
-invariants, success measures, and verification notes describe how shipped work
-behaves or how it was proven, and a build status would be meaningless on them.
-
-Each package lives in its own file under [`docs/roadmap/`](roadmap/). The
-numbers are stable identifiers, not a build order — that is *What to build
-next* above.
-
-| Package | Status |
-|---|---|
-| [P0 — Data trust and account hygiene](roadmap/P0-data-trust.md) | 3 slices shipped — MFA and merge undo remain |
-| [P1 — Smart transaction workflow](roadmap/P1-smart-transactions.md) | 3 slices shipped — rule expansion and percentage splits remain |
-| [P2 — Historical data and Reports Lite](roadmap/P2-reports.md) | 3 slices shipped — balance-history import remains |
-| [P3 — Core monthly budgeting](roadmap/P3-budgeting.md) | P3.1 shipped — rollover, targets and group subtotals remain |
-| [P4 — Recurring bills and subscriptions](roadmap/P4-recurring-bills.md) | Not started |
-| [P5 — Goals](roadmap/P5-goals.md) | Not started |
-| [P6 — Family accounts and household collaboration](roadmap/P6-family-accounts.md) | P6.1 shipped — **P6.2 is the blocker**: joining with existing data is refused |
-| [P7 — Investments](roadmap/P7-investments.md) | Not started |
-| [P8 — Connectivity and specialty integrations](roadmap/P8-connectivity.md) | Scoped, not started — P8.1 gates MX on a reliability report |
-| [P9 — Advanced planning and polish](roadmap/P9-advanced-planning.md) | Not started |
-| [P10 — Multi-currency](roadmap/P10-multi-currency.md) | Scoped, not started |
-| [P11 — Notifications](roadmap/P11-notifications.md) | Most of P11.1–P11.4 shipped — **no scheduler**, so nothing runs it |
-| [P12 — Subscription infrastructure](roadmap/P12-subscriptions.md) | Scoped, not started — per-household entitlement, IAP on both platforms |
-| [P13 — Subscription experience](roadmap/P13-subscription-experience.md) | Scoped, not started — the user-facing half of P12 |
-
-One file per package so that agents working on different packages in parallel
-do not collide. Anything shared — the foundation list, the shipped-status
-table, the build order and the label convention above — stays here, and is the
-one place that needs coordinating.
+Human-assisted cancellation and negotiation, bureau data and automated transfers require partners, compliance and explicit authorization. Record those dependencies separately from software users can already operate.

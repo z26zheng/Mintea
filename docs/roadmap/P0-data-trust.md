@@ -2,14 +2,97 @@
 
 # P0 — Data trust and account hygiene
 
-Status: three vertical slices shipped (account merging, CSV export, then
-connection health), plus self-service account deletion; MFA and merge-undo work
-remains.
+Account merge, export, connection health and deletion existed in the baseline.
+The development branch adds atomic manual balances, correction and import of
+dated snapshots, optional authenticator verification and resumable deletion.
+Deletion checks run before confirmation and again on the server. A remaining
+household needs an owner and a plan for any retained account history.
+Merge undo and recovery after losing every sign-in factor remain open.
 
 Correctness is a prerequisite for every total, chart, report, budget, recurring
 schedule, and goal.
 
-Scope:
+### Reviewed account edits and removal
+
+An account owner can edit the balance or name, check dated history and review
+a statement. Leaving a changed form by Back, Escape or a close button offers
+**Keep editing**. Entering an equivalent amount, such as `-20,25` for a saved
+−20.25 balance, leaves Save disabled. A negative cash balance is labeled as
+an overdraft. On a new account, Return checks the opening balance and
+moves focus to the selected sharing choice. The initial choice is **Only me**.
+Review the net worth contribution before choosing **Add account**.
+
+**Family** shows the current readers and asks about sharing with current
+and future members. This applies to a new manual account and to the address,
+valuation and history of a new property. A change in membership clears the
+confirmation. The [creation check](../../supabase/migrations/20261221046400_review_new_account_sharing_audience.sql)
+verifies the same readers while holding the household lock. A person who
+leaves and rejoins gets a different membership token. Repeating an already
+committed request with the same details returns the original account.
+
+Before removing a manual account, review posted, pending and hidden entries,
+linked transfers, balance history and affected plans. Opening a preview leaves
+the account intact. The [removal procedure](../../supabase/migrations/20261221014200_review_manual_account_writes.sql)
+compares revisions before saving. Even an edit with unchanged record counts
+can require a fresh review. Verify the other leg of a transfer remains
+available as a separate entry after removal. Disconnecting a bank and
+removing a manual account have separate workflows.
+
+### During an upgrade
+
+Keep direct writes paused until the [release procedure](../RELEASE.md)
+reaches the current schema. An older client can still read permitted
+records. It must reopen an editor in a current client to change a name,
+share an account, replace a spending plan or remove records when its request
+lacks a reviewed revision. Recheck the retained balance and both members’
+access after each conflict. A bank disconnection needs an explicit choice
+about keeping or removing its history.
+
+The local PostgREST rehearsal sent earlier unversioned requests after a
+current editor saved a new name, private visibility and a $67 limit. The
+server returned HTTP 409 for the stale changes. The name and access stayed
+current and the $67 limit survived replacement and deletion attempts. The
+current editor could save again after reading the latest revision.
+
+### Compare balances by date
+
+From Overview, open **What changed?** to see how each account contributed
+to the selected period. A newly represented account appears separately.
+Choose an account for both source readings, or open **History → Compare dates**
+to choose your own start and end. When no reading exists for a date the
+comparison uses the last earlier one and labels its date. Two dates backed
+by the same reading cannot establish a change. A loan shows how much is
+owed, so paying down debt lowers the amount owed and raises net worth.
+
+Before showing the history, Mintea checks the account revision and matches
+the number of dated readings to a fresh count. This guards against a
+short page or a sharing change during the read. Correcting a past reading
+recalculates the comparison. Install the [balance evidence function](../../supabase/migrations/20261221015600_balance_change_evidence.sql)
+before releasing the new chart.
+
+### Correct several historical readings
+
+Use a CSV from History on a supported manual account. Review new dates,
+differences and identical readings separately. Keep an earlier value or
+accept the CSV amount on each conflicting date. Confirm the number and
+dates of the selected changes. If the history changed elsewhere, check
+the latest values before saving again. A historical correction updates
+the comparison without changing a more recent balance.
+
+### Check a statement
+
+On a manual depository account you own, open **Reconcile statement**.
+Enter the inclusive dates, opening amount and closing amount in the account
+currency. Compare the closing amount with the opening amount plus posted
+activity. Transfers and hidden entries still change the account. A split
+counts once at its full value. Pending entries appear separately. A posted
+entry in another currency prevents a comparison until it is resolved.
+
+Open the supporting entries to investigate a discrepancy. Reconciliation
+never writes a balance, saves a snapshot or posts a balancing transaction.
+[Local evidence](../PRODUCT_REVIEW.md) includes a 1,013-entry statement.
+
+### Scope
 
 - **Shipped** — conservative likely-duplicate account detection
 - **Shipped** — reviewed account merge with a dry-run impact summary
@@ -21,10 +104,11 @@ Scope:
 - **Shipped** — sync diagnostics, as connection health: plain-language Plaid
   errors, consent-expiry and staleness warnings, and in-place reconnect
 - **Shipped** — self-service account deletion
-- **Partial** — CSV export; web only, because the native path needs
-  `expo-file-system` and `expo-sharing`
-- **Planned** — a pre-merge backup path
-- **Planned** — MFA
+- **Implemented** — scoped CSV and reviewed JSON exports on web and mobile
+- **Implemented** — open the reviewed portable archive from the merge preview
+- **Implemented locally** — owners can review archived merges they completed
+  from **Duplicate accounts → Show merge history**.
+- **Implemented for verification** — optional authenticator-app MFA for Mintea sign-in
 - **Planned** — user-facing merge undo
 - **Planned** — a billing-aware update to the shipped account-deletion flow.
   Deleting a Mintea account cannot cancel an App Store or Play subscription, so
@@ -37,6 +121,102 @@ or last four digits.
 
 
 ---
+
+## Account access on this device
+
+Mintea rechecks the current household, member roles, and visible account access
+when the app returns to the foreground or opens a financial screen after the
+previous check has aged. While the app is open, it also checks once a minute.
+These reads contain identifiers and permissions only. Financial screens stay
+covered while access is being verified on return, and a failed check offers a
+retry without clearing drafts.
+
+When account access or household membership changes, Mintea replaces the
+financial cache and opens screens with fresh data. Earlier requests stay with
+the retired cache. Personal plans on the device stay with the signed-in user.
+Unchanged access keeps mounted drafts. Changes made on another device can take
+up to the next foreground check to appear.
+
+## Sign-in and recovery
+
+The email and password form leads on short screens. Choosing password reset
+can reuse a valid email from sign-in in memory. Sending or resending a reset
+link requires an explicit action. An incomplete authenticator code returns
+focus to the field. Confirm a successful reset only in the matching session.
+Check interrupted Google return, recovery and sign-out against configured
+providers on staging.
+
+## Native session recovery
+
+The [mobile verification matrix](../IOS_ANDROID_PLAN.md) covers startup,
+foreground-only renewal and device-only session persistence. A storage
+migration retires old plaintext sessions. Interrupted writes keep the last
+published copy. A removal marker protects sign-out before cleanup. A return
+link must exchange a code using the verifier on the requesting device.
+
+## Resume account deletion
+
+Open Settings → Access → Review deletion to see the records affected. Download
+receipt files from Activity before deletion. The portable archive includes
+receipt metadata for accessible transactions. If
+household data was deleted before Mintea could remove your sign-in, sign in
+with the same account and select **Check account deletion status** on the
+account access screen. Mintea verifies the session and requires fresh typed
+confirmation before resuming a deletion already in progress. Financial screens
+remain covered while account access is unavailable.
+
+## Review manual account removal
+
+The removal review links to receipt galleries for the account. Download any
+files you want to keep, then remove the attachments or finish an outstanding
+upload or removal before continuing. A changed receipt list requires a fresh
+review. Recorded sales stay available in Holdings and the owner archive.
+Related savings transfer receipts keep their dated evidence and may lose
+verification against the removed account. Apply migration `20261221020300`.
+
+### Recover a recently removed manual account
+
+The removal review says when an account qualifies for 30-day recovery. Open
+**Accounts → Recently removed**, compare the posted, pending and split entries
+and balance snapshots, then confirm **Restore privately**. The account returns
+to the same household under the same owner and is private. Previously hidden
+entries and accounts stay hidden. Eligible activity returns to the owner’s
+reports and exports, and the account keeps its former net-worth setting.
+Transfer matches, Family visibility, attribution, reviewer assignments and
+notifications stay cleared.
+
+Recovery is available for eligible removals confirmed with the updated client.
+Property and investment accounts, merged accounts, accounts with provider
+history, and accounts with dependent alerts, rules, bills or savings links
+use the existing removal flow. Recovery reviews cover up to 20,000 live
+ledger rows per account. Restore requires the same current membership,
+valid account and row revisions, and authenticator verification where
+required. Any conflict leaves the removal in place. The end of the 30 days
+closes recovery in Mintea. Underlying records follow the existing retention
+and deletion rules. Apply migration `20261221027000` before deploying this
+client.
+
+## Authenticator sign-in
+
+The Security screen enrolls a TOTP authenticator through Supabase Auth. A setup
+becomes active after the user verifies a code. Users can enroll a second
+authenticator and remove a lost one from an already verified session. Sign-in
+and password recovery continue through the authenticator check when a verified
+factor exists. Losing every verified authenticator and session has no
+self-service recovery flow.
+
+Mintea checks the signed assurance claim and active Supabase session against
+Auth's verified factor records. Restrictive RLS policies cover app tables,
+PostgREST checks before calling RPCs, and user-facing Edge Functions check
+before invoking service-role operations. A user without a verified factor can
+keep signing in with their existing method.
+
+Before enabling enrollment on a hosted project, verify TOTP enrollment and
+verification in its Supabase Auth configuration. Verify the PostgREST
+pre-request hook, direct RLS access, and one authenticated Edge endpoint with an
+AAL1 test session and again after TOTP verification. Apply the MFA gate after any
+migration that adds app tables, and extend its restrictive policies and tests
+when new tables are introduced.
 
 ## Product requirements: Data Trust
 
@@ -91,17 +271,62 @@ For each candidate, the user sees:
 - institution, account name, type, last four digits, current balance, Plaid
   profile label, and connection health;
 - a clear choice of which connection to keep;
-- the number of unique transactions that will move;
+- the number of transactions that will move;
 - the number of overlapping transactions that will be archived;
 - the number of missing balance-history days that will be copied;
+- receipts that move onto kept transactions and transfer links that cannot stay paired;
+- account-linked rules, bills, savings links and alerts that stay with the
+  archived account;
 - a warning that the other account will stop contributing to net worth and
-  stop importing new activity.
+  stop importing new activity, with a link to prepare an optional backup.
 
 The operation must be one database transaction. The destination account keeps
 its identity, settings, current balance, and overlapping transaction edits.
 Unique source transactions and their splits move to it. Missing balance dates
 are copied without adding same-day balances together. The source account and
 overlapping source transactions are soft archived with merge metadata.
+If the old bank still has another account, it continues syncing that account.
+When the merge retires the final account and the bank does not confirm
+disconnection, **Finish disconnecting** remains available after reopening Mintea.
+
+The preview is checked again against the account, the matched transactions,
+receipts, tags, and linked settings. Changed details require a new preview even
+if the totals match. An unresolved pending bank transaction on the old account
+blocks the merge until it posts or has a matching hold on the kept connection.
+If the provider removed a hold and it could still post, the source stays
+active through the same seven-day wait used by CSV import. Keep an account
+with an open bank correction or unrestored allocations so that its bank
+activity review remains available. You can merge after resolving the review
+and restoring the allocations when the bank returns the earlier figures.
+Keep the account with investment holdings, lots, recorded sales, a cash-flow
+journal, or balance history the other account does not have. Linked Family
+records can also require review before that account can be retired.
+
+Apply `20261221024000` before using the updated merge review. Updating Mintea
+is required to confirm a merge after that migration. The portable archive
+includes ledger data and settings. Save receipt files separately in Activity.
+Migration `20261221038000` adds the bank review and removed-hold checks to
+both preview and confirmation.
+
+### Merge history and recovery
+
+Open **Show merge history** in Duplicate accounts. A history entry shows the
+archived account, the merge date, and the ledger entries and balance dates
+still stored under that archive. These counts describe current retained data.
+Open the kept account to compare its activity and balance history with a
+statement or archive saved before the merge. If the kept account changes
+ownership or household, its details become unavailable in this history.
+
+A safe reversal needs the original account settings, the transaction moves and
+overlaps, and the earlier values for copied balances, receipts and transfer
+links. The existing merge saves the source account, actor, destination and
+date. It also admits only matching linked accounts. A future reversible
+manual-account merge needs its own reviewed record of changes and a check
+for intervening edits, including hidden activity. The recently removed
+manual account flow applies only to its own removal receipts.
+
+Migration `20261221039000` adds this read-only history with the existing
+financial verification requirements.
 
 ### Transaction overlap
 
@@ -111,12 +336,13 @@ The first slice uses an intentionally narrow one-to-one fingerprint:
 - amount;
 - currency;
 - pending state;
-- normalized original bank description, falling back to display description;
+- the original bank description with only case and whitespace normalized;
 - occurrence number among otherwise identical transactions.
 
-Matching occurrences are considered overlap. Similarity alone is not enough.
-This may leave a small number of duplicates for manual cleanup, but it avoids
-deleting legitimate repeated purchases.
+Only Plaid entries with an original bank description and no corrected date or
+amount enter overlap matching. Manual and CSV entries move intact. Different
+provider IDs may still arrive later as separate activity, so check the kept
+connection after its next sync.
 
 ### Transfer experience
 
@@ -158,6 +384,15 @@ Either transaction can unlink the pair.
 - Pure unit tests cover account candidate detection and false-positive guards.
 - Migration review covers authorization, one-to-one overlap, split handling,
   history copying, and symmetric transfer invariants.
+- Local database tests blocked a merge after a bank correction or a removed
+  hold appeared after the original preview. After the bank reversed a currency
+  correction, restoring the split let the merge carry both original allocation
+  amounts to the kept account. The removed-hold test also verified that the
+  merge preview reopened after the seven-day wait.
+- A local database test read a completed merge from the archive, checked the
+  kept account’s hidden and archived states, and confirmed that permission
+  changes and financial MFA withhold protected details. Presentation tests cover
+  the read-only history, available destinations and interrupted access checks.
 - The full test suite, TypeScript checks, and web production build pass.
 - Browser verification covers desktop and phone widths, light and dark themes,
   empty/loading/error states, preview/cancel/confirm, transfer match/unmatch, and
@@ -171,30 +406,66 @@ asking for trust it has not earned.
 
 Users can export from Settings → Export:
 
-- every transaction, or the last 90 days, this year, or the last 12 months;
-- every account, including hidden ones, with balances and institutions.
+- active transactions the user can access, for all dates, a preset, or a custom range;
+- active accounts the user can access, including hidden accounts, with balances and institutions.
 
-The export walks the whole result set rather than the page on screen. A file
-that silently stopped at the first 50 rows would be worse than no export,
-because it would look complete. Above 50,000 rows the file stops and says so,
-naming the limit and suggesting a narrower range.
+Transaction exports include hidden and pending entries, tags, notes, accounts,
+and split allocations. The export pages through the visible records and their
+reference data before starting a download. More than 50,000 records or a failed
+page produces an error rather than a partial file. Choose a shorter custom
+range for larger ledgers.
 
-Amounts are signed, so money out stays negative and the column sums to the net.
-They are written as plain decimals rather than through `Intl`, because a
-thousands separator makes the column non-numeric in a spreadsheet and a locale
-that uses a comma as the decimal mark corrupts the row outright. Dates use the
-household calendar, matching the rest of the app. Tags are joined with
-semicolons rather than commas, which would need quoting on nearly every tagged
-row. Files carry a UTF-8 byte-order mark so Excel does not render non-ASCII
-merchant names as mojibake.
+Amounts are signed, plain decimals. Sum `Ledger amount` within each `Currency`
+to get a total without counting split allocations twice. `Amount` retains the
+value of each allocation and `Split of` identifies its original transaction.
+`Account ID` distinguishes accounts with the same name. Files include a UTF-8
+byte-order mark and prefix formula-like text so spreadsheets open it as text.
 
-Split children are exported alongside their parent with a `Split of` column
-naming it, rather than either one being dropped — a file missing either would
-not reconcile against the bank.
+Web downloads the file. iOS and Android open the system share sheet for
+saving or sending a copy. Dismissing the sheet does not confirm a save.
+Verify the destination before sharing financial data.
 
-Export is web-only for now. The native route needs expo-file-system and
-expo-sharing, which are not installed; rather than ship a path that fails the
-first time someone taps it, native says so and the button is disabled.
+### Portable archive
+
+Settings → Export → Portable archive prepares a free, versioned JSON file with
+its own preview. The archive covers all dates in the current household and
+includes the reader’s Private accounts and Family-visible accounts. CSV filters
+apply to CSV files. The preview counts records before download and calls out
+that the file contains unencrypted financial data.
+
+Version 2 includes current balances and history, transaction details with split
+and tag references, synced goals and their recorded additions, any local goals
+and kept scenarios available on this device, saved report views, bill plans and
+occurrence overrides, budget settings, category and merchant reference data,
+account-specific rules, and readable manual investment positions. Goal totals
+also reflect any starting balance and manual corrections; those are outside the
+addition journal. Account and transaction IDs link records within the archive.
+Money fields encode exact minor units as decimal strings, and position decimals
+use integer millionths. The `local_plan.scenarios` list includes all kept
+scenarios. `local_plan.scenario` retains the first for older consumers.
+The `family_attributions` section identifies the reader and uses numbered
+labels for other members within that file. It omits member identifiers,
+names, email addresses and private-account assignments.
+
+Version 2 adds owner-only receipt descriptions, types, sizes and dates,
+bank correction summaries, explicit notification preferences, account currency
+preferences and manual edit flags. It includes private tag caps even if
+their tag has been removed. Repeated targets use archive-local identifiers.
+A reader’s sharing changes, [savings transfer receipts](P5-goals.md#transfer-receipts)
+and [open purchase lots](P7-investments.md#open-purchase-lots) stay owner-only.
+Private saved searches include the text the owner entered. If a referenced
+filter is unavailable, the archive omits that search’s settings. The preview
+discloses that the text may be sensitive. The download checks those records again. A new account grant, changed journal
+or withdrawn sharing grant can invalidate a preview.
+The file omits storage paths, push tokens, request keys, delivery history
+and other members’ contact details. A caption can contain personal data.
+Keep exported files private.
+
+Preparation and download both verify current authorization. If account access
+changes, the reader prepares a new preview. Preparation stops on a failed read
+or more than 100,000 records. Bank connection metadata, sign-in data, receipt
+files, removed accounts, and data kept only on another device are outside the
+archive. There is no archive import in this slice.
 
 ### Third vertical slice: connection health — shipped
 
@@ -223,3 +494,16 @@ send the user through Link for nothing.
 
 A banner on the Accounts screen carries the worst problem to where the user
 already looks at their money, rather than waiting to be discovered in Settings.
+
+### Balance freshness
+
+An accepted balance response updates all eligible linked accounts and its
+dated net worth snapshots in one database transaction. Removed accounts keep
+their last recorded history. Unknown accounts, missing balances, and currency
+mismatches leave existing balances untouched.
+
+The saved refresh time records a successful real-time balance write. An
+older cached response cannot overwrite a newer observation. Cached balances
+are held back for 24 hours after a saved real-time refresh. The server claims
+the one-hour paid refresh window before contacting Plaid and retries transient
+database failures with the same provider response.

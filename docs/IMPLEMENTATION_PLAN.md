@@ -5,6 +5,24 @@ Android), Supabase for data/auth, Plaid for bank aggregation, no separate backen
 
 ---
 
+> The architecture is current. Sections 2–4 retain the original milestone plan. Use the
+> [product roadmap](PRODUCT_ROADMAP.md) and [December audit](PRODUCT_REVIEW.md)
+> for current implementation status. The free release defers billing.
+
+## December implementation notes
+
+The browser and native clients share financial logic and typed reads. The
+database commits each multi-row edit with its dependent records. Retry and
+stale-version checks belong at that boundary. A manual transfer, for example,
+saves both transactions and the link in one call.
+
+Guard every user-facing read by household, account and user where applicable.
+The optional authenticator gate covers REST, RPCs, table policies and Edge
+access. Keep server-only jobs scoped to a validated recipient or owner. Treat
+additional policies for new tables and end-to-end tests for each new
+service-role call as part of implementation. Reset financial caches while a
+new identity or sign-in assurance is being established.
+
 ## 1. Architecture
 
 ### 1.1 Stack
@@ -12,7 +30,7 @@ Android), Supabase for data/auth, Plaid for bank aggregation, no separate backen
 | Layer | Choice | Why |
 |---|---|---|
 | App | Expo SDK 57, React Native 0.86, React 19.2 | One codebase → web, iOS, Android |
-| Routing | Expo Router v6 (file-based) | Same routes on all 3 targets; real URLs on web |
+| Routing | Expo Router (file-based) | Same routes on all 3 targets; real URLs on web |
 | Styling | NativeWind 4 (Tailwind syntax on RN primitives) | Familiar DX, works on all targets |
 | State/cache | TanStack Query v5 | Platform-agnostic, handles sync/refetch/optimistic updates |
 | DB + Auth | Supabase (Postgres + RLS + Auth) | Client talks to it directly; RLS is the authorization layer |
@@ -33,7 +51,7 @@ Mintea/
 │   └── core/                # Zero-UI, zero-platform domain layer
 │       ├── src/domain/      # Money math, net worth, rules engine, date ranges
 │       ├── src/db/          # Typed Supabase queries
-│       ├── src/hooks/       # TanStack Query hooks
+│       ├── src/queries/     # TanStack Query definitions
 │       └── src/types/       # Generated DB types + domain types
 ├── supabase/
 │   ├── migrations/          # SQL schema + RLS policies
@@ -53,7 +71,7 @@ bundle or decompiled APK, and it grants access to every Item in the account. The
 true of the per-Item `access_token`.
 
 So a thin server tier is mandatory. It lives inside Supabase as Edge Functions, which means
-there is still nothing separate to deploy, scale, or pay for:
+the app can call a managed runtime for provider operations and delivery. Deploy these 14 functions with the matching schema.
 
 | Function | Responsibility |
 |---|---|
@@ -61,30 +79,35 @@ there is still nothing separate to deploy, scale, or pay for:
 | `plaid-exchange` | `public_token` → `access_token`; persist Item + Accounts |
 | `plaid-sync` | `/transactions/sync` + throttled real-time balances → Postgres |
 | `plaid-webhook` | Transactions + free cached balances on Plaid notifications |
-| `plaid-remove` | `/item/remove` on disconnect |
+| `plaid-remove` | Revoke an Item, retain or archive history, and resume an interrupted disconnect |
+| `address-search` | Optional address lookup using Photon and the US Census Geocoder |
+| `property-value` | Request a RentCast estimate and honor the owner's refresh permission |
+| `transaction-receipt` | Authorize the transaction owner, validate files and manage private storage |
+| `notification-evaluate` | Evaluate current conditions in the recipient's scope |
+| `notification-dispatch` | Recheck preferences and eligibility before delivery |
+| `notification-email-feedback` | Verify signed provider events and suppress product alerts after permanent bounces or complaints |
+| `native-push-dispatch` | Check current enrollment and topic preferences, send generic notices and verify receipts |
+| `email-welcome` | Send welcome mail for eligible signups |
+| `delete-account` | Check the impact, revoke connections and resume deletion across database and Auth |
 
 Access tokens live in `plaid_item_secrets`, a table with RLS enabled and **zero policies** —
 unreachable from any client JWT, readable only by the service role inside Edge Functions.
 
-Everything else — reading transactions, editing categories, budgets, goals — goes
+Routine ledger, category, budget and goal operations go
 straight from the app to Postgres over PostgREST, protected by RLS.
 
 ### 1.4 Data conventions
 
-- **Money is integer minor units** (`amount_cents bigint`). No floats anywhere in the
-  stack. Exact in both SQL and JS up to ±$90 trillion.
-- **Sign convention: negative = money leaving the account** (expense), positive = money
-  arriving (income). Plaid uses the opposite sign, so it is flipped once at ingest and
-  never again.
-- **Every row carries `household_id`.** Even in single-user mode a household of one is
-  created at signup. This makes shared/partner access (Phase 6) a feature flag rather
-  than a data migration that rewrites every RLS policy.
+- Store ledger amounts in integer minor units. A debit is negative. Reverse Plaid’s sign once on ingest. Manual holdings use integer millionths for quantity and price and round position values to cents.
+- Match time zones and currencies across snapshots, activity, drilldowns and exports. Never add a holding’s value to the account balance again. Posting a manual expense leaves balance reconciliation to the owner.
+- Apply household membership, record ownership and account visibility before aggregating data. Shared reports and budgets may have different actuals for different readers. Personal plans, receipts and alerts have narrower access.
+- Treat expired or changed access as a reason to stop rendering cached information. On a confirmed change of scope, rebuild query and screen state, retaining only the same reader’s personal plans.
 
 ---
 
 ## 2. Feature inventory
 
-Full Monarch surface area, tagged with the phase that delivers it.
+These are the original proposals. The [capability sequence](CAPABILITY_SEQUENCE.md) tracks actual coverage, including scope changes.
 
 ### Accounts — Phase 1
 - Link institutions via Plaid Link (banks, cards, loans, investments)
@@ -211,59 +234,28 @@ usable app on web; runs on iOS/Android simulators from the same source.
 
 ---
 
-## 5. Phase 1 verification status
+## 5. Verification
 
-Refreshed 2026-08-01 after the mobile release pass. The full record, including
-exact errors for everything still blocked, is in
-[IOS_ANDROID_PLAN.md §7](IOS_ANDROID_PLAN.md).
+Use the [development review](PRODUCT_REVIEW.md) for current checks and the
+[mobile delivery plan](IOS_ANDROID_PLAN.md) for each platform. The
+[August verification record](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IMPLEMENTATION_PLAN.md#5-phase-1-verification-status)
+covers older artifacts and a different schema.
 
-| Check | Result |
-|---|---|
-| `npm run typecheck` (both workspaces) | Passes |
-| `npm test` | Passes — 218 tests |
-| `expo export --platform web` | Passes — 1,502 modules |
-| `expo export --platform ios` / `--platform android` | Passes — 2,253 / 2,329 modules |
-| Expo Doctor | Passes — 18/18, run from `apps/mintea` |
-| Web render, light + dark, mobile + desktop | Verified |
-| Routing, auth gating, setup fallback | Verified |
-| `expo prebuild --platform ios` + `pod install` | Succeeds (needs a UTF-8 `LANG`) |
-| iOS simulator build | Passes on Xcode 26.6; app runs on an iOS 26.5 simulator |
-| Android `assembleDebug` | Passes; APK installs and launches on an API 36 emulator |
-| Android `assembleRelease` | Passes — 104 MB standalone APK, sideloadable; sign-in and manual-account creation verified on it |
-| Hosted Supabase | Verified — project active, all seven Edge Functions reachable |
-| Hosted migration parity | In sync; CI now enforces append-only history |
-| Two-user household RLS | Verified in PGlite and against the hosted production database with real signed-in users |
-| Native auth deep links | Verified on Android and iOS, cold start and warm; password recovery run end to end with real Supabase tokens |
-| Native session storage | Device keystore; a real session occupies 2 chunks, and no token appears in either AsyncStorage database |
-| Account deletion | Verified against the hosted project — all three household branches, plus the Settings flow on device |
-| End-to-end against Plaid | Not run — the deployed Plaid environment is **production**, so a Link flow would connect a real bank |
-
-Three things are worth calling out.
-
-**iOS compile is blocked by the host toolchain, not the code.** Expo SDK 57's
-`expo-modules-jsi` declares `swift-tools-version: 6.2`, which ships with Xcode 26. On
-Xcode 16.2 the build fails in the `Build ExpoModulesJSI xcframework` phase with
-`package 'apple' is using Swift tools version 6.2.0 but the installed version is 6.0.0`.
-Everything up to the compile step — prebuild, CocoaPods, the native project — works.
-
-**Android now builds and runs.** Plaid's SDK requires API 26 while the generated project
-declared 24; `expo-build-properties` sets the floor. The debug APK reaches the sign-in
-screen on an emulator with the Plaid native module loaded.
-
-**The backend is real and in use, and household isolation is now proven rather than
-assumed.** A test runs the actual migrations, signs in as two separate users, and checks
-that neither can read or mutate the other across every client table, the household RPCs,
-and `plaid_item_secrets`. What remains untested is anything needing a mailbox, a Plaid
-Sandbox session, or a physical device.
+Run `npm run check:migrations`, `npm run typecheck`, `npm test` and
+`npm run build:web --workspace=@mintea/app`. Check Deno handlers separately.
+Verify fresh and upgraded databases, the API page limit, two members with
+unequal account access and a separate household. Exercise the actual Edge
+handlers with synthetic providers before rehearsing Sandbox or hosted flows.
+Apply the schema before deploying the matching handlers and clients.
 
 ---
 
 ## 6. Security posture
 
-- Plaid `client_secret` and per-Item `access_token` never leave Edge Functions.
+- Keep the Plaid secret and per-Item credentials out of client builds, browser storage and logs.
 - `plaid_item_secrets` has RLS on and no policies → no client JWT can read it.
 - All client access is through RLS-protected PostgREST; the anon key is public by design
   and grants nothing without a valid session.
 - Plaid webhooks verify the `Plaid-Verification` JWT against Plaid's JWKS before acting.
 - Supabase service-role key exists only as an Edge Function secret, never in the app.
-- Phase 6 adds biometric lock and at-rest encryption for cached data on device.
+- Native session storage uses SecureStore. Saved device plans and a biometric or passcode lock are opt-in. A persistent offline ledger remains a proposal.

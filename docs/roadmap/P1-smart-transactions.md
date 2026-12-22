@@ -2,27 +2,140 @@
 
 # P1 — Smart transaction workflow
 
-Status: three vertical slices shipped (merchant cleanup rules, tags, then
-category-group management); the remaining rule-expansion and split work is
-still planned.
+The development branch supports the first recorded transaction, a weekly
+review and correction of existing activity. Activity keeps search, filters and
+list position when an entry opens and access stays valid. The editor saves
+related changes together. [Editing saved activity and Undo](#editing-saved-activity)
+
+**Needs review** can find a purchase through the category or tag of an
+individual split. **Review original** opens the purchase that owns the review
+flag. Ordinary Activity still opens the individual split. A refund, loan
+payment, split or shared purchase cannot supply a private category suggestion.
 
 Scope:
 
 - **Shipped** — merchant editing and consolidation
 - **Shipped** — tag creation, assignment, removal, and filtering
+- **Implemented locally** — [Family review assignment](P6-family-accounts.md#p64--coordinate-across-shared-accounts).
+  An assigned review appears in the responsible member's ledger filter.
+  A split transaction has one reviewer across its allocations.
 - **Partial** — category-group management; create, rename, retype, reorder and
   delete are shipped, deactivation is not
-- **Partial** — deterministic transaction rules; exact bank-description matching
-  with preview and historical application is shipped, retroactive runs launched
-  from rule management are not
-- **Partial** — bulk editing; applying a tag to a selection is shipped, and bulk
-  tag removal, merchant, review and visibility are not
-- **Partial** — smart splits; fixed amounts are shipped, percentages are not
+- **Implemented** — account-scoped description rules with optional direction,
+  currency, and amount limits, plus reviewed historical runs from rule management
+- **Implemented** — bulk merchant editing with reviewed undo, plus categorizing, adding or
+  removing a tag, marking reviewed or unreviewed, and hiding or restoring
+  eligible transactions.
+- **Implemented** — fixed amounts, percentages and receipt-item calculations with cent reconciliation
 - **Planned** — additional rule conditions and actions with explicit previews
-- **Planned** — quick-rule suggestions after repeated corrections
+- **Implemented** — suggestions from repeated reviewed merchant corrections
 
-Rules should be deterministic before Mintea claims personalized or AI
-categorization.
+### Search, review and suggestions
+
+Search for a merchant, a note or a description on the original or one of
+its parts. A text search shows the original once. Filtering by category,
+merchant or tag shows the matching allocations instead. A tag on the
+original applies to every part. A tag added to a part applies only there.
+A $1,000 materials purchase split into $720 of flooring and $280 of plants
+should return $280 for the original’s tag and the plants category. Use
+Posted and Pending totals by currency and check that a paged day has
+finished loading before reading its total.
+
+On an eligible private account, three consistent manual corrections on
+distinct dates can suggest a category for another posted purchase. The
+merchant, normalized bank text and currency must match. The lookback is
+120 days, including recent evidence within 45 days. A conflicting choice,
+existing matching category rule, hidden account or stale revision can
+withhold the suggestion. **Use suggestion** updates the editor draft.
+Save rechecks the evidence. Accepted suggestions never count as new
+corrections. Deploy `20261221012400` before using this editor.
+
+### Purchases above the earlier high
+
+From **Activity → Needs review**, open **Weekly review** to check purchases
+at least twice the earlier high at the same named merchant, private account
+and currency. Comparison history covers the 90 dates before the seven-date
+review and needs at least four earlier purchase dates. Equal-amount repeats
+on adjacent dates count as one run toward that minimum. The review shows up
+to three purchases and opens both the posted purchase and its earlier high
+directly in the transaction editor.
+
+The comparison uses existing posted payment history and checks current account
+access. Pending holds, credits, transfers and split rows do not supply purchase
+evidence. Nearby equal amounts at the same merchant can withhold a comparison
+while a pending or repeated charge is unresolved. Pending-only repeats stay
+under Pending in Activity. The existing Weekly review duplicate card uses
+posted pairs. The purchase comparison is read-only within Weekly review.
+If the earlier week cannot load, Weekly review rechecks account access
+before showing the current week on its own. Retry the earlier week from
+the cash-flow card.
+
+### Search results
+
+Submit text to search immediately or pause while typing. A filtered list
+shows the count and posted net by currency, with pending amounts separate.
+“Matches loaded” covers only the pages shown. Load more for the rest. The
+summary waits for current results. An original and its split rows never
+contribute twice. Search net includes the entries shown, so it may differ
+from a spending report that excludes transfers. Clear just the search text
+or remove unavailable filters after the corresponding lists load. Neither
+operation leaves the current review queue.
+
+### Private saved searches
+
+Open **Saved searches** from Activity. Save up to 20 named searches for the
+current household. A search remembers the literal text, selected accounts,
+categories, merchants and tags, the review or visibility filter, date or
+relative period, attribution, direction and the amount range. Relative dates
+advance on the household calendar. Manage a saved search to rename, replace
+or remove it. Editing committed criteria detaches the search. To use its
+saved revision again, reopen it. Activity shows the name while its saved
+filters are applied and highlights that search in the picker.
+
+The database verifies the owner, current household, saved revision and
+referenced filters on open and on every page of results. Losing a filter
+blocks the search. Replace its filters explicitly to reopen it. Activity
+offers a retry for a failed read or lets you leave the saved search and keep
+its current filters as an ordinary search. A concurrent edit returns you to
+the saved-search list to review the latest definition before editing again.
+A saved search contains no transaction rows. A private
+archive includes the owner’s search text and the still-available settings.
+
+Install `20261221015100` with the saved search client. Test a stale edit,
+a visibility change between pages, a new household after invitation acceptance
+and the saved search count in the archive.
+
+### Rule tags
+
+In a posted bank entry, start a tag rule. In Settings → Tools → Rules,
+choose a tag for an existing rule. One exact bank description in one
+account can set a merchant, a category, one tag or a combination. Amount
+and direction restrictions still apply. Review eligible historical matches
+before running a rule against existing activity.
+
+Adding a tag keeps all other tags. If someone removes the tag from an
+entry, automation respects that choice on later runs. Manually restoring
+the tag clears that exception. Removing the catalog tag retires its action
+and pauses a rule that has no remaining action. Install `20261221011700`
+and `20261221011730` together and verify the private exception records stay
+inaccessible to clients.
+
+### Category and tag changes
+
+Search categories, groups, tags and available merchants across all result
+pages. Visible usage counts exclude another member’s private activity.
+A stale name, color or category revision requires reopening the editor.
+
+Removing a category can move its entries to a category of the same
+reporting type or clear the assignment. The database rejects removal when
+a saved plan, irregular target, rule, default merchant category or inaccessible
+entry still depends on it. Removing a group requires a destination when
+categories remain. The confirmation explains changes to reporting type.
+
+Install migrations `20261221010300` and `20261221010400` before this client.
+They provide reviewed removal functions and disable direct category and
+group deletion. Upgrade older clients that use direct deletion. Include a
+populated household in the migration rehearsal.
 
 
 ---
@@ -46,18 +159,50 @@ Users can:
 - **Shipped** — review, pause, resume, and delete saved rules from Settings
 
 The initial matcher normalizes only capitalization, leading/trailing spaces,
-and repeated spaces. It does not use substring, similarity, amount, or merchant
-logo matching. `BLUE BOTTLE COFFEE #1842` can match a differently-cased copy of
+and repeated spaces. It does not use substring, similarity or merchant logo matching.
+Direction and amount conditions can further restrict the exact matches. `BLUE BOTTLE COFFEE #1842` can match a differently-cased copy of
 the same string, but it cannot match `BLUE BOTTLE COFFEE #1843`.
 
-Historical application and rule creation run together in Postgres. The rule
-cannot reference a merchant or category from another household. Existing
-split-category allocations are preserved, and user-selected merchants survive
+Rule creation and historical application each run atomically in Postgres.
+A rule can reference only a merchant from its account and a category from its
+household. Existing split allocations and user-selected merchants survive
 the Plaid pending-to-post transition.
+
+The December migration scopes each rule and merchant to an account. A rule
+without a reliable account match is paused and excluded from the active list.
+Prior application counts are reset to avoid exposing another account's activity.
+Check the account and preview the matches before applying any new rule.
 
 Deleting a rule does not undo past corrections. It only stops future automatic
 cleanup. This makes rule lifecycle behavior predictable and avoids silently
 rewriting reviewed history.
+
+In Settings, narrow a rule by money in or money out, by currency, or by
+minimum and maximum amounts in that currency. A currency can match without
+amount limits. One rule owns each exact
+description on an account, so another rule cannot compete for those same
+transactions. Repeated, reviewed merchant corrections can suggest opening a
+transaction to create a rule.
+
+From a posted bank transaction, use **Set up a rule** to tag future matches
+or flag them for review. In rule settings, **Flag matches for review** can
+also accompany a merchant, category, or tag action. The flag keeps a matching
+transaction in Needs review when it posts, unless someone already made an
+explicit review choice. Rules do not re-flag a posted transaction on a bank retry.
+
+Review past matches to see how many transactions would change and the actions
+for the most recent examples. Select a shorter date range when more than 250
+changes match. The preview expires after ten minutes. Applying it requires
+the same rule revision, transactions, and proposed changes. A preview with no
+changes has no Apply action. Historical runs skip hidden, pending,
+transferred, split, removed, amount-corrected, and identifiable manually
+entered transactions. They keep merchant overrides, including earlier rule
+assignments, and preserve category and review choices, cleared values, and
+removed tags.
+
+Apply `20261221021000` and `20261221021010` before using the updated editor.
+Older clients can still use existing rules and the posted import path. They
+need the updated editor to review rules with the new currency or review settings.
 
 ### Second vertical slice: tags — shipped
 
@@ -96,11 +241,130 @@ request size does not grow with how heavily a tag is used.
 ### Follow-on slices
 
 - **Planned** — more rule conditions and actions with explicit previews
-- **Planned** — retroactive rule runs initiated from rule management
-- **Planned** — percentage splits and broader bulk transaction actions
-- **Planned** — removing a tag from a whole selection (bulk tagging currently
-  only adds)
-- **Planned** — tag-based reporting and budgets
+- **Implemented** — tag filters in Reports
+- **Implemented** — [private monthly tag budgets](P3-budgeting.md#personal-tag-plans)
+
+### Transaction review and recovery
+
+Activity, Needs review, and Hidden are available above the transaction ledger.
+The review queue opens directly at `/transactions?review=1` and hidden
+transactions at `/transactions?visibility=hidden`. Account, merchant, category,
+and exact date links remain supported. Clear all resets the query and removes
+the linked filters.
+
+Search looks for a literal case-insensitive substring in the canonical
+merchant, description, original description, or notes. The ledger shows the
+canonical merchant when one is available and keeps the edited description
+visible when it differs.
+
+Select opens an explicit multi-select mode with a checkbox on each row. Bulk
+actions apply to up to 100 visible transactions at once. Selection stays active
+as more rows load and clears when the filter or a previously loaded page
+changes. Each action reports how many rows changed and flags stale, unchanged,
+or ineligible rows. Bulk hide asks for confirmation and skips pending entries,
+split transactions, and matched transfers. Restore has the same eligibility
+rules. In a filtered Hidden list, an allocation that inherits its hidden
+state opens the original transaction, where its visibility can be edited.
+An allocation hidden on its own opens the allocation editor. Review actions
+also skip matched transfers. Review and visibility changes can be undone
+while the affected rows still match their saved revisions. Reports, Budget,
+the Overview chart and recurring estimates refresh when an action changes
+ledger activity.
+
+Install `20261221014800`, `20261221015000` and `20261221015200` together
+for the reviewed Undo path. Undo restores the previous treatment of an
+automatic tag and the prior Family reviewer if still eligible. It reports a
+reviewer who cannot be restored. The latest reversible batch is scoped to
+the editor’s membership. Only rows changed by that action are candidates.
+A newer edit is preserved. Tag Undo follows the tag’s identity through a rename.
+If the tag was deleted before Undo, the app reports it as unavailable even
+after a new tag takes the same name. Retrying a completed undo returns its
+recorded result, including after its tag is removed. Apply migration
+`20261221037000` for this retry behavior. Categorization is a separate action
+without this Undo option.
+
+A paused first read offers a reconnect state. While Activity reports that
+it is offline, bulk actions stay unavailable. Do not replay a pending
+bulk edit on reconnection. Refresh current data and review the selection.
+
+Select transactions and choose Change merchant. For a mixed selection,
+pick one account and check which rows the change includes. Pick an
+account merchant, enter a name for that account, or clear the merchant. Review
+the eligible transactions before applying. A changed or unavailable transaction
+cancels the reviewed batch, so you can select the latest rows and try again.
+The merchant choice survives when a pending transaction posts. Bulk merchant
+edits skip hidden transactions, split families, and matched transfers.
+
+Undo restores the original merchant and override flag for each changed row
+in the editor’s latest eligible batch. The server checks the editor, access
+and row versions again. An intervening edit, lost access or newer batch
+blocks the entire undo. Retrying a completed undo returns the restored count
+without changing those rows a second time.
+
+### Categorize a receipt
+
+For a posted purchase without a split, open **Actions → Calculate from
+receipt**. Enter a price and category for each item. Review the difference
+from the posted amount before saving. The calculator distributes a shared
+charge or discount by price and rounds the results to exact cents. The
+ledger saves split totals by category. Individual item prices stay in the
+draft. This path requires no receipt upload, scan or outside service.
+
+For example, groceries of $19.99 and $5 plus a $10 health item total
+$34.99. For a charge of $37.89, the $2.90 difference allocates $1.66,
+$0.41 and $0.83 in that order. Review $27.06 for groceries and $10.83 for
+health. Back to items restores the draft. The standard removal confirmation
+applies after saving.
+
+### Manual activity and matched transfers
+
+**Add activity** records expenses and income in an eligible account's currency.
+Overview, Activity and CSV import offer account setup when a verified workspace
+has no eligible ledger. An empty workspace, property-only list, hidden account
+and unsupported currency get their own guidance. If access or account details
+cannot be verified, the editor offers retry.
+
+The form suggests an account when only one is eligible. If the selected
+account becomes ineligible while editing, recording requires an explicit
+replacement. Enter a description and an amount with up to two decimal places.
+The date starts at today in the household's reporting time zone. Category,
+tags and memo are optional.
+
+A transfer records equal outgoing and incoming entries in two manual accounts
+you own in the same currency. The entries are linked and excluded from cash
+flow. A transfer can carry tags and a memo on both entries. Update account
+balances and snapshot history separately from Accounts.
+
+Each save records the entries, transfer link, and tags together. Retrying the
+same save after an interrupted response returns the existing activity.
+
+### Editing saved activity
+
+Saving an edit updates the transaction, its merchant, tags and any selected
+automation change together. A stale transaction, set of tags, split, or rule
+requires a fresh review before saving. The review switch and report visibility
+save with the other changes.
+
+Money in can be categorized as a refund against its original expense
+category. The editor can restore the bank description where it is available
+and undo the most recent save while the editor is open. Undo restores the
+original category and review choices, including how later automation treats
+them. Undo is available for
+edits that leave automation and transfer links in place.
+
+Changing the amount or date of an owner-recorded manual transfer updates both
+entries. Changing the amount, date, or visibility of other linked entries
+requires confirming that the pair will be unlinked. Split dates follow the
+original transaction. Adjusting existing allocations preserves their saved
+tags and annotations. If a partner changes a memo, tag or category,
+reopen the split before changing or removing it. Posting a pending
+purchase also invalidates an older draft.
+
+Migration `20261221005900` advances the revision of every active split child.
+Drafts opened before deployment need reopening. The previous endpoint can
+still create a first split. Replacement and removal require the current
+editor. Removing a split discards its active parts and their individual
+annotations after confirmation. Earlier archived parts stay archived.
 
 ### Third vertical slice: category groups — shipped
 
@@ -141,6 +405,11 @@ the gaps that deleting a group leaves behind.
 - Browser verification covers merchant search/creation, rule preview,
   enable/pause/delete, success/error/loading states, responsive presentation,
   accessibility semantics, and light/dark themes.
+- In the development browser at `67075b1`, returning from a recent Overview
+  purchase, Weekly review, the category picker or the tag picker restored
+  focus to the originating controls. Check focus return and retained draft or
+  list context at 320px, 390px and wider layouts. Native Back, screen readers
+  and software keyboards have their own verification paths.
 - For tags, migration tests cover name normalization, case-insensitive
   uniqueness per household, usage counts that exclude removed rows and split
   children, atomic set-replacement with rollback, bulk tagging change counts,
@@ -150,3 +419,107 @@ the gaps that deleting a group leaves behind.
   assignment, row display, filtering, bulk tagging, and the destructive delete
   confirmation, at phone/tablet/desktop widths in both themes, including the
   empty and error states.
+
+
+### Transaction navigation and precision
+
+Activity uses the available space beside navigation and the device’s text
+size to choose between compact rows and aligned category, account, and amount
+columns. Remove a filter using its chip, or choose **Clear filters** to keep
+only the current view and search text. The search field clears separately.
+Changing the results query returns the list to the top. Loading the next page
+and opening then closing a transaction preserve the current position.
+Clear the query to return the caret to the search field. If a filter list fails
+to load, retry it in the picker. Bulk actions need at least one selected
+original transaction. Open a split allocation to edit it individually.
+
+Date and amount filters apply after confirmation. Date filters accept custom
+calendar ranges. Amount bounds compare magnitudes in the transaction’s currency,
+and direction filters distinguish money in from money out. Rows, complete daily
+totals, and edit previews display exact cents and show direction with a sign.
+Daily totals are grouped by currency.
+
+Activity keeps the latest reversible batch’s **Undo** available for the same
+reader and household while the screen is mounted. It stays available when
+switching views, editing filters, or opening a saved search. A network failure
+still permits a retry. The database checks the reviewed revisions before
+restoring affected rows.
+
+The transaction editor puts account, date, amount, and Save at the top.
+Details contains transaction fields and labels. Actions contains review status,
+report visibility, rules, transfer matching, splits, and removal. Web users
+can save with Ctrl/Cmd+Enter. The close button and Escape ask before discarding
+unsaved edits. Eligible edits still offer Undo after saving.
+
+The editor reads the transaction, tag set, rule and counterpart revisions
+in one snapshot. A change to that evidence keeps a draft available for
+review and requires reloading before saving. A split draft keeps its
+reviewed amounts and remains cancellable if the split can no longer refresh.
+Rule settings, tags and historical previews open in a dialog and retain
+the rule revision you reviewed. Apply migration `20261221030000` before
+using the updated editor.
+
+### Reviewed changes across devices
+
+Install `20261221014000` before the updated client. Pairing and unlinking
+check both sides of the reviewed transfer. Removal also checks the entries
+that would change, including split parts. A change of reviewer advances the
+transaction revision. Require a new review when the data changes. Test an
+older client and a partner changing one entry while confirmation is open.
+Reconnect and reopen the assignment before choosing a reviewer after going
+offline.
+For a tag selection with a mix of states, Undo affects only the entries
+changed by the preceding batch.
+
+### Pasted receipt prices
+
+In the split calculator, open **Paste receipt text**. Select the item
+prices to add to the draft, check the excluded lines and assign categories.
+Amounts must be unambiguous in the purchase currency. Compare the selected
+subtotal with the purchase, review how the difference is allocated, and
+save the category totals. The text stays on the device and is discarded
+when the form closes. Attaching the original file is a separate action.
+
+### On-device receipt prices
+
+On a supported native build, choose or take a JPEG or PNG from **Add a
+receipt**, then tap **Read item prices on this device**. The account owner can
+use this on eligible unsplit purchases. Check and edit the suggested names and
+prices, select which to add to the split draft, and assign categories. Save the
+split after reviewing how it allocates the exact purchase total. Mintea keeps
+the image, recognized text, and draft items in memory for this flow. Saving the
+split stores category totals. **Save receipt** is the separate action that
+uploads the selected file. Applying prices to the draft closes file selection.
+Choose the photo again if you also want to attach it.
+
+iOS uses [Apple Vision](https://developer.apple.com/documentation/vision/vnrecognizetextrequest).
+Android builds use a stub by default. For a local Android evaluation build,
+set `ORG_GRADLE_PROJECT_minteaEnableReceiptMlKit=true` in the native build
+environment. It includes the [bundled Latin text recognizer](https://developers.google.com/ml-kit/vision/text-recognition/v2/android),
+so recognition can start without downloading a model. Review SDK diagnostics,
+including app and device metadata and usage and performance data, and confirm
+the applicable Google Play Data safety disclosures before enabling it for
+distribution. [ML Kit Android data disclosure](https://developers.google.com/ml-kit/android-data-disclosure)
+
+### Private receipts
+
+The original posted transaction can hold multiple JPEG, PNG or PDF
+receipts of up to 5 MiB each. Only the account owner can add, describe,
+download or remove a file. Each description can span up to 80 characters
+on one line. Sharing an account keeps the receipts private. The original
+filename is omitted. An upload retry checks the request and file contents.
+Reusing a removed file’s request cannot bring the attachment back.
+Apply `20261221012200` and `20261221012610` with the matching receipt
+service and check existing files before rollout. Removing a
+receipt permanently deletes it. A receipt remains attached through a soft
+transaction removal so it is available after restoring that transaction.
+Confirmed account deletion removes the corresponding receipt files before
+committing the ledger deletion. The editor opens Receipt beside the
+Details and Actions controls. Record and add receipt first saves the activity,
+then opens its receipt dialog on an eligible account you own. Manual
+transfers use the standard two-entry recording flow.
+
+On mobile, choose a document, a photo or a new camera image. Photo and
+camera selections produce a JPEG of the selected pixels. Android versions
+before API 29 offer the photo and document pickers. The [mobile
+plan](../IOS_ANDROID_PLAN.md) covers permission and cleanup checks.
