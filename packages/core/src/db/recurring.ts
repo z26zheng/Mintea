@@ -44,7 +44,7 @@ export async function fetchRecurringHistory(
   signal?: RequestSignal,
 ) {
   const [{ rows, truncated }, visibleAccounts, categories, groups, merchants] = await Promise.all([
-    fetchCandidateRows(client, scope.householdId, scope.today, accountIds, signal),
+    fetchCandidateRows(client, scope, { accountIds, signal }),
     fetchAccounts(client, signal),
     fetchCategories(client),
     fetchCategoryGroups(client),
@@ -79,9 +79,10 @@ export async function fetchBillReviewEvidence(
   });
   const historyStart = addBillDays(scope.today, -CASH_HISTORY_DAYS);
   const rows: RecurringHistoryRow[] = [];
+  const seen = new Set<string>();
   for (let start = 0; start < readyAccounts.length; start += 50) {
-    const ids = readyAccounts.slice(start, start + 50).map(({ id }) => id);
-    const result = await fetchCandidateRows(client, scope.householdId, scope.today, ids, signal, historyStart);
+    const accountIds = readyAccounts.slice(start, start + 50).map(({ id }) => id);
+    const result = await fetchCandidateRows(client, scope, { accountIds, signal, reviewStart: historyStart, seen });
     if (result.truncated || rows.length + result.rows.length > HISTORY_LIMIT) throw new Error('Bill review history is incomplete.');
     rows.push(...result.rows);
   }
@@ -119,18 +120,16 @@ export async function fetchCalendarBillHistory(
   signal: RequestSignal,
 ) {
   const rows: RecurringHistoryRow[] = [];
+  const seen = new Set<string>();
   for (let start = 0; start < accounts.length; start += 50) {
-    const ids = accounts.slice(start, start + 50).map(({ id }) => id);
-    const result = await fetchCandidateRows(client, scope.householdId, scope.today, ids, signal);
+    const accountIds = accounts.slice(start, start + 50).map(({ id }) => id);
+    const result = await fetchCandidateRows(client, scope, { accountIds, signal, seen });
     if (result.truncated || rows.length + result.rows.length > HISTORY_LIMIT) {
       throw new Error('Payment history is too large to verify every calendar reminder.');
     }
     rows.push(...result.rows);
   }
 
-  if (new Set(rows.map(({ id }) => id)).size !== rows.length) {
-    throw new Error('Payment history changed while preparing the calendar.');
-  }
   const reference = { accounts, ...await fetchPaymentReferences(client, scope.householdId, rows, signal) };
   return {
     bills: detectRecurringBills(rows, reference, scope.today),
@@ -178,8 +177,10 @@ async function fetchReferencedRows<Row extends { id: string }>(
 
 /** Read only the caller's posted ledger through the existing account-visibility policies. */
 async function fetchCandidateRows(
-  client: MinteaClient, householdId: string, today: IsoDate, accountIds?: string[], signal?: RequestSignal,
-  reviewStart?: IsoDate,
+  client: MinteaClient, { householdId, today }: { householdId: string; today: IsoDate },
+  { accountIds, signal, reviewStart, seen = new Set<string>() }: {
+    accountIds?: string[]; signal?: RequestSignal; reviewStart?: IsoDate; seen?: Set<string>;
+  },
 ) {
   const rows: RecurringHistoryRow[] = [];
   const start = reviewStart ?? addBillMonths(today, -HISTORY_MONTHS);
@@ -211,9 +212,13 @@ async function fetchCandidateRows(
       .limit(limit));
     if (!page.length) return { rows, truncated: false };
     for (const row of page) {
+      // An edit can move a payment across the date cursor or into a later
+      // account batch. Neither version alone verifies the rest of this read.
+      if (seen.has(row.id)) throw new Error('Payment history changed while loading. Refresh and try again.');
       if (cursor && (row.date > cursor.date || row.date === cursor.date && row.id >= cursor.id)) {
-        throw new Error('Could not read a complete payment history.');
+        throw new Error('Could not read a complete payment history. Refresh and try again.');
       }
+      seen.add(row.id);
       rows.push(row);
       cursor = row;
     }

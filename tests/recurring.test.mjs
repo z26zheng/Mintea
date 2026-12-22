@@ -154,6 +154,7 @@ test('tracking a subscription checks current scope and payments before every sav
   const detected = detect(series(['2026-10-31', '2026-11-30', '2026-12-31']), today);
   const initial = { accounts: REFERENCE.accounts, bills: detected, payments: [], truncated: false };
   let profileRead = { isSuccess: true, data: profile };
+  let historyFailed = false;
   let currentProfile = profile;
   let currentHistory = initial;
   let currentDay = today;
@@ -173,6 +174,7 @@ test('tracking a subscription checks current scope and payments before every sav
       useQuery: (query) => {
         if (query.queryKey[0] === 'profile') return { ...profileRead, error: null };
         if (query.enabled !== false) calendarReads.push(query.queryKey);
+        if (historyFailed && query.queryKey[0] === 'history') return { isError: true, data: query.initial };
         return { isSuccess: true, error: null, fetchStatus: 'idle', data: query.initial };
       },
       useMutation: ({ mutationFn, onError }) => ({ mutateAsync: async (input) => {
@@ -211,6 +213,13 @@ test('tracking a subscription checks current scope and payments before every sav
   assert.equal(data.today, today);
   assert.deepEqual(calendarReads[0], ['history', today]);
   const estimate = data.suggestions[0];
+  historyFailed = true;
+  const interrupted = hooks.useRecurringBills();
+  assert.equal(interrupted.historyStatus, 'unavailable');
+  assert.equal(interrupted.data.truncated, true);
+  assert.deepEqual(interrupted.data.suggestions, []);
+  assert.deepEqual(interrupted.data.totals, []);
+  historyFailed = false;
   const input = { ...hooks.billInputFromEstimate(estimate), classification: 'subscription', name: 'TV', amount_cents: 1300,
     anchor_date: '2027-01-30' };
   const save = (patch = {}) => change({ change: 'save', input, estimate, ...patch });
@@ -350,18 +359,24 @@ test('a repriced weekly stream keeps its 60 newest charges and fits the saved ev
   assert.equal(estimate.nextDate, '2026-12-26');
 });
 
-test('the actual history query retains three annual charges throughout the next renewal window', async () => {
+function recurringDatabase(accounts = REFERENCE.accounts.map((account) => ({ ...account, household_id: 'home' }))) {
   const source = new URL('../packages/core/src/db/recurring.ts', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
   const db = {};
   const dependencies = {
     './client': { unwrap: (response) => response.data },
-    './accounts': { fetchAccounts: async () => REFERENCE.accounts.map((a) => ({ ...a, household_id: 'home' })) },
+    './accounts': { fetchAccounts: async () => accounts },
     './categories': { fetchCategories: async () => REFERENCE.categories, fetchCategoryGroups: async () => REFERENCE.groups,
       fetchMerchants: async () => REFERENCE.merchants },
+    '../domain/cashForecast': { CASH_HISTORY_DAYS: 120 },
     '../domain/recurring': recurring,
   };
   new Function('require', 'exports', outputText)((key) => dependencies[key] ?? {}, db);
+  return db;
+}
+
+test('the actual history query retains three annual charges throughout the next renewal window', async () => {
+  const db = recurringDatabase();
   const charges = series(['2025-01-04', '2024-01-04', '2022-12-30']);
   const client = { from(table) {
     assert.equal(table, 'transactions');
@@ -378,6 +393,64 @@ test('the actual history query retains three annual charges throughout the next 
     const { bills, truncated } = await db.fetchRecurringHistory(client, { householdId: 'home', today });
     assert.equal(truncated, false);
     assert.deepEqual(bills.map(({ cadence, nextDate }) => [cadence, nextDate]), [['annual', '2026-01-04']], today);
+  }
+});
+
+function recurringPages(pages) {
+  const reads = [];
+  const cursors = [];
+  const batches = [];
+  const client = { from(table) {
+    assert.equal(table, 'transactions');
+    return {
+      select() { return this; }, eq() { return this; }, is() { return this; }, lt() { return this; },
+      gte() { return this; }, lte() { return this; }, order() { return this; }, abortSignal() { return this; },
+      in(_field, ids) { batches.push(ids); return this; },
+      or(cursor) { cursors.push(cursor); return this; },
+      limit(size) { reads.push(size); return { data: pages.shift() }; },
+    };
+  } };
+  return { client, reads, cursors, batches };
+}
+
+test('a payment moved behind the history cursor rejects the read and a fresh retry matches it once', async () => {
+  const today = '2026-12-22';
+  const db = recurringDatabase();
+  const row = transaction(today, { id: 'payment' });
+  const fillers = Array.from({ length: 999 }, (_, index) => transaction('2026-12-21', {
+    id: String(999 - index).padStart(3, '0'), category_id: 'salary',
+  }));
+  const moved = { ...row, date: '2026-12-20' };
+  const interrupted = recurringPages([[row, ...fillers], [moved], []]);
+  await assert.rejects(db.fetchRecurringHistory(interrupted.client, { householdId: 'home', today }),
+    /Payment history changed while loading\. Refresh and try again/);
+  assert.deepEqual(interrupted.reads, [1000, 1000]);
+  assert.deepEqual(interrupted.cursors, ['date.lt.2026-12-21,and(date.eq.2026-12-21,id.lt.001)']);
+
+  const retry = recurringPages([[...fillers, moved], []]);
+  const { payments, bills, accounts, truncated } = await db.fetchRecurringHistory(retry.client, { householdId: 'home', today });
+  assert.deepEqual(payments.map(({ id, date }) => [id, date]), [[row.id, moved.date]]);
+  assert.equal(truncated, false);
+  const plan = { id: 'bill', name: 'Hearth', account_id: 'checking', currency: 'USD', cadence: 'once',
+    amount_cents: 1299, anchor_date: today, state: 'tracked', evidence_ids: [] };
+  const { events } = buildRecurringWorkspace({ plans: [plan], overrides: [], ledger: payments, accounts, detected: bills, today });
+  assert.deepEqual(events.map(({ status, paymentId }) => [status, paymentId]), [['posted', row.id]]);
+});
+
+test('bill review and calendar reads reject a payment moved across account batches', async () => {
+  const accounts = Array.from({ length: 51 }, (_, index) => ({ id: `cash-${index}`, name: `Cash ${index}`, household_id: 'home' }));
+  const db = recurringDatabase(accounts);
+  const today = '2026-12-22';
+  const scope = { householdId: 'home', today, timezone: 'UTC' };
+  const first = transaction(today, { id: 'moved', account_id: accounts[0].id, merchant_id: null, category_id: null });
+  for (const read of [
+    (client) => db.fetchBillReviewEvidence(client, scope),
+    (client) => db.fetchCalendarBillHistory(client, scope, accounts, new AbortController().signal),
+  ]) {
+    const fixture = recurringPages([[first], [], [{ ...first, account_id: accounts.at(-1).id }], []]);
+    await assert.rejects(read(fixture.client), /Payment history changed while loading\. Refresh and try again/);
+    assert.deepEqual(fixture.batches.map((ids) => ids.length), [50, 50, 1]);
+    assert.deepEqual(fixture.reads, [1000, 1000, 1000]);
   }
 });
 

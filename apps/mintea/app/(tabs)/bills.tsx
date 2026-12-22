@@ -601,7 +601,7 @@ export default function Bills() {
               </View>
 
               {mode === 'upcoming' && due ? (
-                <BillSummary headingRef={upcomingHeading} totals={due.totals} start={data.today} end={due.end} count={due.upcoming.length}
+                <BillSummary headingRef={upcomingHeading} totals={historyChecked ? due.totals : []} start={data.today} end={due.end} count={due.upcoming.length}
                   trackedCount={due.trackedCount} days={days} partial={data.truncated} onDays={setDays} />
               ) : null}
 
