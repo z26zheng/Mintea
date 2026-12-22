@@ -55,6 +55,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useRouteModal } from '../../lib/routeModal';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { inlineEscape } from '../../lib/useInlineFocus';
@@ -207,6 +208,7 @@ function savedFilterState(settings: ActivitySearchSettings): FilterState {
 
 export default function Transactions() {
   const { client, session } = useAuth();
+  const access = useAccountAccess();
   const navigation = useNavigation<{ setParams(next: Partial<LinkedFilters>): void }>();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
@@ -370,9 +372,15 @@ export default function Transactions() {
   const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
   const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
   const today = householdId && profile.data?.timezone && profile.isSuccess ? householdDay : undefined;
-  const entryAccounts = online && householdId && session && accounts.data && accounts.isSuccess && profile.isSuccess &&
-    !accounts.isPaused && !profile.isPaused ? manualActivityAccounts(accounts.data, householdId, session.user.id) : null;
-  const setup = !accounts.isFetching && !profile.isFetching ? entryAccounts?.setup : null;
+  const entryOffline = !online || accounts.isPaused || profile.isPaused;
+  const entryChecking = linkPending || (access?.managed && access.status === 'checking') ||
+    accounts.isPending || accounts.isFetching || accounts.isPlaceholderData ||
+    profile.isPending || profile.isFetching || profile.isPlaceholderData;
+  const entryAccounts = !entryOffline && !entryChecking && (!access?.managed || access.status === 'ready') &&
+    householdId && session && accounts.data && accounts.isSuccess && profile.isSuccess
+    ? manualActivityAccounts(accounts.data, householdId, session.user.id) : null;
+  const entryBlocked = !entryAccounts || entryAccounts.scopeChanged;
+  const setup = entryAccounts?.setup;
   // Import can add a destination even when existing accounts cannot receive
   // transactions. Removed accounts alone are not proof of an empty household.
   const canImport = Boolean(entryAccounts?.eligible.length) ||
@@ -385,6 +393,19 @@ export default function Transactions() {
   const workspace = session && householdId ? `${session.user.id}:${householdId}` : null;
   const currentWorkspace = useRef(workspace);
   currentWorkspace.current = workspace;
+
+  function entryAccessIsCurrent() {
+    if (!readOnline() || currentWorkspace.current !== workspace) return false;
+    if (!access?.managed) return true;
+    const latest = access.monitor.getSnapshot();
+    return latest.status === 'ready' && latest.revision === access.revision;
+  }
+
+  function openEntry(action: 'add' | 'import', opener: unknown) {
+    if (entryBlocked || !entryAccessIsCurrent() || (action === 'import' && !canImport)) return;
+    openModal(action === 'import' ? '/import' : addRoute, opener, () => heading.current);
+  }
+
   const activeUndo = undo?.workspace === workspace ? undo : null;
   useEffect(() => {
     setUndo((current) => current?.workspace === workspace ? current : null);
@@ -466,6 +487,10 @@ export default function Transactions() {
   [overlappingSplits, page.hasNextPage, today, transactions]);
   const offlineMessage = ledgerOfflineMessage(online, page.isPaused, transactions.length > 0);
   const offline = offlineMessage !== null;
+  const entryMessage = entryOffline
+    ? transactions.length ? 'Showing previously loaded transactions. Reconnect to refresh, add or import.' : 'Reconnect to load, add or import transactions.'
+    : entryChecking ? 'Checking accounts for adding or importing transactions…'
+      : entryBlocked ? 'Couldn’t check accounts for adding or importing transactions.' : null;
 
   // Pages appended during infinite scroll keep their existing page objects. A
   // replaced page or changed filter drops the selection before an action runs.
@@ -820,7 +845,7 @@ export default function Transactions() {
   const amountLabel = minCents !== null && maxCents !== null ? `${formatLedgerBound(minCents)}–${formatLedgerBound(maxCents)}`
     : minCents !== null ? `${formatLedgerBound(minCents)}+`
       : maxCents !== null ? `≤ ${formatLedgerBound(maxCents)}` : 'Amount';
-  const referenceErrors = [accounts, categoryTree, merchants, tags].filter((query) => query.isError);
+  const referenceErrors = [categoryTree, merchants, tags].filter((query) => query.isError);
   const selectAllLimit = Math.min(transactions.length, MAX_SELECTION);
   const multiFilters = MULTI_FILTERS.map((name) => {
     const selected = state[name];
@@ -963,24 +988,38 @@ export default function Transactions() {
             Transactions
           </Text>
           <View className="ml-auto max-w-full flex-row flex-wrap items-center justify-end gap-2">
-            {canImport ? (
+            {canImport || entryBlocked ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Import transactions"
-                onPress={(event) => openModal('/import', event.currentTarget, () => heading.current)}
-                className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 py-2 hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS} ${CONTROL_FEEDBACK}`}>
+                disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
+                onPress={(event) => openEntry('import', event.currentTarget)}
+                className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 py-2 hover:bg-ink-100 disabled:opacity-60 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS} ${CONTROL_FEEDBACK}`}>
                 {layout.showControlLabels ? <Ionicons name="cloud-upload-outline" size={18} color={colors.textMuted} accessible={false} aria-hidden /> : null}
                 <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">
                   {layout.showControlLabels ? 'Import transactions' : 'Import'}
                 </Text>
               </Pressable>
             ) : null}
-            <Pressable onPress={(event) => openModal(addRoute, event.currentTarget, () => heading.current)}
+            <Pressable onPress={(event) => openEntry('add', event.currentTarget)}
               accessibilityRole="button" accessibilityLabel={addLabel}
-              className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] px-2.5 py-2 hover:bg-mint-800 ${FOCUS}`}>
+              disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
+              className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] px-2.5 py-2 hover:bg-mint-800 disabled:opacity-60 ${FOCUS}`}>
               <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden />
               <Text className="min-w-0 shrink text-sm font-semibold text-white">{layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
             </Pressable>
           </View>
         </View>
+
+        {entryMessage ? (
+          <View className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-2">
+            <Text role="status" accessibilityLiveRegion="polite" testID="transaction-entry-status"
+              className="min-w-0 flex-1 basis-[180px] text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
+              {entryMessage}
+            </Text>
+            {!entryOffline && !entryChecking ? <BulkButton label="Check accounts again" disabled={false} onPress={() => {
+              if (entryAccessIsCurrent()) void Promise.all([accounts.refetch({ cancelRefetch: false }), profile.refetch({ cancelRefetch: false })]);
+            }} /> : null}
+          </View>
+        ) : null}
 
         {session && householdId && profile.isSuccess && !profile.isPaused ? (
           <RecentManualRemoval client={client} viewerId={session.user.id} householdId={householdId} online={online} heading={heading}
@@ -1165,7 +1204,7 @@ export default function Transactions() {
           </View>
         )}
 
-        {offlineMessage ? <ErrorNotice message={offlineMessage} /> : null}
+        {offlineMessage && !entryOffline ? <ErrorNotice message={offlineMessage} /> : null}
         {!offline && referenceErrors.length ? (
           <ErrorNotice
             message="Some transaction details or filters could not load."
@@ -1346,7 +1385,7 @@ export default function Transactions() {
                         : state.scope === 'hidden' ? 'Transactions you hide will appear here and can be restored.'
                           : setup === 'empty' && canImport ? 'Add a cash, checking or card account here or create one while importing a CSV.'
                             : setup ? ACTIVITY_SETUP_HELP[setup]
-                            : canImport ? 'Import a CSV or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
+                            : entryBlocked ? null : canImport ? 'Import a CSV or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
                   </Text>
                   {narrowed || search ? (
                     <View className="flex-row flex-wrap justify-center gap-2">

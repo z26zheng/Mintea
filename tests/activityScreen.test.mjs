@@ -64,6 +64,8 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
   const opened = [];
   const openDetails = [];
   const reads = [];
+  const access = { status: 'ready', revision: 0 };
+  const monitor = { getSnapshot: () => access };
   const accountCatalog = { isSuccess: true, data: [{ id: accountId, name: 'Checking', visibility: 'family', household_id: 'household', currency: 'USD' }],
     refetch: async () => { reads.push('accounts'); } };
   const page = { isSuccess: true, hasNextPage: false, refetch: async () => { reads.push('page'); },
@@ -134,6 +136,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '@mintea/core': { ...core, hydrateTransactions: (rows) => rows },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: viewer.id } } }) },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, ...access, monitor }) },
     '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => {
       opened.push(route);
       openDetails.push({ opener, fallback });
@@ -183,6 +186,9 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     measure(width) { this.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } }); },
     setViewer(id, household_id) { profile.data = viewer = { ...viewer, id, household_id }; },
     setReportingDay(value) { reportingDay = value; },
+    setOnline(value) { online = value; },
+    setAccess(next) { Object.assign(access, next); },
+    entryStatus() { return this.find(({ props }) => props.testID === 'transaction-entry-status')?.props.children; },
     filters() { return queryKey[1]; },
     queryEnabled() { return queryEnabled; },
     page,
@@ -314,8 +320,14 @@ test('Activity offers account setup only for a verified household without a tran
     Object.assign(screen.accountCatalog, { isSuccess: true, isError: false, isFetching: false, isPaused: false }, status);
     screen.render();
     assert.equal(screen.action('Add manual account'), undefined);
-    screen.action('Add transaction').props.onPress({ currentTarget: {} });
-    assert.equal(screen.opened.at(-1), '/transaction/new');
+    const add = screen.action('Add transaction');
+    const previousCount = screen.opened.length;
+    add.props.onPress({ currentTarget: {} });
+    if (status.data[0] === bank) assert.equal(screen.opened.at(-1), '/transaction/new');
+    else {
+      assert.equal(add.props.disabled, true);
+      assert.equal(screen.opened.length, previousCount);
+    }
   }
 });
 
@@ -333,7 +345,10 @@ test('adding from a single eligible account view starts a transaction in that ac
   assert.equal(openAdd(), '/transaction/new');
   checking.is_hidden = false;
   screen.accountCatalog.isPaused = true;
-  assert.equal(openAdd(), '/transaction/new');
+  const beforePause = screen.opened.length;
+  openAdd();
+  assert.equal(screen.action('Add transaction').props.disabled, true);
+  assert.equal(screen.opened.length, beforePause);
 });
 
 test('Transactions offers a named import action and keeps Add one click away on desktop and small phones', () => {
@@ -386,34 +401,107 @@ test('a first statement can open on every platform before an eligible ledger exi
       assert.ok(screen.action('Add manual account'));
       screen.profile.isFetching = true;
       screen.render();
-      assert.equal(screen.action('Import transactions'), undefined);
+      assert.equal(screen.action('Import transactions').props.disabled, true);
+      assert.match(screen.entryStatus(), /Checking accounts/);
     }
   }
 });
 
-test('Transactions import uses verified destination accounts and keeps its opener during background refresh', () => {
+test('Transactions import distinguishes an unavailable catalog from one with no eligible destinations', () => {
   const screen = activityScreen();
   const [bank] = screen.accountCatalog.data;
   for (const status of [
     { data: [{ ...bank, household_id: 'previous' }] }, { data: [{ ...bank, visibility: 'private', owner_user_id: 'someone else' }] },
-    { data: [{ ...bank, deleted_at: day }] }, { data: [{ ...bank, merged_into_account_id: 'survivor' }] },
     { data: [], isSuccess: false }, { data: [bank], isSuccess: false, isError: true }, { data: [bank], isPaused: true },
     { data: [], isFetching: true }, { data: [], isPaused: true }, { data: [], isSuccess: false, isError: true },
+    { data: [bank], isPlaceholderData: true },
   ]) {
-    Object.assign(screen.accountCatalog, { isSuccess: true, isError: false, isPaused: false }, status);
+    Object.assign(screen.accountCatalog, { isSuccess: true, isError: false, isPaused: false, isFetching: false, isPlaceholderData: false }, status);
+    screen.render();
+    const add = screen.action('Add transaction');
+    const importAction = screen.action('Import transactions');
+    assert.equal(add.props.disabled, true);
+    assert.equal(importAction.props.disabled, true);
+    add.props.onPress({ currentTarget: {} });
+    importAction.props.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened, []);
+  }
+  Object.assign(screen.accountCatalog, { isPlaceholderData: false });
+  for (const extra of [{ deleted_at: day }, { merged_into_account_id: 'survivor' }]) {
+    screen.accountCatalog.data = [{ ...bank, ...extra }];
     screen.render();
     assert.equal(screen.action('Import transactions'), undefined);
+    assert.equal(screen.action('Add manual account').props.disabled, false);
   }
-  Object.assign(screen.accountCatalog, { data: [bank], isSuccess: true, isPaused: false, isFetching: true });
+  Object.assign(screen.accountCatalog, { data: [bank], isFetching: true });
   screen.profile.isFetching = true;
   screen.render();
-  assert.ok(screen.action('Import transactions'));
+  assert.equal(screen.action('Import transactions').props.disabled, true);
+  assert.match(screen.entryStatus(), /Checking accounts/);
+  screen.profile.isFetching = false;
   screen.profile.isSuccess = false;
+  screen.accountCatalog.isFetching = false;
   screen.render();
-  assert.equal(screen.action('Import transactions'), undefined);
-  const offline = activityScreen({ online: false });
-  offline.render();
-  assert.equal(offline.action('Import transactions'), undefined);
+  assert.equal(screen.action('Import transactions').props.disabled, true);
+  assert.match(screen.entryStatus(), /Couldn’t check accounts/);
+  screen.action('Check accounts again').props.onPress();
+  assert.deepEqual(screen.reads, ['accounts', 'profile']);
+  assert.deepEqual(screen.opened, []);
+});
+
+test('a warm offline Activity keeps both actions discoverable and reuses a verified filter only after a new online tap', () => {
+  const screen = activityScreen({ params: { accountId }, platform: 'ios', width: 320, fontScale: 2, wide: false });
+  screen.render();
+  const addBeforeDisconnect = screen.action('Add transaction');
+  const importBeforeDisconnect = screen.action('Import transactions');
+  screen.setOnline(false);
+  addBeforeDisconnect.props.onPress({ currentTarget: {} });
+  importBeforeDisconnect.props.onPress({ currentTarget: {} });
+
+  screen.render();
+  assert.match(screen.entryStatus(), /previously loaded transactions\. Reconnect/);
+  assert.ok(screen.list());
+  for (const label of ['Add transaction', 'Import transactions']) {
+    const action = screen.action(label);
+    assert.equal(action.props.disabled, true);
+    assert.equal(action.props.accessibilityState.disabled, true);
+    action.props.onPress({ currentTarget: {} });
+  }
+  assert.deepEqual(screen.filters().accountIds, [accountId]);
+  assert.deepEqual(screen.opened, []);
+  assert.deepEqual(screen.reads, []);
+
+  screen.setOnline(true);
+  screen.accountCatalog.isFetching = true;
+  screen.render();
+  assert.match(screen.entryStatus(), /Checking accounts/);
+  assert.equal(screen.action('Add transaction').props.disabled, true);
+  assert.equal(screen.action('Import transactions').props.disabled, true);
+
+  screen.accountCatalog.isFetching = false;
+  screen.render();
+  assert.equal(screen.entryStatus(), undefined);
+  assert.deepEqual(screen.opened, []);
+  screen.action('Add transaction').props.onPress({ currentTarget: {} });
+  screen.action('Import transactions').props.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened, [{ pathname: '/transaction/new', params: { accountId } }, '/import']);
+});
+
+test('an access check started after render prevents entry actions from forwarding the old account scope', () => {
+  const screen = activityScreen({ params: { accountId } });
+  screen.render();
+  const actions = ['Add transaction', 'Import transactions'].map((label) => screen.action(label));
+  for (const update of [{ status: 'checking' }, { status: 'ready', revision: 1 }]) {
+    screen.setAccess(update);
+    for (const action of actions) action.props.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened, []);
+  }
+
+  // A matching URL parameter is useful only when the new catalog verifies it.
+  screen.accountCatalog.data = [{ ...screen.accountCatalog.data[0], id: 'another-account' }];
+  screen.render();
+  screen.action('Add transaction').props.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened, ['/transaction/new']);
 });
 
 test('Activity measures the scene, keys results by committed search and keeps text and scope when removing filters', () => {
