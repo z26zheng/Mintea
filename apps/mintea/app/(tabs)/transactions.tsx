@@ -64,6 +64,7 @@ import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
 import { ErrorNotice, Skeleton } from '../../components/ui';
 import { TransactionAmount } from '../../components/TransactionAmount';
+import { RecentManualRemoval } from '../../components/RecentManualRemoval';
 import { LedgerAmountFilter, LedgerDateFilter, LEDGER_PERIODS, type LedgerPeriod as Period } from '../../components/LedgerFilters';
 import {
   activityLayout, clearHandledActivityUndo, formatLedgerBound, formatTransactionAmount, ledgerColumnWidths, ledgerDaySections,
@@ -981,6 +982,9 @@ export default function Transactions() {
           </View>
         </View>
 
+        {session && householdId && profile.isSuccess && !profile.isPaused ? (
+          <RecentManualRemoval client={client} viewerId={session.user.id} householdId={householdId} online={online} heading={heading} />
+        ) : null}
         <View className={`gap-2 px-4 pb-2 ${layout.inlineScopes ? 'flex-row items-center gap-4' : ''}`}>
           {scopes}
           <View testID="transaction-search-toolbar"

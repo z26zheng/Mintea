@@ -737,7 +737,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     }[removalOutcome.status];
     const message = {
       restored: 'The original transaction is back in your ledger.',
-      removed: 'You can undo the removal while this screen is open.',
+      removed: 'You can undo the removal here or from Recently removed in Transactions.',
       expired: 'Return to Activity to check whether the transaction is in your ledger.',
       checking: 'Check whether the removal went through.',
       unconfirmed: 'Return to Activity to check whether the transaction is still there.',
@@ -1170,7 +1170,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
           </Text>
           {reviewedRemoval ? <Text accessibilityLiveRegion="polite" className="text-sm font-medium text-ink-800 dark:text-ink-200">
             {reviewedRemoval.undoAccountRevision
-              ? 'You can undo your most recent removal for up to 10 minutes while the confirmation stays open.'
+              ? 'You can undo your most recent removal for up to 10 minutes, including from Transactions.'
               : 'You can’t undo this removal.'}
           </Text> : null}
           {(removal.isPending || removal.isFetching) && !removal.isPaused ? <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-400">Checking related entries…</Text> : null}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { asUser, card, cash, home, member, outsider, owner, rows, scenario } from './support/household.mjs';
+import { asUser, card, cash, home, member, otherHome, outsider, owner, rows, scenario } from './support/household.mjs';
 
 const capture = (db, accountId = card, destinationId = null) => asUser(db, owner, async () => {
   const [{ transaction_id }] = await rows(db,
@@ -19,6 +19,8 @@ const remove = (db, entry, accountRevision, requestId, actor = owner) => asUser(
   [entry.id, entry.revision, accountRevision, requestId]));
 const undo = (db, entry, requestId, actor = owner) => asUser(db, actor, () =>
   rows(db, 'select undo_manual_transaction_removal($1,$2)', [entry.id, requestId]));
+const recent = (db, actor = owner, household = home) => asUser(db, actor, () =>
+  rows(db, 'select * from recent_manual_transaction_removal($1)', [household]));
 const entryState = async (db, entry) => (await rows(db, `
   select id, account_id, amount_cents, notes, is_hidden, deleted_at::text, category_id
   from transactions where id=$1`, [entry.id]))[0];
@@ -75,6 +77,38 @@ test('Undo excludes Family, provider, split, transferred and receipt-bearing ent
     await assert.rejects(remove(db, entry, '2026-12-20', randomUUID()), { code: '40001' });
   }
   assert.equal((await rows(db, 'select count(*)::int as count from manual_transaction_removal_undos'))[0].count, 0);
+  assert.deepEqual(await recent(db), []);
+}));
+
+test('Activity can review only the owner’s latest eligible removal and then restore the same receipt', () => scenario(async (db) => {
+  const first = await capture(db);
+  let latest = await capture(db);
+  await asUser(db, owner, () => rows(db, 'update transactions set is_hidden = true where id = $1', [latest.id]));
+  latest = await revision(db, latest.id);
+  await remove(db, first, await preview(db, first), randomUUID());
+  const requestId = randomUUID();
+  await remove(db, latest, await preview(db, latest), requestId);
+  const [{ checked_at, expires_at, ...receipt }] = await recent(db);
+  assert.deepEqual(receipt, {
+    transaction_id: latest.id, request_id: requestId, description: 'Private fixture', account_name: 'Card',
+    date: new Date('2026-12-20'), amount_cents: -2100, currency: 'CAD', was_hidden: true,
+  });
+  assert.ok(expires_at > checked_at && expires_at - checked_at <= 600_000);
+  assert.deepEqual(await recent(db, member), []);
+  assert.deepEqual(await recent(db, outsider), []);
+  assert.deepEqual(await recent(db, owner, otherHome), []);
+  await db.exec('set role anon');
+  try {
+    await assert.rejects(rows(db, 'select * from recent_manual_transaction_removal($1)', [home]), { code: '42501' });
+  } finally {
+    await db.exec('reset role');
+  }
+  await rows(db, 'update manual_transaction_removal_undos set tag_ids=$2 where owner_id=$1', [owner, [randomUUID()]]);
+  assert.deepEqual(await recent(db), []);
+  await rows(db, "update manual_transaction_removal_undos set tag_ids='{}' where owner_id=$1", [owner]);
+  await undo(db, latest, requestId);
+  assert.deepEqual(await recent(db), []);
+  assert.ok((await entryState(db, first)).deleted_at);
 }));
 
 test('Undo stops if the account, tombstone or eligibility changes, and keeps one expiring receipt per owner', () => scenario(async (db) => {
@@ -89,17 +123,26 @@ test('Undo stops if the account, tombstone or eligibility changes, and keeps one
   assert.equal((await rows(db, 'select count(*)::int as count from manual_transaction_removal_undos'))[0].count, 1);
   await assert.rejects(undo(db, first, firstRequest), { code: '40001' });
   await rows(db, "update transactions set notes='Changed after deletion' where id=$1", [second.id]);
+  assert.deepEqual(await recent(db), []);
   await assert.rejects(undo(db, second, secondRequest), { code: '40001' });
   const thirdRequest = randomUUID();
   await remove(db, third, accountRevision, thirdRequest);
   await rows(db, "update accounts set visibility='family' where id=$1", [card]);
+  assert.deepEqual(await recent(db), []);
   await assert.rejects(undo(db, third, thirdRequest), { code: '40001' });
   const fourthAccount = await rows(db, "update accounts set visibility='private' where id=$1 returning updated_at", [card]);
   assert.equal(fourthAccount.length, 1);
   const fourth = await capture(db);
   const fourthRequest = randomUUID();
   await remove(db, fourth, await preview(db, fourth), fourthRequest);
-  await rows(db, "update manual_transaction_removal_undos set removed_at=clock_timestamp()-interval '11 minutes' where owner_id=$1", [owner]);
+  // Keep the receipt and tombstone in sync so expiry is the sole reason.
+  await rows(db, `
+    with tombstone as (
+      update transactions set deleted_at=statement_timestamp()-interval '11 minutes' where id=$2 returning updated_at, deleted_at
+    )
+    update manual_transaction_removal_undos set removed_at=tombstone.deleted_at, transaction_revision=tombstone.updated_at
+    from tombstone where owner_id=$1`, [owner, fourth.id]);
+  assert.deepEqual(await recent(db), []);
   await assert.rejects(undo(db, fourth, fourthRequest), { code: '40001' });
   assert.ok((await entryState(db, fourth)).deleted_at);
 }));
@@ -110,9 +153,15 @@ test('active membership and MFA protect the undo receipt', () => scenario(async 
   const requestId = randomUUID();
   await remove(db, entry, accountRevision, requestId);
   await rows(db, "insert into auth.mfa_factors(user_id,status) values ($1,'verified')", [owner]);
+  assert.deepEqual(await recent(db), []);
   await assert.rejects(undo(db, entry, requestId), { code: '42501' });
+  const sessionId = randomUUID();
+  await rows(db, "insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal2')", [sessionId, owner]);
+  await rows(db, "select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ session_id: sessionId, aal: 'aal2' })]);
+  assert.equal((await recent(db))[0].request_id, requestId);
   await rows(db, 'delete from auth.mfa_factors where user_id=$1', [owner]);
   await rows(db, 'update household_members set membership_token=gen_random_uuid() where user_id=$1 and household_id=$2', [owner, home]);
+  assert.deepEqual(await recent(db), []);
   await assert.rejects(undo(db, entry, requestId), { code: '40001' });
   assert.ok((await entryState(db, entry)).deleted_at);
 }));

@@ -195,6 +195,21 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
   };
 }
 
+test('Activity mounts the removal review for the current verified workspace only', () => {
+  const screen = activityScreen();
+  const review = () => screen.find(({ type }) => type === 'RecentManualRemoval')?.props;
+  screen.render();
+  assert.equal(review().viewerId, 'reader');
+  assert.equal(review().householdId, 'household');
+  screen.profile.data = { ...screen.profile.data, id: 'former-reader' };
+  screen.render();
+  assert.equal(review(), undefined);
+  screen.setViewer('next-reader', 'next-household');
+  screen.render();
+  assert.equal(review().viewerId, 'next-reader');
+  assert.equal(review().householdId, 'next-household');
+});
+
 test('family Activity gives four scopes two rows at large text and retains the selected scope through resize', () => {
   const screen = activityScreen({ platform: 'android', width: 432, fontScale: 2, wide: false });
   screen.render();

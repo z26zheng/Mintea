@@ -2015,6 +2015,13 @@ export type Database = {
         Args: { p_id: string; p_request_id: string };
         Returns: undefined;
       };
+      recent_manual_transaction_removal: {
+        Args: { p_household_id: string };
+        Returns: {
+          transaction_id: string; request_id: string; description: string; account_name: string; date: string;
+          amount_cents: number; currency: string; was_hidden: boolean; expires_at: string; checked_at: string;
+        }[];
+      };
       link_transfer_pair: {
         Args: { p_transaction_id: string; p_counterpart_id: string };
         Returns: undefined;
