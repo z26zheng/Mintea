@@ -23,6 +23,23 @@ test('the removal review explains report effects and automatic restoration', () 
   assert.equal(bankReviewStatus({ ...input, state: 'restored' }).label, 'Transfer restored');
 });
 
+test('a returned bank entry can be opened without implying the transfer was restored', () => {
+  const review = { kind: 'transfer_removal', state: 'applied', can_restore: false };
+  const removed = bankReviewStatus({ ...review, applied_transaction_id: null });
+  assert.equal(removed.label, 'Applied');
+  assert.match(removed.message, /was removed/);
+  const returned = bankReviewStatus({ ...review, applied_transaction_id: 'active-entry' });
+  assert.equal(returned.label, 'Entry returned');
+  assert.match(returned.message, /check the transfer/i);
+  assert.doesNotMatch(returned.message, /was removed|restored the match/);
+  // The receipt still describes what happened even after a later removal.
+  for (const applied_transaction_id of ['active-entry', null]) {
+    const receipt = bankReviewStatus({ ...review, state: 'restored', applied_transaction_id });
+    assert.equal(receipt.label, 'Transfer restored');
+    assert.match(receipt.message, /restored the match/);
+  }
+});
+
 test('only a matching applied correction offers the old allocations again', () => {
   const input = { kind: 'split_currency', state: 'applied' };
   assert.doesNotMatch(bankReviewStatus({ ...input, can_restore: false }).message, /match again/);

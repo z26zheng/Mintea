@@ -11,6 +11,7 @@ import { useRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 import { Button, Card, ErrorNotice, Money } from '../ui';
 import { bankReviewStatus, type BankReviewAction } from './bankReviewState';
+import { SettingsHeading } from './SettingsLinks';
 
 const body = 'text-sm leading-5 text-ink-600 dark:text-ink-400';
 const title = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
@@ -44,7 +45,8 @@ function ReviewCard({ review, request, changed, fallback }: {
   const { colors, isDark } = useTheme();
   const status = bankReviewStatus(review);
   const stateLabel = useRef<Text>(null);
-  const pending = review.state === 'pending';
+  const returned = review.kind === 'transfer_removal' && review.state === 'applied' && Boolean(review.applied_transaction_id);
+  const needsAttention = review.state === 'pending' || returned;
   useEffect(() => {
     if (request?.id !== review.id || request.priorState === review.state || !stateLabel.current) return;
     changed(null);
@@ -81,21 +83,21 @@ function ReviewCard({ review, request, changed, fallback }: {
     <Card className="gap-4 p-4 sm:p-5">
       <View className="flex-row flex-wrap items-start justify-between gap-2">
         <View className="min-w-[120px] max-w-full flex-1 gap-0.5">
-          <Text className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">{review.description}</Text>
+          <Text accessibilityRole="header" aria-level={4} className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{review.description}</Text>
           <Text className={body}>{review.account_name}</Text>
         </View>
-        <View className={`flex-row items-center gap-1.5 rounded-full px-2.5 py-1 ${pending
+        <View className={`max-w-full flex-row items-center gap-1.5 rounded-full px-2.5 py-1 ${needsAttention
           ? 'bg-amber-50 dark:bg-amber-950' : 'bg-mint-50 dark:bg-mint-950'}`}>
-          <Ionicons accessible={false} name={pending ? 'time-outline' : 'checkmark-circle'}
-            size={15} color={pending ? isDark ? '#FCD34D' : '#92400E' : colors.accent} />
+          <Ionicons accessible={false} name={returned ? 'refresh-outline' : needsAttention ? 'time-outline' : 'checkmark-circle'}
+            size={15} color={needsAttention ? isDark ? '#FCD34D' : '#92400E' : colors.accent} />
           <Text ref={stateLabel} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite"
-            className={`text-xs font-semibold ${pending
+            className={`min-w-0 shrink text-xs font-semibold ${needsAttention
               ? 'text-amber-900 dark:text-amber-200' : 'text-mint-800 dark:text-mint-200'}`}>{status.label}</Text>
         </View>
       </View>
       <View className="flex-row flex-wrap gap-3 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950/70 sm:p-4">
         <CorrectionAmount label="Saved" amount={review.old_amount} currency={review.old_currency} date={review.old_date} />
-        {isRemoval ? <Text className={body}>Bank reported this entry removed</Text>
+        {isRemoval ? <Text className={body}>Bank reported a removal</Text>
           : <CorrectionAmount label="Bank" amount={review.bank_amount} currency={review.bank_currency} date={review.bank_date} />}
       </View>
       {isSplit ? (
@@ -168,12 +170,12 @@ export function PlaidActivityReviews({ fallback }: { fallback: () => unknown }) 
 
   return (
     <View className="gap-3">
-      <Text accessibilityRole="header" className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Bank activity reviews</Text>
+      <SettingsHeading>Bank activity reviews</SettingsHeading>
       {active.slice(0, activeLimit).map((review) => <ReviewCard key={review.id} review={review} request={request} changed={changed} fallback={fallbackFromReview} />)}
       {active.length > activeLimit ? <Button label="Show more bank reviews" variant="secondary"
         onPress={() => setActiveLimit((limit) => limit + REVIEW_BATCH)} /> : null}
       {history.length ? <Button ref={historyButton} label={showHistory ? 'Hide past corrections' : 'Show past corrections'}
-        variant="secondary" onPress={() => setShowHistory((show) => !show)} /> : null}
+        variant="secondary" expanded={showHistory} onPress={() => setShowHistory((show) => !show)} /> : null}
       {showHistory ? history.slice(0, historyLimit).map((review) => <ReviewCard key={review.id} review={review} request={request} changed={changed} fallback={fallbackFromReview} />) : null}
       {showHistory && history.length > historyLimit ? <Button label="Show more past corrections" variant="secondary"
         onPress={() => setHistoryLimit((limit) => limit + REVIEW_BATCH)} /> : null}

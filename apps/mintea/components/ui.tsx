@@ -362,6 +362,7 @@ export function Button({
   variant = 'primary',
   disabled = false,
   loading = false,
+  expanded,
   className = '',
   ref,
 }: {
@@ -371,6 +372,7 @@ export function Button({
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   disabled?: boolean;
   loading?: boolean;
+  expanded?: boolean;
   className?: string;
 }) {
   const { colors } = useTheme();
@@ -399,7 +401,8 @@ export function Button({
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: isInactive, busy: loading }}
+      accessibilityState={{ disabled: isInactive, busy: loading, ...(expanded == null ? {} : { expanded }) }}
+      aria-expanded={expanded}
       aria-busy={loading}
       disabled={isInactive}
       onPress={onPress}
