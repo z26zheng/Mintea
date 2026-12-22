@@ -34,7 +34,15 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const opener = {};
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' }, refetch() {} };
   const tree = { isSuccess: true, data: [], refetch() {} };
-  const render = (type, props) => ({ type, props });
+  const render = (type, props, key) => {
+    // React coerces keys to strings. A collision between the preview and
+    // category editor can leave previous totals and rows mounted on screen.
+    if (Array.isArray(props.children)) {
+      const keys = props.children.flatMap((child) => child?.key == null ? [] : [String(child.key)]);
+      assert.equal(new Set(keys).size, keys.length, 'review panels must have distinct sibling keys');
+    }
+    return { type, props, key };
+  };
   let handlers;
   const react = {
     useEffect() {},

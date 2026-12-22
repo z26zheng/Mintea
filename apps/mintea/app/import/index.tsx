@@ -629,13 +629,13 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   ) : null}
                   {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
                   {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
-                    <ImportPreview key={reviewRevision} rows={parsed.rows} skipped={parsed.problems} plan={plan}
+                    <ImportPreview key={`preview-${reviewRevision}`} rows={parsed.rows} skipped={parsed.problems} plan={plan}
                       approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy} categories={kept?.byLine}
                       onOverride={(line) => setOverrides((current) => current.includes(line)
                         ? current.filter((value) => value !== line) : [...current, line])} />
                   ) : null}
                   {plan && (checkCategories || choices.size > 0) ? (
-                    <CsvImportCategories key={reviewRevision} choices={choices} suggestions={suggestions}
+                    <CsvImportCategories key={`categories-${reviewRevision}`} choices={choices} suggestions={suggestions}
                       selectedCount={kept?.byLine.size ?? 0} stale={!kept} unavailable={categoriesUnavailable}
                       loading={checkingCategories} busy={busy} onRetry={() => tree.refetch()}
                       onClear={() => setChoices(new Map())}
