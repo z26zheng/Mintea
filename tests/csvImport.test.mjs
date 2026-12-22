@@ -4,6 +4,7 @@ import test from 'node:test';
 import { toCsv, transactionExportColumns } from '../packages/core/src/domain/csv.ts';
 import {
   buildImportRows,
+  csvCategorySuggestions,
   csvSourceAccounts,
   defaultCsvSourceAccount,
   detectColumns,
@@ -778,6 +779,7 @@ test('source field review records only populated field markers for readable rows
   const result = buildImportRows(grid, detectColumns(grid[0]), { sourceAccountValue: 'Checking', currency: 'USD' });
   assert.deepEqual(result.sourceReview, {
     fieldsByLine: new Map([[2, new Set(['category', 'note', 'tag', 'reportExclusion'])]]), skippedAllocations: 1,
+    categoryByLine: new Map([[2, 'Groceries']]),
   });
   assert.deepEqual(result.rows.map(({ line }) => line), [2, 3]);
   assert.doesNotMatch(JSON.stringify(result.rows), /private memo|Private tag|Groceries|Budgets/);
@@ -786,6 +788,92 @@ test('source field review records only populated field markers for readable rows
   const preservedMemo = buildImportRows(generic, detectColumns(generic[0]));
   assert.equal(preservedMemo.rows[0].description, 'Kept as the description');
   assert.equal(preservedMemo.sourceReview, undefined);
+});
+
+test('a single unmapped Category or Transaction Category column supplies review labels', () => {
+  for (const heading of ['Category', ' Transaction_Category ']) {
+    const grid = [['Date', 'Description', 'Amount', heading], ['2026-12-16', 'Market', '-20.00', '  Food  & drink ']];
+    const result = buildImportRows(grid, detectColumns(grid[0]));
+    assert.deepEqual(result.sourceReview.categoryByLine, new Map([[2, 'Food  & drink']]));
+    assert.deepEqual(result.rows, [{ line: 2, date: '2026-12-16', description: 'Market', amountCents: -2000 }]);
+  }
+  for (const headings of [['Category', 'Category'], ['Category', 'Transaction Category'], ['Category name', 'Labels']]) {
+    const grid = [['Date', 'Description', 'Amount', ...headings], ['2026-12-16', 'Market', '-20.00', 'Food', 'Food']];
+    const result = buildImportRows(grid, detectColumns(grid[0]));
+    assert.equal(result.rows.length, 1);
+    assert.equal(result.sourceReview?.categoryByLine, undefined);
+  }
+  for (const [role, value] of [['description', 'Food'], ['amount', '-20.00'], ['sourceAccount', 'Checking'], ['currency', 'USD']]) {
+    const grid = [['Date', 'Description', 'Amount', 'Category'], ['2026-12-16', 'Market', '-20.00', value]];
+    const result = buildImportRows(grid, { ...detectColumns(grid[0]), [role]: 3 });
+    assert.equal(result.rows.length, 1);
+    assert.equal(result.sourceReview?.categoryByLine, undefined);
+  }
+});
+
+test('review labels exclude invalid rows, transfers, formulas, and both parts of a split', () => {
+  const grid = parseCsv([
+    'Date,Description,Category,Amount,Ledger amount,Account ID,Hidden,Split of,ID,Linked transfer',
+    '2026-12-16,Market,Groceries,-4.20,-4.20,checking,no,,charge,no',
+    '2026-12-16,Parent,Groceries,-20,-20,checking,no,,parent,no',
+    '2026-12-16,Part,Groceries,-2.00,,checking,no,parent,part,no',
+    '2026-12-16,Savings,Groceries,-20,-20,checking,no,,transfer,yes',
+    '2026-12-16,Card, Credit   Card Payment ,-20,-20,checking,no,,card,no',
+    '2026-12-46,Market,Groceries,-20,-20,checking,no,,broken,no',
+    '2026-12-16,Market,=UPPER(Groceries),-4.20,-4.20,checking,no,,formula,no',
+  ].join('\n'));
+  const result = buildImportRows(grid, detectColumns(grid[0]));
+  assert.deepEqual(result.sourceReview.categoryByLine, new Map([[2, 'Groceries']]));
+  assert.equal(result.sourceReview.skippedAllocations, 1);
+  assert.deepEqual(result.rows.filter(({ transferCandidate }) => transferCandidate).map(({ line }) => line), [5]);
+  assert.deepEqual(result.problems.map(({ line }) => line), [4, 7]);
+});
+
+test('category suggestions match only approved rows against unique current household categories', () => {
+  const expense = { id: 'expense', household_id: 'home', type: 'expense' };
+  const income = { id: 'income', household_id: 'home', type: 'income' };
+  const transfer = { id: 'transfer', household_id: 'home', type: 'transfer' };
+  const foreignGroup = { id: 'foreign', household_id: 'foreign', type: 'expense' };
+  const category = (id, name, group, extra = {}) => ({
+    id, name, household_id: 'home', group_id: group.id, system_key: null, ...extra,
+  });
+  const groceries = category('groceries', 'Food & Drink', expense);
+  const wages = category('wages', 'Wages', income);
+  const categories = [
+    groceries, wages, category('duplicate-food-abroad', 'Food & Drink', expense, { household_id: 'foreign' }),
+    category('duplicate-1', 'Duplicate', expense), category('duplicate-2', 'duplicate', income),
+    category('uncategorized', 'Uncategorized', expense, { system_key: 'uncategorized' }),
+    category('move', 'Move', transfer), category('foreign', 'Foreign', foreignGroup),
+    category('formula', '=Wages', income), category('spelling', 'Food & Drinks', expense),
+  ];
+  const categoryByLine = new Map([
+    [2, ' food   & drink '], [3, 'FOOD & DRINK'], [4, 'Wages'], [5, 'Duplicate'],
+    [6, 'Uncategorized'], [7, 'Move'], [8, 'Foreign'], [9, 'Wage'], [10, '=Wages'],
+    [11, 'Wages'], [12, 'Food & Drinks'],
+  ]);
+  const row = (line) => ({ line, date: '2026-12-16', description: 'Transaction', amountCents: line === 3 ? 100 : -100 });
+  const approvedRows = [...Array.from({ length: 9 }, (_, index) => row(index + 2)), { ...row(11), transferCandidate: true }];
+  assert.deepEqual(csvCategorySuggestions({
+    approvedRows, categoryByLine, householdId: 'home', categories, groups: [expense, income, transfer, foreignGroup],
+  }), [
+    { source: 'food   & drink', lines: [2, 3], category: groceries, group: expense },
+    { source: 'Wages', lines: [4], category: wages, group: income },
+  ]);
+});
+
+test('category suggestions retain physical line numbers after duplicate review', () => {
+  const { grid, lines } = parseTransactionCsvFile(
+    'Date,Description,Amount,Category\n2026-12-16,"Market\nreceipt",-20.00,Food\n2026-12-17,Grocery,-13.99,Food\n',
+  );
+  const parsed = buildImportRows(grid, detectColumns(grid[0]), { lines });
+  assert.deepEqual(parsed.sourceReview.categoryByLine, new Map([[2, 'Food'], [4, 'Food']]));
+  const plan = planImport(parsed.rows, [{ date: '2026-12-16', amountCents: -2000 }]);
+  const group = { id: 'expense', type: 'expense', household_id: 'home' };
+  const category = { id: 'food', name: 'Food', group_id: group.id, system_key: null, household_id: 'home' };
+  assert.deepEqual(csvCategorySuggestions({
+    approvedRows: plan.toImport, categoryByLine: parsed.sourceReview.categoryByLine,
+    householdId: 'home', categories: [category], groups: [group],
+  }), [{ source: 'Food', lines: [4], category, group }]);
 });
 
 test('matching names and last four digits at different institutions never collapse into one inferred account', () => {

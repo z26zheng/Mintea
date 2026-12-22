@@ -15,6 +15,7 @@
  * Free of relative runtime imports so it stays unit-testable under Node's type
  * stripping.
  */
+import type { CategoryGroupRow, CategoryRow } from '../types/database';
 
 /** Strips a byte-order mark, which otherwise corrupts the first header. */
 function stripBom(text: string): string {
@@ -521,8 +522,12 @@ export type ParseResult = {
   amountFormat?: CsvAmountFormat;
   amountFormatAssumed?: boolean;
   declaredCurrency?: string;
-  /** Review markers only. Source field values stay in the selected file. */
-  sourceReview?: { fieldsByLine: ReadonlyMap<number, ReadonlySet<CsvSourceField>>; skippedAllocations: number };
+  /** Review metadata kept separate from the rows to be imported. */
+  sourceReview?: {
+    fieldsByLine: ReadonlyMap<number, ReadonlySet<CsvSourceField>>;
+    skippedAllocations: number;
+    categoryByLine?: Map<number, string>;
+  };
   sourceScope?: { selected: number; otherAccounts: number; unassigned: number };
 };
 
@@ -557,6 +562,8 @@ function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hi
 }
 
 const transferCategories = new Set(['transfer', 'transfers', 'internal transfer', 'account transfer', 'credit card payment', 'credit card payments']);
+const categoryHeadings = new Set(['category', 'transaction category']);
+const categoryKey = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase();
 const sourceFieldHeaders: Record<string, CsvSourceField> = {
   category: 'category', 'transaction category': 'category',
   note: 'note', notes: 'note', memo: 'note',
@@ -564,6 +571,59 @@ const sourceFieldHeaders: Record<string, CsvSourceField> = {
   'ignored from': 'reportExclusion',
 };
 const emptyReportExclusions = new Set(['', 'no', 'false', 'none', '[]', '0', 'n/a', '-']);
+
+function categoryLabel(raw: string) {
+  const label = raw.trim();
+  // Formulas and spreadsheet-escaped formulas are not category labels.
+  return /^'?[=＝]/u.test(label) ? '' : label;
+}
+
+type ImportCategoryGroup = CategoryGroupRow & { type: 'income' | 'expense' };
+
+export type CsvCategorySuggestion = {
+  source: string;
+  lines: number[];
+  category: CategoryRow;
+  group: ImportCategoryGroup;
+};
+
+/** Suggest exact category matches for rows already approved for import. */
+export function csvCategorySuggestions({
+  approvedRows, categoryByLine, householdId, categories, groups,
+}: {
+  approvedRows: readonly ParsedRow[];
+  categoryByLine: ReadonlyMap<number, string>;
+  householdId: string;
+  categories: readonly CategoryRow[];
+  groups: readonly CategoryGroupRow[];
+}): CsvCategorySuggestion[] {
+  const groupsById = new Map(groups.filter((group) => group.household_id === householdId).map((group) => [group.id, group]));
+  const byName = new Map<string, Pick<CsvCategorySuggestion, 'category' | 'group'> | null>();
+  for (const category of categories) {
+    const group = groupsById.get(category.group_id);
+    if (category.household_id !== householdId || !group) continue;
+    const name = categoryKey(category.name);
+    if (!name) continue;
+    if (!byName.has(name) && category.system_key === null && (group.type === 'income' || group.type === 'expense')) {
+      byName.set(name, { category, group: group as ImportCategoryGroup });
+    } else {
+      // Even an ineligible category can make the source label ambiguous.
+      byName.set(name, null);
+    }
+  }
+
+  const suggestions = new Map<string, CsvCategorySuggestion>();
+  for (const line of new Set(approvedRows.filter((row) => !row.transferCandidate).map(({ line }) => line))) {
+    const source = categoryLabel(categoryByLine.get(line) ?? '');
+    const name = categoryKey(source);
+    const match = byName.get(name);
+    if (!match || transferCategories.has(name)) continue;
+    const suggestion = suggestions.get(name);
+    if (suggestion) suggestion.lines.push(line);
+    else suggestions.set(name, { ...match, source, lines: [line] });
+  }
+  return [...suggestions.values()];
+}
 
 /**
  * Turns a parsed grid into transaction rows.
@@ -619,7 +679,10 @@ export function buildImportRows(
   const isMinteaExport = isMinteaTransactionExport(header ?? []);
   const normalized = (header ?? []).map(normalizedHeader);
   const names = statementNames(normalized);
-  const categoryColumn = normalized.findIndex((name) => ['category', 'transaction category'].includes(name));
+  const categoryColumns = normalized.flatMap((heading, column) => categoryHeadings.has(heading) ? [column] : []);
+  const [categoryColumn] = categoryColumns;
+  const reviewedCategoryColumn = categoryColumns.length === 1 && categoryColumn !== undefined && !Object.values(mapping).includes(categoryColumn)
+    ? categoryColumn : undefined;
   const sourceFields = normalized.flatMap((heading, column) =>
     Object.hasOwn(sourceFieldHeaders, heading) && column !== mapping.description && column !== mapping.originalDescription
       ? [{ column, field: sourceFieldHeaders[heading]! }] : []);
@@ -697,6 +760,9 @@ export function buildImportRows(
 
   const duplicateIds = new Set<string>();
   const idColumn = normalized.indexOf('id');
+  const splitParentIds = idColumn !== -1 && mapping.splitOf !== undefined
+    ? new Set(scopedRows.map(({ cells }) => read(cells, mapping.splitOf).toLowerCase()).filter(Boolean))
+    : new Set<string>();
   const sourceAmountColumn = normalized.indexOf('amount');
   const ledgerAmountColumn = normalized.indexOf('ledger amount');
   if (isMinteaExport) {
@@ -755,6 +821,7 @@ export function buildImportRows(
   const rows: ParsedRow[] = [];
   const problems: RowProblem[] = [];
   const fieldsByLine = new Map<number, ReadonlySet<CsvSourceField>>();
+  const categoryByLine = new Map<number, string>();
   let skippedAllocations = 0;
 
   scopedBody.forEach(({ cells, line, hidden, skip, allocation }) => {
@@ -805,7 +872,7 @@ export function buildImportRows(
     }
 
     const transferCandidate = csvFlag(cells[linkedTransferColumn]) === true ||
-      transferCategories.has((cells[categoryColumn] ?? '').trim().toLowerCase());
+      transferCategories.has(read(cells, categoryColumn).toLowerCase());
     rows.push({ line, date, description, amountCents, ...(hidden ? { hidden: true } : {}),
       ...(originalDescription ? { originalDescription } : {}), ...(transferCandidate ? { transferCandidate: true } : {}) });
     const fields = new Set<CsvSourceField>();
@@ -814,11 +881,17 @@ export function buildImportRows(
       if (value && (field !== 'reportExclusion' || !emptyReportExclusions.has(value.toLowerCase()))) fields.add(field);
     }
     if (fields.size) fieldsByLine.set(line, fields);
+    if (!transferCandidate && !splitParentIds.has(read(cells, idColumn).toLowerCase())) {
+      const category = categoryLabel(read(cells, reviewedCategoryColumn));
+      if (category && !transferCategories.has(categoryKey(category))) categoryByLine.set(line, category);
+    }
   });
 
   return { rows, problems, dateOrder, dateOrderAssumed, amountFormat, amountFormatAssumed, sourceScope,
     ...(declaredCurrency ? { declaredCurrency } : {}),
-    ...(fieldsByLine.size || skippedAllocations ? { sourceReview: { fieldsByLine, skippedAllocations } } : {}) };
+    ...(fieldsByLine.size || skippedAllocations ? { sourceReview: {
+      fieldsByLine, skippedAllocations, ...(categoryByLine.size ? { categoryByLine } : {}),
+    } } : {}) };
 }
 
 export function sumImportAmounts(rows: readonly Pick<ParsedRow, 'amountCents'>[]) {
