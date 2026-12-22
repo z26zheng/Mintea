@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 import * as receiptCalculations from '../packages/core/src/domain/splits.ts';
 
 function loadComponent(name, modules) {
@@ -30,6 +31,7 @@ function renderedElements(root) {
     elements.push(element);
     if (element.type === 'Activity' && element.props.mode === 'hidden') return;
     visit(element.props.children);
+    if (element.type === 'ReceiptDialogContent') visit(element.props.primaryAction);
   }
   visit(root);
   return elements;
@@ -112,6 +114,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     '../lib/receiptScan': { canReadReceiptImage: () => true, receiptTextReader: { available: Boolean(read), read } },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
+    './ReceiptDialogContent': { ReceiptDialogContent: 'ReceiptDialogContent' },
     './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },
   };
@@ -412,6 +415,7 @@ test('showing and zooming the source picture preserves edited prices and selecti
       currency: 'USD', postedCents: -900, initialScannedText: 'Tea 4.00\nCookie 5.00\nTOTAL 9.00',
       sourcePicture,
       existingCount: 0, existingSubtotal: 0n, incompleteDraft: false, onApply: (items) => applied.push(items),
+      layout: (children, primaryAction, phase) => node('ReceiptDialogContent', { children, primaryAction, phase }),
     }));
     const picture = elements.find(({ type }) => type === ReceiptReviewPicture);
     index = 0;
@@ -432,6 +436,14 @@ test('showing and zooming the source picture preserves edited prices and selecti
 
   let get = render();
   assert.ok(get('Text', 'Review scanned prices'));
+  assert.equal(get('ReceiptDialogContent').primaryAction.props.label, 'Add 2 items to draft');
+  get('Button', 'Edit scanned text').onPress();
+  get = render();
+  assert.equal(get('ReceiptDialogContent').phase, 'text');
+  assert.equal(get('ReceiptDialogContent').primaryAction.props.label, 'Review receipt lines');
+  get('ReceiptDialogContent').primaryAction.props.onPress();
+  get = render();
+  assert.equal(get('ReceiptDialogContent').phase, 'prices');
   assert.equal(get('Button', 'Show source picture').expanded, false);
   assert.equal(get('Image'), undefined);
   get('Pressable', 'Edit line 1').onPress();
@@ -465,7 +477,8 @@ test('showing and zooming the source picture preserves edited prices and selecti
   assert.equal(get('Field', 'Item name').value, 'Iced tea');
   assert.equal(get('Field', 'Price (USD)').value, '4.75');
   assert.deepEqual(applied, []);
-  get('Button', 'Add 1 item to draft').onPress();
+  assert.equal(get('ReceiptDialogContent').primaryAction.props.label, 'Add 1 item to draft');
+  get('ReceiptDialogContent').primaryAction.props.onPress();
   assert.deepEqual(applied, [[{ name: 'Iced tea', price: '4.75' }]]);
 });
 
@@ -524,4 +537,126 @@ test('receipt handoff can stage a photo offline and only uploads after an explic
   get('Button', 'Save receipt').onPress();
   assert.deepEqual(view.calls[1], ['fixture', 'synthetic-request', view.chosen.file, 'image/jpeg']);
   assert.deepEqual(reads, []);
+});
+
+test('receipt dialog keeps its primary action outside the list when space allows and scrolls it at the start when squeezed', () => {
+  const primaryAction = node('Button', { label: 'Add 12 items to draft' });
+  const priceList = node('View', { testID: 'price-list' });
+  for (const [platform, dismissMode] of [['ios', 'interactive'], ['android', 'on-drag'], ['web', 'none']]) {
+    const heights = [];
+    let index = 0;
+    const ReceiptDialogContent = loadComponent('ReceiptDialogContent', {
+      react: {
+        useState(initial) {
+          const slot = index++;
+          heights[slot] ??= initial;
+          return [heights[slot], (value) => { heights[slot] = value; }];
+        },
+      },
+      'react/jsx-runtime': jsxRuntime,
+      'react-native': { Platform: { OS: platform }, ScrollView: 'ScrollView', View: 'View' },
+      '../lib/formKeyboard': { formKeyboardDismissMode },
+    });
+    function render() {
+      index = 0;
+      const layout = ReceiptDialogContent({ children: priceList, primaryAction });
+      const [scroll, footer] = layout.props.children;
+      const [inlineAction, content] = scroll.props.children;
+      assert.equal(content.props.children, priceList);
+      assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled');
+      assert.equal(scroll.props.keyboardDismissMode, dismissMode);
+      assert.equal(Number(Boolean(footer)) + Number(Boolean(inlineAction)), 1);
+      return { layout, footer, inlineAction };
+    }
+    function measure(element, height) {
+      element.props.onLayout({ nativeEvent: { layout: { height } } });
+    }
+
+    let { layout, inlineAction } = render();
+    measure(layout, 240);
+    measure(inlineAction, 64);
+    let result = render();
+    assert.equal(result.footer.props.children, primaryAction);
+    measure(result.layout, 138); // Available height above the keyboard.
+    result = render();
+    assert.equal(result.inlineAction.props.children, primaryAction);
+    measure(result.layout, 240);
+    measure(result.inlineAction, 174); // The same action after large text reflows.
+    result = render();
+    assert.equal(result.inlineAction.props.children, primaryAction);
+    measure(result.layout, 290);
+    assert.equal(render().footer.props.children, primaryAction);
+  }
+});
+
+test('receipt gallery and staged file expose their primary actions apart from the scrollable content', async () => {
+  const view = gallery();
+  view.connect();
+  let get = view.render();
+  const addAction = get('ReceiptDialogContent').primaryAction.props;
+  assert.equal(addAction.label, 'Add a receipt');
+  addAction.onPress();
+  await view.render()('Button', 'Take a photo').onPress();
+  get = view.render();
+  assert.equal(get('ReceiptDialogContent').primaryAction.props.label, 'Save receipt');
+  assert.deepEqual(view.calls, []);
+  get('LedgerActionDialog').onClose();
+  assert.equal(view.render()('ReceiptDialogContent').primaryAction, undefined);
+});
+
+test('both ends of the receipt draft can open allocation and the review exposes Save split separately', () => {
+  const state = [];
+  let index = 0;
+  const saved = [];
+  const ReceiptItemCalculator = loadComponent('ReceiptItemCalculator', {
+    react: {
+      useEffect() {},
+      useRef(current) {
+        const slot = index++;
+        return state[slot] ??= { current };
+      },
+      useState(initial) {
+        const slot = index++;
+        if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+        return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
+      },
+    },
+    'react/jsx-runtime': jsxRuntime,
+    'react-native': { Keyboard: { dismiss() {} }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    '@mintea/core': receiptCalculations,
+    './CategoryPicker': { CategoryPicker: 'CategoryPicker' },
+    './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
+    './ReceiptDialogContent': { ReceiptDialogContent: 'ReceiptDialogContent' },
+    './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
+    './transactionPresentation': { formatTransactionAmount: String },
+    './ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice', Field: 'Field', IconBadge: 'IconBadge' },
+  });
+  function render(stale = false) {
+    index = 0;
+    return renderedElements(ReceiptItemCalculator({
+      postedCents: -1200, currency: 'USD', revision: 'latest',
+      categoryById: new Map([['food', { name: 'Food' }]]), categoryAllowed: () => true, initialCategoryId: 'food',
+      initialItems: Array.from({ length: 12 }, (_, i) => ({ name: `Item ${i + 1}`, price: '1.00' })),
+      shared: false, saving: false, stale, error: null,
+      onSave: (parts) => saved.push(parts),
+    }));
+  }
+  const elements = render();
+  const actions = elements.filter(({ props }) => props.label === 'Review allocation');
+  const fields = elements.filter(({ type }) => type === 'Field');
+  assert.equal(actions.length, 2);
+  assert.ok(elements.indexOf(actions[0]) < elements.indexOf(fields[0]));
+  assert.ok(elements.indexOf(actions[1]) > elements.indexOf(fields.at(-1)));
+  for (const action of actions) {
+    action.props.onPress();
+    const review = render();
+    const save = review.find(({ type }) => type === 'ReceiptDialogContent').props.primaryAction.props;
+    assert.equal(save.label, 'Save split');
+    assert.equal(save.disabled, false);
+    assert.equal(render(true).find(({ props }) => props.label === 'Save split').props.disabled, true);
+    save.onPress();
+    review.find(({ props }) => props.label === 'Back to items').props.onPress();
+  }
+  const parts = [{ categoryId: 'food', amountCents: -100 }, { categoryId: null, amountCents: -1100 }];
+  assert.deepEqual(saved, [parts, parts]);
 });

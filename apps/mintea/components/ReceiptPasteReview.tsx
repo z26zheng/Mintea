@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View } from 'react-native';
 import {
   MAX_RECEIPT_ITEMS, MAX_RECEIPT_PASTE_CHARS, MAX_RECEIPT_PASTE_LINES,
@@ -30,8 +30,18 @@ const EXCLUSION: Record<ReceiptPasteExclusion, string> = {
 type Candidate = ReceiptPasteCandidate & { included: boolean };
 export type PastedReceiptItem = Pick<ReceiptPasteCandidate, 'name' | 'price'>;
 
+function inlineLayout(body: ReactNode, primaryAction: ReactNode, phase: 'text' | 'prices') {
+  return (
+    <View className="gap-3">
+      {primaryAction}
+      {body}
+      {phase === 'prices' ? primaryAction : null}
+    </View>
+  );
+}
+
 export function ReceiptPasteReview({ currency, postedCents, existingCount, existingSubtotal, incompleteDraft, disabled, onCancel, onApply,
-  initialScannedText, sourcePicture,
+  initialScannedText, sourcePicture, layout = inlineLayout,
 }: {
   currency: string;
   postedCents: number;
@@ -43,6 +53,7 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
   onApply: (items: PastedReceiptItem[]) => void;
   initialScannedText?: string;
   sourcePicture?: ReceiptScanPicture;
+  layout?: (body: ReactNode, primaryAction: ReactNode, phase: 'text' | 'prices') => ReactNode;
 }) {
   const { colors } = useTheme();
   const [raw, setRaw] = useState(initialScannedText ?? '');
@@ -98,7 +109,7 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
   }
 
   if (!reviewing || !parsed) {
-    return (
+    return layout(
       <View className="gap-3">
         {sourcePicture ? <ReceiptReviewPicture picture={sourcePicture} /> : null}
         <Field label="Receipt text" value={raw} onChangeText={(text) => { setRaw(text); setError(null); }}
@@ -108,11 +119,10 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
           description={initialScannedText ? 'Enter one item and its final price per line. The text stays on this device.'
             : 'Paste one item and its final price per line. The text stays in this calculator.'} />
         {parsed && parsed.raw !== raw ? <Text className={detail}>Reviewing new text replaces the candidate list.</Text> : null}
-        <View className="flex-row flex-wrap gap-2">
-          <Button label={initialScannedText ? 'Back to receipt' : 'Back to items'} variant="secondary" onPress={onCancel} />
-          <Button label={initialScannedText ? 'Review receipt lines' : 'Review pasted lines'} disabled={disabled || !raw.trim()} onPress={reviewText} />
-        </View>
-      </View>
+        <Button label={initialScannedText ? 'Back to receipt' : 'Back to items'} className="self-start" variant="ghost" onPress={onCancel} />
+      </View>,
+      <Button label={initialScannedText ? 'Review receipt lines' : 'Review pasted lines'} disabled={disabled || !raw.trim()} onPress={reviewText} />,
+      'text',
     );
   }
 
@@ -131,11 +141,16 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
   const money = (amount: number | bigint, signed = false) => formatTransactionAmount(amount, currency, signed);
   const canApply = !disabled && selected.length > 0 && !invalid && !tooLarge && !overLimit;
 
-  return (
+  return layout(
     <View className="gap-3">
       <Text ref={reviewHeading} accessibilityRole="header" aria-level={3} tabIndex={-1} className={heading}>{initialScannedText ? 'Review scanned prices' : 'Review pasted prices'}</Text>
       {initialScannedText ? <Text className={detail}>Check the names and prices against your receipt. You can edit or deselect any item.</Text> : null}
       {sourcePicture ? <ReceiptReviewPicture picture={sourcePicture} /> : null}
+      <View className="flex-row flex-wrap gap-2">
+        <Button label={initialScannedText ? 'Back to receipt' : 'Back to items'} variant="ghost" onPress={onCancel} />
+        <Button label={initialScannedText ? 'Edit scanned text' : 'Edit pasted text'} variant="secondary"
+          onPress={() => setReviewing(false)} disabled={disabled} />
+      </View>
       {hasSymbols ? (
         <Pressable accessibilityRole="checkbox" aria-checked={symbolConfirmed} accessibilityState={{ checked: symbolConfirmed, disabled }} disabled={disabled}
           className={`min-h-12 flex-row items-center gap-2 rounded-lg border border-ink-300 px-3 py-2 dark:border-ink-700 ${focus}`}
@@ -240,18 +255,14 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
         onPress={() => setItemLimit((limit) => limit + PAGE_SIZE)} /> : null}
       {overLimit ? <ErrorNotice message={`Choose up to ${available} prices to stay within the ${MAX_RECEIPT_ITEMS}-item limit.`} /> : null}
       {tooLarge ? <ErrorNotice message="The draft subtotal is too large to allocate exactly." /> : null}
-      <View className="flex-row flex-wrap gap-2">
-        <Button label={initialScannedText ? 'Back to receipt' : 'Back to items'} variant="ghost" onPress={onCancel} />
-        <Button label={initialScannedText ? 'Edit scanned text' : 'Edit pasted text'} variant="secondary"
-          onPress={() => setReviewing(false)} disabled={disabled} />
-        <Button label={selected.length ? `Add ${selected.length} ${selected.length === 1 ? 'item' : 'items'} to draft` : 'Add selected items'}
-          disabled={!canApply}
-          onPress={() => {
-            if (!canApply) return;
-            Keyboard.dismiss();
-            onApply(selected.map(({ name, price }) => ({ name: name.trim(), price })));
-          }} />
-      </View>
-    </View>
+    </View>,
+    <Button label={selected.length ? `Add ${selected.length} ${selected.length === 1 ? 'item' : 'items'} to draft` : 'Add selected items'}
+      disabled={!canApply}
+      onPress={() => {
+        if (!canApply) return;
+        Keyboard.dismiss();
+        onApply(selected.map(({ name, price }) => ({ name: name.trim(), price })));
+      }} />,
+    'prices',
   );
 }

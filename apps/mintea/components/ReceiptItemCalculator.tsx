@@ -7,6 +7,7 @@ import {
 
 import { CategoryPicker } from './CategoryPicker';
 import { LedgerActionDialog } from './LedgerActionDialog';
+import { ReceiptDialogContent } from './ReceiptDialogContent';
 import { ReceiptPasteReview, type PastedReceiptItem } from './ReceiptPasteReview';
 import { formatTransactionAmount } from './transactionPresentation';
 import { Button, Card, ErrorNotice, Field, IconBadge } from './ui';
@@ -51,7 +52,9 @@ export function ReceiptItemCalculator({
   const categoryButtons = useRef(new Map<number, View>());
   const priceInputs = useRef(new Map<number, TextInput>());
   const categoryOpener = useRef<View | null>(null);
-  const reviewButton = useRef<View>(null);
+  const firstReviewButton = useRef<View>(null);
+  const lastReviewButton = useRef<View>(null);
+  const reviewOpener = useRef<'first' | 'last'>('first');
   const [focusAfterEdit, setFocusAfterEdit] = useState<'paste' | 'review' | { key: number; field: 'category' | 'price' } | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [picking, setPicking] = useState<number | null>(null);
@@ -74,6 +77,7 @@ export function ReceiptItemCalculator({
   useEffect(() => {
     if (!focusAfterEdit || reviewing || pasteOpen) return;
     const frame = requestAnimationFrame(() => {
+      const reviewButton = reviewOpener.current === 'first' ? firstReviewButton : lastReviewButton;
       const target = focusAfterEdit === 'paste' ? pasteButton.current
         : focusAfterEdit === 'review' ? reviewButton.current
           : (focusAfterEdit.field === 'price' ? priceInputs : categoryButtons).current.get(focusAfterEdit.key);
@@ -90,6 +94,14 @@ export function ReceiptItemCalculator({
     Keyboard.dismiss();
     setPasteOpen(false);
     setFocusAfterEdit('paste');
+  }
+
+  function openReview(from: 'first' | 'last') {
+    if (stale || !ready) return;
+    reviewOpener.current = from;
+    Keyboard.dismiss();
+    setShowItemAmounts(false);
+    setReviewedRevision(revision);
   }
 
   function closeReview() {
@@ -144,54 +156,55 @@ export function ReceiptItemCalculator({
       {reviewing ? null : notice}
       {!reviewing && (categoryError || invalidCategory) ? <ErrorNotice message="Choose a current non-transfer category or clear the category." /> : null}
       {reviewing && calculation ? (
-        <LedgerActionDialog title="Review receipt split" onClose={closeReview}>
-          {notice}
-          {invalidCategory ? <ErrorNotice message="A category changed. Go back to the items to choose a category again." /> : null}
-          <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-            {summary.map(({ label, amount }) => (
-              <View key={label} className="flex-row flex-wrap justify-between gap-x-3 gap-y-1">
-                <Text className={secondary}>{label}</Text>
-                <Text className={regular}>{amount}</Text>
-              </View>
-            ))}
-          </View>
-          <View className="gap-2 border-t border-ink-200 pt-3 dark:border-ink-800">
-            <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">Categories to save</Text>
-            {calculation.parts.map(({ categoryId, amountCents }) => (
-              <View key={categoryId ?? 'uncategorized'} className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <Text className={regular}>{name(categoryId)}</Text>
-                <Text className={regular}>{money(-amountCents)}</Text>
-              </View>
-            ))}
-            {calculation.allocated.some(({ totalCents }) => totalCents === 0) ? (
-              <Text className={secondary}>Only categories with a nonzero total are saved.</Text>
-            ) : null}
-            {shared ? <Text className={secondary}>People with access to this transaction can see the saved categories and amounts.</Text> : null}
-          </View>
-          <Pressable accessibilityRole="button" aria-expanded={showItemAmounts} accessibilityState={{ expanded: showItemAmounts }}
-            className={`min-h-11 justify-center self-start rounded-lg px-2 ${focus}`} onPress={() => setShowItemAmounts((show) => !show)}>
-            <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">
-              {showItemAmounts ? 'Hide item adjustments' : 'Show item adjustments'}
-            </Text>
-          </Pressable>
-          {showItemAmounts ? <View className="gap-2">
-            {calculation.allocated.map((item, index) => (
-              <View key={items[index]!.key} className="flex-row items-center justify-between gap-3">
-                <View className="min-w-0 flex-1">
-                  <Text className={regular}>{items[index]?.name || `Item ${index + 1}`} · {name(item.categoryId)}</Text>
-                  {item.adjustmentCents ? (
-                    <Text className={secondary}>{money(item.amountCents)} {formatTransactionAmount(item.adjustmentCents, currency)}</Text>
-                  ) : null}
-                </View>
-                <Text className={regular}>{money(item.totalCents)}</Text>
-              </View>
-            ))}
-          </View> : null}
-          <View className="flex-row flex-wrap gap-2">
-            <Button label="Back to items" variant="secondary" disabled={saving} onPress={closeReview} />
+        <LedgerActionDialog form title="Review receipt split" onClose={closeReview}>
+          <ReceiptDialogContent primaryAction={(
             <Button label="Save split" disabled={stale || !ready} loading={saving}
               onPress={() => { if (!stale && ready) onSave(calculation.parts); }} />
-          </View>
+          )}>
+            {notice}
+            {invalidCategory ? <ErrorNotice message="A category changed. Go back to the items to choose a category again." /> : null}
+            <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+              {summary.map(({ label, amount }) => (
+                <View key={label} className="flex-row flex-wrap justify-between gap-x-3 gap-y-1">
+                  <Text className={secondary}>{label}</Text>
+                  <Text className={regular}>{amount}</Text>
+                </View>
+              ))}
+            </View>
+            <View className="gap-2 border-t border-ink-200 pt-3 dark:border-ink-800">
+              <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">Categories to save</Text>
+              {calculation.parts.map(({ categoryId, amountCents }) => (
+                <View key={categoryId ?? 'uncategorized'} className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <Text className={regular}>{name(categoryId)}</Text>
+                  <Text className={regular}>{money(-amountCents)}</Text>
+                </View>
+              ))}
+              {calculation.allocated.some(({ totalCents }) => totalCents === 0) ? (
+                <Text className={secondary}>Only categories with a nonzero total are saved.</Text>
+              ) : null}
+              {shared ? <Text className={secondary}>People with access to this transaction can see the saved categories and amounts.</Text> : null}
+            </View>
+            <Pressable accessibilityRole="button" aria-expanded={showItemAmounts} accessibilityState={{ expanded: showItemAmounts }}
+              className={`min-h-11 justify-center self-start rounded-lg px-2 ${focus}`} onPress={() => setShowItemAmounts((show) => !show)}>
+              <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">
+                {showItemAmounts ? 'Hide item adjustments' : 'Show item adjustments'}
+              </Text>
+            </Pressable>
+            {showItemAmounts ? <View className="gap-2">
+              {calculation.allocated.map((item, index) => (
+                <View key={items[index]!.key} className="flex-row items-center justify-between gap-3">
+                  <View className="min-w-0 flex-1">
+                    <Text className={regular}>{items[index]?.name || `Item ${index + 1}`} · {name(item.categoryId)}</Text>
+                    {item.adjustmentCents ? (
+                      <Text className={secondary}>{money(item.amountCents)} {formatTransactionAmount(item.adjustmentCents, currency)}</Text>
+                    ) : null}
+                  </View>
+                  <Text className={regular}>{money(item.totalCents)}</Text>
+                </View>
+              ))}
+            </View> : null}
+            <Button label="Back to items" variant="secondary" disabled={saving} onPress={closeReview} />
+          </ReceiptDialogContent>
         </LedgerActionDialog>
       ) : pasteOpen ? (
         <ReceiptPasteReview currency={currency} postedCents={postedCents} existingCount={draftEntries.length}
@@ -201,8 +214,11 @@ export function ReceiptItemCalculator({
       ) : (
         <>
           <Text className={secondary}>Enter prices after item discounts. The difference from the purchase total is shared in proportion to each price.</Text>
-          <Button ref={pasteButton} label="Paste receipt text" variant="secondary" className="self-start"
-            disabled={stale || saving || draftEntries.length >= MAX_RECEIPT_ITEMS} onPress={() => setPasteOpen(true)} />
+          <View className="flex-row flex-wrap gap-2">
+            <Button ref={firstReviewButton} label="Review allocation" disabled={!ready || stale} onPress={() => openReview('first')} />
+            <Button ref={pasteButton} label="Paste receipt text" variant="secondary"
+              disabled={stale || saving || draftEntries.length >= MAX_RECEIPT_ITEMS} onPress={() => setPasteOpen(true)} />
+          </View>
           {items.map((item, index) => {
             const invalid = item.amount.trim() !== '' && parseReceiptItemAmount(item.amount) === null;
             return (
@@ -270,12 +286,7 @@ export function ReceiptItemCalculator({
           ) : null}
           <View className="flex-row flex-wrap gap-2">
             <Button label="Cancel" variant="secondary" onPress={onCancel} />
-            <Button ref={reviewButton} label="Review allocation" disabled={!ready || stale} onPress={() => {
-              if (stale || !ready) return;
-              Keyboard.dismiss();
-              setShowItemAmounts(false);
-              setReviewedRevision(revision);
-            }} />
+            <Button ref={lastReviewButton} label="Review allocation" disabled={!ready || stale} onPress={() => openReview('last')} />
           </View>
           <CategoryPicker excludeTransfers returnFocusRef={categoryOpener} visible={picking !== null} title="Choose an item category" onClose={() => setPicking(null)}
             selectedId={items.find((item) => item.key === picking)?.categoryId}

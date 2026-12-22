@@ -17,6 +17,7 @@ import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
 import type { ReceiptScanResult } from '../lib/receiptScanData';
 import { useTheme } from '../lib/theme';
 import { LedgerActionDialog } from './LedgerActionDialog';
+import { ReceiptDialogContent } from './ReceiptDialogContent';
 import { ReceiptPasteReview, type PastedReceiptItem } from './ReceiptPasteReview';
 import { Button, ErrorNotice, Field } from './ui';
 
@@ -362,18 +363,39 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     : discard ? 'Discard selected receipt?'
     : reviewTarget ? 'Review receipt items' : adding ? 'Add a receipt' : 'Receipts';
 
-  const content = (
+  const status = (
     <>
-      {offline && !reviewTarget ? <ErrorNotice message={adding ? 'You can choose a receipt now. Reconnect to save it.' : 'Reconnect to check your receipts.'} /> : null}
-      {reviewTarget && scanReview ? (
-        <ReceiptPasteReview currency={reviewTarget.currency} postedCents={reviewTarget.postedCents}
-          initialScannedText={scanReview.text} sourcePicture={scanReview.picture} existingCount={0} existingSubtotal={0n} incompleteDraft={false}
-          disabled={busy} onCancel={() => setDiscard('review')} onApply={(items) => {
-            if (!scanIsCurrent(scanReview)) return;
-            discardScanReview();
-            reviewTarget.onApply(items);
-          }} />
-      ) : !adding && offline ? (canAttach ? <Button label="Choose a receipt" variant="secondary" onPress={() => setAdding(true)} /> : null) :
+      {progress ? <Text accessibilityLiveRegion="polite" className={detail}>{progress}</Text> : null}
+      {error ? <ErrorNotice message={error} /> : null}
+    </>
+  );
+  const galleryReady = !adding && !offline && !receipts.isPending && !receipts.isError && !panel;
+  const primaryAction = adding && picked ? (
+    <Button label="Save receipt" loading={upload.isPending} disabled={busy || !canUpload}
+      onPress={() => {
+        if (busy || localWork.current || !canUpload || !readOnline()) return;
+        clearActionErrors();
+        void upload.mutateAsync(picked).then(() => upload.reset(), () => {});
+      }} />
+  ) : galleryReady && canAttach ? (
+    <Button label="Add a receipt" disabled={busy} onPress={() => { clearActionErrors(); setAdding(true); }} />
+  ) : null;
+
+  const content = reviewTarget && scanReview ? (
+    <ReceiptPasteReview currency={reviewTarget.currency} postedCents={reviewTarget.postedCents}
+      initialScannedText={scanReview.text} sourcePicture={scanReview.picture} existingCount={0} existingSubtotal={0n} incompleteDraft={false}
+      layout={(body, action, phase) => (
+        <ReceiptDialogContent key={phase} primaryAction={action}>{body}{status}</ReceiptDialogContent>
+      )}
+      disabled={busy} onCancel={() => setDiscard('review')} onApply={(items) => {
+        if (!scanIsCurrent(scanReview)) return;
+        discardScanReview();
+        reviewTarget.onApply(items);
+      }} />
+  ) : (
+    <ReceiptDialogContent key={adding ? (picked ? 'file' : 'choose') : panel?.kind ?? 'gallery'} primaryAction={primaryAction}>
+      {offline ? <ErrorNotice message={adding ? 'You can choose a receipt now. Reconnect to save it.' : 'Reconnect to check your receipts.'} /> : null}
+      {!adding && offline ? (canAttach ? <Button label="Choose a receipt" variant="secondary" onPress={() => setAdding(true)} /> : null) :
         !adding && receipts.isPending ? <Text accessibilityLiveRegion="polite" className={detail}>Checking receipts…</Text> :
         !adding && receipts.isError ? <ErrorNotice message="Could not check receipts." onRetry={() => { void receipts.refetch(); }} /> :
         panel && !active ? (
@@ -421,8 +443,6 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                   <Text className={title} numberOfLines={2}>{picked.name || receiptFileTypes[picked.contentType].label}</Text>
                   <Text className={detail}>{receiptFileTypes[picked.contentType].label} · {kb(picked.file instanceof ArrayBuffer ? picked.file.byteLength : picked.file.size)}</Text>
                 </View>
-                {picked.thumbnail ? <Image accessible accessibilityLabel="Selected receipt preview" source={{ uri: picked.thumbnail }}
-                  resizeMode="contain" style={{ height: 172, width: '100%' }} /> : null}
                 {receiptTextReader.available && scanTarget && canReadReceiptImage(picked) ? (
                   <View className="gap-2">
                     <Text className={detail}>Reading prices is optional. Mintea reads the picture offline and shows you the results to review. To upload the file, choose Save receipt.</Text>
@@ -431,14 +451,10 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                   </View>
                 ) : null}
                 {!offline && receipts.isError ? <ErrorNotice message="Could not verify receipt access." onRetry={() => { void receipts.refetch(); }} /> : null}
-                <Button label="Save receipt" loading={upload.isPending} disabled={busy || !canUpload}
-                  onPress={() => {
-                    if (busy || localWork.current || !canUpload || !readOnline()) return;
-                    clearActionErrors();
-                    void upload.mutateAsync(picked).then(() => upload.reset(), () => {});
-                  }} />
                 <Button label="Choose another file" variant="ghost" disabled={busy}
                   onPress={() => { clearActionErrors(); setPicked(null); }} />
+                {picked.thumbnail ? <Image accessible accessibilityLabel="Selected receipt preview" source={{ uri: picked.thumbnail }}
+                  resizeMode="contain" style={{ height: 172, width: '100%' }} /> : null}
               </>
             ) : (
               <>
@@ -484,24 +500,22 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                 </View>
               );
             }) : <Text className={detail}>No receipts attached.</Text>}
-            {canAttach ? <Button label="Add a receipt" disabled={busy} onPress={() => { clearActionErrors(); setAdding(true); }} /> : null}
           </View>
         )}
-      {progress ? <Text accessibilityLiveRegion="polite" className={detail}>{progress}</Text> : null}
-      {error ? <ErrorNotice message={error} /> : null}
-    </>
+      {status}
+    </ReceiptDialogContent>
   );
 
   return (
-    <LedgerActionDialog title={dialogTitle} titleRef={heading} onClose={requestClose} dismissOnBackdrop={!adding && !discard}>
+    <LedgerActionDialog form title={dialogTitle} titleRef={heading} onClose={requestClose} dismissOnBackdrop={!adding && !discard}>
       {discard ? (
-        <View className="gap-3">
+        <ReceiptDialogContent>
           <Text className={detail}>{discard === 'review'
             ? 'Your reviewed prices will be cleared. You can still save the receipt or read its prices again.'
             : 'The selected file will be cleared from this form.'}</Text>
           <Button label={discard === 'review' ? 'Keep reviewing' : 'Keep receipt'} variant="secondary" onPress={() => setDiscard(null)} />
           <Button label={discard === 'review' ? 'Discard review' : 'Discard selection'} variant="danger" onPress={confirmDiscard} />
-        </View>
+        </ReceiptDialogContent>
       ) : null}
       <Activity mode={discard ? 'hidden' : 'visible'}>{content}</Activity>
     </LedgerActionDialog>

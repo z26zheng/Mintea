@@ -50,13 +50,17 @@ export function PickerBackdrop({ onPress, className = 'absolute inset-0' }: {
 }
 
 /** Native modals use a separate window with its own safe area and keyboard. */
-export function PickerModal({ children, surface, ...props }: ModalProps & { surface: string }) {
+export function PickerModal({ children, surface, avoidAndroidKeyboard = false, ...props }: ModalProps & {
+  surface: string;
+  avoidAndroidKeyboard?: boolean;
+}) {
+  const avoidKeyboard = Platform.OS === 'ios' || (Platform.OS === 'android' && avoidAndroidKeyboard);
   return (
     <SceneModal {...props}>
       {Platform.OS === 'web' ? children : (
         <SafeAreaProvider>
           <SafeAreaView className={`flex-1 ${surface}`}>
-            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1">
+            <KeyboardAvoidingView behavior={avoidKeyboard ? 'padding' : undefined} className="flex-1">
               {children}
             </KeyboardAvoidingView>
           </SafeAreaView>

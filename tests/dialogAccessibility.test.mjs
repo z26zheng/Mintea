@@ -365,6 +365,46 @@ test('a protected receipt backdrop keeps the dim surface without dismissing thro
   assert.equal(find(protectedDialog, (props) => props.accessibilityLabel === 'Close').onPress, onClose);
 });
 
+test('a web form dialog follows the visual viewport as the keyboard resizes and pans it', (context) => {
+  const events = new Map();
+  const visualViewport = {
+    width: 390, height: 640, offsetTop: 0, offsetLeft: 0,
+    addEventListener(name, callback) { events.set(name, callback); },
+    removeEventListener(name, callback) {
+      assert.equal(events.get(name), callback);
+      events.delete(name);
+    },
+  };
+  let bounds;
+  let effect;
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { value: { visualViewport }, configurable: true });
+  context.after(() => {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
+  });
+  const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
+    react: { useEffect(setup) { effect = setup; }, useState: () => [bounds, (value) => { bounds = value; }] },
+    'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
+  });
+  const modal = LedgerActionDialog({ title: 'Review receipt items', form: true, onClose() {} });
+  const viewport = modal.props.children;
+  const render = () => viewport.type(viewport.props);
+  render();
+  const cleanup = effect();
+  assert.deepEqual(render().props.style, { position: 'absolute', top: 0, left: 0, width: 390, height: 640 });
+  visualViewport.height = 244;
+  events.get('resize')();
+  visualViewport.offsetTop = 60;
+  events.get('scroll')();
+  assert.deepEqual(render().props.style, { position: 'absolute', top: 60, left: 0, width: 390, height: 244 });
+  cleanup();
+  assert.equal(events.size, 0);
+});
+
 test('web report dialogs name the focus trap, fit short content and scroll longer reviews', () => {
   const { ReportDialog } = load('components/reports/ReportControls.tsx', {
     react: { useRef: () => ({ current: null }) },
