@@ -19,8 +19,11 @@ corrections on those purchases then produce a suggestion.
 
 ## Multi-account statement import
 
-In the transaction CSV review, inspect the detected source accounts and
-choose one source at a time. Map it to the intended destination. Confirm
+Choose **Import** in Transactions or **Import transactions** in Accounts.
+Use **Add manual account** in the destination card if an account is missing,
+even after choosing the CSV. Returning keeps the current destination until
+you choose another one. Inspect the detected source accounts and choose one
+at a time. Map each to its destination. Confirm
 the delimiter, decimal convention, dates and debit or credit direction.
 Preview again for each source. The review leaves the other accounts out
 and flags currency mismatches. Repeat an import to check duplicate handling
@@ -62,8 +65,38 @@ The importer recognizes Status, Transaction Status, Posting Status, Pending
 and Is Pending. Duplicate status or pending columns require review in the
 source file before importing.
 These rows stay out of date and decimal format detection. Transfer categories
-appear as review cues. Source categories, notes, and tags stay in the CSV.
-After importing the relevant accounts, review and link transfer pairs in Activity.
+appear as review cues. Review and link transfer pairs in Activity after
+importing the relevant accounts. Notes, tags and report exclusions stay in
+the source file. Importing a statement does not recalculate a manual balance.
+
+An amount header such as `Amount CAD`, `EUR Amount` or `Amount (€)` must
+agree with the destination, row currency and cell symbol. A dollar sign alone
+cannot distinguish USD from CAD. Mintea checks the active debit or credit
+column and rejects incompatible currencies without converting amounts.
+`Is Hidden` and `Hidden` both preserve the flag. Conflicting duplicate columns
+for identity, visibility, split or transfer evidence need correction first.
+
+### Keep matching categories
+
+After previewing, select the matching labels to keep on newly imported
+rows. A label must identify one eligible income or expense category in the
+current household. Transfer candidates, split parents, special categories
+and ambiguous labels receive no suggestion. A purchase and its refund
+can share a category. Skipping a match leaves that row uncategorized.
+All new entries still need review. Existing entries are left as they were.
+
+[Reviewed category assignments](../../supabase/migrations/20261221051000_review_csv_import_categories.sql)
+use the existing matcher and commit with the selected rows. A stale category
+or destination requires another review. The [active household check](../../supabase/migrations/20261221052000_scope_csv_imports_to_active_household.sql)
+also covers older clients. A retained membership cannot authorize an import
+after the reader has switched households.
+
+Close, Escape and Back offer to keep or discard a mapping or unfinished
+review. Selecting a file alone, seeing only exact or pending matches, or
+reaching a completed receipt does not require a discard confirmation.
+The file and draft are held in memory.
+
+### Reconcile the result
 
 Local synthetic export fixtures cover a purchase and refund, missing
 merchant names, duplicate source labels across different institutions, and

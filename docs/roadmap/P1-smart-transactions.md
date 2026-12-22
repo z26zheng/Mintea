@@ -12,6 +12,11 @@ individual split. **Review original** opens the purchase that owns the review
 flag. Ordinary Activity still opens the individual split. A refund, loan
 payment, split or shared purchase cannot supply a private category suggestion.
 
+When recording a transfer, choose the account the money came from and the
+account it went to. A new manual account can be added without leaving the
+draft. Choose it explicitly on return. Creating the account alone never
+records the transfer.
+
 Money fields support a decimal comma in the browser and on both phone
 keyboards. A French keyboard can enter `12,34` for 12.34. Entering `1,234`
 in that locale exceeds money precision, so the form asks for a correction.
@@ -323,6 +328,15 @@ $0.41 and $0.83 in that order. Review $27.06 for groceries and $10.83 for
 health. Back to items restores the draft. The standard removal confirmation
 applies after saving.
 
+### Moving an existing ledger
+
+With an eligible account, choose **Import** next to Add in Transactions.
+Review [statement sources and optional categories](P8-connectivity.md#keep-matching-categories)
+before saving. **Review account in Activity** filters the ledger to that
+account’s entries needing review. This can include earlier entries as well
+as the new purchases. A repeated preview distinguishes exact matches,
+possible matches, pending charges and skipped rows.
+
 ### Manual activity and matched transfers
 
 **Add activity** records expenses and income in an eligible account's currency.
@@ -412,7 +426,7 @@ the gaps that deleting a group leaves behind.
 - Browser verification covers merchant search/creation, rule preview,
   enable/pause/delete, success/error/loading states, responsive presentation,
   accessibility semantics, and light/dark themes.
-- In the development browser at `67075b1`, returning from a recent Overview
+- In the browser, returning from a recent Overview
   purchase, Weekly review, the category picker or the tag picker restored
   focus to the originating controls. Check focus return and retained draft or
   list context at 320px, 390px and wider layouts. Native Back, screen readers

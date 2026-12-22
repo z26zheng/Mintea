@@ -1,6 +1,6 @@
 # Mintea on iOS and Android
 
-Updated December 21, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
+Updated December 22, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
 ## Current state
 
@@ -17,10 +17,16 @@ action and never requests a bank login.
 | Generated project | Swift, UIKit scene delegate, privacy purpose strings, URL scheme | Gradle project, disabled backup, URL scheme, permission exclusions |
 | Home screen | WidgetKit extension embedded in a simulator build, static shortcuts | Generated widget receiver, layout and launcher shortcuts |
 | Notifications | Native registration, consent and notification opening implemented with a build flag | Same consent path and a dedicated Android channel in configured builds |
-| Local native verification | Xcode 27.0 built and installed Debug and Release on an arm64 iPhone 17e simulator running iOS 27.0. A locally signed Hermes test build verified Keychain, local sign-in, ledger totals and Apple Vision receipt text. | An ARM64 Release test APK built locally, passed signature and packaged permission checks, and ran on an Android 16 Pixel 8 emulator. Sample categorization and budget totals were checked in the app. |
+| Local native verification | Xcode 27.0 built and installed Debug and Release on an arm64 iPhone 17e simulator running iOS 27.0. A locally signed Hermes test build verified Keychain, local sign-in, ledger totals and Apple Vision receipt text. | An ARM64 Release test APK built locally, passed signature and packaged permission checks, and ran on an Android 16 Pixel 8 emulator. Checked the fictional sample, local sign-in, posted and pending activity, the launcher icon and a home screen widget. |
 | Distribution | TestFlight, physical hardware and App Store review outstanding | Play internal testing, physical hardware and Play review outstanding |
 
 On an iPhone 17e simulator the Release app opened the sample household. Assigning the $86.42 Cove Market purchase to Groceries left $781.90 in planned categories. Marking Radio Wave paid reduced expected bills by $14.99 to $1,920.99. Both changes survived navigation between sample screens.
+
+The later Release rebuild passed the signature, embedded widget and
+client configuration checks. A repeat boot of the simulator overloaded the
+host before Mintea launched. The earlier walkthrough does not verify the
+latest foreground lock cover, bill summary or VoiceOver playback. Check
+those transitions on an iPhone before distributing the app.
 
 ### Verify which backend the app uses
 
@@ -33,14 +39,28 @@ and the ordinary client used the configured project. The first native build
 also found a web-only focus style in the shared stylesheet. The style now
 ships with the web tab component.
 
+A separate incremental Android build reused the previous Hermes output
+when only the environment changed. Gradle marked the bundle task up to date,
+so Metro never checked the new target. The [Android build plugin](../apps/mintea/plugins/withAndroidBundle.cjs)
+now runs Metro for every embedded bundle. With no source changes,
+switching from an offline APK to an isolated test client rebuilt the
+JavaScript and included the intended test settings. The same switch
+worked on iOS. Both offline packages contained the sample data and
+omitted the test and production backend settings. Check the actual
+installed package again before distribution.
+
 Follow the [client checks](../CONTRIBUTING.md) with the intended public
 configuration for each platform. Repeat against the actual package before
-release. Matching an exported URL and key does not verify a hosted login.
+release. The EAS production profile now rejects a missing configuration,
+a different project, a private key or disabled Expo client values before
+Metro bundles the store client. Local development, the offline demo and
+CI fixture exports use their own settings. Matching an exported URL and
+key does not verify a hosted login.
 
 ### Signed-in checks on iPhone
 
-The signed Release simulator product used the same native code as `cc9e633`
-and refreshed, signed Hermes bundles. The build checked for a loopback API
+The signed Release simulator product used refreshed, signed Hermes bundles.
+The build checked for a loopback API
 before installation. This was a local synthetic household. No hosted sign-in
 or bank connection was used.
 
@@ -58,10 +78,10 @@ or bank connection was used.
   rate text over the comparison. The corrected view showed 66.81% and
   opened a comparison of December 1–21 with November 1–21. The previous
   surplus was $5,569.08, a difference of $110.56.
-- **Planning.** In the updated local bundle at `8e743a2`, Cash flow
+- **Planning.** In the local Release bundle, Cash flow
   offered **Test a purchase** on the phone. Repeat the smaller-cost and
-  later-date actions on both platforms. The exact amount check in
-  [the review](PRODUCT_REVIEW.md) used Chrome.
+  later-date actions on both platforms. The [purchase comparison](PRODUCT_REVIEW.md)
+  used a browser.
 - **Native formatting.** The tested Hermes runtime lacked `formatToParts`,
   ignored `signDisplay` and refused BigInt currency input. Runtime checks
   covered positive and negative pennies, large exact balances, Canadian
@@ -73,20 +93,56 @@ or bank connection was used.
   affected screen offers a route to Settings. The reader can correct the
   setting without opening a report with the wrong date.
 
+### Android signed-in checks
+
+On an Android 16 Pixel 8 emulator, a locally signed Release build connected
+to the isolated service. The dashboard showed $197,375.64 and a $10,503
+increase over the selected six months. At standard text size, Add, This
+week and the review count fit. The test widget opened Add, Activity and
+Bills. A signed-out launch resumed after local sign-in.
+
+With the number pad open, switching from an $18.42 draft to Activity
+offered **Keep editing**. Reopening Add preserved the amount. Switching
+to Bills and choosing **Discard changes** restored all five tabs and
+the December payments. The previous build could stay on a history check
+with no way to switch tabs. On a repeat run that crossed midnight,
+reopening Add kept December 21 and offered **Use today**. Choosing the
+Bills launcher shortcut and discarding the draft opened December 22.
+A second run kept the account selector open until dismissal before asking
+whether to leave the transfer draft. With a new investment account open
+above the transfer, the Bills widget asked about each draft in order.
+Keeping the transfer left it open. Opening Bills again and discarding it
+restored the calendar with all five tabs. No account or activity was saved.
+Repeat after session expiry.
+
+At 200% system text size the Overview actions stacked. The Budget summary,
+calendar grid, estimated and posted markers and navigation stayed usable.
+The initial Activity test broke **Assigned** across two lines. A second
+build displayed all four filters in a two-by-two group and opened the
+correct empty list. A separate compact label fix kept **This week** visible
+at default size when the review count arrived.
+
 ### Android sample and keyboard
+
+The standalone ARM64 APK launched without a backend connection. The
+welcome screen offered the fictional household, Help and Privacy.
+Selecting June 22 and marking Radio Wave paid showed one of four paid,
+$14.99 paid and $1,920.99 left. July retained that progress. Marking
+$1,850 rent paid left $70.99 on the summary after Android Back.
+Exiting the sample and opening it again restored $1,935.98.
 
 On Android the Subscriptions preview showed $97.41 against $80.00 after
 assigning the $86.42 sample purchase. The budget showed $781.90 left across
 all planned categories, matching the iOS total for the same purchase. The
 first keyboard check found the limit editor hidden behind the decimal pad.
-The follow-up Release test at `1eaab0f` kept the field, action buttons and
+The follow-up Release test kept the field, action buttons and
 preview visible with the keypad open. Typing $10.01 in a fresh sample
 showed $0.98 over the limit on $10.99 of spending. Applying the edit left
 $798.33 in the June plan. A monthly contribution of $800 shortened the
 sample savings projection from four months to two. System Back restored
 the sample menu. Reset restored $868.32 in the June plan.
 
-The Android ARM64 Release rebuild at `8e743a2` passed APK signature and manifest checks. Its Hermes bundle used the local test API. The APK was signed with a local test certificate. Store signing remains outstanding.
+The Android ARM64 Release rebuild passed APK signature and manifest checks. Its Hermes bundle used the local test API. The APK was signed with a local test certificate. Store signing remains outstanding.
 
 The earlier August report records other versions and devices. Each release
 needs its own installation and launch test. A successful JavaScript export
@@ -119,11 +175,18 @@ navigation and real hosted returns for the device review.
 
 - **Start and navigate.** Native welcome pairs the original mint artwork and
   sample balances with two choices, explore a sample household or create a
-  free account. Sign in stays available from welcome. The native sample gives
+  free account. Sign in stays available from welcome in a configured app.
+  An offline release keeps the sample chart, Help and Privacy, and omits
+  all account actions. The native sample gives
   direct access to categorizing a purchase, changing a budget limit, marking
-  a bill paid, and trying a new savings contribution. Its fictional changes
+  a bill paid, and trying a new savings contribution. The bill summary keeps
+  the paid count, paid amount and remaining estimate across both months
+  when a single date is selected. Its fictional changes
   stay in memory until exit or reset. Leaving for sign-in or signup closes
-  the sample through the same auth routes. Android Back returns to the
+  the sample through the same auth routes. Tests cover queued VoiceOver
+  confirmations after the destination heading and projected completion
+  changes that leave focus on the selected contribution. Check the spoken
+  order with VoiceOver on a device. Android Back returns to the
   previous sample section before leaving the preview. Welcome and sample
   respect all four safe-area edges and wrap for large text and wide windows.
   The current app configuration requests portrait orientation.
@@ -170,15 +233,25 @@ navigation and real hosted returns for the device review.
   read on hardware. Local authentication is separate from server MFA.
 - **Protect app previews.** The [iOS subscriber](../apps/mintea/modules/app-switcher-privacy/ios/AppSwitcherPrivacyModule.swift)
   covers scene windows before UIKit takes a snapshot, including during
-  sign-in. [Android 13+](../apps/mintea/plugins/withRecentsPrivacy.cjs)
-  suppresses the Recents screenshot on the launcher activity. Older
-  Android versions request capture protection for sign-in, authenticator
-  and invitation screens. Android device lock also protects the signed-in
+  sign-in. When Device Lock is on and the app returns from the background,
+  the cover waits until the lock surface has mounted in the same scene.
+  A brief interruption that keeps the app in the foreground can release
+  the cover without a new authentication prompt. [Android 13+](../apps/mintea/plugins/withRecentsPrivacy.cjs)
+  disables the stored launcher thumbnail and adds a native cover when
+  leaving the activity. A blank thumbnail alone left the live task visible
+  on the Pixel 8 emulator. Giving the cover its final size before attachment
+  and redrawing the window hid Overview and an open account chooser in
+  Recents. Returning to Mintea restored the chooser. Repeat across vendors,
+  including split-screen panes. Older Android versions wait for capture
+  protection before displaying sign-in, authenticator, invitation and
+  account deletion screens. A failed request offers Retry and
+  keeps those forms covered. Android device lock also protects the signed-in
   workspace from capture. Try switching apps with a modal open. The
   Overview detail switch hides figures on that page only.
 - **Bring in a statement.** Pick a UTF-8 CSV up to 10 MiB, map columns and
-  review transactions or manual balance snapshots. Cancel leaves the ledger
-  unchanged. Verify the original file stays untouched.
+  review transactions or manual balance snapshots. Verify the optional
+  category matches and the discard dialog for unfinished reviews. Cancel
+  leaves the ledger unchanged. Verify the original file stays untouched.
 - **Keep receipts.** The owner can attach multiple JPEG, PNG or PDF
   files to a posted transaction. Each file can be up to 5 MiB and can
   have a description. The native camera and photo paths render a
@@ -372,7 +445,8 @@ and transaction draft kept in memory.
   busy state. The selected file stays available for a fresh scan, and the
   interrupted scan never applies prices to a draft.
 - If iOS misses a draft dialog's dismissal callback, the discard choice
-  reopens with the draft still protected. The Android Back regression
+  reopens with the draft still protected. A late callback from the old
+  dialog cannot dismiss its replacement. The Android Back regression
   covers a nested picker and a draft opened at the root of the stack.
   Native transaction amounts accept decimal-comma keypad input and reject
   extra decimal places on comma-decimal devices.

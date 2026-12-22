@@ -71,7 +71,10 @@ Plan in the development branch includes savings tracking and debt payoff estimat
   supply its payment terms, then test extra payments in Cash flow. Pick a
   funding account you own in the same currency and a first payment date.
   The [daily forecast](P9-advanced-planning.md) compares cash with and
-  without those extras. Keep regular payments in Bills. The preview ends
+  without those extras. Keep regular payments in Bills. If the forecast
+  cannot verify all of a regular installment, check the missing amount
+  and due date before relying on the projected low balance. An extra
+  payment only models cash above that installment. The preview ends
   with the session and cannot submit a payment to a lender.
 - **Implemented locally** — compare extra payments across multiple eligible
   USD debts in daily cash flow. Use tracked regular payments and a funding

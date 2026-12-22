@@ -38,6 +38,22 @@ Bills withholds totals and the empty-agenda message. A repeated payment ID
 across pages or account batches requires a new read. Tracking and marking
 dates leave the ledger alone.
 
+Opening Bills from a widget or another screen rechecks schedules and
+payment history. While the check runs, the calendar keeps date navigation,
+known schedules and **Add** available. A partial or failed read explains
+the missing history. Upcoming, Calendar, Manage and Subscriptions wait for
+verified evidence before declaring that nothing is due. Returning from a
+draft or privacy check starts a new check. Late responses from another
+reader, household or day cannot complete the current one.
+
+### Try Bills without an account
+
+The fictional household has four scheduled charges in its 30-day window.
+The count, paid amount and remaining total always cover all four, even
+when a single day or the second month is selected. Marking a bill paid
+updates its calendar marker. Clear the check to undo it, or reset the
+sample to restore all four charges. No money moves.
+
 ### Calendar reminders
 
 Save a calendar file for the next 12 months, excluding the first

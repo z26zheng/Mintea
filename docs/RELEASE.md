@@ -11,18 +11,30 @@ integration can start a production build before GitHub Actions finishes.
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
   Confirm the hosted project's recovery point and how to restore it. Keep
   existing bank connections and credentials out of test fixtures.
+- Check how far the hosted project has progressed and how it got there.
+  If a manual database push created the deployment table, confirm that
+  the old workers were paused and drained before treating it as a retry.
+  The table alone cannot prove this. A legacy Plaid sync can use the
+  retired household-wide merchant key against account-scoped records.
 - Check that the deployment token can link the intended project, read the
   migration history, use the linked SQL API and deploy functions. The
   pinned CLI reads email notification templates relative to `supabase/`.
   Other email templates use the project root. Check any existing PostgREST
   pre-request hook with the [MFA policy](roadmap/P0-data-trust.md#authenticator-sign-in).
 - Provide the web project’s public URL and anon key in Vercel production.
-  Keep Vercel system environment variables enabled so the build can
-  distinguish production from previews. Use a publishable key or a legacy
+  Keep Vercel system environment variables enabled. Confirm the production
+  build sees `VERCEL_ENV` and `VERCEL_GIT_COMMIT_SHA` so it can identify
+  its target and match the approved revision. Use a publishable key or a legacy
   anonymous key for this project. Metro rejects user sessions, privileged
   keys and incomplete client configuration before it bundles any platform.
   A GitHub-driven prebuilt deployment
   also needs those values in GitHub. Check [the deployment settings](../README.md#deployment).
+- Verify access to rebuild the same approved commit in Vercel. With Git
+  integration, Vercel and the backend deployment run independently.
+  A failed frontend configuration check in Vercel will stop promotion
+  there, but the backend upgrade can continue in GitHub Actions. Confirm
+  both targets and the restore procedure before merging. After a timeout,
+  compare the served version with the merged commit before retrying.
 - Allow for a maintenance window. Bank actions, property lookups, alerts
   and account deletion will be temporarily unavailable. Keep notification
   delivery in log-only mode and native push off. Tell active testers to
@@ -65,7 +77,13 @@ integration can start a production build before GitHub Actions finishes.
    The [credit limit migration](../supabase/migrations/20261221049000_review_manual_card_credit_limits.sql)
    adds the reviewed owner write. The [removed account policy](../supabase/migrations/20261221050000_hide_removed_account_records.sql)
    excludes removed and merged source accounts from the live API.
-   Apply all three in order before deploying the new workers.
+   The [reviewed CSV category migration](../supabase/migrations/20261221051000_review_csv_import_categories.sql)
+   adds an optional category review to the existing statement matcher.
+   [Active household checks](../supabase/migrations/20261221052000_scope_csv_imports_to_active_household.sql)
+   lock the reader’s profile during the operation. All five import entry
+   points reject a destination outside the active household, even if a
+   membership still allows the reader to see that account. Apply the full
+   sequence before deploying the new workers.
 5. The job verifies that the exact schema is present and the guard is gone.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
@@ -77,7 +95,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261221050000@<full commit SHA>` for the exact build.
+   result must equal `20261221052000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -89,13 +107,13 @@ integration can start a production build before GitHub Actions finishes.
 
 The local rehearsal used PostgreSQL 17 and Supabase CLI 2.111.0. A
 two-person fixture with six accounts and 11 transactions moved from the
-19 original migrations to 172. The rehearsal counted 22 guarded tables and
+19 original migrations to 174. The rehearsal counted 22 guarded tables and
 verified `PT503` on representative signed-in and service writes. The guard
 survived an interruption before the compatibility cutover. The deployment
 stopped before updating workers both with the guard active and at each
-incomplete contract after its removal (`20261221047000`, `20261221048000`
-and `20261221049000`). Applying the remaining migrations and retrying
-preserved the records.
+incomplete contract after its removal (`20261221047000`, `20261221048000`,
+`20261221049000`, `20261221050000` and `20261221051000`). Applying the
+remaining migrations and retrying preserved the records.
 The rehearsal used simulated worker deployment and regional checks. It also
 verified that a failed subsequent rollout cleared the prior SHA and that a
 retry published the new SHA.

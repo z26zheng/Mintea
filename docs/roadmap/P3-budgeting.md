@@ -61,6 +61,14 @@ limit or an overrun. It leaves the plan and posted transactions unchanged.
 Mintea rechecks the month, activity and limits after reconnecting. An
 incomplete review cannot support a new comparison.
 
+Choose **Check cash in Plan** to try that amount in the
+[daily forecast](P9-advanced-planning.md#cash-cushion-and-purchase-comparisons).
+The budget answers whether the cost fits this month’s limits. The daily
+forecast checks which dates would fall below a chosen cash balance. The
+app passes the amount and currency in memory for up to two minutes. Plan
+verifies the reader, household, reporting date and time zone before use.
+No purchase amount appears in the URL.
+
 **All categories** filters the list by fixed, flexible or irregular
 spending. The headline and the purchase preview still use the full plan.
 Use **Options** for last month’s limits or a reset from spending history.

@@ -81,6 +81,13 @@ comparison uses the last earlier one and labels its date. Two dates backed
 by the same reading cannot establish a change. A loan shows how much is
 owed, so paying down debt lowers the amount owed and raises net worth.
 
+With a single balance date, Overview explains when the trend becomes
+available. **Add earlier balances** opens History for an eligible account.
+A matching latest reading and current balance share one headline. Select a
+different date to inspect it, then use **Clear point** to return to the
+current amount. An older match cannot verify a newer bank reading in a
+different or unknown currency.
+
 Before showing the history, Mintea checks the account revision and matches
 the number of dated readings to a fresh count. This guards against a
 short page or a sharing change during the read. Correcting a past reading
@@ -482,8 +489,11 @@ The file omits storage paths, push tokens, request keys, delivery history
 and other members’ contact details. A caption can contain personal data.
 Keep exported files private.
 
-Preparation and download both verify current authorization. If account access
-changes, the reader prepares a new preview. Preparation stops on a failed read
+Preparation and download both verify current authorization and compare
+exported account details, including balances and card limits. If these
+change, prepare a new preview. Separate ledger pages can be read at different
+times. The archive is not a transactionally consistent database backup.
+Preparation stops on a failed read
 or more than 100,000 records. Bank connection metadata, sign-in data, receipt
 files, removed accounts, and data kept only on another device are outside the
 archive. There is no archive import in this slice.

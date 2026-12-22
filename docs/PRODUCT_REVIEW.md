@@ -18,27 +18,43 @@ that the authentication settings advertise email and Google sign-in and
 that Plaid sync and webhook preflights respond. Plaid sync answered in
 all 14 SDK regions with the requested region header. The new schema version
 was unavailable, so the release probe correctly withheld readiness. No
-production record was changed by these checks.
+production record was changed by these checks. The live web entry used
+the intended HTTPS project with a publishable key. Its public authentication
+settings returned 200. The local production-configured export uses the same
+project with a legacy anonymous key. The public social image returned 200.
+The baseline commit had a successful Vercel production build and a failed
+[backend deployment](https://github.com/z26zheng/Mintea/actions/runs/31567628393).
+The old log endpoint returned HTTP 410. The cause could not be verified.
+These results do not establish that the next deployment has permission to
+update the database or publish a client.
 
 ### Populated upgrade and API checks
 
 On PostgreSQL 17, Supabase CLI 2.111.0 found an extra `supabase/` in two
 notification template paths. With the paths corrected, the CLI installed
-the original 19 migrations and upgraded to 172 through `20261221050000`.
+the original 19 migrations and upgraded to 174 through `20261221052000`.
 A synthetic household retained six accounts, 11 transactions and both
 members. The rehearsal counted 22 guarded tables and checked representative
 signed-in and service writes. A partial upgrade kept the guards in place.
 The compatibility migration released the guards. The job still refused to
-deploy workers until the calendar, credit limit and removed account changes
-were all installed. A second push with the full set preserved the records.
+deploy workers at every incomplete version, including the calendar, credit
+limit, removed account and category review migrations. The final migration
+also checks active household membership at import time. A second push with
+the full set preserved the records.
 
 The rehearsal used simulated Edge rollouts. A failed rollout cleared the
 published revision and a retry published the expected SHA. The preflight
 rejected a blank database override and a missing MFA hook. See the
 [release and recovery procedure](RELEASE.md) for hosted checks.
 
-All 57 local integration scenarios passed against PostgreSQL and PostgREST.
-The data and identity service were local. Tests of external messaging, bank
+All 58 local integration scenarios passed against PostgreSQL and PostgREST.
+The final run used eight accounts and 303 transactions, including a separate
+household with its first imported statement. When local test credentials
+expired, Edge requests were denied. Renewing the isolated service restored
+access. Three checks that assumed an empty household now verify the imported
+rows, the exact dates with balance coverage and isolation between readers.
+All 75 two-date currency comparisons across three readers reconciled to
+independently calculated amounts. Tests of external messaging, bank
 events, receipt storage and failed worker deployments used substitutes.
 They do not establish bank availability, email delivery or production readiness.
 
@@ -46,6 +62,27 @@ They do not establish bank availability, email delivery or production readiness.
 
 | Workflow | Finding and verification |
 |---|---|
+| Moving from another app | A synthetic Monarch statement had $87.51 out and a $5.78 refund. The user approved Restaurants on a purchase and refund. Only those two rows received it. All three entries needed review. No notes or tags were copied. A repeat preview found three exact matches and zero new rows. Simultaneous confirmations posted once. The API rejected a stale category and a destination in a previous household. |
+| Import drafts | A Mint statement showed $7.18 out, $5 in and a $2.18 decrease. Close, Escape and browser Back prompted about the draft. Keep editing preserved the destination, choices and signs. Discard left the ledger unchanged. A Rocket Money file with several accounts required selecting the intended source. At 320 pixels, Add and Import remained visible on Transactions. |
+| Holdings currency | A USD account could accept price and basis columns explicitly denominated in euros. The importer now rejects a conflicting code or symbol in a mapped money column when the row uses that amount. A blank optional cost basis remains blank. |
+| Holdings preview | At 390 pixels, a EUR file in a USD account flagged line 2 and disabled Review. Replacing it with a USD file refocused Match CSV columns. Both amounts mapped automatically. Space and Escape returned focus to the column control. Keep editing preserved 12.25 units at $8.40, $102.90 in value and $98.75 of basis. Discard returned focus to Import CSV and left zero holdings. |
+| Account switches | A successful save used to move keyboard focus to the page body. Both switches now stay focused after Space. With a delayed database response, Tab reached the next control while saving. Completion left focus there. The reserve finished private, visible and included in net worth. |
+| Preview without a backend | At 1,440, 390 and 320 pixels the full homepage offered a demo and tour without sign-in links. The tour opened the $86.42 Cove Market purchase. Groceries left $781.90 in planned categories. In Bills, selecting June 22 and checking Paid reduced $1,935.98 to $1,920.99. Progress showed one of four paid and $14.99. Selecting July kept those totals. With all four marked, the remaining amount was $0. Clearing Beacon Internet restored $60 due. Reset restored $1,935.98. |
+| Demo exit | The browser could reopen old sample edits after Exit demo. A 390-pixel retest kept the paid flag across Back and Forward within the visit. After Exit demo, Start free or keyboard Sign in, Back showed zero of four paid and $1,935.98 due. |
+| Adding an import destination | At 390 pixels, an import already pointed to Willow Checking. Opening Add manual account, entering a name and choosing Keep editing preserved that name. Discarding the new account returned focus to Add manual account with Willow Checking still selected. |
+| First balance history | Import kept the current balance at $2,476.59. A Dec 12 opening observation of $2,558.32 and Dec 21 close reconciled to an $81.73 decline (3.2%). Overview, What changed?, account history and posted cash flow agreed. A date before the opening observation had no balance. Clearing the selected point restored keyboard focus to the chart control. |
+| Small-screen reports | At 320 pixels, selecting the third band of the cash-flow diagram opened the $2,100 rent payment with its merchant and date. The explanation stayed clear of the screen edge. The numbered lists offered the same evidence without requiring a precise tap. |
+| Purchase timing | The Budget preview could open Cash flow before Plan had ever been visited. In a separate forecast, an $18.42 cost lowered the projected minimum from $32,352.42 to $32,334.00. With $32,350 to keep, $2.42 fit. The full amount put four daily closes below that floor by $3.73, $7.82, $11.91 and $16. |
+| Short spending history | Three $100 expenses across 31 observed days used to imply a 60-day rate of $5 per day. Tests now require evidence back to the window start for every selected account. A scheduled-only comparison requires a deliberate choice when evidence is short. |
+| Purchase with limited history | After choosing scheduled cash only, an $80 purchase from $2,476.59 left $2,396.59. That was $3.41 short of a $2,400 minimum for all 30 closes. Trying $76.59 reached the minimum exactly. Reset returned focus to the amount. In the December 22 replay, the limited-history warning appeared once. Choosing scheduled cash moved focus to the amount and the same comparison held through January 20. |
+| Forecast account changes | Two $500 accounts and a $1,000 manual starting balance could leave an outdated $250 projection after hiding one account and testing a $750 purchase. With a $100 minimum, the regression now calculates a $250 deficit from the remaining $500. The web check started at $35,446.14 across three accounts. After entering $38,123.45 and hiding a private $3,305 reserve, two accounts gave $32,141.14. Restoring the reserve returned the forecast to $35,446.14. The entered figure stayed cleared. |
+| Offline Android sample | On a Pixel 8 emulator the standalone APK opened without a backend. After $14.99 in June and $1,850 in July were marked paid, Android Back returned to the $70.99 remaining amount. Exit and reentry restored $1,935.98. |
+| Android task preview | Even with a blank stored thumbnail, the Pixel 8 emulator could show a live account balance in Recents. The native cover now has its full dimensions when attached. The emulator showed an opaque cover over both Overview and the open account chooser. Returning to Mintea restored the chooser. |
+| Android widget | At standard text size the Add, This week and review labels fit on a Pixel 8 emulator. With a decimal keyboard open, the Activity widget prompted before leaving an $18.42 draft. Keep editing preserved it. Discarding after opening the Bills widget showed December’s dates, the $2,100 posted rent, a $54.99 phone estimate and all five tabs. No transaction was submitted. |
+| Android large text | On the Pixel at 200%, Overview actions stacked and Budget kept its exact daily amount. Selecting December 22 in Bills changed the agenda. After the fix, Activity put four filters in two rows and selecting Assigned showed its empty state. Returning to normal type showed the full This week label. |
+| Midnight with a draft | A December 21 draft kept its original date and $18.42 amount after midnight. Reopening Add offered Use today. A launcher shortcut to Bills prompted before leaving, then opened December 22. The Bills widget also waited for the account chooser to close before prompting about a transfer. |
+| Nested editors | A shortcut could stall after confirming two drafts because the second editor was still behind the first. A router test with a statement review and account creation now checks each decision in order, cancellation, a save in progress and a change of reader. On the Pixel, the Bills widget prompted first about a new investment account, then about the transfer beneath it. Keep editing restored the transfer. A second widget launch and discard opened Bills. The ledger still held eight accounts and 303 transactions. |
+| Interrupted saves | Hiding an editor during an in-flight save could leave the form busy after it returned. Four failing observer tests passed after updating TanStack Query. They cover successful and failed saves that finish before or after the editor returns. |
 | Removed Family accounts | The list hid a removed account while a direct request could still return its balance. The new policy excludes deleted and merged sources from live reads and writes. PostgREST returned no card or balance history after removal. Owner recovery restored the card privately with its original limit and history. Previously downloaded copies remain outside Mintea. |
 | Manual credit limits | In the phone browser, reducing the limit from $12,500 to $12,000 moved usage from 14.9% to 15.5%. Restoring the limit restored 14.9%. The $1,864.51 owed, all 451 balance snapshots and their database revisions stayed unchanged. A separate CAD fixture exercised stale requests, credits, over-limit balances and clearing the limit. |
 | Decimal input | The French web Add activity form could interpret `1,234` as 123,400 cents. Money forms now reject that three-place amount in comma-decimal locales. The browser blocked Save for this limit and treated `12500,00` as the existing $12,500.00. Investment quantities still allow six places. Saved Activity filters retain their original cents. |
@@ -58,6 +95,7 @@ They do not establish bank availability, email delivery or production readiness.
 
 | Area | What changed and how it was checked |
 |---|---|
+| Android release builds | Changing only the public client settings left Gradle using an older bundle. Rebuilding the embedded JavaScript now gives the offline sample and local test APK distinct client settings. The iOS simulator packages also passed the switch. Both platforms passed signature checks with local test identities. |
 | Household calendar | A member who had moved between UTC+14 and UTC−12 could lose a valid endpoint and gain a date outside the 90-day comparison window. The four failing boundary cases now pass using the household calendar. A same-value bank refresh verifies only the household day of the observation. |
 | Spending questions | On Dec 21, $2,821.72 of net expenses over 20 completed days gave $141.09 per day and $987.60 per week. Weekend groceries opened three charges totaling $325.48. All six weekend days counted. |
 | Negotiation | A $15.99 monthly plan and $24 in switching fees gave a break-even target of $13.99 monthly. A $12.99 quote saved $12 over 12 charges, with a July 26 break-even date for a Dec 26 start. No provider was contacted. |
@@ -203,7 +241,7 @@ See the [mobile verification record](IOS_ANDROID_PLAN.md) for device coverage.
 | Navigation | The web link callback used to replace Expo Router navigation. In Chrome, closing Family returned to its launcher on Overview and closing Weekly review restored focus in More. |
 | Scanned items | On an iOS 27 simulator, Apple Vision read the first letter of Tax as Cyrillic on a synthetic PNG. The calculator treated it as a third purchase. With the fix both PNG and JPEG returned $4.49 and $6.46, three excluded lines and an $11 total. Invalid bytes were refused. |
 | Statement import | Synthetic Apple Card headers showed that USD amounts could enter a CAD account. The parser now checks amount header, row and destination currency. Monarch’s Original Statement is also used for matching. |
-| Interactive homepage | In Person 1, assigning the $86.42 charge reduced planned room to $781.90. A $14.99 bill left the agenda and the $800 monthly choice cut the estimated time to two months. The full preview kept all three edits. Reset cleared the link parameters. Refresh showed the original budget, bill and goal again. |
+| Interactive homepage | In the browser, assigning the $86.42 charge reduced planned room to $781.90. A $14.99 bill left the agenda and the $800 monthly choice cut the estimated time to two months. The full preview kept all three edits. Reset cleared the link parameters. Refresh showed the original budget, bill and goal again. |
 | Direct links | A fresh visit to `/#how` used to show the top of the page. The section now receives focus when the page mounts and Tab advances to See sample accounts. |
 | History dates | A reversed range was refused. Comparing December 20 and 21 identified a shared reading, and the auto loan comparison showed $2,035.64 less owed since June 21. |
 | Currency comparison | For November 21 to December 21, Chrome and PostgreSQL showed $196,682.25 to $197,444.73. The $762.48 change consisted of $777.27 in balance changes, −$0.76 from FX and −$14.03 from a newly represented account. Rates came from November 20 and December 18. Both members’ estimates matched separate calculations across all 25 display currencies. One missing closing observation withheld the comparison. |
@@ -219,43 +257,24 @@ See the [mobile verification record](IOS_ANDROID_PLAN.md) for device coverage.
 | Family bills | A named recipient could read a $67.35 schedule without access to the owner's bill record. Editing it to $67.80 revoked the old view. A dismissal also invalidated an older sharing review. In Chrome, sharing and withdrawing the original schedule left the 30-day agenda at $2,319.31. |
 | Native sample | In the iOS Release app, Groceries reduced available room by $86.42 to $781.90. The $14.99 Radio Wave payment left $1,920.99 expected. Revisiting the sample menu retained both changes. |
 
-At `cc9e633`, both workspace typechecks, the append-only migration check,
-all 1,328 Node tests and a production-format web export passed. Local
+At the 145-migration checkpoint, both workspace typechecks, the append-only
+migration check, all 1,328 Node tests and a production-format web export passed. Local
 PostgreSQL applied 145 migrations through `20261221036000`. The iOS 27
 simulator installed and launched a locally signed Release build. These
 checks used synthetic data and local providers.
 
 ### Earlier test runs
 
-At `720eaaf`, 1,299 tests and 43 local integration scenarios passed.
-Both workspace typechecks and the migration validation passed.
+These intermediate checkpoints used synthetic data and local providers.
+The checks in the first section cover the current development build.
 
-At `dd41594`, all 1,234 Node tests, both workspace typechecks, migration
-validation and a local production web export passed. PostgreSQL 17 applied
-134 migrations through `20261221024000`. These results cover a synthetic
-environment. They do not establish hosted compatibility or app-store readiness.
-
-At `0051281` both typechecks and 328 targeted tests passed. The loopback
-database applied 128 migrations through `20261221020300`. The preceding
-full run at `1003c62` passed both typechecks, migration validation and
-1,099 Node tests. These are development checks.
-
-The earlier branch at `d0f33c1` passed both workspace typechecks, all
-1,038 tests, migration validation and a production web export. The loopback
-database applied 108 migrations. All 37 local integration scenarios passed.
-Generated iOS and Android projects passed the project check
-after adding the optional notification dependency. These checks cover
-the local build. No provider tokens, remote deliveries or hosted
-migration results are implied.
-
-The earlier integration build at `b8aa2e3` passed both workspace typechecks, 868 tests
-and a production web export. All 28 local integration scenarios passed with
-87 migrations. The next bank-correction migration pair brought that total
-to 89. The 34 focused upgrade, bank, assurance and search checks passed.
-The local service uses PostgreSQL 17, PostgREST and loopback-only endpoints
-with simulated identities and providers. Expo Doctor and both native exports
-passed at the earlier `93935af` checkpoint. Hosted configuration, provider availability,
-real email delivery and mobile release readiness require separate checks.
+| Stage | Observed results |
+|---|---|
+| Before the 145-migration checkpoint | 1,299 tests, 43 integration scenarios, both workspace typechecks and migration validation passed. |
+| 134 migrations | 1,234 Node tests, both typechecks, migration validation and a production-format web export passed. |
+| 128 migrations | Both typechecks and 328 targeted tests passed. The preceding full run passed 1,099 Node tests, both typechecks and migration validation. |
+| 108 migrations | 1,038 tests, 37 integration scenarios, both typechecks, migration validation and a web export passed. Both generated native projects passed the notification dependency checks. |
+| 87 to 89 migrations | 868 tests, 28 integration scenarios, both typechecks and a web export passed. After the two bank-correction migrations, 34 focused checks passed. Expo Doctor and both native exports passed at an earlier checkpoint. |
 
 ## Follow-up design and interaction review
 

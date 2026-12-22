@@ -215,6 +215,13 @@ needs somewhere to appear.
 
 ## Native push release checks
 
+The isolated provider test used 14 synthetic identities and 11 eligible
+devices across three pages. It checked permission changes, quiet hours,
+previously handled notices, expired access, authenticator requirements,
+rate limits, ambiguous handoffs and concurrent retries. It also checked
+receipt processing, notification destinations and revocation. A simulated
+ticket or receipt cannot confirm delivery to a physical device.
+
 1. Apply migration `20261221013300` and deploy `native-push-dispatch` to staging.
    The migration starts with an empty project allowlist. Keep
    `MINTEA_NATIVE_PUSH_ENABLED` disabled while checking the build and scheduler.

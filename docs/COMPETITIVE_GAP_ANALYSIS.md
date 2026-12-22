@@ -42,7 +42,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
 | Guided duplicate-account merge | Implemented — owner review tied to records and settings, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
-| CSV import | Implemented — per-source checklist, header currency checks, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
+| CSV import | Implemented — per-source checklist, optional matching categories, currency and debit checks, protected reviews, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
 | CSV export | Implemented — scoped downloads or native sharing, signed ledger and split columns, transfer hints and import consistency checks | Core | Premium |
 
 ### B · Accounts and net worth
@@ -100,7 +100,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Savings goals | Implemented — private goals, deadline pacing, budget preview, linked balances, recurring reviews, retry-safe contributions, transfer receipts and opt-in Family contributions | Core | Premium |
 | Debt payoff planning | Implemented — single and multi-debt strategies, estimated time and interest saved against fixed minimums, and dated extra payments in daily cash flow | Core | Absent |
 | Automated savings transfers | **Absent** | Absent | Premium |
-| Forecasting and scenario modelling | Implemented — pooled and single-account forecasts, a test cushion on the first shortfall, a purchase test with alternative amounts and dates against a cash minimum, and dated scenario comparisons | Plus | Absent |
+| Forecasting and scenario modelling | Implemented — pooled and single-account forecasts, a test cushion on the first shortfall, a purchase test with spending history checks, daily shortfalls, alternative amounts and dates against a cash minimum, and dated scenario comparisons | Plus | Absent |
 
 ### F · Investments
 
@@ -125,8 +125,8 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
 | Web app | Shipped | Core | Premium |
-| iOS and Android apps | Partial — iOS 27 simulator verified a signed-in synthetic ledger and Android 16 emulator ran the sample in a local Release build. Physical device and store checks remain | Core | Free |
-| Mobile home-screen widgets | Implemented locally — static action widgets and shortcuts. Device checks pending | Core | Premium |
+| iOS and Android apps | Partial — iOS 27 simulator verified a signed-in synthetic ledger and Android 16 emulator verified local sign-in, Activity, Bills and launcher widgets in a test Release build. Physical device and store checks remain | Core | Free |
+| Mobile home-screen widgets | Implemented locally — static action widgets and shortcuts. Android emulator exercised all three widget destinations. Hardware checks pending | Core | Premium |
 | Push notifications | Implemented locally — device enrollment, per-topic preferences, generic alerts and receipt handling. Disabled by default | Core | Free |
 | Email digests | Partial — a generic opt-in reminder opens the private weekly review. Hosted dispatch pending | Core — weekly recap | Free |
 | Balance and spending alerts | Partial — owner thresholds, recipient budget alerts and a dispatch endpoint. Hosted schedule pending | Core | Free alerts for low balance and high credit spend |

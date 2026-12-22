@@ -15,7 +15,9 @@ verification remain open. [Product review](../PRODUCT_REVIEW.md) ·
   preview carries those choices. Reset restores the fictional household
   and clears the choices from the URL. The native sample has four tasks and
   a fixed calendar. Exiting discards edits and returns to the welcome or
-  authentication screen you came from. **Start free** opens account setup.
+  authentication screen you came from. In a configured build, **Start free**
+  opens account setup. An offline release keeps the sample and help links
+  and omits the unavailable account actions.
   [Native sample](../../apps/mintea/app/preview.native.tsx)
 - **Continue after sign-in.** A supported web destination survives sign-in.
   The continuation keeps the page only. Family invitations take priority.
@@ -46,15 +48,22 @@ Choose 30, 60, or 90 days. See pooled cash in one currency or one eligible
 depository account. Starting cash uses the lower of the recorded and bank
 available amounts when both are present. Accounts with stale balances or
 connection issues may be excluded. Enter current cash for the session or
-refresh the account. The amount belongs to the selected account or currency.
-A new reporting day or time zone clears manual starting cash. Reopening
-Plan refreshes the household and rechecks balances, bills, and posted activity.
+refresh the account. An entered balance belongs to one account or the exact
+set of accounts in the selected currency. Hiding or adding an account
+invalidates a manual total for the affected pool. Entered paychecks and
+hypothetical cushions also depend on that selection. A new reporting day
+or time zone clears manual starting cash. Reopening Plan refreshes the
+household and rechecks balances, bills, and posted activity.
 
 - **Follow the bill schedule.** Tracked dates and marks take priority over
   detected estimates. An unlinked manual bill replaces an estimate only when
   one dated amount and payee match uniquely in both directions. Ambiguous
   evidence stays visible for review. A planned card statement counts on its
-  selected cash account. Pending activity, transfers, unplanned debt payments,
+  selected cash account. A newly posted matching transfer below the
+  statement amount can prompt a review in Bills. Both entries must link
+  back to each other and match the card, cash account, currency and amount.
+  Keep the full planned payment in the forecast until reviewed. Pending
+  activity, transfers, unplanned debt payments,
   overdue bills, and foreign-exchange conversion stay outside the forecast.
 - **See what's outside the total.** The forecast labels partial results and
   explains possible payments and overlaps, overdue bills, missing balances,
@@ -65,8 +74,14 @@ Plan refreshes the household and rechecks balances, bills, and posted activity.
   next dates, with no subtotal for repeated charges.
 - **Choose everyday spending.** The optional estimate uses 60 days of
   eligible posted debits outside modeled bills and starts tomorrow.
-  Deposit-only history cannot support the estimate. Turn it off to see
-  scheduled cash alone. A saved monthly scenario can adjust pooled USD
+  For each cash account, Mintea looks for a posted record at or before
+  the start of the window or a manual ledger that already existed then.
+  At least three of the four 15-day periods need activity, with at least
+  one eligible debit in the window. If evidence is short, the forecast
+  shows the date range and leaves everyday spending out of the chart.
+  Choose **Use scheduled cash only** to compare a purchase without this
+  estimate. The result keeps that assumption visible. A saved monthly
+  scenario can adjust pooled USD
   cash at future month starts. A spending reduction pauses when everyday
   spending is absent or the reduction exceeds the amount modeled that month.
 
@@ -104,7 +119,10 @@ closing cash. A same-day bill can clear before the deposit arrives.
   cost that fits on that date or the first later date when the full cost
   fits. Both check every subsequent close through the end of the range.
   A negative minimum models an overdraft. An active cushion is shown in
-  the comparison. Incomplete inputs or posted activity newer than the
+  the comparison. When the cost crosses the minimum, check the amount
+  missing on each affected date. A [Budget preview](P3-budgeting.md#try-a-purchase)
+  can supply the cost even on a first visit to Plan. Incomplete inputs
+  or posted activity newer than the
   starting balance can withhold results. Reset removes the session preview.
 
 ### Monthly scenarios and debt
@@ -136,6 +154,11 @@ closing cash. A same-day bill can clear before the deposit arrives.
   Family audience and confirm before saving. An open transaction draft keeps
   its chosen account and asks you to review again if access changes.
   An opening balance is a balance observation. Recorded zeroes remain visible.
+- **Start a history.** A single balance gives today’s starting point.
+  **Add earlier balances** lets the account owner enter a dated observation.
+  Imported transactions leave the recorded balance intact. Compare two
+  observations to see the change without inventing a value before the
+  first date. [Statement review](P8-connectivity.md)
 - **Review the month.** Cash flow shows spending even before the first
   deposit. Income and spending share a chart scale, with signed credits
   and reversals labeled. Budget separates posted spending, reserves, and
@@ -180,7 +203,9 @@ closing cash. A same-day bill can clear before the deposit arrives.
 - **Launcher and lock.** Native shortcuts and widgets open Add transaction,
   Activity, or Bills. Launcher surfaces omit balances, names, and activity.
   A shortcut can wait through sign-in, verification, and the device lock
-  before opening an authorized page. The iOS lock has an app-switcher
+  before opening an authorized page. If the user has two unfinished forms,
+  each form gets its own review, starting with the visible one. **Keep editing**
+  cancels the pending navigation. The iOS lock has an app-switcher
   cover, including when a modal is open. Verify these paths on hardware
   before claiming device or store readiness. [Mobile plan](../IOS_ANDROID_PLAN.md)
 

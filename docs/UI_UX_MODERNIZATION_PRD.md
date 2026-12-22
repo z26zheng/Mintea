@@ -1,15 +1,41 @@
 # Mintea UI/UX Modernization PRD
 
-December 2026 update for the development branch at `67075b1`. The July release
+December 2026 update for the development branch. The July release
 notes and original brief are retained for context.
 Owner: Product and frontend
-Design review updated December 21, 2026
+Design review updated December 22, 2026
 Target: Web, iOS, and Android
 Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 [implementation plan](IMPLEMENTATION_PLAN.md) and
 [landing page plan](LANDING_PAGE_EVOLUTION_PLAN.md).
 
 ## December 2026 review
+
+### Findings from the second pass
+
+- **First balance.** A single reading needs a clear next action. Explain
+  what adding an earlier balance enables. Once a range is available,
+  show one main amount with its source date, selection and change. Keep
+  the chart, account breakdown and transaction evidence in agreement.
+- **Moving a ledger.** Put Import next to Add in Transactions. Keep the
+  source, destination, signs, optional categories and exact posting total
+  visible during review. Distinguish a duplicate-only file from an
+  unfinished import. A canceled file picker must preserve the prior work.
+- **Decision support.** Link a category preview to daily cash flow. Show
+  the minimum to keep, every affected date and a smaller cost when one
+  fits. Avoid suggesting that the user submitted a transaction or payment.
+- **Native layout.** Verify line breaks using the rendered app. A compact
+  Overview row that fit in the browser clipped the review count on Android.
+  Measure the available row width and stack controls as text size grows.
+  Reserve enough text width for **This week** when a late review count
+  adds a third action. At large type sizes, use two rows of Activity
+  filters for a Family household so **Assigned** stays on one line.
+- **State recovery.** Test a keyboard, a modal and an external shortcut
+  together. A suspended screen can miss a focus or keyboard event. On
+  return, restore the tab bar and recheck payment history before reporting
+  that an agenda is empty. Preserve the ability to retry.
+
+### Design principles
 
 Prioritize the first session, a useful weekly check-in and explicit consent
 before financial data becomes visible to Family. A reader should be able to
@@ -23,6 +49,9 @@ verification. [Product and design review](PRODUCT_REVIEW.md)
 - Let people practice on the signed-out web page. Categorize a sample
   purchase, mark a bill paid or change a savings contribution and see the
   result. The resettable preview uses the same fictional household.
+  Keep the original 30-day window while the reader browses dates. Show
+  the number and value of paid bills alongside the remaining amount.
+  Label each payment in text so the segmented meter is optional.
   [Landing page plan](LANDING_PAGE_EVOLUTION_PLAN.md)
 - Offer manual entry and Plaid as distinct ways to add an account. Budget can
   start with a monthly cap or category limit before any account exists.
@@ -111,7 +140,7 @@ An off switch needs a visible outline or track in both themes.
 
 ### Browser review and responsive behavior
 
-At `67075b1`, the manual account type grid used three columns at wide
+In the browser, the manual account type grid used three columns at wide
 width, two at 390px and one at 320px. It uses the available space inside the
 form and the effective text size. Browser checks confirmed the private default,
 named Family consent and removal of the sharing confirmation on switching back

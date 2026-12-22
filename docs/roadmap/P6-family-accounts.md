@@ -56,7 +56,7 @@ can share after reviewing what a future member would see.
 Returning to private clears the confirmation. A membership change requires a
 fresh review. The creation RPC checks the reviewed membership at the write.
 Apply `20261221046400` before enabling the updated shared-creation flow.
-At `67075b1`, browser verification covered the manual account’s private
+Browser verification covered the manual account’s private
 default, named audience and clearing the review on switching back.
 
 ### Family goals

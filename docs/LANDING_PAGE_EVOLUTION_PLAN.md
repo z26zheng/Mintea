@@ -1,11 +1,11 @@
 # Mintea Landing Page Evolution Plan
 
-Updated December 21, 2026 · [Product review](PRODUCT_REVIEW.md)
+Updated December 22, 2026 · [Product review](PRODUCT_REVIEW.md)
 
 ## Current implementation
 
-The local homepage puts sign-in, free signup and a working demo on the first screen.
-The preceding July release remains the production baseline. The demo at
+The configured homepage puts sign-in, free signup and a working demo on the first screen.
+The hosted site still served the August build at the December review. The demo at
 `/preview` uses fictional balances, purchases, scheduled bills and savings goals
 dated June 20, 2026. It has no bank or data-writing actions. Changes are held in
 memory until the preview is closed or reset.
@@ -55,12 +55,13 @@ Check signed-out home, the resettable preview and a direct private link.
 A failed initial script leaves a visible reload path. If one page fails
 later, other tabs retain their mounted forms until a full reload.
 
-In two local production-format exports, JavaScript referenced by
-`index.html` fell from 5,457,630 bytes at `8e743a2` to 3,049,154 at
-`2bb5b09`. Compressing each file with gzip level 6 gave totals of
-1,415,592 and 808,119 bytes respectively. The latter build has 48 deferred
-files. These measurements exclude additional page downloads, images, fonts
-and styles. Measure the full visit on a throttled connection after staging.
+In local production-format exports before and after deferred page loading,
+JavaScript referenced by `index.html` fell from 5,457,630 to 2,725,531 bytes.
+Compressing each file with gzip level 6 gave totals of
+1,415,592 and 710,220 bytes respectively. The December 22 build has 50
+deferred scripts and loads one icon font, down from 19. These measurements
+exclude additional page downloads, images, fonts and styles. Measure the
+full visit on a throttled connection after deployment.
 
 ### Native handoff
 
@@ -73,11 +74,26 @@ on each mobile platform.
 
 ### Preview without a backend
 
-When the app has no client configuration, the welcome screen offers the
-sample household directly. Private routes return to welcome. Expo
-development builds also include setup help. In the production web bundle,
-opening a private link, entering the demo, changing a category, exiting and
-starting again restored the original fictional balance and budget.
+Release previews use the full homepage, sample balance chart, interactive
+features and tour. Only the configured app offers account creation and
+sign-in. In the preview, Help, the sample and its own FAQ stay available.
+Private routes return to welcome. A local Expo development build with no
+configuration offers setup instructions.
+
+At 1,440, 390 and 320 pixels the preview stayed within the viewport.
+**Take a tour** opened the three sample tasks. Choosing the receipt opened
+the correct $86.42 purchase. Adding it to Groceries left $781.90 in June.
+Exit returned to the homepage. In the calendar, marking Radio Wave paid
+changed the June 22 marker and reduced the 30-day total from $1,935.98 to
+$1,920.99. Returning from July kept the paid state. Clearing the check
+and resetting the demo each restored the original total.
+
+Within the demo, Back and Forward kept the payment. **Exit demo** cleared
+it even when Back reopened a retained preview page. In the configured
+build, **Start free** opened account creation and pressing Enter on
+**Sign in** opened the sign-in form. Both returned to zero of four paid
+when going back. Opening an account link in a new tab keeps the original
+sample open.
 
 ### Artwork
 

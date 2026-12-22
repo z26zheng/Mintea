@@ -32,8 +32,15 @@ Eligible shared accounts offer a read-only return journal to other members.
   members. Removed or hidden accounts are left out of the portfolio.
 - **Implemented locally** — an owner can import positions from CSV. Map
   the columns and inspect every row before confirming the accepted records.
-  The preview separates duplicates, conflicts and invalid rows. The
-  confirmation is atomic and a retry preserves the original result.
+  Unique headings such as **Unit price (USD)** or **Total cost basis ($)**
+  map automatically. Competing price columns need an explicit choice.
+  Escape or Android Back closes a column chooser first. Leaving a loaded
+  file asks for confirmation. **Keep editing** retains the current review.
+  The preview separates duplicates, conflicts and invalid rows. Check
+  the currency in the file and in the mapped price and cost basis headings.
+  A conflicting currency code or symbol blocks that row. An empty optional
+  cost basis stays unknown. Mintea does not convert imported prices.
+  The confirmation is atomic and a retry preserves the original result.
   Recorded account balances are unchanged. Use `20261221012900` and
   `20261221013410` together for the import and its retry records.
 - **Implemented** — security names, optional tickers, asset classes, and quantities

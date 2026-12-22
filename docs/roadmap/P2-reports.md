@@ -37,8 +37,9 @@ period still lets the reader switch analysis views. Save and Share hold the
 reviewed settings through verification.
 
 In **Posted cash movements**, match the numbered ends of the bands to the
-inflow and outflow rows. Open a row to see its posted transactions.
-Surplus and shortfall are balancing amounts without their own ledger rows.
+inflow and outflow rows. On a narrow screen the selected group's detail
+appears below the diagram. Open the corresponding row for the same evidence
+using a keyboard or screen reader.
 
 The Sankey explains gross movements. For $100 income, $20 of reversed income,
 $50 spending and a $10 refund, gross inflows are $110 and outflows are $70.
@@ -211,7 +212,14 @@ filters in Reports to ask about another scope.
 
 ### CSV import
 
-Users choose a file and destination account, then review new rows, exact and
+Open **Import** in Transactions. Choose the source when a statement
+contains multiple accounts. For a walkthrough of Monarch Money, Rocket
+Money, Mint and other files, see [Connectivity](P8-connectivity.md).
+The optional category review uses existing categories in the active
+household. Imported labels alone cannot create a category, share notes or
+attach tags. If a category or household changes, review the file again.
+
+Choose a file and destination account, then review new rows, exact and
 possible matches, and skipped rows. The preview lists the source
 line and reason for each skipped row. Money in, money out, and net show the
 exact amounts that will post in the destination currency. Imported transactions
@@ -242,7 +250,9 @@ allocations do not stand in for posted statement transactions.
 
 The destination account supplies the currency. The importer skips currency
 mismatches, pending source transactions, and split allocations. A CSV with
-multiple source account IDs must be filtered to one account before importing.
+multiple source accounts requires one source per import. For ambiguous values,
+change the mapping or split the file by account. When amounts include explicit
+currencies, check both the source headings and the cells.
 
 Preview and commit use the same account-scoped matcher. A commit locks the
 account, rechecks the reviewed matches, and writes the approved rows together.
