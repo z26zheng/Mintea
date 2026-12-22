@@ -6,14 +6,15 @@ import {
   PLAN_CURRENCY, MAX_CASH_FLOW_SCENARIOS, MAX_CASH_FLOW_SCENARIO_NAME,
   anchorScenarioCostMonth,
   buildGroupTypeByCategoryId, cashFlowCostMonth, completedPlanningMonths, fetchReportPeriod,
-  formatBudgetAmount, formatMoney, formatMonthLabel, monthlyTrend,
-  planningMonth, planningMonthEnd, projectCashFlow, reviewPlanningBaseline,
+  formatBudgetAmount, formatMoney, formatMonthLabel, planningMonth, planningMonthEnd,
+  projectCashFlow, reportActivityTrend, reviewPlanningBaseline, summarizeUncategorizedInflows,
   type CashFlowAssumptions, type SavedCashFlowScenario,
 } from '@mintea/core';
 
 import { usePlanAccounts } from './usePlanAccounts';
 import { scopedPlanEntries } from './planDataScope';
 import { Button, Card, Field, Money, SegmentedControl } from '../ui';
+import { UncategorizedIncomeReview } from '../UncategorizedIncomeReview';
 import { CashFlowComparison, ScenarioChoices } from './CashFlowComparison';
 import { MoneyField, PlanFigure, PlanHeading, readPlanMoney } from './fields';
 
@@ -107,15 +108,20 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
   });
-  const baselineReview = useMemo(() => {
+  const recentActivity = useMemo(() => {
     if (!access.householdId || !access.accounts || access.paused || recent.isError || recent.isPaused || !recent.data || recent.data.truncated) return null;
     const { transactions, categories, groups } = recent.data;
-    return reviewPlanningBaseline(monthlyTrend(
+    const { points, activity } = reportActivityTrend(
       scopedPlanEntries(transactions, { householdId: access.householdId, currency: PLAN_CURRENCY, accountIds }),
       buildGroupTypeByCategoryId(categories, groups),
-      monthKeys,
-    ));
-  }, [recent.data, recent.isError, recent.isPaused, monthKeys, access.accounts, access.householdId, access.paused, accountIds]);
+      { start, end },
+    );
+    return {
+      baseline: reviewPlanningBaseline(points),
+      inflows: summarizeUncategorizedInflows([...activity.values()].flatMap(({ income }) => income)),
+    };
+  }, [recent.data, recent.isError, recent.isPaused, start, end, access.accounts, access.householdId, access.paused, accountIds]);
+  const baselineReview = recentActivity?.baseline;
   const baseline = baselineReview?.kind === 'ready' ? baselineReview.baseline : null;
   const baselineUnavailable = baselineReview && baselineReview.kind !== 'ready' ? BASELINE_UNAVAILABLE[baselineReview.kind]
     : access.error || access.paused || recent.isError || recent.isPaused || recent.data?.truncated
@@ -141,6 +147,10 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
   const recentChecking = access.checking || (Boolean(accountKey) && (recent.isPending || recent.isFetching));
   const completeBaseline = !recentChecking ? baseline : null;
   const selectedRecent = useRecent && completeBaseline !== null;
+  const incomeReview = active && completeBaseline && recentActivity ? (
+    <UncategorizedIncomeReview key={JSON.stringify([accountKey, start, end])}
+      evidence={recentActivity.inflows} currency={PLAN_CURRENCY} range={{ start, end }} />
+  ) : null;
   const income = draft.income ?? (baseline ? formatBudgetAmount(baseline.incomeCents) : '');
   const spending = draft.spending ?? (baseline ? formatBudgetAmount(baseline.spendingCents) : '');
   const { name } = draft;
@@ -244,7 +254,7 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
       ) : <CashFlowComparison today={today} primary={primary} alternative={alternative}
         baseline={selectedRecent ? completeBaseline : primary.assumptions}
         recentDates={completeBaseline ? `${formatMonthLabel(start)} – ${formatMonthLabel(end)}` : null}
-        useRecent={selectedRecent} setUseRecent={setUseRecent} />}
+        useRecent={selectedRecent} setUseRecent={setUseRecent} recentIncomeReview={incomeReview} />}
     </View>
   );
 
@@ -261,9 +271,10 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
         <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
           <Text className={DETAIL}>
             {recentChecking ? 'Checking the last three completed months for a recent average…'
-              : baseline ? `Recent average uses posted activity from ${formatMonthLabel(start)} through ${formatMonthLabel(end)} across accounts you can see.`
+              : baseline ? `Recent average uses posted USD activity in visible accounts from ${formatMonthLabel(start)} through ${formatMonthLabel(end)}.`
                 : `${baselineUnavailable} Enter your usual monthly amounts below.`}
           </Text>
+          {incomeReview}
           {completeBaseline && (draft.income !== null || draft.spending !== null) ? (
             <Button label="Use recent average" variant="secondary" className="self-start" disabled={saving} onPress={() => {
               setDraft((previous) => ({ ...previous, income: null, spending: null }));

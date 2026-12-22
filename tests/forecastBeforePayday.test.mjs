@@ -6,13 +6,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
-import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { formatBudgetAmount, parseBudgetAmount } from '../packages/core/src/domain/budget.ts';
 import { forecastLimitations } from '../apps/mintea/components/planning/forecastScope.ts';
 import { decimalFormAmount } from '../apps/mintea/lib/formKeyboard.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
-import { buildGroupTypeByCategoryId, monthlyTrend } from '../packages/core/src/domain/reports.ts';
+import { buildGroupTypeByCategoryId, reportActivityTrend, summarizeUncategorizedInflows } from '../packages/core/src/domain/reports.ts';
 import { scopedPlanEntries } from '../apps/mintea/components/planning/planDataScope.ts';
 
 const require = createRequire(import.meta.url);
@@ -152,35 +152,51 @@ test('each reason for withholding the purchase or payday comparison explains wha
   assert.match(forecastLimitations({ ...ok, unassignedBills: 2, overdue: 3 }).join(' '), /2 bills.*3 overdue payments/);
 });
 
-test('monthly scenarios explain a net expense credit without treating it as missing history', () => {
+test('monthly scenarios distinguish a net expense credit and show the exact inflows in a usable recent average', () => {
   const group = { id: 'expenses', type: 'expense' };
   const category = { id: 'shopping', group_id: group.id };
-  const transactions = [
+  let transactions = [
     ['2026-09-12', -1000], ['2026-10-15', 10000], ['2026-11-19', -1000],
   ].map(([date, amount_cents]) => ({
     id: date, date, amount_cents, account_id: 'checking', household_id: 'home', currency: 'USD',
     category_id: category.id, category, is_pending: false, is_hidden: false, has_splits: false,
   }));
   const renderChildren = ({ children }) => createElement('div', {}, children);
+  const reviews = [];
   const { CashFlowPlan } = load('CashFlowPlan.tsx', {
-    '@mintea/core': { ...planning, buildGroupTypeByCategoryId, monthlyTrend, formatBudgetAmount, formatMoney },
+    '@mintea/core': { ...planning, buildGroupTypeByCategoryId, reportActivityTrend, summarizeUncategorizedInflows,
+      formatBudgetAmount, formatMoney, formatMonthLabel },
     'expo-crypto': {},
     'react-native': { Text: renderChildren, View: renderChildren },
     '@tanstack/react-query': { useQuery: () => ({ data: { transactions, categories: [category], groups: [group] } }) },
     './usePlanAccounts': { usePlanAccounts: () => ({ householdId: 'home', userId: 'reader', accounts: [{ id: 'checking' }] }) },
     './planDataScope': { scopedPlanEntries },
     './CashFlowComparison': {},
+    '../UncategorizedIncomeReview': { UncategorizedIncomeReview: (props) => { reviews.push(props); return null; } },
     '../ui': { Button: () => null, Card: renderChildren, Field: () => null, SegmentedControl: () => null },
     './fields': {
       PlanHeading: ({ title }) => title,
+      PlanFigure: ({ cents }) => formatMoney(cents),
       MoneyField: ({ label, value }) => createElement('input', { 'aria-label': label, defaultValue: value }),
       readPlanMoney: (value) => value === '' ? null : parseBudgetAmount(value),
     },
   });
-  const html = renderToStaticMarkup(createElement(CashFlowPlan, { active: true, today: '2026-12-21', scenarios: [], canKeep: true }));
+  const render = () => renderToStaticMarkup(createElement(CashFlowPlan, { active: true, today: '2026-12-21', scenarios: [], canKeep: true }));
+  const html = render();
   assert.match(html, /Expense credits exceeded spending over the last three completed months/);
   assert.match(html, /aria-label="Usual monthly spending"/);
   assert.doesNotMatch(html, /recent average needs posted activity/);
+  assert.deepEqual(reviews, []);
+
+  const correction = { ...transactions[1], id: 'uncategorized', amount_cents: 300, category_id: null, category: null };
+  transactions = [transactions[0], correction, transactions[2],
+    { ...correction, id: 'current-month', date: '2026-12-01' }, { ...correction, id: 'foreign', currency: 'CAD' },
+    { ...correction, id: 'other-account', account_id: 'savings' }, { ...correction, id: 'pending', is_pending: true }];
+  const withAverage = render();
+  assert.match(withAverage, /Recent average uses posted USD activity in visible accounts from Sep 2026 through Nov 2026/);
+  assert.match(withAverage, /aria-label="Usual monthly income" value="1\.00"/);
+  assert.deepEqual(reviews, [{ currency: 'USD', range: { start: '2026-09-01', end: '2026-11-30' },
+    evidence: { amountCents: 300, entries: [correction] } }]);
 });
 
 test('partial cash never promises a safe closing balance and preserves the projected amount', () => {

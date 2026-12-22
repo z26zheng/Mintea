@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Path } from 'react-native-svg';
@@ -88,8 +89,9 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
   );
 }
 
-export function CashSnapshot({ month, report, currency, onPress, variant = 'preview', navigationHint = 'Opens this month in Reports' }: {
+export function CashSnapshot({ month, report, currency, onPress, variant = 'preview', incomeReview, navigationHint = 'Opens this month in Reports' }: {
   month: string; report: PeriodSummary; currency: string; onPress?: (event: GestureResponderEvent) => void; variant?: 'overview' | 'preview'; navigationHint?: string;
+  incomeReview?: ReactNode;
 }) {
   const { colors } = useTheme();
   const Surface = onPress ? Pressable : View;
@@ -168,6 +170,7 @@ export function CashSnapshot({ month, report, currency, onPress, variant = 'prev
           </View>
         ) : <Text className="py-5 text-sm leading-5 text-ink-500 dark:text-ink-400">No posted income or spending yet. Pending charges and transfers stay out of these totals.</Text>}
       </Surface>
+      {incomeReview}
     </Card>
   );
 }

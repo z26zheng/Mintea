@@ -34,6 +34,7 @@ import {
   reportableTransactions,
   summarizePeriod,
   summarizeReportActivity,
+  summarizeUncategorizedInflows,
   validateReportDateSelection,
   type DateRange,
   type ProfileRow,
@@ -58,6 +59,7 @@ import { ReportSummary, type ReportComparisonStatus } from '../../components/rep
 import { ReportTrends } from '../../components/reports/ReportTrends';
 import { ReportBreakdown } from '../../components/reports/ReportBreakdown';
 import { ReportImageAction } from '../../components/reports/ReportImageAction';
+import { UncategorizedIncomeReview } from '../../components/UncategorizedIncomeReview';
 
 type ReportAnalysis = 'flow' | 'trend' | 'calendar' | 'business';
 
@@ -415,8 +417,9 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
       : grouping === 'merchant' ? breakdownByMerchant(matches, types)
         : grouping === 'account' ? breakdownByAccount(matches, types)
           : breakdownByGroup(matches, categories, groups);
+    const { summary, activity } = summarizeReportActivity(matches, types);
     return {
-      ...summarizeReportActivity(matches, types),
+      summary, activity, inflows: summarizeUncategorizedInflows(activity.income),
       trend: reportAnalysis === 'trend' ? reportActivityTrend(matches, types, bounds.current) : null,
       flow: reportAnalysis === 'flow' ? buildReportCashFlow(matches, categories, groups, grouping) : null,
       calendar: reportAnalysis === 'calendar' ? reportSpendingByDay(matches, types, bounds.current) : null,
@@ -739,6 +742,8 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                   currency={currency}
                   comparisonStatus={comparisonStatus}
                   retryComparison={() => { void previous.refetch(); }}
+                  incomeReview={<UncategorizedIncomeReview evidence={report.inflows} currency={currency}
+                    range={bounds.current} period={report.summary} className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-5" />}
                 />
               ) : null}
               {reportAnalysis === 'flow' ? (

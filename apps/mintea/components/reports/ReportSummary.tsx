@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { comparePeriods, formatMoney, type DateRange, type PeriodSummary, type ReportActivity } from '@mintea/core';
 
@@ -48,7 +48,7 @@ const comparisonStatusText: Partial<Record<ReportComparisonStatus, string>> = {
   failed: 'Could not load the previous period.',
 };
 
-export function ReportSummary({ current, activity, previous, currentRange, previousRange, currency, comparisonStatus, retryComparison }: {
+export function ReportSummary({ current, activity, previous, currentRange, previousRange, currency, comparisonStatus, retryComparison, incomeReview }: {
   current: PeriodSummary;
   activity: ReportActivity;
   previous: PeriodSummary | null;
@@ -57,6 +57,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
   currency: string;
   comparisonStatus: ReportComparisonStatus;
   retryComparison: () => void;
+  incomeReview?: ReactNode;
 }) {
   const [width, setWidth] = useState(0);
   const { fontScale } = useWindowDimensions();
@@ -144,6 +145,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
           ) : null}
         </View>
       </View>
+      {incomeReview}
       {selected ? (
         <View nativeID={evidenceId} className="border-t border-ink-100 dark:border-ink-800">
           <View className="flex-row flex-wrap items-baseline justify-between gap-2 px-4 py-3 sm:px-5">

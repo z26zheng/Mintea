@@ -15,7 +15,7 @@ import {
   fetchFinancialChartSeries, fetchReportPeriod, formatCompactDate, formatFullDate, formatMoney, formatMonthLabel,
   formatMonthName, hydrateTransactions,
   isBudgetCategory, isManualAccountCurrency, manualActivityAccounts, profileQuery, queryKeys, reportCurrencyCode,
-  resolveRange, savingsGoalForProjection, summarizeNetWorth, summarizePeriod,
+  resolveRange, savingsGoalForProjection, summarizeNetWorth, summarizeReportActivity, summarizeUncategorizedInflows,
   transactionsQuery, type AccountRow, type ProfileRow, type RangePreset,
 } from '@mintea/core';
 
@@ -47,6 +47,7 @@ import { Activity, ComingUp } from '../../components/overview/Activity';
 import { RefreshFeedback, useAccountRefresh } from '../../components/AccountRefresh';
 import { PlaidConnectionFeedback } from '../../components/PlaidConnectOptions';
 import { AccountSetupCard } from '../../components/overview/Welcome';
+import { UncategorizedIncomeReview } from '../../components/UncategorizedIncomeReview';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
@@ -227,12 +228,12 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     const eligible = new Set(all.filter((c) => c.household_id === household && isBudgetCategory(c, types.get(c.id) ?? '')).map((c) => c.id));
     const scoped = transactions.filter((row) => reportCurrencyCode(row.currency) === currency && row.household_id === household && monthlyAccounts.has(row.account_id));
     const activity = breakdownByCategory(scoped, types);
-    const report = summarizePeriod(scoped, types);
+    const { summary: report, activity: reportActivity } = summarizeReportActivity(scoped, types);
     const budget = currency === BUDGET_CURRENCY ? monthlyBudget({
       month, eligible, capCents: monthCap.data?.cap_cents ?? null,
       plans: plans.data ?? [], targets: targets.data ?? [], activity: activity.rows,
     }) : null;
-    return { budget, report, spending: activity.rows };
+    return { budget, report, inflows: summarizeUncategorizedInflows(reportActivity.income), spending: activity.rows };
   }, [monthlyAccounts, household, currency, month, period.data, plans.data, monthCap.data, targets.data]);
 
   const reviewQueue = () => router.navigate({ pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
@@ -324,7 +325,12 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         <Button label="Review limits" variant="secondary" onPress={budget} />
       </Card>
     )),
-    cash: periodFallback ?? (monthly && <CashSnapshot variant="overview" report={monthly.report} month={monthName} currency={currency} onPress={reports} />),
+    cash: periodFallback ?? (monthly && <CashSnapshot variant="overview" report={monthly.report} month={monthName} currency={currency} onPress={reports}
+      incomeReview={details ? (
+        <UncategorizedIncomeReview key={JSON.stringify([monthlyAccountKey, currency, month, today])}
+          evidence={monthly.inflows} currency={currency} range={{ start: month, end: today }} period={monthly.report}
+          className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-6" />
+      ) : null} />),
     activity: (
       <Activity rows={rows} today={today} onAll={!activityFailed && rows.length > 0 ? activity : undefined}
         heading={activityHeading} onRow={(id, opener) => open({ pathname: '/transaction/[id]', params: { id } },

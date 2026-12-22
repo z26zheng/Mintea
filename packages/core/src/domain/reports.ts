@@ -188,6 +188,22 @@ function finishPeriod(total: ReturnType<typeof emptyPeriod>): PeriodSummary {
 
 export type ReportActivity = { income: TransactionView[]; spending: TransactionView[] };
 
+/** Isolate positive uncategorized entries from the already-classified income side of a report. */
+export function summarizeUncategorizedInflows(income: readonly TransactionView[]) {
+  const entries: TransactionView[] = [];
+  let total: ExactAmount = 0n;
+  for (const row of income) {
+    if (row.amount_cents > 0 && isUncategorized(row)) {
+      entries.push(row);
+      total = addReportAmount(total, row.amount_cents);
+    }
+  }
+  entries.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+  return { entries, amountCents: reportInteger(total) };
+}
+
+export type UncategorizedInflowEvidence = ReturnType<typeof summarizeUncategorizedInflows>;
+
 export function summarizePeriod(
   transactions: TransactionView[],
   groupTypeByCategoryId: ReadonlyMap<string, string>,

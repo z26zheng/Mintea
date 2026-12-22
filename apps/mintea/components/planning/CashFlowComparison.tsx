@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import {
   cashFlowCostMonth, compareCashFlowScenarios, formatMoney, formatMonthLabel, type CashFlowBaseline,
@@ -81,7 +81,7 @@ function FlowBreakdown({ name, line }: { name: string; line: CashFlowLine }) {
   );
 }
 
-export function CashFlowComparison({ today, primary, alternative, baseline, recentDates, useRecent, setUseRecent }: {
+export function CashFlowComparison({ today, primary, alternative, baseline, recentDates, useRecent, setUseRecent, recentIncomeReview }: {
   today: string;
   primary: SavedCashFlowScenario;
   alternative: SavedCashFlowScenario | null;
@@ -89,6 +89,7 @@ export function CashFlowComparison({ today, primary, alternative, baseline, rece
   recentDates: string | null;
   useRecent: boolean;
   setUseRecent: (value: boolean) => void;
+  recentIncomeReview?: ReactNode;
 }) {
   const [chosenMonth, setChosenMonth] = useState<string | null>(null);
   const comparison = compareCashFlowScenarios(today, baseline, primary.assumptions, alternative?.assumptions ?? null);
@@ -121,6 +122,7 @@ export function CashFlowComparison({ today, primary, alternative, baseline, rece
           <Button label={useRecent ? 'Use Scenario A baseline' : 'Use recent average'} variant="secondary" onPress={() => setUseRecent(!useRecent)} />
         ) : null}
       </View>
+      {useRecent ? recentIncomeReview : null}
       <View className="flex-row flex-wrap gap-2">
         <ResultTile name={baselineLabel} amount={baselineTotalCents} detail={useRecent ? recentDates ?? undefined : undefined} index={0} />
         <ResultTile name={primary.name} amount={primaryTotalCents} difference={primaryDifferenceCents} deficits={primaryDeficitMonths} detail={costNote(primary)} index={1} />

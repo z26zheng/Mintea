@@ -12,6 +12,8 @@ import {
   monthlyTrend,
   reportableTransactions,
   summarizePeriod,
+  summarizeReportActivity,
+  summarizeUncategorizedInflows,
 } from '../packages/core/src/domain/reports.ts';
 
 const GROUPS = [
@@ -233,10 +235,11 @@ test('uncategorized activity uses sign, including the seeded Uncategorized categ
     tx({ category: uncategorized, amount_cents: -1_000 }),
     tx({ category: uncategorized, amount_cents: 40_000 }),
   ];
-  const summary = summarizePeriod(transactions, types);
+  const { summary, activity } = summarizeReportActivity(transactions, types);
   const spending = breakdownByCategory(transactions, types);
   assert.equal(summary.incomeCents, 40_000);
   assert.equal(summary.spendingCents, 3_000);
+  assert.deepEqual(summarizeUncategorizedInflows(activity.income), { amountCents: 40_000, entries: [transactions[2]] });
   assert.equal(spending.rows[0].id, 'uncategorized');
   assert.equal(spending.rows[0].transactionCount, 2);
   assert.equal(spending.totalCents, summary.spendingCents);

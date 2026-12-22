@@ -743,6 +743,29 @@ test('summary pairs each exact current and prior amount at phone width and prese
   assert.doesNotMatch(render({ ...props, comparisonStatus: 'partial' }).text, /Previous period 2026-11-01/);
 });
 
+test('income disclosure explains the exact denominator and opens only the scoped entries', () => {
+  const { render } = reportComponent('../apps/mintea/components/UncategorizedIncomeReview.tsx', 'UncategorizedIncomeReview', {
+    '@mintea/core': { formatMoney, formatFullDate: String }, './SpendingTransactions': { SpendingTransactions: 'SpendingTransactions' },
+  });
+  const evidence = { amountCents: 1, entries: [{ id: 'uncategorized-cent' }] };
+  const range = { start: '2026-12-01', end: '2026-12-20' };
+  const props = { currency: 'USD', range, evidence,
+    period: { netCents: -999, incomeCents: 1, spendingCents: 1000, savingsRate: -999, countedTransactions: 3 } };
+  const closed = render(props);
+  assert.match(closed.text, /\$0\.01 in uncategorized inflows counted toward net income\. The savings rate divides net cash flow by \$0\.01 in net income/);
+  assert.equal(closed.find('SpendingTransactions'), undefined);
+  const review = closed.find('Pressable', 'Review uncategorized inflows');
+  assert.equal(review['aria-expanded'], false);
+  review.onPress();
+  const opened = render(props);
+  assert.equal(opened.find('Pressable', 'Hide uncategorized inflows')['aria-expanded'], true);
+  assert.match(opened.text, /1 posted entry · 2026-12-01 through 2026-12-20 · USD/);
+  assert.deepEqual(opened.find('SpendingTransactions').transactions, evidence.entries);
+  assert.equal(render({ ...props, evidence: { entries: [], amountCents: 0 } }).find('Pressable'), undefined);
+  assert.doesNotMatch(render({ ...props, period: { ...props.period, incomeCents: 0, savingsRate: null } }).text, /The savings rate divides/);
+  assert.match(render({ ...props, period: undefined }).text, /counted toward the recent income average/);
+});
+
 test('trend chart, date steps and supporting entries share a selected bucket and metric', () => {
   const { render } = reportComponent('../apps/mintea/components/reports/ReportTrends.tsx', 'ReportTrends', {
     '@mintea/core': { formatMoney, reportTrendPointRange: (date) => ({ start: date, end: date }) },

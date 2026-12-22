@@ -16,6 +16,7 @@ import {
   reportPeriodBounds,
   summarizePeriod,
   summarizeReportActivity,
+  summarizeUncategorizedInflows,
   validateReportDateSelection,
 } from '../packages/core/src/domain/reports.ts';
 
@@ -120,6 +121,33 @@ test('currency and category filters leave Uncategorized, refunds and other curre
   );
   assert.equal(reportCurrencyCode(' CAD '), 'CAD');
   assert.equal(reportCurrencyCode('USD/EUR'), null);
+});
+
+test('uncategorized income evidence uses the exact scoped inflows without changing the rate', () => {
+  const tagged = { household_id: 'home', merchant_id: merchant, tags: [{ id: tag }] };
+  const uncategorized = { ...tagged, category: null, category_id: null, amount_cents: 1 };
+  const unknown = { ...uncategorized, category: { id: category, system_key: 'uncategorized' }, category_id: category };
+  const rows = [
+    entry('one-cent', uncategorized),
+    entry('spending', { ...tagged, amount_cents: -1100 }),
+    entry('expense-credit', { ...tagged, amount_cents: 100 }),
+    entry('pending', { ...unknown, is_pending: true }),
+    entry('hidden', { ...unknown, is_hidden: true }),
+    entry('transfer', { ...unknown, transfer_pair_id: 'linked' }),
+    entry('other-currency', { ...unknown, currency: 'CAD' }),
+    entry('other-account', { ...unknown, account_id: former }),
+    entry('other-household', { ...unknown, household_id: 'elsewhere' }),
+    entry('other-merchant', { ...unknown, merchant_id: otherMerchant }),
+    entry('other-tag', { ...unknown, tags: [] }),
+  ];
+  const filters = { ...EMPTY_REPORT_FILTERS, accountIds: [account], merchantIds: [merchant], tagIds: [tag] };
+  const matches = filterReportTransactions(rows, groupTypes, filters, 'USD', new Set([account, former]), 'home');
+  const { summary, activity } = summarizeReportActivity(matches, groupTypes);
+  assert.deepEqual(summary, { incomeCents: 1, spendingCents: 1000, netCents: -999, savingsRate: -999, countedTransactions: 3 });
+  assert.deepEqual(summarizeUncategorizedInflows(activity.income), { amountCents: 1, entries: [rows[0]] });
+  const expensesOnly = filterReportTransactions(rows, groupTypes, { ...filters, categoryIds: [category] }, 'USD', new Set([account]), 'home');
+  assert.deepEqual(summarizeUncategorizedInflows(summarizeReportActivity(expensesOnly, groupTypes).activity.income),
+    { amountCents: 0, entries: [] });
 });
 
 test('custom ranges compare equal days, and partial calendar presets match or clamp the period end', () => {

@@ -620,6 +620,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   });
   const actualActions = loadOverview('OverviewActions.tsx', shared);
   const actualActivity = loadOverview('Activity.tsx', { ...shared, '../ActivityGlyph': { ActivityGlyph: empty } });
+  const incomeReview = loadOverview('../UncategorizedIncomeReview.tsx', {
+    '@mintea/core': core, 'react-native': native, './SpendingTransactions': { SpendingTransactions: empty },
+  });
   const breakpoints = loadOverview('../../lib/breakpoints.ts', shared);
   let hideDetails = false;
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
@@ -644,6 +647,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
     '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: () => 'Balance chart' },
     '../../components/overview/MonthlyCards': monthly,
+    '../../components/UncategorizedIncomeReview': incomeReview,
     '../../components/overview/Activity': { Activity: actualActivity.Activity, ComingUp: empty },
     '../../components/AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
@@ -710,6 +714,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   reads.reports = successful({ transactions: [purchase], categories: [], groups: [] });
   const posted = render();
   assert.match(posted, /December budget.*\$137\.25.*\$12\.75 spent.*December cash flow.*Posted entries1/);
+  assert.doesNotMatch(posted, /Review uncategorized inflows/);
+  const unclassified = { ...purchase, id: 'inflow', category: null, category_id: null, amount_cents: 1 };
+  reads.reports = successful({ transactions: [purchase, unclassified], categories: [], groups: [] });
+  assert.match(render(), /Savings rate-127,400%.*\$0\.01 in uncategorized inflows counted toward net income.*\$0\.01 in net income.*Review uncategorized inflows/);
   assert.ok(actions.has('Add transaction'));
   assert.ok(!actions.has('Add your first transaction'));
   width = 320;
@@ -719,7 +727,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   actions.get('Hide overview details')();
   const privateOverview = render();
   assert.match(privateOverview, /Search<\/button>.*Show overview details.*Edit overview.*Refresh overview/);
-  assert.doesNotMatch(privateOverview, /AddThis week/);
+  assert.doesNotMatch(privateOverview, /AddThis week|\$0\.01|Review uncategorized inflows/);
   assert.equal(focused.at(-1), 'Show overview details');
   actions.get('Show overview details')();
   render();
