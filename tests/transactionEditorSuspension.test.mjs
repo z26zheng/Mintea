@@ -11,7 +11,8 @@ import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as editor from '../packages/core/src/domain/transactionEditor.ts';
 
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
-  canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {} } = {}) {
+  canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
+  moveTarget = false, moveError } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -20,6 +21,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const opened = [];
   const removals = [];
   const undos = [];
+  const moves = [];
   const dismissed = [];
   const mutations = [];
   let pendingAction;
@@ -56,10 +58,16 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   };
   const node = (type, props) => ({ type, props });
   const query = () => ({ queryKey: [] });
-  const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner, visibility }];
+  const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner, visibility,
+    type: 'depository', is_manual: moveTarget, updated_at: 'source-revision' }];
+  if (moveTarget) accountRows.push({ id: 'wallet', name: 'Wallet', owner_user_id: accountOwner, visibility: 'private',
+    type: 'depository', is_manual: true, updated_at: 'destination-revision' });
+  const targets = moveTarget ? [{ source_id: 'checking', source_revision: 'source-revision',
+    destination_id: 'wallet', destination_revision: 'destination-revision' }] : [];
+  let latest = initial;
   const editorResult = () => ({
     isSuccess: !unavailable, isError: unavailable, isFetchedAfterMount: true,
-    data: unavailable ? undefined : initial, refetch: async () => editorResult(),
+    data: unavailable ? undefined : latest, refetch: async () => editorResult(),
   });
   const navigation = {
     isFocused: () => true,
@@ -82,12 +90,13 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       useQuery: ({ queryKey }) => queryKey[1] === 'editor' ? editorResult()
         : ({ isSuccess: true, ...(queryKey[0] === 'transaction-removal-preview' ? previewStatus : {}),
           data: queryKey[0] === 'accounts' ? accountRows
+          : queryKey[0] === 'transaction-move-preview' ? targets
           : queryKey[0] === 'transaction-removal-preview' ? {
             rows: [{ id: initial.transaction.id, updated_at: initial.transaction.updated_at }],
             undoAccountRevision: canUndoRemoval ? 'account-revision' : null, ...preview,
           } : [] }),
       useQueryClient: () => ({
-        getQueryData: () => initial, cancelQueries: async () => {}, setQueryData() {}, invalidateQueries: async () => {},
+        getQueryData: () => latest, cancelQueries: async () => {}, setQueryData() {}, invalidateQueries: async () => {},
       }),
       useMutation: (options) => {
         const index = mutationIndex++;
@@ -133,6 +142,13 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         unavailable = false;
         if (loseUndoResponse) throw new Error('Connection lost');
       },
+      moveManualTransaction: async (_client, request) => {
+        moves.push(request);
+        if (moves.length === 1 && moveError) throw moveError;
+        latest = { ...latest, transaction: { ...latest.transaction, account_id: request.target.destination_id,
+          updated_at: 'moved-revision' } };
+        return request.id;
+      },
     },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
@@ -166,6 +182,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     opened,
     removals,
     undos,
+    moves,
     dismissed,
     finishAction: () => pendingAction,
     setMotionAllowed(value) { motionAllowed = value; },
@@ -413,6 +430,51 @@ function confirmRemoval(screen) {
   reviewRemoval(screen)('Button', (props) => props.label === 'Remove transaction' && 'loading' in props).onPress();
   return screen.finishAction();
 }
+
+function reviewMove(screen) {
+  screen.render();
+  screen.render()('SegmentedControl').onChange('actions');
+  screen.render()('Button', 'Move to another account').onPress();
+  screen.render()('LedgerActionChoice', 'Wallet').onPress();
+  return screen.render();
+}
+
+test('a manual move shows the reviewed source and destination and reopens the same transaction after saving', async () => {
+  const screen = transactionScreen({ moveTarget: true });
+  const review = reviewMove(screen);
+  assert.ok(review('Text', ({ children }) => String(children).includes('From ,Checking')));
+  assert.ok(review('Text', ({ children }) => String(children).includes('To ,Wallet')));
+  assert.deepEqual(screen.moves, []);
+  review('Button', 'Move transaction').onPress();
+  await screen.finishAction();
+  assert.deepEqual(screen.moves, [{
+    id: 'transaction', revision: 'reviewed-revision', requestId: 'fixed-removal-id',
+    target: { source_id: 'checking', source_revision: 'source-revision',
+      destination_id: 'wallet', destination_revision: 'destination-revision' },
+  }]);
+  const saved = screen.render();
+  assert.equal(saved('LedgerActionDialog'), undefined);
+  assert.ok(saved('Text', ({ children }) => String(children).startsWith('Wallet')));
+  assert.ok(saved('Text', ({ children }) => children === 'Transaction moved.'));
+});
+
+test('an unconfirmed move retries the same request and a stale move requires review', async () => {
+  const interrupted = transactionScreen({ moveTarget: true, moveError: new Error('Network lost') });
+  reviewMove(interrupted)('Button', 'Move transaction').onPress();
+  await interrupted.finishAction();
+  interrupted.render()('Button', 'Retry move').onPress();
+  await interrupted.finishAction();
+  assert.equal(interrupted.moves.length, 2);
+  assert.deepEqual(interrupted.moves[0], interrupted.moves[1]);
+
+  const stale = transactionScreen({ moveTarget: true, moveError: Object.assign(new Error('Revision changed'), { code: '40001' }) });
+  reviewMove(stale)('Button', 'Move transaction').onPress();
+  await stale.finishAction();
+  const blocked = stale.render();
+  assert.equal(blocked('Button', 'Move transaction').disabled, true);
+  assert.ok(blocked('ErrorNotice', ({ message }) => message.includes('Review the move again')).onRetry);
+  assert.equal(stale.moves.length, 1);
+});
 
 test('shared removals state who loses the entry, what happens to related rows and whether Undo is possible', () => {
   for (const preview of [{}, { splitParts: 3 }, { linked: true }]) {

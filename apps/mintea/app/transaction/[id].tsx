@@ -8,11 +8,11 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, applyReviewedTransactionAction, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
-  fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate,
+  fetchManualTransactionMoveTargets, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate,
   inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
-  parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, sameTransactionEditorSnapshot, sameTransactionTags,
+  moveManualTransaction, parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, sameTransactionEditorSnapshot, sameTransactionTags,
   saveTransactionEdit, tagsQuery, transactionQuery, transferCandidatesQuery, undoManualTransactionRemoval,
-  type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
+  type ReviewedManualTransactionMove, type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -42,7 +42,7 @@ import { TransactionReceipt } from '../../components/TransactionReceipt';
 import { transactionCategoryLabel } from '../../components/transactionPresentation';
 import { TransactionAmount } from '../../components/TransactionAmount';
 import { TransactionFormHeader } from '../../components/TransactionFormHeader';
-import { LedgerActionDialog } from '../../components/LedgerActionDialog';
+import { LedgerActionChoice, LedgerActionDialog } from '../../components/LedgerActionDialog';
 import { DialogFocusReturn } from '../../components/DialogFocusReturn';
 import { LeafContours } from '../../components/overview/MonthlyCards';
 import { FamilyTransactionAttribution } from '../../components/family/FamilyTransactionAttribution';
@@ -53,7 +53,7 @@ type EditorSection = 'details' | 'actions';
 const SECTIONS: { value: EditorSection; label: string }[] = [
   { value: 'details', label: 'Details' }, { value: 'actions', label: 'Actions' },
 ];
-type EditorDialog = 'receipt' | 'discard' | 'reload' | 'remove' | 'unlink' | 'unlink-match';
+type EditorDialog = 'receipt' | 'discard' | 'reload' | 'remove' | 'move' | 'unlink' | 'unlink-match';
 const DIRECTIONS: { value: Direction; label: string }[] = [
   { value: 'out', label: 'Money out' }, { value: 'in', label: 'Money in / refund' },
 ];
@@ -67,6 +67,7 @@ type EditorForm = { baseline: Baseline; draft: Draft };
 type SaveRequest = { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
 type RemovalRequest = { accountRevision: string; revision: string; requestId: string; startedAt: number };
 type EditorAction = ReviewedTransactionAction & { removal?: RemovalRequest };
+type MoveDecision = { request: ReviewedManualTransactionMove; source: string; destination: string };
 type RemovalOutcome =
   | { status: 'removed'; requestId: string; deadline: number }
   | { status: 'checking'; action: EditorAction; deadline: number }
@@ -229,6 +230,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const [picker, setPicker] = useState<'category' | 'tags' | 'merchant' | null>(null);
   const [section, setSection] = useState<EditorSection>('details');
   const [dialog, setDialog] = useState<EditorDialog | null>(null);
+  const [moveDecision, setMoveDecision] = useState<MoveDecision | null>(null);
   const [addReceiptOnOpen, setAddReceiptOnOpen] = useState(false);
   const [receiptSeed, setReceiptSeed] = useState<ReceiptSplitSeed>();
   const clearReceiptSeed = useCallback(() => setReceiptSeed(undefined), []);
@@ -262,12 +264,21 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     staleTime: Infinity,
     gcTime: 0,
   });
+  const moveTargets = useQuery({
+    queryKey: ['transaction-move-preview', session?.user.id, id, form?.baseline.transaction.updated_at],
+    queryFn: ({ signal }) => fetchManualTransactionMoveTargets(client, form!.baseline.transaction, signal),
+    enabled: dialog === 'move' && Boolean(form),
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
 
   function initialize(baseline: Baseline) {
     setForm({ baseline, draft: draftFrom(baseline) });
     setNewTags([]);
     setInvalidAttempts(0);
     setDialog(null);
+    setMoveDecision(null);
     setReloadError(false);
   }
 
@@ -408,6 +419,21 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     onSettled: () => { pendingOperation.current = false; },
   });
 
+  const move = useMutation({
+    networkMode: 'always',
+    gcTime: 0,
+    mutationFn: (request: ReviewedManualTransactionMove) => moveManualTransaction(client, request),
+    onSuccess: async () => {
+      setDialog(null);
+      setMoveDecision(null);
+      setUndo(null);
+      await reload(false);
+      setStatus('Transaction moved.');
+      await queryClient.invalidateQueries();
+    },
+    onSettled: () => { pendingOperation.current = false; },
+  });
+
   const undoRemoval = useMutation({
     networkMode: 'always',
     gcTime: 0,
@@ -497,7 +523,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     gcTime: 0,
     refetchOnMount: 'always',
   });
-  const pending = save.isPending || action.isPending || undoRemoval.isPending || reloading;
+  const pending = save.isPending || action.isPending || undoRemoval.isPending || move.isPending || reloading;
   const loadError = transaction.isError;
   const busy = pending || (splitOpen && !loadError);
   const receiptCategory = categories.data?.find(({ id }) => id === candidate?.category_id);
@@ -790,6 +816,23 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
 
   const account = accounts.data?.find((entry) => entry.id === record.account_id);
   const accountName = account ? accountChoiceLabel(account, accountQualifiers) : undefined;
+  const mayMove = account?.is_manual && account.visibility === 'private' && account.owner_user_id === session?.user.id
+    && !account.is_hidden && account.type !== 'real_estate' && account.type !== 'investment'
+    && !current.is_pending && !current.is_hidden && !current.plaid_transaction_id
+    && !current.parent_id && !current.has_splits && !current.transfer_pair_id;
+  const moveReviewReady = moveTargets.isSuccess && !moveTargets.isPaused && !moveTargets.isFetching &&
+    accounts.isSuccess && !accounts.isPaused && !accounts.isFetching && !accounts.isPlaceholderData;
+  const availableMoveTargets = moveReviewReady
+    ? (moveTargets.data ?? []).flatMap((target) => {
+      const destination = accounts.data?.find((entry) => entry.id === target.destination_id
+        && entry.updated_at === target.destination_revision);
+      return target.source_id === account?.id && target.source_revision === account.updated_at && destination
+        ? [{ target, label: accountChoiceLabel(destination, accountQualifiers) }] : [];
+    }) : [];
+  const moveErrorCode = (move.error as (Error & { code?: string }) | null)?.code;
+  const moveNeedsReview = Boolean(staleSnapshot || ['40001', '42501', '22023'].includes(moveErrorCode ?? '') ||
+    (moveDecision && moveReviewReady && !availableMoveTargets.some(({ target }) => target.destination_id === moveDecision.request.target.destination_id
+      && target.destination_revision === moveDecision.request.target.destination_revision)));
   const pairedAccount = accounts.data?.find((entry) => entry.id === pairedRecord?.account_id);
   const reviewedRemoval = removal.isSuccess && !removal.isPaused && !removal.isFetching ? removal.data : undefined;
 
@@ -973,8 +1016,10 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
                     disabled={busy || Boolean(current.transfer_pair_id && !original.counterpart_updated_at)}
                     onValueChange={(hidden) => change({ hidden })} trackColor={{ true: colors.accent }} />} />
               </Card>
-              {dirty ? <Text className="text-xs text-ink-600 dark:text-ink-400">Save or reset the form to match transfers, edit splits, or remove the transaction.</Text> : null}
-              <View className="self-start">
+              {dirty ? <Text className="text-xs text-ink-600 dark:text-ink-400">Save or reset the form to move or remove the transaction, match transfers, or edit splits.</Text> : null}
+              <View className="flex-row flex-wrap gap-2 self-start">
+                {mayMove ? <Button label="Move to another account" variant="secondary" disabled={busy || dirty || staleSnapshot}
+                  onPress={() => { move.reset(); setMoveDecision(null); setUpdateBlocked(null); setDialog('move'); }} /> : null}
                 <Button label="Remove transaction" variant="danger" disabled={busy || dirty} onPress={() => {
                   action.reset();
                   setRemovalAttempt((previous) => previous + 1);
@@ -1062,6 +1107,55 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
           {updateBlocked && !staleSnapshot ? <ErrorNotice message={updateBlocked} /> : null}
           <Button label="Save and unlink" disabled={staleSnapshot} onPress={() => submit(true)} />
           <Button label="Keep match" variant="ghost" onPress={() => setDialog(null)} />
+        </LedgerActionDialog>
+      ) : null}
+      {dialog === 'move' ? (
+        <LedgerActionDialog title={moveDecision ? 'Move this transaction?' : 'Choose where to move this transaction'}
+          contentKey={moveDecision ? 'review' : 'accounts'} onClose={() => { if (!pendingOperation.current) setDialog(null); }}>
+          <DialogFocusReturn />
+          {moveDecision ? (
+            <>
+              <Text className="text-sm text-ink-700 dark:text-ink-300">From {moveDecision.source}</Text>
+              <Text className="text-sm text-ink-700 dark:text-ink-300">To {moveDecision.destination}</Text>
+              <Text className="text-sm text-ink-600 dark:text-ink-400">The transaction, its tags and receipts move together. Account balances are recorded separately.</Text>
+              {moveNeedsReview ? <ErrorNotice message="This transaction or the accounts changed. Review the move again."
+                onRetry={requestReload} /> : moveTargets.isPaused || accounts.isPaused
+                ? <ErrorNotice message="Reconnect to confirm this move." />
+                : !moveReviewReady ? <Loading label="Checking account details…" />
+                : move.error ? <ErrorNotice message="Could not confirm the move. Try again to check its result." /> : null}
+              {updateBlocked && !moveNeedsReview ? <ErrorNotice message={updateBlocked} /> : null}
+              <Button label={move.error && !moveNeedsReview ? 'Retry move' : 'Move transaction'} loading={move.isPending}
+                disabled={dirty || moveNeedsReview || !moveReviewReady} onPress={() => {
+                  if (moveNeedsReview || dirty || !moveReviewReady || !form || !canCommit(form.baseline)) return;
+                  pendingOperation.current = true;
+                  setStatus(null);
+                  move.mutate(moveDecision.request);
+                }} />
+              <Button label="Choose another account" variant="secondary" disabled={busy} onPress={() => {
+                move.reset();
+                setMoveDecision(null);
+              }} />
+            </>
+          ) : (
+            <>
+              {accountName ? <Text className="text-sm text-ink-700 dark:text-ink-300">From {accountName}</Text> : null}
+              {moveTargets.isPaused || accounts.isPaused ? <ErrorNotice message="Reconnect to check where this transaction can move." />
+                : moveTargets.isError || accounts.isError ? <ErrorNotice message="Could not check eligible accounts."
+                  onRetry={() => { void accounts.refetch(); void moveTargets.refetch(); }} />
+                : moveTargets.isPending || moveTargets.isFetching || accounts.isFetching ? <Loading label="Checking eligible accounts…" />
+                : availableMoveTargets.length === 0 ? <Text className="text-sm text-ink-600 dark:text-ink-400">
+                  No eligible destination is available. Moves require a private manual account in the same currency without a matching entry.
+                </Text> : availableMoveTargets.map(({ target, label }) => (
+                  <LedgerActionChoice key={target.destination_id} label={label} disabled={busy || staleSnapshot || dirty}
+                    onPress={() => {
+                      if (!accountName || staleSnapshot || dirty || pendingOperation.current) return;
+                      setMoveDecision({ source: accountName, destination: label,
+                        request: { id, revision: current.updated_at, target, requestId: randomUUID() } });
+                    }} />
+                ))}
+            </>
+          )}
+          <Button label="Cancel move" variant="ghost" disabled={busy} onPress={() => setDialog(null)} />
         </LedgerActionDialog>
       ) : null}
       {dialog === 'remove' ? (

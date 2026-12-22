@@ -1998,6 +1998,15 @@ export type Database = {
         Args: { p_id: string; p_revision: string };
         Returns: string | null;
       };
+      preview_manual_transaction_move: {
+        Args: { p_id: string; p_revision: string };
+        Returns: { source_id: string; source_revision: string; destination_id: string; destination_revision: string }[];
+      };
+      move_manual_transaction: {
+        Args: { p_id: string; p_revision: string; p_source_id: string; p_source_revision: string;
+          p_destination_id: string; p_destination_revision: string; p_request_id: string };
+        Returns: string;
+      };
       remove_manual_transaction_with_undo: {
         Args: { p_id: string; p_revision: string; p_account_revision: string; p_request_id: string };
         Returns: { status: 'removed' | 'restored'; expires_at: string }[];

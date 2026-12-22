@@ -1,5 +1,5 @@
 import { unwrap, type MinteaClient } from './client';
-import type { TransactionRow } from '../types/database';
+import type { Database, TransactionRow } from '../types/database';
 import type { TransactionEditorContext, TransactionEditPatch } from '../domain/transactionEditor';
 
 export async function fetchTransactionEditorContext(client: MinteaClient, transactionId: string): Promise<TransactionEditorContext> {
@@ -7,6 +7,29 @@ export async function fetchTransactionEditorContext(client: MinteaClient, transa
 }
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+export type ManualTransactionMoveTarget = Database['public']['Functions']['preview_manual_transaction_move']['Returns'][number];
+export type ReviewedManualTransactionMove = {
+  id: string;
+  revision: string;
+  target: ManualTransactionMoveTarget;
+  requestId: string;
+};
+
+export async function fetchManualTransactionMoveTargets(
+  client: MinteaClient, entry: Pick<TransactionRow, 'id' | 'updated_at'>, signal: RequestSignal,
+) {
+  return unwrap(await client.rpc('preview_manual_transaction_move', {
+    p_id: entry.id, p_revision: entry.updated_at,
+  }).abortSignal(signal));
+}
+
+export async function moveManualTransaction(client: MinteaClient, move: ReviewedManualTransactionMove) {
+  return unwrap(await client.rpc('move_manual_transaction', {
+    p_id: move.id, p_revision: move.revision, p_request_id: move.requestId,
+    p_source_id: move.target.source_id, p_source_revision: move.target.source_revision,
+    p_destination_id: move.target.destination_id, p_destination_revision: move.target.destination_revision,
+  }));
+}
 
 export async function fetchTransactionEditorSnapshot(client: MinteaClient, transactionId: string, signal: RequestSignal) {
   return unwrap(await client.rpc('read_transaction_edit_snapshot', { p_transaction_id: transactionId }).abortSignal(signal).single());
