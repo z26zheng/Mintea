@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -41,20 +41,22 @@ export function ActivitySavedSearches({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const pending = useRef(false);
-  const visibleRef = useRef(visible);
+  const visibleRef = useRef(false);
   const heading = useRef<Text>(null);
   const safeAction = useRef<View>(null);
   const status = useRef<Text>(null);
-  visibleRef.current = visible;
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // A hidden scene can render while its saved-search request is in flight.
     visibleRef.current = visible;
+    return () => { visibleRef.current = false; };
+  }, [visible]);
+  useEffect(() => {
     if (!visible) {
       setPanel({ kind: 'list' });
       setName('');
       setNotice(null);
       setError(null);
     }
-    return () => { visibleRef.current = false; };
   }, [visible]);
   useEffect(() => {
     if (!visible || Platform.OS !== 'web') return;

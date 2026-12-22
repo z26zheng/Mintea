@@ -8,16 +8,22 @@ const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
   fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
 
-function savedSearchPicker() {
+function savedSearchPicker(platform = 'web') {
   const original = { id: 'saved', name: 'First name', revision: 'reviewed', settings: {} };
   const current = { ...original, name: 'Renamed elsewhere', revision: 'current' };
   const slots = [];
   let cursor = 0;
   const request = {};
   let catalog = [original];
+  let connected = true;
+  let cleanUp;
+  const opened = [];
   const node = (type, props) => ({ type, props });
   const react = {
     useEffect() {},
+    useLayoutEffect(effect) {
+      if (connected && !cleanUp) cleanUp = effect();
+    },
     useState(initial) {
       const id = cursor++;
       if (!(id in slots)) slots[id] = initial;
@@ -28,7 +34,7 @@ function savedSearchPicker() {
   const modules = {
     react,
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@tanstack/react-query': {
       useQuery: () => ({ isSuccess: true, data: catalog }),
       useQueryClient: () => ({ invalidateQueries: async () => { catalog = [current]; } }),
@@ -51,9 +57,13 @@ function savedSearchPicker() {
   return {
     current,
     request,
+    opened,
+    suspend() { connected = false; cleanUp?.(); cleanUp = undefined; },
+    resume() { connected = true; },
     render() {
       cursor = 0;
-      const tree = exports.ActivitySavedSearches({ visible: true, offline: false, draft: {}, summarize: () => 'Coffee' });
+      const tree = exports.ActivitySavedSearches({ visible: true, offline: false, draft: {}, summarize: () => 'Coffee',
+        onOpen: (search) => opened.push(search), onClose: () => {} });
       return {
         title: tree.props.title,
         control: (label) => flatten(tree).find((props) => props.label === label || props.accessibilityLabel === label),
@@ -83,4 +93,22 @@ test('a concurrent saved-search rename returns to the refreshed list for a fresh
   picker.render().control('Search name').onChangeText('A reviewed name');
   picker.render().control('Save name').onPress();
   assert.deepEqual(picker.request.action.search, picker.current);
+});
+
+test('a hidden iOS saved-search result leaves the current ledger selection in place', async () => {
+  const picker = savedSearchPicker('ios');
+  picker.render().control('Open First name').onPress();
+  assert.equal(picker.request.action.kind, 'open');
+
+  picker.suspend();
+  picker.render();
+  const search = picker.request.action.search;
+  await picker.request.options.onSuccess({ kind: 'opened', search, settings: search.settings });
+  picker.request.options.onSettled();
+  assert.deepEqual(picker.opened, []);
+
+  picker.resume();
+  picker.render().control('Open First name').onPress();
+  await picker.request.options.onSuccess({ kind: 'opened', search, settings: search.settings });
+  assert.deepEqual(picker.opened, [search]);
 });

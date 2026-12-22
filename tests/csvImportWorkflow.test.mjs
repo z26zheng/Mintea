@@ -126,7 +126,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     },
   };
   const draftExit = loadRouteModule('components/useDraftExit.tsx', {
-    ...common,
+    ...common, react: { ...react, useLayoutEffect: react.useEffect },
     'expo-router/react-navigation': {
       usePreventRemove: (blocked, callback) => react.useEffect(() => { removeGuard = blocked ? callback : null; }, [blocked, callback]),
     },

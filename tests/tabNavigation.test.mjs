@@ -371,7 +371,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
   assert.doesNotMatch(render(), /Skip to content/);
 });
 
-test('an access check clears workspace search and discards an interrupted selection', () => {
+function workspaceSearch(platform) {
   let blocked = false;
   let phase = 'closed';
   let slot = 0;
@@ -396,7 +396,7 @@ test('an access check clears workspace search and discards an interrupted select
     },
     'expo-router': { useIsFocused: () => true, useRouter: () => router },
     'react-native': {
-      Platform: { OS: 'web' },
+      Platform: { OS: platform }, Keyboard: { dismiss() {} },
       Pressable: (props) => { launcher = props; return null; },
       Text: () => null,
     },
@@ -423,7 +423,6 @@ test('an access check clears workspace search and discards an interrupted select
     cleanUp = layout();
     return render();
   };
-  const command = { href: '/(tabs)/reports' };
   const flush = () => {
     for (const [id, callback] of frames) {
       frames.delete(id);
@@ -431,44 +430,82 @@ test('an access check clears workspace search and discards an interrupted select
     }
   };
 
-  setBlocked(false);
-  launcher.onPress();
-  render();
-  assert.equal(panel.visible, true);
-  setBlocked(true);
-  assert.equal(panel, undefined);
-  assert.match(setBlocked(false), /Skip to content/);
+  return {
+    visit: () => visits, render, setBlocked, flush,
+    open: () => launcher.onPress(), panel: () => panel,
+    suspend: () => cleanUp?.(), resume: () => { cleanUp = layout(); },
+  };
+}
 
-  launcher.onPress();
-  render();
-  assert.equal(panel.visible, true);
-  panel.select(command);
-  render();
-  assert.equal(panel.visible, false);
-  const interrupted = panel.dismissed;
-  setBlocked(true);
-  assert.equal(panel, undefined);
-  assert.match(setBlocked(false), /Skip to content/);
+test('an access check clears workspace search and discards an interrupted selection', () => {
+  const search = workspaceSearch('web');
+  const command = { href: '/(tabs)/reports' };
+  search.setBlocked(false);
+  search.open();
+  search.render();
+  assert.equal(search.panel()?.visible, true);
+  search.setBlocked(true);
+  assert.equal(search.panel(), undefined);
+  assert.match(search.setBlocked(false), /Skip to content/);
+
+  search.open();
+  search.render();
+  assert.equal(search.panel()?.visible, true);
+  search.panel().select(command);
+  search.render();
+  assert.equal(search.panel()?.visible, false);
+  const interrupted = search.panel().dismissed;
+  search.setBlocked(true);
+  assert.equal(search.panel(), undefined);
+  assert.match(search.setBlocked(false), /Skip to content/);
   interrupted();
-  flush();
-  assert.deepEqual(visits, []);
+  search.flush();
+  assert.deepEqual(search.visit(), []);
 
-  launcher.onPress();
-  render();
-  assert.equal(panel.visible, true);
-  panel.select(command);
-  render();
-  panel.dismissed();
-  setBlocked(true);
-  setBlocked(false);
-  flush();
-  assert.deepEqual(visits, []);
+  search.open();
+  search.render();
+  assert.equal(search.panel()?.visible, true);
+  search.panel().select(command);
+  search.render();
+  search.panel().dismissed();
+  search.setBlocked(true);
+  search.setBlocked(false);
+  search.flush();
+  assert.deepEqual(search.visit(), []);
 
-  launcher.onPress();
-  render();
-  panel.select(command);
-  render();
-  panel.dismissed();
-  flush();
-  assert.deepEqual(visits, [command.href]);
+  search.open();
+  search.render();
+  search.panel().select(command);
+  search.render();
+  search.panel().dismissed();
+  search.flush();
+  assert.deepEqual(search.visit(), [command.href]);
+});
+
+test('iOS workspace search can reopen after losing a dismissal and ignores the old callback', () => {
+  const search = workspaceSearch('ios');
+  const interrupted = { href: '/(tabs)/reports' };
+  const next = { href: '/(tabs)/budget' };
+  search.setBlocked(false);
+  search.open();
+  search.render();
+  search.panel().select(interrupted);
+  search.render();
+  const dismissed = search.panel().dismissed;
+  assert.equal(search.panel().visible, false);
+
+  search.suspend();
+  search.render();
+  search.resume();
+  assert.equal(search.panel(), undefined);
+  search.open();
+  search.render();
+  search.panel().select(next);
+  search.render();
+  dismissed();
+  search.flush();
+  assert.deepEqual(search.visit(), []);
+  search.panel().dismissed();
+  search.flush();
+  assert.deepEqual(search.visit(), [next.href]);
 });

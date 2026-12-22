@@ -79,6 +79,7 @@ function fixture(platform, { routes = ['(tabs)', 'import/index', 'account/new'],
     '../lib/nativeTabIntent': { nativeTabHandoff: handoff, isNativeTabRemoval },
     '../lib/transactionEditorExit': {}, './LedgerActionDialog': { LedgerActionDialog: 'Dialog' }, './ui': { Button: 'Button' },
   };
+  modules.react.useLayoutEffect = modules.react.useEffect;
   const out = {};
   new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)((name) => modules[name], out, () => 0, () => {});
   function render(editor) {

@@ -13,6 +13,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const slots = [];
   const effects = new Map();
   const timers = new Set();
+  const layoutSlots = new Set();
   const dispatched = [];
   const opened = [];
   const params = { focus };
@@ -39,6 +40,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       effects.set(index, { deps, cleanup: effect() });
     });
   };
+  const useLayoutEffect = (effect, deps) => {
+    layoutSlots.add(hook);
+    useEffect(effect, deps);
+  };
   const node = (type, props) => ({ type, props });
   const query = () => ({ queryKey: [] });
   const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner }];
@@ -52,7 +57,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     setParams: (change) => Object.assign(params, change),
   };
   const modules = {
-    react: { useState, useEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn },
+    react: { useState, useEffect, useLayoutEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'ios' }, Keyboard: { dismiss() {} }, Text: 'Text' },
     'expo-router': { useRouter: () => ({}), useNavigation: () => navigation,
@@ -103,6 +108,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       for (const { cleanup } of effects.values()) cleanup?.();
       effects.clear();
     },
+    suspendLayout() {
+      for (const slot of layoutSlots) {
+        effects.get(slot)?.cleanup?.();
+        effects.delete(slot);
+      }
+    },
     expireTimers() {
       for (const timer of [...timers]) { timers.delete(timer); timer(); }
     },
@@ -151,6 +162,24 @@ test('an interrupted iOS dismissal keeps transaction edits and requires a fresh 
   assert.deepEqual(screen.dispatched, []);
   get('LedgerActionDialog').onDismiss();
   assert.deepEqual(screen.dispatched, [back]);
+});
+
+test('iOS transaction detail ignores dismissal from a suspended window before the recovery timer', () => {
+  const screen = transactionScreen();
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('Retained edit');
+  screen.render();
+  screen.back({ type: 'POP', target: 'root-stack' });
+  screen.render()('Button', 'Discard changes').onPress();
+  const closing = screen.render()('LedgerActionDialog');
+  assert.equal(closing.visible, false);
+
+  screen.suspendLayout();
+  closing.onDismiss();
+  assert.deepEqual(screen.dispatched, []);
+  const restored = screen.render();
+  assert.equal(restored('LedgerActionDialog')?.visible, true);
+  assert.equal(restored('Field', 'Description').value, 'Retained edit');
 });
 
 test('an allocation owner can explicitly open the original receipt gallery without losing an edited allocation', () => {

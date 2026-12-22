@@ -13,7 +13,8 @@ type Search = { open: (launcher?: LauncherRef) => boolean; visible: boolean; foc
 const SearchContext = createContext<Search | null>(null);
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
-type Phase = 'closed' | 'open' | 'closing';
+type Closing = { command: WorkspaceCommand | null };
+type Phase = 'closed' | 'open' | Closing;
 
 function workspaceFocusFallback() {
   return document.getElementById('workspace-search-launcher')
@@ -30,13 +31,11 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   const phaseRef = useRef<Phase>('closed');
   const launcherRef = useRef<LauncherRef | undefined>(undefined);
   const priorFocus = useRef<HTMLElement | null>(null);
-  const nextCommand = useRef<WorkspaceCommand | null>(null);
   const afterDismiss = useRef<number | null>(null);
   const available = useRef(false);
-  available.current = focused && !blocked;
 
   const open = useCallback((launcher?: LauncherRef) => {
-    if (!focused || blocked || phaseRef.current !== 'closed') return false;
+    if (!available.current || phaseRef.current !== 'closed') return false;
     if (Platform.OS === 'web') {
       if (document.querySelector('[aria-modal="true"]')) return false;
       const active = document.activeElement;
@@ -46,31 +45,30 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
     phaseRef.current = 'open';
     setPhase('open');
     return true;
-  }, [blocked, focused]);
+  }, []);
 
   const close = useCallback((command?: WorkspaceCommand) => {
     if (phaseRef.current !== 'open') return;
-    phaseRef.current = 'closing';
-    nextCommand.current = command ?? null;
+    const closing = { command: command ?? null };
+    phaseRef.current = closing;
     if (Platform.OS !== 'web') Keyboard.dismiss();
-    setPhase('closing');
+    setPhase(closing);
   }, []);
 
   const reset = useCallback(() => {
-    nextCommand.current = null;
     launcherRef.current = undefined;
     priorFocus.current = null;
     phaseRef.current = 'closed';
     setPhase('closed');
   }, []);
 
-  const finishClose = useCallback(() => {
-    if (phaseRef.current !== 'closing') return;
-    const command = nextCommand.current;
+  const finishClose = useCallback((closing: Closing) => {
+    if (phaseRef.current !== closing) return;
+    const { command } = closing;
     const launcher = launcherRef.current;
     const previous = priorFocus.current;
     reset();
-    if (!focused) return;
+    if (!available.current) return;
     afterDismiss.current = requestAnimationFrame(() => {
       afterDismiss.current = null;
       if (phaseRef.current !== 'closed' || !available.current) return;
@@ -90,18 +88,24 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
         AccessibilityInfo.sendAccessibilityEvent(launcher.current, 'focus');
       }
     });
-  }, [focused, remember, reset, router]);
+  }, [remember, reset, router]);
 
   useLayoutEffect(() => {
-    // The access gate can detach the modal before its dismissal callback.
+    available.current = focused && !blocked;
+    // The web access gate can detach the panel before its dismissal callback.
     if (blocked && phaseRef.current !== 'closed') {
       if (Platform.OS !== 'web') Keyboard.dismiss();
       reset();
     }
     return () => {
-      if (afterDismiss.current === null) return;
-      cancelAnimationFrame(afterDismiss.current);
-      afterDismiss.current = null;
+      available.current = false;
+      // Native access and device-lock scenes can detach this owner while it
+      // still has router focus. Retire that search before a late native event.
+      if (Platform.OS !== 'web' && phaseRef.current !== 'closed') reset();
+      if (afterDismiss.current !== null) {
+        cancelAnimationFrame(afterDismiss.current);
+        afterDismiss.current = null;
+      }
     };
   }, [blocked, focused, reset]);
 
@@ -112,8 +116,8 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Android does not provide Modal.onDismiss. The next frame is after the
     // non-animated modal is hidden, so a destination can present its own UI.
-    if (Platform.OS !== 'android' || phase !== 'closing') return;
-    const frame = requestAnimationFrame(finishClose);
+    if (Platform.OS !== 'android' || typeof phase !== 'object') return;
+    const frame = requestAnimationFrame(() => finishClose(phase));
     return () => cancelAnimationFrame(frame);
   }, [finishClose, phase]);
 
@@ -141,7 +145,8 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
       ) : null}
       {children}
       {blocked || phase === 'closed' ? null : (
-        <TabContent><WorkspaceSearchPanel visible={phase === 'open'} close={() => close()} dismissed={finishClose} select={close} /></TabContent>
+        <TabContent><WorkspaceSearchPanel visible={phase === 'open'} close={() => close()}
+          dismissed={() => { if (typeof phase === 'object') finishClose(phase); }} select={close} /></TabContent>
       )}
     </SearchContext.Provider>
   );

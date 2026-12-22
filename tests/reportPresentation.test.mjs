@@ -305,6 +305,7 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
   const slots = [];
   const frames = [];
   const layout = [];
+  const layoutSlots = new Set();
   let cursor = 0;
   const sameDeps = (previous, next) => previous && next && previous.length === next.length &&
     previous.every((dep, index) => Object.is(dep, next[index]));
@@ -325,6 +326,7 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
     useLayoutEffect(run, deps) {
       if (!options.runLayoutEffects) return;
       const index = cursor++;
+      layoutSlots.add(index);
       const previous = slots[index];
       if (!sameDeps(previous?.deps, deps)) layout.push(() => {
         previous?.cleanup?.();
@@ -345,6 +347,7 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
       Platform: { OS: options.platform ?? 'web' }, useWindowDimensions: () => ({ fontScale: options.fontScale ?? 1 }),
       View: 'View', Text: 'Text', Pressable: 'Pressable',
       AccessibilityInfo: { sendAccessibilityEvent: ({ role }) => options.focusEvents?.push(role) },
+      Keyboard: { dismiss() {} },
       Animated: options.animated,
       Easing: { cubic: 'cubic', out: (value) => value },
     },
@@ -396,8 +399,83 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
       text: nodes.flatMap(({ props }) => [props.label, ...[props.children].flat(Infinity)].filter((part) => typeof part === 'string')).join(' ').replace(/\s+/g, ' ').trim(),
     };
   }
-  return { render };
+  return {
+    render,
+    suspendLayout() {
+      for (const index of layoutSlots) {
+        slots[index]?.cleanup?.();
+        delete slots[index];
+      }
+    },
+  };
 }
+
+test('an interrupted iOS report choice can be repeated without applying the interrupted selection', () => {
+  const selected = [];
+  const choice = reportComponent('../apps/mintea/components/reports/ReportControls.tsx', 'ReportChoice', {
+    '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
+    '@mintea/core': {}, 'react-native-safe-area-context': {}, '../SceneModal': {}, '../DateInput': {},
+    '../../lib/formKeyboard': {},
+    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../DesktopFilterDropdown': {}, '../FilterSheet': { ChoiceSheet: 'ChoiceSheet' },
+  }, { platform: 'ios', runLayoutEffects: true });
+  const options = [
+    { value: 'thisMonth', label: 'This month' },
+    { value: 'lastMonth', label: 'Last month' },
+    { value: 'custom', label: 'Custom dates' },
+  ];
+  const props = { title: 'Report period', value: 'thisMonth', options, icon: 'calendar-outline',
+    onChange: (value) => selected.push(value) };
+  choice.render(props).find('Pressable').onPress();
+  let panel = choice.render(props).find('ChoiceSheet');
+  panel.onChange('custom');
+  panel.onClose();
+  const interrupted = choice.render(props).find('ChoiceSheet');
+  assert.equal(interrupted.visible, false);
+  choice.suspendLayout();
+  interrupted.onDismiss();
+  panel = choice.render(props).find('ChoiceSheet');
+  assert.equal(panel.visible, true);
+  assert.equal(panel.value, 'thisMonth');
+  assert.deepEqual(selected, []);
+  panel.onChange('lastMonth');
+  panel.onClose();
+  interrupted.onDismiss();
+  assert.deepEqual(selected, []);
+  choice.render(props).find('ChoiceSheet').onDismiss();
+  assert.deepEqual(selected, ['lastMonth']);
+});
+
+test('an interrupted iOS Ask evidence handoff keeps the question without opening stale evidence', () => {
+  const routes = [];
+  const ask = reportComponent('../apps/mintea/components/reports/AskMintea.tsx', 'AskMintea', {
+    '@expo/vector-icons/Ionicons': { default: 'Ionicons' }, '@mintea/core': {},
+    '@tanstack/react-query': { useQueryClient: () => ({ getQueryData: () => data, getQueryState: () => ({}) }) },
+    'expo-router': { useRouter: () => ({ push: (route) => routes.push(route) }) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './askMinteaEngine': { askSourceState: () => 'current' },
+  }, { platform: 'ios', runLayoutEffects: true, expand: ['AskEntry'] });
+  const data = {};
+  const props = { accessSources: [], current: { queryKey: ['current'], data } };
+  ask.render(props).find('Pressable', 'Ask Mintea').onPress();
+  ask.render(props).find('AskPanel').setQuestion('Where did I spend more?');
+  ask.render(props).find('AskPanel').openEvidence('old-transaction');
+  const interrupted = ask.render(props).find('AskPanel');
+  assert.equal(interrupted.visible, false);
+
+  ask.suspendLayout();
+  interrupted.onDismiss();
+  const panel = ask.render(props).find('AskPanel');
+  assert.equal(panel.visible, true);
+  assert.equal(panel.question, 'Where did I spend more?');
+  panel.openEvidence('new-transaction');
+  interrupted.onDismiss();
+  assert.deepEqual(routes, []);
+  ask.render(props).find('AskPanel').onDismiss();
+  assert.deepEqual(routes, [{ pathname: '/transaction/[id]', params: { id: 'new-transaction' } }]);
+});
 
 test('Ask discovers purchase comparisons and opens scoped evidence for both periods', async () => {
   const core = await import('../packages/core/src/domain/reports.ts');

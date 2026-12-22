@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Platform, Text, type View } from 'react-native';
 import { useFocusEffect, useIsFocused, useNavigation, useRoute } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
@@ -37,6 +37,7 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, onEscape, 
   const focused = useIsFocused();
   const [intent, setIntent] = useState<Intent | null>(null);
   const pending = useRef(false);
+  const closing = useRef<Intent | null>(null);
   const deferredRemoval = useRef<NativeTabRemoval | null>(null);
   const keepEditing = useRef<View>(null);
   useEffect(() => {
@@ -46,16 +47,20 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, onEscape, 
   }, [intent?.phase]);
   const guarded = (dirty || busy) && !(intent?.phase === 'proceed' && !intent.local && !intent.nativeRemoval);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (intent?.phase !== 'closing') return;
-    // An iOS dismissal interrupted by a suspended scene may never report
-    // onDismiss. Use a new modal so a late native event cannot confirm it.
-    const recovery = setTimeout(() => {
+    closing.current = intent;
+    const recover = () => {
+      if (closing.current !== intent) return;
+      closing.current = null;
       setIntent((current) => current === intent
         ? { ...intent, attempt: intent.attempt + 1, phase: 'review' }
         : current);
-    }, 1_000);
-    return () => clearTimeout(recovery);
+    };
+    const recovery = setTimeout(recover, 1_000);
+    // Activity disconnects layout effects when SceneModal detaches its window.
+    // Return to the draft decision before a detached window can confirm it.
+    return () => { clearTimeout(recovery); recover(); };
   }, [intent]);
 
   const request = useCallback((action: () => void, local = false, nativeRemoval?: NativeTabRemoval) => {
@@ -153,8 +158,11 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, onEscape, 
 
   const confirmation = intent && intent.phase !== 'proceed' ? (
     <LedgerActionDialog key={intent.attempt} title="Discard changes?" visible={intent.phase !== 'closing'} onClose={cancel}
-      onDismiss={() => setIntent((current) => current === intent && intent.phase === 'closing'
-        ? { ...intent, phase: 'proceed' } : current)}>
+      onDismiss={() => {
+        if (closing.current !== intent) return;
+        closing.current = null;
+        setIntent((current) => current === intent ? { ...intent, phase: 'proceed' } : current);
+      }}>
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{message}</Text>
       <Button ref={keepEditing} label="Keep editing" variant="secondary" onPress={cancel} />
       <Button label="Discard changes" variant="danger" disabled={busy || intent.phase === 'closing'}

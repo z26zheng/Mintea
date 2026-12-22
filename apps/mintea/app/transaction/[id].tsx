@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Switch } from '../../components/Switch';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
@@ -422,12 +422,12 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     setDiscardTransition({ attempt: attempt + 1, closing: false });
     return true;
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!leaving) return;
-    // A suspended scene may detach the iOS modal before it reports dismissal.
-    // Reopen the confirmation with a fresh modal and retain the draft.
+    // A suspended scene detaches the native window. Retire its discard attempt
+    // before any delayed dismissal and offer the decision again on return.
     const recovery = setTimeout(() => completeDiscardTransition(discardAttempt), 1_000);
-    return () => clearTimeout(recovery);
+    return () => { clearTimeout(recovery); completeDiscardTransition(discardAttempt); };
   }, [completeDiscardTransition, discardAttempt, leaving]);
   const removeSucceeded = action.isSuccess && action.variables?.kind === 'remove';
   const confirmationOpen = dialog === 'discard' || dialog === 'reload';

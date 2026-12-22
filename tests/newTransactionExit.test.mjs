@@ -31,6 +31,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
   const commands = [];
   const hardware = new Set();
   const timed = new Set();
+  const layoutSlots = new Set();
   const timers = {
     setTimeout: (run) => { timed.add(run); return run; },
     clearTimeout: (run) => timed.delete(run),
@@ -78,7 +79,11 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     if (!previous || !same(previous, deps)) slots[slot] = { deps, callback };
     return slots[slot].callback;
   };
-  const react = { useState, useEffect, useCallback, useRef: (current) => useState(() => ({ current }))[0] };
+  const useLayoutEffect = (effect, deps) => {
+    layoutSlots.add(at);
+    useEffect(effect, deps);
+  };
+  const react = { useState, useEffect, useLayoutEffect, useCallback, useRef: (current) => useState(() => ({ current }))[0] };
   const node = (type, props) => ({ type, props });
   const navigation = { canGoBack: () => backAvailable,
     dispatch: (action) => { assert.equal(removeGuard, null); commands.push(['dispatch', action]); } };
@@ -175,6 +180,12 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
   return {
     render, commands, requests, catalog, profile, modalOpeners,
     setReportingDay(value) { reportingDay = value; },
+    suspendLayout() {
+      for (const slot of layoutSlots) {
+        slots[slot]?.cleanup?.();
+        delete slots[slot];
+      }
+    },
     expireTimers() {
       for (const run of [...timed]) {
         timed.delete(run);
@@ -401,6 +412,24 @@ test('an interrupted iOS discard dismissal returns to the guarded draft and offe
   second.onDismiss();
   screen.render();
   assert.deepEqual(screen.commands.filter(([type]) => type === 'dispatch'), [['dispatch', action]]);
+});
+
+test('a discarded iOS draft cannot leave on a callback from a suspended window', () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  screen.render()('Field', 'Description').onChangeText('Still here');
+  screen.render();
+  screen.remove({ type: 'POP', target: 'root-stack' });
+  screen.render()('Button', 'Discard changes').onPress();
+  const closing = screen.render()('LedgerActionDialog');
+  assert.equal(closing.visible, false);
+
+  screen.suspendLayout();
+  closing.onDismiss();
+  const restored = screen.render();
+  assert.equal(restored('LedgerActionDialog')?.visible, true);
+  assert.equal(restored('Field', 'Description').value, 'Still here');
+  assert.equal(screen.guarded, true);
+  assert.ok(!screen.commands.some(([type]) => type === 'dispatch'));
 });
 
 test('native widget tab dismissals keep an unsaved amount until the user confirms the intended route', () => {

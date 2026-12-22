@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import {
   AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View,
   type TextInput, type View as NativeView,
@@ -57,6 +57,8 @@ export function reportPeriodLabel(period: ReportDateSelection): string {
     : REPORT_PERIODS.find((entry) => entry.value === period.preset)?.label ?? 'This month';
 }
 
+type ChoicePresentation<T> = { attempt: number; closing?: { choice: T | null } };
+
 export function ReportChoice<T extends string>({ title, options, value, onChange, icon, triggerRef }: {
   title: string;
   options: { value: T; label: string }[];
@@ -72,27 +74,54 @@ export function ReportChoice<T extends string>({ title, options, value, onChange
   const ref = triggerRef ?? localRef;
   const pendingChoice = useRef<T | null>(null);
   const [anchor, setAnchor] = useState<FilterAnchor | null>(null);
-  const [visible, setVisible] = useState(false);
+  const [sheet, setSheet] = useState<ChoicePresentation<T> | null>(null);
+  const presented = useRef<ChoicePresentation<T> | null>(null);
+  const visible = sheet !== null && !sheet.closing;
   const label = options.find((choice) => choice.value === value)?.label;
+
+  useLayoutEffect(() => () => {
+    const current = presented.current;
+    if (!current?.closing) return;
+    // A detached iOS sheet cannot finish a choice or open the dates dialog.
+    const restored = current.closing.choice === null ? null : { attempt: current.attempt + 1 };
+    presented.current = restored;
+    setSheet(restored);
+  }, []);
+
+  function present(next: ChoicePresentation<T> | null) {
+    presented.current = next;
+    setSheet(next);
+  }
+
   function select(next: T) {
+    if (!presented.current || presented.current.closing) return;
     // A period choice can open Custom Dates. Wait for the iOS picker to finish closing.
     if (Platform.OS === 'ios') pendingChoice.current ??= next;
     else onChange(next);
   }
-  const props = { title, options, value, visible, onClose: () => setVisible(false), onChange: select };
+
+  function close() {
+    const current = presented.current;
+    if (!current || current.closing) return;
+    present(Platform.OS === 'ios' ? { ...current, closing: { choice: pendingChoice.current } } : null);
+    pendingChoice.current = null;
+  }
+
+  const props = { title, options, value, visible, onClose: close, onChange: select };
 
   return (
     <View className="min-w-0 shrink">
       <Pressable accessibilityRole="button" accessibilityLabel={`${title}, ${label}`} aria-expanded={visible}
         accessibilityState={{ expanded: visible }} ref={ref} onPress={() => {
+          if (presented.current) return;
           if (Platform.OS === 'web' && isWide && ref.current) {
             ref.current.measureInWindow((x, y, width, height) => {
               setAnchor(width > 0 ? { x, y, width, height } : null);
-              setVisible(true);
+              present({ attempt: 0 });
             });
           } else {
             setAnchor(null);
-            setVisible(true);
+            present({ attempt: 0 });
           }
         }}
         className={`${Platform.OS === 'web' ? 'min-h-11' : 'min-h-12 active:bg-ink-100 dark:active:bg-ink-800'} flex-row items-center justify-center rounded-full border border-ink-200 bg-white ${compact ? 'gap-1 px-2.5' : 'gap-2 px-3.5'} hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800`}>
@@ -100,11 +129,13 @@ export function ReportChoice<T extends string>({ title, options, value, onChange
         <Text numberOfLines={1} className="shrink text-sm font-medium text-ink-900 dark:text-ink-100">{label}</Text>
         <Ionicons accessible={false} name="chevron-down" size={13} color={colors.textMuted} />
       </Pressable>
-      {Platform.OS === 'ios' ? <ChoiceSheet {...props} onDismiss={() => {
-        const choice = pendingChoice.current;
-        pendingChoice.current = null;
-        if (choice !== null) onChange(choice);
-      }} /> : visible ? anchor ? <DesktopChoiceDropdown {...props} anchor={anchor} /> : <ChoiceSheet {...props} /> : null}
+      {sheet ? anchor ? <DesktopChoiceDropdown {...props} anchor={anchor} /> : (
+        <ChoiceSheet key={sheet.attempt} {...props} {...(Platform.OS === 'ios' ? { onDismiss: () => {
+          if (!sheet.closing || presented.current !== sheet) return;
+          present(null);
+          if (sheet.closing.choice !== null) onChange(sheet.closing.choice);
+        } } : {})} />
+      ) : null}
     </View>
   );
 }

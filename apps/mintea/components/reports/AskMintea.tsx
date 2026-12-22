@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type ScrollView, type TextInput } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
@@ -322,7 +322,7 @@ function Answer({ result, currency, scope, openEvidence, onChoose }: {
   );
 }
 
-function AskPanel({ props, checking, canSubmit, question, setQuestion, close, visible, onDismiss, openEvidence, compact }: {
+function AskPanel({ props, checking, canSubmit, question, setQuestion, close, visible, onDismiss, openEvidence, compact, attempt }: {
   props: AskMinteaProps;
   checking: boolean;
   canSubmit: () => boolean;
@@ -331,6 +331,7 @@ function AskPanel({ props, checking, canSubmit, question, setQuestion, close, vi
   close: () => void;
   visible: boolean;
   onDismiss: () => void;
+  attempt: number;
   openEvidence?: (id: string) => void;
   compact: boolean;
 }) {
@@ -371,7 +372,7 @@ function AskPanel({ props, checking, canSubmit, question, setQuestion, close, vi
   }
 
   return (
-    <ReportDialog title="Ask Mintea" close={close} visible={visible} onDismiss={onDismiss} scrollRef={scroll}>
+    <ReportDialog key={attempt} title="Ask Mintea" close={close} visible={visible} onDismiss={onDismiss} scrollRef={scroll}>
       <View className="gap-1 border-b border-ink-100 pb-3 dark:border-ink-800">
         <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
           {reportRangeLabel(props.current.range)} · {props.currency}{props.filterCount
@@ -420,22 +421,39 @@ function AskPanel({ props, checking, canSubmit, question, setQuestion, close, vi
   );
 }
 
+type AskPresentation = { attempt: number; closing?: { action: (() => boolean) | undefined } };
+
 function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking: boolean; canSubmit: () => boolean }) {
   const { colors } = useTheme();
   const router = useRouter();
   const { width } = useBreakpoint();
   const compact = width < 460;
-  const [panel, setPanel] = useState<'closed' | 'open' | 'closing'>('closed');
+  const [panel, setPanel] = useState<AskPresentation | null>(null);
   const [question, setQuestion] = useState('');
   const trigger = useRef<View>(null);
-  const pendingAction = useRef<(() => boolean) | undefined>(undefined);
-  const mounted = useRef(true);
+  const presented = useRef<AskPresentation | null>(null);
+  const afterDismiss = useRef<number | null>(null);
   const native = Platform.OS !== 'web';
-  const open = panel === 'open';
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; pendingAction.current = undefined; };
+  const open = panel !== null && !panel.closing;
+
+  useLayoutEffect(() => () => {
+    if (afterDismiss.current !== null) {
+      cancelAnimationFrame(afterDismiss.current);
+      afterDismiss.current = null;
+    }
+    const current = presented.current;
+    if (!current?.closing) return;
+    // Preserve the answer when a detached window could not finish opening evidence.
+    const restored = current.closing.action ? { attempt: current.attempt + 1 } : null;
+    presented.current = restored;
+    setPanel(restored);
+    if (!restored) setQuestion('');
   }, []);
+
+  function present(next: AskPresentation | null) {
+    presented.current = next;
+    setPanel(next);
+  }
 
   function restoreTrigger(action?: () => boolean) {
     if (action?.()) return;
@@ -446,23 +464,26 @@ function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking
   }
 
   function close(action?: () => boolean) {
-    if (!open) return;
-    setQuestion('');
+    const current = presented.current;
+    if (!current || current.closing) return;
     if (native) Keyboard.dismiss();
     if (Platform.OS === 'ios') {
-      pendingAction.current = action;
-      setPanel('closing');
+      present({ ...current, closing: { action } });
     } else {
-      setPanel('closed');
-      requestAnimationFrame(() => restoreTrigger(action));
+      present(null);
+      setQuestion('');
+      afterDismiss.current = requestAnimationFrame(() => {
+        afterDismiss.current = null;
+        if (!presented.current) restoreTrigger(action);
+      });
     }
   }
 
-  function finishDismissal() {
-    const action = pendingAction.current;
-    pendingAction.current = undefined;
-    setPanel('closed');
-    restoreTrigger(action);
+  function finishDismissal(closing: AskPresentation) {
+    if (!closing.closing || presented.current !== closing) return;
+    present(null);
+    setQuestion('');
+    restoreTrigger(closing.closing.action);
   }
 
   function openEvidence(id: string) {
@@ -472,7 +493,7 @@ function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking
       return;
     }
     close(() => {
-      if (!mounted.current || !canSubmit()) return false;
+      if (!canSubmit()) return false;
       router.push({ pathname: '/transaction/[id]', params: { id } });
       return true;
     });
@@ -481,12 +502,13 @@ function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking
     <>
       <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="Ask Mintea" accessibilityState={{ expanded: open }} aria-expanded={open}
         className={`${native ? 'min-h-12 max-w-full active:bg-mint-100 dark:active:bg-mint-900' : 'min-h-11'} flex-row items-center justify-center rounded-full border border-mint-200 bg-mint-50 ${compact ? 'gap-1.5 px-3' : 'gap-2 px-3.5'} hover:bg-mint-100 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900 ${focus}`}
-        onPress={() => setPanel('open')}>
+        onPress={() => { if (!presented.current) present({ attempt: 0 }); }}>
         <Ionicons name="sparkles-outline" accessible={false} size={16} color={colors.accent} />
         <Text className={`text-sm font-semibold text-mint-900 dark:text-mint-100 ${native ? 'shrink' : ''}`}>{compact ? 'Ask' : 'Ask Mintea'}</Text>
       </Pressable>
-      {panel !== 'closed' ? <AskPanel props={props} checking={checking} canSubmit={canSubmit} question={question} setQuestion={setQuestion}
-        visible={open} close={() => close()} onDismiss={finishDismissal} openEvidence={openEvidence} compact={compact} /> : null}
+      {panel ? <AskPanel props={props} checking={checking} canSubmit={canSubmit} question={question} setQuestion={setQuestion}
+        attempt={panel.attempt} visible={open} close={() => close()} onDismiss={() => finishDismissal(panel)}
+        openEvidence={openEvidence} compact={compact} /> : null}
     </>
   );
 }
