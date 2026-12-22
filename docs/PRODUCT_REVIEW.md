@@ -32,16 +32,14 @@ update the database or publish a client.
 
 On PostgreSQL 17, Supabase CLI 2.111.0 found an extra `supabase/` in two
 notification template paths. With the paths corrected, the CLI installed
-the original 19 migrations and upgraded to 175 through `20261221053000`.
+the original 19 migrations and upgraded to 176 through `20261221054000`.
 A synthetic household retained six accounts, 11 transactions and both
 members. The rehearsal counted 22 guarded tables and checked representative
 signed-in and service writes. A partial upgrade kept the guards in place.
 The compatibility migration released the guards. The job still refused to
 deploy workers at every incomplete version, including the calendar, credit
-limit, removed account, category review and active household migrations.
-The final migration verifies the previous balance and currency when a
-manual correction changes a denomination. A second push with the full set
-preserved the records.
+limit, removed account, category review, active household and balance
+history migrations. A second push with the full set preserved the records.
 
 The rehearsal used simulated Edge rollouts. A failed rollout cleared the
 published revision and a retry published the expected SHA. The preflight
@@ -63,6 +61,7 @@ They do not establish bank availability, email delivery or production readiness.
 
 | Workflow | Finding and verification |
 |---|---|
+| Removing a manual account | A change to a historical balance’s currency could leave a removal confirmation valid. Tests now cover an unknown currency confirmed as CAD and a CAD balance corrected to USD without changing the cents. Both removal APIs reject an outdated review. Retrying an identical correction leaves the new review valid. |
 | Moving from another app | A synthetic Monarch statement had $87.51 out and a $5.78 refund. The user approved Restaurants on a purchase and refund. Only those two rows received it. All three entries needed review. No notes or tags were copied. A repeat preview found three exact matches and zero new rows. Simultaneous confirmations posted once. The API rejected a stale category and a destination in a previous household. |
 | Import drafts | A Mint statement showed $7.18 out, $5 in and a $2.18 decrease. Close, Escape and browser Back prompted about the draft. Keep editing preserved the destination, choices and signs. Discard left the ledger unchanged. A Rocket Money file with several accounts required selecting the intended source. At 320 pixels, Add and Import remained visible on Transactions. |
 | Holdings currency | A USD account could accept price and basis columns explicitly denominated in euros. The importer now rejects a conflicting code or symbol in a mapped money column when the row uses that amount. A blank optional cost basis remains blank. |

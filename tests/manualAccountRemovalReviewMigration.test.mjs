@@ -64,13 +64,30 @@ test('manual removal reviews current ledger and history, preserves older rows, a
     await assert.rejects(db.query('delete from accounts where id=$1', [cash]), { code: '42501' });
   });
 
-  await asUser(db, owner, () => rows(db, 'select * from save_manual_balance_history($1,$2,$3)', [
-    cash, 'USD', '[{"date":"2020-02-29","balance_cents":800,"expected_balance_cents":500}]',
-  ]));
+  // This fixture changes the account from CAD to USD. Its historical point
+  // stays CAD until the owner reviews that date, even if the cents agree.
+  const editHistory = (cents, expectedCurrency) => asUser(db, owner, () =>
+    rows(db, 'select * from save_manual_balance_history($1,$2,$3)', [
+      cash, 'USD', JSON.stringify([{ date: '2020-02-29', balance_cents: cents,
+        expected_balance_cents: 500, expected_currency: expectedCurrency }]),
+    ]));
+  const previewV2 = () => asUser(db, owner, async () =>
+    (await rows(db, 'select * from preview_manual_account_removal_v2($1)', [cash]))[0]);
+  const initialV2 = await previewV2();
+  await assert.rejects(editHistory(800), { code: '40001' });
+  assert.deepEqual(await editHistory(500, 'CAD'), [{ added: 0, corrected: 1 }]);
+  const currencyEdited = await preview(db);
+  assert.equal(currencyEdited.balance_point_count, initial.balance_point_count);
+  assert.notEqual(currencyEdited.revision, initial.revision);
+  assert.notEqual((await previewV2()).revision, initialV2.revision);
+  await assert.rejects(remove(db, initial), { code: '40001' });
+  await asUser(db, owner, () => assert.rejects(db.query('select remove_reviewed_manual_account_v2($1,$2)',
+    [cash, initialV2.revision]), { code: '40001' }));
+  assert.deepEqual(await editHistory(800, 'USD'), [{ added: 0, corrected: 1 }]);
   const historyEdited = await preview(db);
   assert.equal(historyEdited.balance_point_count, initial.balance_point_count);
-  assert.notEqual(historyEdited.revision, initial.revision);
-  await assert.rejects(remove(db, initial), { code: '40001' });
+  assert.notEqual(historyEdited.revision, currencyEdited.revision);
+  await assert.rejects(remove(db, currencyEdited), { code: '40001' });
 
   await asUser(db, member, () => rows(db, "update transactions set notes='Keep this edit' where id=$1", [source.id]));
   const ledgerEdited = await preview(db);

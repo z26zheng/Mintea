@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { checkProductionClientTarget } from './check-client-export.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
-export const release = '20261221053000';
+export const release = '20261221054000';
 export const origin = 'https://' + project.projectRef + '.supabase.co';
 // Every worker on the original installation. New scheduler-only endpoints
 // and provider callbacks have their own verification before enablement.

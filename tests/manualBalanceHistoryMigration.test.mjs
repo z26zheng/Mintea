@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { release as currentRelease } from '../scripts/verify-production-readiness.mjs';
 import { scenario, asUser, rows, owner, member, outsider, home, otherHome, cash, card, linked, property } from './support/household.mjs';
 
 const entry = (date, cents, expected = null) => ({ date, balance_cents: cents, expected_balance_cents: expected });
@@ -103,8 +104,18 @@ test('upgraded history of a kept bank account needs a reviewed raw currency even
   await db.query('update mintea_deploy.backend set revision = $1', [previous]);
   const release = () => rows(db, 'select mintea_release_version() as version');
   assert.deepEqual(await release(), [{ version: `20261221052000@${previous}` }]);
-  await upgrade();
-  assert.deepEqual(await release(), [{ version: '20261221053000' }]);
+  await upgrade(async (path) => {
+    if (path === currencyReview) {
+      assert.deepEqual(await release(), [{ version: '20261221053000' }]);
+      await db.query('update mintea_deploy.backend set revision = $1', [previous]);
+    }
+  });
+  assert.deepEqual(await release(), [{ version: currentRelease }]);
+  for (const role of ['anon', 'authenticated']) {
+    const [access] = await rows(db,
+      "select has_function_privilege($1, 'public.preview_manual_account_removal_base(uuid)', 'execute') as allowed", [role]);
+    assert.equal(access.allowed, false);
+  }
 
   const history = () => rows(db, 'select date::text, balance_cents, balance_currency from account_balances where account_id = $1 and date <= $2 order by date',
     [linked, newDate]);
@@ -130,7 +141,18 @@ test('upgraded history of a kept bank account needs a reviewed raw currency even
     await assert.rejects(save(db, linked, [reviewed(unknown, 100, 100, 42)]), { code: '22023' });
     assert.deepEqual(await history(), original);
 
-    assert.deepEqual(await save(db, linked, [add, ...corrections]), [{ added: 1, corrected: 2 }]);
+    const removal = async () => (await rows(db,
+      'select revision, balance_point_count from preview_manual_account_removal_v2($1)', [linked]))[0];
+    const before = await removal();
+    assert.deepEqual(await save(db, linked, [corrections[0]]), [{ added: 0, corrected: 1 }]);
+    const after = await removal();
+    assert.equal(after.balance_point_count, before.balance_point_count);
+    assert.notEqual(after.revision, before.revision);
+    await assert.rejects(db.query('select remove_reviewed_manual_account_v2($1, $2)', [linked, before.revision]), { code: '40001' });
+    assert.deepEqual(await save(db, linked, [corrections[0]]), [{ added: 0, corrected: 0 }]);
+    assert.deepEqual(await removal(), after);
+
+    assert.deepEqual(await save(db, linked, [add, ...corrections]), [{ added: 1, corrected: 1 }]);
     assert.deepEqual(await save(db, linked, [add, ...corrections]), [{ added: 0, corrected: 0 }]);
     await assert.rejects(save(db, linked, [reviewed(foreign, 201, 200, 'USD')]), { code: '40001' });
     assert.deepEqual(await history(), [
