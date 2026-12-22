@@ -150,10 +150,9 @@ export default function Accounts() {
     if (profile.isPending) return <Loading label="Checking household settings…" />;
     if (!householdId) return <ErrorNotice message="Your household settings couldn’t be verified." onRetry={() => profile.refetch()} />;
     return (
-      <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
-        <View className="w-full max-w-[1024px] self-center px-4 pt-2 sm:px-8">{recentRemovals}</View>
-        <Welcome householdId={householdId} />
-      </SafeAreaView>
+      <Welcome householdId={householdId} page="Accounts" nextFocus={heading}>
+        {recentRemovals}
+      </Welcome>
     );
   }
 

@@ -156,33 +156,47 @@ test('the action strip keeps each action once and sends the review count to the 
   }
 });
 
-test('the signed-in welcome offers one manual path and resumes the current Budget tab', () => {
+test('Overview and Accounts share first-account choices and remember both editor openers', () => {
   const actions = new Map();
-  const modalOpener = { current: {} };
-  const overviewAction = { current: {} };
+  const manual = { current: {} };
+  const property = { current: {} };
+  const next = { current: {} };
   const routes = [];
-  const { OverviewWelcome } = loadOverview('OverviewWelcome.tsx', {
-    react: { useRef: () => modalOpener },
+  let refIndex = 0;
+  const { Welcome } = loadOverview('Welcome.tsx', {
+    react: { useRef: () => [manual, property][refIndex++] },
     'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }) },
-    'react-native': { Text: pass, View: pass },
+    'react-native': { Platform: { OS: 'web' }, Text: ({ children, 'aria-level': level }) =>
+      createElement(level ? 'h' + level : 'span', null, children), View: pass },
+    'react-native-safe-area-context': { SafeAreaView: pass },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
-    '../ui': { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; }, Card: pass, Screen: pass },
+    '../ui': { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
+      Card: pass, Screen: pass, IconBadge: empty },
     '../PlaidConnectOptions': { PlaidConnectionFeedback: () => 'Bank sync status' },
     './FirstBankAction': { FirstBankAction: ({ householdId }) => `Bank option for ${householdId}` },
-    '../BrandMark': { MinteaMark: empty },
   });
-  const welcome = renderToStaticMarkup(createElement(OverviewWelcome, { householdId: 'home', overviewAction }));
-  assert.match(welcome, /Bank sync status.*Start with one account.*Add manual account.*Bank option for home.*Open Budget/);
-  assert.equal(welcome.match(/Add manual account/g).length, 1);
+  for (const page of ['Overview', 'Accounts']) {
+    refIndex = 0;
+    const welcome = renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page, nextFocus: next },
+      page === 'Accounts' ? 'Recently removed account' : undefined));
+    assert.ok(welcome.startsWith(`<h1>${page}</h1>`));
+    assert.match(welcome, /Bank sync status.*<h2>Add your first account<\/h2>.*Add manual account.*Bank option for home.*Add real estate.*Open Budget/);
+    assert.equal(welcome.match(/Add manual account/g).length, 1);
+    assert.equal(welcome.includes('Recently removed account'), page === 'Accounts');
+  }
+
   actions.get('Add manual account')();
-  const [target, opener, fallback] = routes[0];
-  assert.equal(target, '/account/new');
-  assert.equal(opener, modalOpener.current);
-  assert.equal(fallback(), modalOpener.current);
-  modalOpener.current = null;
-  assert.equal(fallback(), overviewAction.current);
+  actions.get('Add real estate')();
+  for (const [i, path, control] of [[0, '/account/new', manual], [1, '/account/new-property', property]]) {
+    const [target, opener, fallback] = routes[i];
+    assert.equal(target, path);
+    assert.equal(opener, control.current);
+    assert.equal(fallback(), control.current);
+    control.current = null;
+    assert.equal(fallback(), next.current);
+  }
   actions.get('Open Budget')();
-  assert.deepEqual(routes[1], { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
+  assert.deepEqual(routes[2], { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
 });
 
 test('first-account setup keeps manual and budget actions available while bank access is checked', () => {
@@ -190,8 +204,9 @@ test('first-account setup keeps manual and budget actions available while bank a
   const routes = [];
   let retries = 0;
   let bankRead = {};
-  const router = { push: (path) => routes.push(path), navigate: (route) => routes.push(route) };
-  const ui = { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; }, Card: pass, Screen: pass };
+  const router = { navigate: (route) => routes.push(route) };
+  const ui = { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
+    Card: pass, Screen: pass, IconBadge: empty };
   const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
     '@tanstack/react-query': { useQuery: () => ({ ...bankRead, refetch: () => { retries++; } }) },
     '@mintea/core': { plaidItemsQuery: () => ({}) },
@@ -201,12 +216,14 @@ test('first-account setup keeps manual and budget actions available while bank a
   });
   const { Welcome } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
-    '../PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../BrandMark': { MinteaMark: empty },
+    'react-native-safe-area-context': { SafeAreaView: pass },
+    '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
+    '../PlaidConnectOptions': { PlaidConnectionFeedback: empty },
     './FirstBankAction': { FirstBankAction }, '../ui': ui,
   });
   const render = (read) => {
     bankRead = read;
-    return renderToStaticMarkup(createElement(Welcome, { householdId: 'home' }));
+    return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page: 'Accounts' }));
   };
   assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
   const failed = render({ data: [], isError: true });

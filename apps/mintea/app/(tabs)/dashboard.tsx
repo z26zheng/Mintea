@@ -43,7 +43,7 @@ import { BudgetSnapshot, CashSnapshot } from '../../components/overview/MonthlyC
 import { Activity, ComingUp } from '../../components/overview/Activity';
 import { RefreshFeedback, useAccountRefresh } from '../../components/AccountRefresh';
 import { PlaidConnectionFeedback } from '../../components/PlaidConnectOptions';
-import { OverviewWelcome } from '../../components/overview/OverviewWelcome';
+import { Welcome } from '../../components/overview/Welcome';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
@@ -93,7 +93,7 @@ export default function Dashboard() {
       </Screen>
     );
   }
-  if (state === 'welcome') return <OverviewWelcome householdId={profile.data.household_id} overviewAction={addAction} />;
+  if (state === 'welcome') return <Welcome householdId={profile.data.household_id} page="Overview" nextFocus={addAction} />;
   return <Overview key={`${profile.data.id}.${profile.data.household_id}`}
     verified={!unavailable && !accounts.isFetching && !profile.isFetching}
     accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} />;

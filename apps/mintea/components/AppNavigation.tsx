@@ -72,7 +72,7 @@ export function useUnreadCount() {
 export function AppNavigation({ current }: { current?: string }) {
   const { colors, isDark } = useTheme();
   const { width, isCompact } = useBreakpoint();
-  const { height, fontScale } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const remember = useRememberRouteModal();
   const count = useUnreadCount();
@@ -128,13 +128,11 @@ export function AppNavigation({ current }: { current?: string }) {
             : `${surface} ${sideItem}`}`}
         >
           {icon}
-          {!isCompact && rail && fontScale > 1.3 ? null : (
-            <Text numberOfLines={1} maxFontSizeMultiplier={isCompact ? 1.25 : 1.5}
-              style={{ color, fontSize: isCompact ? (width < 360 ? 10 : 11) : rail ? 11 : 15 }}
-              className={`${active ? 'font-semibold' : 'font-medium'} ${!rail ? 'flex-1' : ''}`}>
-              {label}
-            </Text>
-          )}
+          <Text numberOfLines={2} maxFontSizeMultiplier={isCompact ? 1.6 : 2}
+            style={{ color, fontSize: isCompact ? (width < 360 ? 10 : 11) : rail ? 11 : 15 }}
+            className={`min-w-0 web:[overflow-wrap:anywhere] ${active ? 'font-semibold' : 'font-medium'} ${rail ? 'max-w-full text-center' : 'flex-1'}`}>
+            {label}
+          </Text>
           {badge && !rail ? (
             <Text className="rounded-full bg-mint-100 px-2 py-0.5 text-xs font-semibold text-mint-800 dark:bg-mint-950 dark:text-mint-300">{count > 99 ? '99+' : count}</Text>
           ) : null}
@@ -157,8 +155,8 @@ export function AppNavigation({ current }: { current?: string }) {
       style={{ width: (rail ? 100 : 236) + insets.left, paddingLeft: insets.left, paddingTop: insets.top, paddingBottom: insets.bottom }}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}
         contentContainerClassName={rail ? 'px-1.5 py-4' : short ? 'px-4 pb-2' : 'px-4 pb-5'}>
-        <Link href="/" asChild>
-          <Pressable accessibilityRole="link" accessibilityLabel="Mintea homepage"
+        <Link href="/(tabs)/dashboard" asChild>
+          <Pressable accessibilityRole="link" accessibilityLabel="Mintea overview"
             className={`rounded-xl ${focus} ${rail ? 'mb-3 items-center py-1' : short ? 'my-2 pl-3' : compactHeight ? 'my-3 pl-3' : 'mb-6 mt-7 pl-3'}`}>
             {rail ? <MinteaMark size={34} /> : <MinteaLockup compact />}
           </Pressable>

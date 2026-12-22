@@ -624,6 +624,46 @@ test('web sample bill controls identify each bill and announce the new total at 
   }
 });
 
+test('signed-in navigation keeps its labels at large text sizes and the brand opens Overview', () => {
+  let width = 320;
+  let fontScale = 1;
+  const { AppNavigation } = loadRoute('components/AppNavigation.tsx', {
+    'react-native': {
+      Keyboard: {}, Platform: { OS: 'web' }, View: pass, ScrollView: pass,
+      Text: ({ children, numberOfLines }) => createElement('span', { 'data-lines': numberOfLines }, children),
+      Pressable: pass, useWindowDimensions: () => ({ width, height: 850, fontScale }),
+    },
+    'expo-router': { Link: ({ href, children }) => createElement('a', { href }, children) },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@tanstack/react-query': { useQuery: () => ({ data: [] }) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0 }) },
+    '@mintea/core': { countUnreadNotifications: () => 0, notificationsQuery: () => ({}) },
+    '../lib/appDestinations': appDestinations,
+    '../lib/choiceKeyboard': choiceKeyboard,
+    '../lib/routeModal': { useRememberRouteModal: () => empty },
+    '../lib/auth': { useAuth: () => ({}) },
+    '../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: width < 768 }) },
+    '../lib/theme': theme,
+    './BrandMark': { MinteaLockup: () => 'Mintea', MinteaMark: () => 'Mintea' },
+    './navigation/usePageIntent': { usePageIntent: () => () => ({}) },
+    './navigation/WorkspaceSearch': { WorkspaceSearchButton: empty },
+  });
+  for ([width, fontScale] of [[320, 1], [390, 1.8], [900, 1.8], [1280, 1.8]]) {
+    const markup = renderToStaticMarkup(createElement(AppNavigation, { current: 'dashboard' }));
+    assert.match(markup, /data-lines="2">Accounts<\/span>/);
+    assert.match(markup, /data-lines="2">(?:Activity|Transactions)<\/span>/);
+    assert.match(markup, /data-lines="2">Budget<\/span>/);
+    if (width < 768) {
+      assert.match(markup, /data-lines="2">More<\/span>/);
+      assert.match(markup, /href="\/\(tabs\)\/dashboard"><span data-lines="2">Home/);
+    } else {
+      assert.match(markup, /href="\/\(tabs\)\/dashboard">Mintea<\/a>/);
+      assert.doesNotMatch(markup, /href="\/">Mintea/);
+      assert.match(markup, /data-lines="2">Settings<\/span>/);
+    }
+  }
+});
+
 test('More keeps Expo web navigation on Link and attaches focus tracking to its child', () => {
   const paths = [];
   const remembered = [];
