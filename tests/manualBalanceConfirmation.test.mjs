@@ -111,4 +111,7 @@ test('balance confirmation requires the active owner session and an unlinked vis
   const visible = await draft(db);
   const approved = await asUser(db, owner, () => confirm(db, visible));
   assert.deepEqual(approved, [{ confirmed_on: visible.day }]);
+  await db.query('delete from auth.sessions where id=$1', [session]);
+  await asUser(db, owner, () => assert.rejects(confirm(db, visible), forbidden));
+  assert.equal((await history(db)).filter(({ date }) => date === visible.day).length, 1);
 }));

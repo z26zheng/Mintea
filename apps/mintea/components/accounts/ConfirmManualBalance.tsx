@@ -43,14 +43,17 @@ export function ConfirmManualBalance({ account, client, viewerId, disabled, onBu
   });
   const snapshot = recorded.data;
   const alreadyConfirmed = snapshot?.balanceCents === account.current_balance_cents && snapshot.currency === account.currency;
-  const justConfirmed = save.data?.confirmed_on === today && save.variables?.reviewed.updated_at === account.updated_at;
-  const conflict = (save.error as (Error & { code?: string }) | null)?.code === '40001';
+  const justConfirmed = save.data?.confirmed_on === today && save.variables?.reviewed.updated_at === account.updated_at &&
+    (alreadyConfirmed || !recorded.isSuccess);
+  const errorCode = (save.error as (Error & { code?: string }) | null)?.code;
+  const conflict = errorCode === '40001';
+  const confirmationUnavailable = errorCode === 'PGRST202' || errorCode === '42883';
   const unavailable = profile.isError || profile.isPaused || recorded.isError || recorded.isPaused;
   const checking = !today || profile.isFetching || recorded.isPending || recorded.isFetching;
   const locked = disabled || save.isPending || pending.current;
 
   function confirm() {
-    if (locked || checking || unavailable || conflict || alreadyConfirmed || snapshot === undefined) return;
+    if (pending.current || locked || checking || unavailable || conflict || alreadyConfirmed || snapshot === undefined) return;
     opener.current = focus.captureOrigin();
     pending.current = true;
     onBusy(true);
@@ -61,7 +64,7 @@ export function ConfirmManualBalance({ account, client, viewerId, disabled, onBu
   }
 
   async function reload() {
-    if (locked) return;
+    if (pending.current || locked) return;
     save.reset();
     await Promise.all([refreshAccount(), profile.refetch(), ...(today ? [recorded.refetch()] : [])]);
   }
@@ -86,7 +89,9 @@ export function ConfirmManualBalance({ account, client, viewerId, disabled, onBu
             : 'Record this amount in Balance history for today.'}
         </Text>
       )}
-      {save.error && !conflict && !alreadyConfirmed && !justConfirmed ? <ErrorNotice message={save.error.message} /> : null}
+      {save.error && !conflict && !alreadyConfirmed && !justConfirmed ? (
+        <ErrorNotice message={confirmationUnavailable ? 'Balance confirmation isn’t available yet. Try again after Mintea updates.' : save.error.message} />
+      ) : null}
       {justConfirmed ? <Button ref={locked ? undefined : focus.target('done')} label="Done" onPress={onDone} disabled={locked} />
         : alreadyConfirmed || unavailable || conflict ? null : (
           <Button label="Confirm today’s balance" variant="secondary" onPress={confirm}

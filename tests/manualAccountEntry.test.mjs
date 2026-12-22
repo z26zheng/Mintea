@@ -588,12 +588,13 @@ test('a clean manual cash account offers confirmation independently of account e
   }
 });
 
-test('confirming the reviewed amount and today’s observation refreshes goal funding and offers Done', async () => {
+test('balance confirmation handles older backends, duplicate taps and a changed observation', async () => {
   const snapshot = { balanceCents: 270000, currency: 'USD' };
   const account = { id: 'cash', household_id: 'home', updated_at: 'revision', current_balance_cents: 271300, currency: 'USD' };
   const day = '2026-12-19';
   let result = {};
   let current = snapshot;
+  let failure = Object.assign(new Error('Could not find the function public.confirm_manual_account_balance in the schema cache'), { code: 'PGRST202' });
   const requested = [];
   const invalidated = [];
   const busy = [];
@@ -613,12 +614,17 @@ test('confirming the reviewed amount and today’s observation refreshes goal fu
       useQueryClient: () => ({ invalidateQueries: async ({ queryKey }) => { invalidated.push(queryKey); } }),
       useQuery: ({ queryKey: [key] }) => key === 'profile'
         ? { data: { id: 'viewer', household_id: 'home', timezone: 'UTC' }, isSuccess: true, isFetchedAfterMount: true }
-        : { data: current },
+        : { data: current, isSuccess: true },
       useMutation: (options) => ({ ...result,
         async mutateAsync(variables) {
-          const data = await options.mutationFn(variables);
-          await options.onSuccess();
-          result = { data, variables };
+          try {
+            const data = await options.mutationFn(variables);
+            await options.onSuccess();
+            result = { data, variables };
+          } catch (error) {
+            result = { error, variables };
+            throw error;
+          }
         },
       }),
     },
@@ -630,6 +636,7 @@ test('confirming the reviewed amount and today’s observation refreshes goal fu
       syncedSavingsGoalsKey: (...scope) => ['accounts', 'synced-savings-goals', ...scope],
       async confirmManualAccountBalance(_client, reviewed, date, expected) {
         requested.push({ reviewed, date, expected });
+        if (failure) throw failure;
         current = { balanceCents: 271300, currency: 'USD' };
         return { confirmed_on: day };
       },
@@ -653,9 +660,21 @@ test('confirming the reviewed amount and today’s observation refreshes goal fu
   const button = before.find(({ label }) => label === 'Confirm today’s balance');
   assert.equal(button.disabled, false);
   button.onPress();
+  button.onPress();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(requested, [{ reviewed: account, date: day, expected: snapshot }]);
   assert.deepEqual(busy, [true, false]);
+  assert.deepEqual(invalidated, []);
+  const outdated = render();
+  assert.ok(outdated.some(({ message }) => message === 'Balance confirmation isn’t available yet. Try again after Mintea updates.'));
+  assert.ok(!outdated.some(({ message }) => message?.includes('public.confirm_manual_account_balance')));
+  assert.ok(!outdated.some(({ label }) => label === 'Done'));
+
+  failure = null;
+  outdated.find(({ label }) => label === 'Confirm today’s balance').onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(requested, Array(2).fill({ reviewed: account, date: day, expected: snapshot }));
+  assert.deepEqual(busy, [true, false, true, false]);
   assert.deepEqual(focus, [['done', 'confirmation opener']]);
   assert.ok(invalidated.some((key) => key[0] === 'account-balance-history'));
   assert.ok(invalidated.some((key) => key[1] === 'synced-savings-goals'));
@@ -663,6 +682,11 @@ test('confirming the reviewed amount and today’s observation refreshes goal fu
   assert.equal(after.some(({ label }) => label === 'Confirm today’s balance'), false);
   after.find(({ label }) => label === 'Done').onPress();
   assert.deepEqual(done, [true]);
+
+  current = { balanceCents: 270000, currency: 'CAD' };
+  const changed = render();
+  assert.ok(!changed.some(({ label }) => label === 'Done'));
+  assert.ok(changed.some(({ label }) => label === 'Confirm today’s balance'));
 });
 
 test('web visibility switches stay focusable and announce their own writes while every write is locked', async () => {

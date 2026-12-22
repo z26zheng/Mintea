@@ -21,7 +21,7 @@ export function currentManualBalanceQuery(client: MinteaClient, viewerId: string
       if (!result.data) return null;
       const { balance_cents, balance_currency } = result.data;
       const balanceCents = Number(balance_cents);
-      if (!/^-?\d+$/.test(balance_cents) || !Number.isSafeInteger(balanceCents) ||
+      if (typeof balance_cents !== 'string' || !/^-?\d+$/.test(balance_cents) || !Number.isSafeInteger(balanceCents) ||
           (balance_currency !== null && !/^[A-Z]{3}$/.test(balance_currency))) {
         throw new Error('Could not verify today’s recorded balance.');
       }
