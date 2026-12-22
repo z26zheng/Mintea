@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Platform, Text, type View } from 'react-native';
-import { useFocusEffect, useIsFocused, useNavigation, useRoute } from 'expo-router';
+import { useFocusEffect, useIsFocused, useNavigation, usePathname, useRoute } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
 
 import { isNativeTabRemoval, nativeTabHandoff, type NativeTabRemoval } from '../lib/nativeTabIntent';
@@ -37,6 +37,7 @@ type DraftOptions = {
 export function useDraftExit({ dirty, busy = false, dismiss, message, pendingSave, onEscape, onSave }: DraftOptions) {
   const navigation = useNavigation();
   const route = useRoute();
+  const pathname = usePathname();
   const focused = useIsFocused();
   const [intent, setIntent] = useState<Intent | null>(null);
   const pending = useRef(false);
@@ -114,13 +115,13 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, pendingSav
     if (Platform.OS !== 'web') return;
     const release = guardEditorHistory(window, editorBrowserEntry, (distance) => {
       request(() => window.history.go(distance));
-    });
+    }, () => window.location.pathname === pathname);
     const releaseUnload = guardWebBeforeUnload(window);
     return () => {
       releaseUnload();
       release?.();
     };
-  }, [close, guarded, navigation, request]));
+  }, [close, guarded, navigation, pathname, request]));
 
   usePreventRemove(guarded, ({ data }) => {
     const action = data.action;

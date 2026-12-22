@@ -45,7 +45,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   // Node's EventTarget does not remove captured listeners with the boolean overload.
   browser.removeEventListener = (type, listener, options) =>
     removeListener(type, listener, typeof options === 'boolean' ? { capture: options } : options);
-  browser.location = { href: 'http://example.test/transaction/new' };
+  browser.location = new URL('http://example.test/transaction/new');
   browser.navigation = new EventTarget();
   browser.navigation.currentEntry = { index: 2 };
   browser.history = { go: (distance) => { assert.equal(removeGuard, null); commands.push(['history', distance]); } };
@@ -117,6 +117,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   const expo = {
     useIsFocused: () => focused,
     useLocalSearchParams: () => ({ accountId: link }),
+    usePathname: () => '/transaction/new',
     useNavigation: () => navigation,
     useRoute: () => ({ key: 'new-transaction' }),
     useRouter: () => ({ replace: (target) => { assert.equal(removeGuard, null); commands.push(['replace', target]); },

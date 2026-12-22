@@ -8,6 +8,7 @@ import ts from 'typescript';
 
 import { createAccountFormReceipt, createTransferAccountSetup } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
+import * as transactionEditorExit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
@@ -93,6 +94,7 @@ function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
     '../lib/supabase': { supabase: client },
     '../lib/clientNetwork': { watchClientNetwork: empty },
     '../lib/tabRefresh': { createTabRefreshMutationCache: empty },
+    '../lib/transactionEditorExit': transactionEditorExit,
     '../lib/useHomeShortcuts': { useHomeShortcuts: onShortcut },
     '../lib/theme': { ThemeProvider: pass, useTheme: () => ({ isDark, colors }) },
   });

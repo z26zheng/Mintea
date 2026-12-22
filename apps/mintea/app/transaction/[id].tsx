@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Switch } from '../../components/Switch';
-import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, usePathname, useRoute, useRouter } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { usePreventRemove, type NavigationAction, type NavigationProp } from 'expo-router/react-navigation';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -175,6 +175,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const openModal = useRouteModal();
   const navigation = useNavigation<NavigationProp<{ 'transaction/[id]': { focus?: string } }>>();
   const focused = useIsFocused();
+  const pathname = usePathname();
   const route = useRoute();
   const queryClient = useQueryClient();
   const { colors } = useTheme();
@@ -620,13 +621,13 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
           blockedAction.current || blockedTraversal.current !== null) return;
       blockedTraversal.current = distance;
       setDialog('discard');
-    });
+    }, () => window.location.pathname === pathname);
     const releaseUnload = warnBeforeUnload ? guardWebBeforeUnload(window) : undefined;
     return () => {
       releaseUnload?.();
       release?.();
     };
-  }, [guarded, exit, warnBeforeUnload, focus]));
+  }, [guarded, exit, warnBeforeUnload, focus, pathname]));
 
   useEffect(() => {
     if (Platform.OS !== 'web' || !focused || guarded || confirmedTraversal.current === null) return;

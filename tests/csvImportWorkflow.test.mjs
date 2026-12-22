@@ -60,6 +60,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const hardware = new Set();
   const browser = new EventTarget();
   browser.navigation = new EventTarget();
+  browser.location = new URL('https://example.test/import');
   browser.history = { go: (distance) => depart(['history', distance]) };
   function depart(action) {
     assert.equal(removeGuard, null);
@@ -122,6 +123,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     'expo-router': {
       useRouter: () => ({ replace: (target) => { depart(['replace', target]); destinations.push(target); } }),
       useNavigation: () => navigation,
+      usePathname: () => '/import',
       useRoute: () => ({ key: 'import' }),
       useIsFocused: () => true,
       useFocusEffect: (effect) => react.useEffect(effect, [effect]),

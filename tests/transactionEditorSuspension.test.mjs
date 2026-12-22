@@ -81,7 +81,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     react: { useState, useEffect, useLayoutEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'ios' }, Keyboard: { dismiss() {} }, Text: 'Text', View: 'View', ScrollView: 'ScrollView' },
-    'expo-router': { useRouter: () => ({}), useNavigation: () => navigation,
+    'expo-router': { useRouter: () => ({}), useNavigation: () => navigation, usePathname: () => '/transaction/transaction',
       useIsFocused: () => true, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
     'expo-crypto': { randomUUID: () => 'fixed-removal-id' },
     'expo-router/react-navigation': { usePreventRemove: (guarded, callback) => useEffect(() => {

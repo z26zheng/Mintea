@@ -1,6 +1,6 @@
 import "../global.css";
 
-import { useEffect, useMemo, type PropsWithChildren } from "react";
+import { useEffect, useLayoutEffect, useMemo, type PropsWithChildren } from "react";
 import { activateChoiceWithSpace } from "../lib/choiceKeyboard";
 import { DarkTheme, DefaultTheme, Redirect, Stack, ThemeProvider as NavigationThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -21,6 +21,7 @@ import { watchClientNetwork } from "../lib/clientNetwork";
 import { ThemeProvider, useTheme } from "../lib/theme";
 import { useHomeShortcuts } from "../lib/useHomeShortcuts";
 import { createTabRefreshMutationCache } from "../lib/tabRefresh";
+import { trackEditorBrowserHistory } from "../lib/transactionEditorExit";
 
 // Production web routes load on demand. Handle a missing page inside its
 // navigator, and keep a separate fallback for a missing nested layout.
@@ -73,6 +74,9 @@ function HomeShortcuts() {
 }
 
 export default function RootLayout() {
+  useLayoutEffect(() => {
+    if (supabase && Platform.OS === "web" && typeof window !== "undefined") return trackEditorBrowserHistory(window);
+  }, []);
   useEffect(() => {
     if (supabase) return watchClientNetwork();
   }, []);
