@@ -13,6 +13,23 @@ locked in the open form. **Retry recording** reuses the same request ID,
 amount, date, account and receipt choice after checking the reader. A
 definitive rejection of the first request allows corrections.
 
+### Check an interrupted save
+
+Closing a submitted form cannot undo a transaction that already reached
+Mintea. Open **Activity → Check recording** to look up the original request.
+The same option appears in Add activity. **View transaction** opens the
+confirmed entry. **Done** clears its check. If the check cannot confirm a
+save, review Activity before recording again. **Start a different entry**
+keeps the earlier check available. No check submits a transaction.
+
+The [lookup](../../supabase/migrations/20261222143000_check_manual_recording.sql)
+requires the original session, current household membership and access to
+both sides of a transfer. Up to eight request keys are kept for at most
+24 hours in the original browser tab or the app on this device. They contain
+no descriptions, amounts or credentials. A new browser tab, a new login,
+cleared storage or an expired check can leave only the Activity list for
+review. Absence of a confirmation is inconclusive.
+
 ### Correct the account on a purchase
 
 For an eligible manual entry, open **Actions → Move to another account**.

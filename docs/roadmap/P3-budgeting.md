@@ -13,6 +13,10 @@ other currencies, open the corresponding report with the selected month's
 dates through today. Future months show plans and targets. Budget refreshes
 the household and its reporting time zone when you return.
 
+- **Return to a month.** The web address keeps a validated `month=YYYY-MM`.
+  Reloading or returning through Back restores the selection. Changes of
+  month wait for an open editor. A conflicting limit or monthly cap retains
+  the entered amount while Mintea refreshes the original month's plan.
 - **Start with one limit** appears for the current month after Mintea verifies
   activity and confirms there is no cap, category limit, or active target.
   Set a monthly cap or start with an eligible expense category and a fixed

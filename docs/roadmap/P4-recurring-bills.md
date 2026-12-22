@@ -24,6 +24,11 @@ records local results separately from hosted rollout and device checks.
   mark from the calendar. The agenda follows the moved date. Each mark
   updates the schedule revision. An older editor or review needs a refresh
   before it can save, pause, restore, or remove a bill.
+- **Reverse a mistake.** After marking paid or skipping from Upcoming,
+  **Review payment** opens the Calendar on that occurrence's effective
+  date. Choose **Undo mark paid** or **Undo skip**, then **Return to
+  Upcoming**. The previous 7, 14 or 30 day window remains selected.
+  These actions change a reminder without moving money.
 - **Check what's due.** Upcoming totals unpaid charges over 7, 14, or 30 days
   by currency. The calendar distinguishes estimates, tracked due dates,
   posted or paid items, and skipped dates. **Today** follows the household

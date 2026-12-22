@@ -10,6 +10,24 @@ reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
 
+### Daily tasks to verify on both platforms
+
+- From Overview, open **Search**, find “switch account” and cancel. Open
+  Profile in More, switch to a second fictional household and relaunch.
+  Check the former user's drafts, session and cached data are absent.
+- With Device app lock on, leave Mintea for the authenticator during setup.
+  After unlocking, finish that same setup. Cancel or change accounts and
+  verify that the previous key no longer appears. Test an interrupted
+  challenge and an offline return separately.
+- Interrupt recording an expense after dispatch. Check the result without
+  sending it again. Verify that a second login cannot confirm it, even for
+  the same owner. Repeat after adding a transfer destination in the form.
+- Scan a synthetic receipt, close the review by mistake, keep editing and
+  verify the item total. Cancel and confirm the stored transaction did not
+  change. Repeat at large text sizes.
+
+### Sample navigation
+
 The welcome chart opens **Account balances**. The initial six months match
 the web sample, from December 20, 2025 to June 20, 2026. The $76,502.68
 balance rose by $9,392.27 in that period. On both phone platforms, tests
@@ -459,7 +477,7 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261222142000` and
+1. **Staging.** Rehearse a populated upgrade through `20261222144000` and
    verify row access, authentication assurance, private storage and the
    deployed Edge revision. Verify email delivery and suppression in staging
    before enabling hosted delivery. [Release procedure](RELEASE.md)

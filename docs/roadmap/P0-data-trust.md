@@ -66,7 +66,7 @@ Changing a manual limit in Mintea has no effect at the card issuer.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261222142000`. Verify the matching Edge revision before publishing the
+`20261222144000`. Verify the matching Edge revision before publishing the
 client. Test write guards during the earlier compatibility cutover and
 the budget and transfer migrations through `20261221057000`. [Release procedure](../RELEASE.md)
 
@@ -185,6 +185,11 @@ user” opens the controls for review. Each action asks for confirmation
 and warns about unsaved work. Switching signs out here and offers a fresh
 sign-in. Other signed-in devices and linked banks stay connected.
 
+On a phone, **Search** is also on Overview. Access places the session
+controls first. Editing the display name in Profile accepts an empty value
+to remove the name. The form warns that some family views then show the
+email address.
+
 A local exit can clear stored access while offline. It cannot confirm
 remote revocation during an outage. Open tabs reconcile the changed
 credential, and pending reads cannot take the next user’s token. If the
@@ -196,7 +201,8 @@ from signup and open the replacement in the browser or app that sent
 the new request. The original password is unnecessary for this step.
 
 For an email account, open **Settings → Access → Password and sign-in**
-and request a reset for the current address. The code must return to the
+and request a reset for the current address. Reopening Access preserves the
+60-second resend countdown for that session. The code must return to the
 requesting session in the same app or browser. The local integration test
 uses GoTrue, a local mailbox and PostgreSQL. See [Contributing](../../CONTRIBUTING.md)
 for the opt-in check. Social sign-in availability depends on the platform
@@ -206,7 +212,8 @@ If a reset or confirmation link no longer applies while someone is signed in,
 check the address before continuing. Use password settings for the current
 account or open Profile to switch. A new recovery session clears any unsaved
 password, even for the same email address. Refreshing a token in the current
-session preserves the draft.
+session preserves the draft. The web update uses the initiating recovery
+credential even if another tab signs in while the request is in flight.
 
 The email and password form leads on short screens. Choosing password reset
 can reuse a valid email from sign-in in memory. Sending or resending a reset
@@ -276,6 +283,11 @@ authenticator and remove a lost one from an already verified session. Sign-in
 and password recovery continue through the authenticator check when a verified
 factor exists. Losing every verified authenticator and session has no
 self-service recovery flow.
+
+Device app lock covers the code and setup key while the user switches to
+an authenticator. Returning to the same visit can resume setup. Leaving
+the route or switching sessions retires that visit. If cleanup cannot
+reach Auth, discard the unfinished setup on the next visit.
 
 Mintea checks the signed assurance claim and active Supabase session against
 Auth's verified factor records. Restrictive RLS policies cover app tables,

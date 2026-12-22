@@ -115,8 +115,12 @@ integration can start a production build before GitHub Actions finishes.
    keeps the original review available for installed apps. Its
    [release check](../supabase/migrations/20261222142000_recent_manual_removal_release.sql)
    verifies that the updated function is available to authenticated readers
-   and inaccessible to anonymous callers. Apply the complete sequence before
-   deploying the workers.
+   and inaccessible to anonymous callers. The [recording lookup](../supabase/migrations/20261222143000_check_manual_recording.sql)
+   binds new capture receipts to their original session. Old receipts
+   retain their retry behavior. The [recording release check](../supabase/migrations/20261222144000_manual_recording_release.sql)
+   requires authenticated execution, denies anonymous and service-role
+   execution and clears the previous worker revision. Apply the complete
+   sequence before deploying the workers.
 5. The job verifies that the exact schema is present and the guard is gone.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
@@ -128,7 +132,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261222142000@<full commit SHA>` for the exact build.
+   result must equal `20261222144000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -148,6 +152,13 @@ rejected another household’s requests and
 an unrelated removal ID. Two simultaneous sends and two Undo requests
 restored one original private entry. The release tests also check that a
 previous service version with a matching Git SHA cannot promote the client.
+
+The next populated upgrade went from 199 to 201 migrations with all 16
+accounts, 306 transactions and seven memberships intact. After the upgrade
+the original login could confirm a new recording through PostgREST. An
+independent login for the same owner, an unrelated household, an unknown
+request and a receipt aged by 25 hours all returned no confirmation.
+Retrying the exact request kept one live transaction.
 
 The initial compatibility rehearsal used PostgreSQL 17 and Supabase CLI 2.111.0. A
 two-person fixture with six accounts and 11 transactions moved from the
