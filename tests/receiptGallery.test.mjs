@@ -10,10 +10,10 @@ function loadComponent(name, modules) {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', outputText)((specifier) => {
+  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((specifier) => {
     assert.ok(Object.hasOwn(modules, specifier), specifier);
     return modules[specifier];
-  }, exports);
+  }, exports, (callback) => { callback(); return 1; }, () => {});
   return exports[name];
 }
 
@@ -28,13 +28,14 @@ function renderedElements(root) {
     if (Array.isArray(element)) return element.forEach(visit);
     if (!element?.props) return;
     elements.push(element);
+    if (element.type === 'Activity' && element.props.mode === 'hidden') return;
     visit(element.props.children);
   }
   visit(root);
   return elements;
 }
 
-function gallery({ initiallyAdding = false, read, prepare = async () => ({}), download, platform = 'ios', items = [] } = {}) {
+function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, platform = 'ios', items = [] } = {}) {
   const state = [];
   const mutations = [];
   const calls = [];
@@ -48,6 +49,7 @@ function gallery({ initiallyAdding = false, read, prepare = async () => ({}), do
     return () => accessListeners.delete(listener);
   } };
   let online = false;
+  let closed = 0;
   let index;
   let effects;
   const listeners = new Set();
@@ -57,6 +59,7 @@ function gallery({ initiallyAdding = false, read, prepare = async () => ({}), do
   } };
   const modules = {
     react: {
+      Activity: 'Activity',
       useEffect(effect, deps) {
         const slot = index++;
         const previous = state[slot];
@@ -78,7 +81,8 @@ function gallery({ initiallyAdding = false, read, prepare = async () => ({}), do
       useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
     },
     'react/jsx-runtime': jsxRuntime,
-    'react-native': { AppState, Image: 'Image', Platform: { OS: platform }, Text: 'Text', View: 'View' },
+    'react-native': { AppState, AccessibilityInfo: { sendAccessibilityEvent() {} },
+      Image: 'Image', Platform: { OS: platform }, Text: 'Text', View: 'View' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     'expo-router': { useNavigation: () => ({ isFocused: () => true }) },
     'expo-crypto': { randomUUID: () => 'synthetic-request' },
@@ -103,7 +107,7 @@ function gallery({ initiallyAdding = false, read, prepare = async () => ({}), do
     },
     '../lib/auth': { useClient: () => ({}) },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...access, monitor }) },
-    '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: async () => chosen, prepareReceiptView: prepare,
+    '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: chooseFile ?? (async () => chosen), prepareReceiptView: prepare,
       saveReceiptFile: async (name, _file, type, isCurrent) => { if (isCurrent()) calls.push(['save', name, type]); } },
     '../lib/receiptScan': { canReadReceiptImage: () => true, receiptTextReader: { available: Boolean(read), read } },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -115,6 +119,7 @@ function gallery({ initiallyAdding = false, read, prepare = async () => ({}), do
 
   return {
     mutations, calls, chosen, access,
+    get closed() { return closed; },
     changeAccess(patch) { Object.assign(access, patch); accessListeners.forEach((listener) => listener()); },
     connect() { online = true; Object.assign(query, { isPending: false, isPaused: false, isSuccess: true, data: items }); },
     changeAppState(value) { AppState.currentState = value; listeners.forEach((listener) => listener(value)); },
@@ -130,7 +135,7 @@ function gallery({ initiallyAdding = false, read, prepare = async () => ({}), do
       index = 0;
       effects = [];
       mutations.length = 0;
-      const elements = renderedElements(TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, onClose: () => {} }));
+      const elements = renderedElements(TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, onClose: () => { closed++; } }));
       const preview = elements.find(({ type }) => type.name === 'Preview');
       if (preview) elements.push(...renderedElements(preview.type(preview.props)));
       effects.forEach((effect) => effect());
@@ -279,6 +284,94 @@ test('finishing a receipt scan during suspension keeps the picked file and allow
   resumed('Button', 'Read item prices on this device').onPress();
   await Promise.resolve();
   assert.equal(view.render(target)('ReceiptPasteReview').sourcePicture, sourcePicture);
+});
+
+test('Android Back cannot lose a pending selection during resume, and cancel retires only that picker result', async () => {
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  let attempts = 0;
+  const view = gallery({ platform: 'android', initiallyAdding: true,
+    chooseFile: () => attempts++ === 0 ? first.promise : second.promise });
+  view.connect();
+  view.render()('Button', 'Choose a file').onPress();
+  view.changeAppState('background');
+  view.changeAppState('active');
+  const resumed = view.render();
+  assert.equal(resumed('LedgerActionDialog').dismissOnBackdrop, false);
+  resumed('LedgerActionDialog').onClose();
+  assert.equal(view.closed, 0);
+  resumed('Button', 'Cancel selection').onPress();
+  view.render()('Button', 'Choose a file').onPress();
+  first.resolve(view.chosen);
+  await first.promise;
+  const choosingAgain = view.render();
+  assert.ok(choosingAgain('Button', 'Cancel selection'));
+  assert.equal(choosingAgain('Button', 'Save receipt'), undefined);
+  second.resolve(view.chosen);
+  await second.promise;
+  assert.equal(view.render()('Button', 'Save receipt').disabled, false);
+});
+
+test('Close or Back asks before discarding a staged receipt, and explicit Cancel can still clear it', async () => {
+  for (const platform of ['android', 'ios', 'web']) {
+    const view = gallery({ platform, initiallyAdding: true });
+    view.connect();
+    await view.render()('Button', 'Choose a file').onPress();
+    const staged = view.render();
+    assert.equal(staged('LedgerActionDialog').dismissOnBackdrop, false);
+    staged('LedgerActionDialog').onClose();
+    const confirmation = view.render();
+    assert.equal(confirmation('LedgerActionDialog').title, 'Discard selected receipt?');
+    assert.equal(confirmation('Button', 'Save receipt'), undefined);
+    assert.equal(view.closed, 0);
+    confirmation('LedgerActionDialog').onClose();
+    assert.equal(view.render()('Button', 'Save receipt').disabled, false);
+    view.render()('Button', 'Cancel').onPress();
+    view.render()('Button', 'Keep receipt').onPress();
+    assert.ok(view.render()('Button', 'Save receipt'));
+    view.render()('Button', 'Cancel').onPress();
+    view.render()('Button', 'Discard selection').onPress();
+    assert.equal(view.closed, 0);
+    const galleryView = view.render();
+    assert.equal(galleryView('LedgerActionDialog').dismissOnBackdrop, true);
+    galleryView('Button', 'Add a receipt').onPress();
+    assert.ok(view.render()('Button', 'Choose a file'));
+    assert.equal(view.render()('Button', 'Save receipt'), undefined);
+    await view.render()('Button', 'Choose a file').onPress();
+    view.render()('LedgerActionDialog').onClose();
+    view.render()('Button', 'Discard selection').onPress();
+    assert.equal(view.closed, 1);
+  }
+});
+
+test('a cancelled scan cannot replace a newer result, and Back protects the review', async () => {
+  const first = Promise.withResolvers();
+  let attempts = 0;
+  const view = gallery({ platform: 'android', initiallyAdding: true,
+    read: () => attempts++ === 0 ? first.promise : Promise.resolve(teaScan) });
+  const target = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply: () => {} };
+  await view.render(target)('Button', 'Choose a photo').onPress();
+  view.render(target)('Button', 'Read item prices on this device').onPress();
+  const reading = view.render(target);
+  reading('LedgerActionDialog').onClose();
+  assert.equal(view.closed, 0);
+  reading('Button', 'Cancel reading').onPress();
+  view.render(target)('Button', 'Read item prices on this device').onPress();
+  await Promise.resolve();
+  first.resolve({ ...teaScan, text: 'Earlier result 8.00' });
+  await first.promise;
+  const review = view.render(target);
+  assert.equal(review('ReceiptPasteReview').initialScannedText, teaScan.text);
+  review('LedgerActionDialog').onClose();
+  const confirmation = view.render(target);
+  assert.equal(confirmation('LedgerActionDialog').title, 'Discard receipt review?');
+  assert.equal(confirmation('ReceiptPasteReview'), undefined);
+  confirmation('Button', 'Keep reviewing').onPress();
+  assert.equal(view.render(target)('ReceiptPasteReview').initialScannedText, teaScan.text);
+  view.render(target)('ReceiptPasteReview').onCancel();
+  view.render(target)('Button', 'Discard review').onPress();
+  assert.equal(view.render(target)('ReceiptPasteReview'), undefined);
+  assert.ok(view.render(target)('Button', 'Save receipt'));
 });
 
 test('showing and zooming the source picture preserves edited prices and selections', () => {

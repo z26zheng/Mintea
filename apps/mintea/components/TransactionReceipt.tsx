@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, Image, Platform, Text, View } from 'react-native';
+import { Activity, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AccessibilityInfo, AppState, Image, Platform, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
@@ -39,6 +39,8 @@ type ScanScope = {
   accessRevision?: number;
 };
 type ScanSession = ScanScope & { ticket: number };
+type LocalWork = { kind: 'choose' | 'scan' };
+type DiscardIntent = 'close' | 'receipt' | 'review';
 type DetailPanel =
   | { kind: 'description'; receipt: TransactionReceiptRow; description: string }
   | { kind: 'remove'; receipt: TransactionReceiptRow }
@@ -107,7 +109,9 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const { monitor, revision: accessRevision, status: accessStatus } = useAccountAccess() ?? {};
   const queryClient = useQueryClient();
   const { colors } = useTheme();
-  const selecting = useRef(false);
+  const localWork = useRef<LocalWork | null>(null);
+  const heading = useRef<Text>(null);
+  const wasConfirmingDiscard = useRef(false);
   const mounted = useRef(false);
   const fileRequestRevision = useRef(0);
   const scanTicket = useRef(0);
@@ -124,6 +128,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const [panel, setPanel] = useState<DetailPanel | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const [discard, setDiscard] = useState<DiscardIntent | null>(null);
   const reviewIsCurrent = Boolean(scanReview && scanIsCurrent(scanReview));
   useEffect(() => {
     mounted.current = true;
@@ -152,12 +157,25 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     scanTicket.current++;
   }, [transactionId, targetKey, monitor, accessRevision, accessStatus]);
   useEffect(() => {
-    if (!scanReview || reviewIsCurrent) return;
+    if (reviewIsCurrent) return;
+    if (discard === 'review') setDiscard(null);
+    if (!scanReview) return;
     setScanReview(null);
     if (scanReview.transactionId !== transactionId || scanReview.targetKey !== targetKey) {
       setFileError('The transaction changed. Reopen it before reading item prices again.');
     }
-  }, [scanReview, reviewIsCurrent, transactionId, targetKey]);
+  }, [discard, scanReview, reviewIsCurrent, transactionId, targetKey]);
+  useEffect(() => {
+    const shouldFocus = Boolean(discard) || wasConfirmingDiscard.current;
+    wasConfirmingDiscard.current = Boolean(discard);
+    if (!shouldFocus) return;
+    const frame = requestAnimationFrame(() => {
+      if (!heading.current) return;
+      if (Platform.OS === 'web') heading.current.focus();
+      else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [discard]);
 
   const key = ['transactions', 'receipts', transactionId] as const;
   const receipts = useQuery({
@@ -248,18 +266,23 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   }
 
   async function choose(source: ReceiptSource = 'file') {
-    if (selecting.current || busy) return;
-    selecting.current = true;
+    if (localWork.current || busy) return;
+    const work: LocalWork = { kind: 'choose' };
+    localWork.current = work;
     setChoosing(true);
     clearActionErrors();
     try {
       const file = await pickReceiptFile(source);
-      if (file) setPicked({ ...file, requestId: randomUUID() });
+      if (file && localWork.current === work) setPicked({ ...file, requestId: randomUUID() });
     } catch (caught) {
-      setFileError(caught instanceof Error ? caught.message : 'Could not choose the receipt.');
+      if (localWork.current === work) {
+        setFileError(caught instanceof Error ? caught.message : 'Could not choose the receipt.');
+      }
     } finally {
-      selecting.current = false;
-      setChoosing(false);
+      if (localWork.current === work) {
+        localWork.current = null;
+        setChoosing(false);
+      }
     }
   }
 
@@ -276,11 +299,24 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     setScanReview(null);
   }
 
+  function cancelLocalWork() {
+    if (!localWork.current) return;
+    const { kind } = localWork.current;
+    localWork.current = null;
+    if (kind === 'choose') {
+      setChoosing(false);
+    } else {
+      discardScanReview();
+      setScanning(false);
+    }
+  }
+
   async function readSelectedImage() {
-    if (!picked || !targetKey || busy || selecting.current || !canReadReceiptImage(picked)) return;
+    if (!picked || !targetKey || busy || localWork.current || !canReadReceiptImage(picked)) return;
     const session = { ...scanScope, ticket: ++scanTicket.current };
     if (!scanIsCurrent(session)) return;
-    selecting.current = true;
+    const work: LocalWork = { kind: 'scan' };
+    localWork.current = work;
     clearActionErrors();
     setScanning(true);
     try {
@@ -291,29 +327,48 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
         setFileError(caught instanceof Error ? caught.message : 'Could not read item prices.');
       }
     } finally {
-      selecting.current = false;
       // An Activity can hide this scene, run effect cleanup, and still
       // preserve its state. Always release the busy flag for a later retry.
-      setScanning(false);
+      if (localWork.current === work) {
+        localWork.current = null;
+        setScanning(false);
+      }
     }
   }
 
   const reviewTarget = reviewIsCurrent ? scanTarget : undefined;
 
-  return (
-    <LedgerActionDialog title={reviewTarget ? 'Review receipt items' : adding ? 'Add a receipt' : 'Receipts'}
-      onClose={() => {
-        if (reviewTarget) discardScanReview();
-        else if (!busy || choosing || scanning) {
-          discardScanReview();
-          onClose();
-        }
-      }}>
+  function requestClose() {
+    if (busy || localWork.current) return;
+    if (discard) setDiscard(null);
+    else if (reviewTarget) setDiscard('review');
+    else if (adding && picked) setDiscard('close');
+    else onClose();
+  }
+
+  function confirmDiscard() {
+    setDiscard(null);
+    if (discard === 'review') {
+      discardScanReview();
+      return;
+    }
+    clearActionErrors();
+    setPicked(null);
+    setAdding(false);
+    if (discard === 'close') onClose();
+  }
+
+  const dialogTitle = discard === 'review' ? 'Discard receipt review?'
+    : discard ? 'Discard selected receipt?'
+    : reviewTarget ? 'Review receipt items' : adding ? 'Add a receipt' : 'Receipts';
+
+  const content = (
+    <>
       {offline && !reviewTarget ? <ErrorNotice message={adding ? 'You can choose a receipt now. Reconnect to save it.' : 'Reconnect to check your receipts.'} /> : null}
       {reviewTarget && scanReview ? (
         <ReceiptPasteReview currency={reviewTarget.currency} postedCents={reviewTarget.postedCents}
           initialScannedText={scanReview.text} sourcePicture={scanReview.picture} existingCount={0} existingSubtotal={0n} incompleteDraft={false}
-          disabled={busy} onCancel={discardScanReview} onApply={(items) => {
+          disabled={busy} onCancel={() => setDiscard('review')} onApply={(items) => {
             if (!scanIsCurrent(scanReview)) return;
             discardScanReview();
             reviewTarget.onApply(items);
@@ -358,6 +413,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
           </View>
         ) : adding ? (
           <View className="gap-3">
+            {choosing || scanning ? <Button label={choosing ? 'Cancel selection' : 'Cancel reading'} variant="secondary"
+              onPress={cancelLocalWork} /> : null}
             {picked ? (
               <>
                 <View className="gap-1 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
@@ -376,7 +433,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                 {!offline && receipts.isError ? <ErrorNotice message="Could not verify receipt access." onRetry={() => { void receipts.refetch(); }} /> : null}
                 <Button label="Save receipt" loading={upload.isPending} disabled={busy || !canUpload}
                   onPress={() => {
-                    if (busy || selecting.current || !canUpload || !readOnline()) return;
+                    if (busy || localWork.current || !canUpload || !readOnline()) return;
                     clearActionErrors();
                     void upload.mutateAsync(picked).then(() => upload.reset(), () => {});
                   }} />
@@ -391,9 +448,10 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                 <Button label="Choose a file" variant="secondary" disabled={busy} onPress={() => { void choose(); }} />
               </>
             )}
-            <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => {
-              clearActionErrors(); setPicked(null); setAdding(false);
-            }} />
+            {!choosing && !scanning ? <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => {
+              if (picked) setDiscard('receipt');
+              else { clearActionErrors(); setAdding(false); }
+            }} /> : null}
           </View>
         ) : (
           <View className="gap-3">
@@ -431,6 +489,21 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
         )}
       {progress ? <Text accessibilityLiveRegion="polite" className={detail}>{progress}</Text> : null}
       {error ? <ErrorNotice message={error} /> : null}
+    </>
+  );
+
+  return (
+    <LedgerActionDialog title={dialogTitle} titleRef={heading} onClose={requestClose} dismissOnBackdrop={!adding && !discard}>
+      {discard ? (
+        <View className="gap-3">
+          <Text className={detail}>{discard === 'review'
+            ? 'Your reviewed prices will be cleared. You can still save the receipt or read its prices again.'
+            : 'The selected file will be cleared from this form.'}</Text>
+          <Button label={discard === 'review' ? 'Keep reviewing' : 'Keep receipt'} variant="secondary" onPress={() => setDiscard(null)} />
+          <Button label={discard === 'review' ? 'Discard review' : 'Discard selection'} variant="danger" onPress={confirmDiscard} />
+        </View>
+      ) : null}
+      <Activity mode={discard ? 'hidden' : 'visible'}>{content}</Activity>
     </LedgerActionDialog>
   );
 }

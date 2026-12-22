@@ -5,7 +5,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../lib/theme';
 import { PickerBackdrop, PickerModal } from './PickerModal';
 
-export function LedgerActionDialog({ title, onClose, children, visible = true, onDismiss, onShow, titleRef, contentKey, headingLevel = 2 }: {
+export function LedgerActionDialog({ title, onClose, children, visible = true, onDismiss, onShow, titleRef,
+  contentKey, headingLevel = 2, dismissOnBackdrop = true }: {
   title: string;
   headingLevel?: 2 | 3;
   titleRef?: Ref<Text>;
@@ -15,14 +16,16 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
   children: ReactNode;
   visible?: boolean;
   onDismiss?: () => void;
+  dismissOnBackdrop?: boolean;
 }) {
   const { colors } = useTheme();
+  const backdrop = `absolute inset-0 ${Platform.OS === 'web' ? 'bg-ink-950/45' : ''}`;
   return (
     <PickerModal surface="bg-ink-950/45" aria-label={title} transparent animationType="fade"
       visible={visible} onShow={onShow} onRequestClose={onClose} onDismiss={onDismiss}>
       <View className="flex-1 items-center justify-end px-4 pb-5 sm:justify-center">
-        <PickerBackdrop onPress={onClose}
-          className={`absolute inset-0 ${Platform.OS === 'web' ? 'bg-ink-950/45' : ''}`} />
+        {dismissOnBackdrop ? <PickerBackdrop onPress={onClose} className={backdrop} />
+          : <View aria-hidden className={backdrop} />}
         <View accessibilityViewIsModal
           className="max-h-[80%] w-full max-w-md overflow-hidden rounded-2xl border border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900">
           <View className="flex-row items-center justify-between gap-2 border-b border-ink-100 px-4 py-2 dark:border-ink-800">

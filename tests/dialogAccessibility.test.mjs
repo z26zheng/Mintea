@@ -347,6 +347,24 @@ test('transaction confirmation exposes its title as the dialog name and a level 
   assert.equal(find(dialog, ({ accessibilityRole }) => accessibilityRole === 'header')['aria-level'], 2);
 });
 
+test('a protected receipt backdrop keeps the dim surface without dismissing through it', () => {
+  const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
+    'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
+  });
+  const onClose = () => {};
+  const backdropProps = (dialog) => find(dialog, ({ className }) => className?.startsWith('absolute inset-0'));
+  const ordinary = LedgerActionDialog({ title: 'Receipts', onClose });
+  assert.equal(backdropProps(ordinary).onPress, onClose);
+  const protectedDialog = LedgerActionDialog({ title: 'Add a receipt', onClose, dismissOnBackdrop: false });
+  assert.match(backdropProps(protectedDialog).className, /bg-ink-950\/45/);
+  assert.equal(backdropProps(protectedDialog).onPress, undefined);
+  assert.equal(protectedDialog.props.onRequestClose, onClose);
+  assert.equal(find(protectedDialog, (props) => props.accessibilityLabel === 'Close').onPress, onClose);
+});
+
 test('web report dialogs name the focus trap, fit short content and scroll longer reviews', () => {
   const { ReportDialog } = load('components/reports/ReportControls.tsx', {
     react: { useRef: () => ({ current: null }) },
