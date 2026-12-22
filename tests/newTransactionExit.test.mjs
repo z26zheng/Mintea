@@ -25,7 +25,7 @@ function load(name, modules, browser, extra = '', timers = { setTimeout, clearTi
   return exports;
 }
 
-function draftScreen(os, { link = null, width = 390, fontScale = 1 } = {}) {
+function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {}) {
   const slots = [];
   const commands = [];
   const hardware = new Set();
@@ -132,7 +132,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1 } = {}) {
     '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader' }) },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/breakpoints': { BREAKPOINTS: { lg: 1024 } },
-    '../../lib/formKeyboard': formKeyboard,
+    '../../lib/formKeyboard': { ...formKeyboard, decimalFormAmount: (amount) => formKeyboard.decimalFormAmount(amount, locale) },
     '../../lib/useDismiss': { useDismiss: () => () => { assert.equal(removeGuard, null); commands.push(['dismiss']); } },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
@@ -185,6 +185,9 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1 } = {}) {
     },
     escape() {
       browser.dispatchEvent(Object.assign(new Event('keyup', { cancelable: true }), { key: 'Escape' }));
+    },
+    saveShortcut() {
+      browser.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter', ctrlKey: true }));
     },
     browserBack() {
       return browser.navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
@@ -409,6 +412,41 @@ test('an amount entered with a native decimal-comma keypad records the intended 
   form('Field', 'Description').onChangeText('Tea');
   screen.render()('Header').onSave();
   assert.equal(screen.requests[0].input.amountCents, 1234);
+});
+
+test('web activity rejects ambiguous three-place comma decimals and records the signed preview’s magnitude', () => {
+  const screen = draftScreen('web', { link: 'checking', locale: 'fr-FR' });
+  let get = screen.render();
+  assert.equal(get('Field', 'Amount (USD)').inputMode, 'decimal');
+  get('Field', 'Description').onChangeText('Tea');
+  get('Field', 'Amount (USD)').onChangeText('1,234');
+  get = screen.render();
+  assert.equal(get('TransactionAmount'), undefined);
+  screen.saveShortcut();
+  assert.equal(screen.requests.length, 0);
+  get = screen.render();
+  assert.match(get('Field', 'Amount (USD)').error, /up to two decimal places/);
+
+  get('Field', 'Amount (USD)').onChangeText('12,34');
+  get = screen.render();
+  assert.equal(get('TransactionAmount').cents, -1234);
+  screen.saveShortcut();
+  assert.equal(screen.requests.length, 1);
+  assert.equal(screen.requests[0].input.kind, 'expense');
+  assert.equal(screen.requests[0].input.amountCents, 1234);
+});
+
+test('web activity still accepts US grouping with a positive income preview', () => {
+  const screen = draftScreen('web', { link: 'checking', locale: 'en-US' });
+  let get = screen.render();
+  get('SegmentedControl').onChange('income');
+  get('Field', 'Description').onChangeText('Paycheck');
+  get('Field', 'Amount (USD)').onChangeText('1,234.56');
+  get = screen.render();
+  assert.equal(get('TransactionAmount').cents, 123456);
+  get('Header').onSave();
+  assert.equal(screen.requests[0].input.kind, 'income');
+  assert.equal(screen.requests[0].input.amountCents, 123456);
 });
 
 test('large text uses one column and native form insets keep content reachable', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decimalKeyboardAmount, decimalKeyboardUnits, formKeyboardDismissMode, formSubmitProps } from '../apps/mintea/lib/formKeyboard.ts';
+import { decimalFormAmount, decimalKeyboardAmount, decimalKeyboardUnits, formKeyboardDismissMode, formSubmitProps } from '../apps/mintea/lib/formKeyboard.ts';
 
 test('scrolling a form into view keeps web focus while native users can swipe away the keyboard', () => {
   assert.equal(formKeyboardDismissMode('web'), 'none');
@@ -28,6 +28,13 @@ test('a native decimal keypad accepts a comma without treating extra decimal pla
   assert.equal(decimalKeyboardAmount('1,234', 'android', 'en-US'), '1,234');
   assert.equal(decimalKeyboardAmount('1,234', 'web', 'fr-FR'), '1,234');
   assert.equal(decimalKeyboardAmount('12.34', 'ios', 'fr-FR'), '12.34');
+});
+
+test('localized decimal forms accept unambiguous fractions and limit grouping to decimal-point locales', () => {
+  assert.equal(decimalFormAmount('12,34', 'fr-FR'), '12.34');
+  assert.equal(decimalFormAmount('1,234', 'fr-FR'), null);
+  assert.equal(decimalFormAmount('1,234.56', 'en-US'), '1,234.56');
+  assert.equal(decimalFormAmount('12.34', 'de-DE'), '12.34');
 });
 
 test('native keyboards separate fractional units from grouped entries and preserve web parsing', () => {

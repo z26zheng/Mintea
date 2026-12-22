@@ -23,7 +23,7 @@ import {
 import { useAuth } from '../../lib/auth';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { BREAKPOINTS } from '../../lib/breakpoints';
-import { decimalKeyboardAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
+import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useDismiss } from '../../lib/useDismiss';
 import { useTheme } from '../../lib/theme';
 import { AccountPicker } from '../../components/AccountPicker';
@@ -175,7 +175,7 @@ function NewTransaction() {
   ) : [];
   const destination = isTransfer ? transferDestinations.find((account) => account.id === destinationId) : undefined;
 
-  const keyboardAmount = decimalKeyboardAmount(amount, Platform.OS);
+  const keyboardAmount = decimalFormAmount(amount);
   const magnitude = keyboardAmount === null ? null : parseManualAccountAmount(keyboardAmount);
   const validAmount = magnitude !== null && magnitude > 0;
   const validDate = isValidIsoDate(date) && date >= '1900-01-01';

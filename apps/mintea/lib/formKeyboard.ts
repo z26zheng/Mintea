@@ -20,14 +20,19 @@ function usesDecimalComma(locale?: string) {
   return new Intl.NumberFormat(locale).format(1.1).includes(',');
 }
 
-/** Normalize only typed drafts. CSV and web values keep their own parsing rules. */
-export function decimalKeyboardAmount(value: string, platform: string, locale?: string): string | null {
-  if (platform === 'web' || !value.includes(',')) return value;
+/** Normalize amounts entered with a localized decimal keyboard. */
+export function decimalFormAmount(value: string, locale?: string): string | null {
+  if (!value.includes(',')) return value;
   const trimmed = value.trim();
   if (/^-?\$?\d*,\d{0,2}$/.test(trimmed)) return trimmed.replace(',', '.');
   // In a comma-decimal locale, "1,234" has too many places for money.
   // Never turn that into a much larger amount, even when parts are unavailable.
   return usesDecimalComma(locale) ? null : value;
+}
+
+/** Keep the existing web syntax in forms that only localize native keyboard input. */
+export function decimalKeyboardAmount(value: string, platform: string, locale?: string): string | null {
+  return platform === 'web' ? value : decimalFormAmount(value, locale);
 }
 
 /** Fractional units and per-unit prices support up to six places. */
