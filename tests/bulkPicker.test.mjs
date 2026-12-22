@@ -25,6 +25,18 @@ test('losing the selection cancels a queued destination and ignores a subsequent
   assert.strictEqual(dismissed(cancelled), closedBulkPicker);
 });
 
+test('detaching a closing menu restores the source and ignores a stray dismissal', () => {
+  for (const source of ['actions', 'merchant-account']) {
+    const menu = open(closedBulkPicker, source);
+    const closing = queue(menu, 'merchant');
+    const restored = transitionBulkPicker(closing, { type: 'cancel-dismissal' });
+    assert.deepEqual(restored, menu);
+    assert.strictEqual(dismissed(restored), restored);
+    assert.strictEqual(transitionBulkPicker(restored, { type: 'cancel-dismissal' }), restored);
+    assert.deepEqual(dismissed(queue(restored, 'merchant')), { picker: 'merchant', nextPicker: null });
+  }
+});
+
 test('Android and web can present the next drawer directly', () => {
   const menu = open(closedBulkPicker, 'actions');
   assert.deepEqual(open(menu, 'category'), { picker: 'category', nextPicker: null });

@@ -2,10 +2,19 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 type DialogSource = 'categories' | 'target' | 'options';
+type Handoff = { source: DialogSource; open: () => void };
 
 export function useBudgetDialogHandoff() {
-  const [dismissing, setDismissing] = useState<DialogSource | null>(null);
-  const pending = useRef<{ source: DialogSource; open: () => void } | null>(null);
+  const [attempt, setAttempt] = useState<Handoff | null>(null);
+  const pending = useRef<Handoff | null>(null);
+
+  // Activity can detach the native window without delivering onDismiss.
+  // Keep the source editor and its draft ready for the next visible render.
+  useLayoutEffect(() => () => {
+    if (!pending.current) return;
+    pending.current = null;
+    setAttempt(null);
+  }, []);
 
   function handoff(source: DialogSource, open: () => void) {
     if (Platform.OS !== 'ios') {
@@ -13,19 +22,20 @@ export function useBudgetDialogHandoff() {
       return;
     }
     if (pending.current) return;
-    pending.current = { source, open };
-    setDismissing(source);
+    const next = { source, open };
+    pending.current = next;
+    setAttempt(next);
   }
 
   function didDismiss(source: DialogSource) {
-    if (pending.current?.source !== source) return;
-    const { open } = pending.current;
+    // An old window may finish dismissing during a retry from the same source.
+    if (attempt?.source !== source || pending.current !== attempt) return;
     pending.current = null;
-    setDismissing(null);
-    open();
+    setAttempt(null);
+    attempt.open();
   }
 
-  return { handoff, didDismiss, dismissing };
+  return { handoff, didDismiss, dismissing: attempt?.source ?? null };
 }
 
 export type BudgetDraftChange = (key: string, active: boolean) => void;

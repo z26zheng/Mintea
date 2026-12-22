@@ -1,5 +1,5 @@
 import { useReportingDate } from '../../lib/useReportingDate';
-import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -248,6 +248,7 @@ export default function Transactions() {
   const [{ picker, nextPicker }, updatePicker] = useReducer(transitionBulkPicker, closedBulkPicker);
   const [merchantAccountId, setMerchantAccountId] = useState<string | null>(null);
   const pickerRevision = useRef(0);
+  const pendingPickerRevision = useRef<number | null>(null);
   const renderedPickerRevision = pickerRevision.current;
   const latestSelection = useRef<Selection | null>(null);
   const [showFilters, setShowFilters] = useState(false);
@@ -261,7 +262,17 @@ export default function Transactions() {
   const lastFilterLayout = useRef(desktopFilters);
   const filterRefs = useRef<Partial<Record<FilterName, NativeView | null>>>({});
 
+  // Activity disconnects the modal before UIKit necessarily reports dismissal.
+  // Invalidate callbacks immediately, even when the queued render hasn't run.
+  useLayoutEffect(() => () => {
+    if (pendingPickerRevision.current === null) return;
+    pendingPickerRevision.current = null;
+    pickerRevision.current += 1;
+    updatePicker({ type: 'cancel-dismissal' });
+  }, []);
+
   function setPicker(next: BulkPicker | null) {
+    pendingPickerRevision.current = null;
     pickerRevision.current += 1;
     updatePicker({ type: 'open', picker: next });
   }
@@ -275,10 +286,14 @@ export default function Transactions() {
     }
     // Keep the outgoing modal mounted but invisible until UIKit completes dismissal.
     pickerRevision.current += 1;
+    pendingPickerRevision.current = pickerRevision.current;
     updatePicker({ type: 'dismiss-first', picker: next });
   }
 
   function finishPickerHandoff() {
+    if (!nextPicker || pendingPickerRevision.current !== renderedPickerRevision
+      || pickerRevision.current !== renderedPickerRevision) return;
+    pendingPickerRevision.current = null;
     if (latestSelection.current && !operationInFlight.current) updatePicker({ type: 'dismissed' });
     else setPicker(null);
   }

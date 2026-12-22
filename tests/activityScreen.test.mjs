@@ -51,6 +51,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
   let queryKey;
   let queryEnabled;
   let queuedEffects = [];
+  const layoutEffects = new Map();
   let timerId = 0;
   const timers = new Map();
   let viewer = { id: 'reader', household_id: 'household', timezone: 'UTC' };
@@ -80,6 +81,15 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
       useReducer(reducer, initial) {
         const [state, setState] = useState(initial);
         return [state, (action) => setState((current) => reducer(current, action))];
+      },
+      useLayoutEffect(effect, deps) {
+        const slot = index++;
+        const old = layoutEffects.get(slot);
+        if (sameDependencies(old?.deps, deps)) return;
+        queuedEffects.push(() => {
+          old?.cleanup?.();
+          layoutEffects.set(slot, { deps, cleanup: effect() });
+        });
       },
       useEffect(effect, deps) {
         if (!effects) return;
@@ -150,6 +160,10 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
       if (flushEffects) this.flushEffects();
     },
     flushEffects() { queuedEffects.splice(0).forEach((effect) => effect()); },
+    suspend() {
+      for (const { cleanup } of layoutEffects.values()) cleanup?.();
+      layoutEffects.clear();
+    },
     flushTimers() {
       const pending = [...timers.values()];
       timers.clear();
@@ -652,6 +666,87 @@ test('filtered review opens the split original whose review flag controls inclus
   ordinaryRow.onPress({ currentTarget: {} });
   assert.deepEqual(activity.opened, [{ pathname: '/transaction/[id]', params: { id: 'allocation' } }]);
   assert.equal(ordinaryRow.reviewOriginal, false);
+});
+
+test('iOS resumes the original bulk menu after a lock and ignores its older dismissal during retry', () => {
+  for (const interruptBeforeRender of [true, false]) {
+    const screen = activityScreen({ platform: 'ios', wide: false, effects: true });
+    screen.page.data.pages[0].transactions = [{ ...transaction, is_hidden: false, account_id: accountId }];
+    const menu = () => screen.find(({ props }) => props.title === 'Update selected transactions')?.props;
+    const showing = (name) => screen.find(({ type }) => type === name)?.props.visible;
+    screen.render();
+    screen.action('Select transactions').props.onPress();
+    screen.render();
+    screen.action('Select loaded').props.onPress();
+    screen.render();
+    screen.action('Actions').props.onPress();
+    screen.render();
+    assert.equal(menu().visible, true);
+    screen.action('Categorize').props.onPress();
+    if (!interruptBeforeRender) {
+      screen.render();
+      assert.equal(menu().visible, false);
+    }
+    const staleDismiss = menu().onDismiss;
+    screen.suspend();
+    screen.render();
+    assert.equal(menu()?.visible, true, 'return to the menu with the selection intact');
+    assert.equal(showing('CategoryPicker'), false);
+    screen.action('Add tag').props.onPress();
+    screen.render();
+    const dismiss = menu().onDismiss;
+    staleDismiss();
+    screen.render();
+    assert.equal(menu()?.visible, false, 'older callback must not advance the new transition');
+    assert.equal(showing('TagPicker'), false);
+    dismiss();
+    dismiss();
+    screen.render();
+    assert.equal(menu(), undefined);
+    assert.equal(showing('TagPicker'), true);
+    assert.equal(screen.request.variables, null);
+  }
+});
+
+test('iOS restores account choice if interrupted on the way to merchant review', () => {
+  const screen = activityScreen({ platform: 'ios', wide: false, effects: true });
+  const secondId = '1d0e0a5d-c658-4d9c-9fc4-de02c454e716';
+  screen.accountCatalog.data.push({ ...screen.accountCatalog.data[0], id: secondId, name: 'Savings' });
+  screen.page.data.pages[0].transactions = [accountId, secondId].map((id, index) => ({
+    ...transaction, id: `row-${index}`, is_hidden: false, account_id: id,
+  }));
+  const modal = (title) => screen.find(({ props }) => props.title === title)?.props;
+  const review = () => screen.find(({ type }) => type === 'LedgerMerchantReview')?.props;
+  screen.render();
+  for (const label of ['Select transactions', 'Select loaded', 'Actions', 'Change merchant']) {
+    screen.action(label).props.onPress();
+    screen.render();
+  }
+  const firstDismiss = modal('Update selected transactions').onDismiss;
+  firstDismiss();
+  screen.render();
+  assert.equal(modal('Choose an account').visible, true);
+  screen.action('Checking').props.onPress();
+  screen.render();
+  const interrupted = modal('Choose an account');
+  assert.equal(interrupted.visible, false);
+  screen.suspend();
+  interrupted.onDismiss();
+  screen.render();
+  assert.equal(modal('Choose an account')?.visible, true);
+  assert.equal(review(), undefined);
+  screen.action('Savings').props.onPress();
+  screen.render();
+  firstDismiss();
+  interrupted.onDismiss();
+  screen.render();
+  assert.equal(modal('Choose an account')?.visible, false);
+  assert.equal(review(), undefined);
+  modal('Choose an account').onDismiss();
+  screen.render();
+  assert.equal(review()?.account.id, secondId);
+  assert.deepEqual(review()?.rows.map((row) => row.id), ['row-1']);
+  assert.equal(screen.request.variables, null);
 });
 
 test('bulk review in filtered Assigned to me marks only the explicitly selected, eligible originals', () => {
