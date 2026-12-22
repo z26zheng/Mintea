@@ -21,10 +21,13 @@ hooks.deregister();
 
 const source = readFileSync(new URL('../apps/mintea/components/BillSavingsDialog.tsx', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
+const summary = ts.transpileModule(readFileSync(new URL('../apps/mintea/components/BillSheetSummary.tsx', import.meta.url), 'utf8'), {
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+}).outputText;
 const pass = ({ children }) => children;
 const empty = () => null;
 
-function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }) {
+function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, width = 360, fontScale = 1) {
   const state = [];
   const actions = new Map();
   const inputs = new Map();
@@ -45,6 +48,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }) {
     },
     'react-native': {
       Keyboard: { dismiss: empty }, Platform: { OS: 'web' }, View: pass,
+      useWindowDimensions: () => ({ width, fontScale }),
       Text: ({ children, selectable }) => createElement(selectable ? 'blockquote' : 'span', null, children),
       Pressable: ({ accessibilityLabel, children, onPress }) => {
         actions.set(accessibilityLabel ?? children?.props?.children, onPress);
@@ -60,7 +64,10 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }) {
     './RecurringBills': { BILL_CADENCE_LABELS: { weekly: 'Weekly', biweekly: 'Every two weeks', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' } },
     './BillDateInput': { BillDateInput: ({ label, onChange }) => { inputs.set(label, onChange); return null; } },
     './ui': {
-      Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
+      Button: ({ label, onPress, className, variant }) => {
+        actions.set(label, onPress);
+        return createElement('button', { className, 'data-variant': variant }, label);
+      },
       ErrorNotice: ({ message }) => message,
       Field: ({ label, onChangeText }) => { inputs.set(label, onChangeText); return null; },
       Loading: ({ label }) => label,
@@ -68,7 +75,10 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }) {
     },
   };
   const exports = {};
-  new Function('require', 'exports', outputText)((name) => Object.hasOwn(modules, name) ? modules[name] : require(name), exports);
+  const resolve = (name) => Object.hasOwn(modules, name) ? modules[name] : require(name);
+  modules['./BillSheetSummary'] = {};
+  new Function('require', 'exports', summary)(resolve, modules['./BillSheetSummary']);
+  new Function('require', 'exports', outputText)(resolve, exports);
   return {
     props, actions,
     render() {
@@ -167,11 +177,36 @@ test('canceling negotiation help restores the current offer and all quoted fees'
   screen.render();
   screen.enter('Offer price per charge', '18.00');
   screen.enter('One-time fees (optional)', '10.00');
-  screen.press('Get free negotiation help');
+  screen.press('Get negotiation help');
   assert.equal(screen.render(), '');
 
   screen.props.visible = true;
   screen.render();
   screen.press('Review comparison');
   assert.match(screen.render(), /\$62\.00 less with the offer/);
+});
+
+test('comparison shows the saved bill and negotiation help before its offer form', () => {
+  for (const [width, fontScale, stacked] of [[360, 1, true], [680, 1.7, true], [1024, 1, false]]) {
+    const screen = dialog(undefined, width, fontScale);
+    let requests = 0;
+    screen.props.onConcierge = () => requests++;
+    const initial = screen.render();
+    assert.match(initial, /Fixture account 12345.*\$24\.00.*Monthly.*Next scheduled charge.*Mar 31, 2027.*Get negotiation help.*Current terms.*Offer terms/s);
+    const targetButton = initial.match(/<button class="([^"]+)" data-variant="secondary">Get negotiation help<\/button>/)?.[1];
+    assert.match(targetButton, stacked ? /w-full/ : /flex-1/);
+    screen.press('Get negotiation help');
+    assert.equal(requests, 1);
+    assert.equal(screen.props.draft, undefined);
+
+    screen.press('Prepare to negotiate');
+    assert.match(screen.render(), /Get negotiation help.*Call notes.*Official provider directory for negotiate/s);
+    screen.press('Get negotiation help');
+    assert.equal(requests, 2);
+    assert.equal(screen.props.draft, undefined);
+
+    screen.props.issue = 'changed';
+    assert.doesNotMatch(screen.render(), /Fixture account|Get negotiation help/);
+    assert.equal(screen.actions.has('Get negotiation help'), false);
+  }
 });

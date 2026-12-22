@@ -1,27 +1,30 @@
 import { useState, type ReactNode } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { formatFullDate, isValidIsoDate, type VisibleBill } from '@mintea/core';
+import { isValidIsoDate, type VisibleBill } from '@mintea/core';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { useTheme } from '../lib/theme';
 import { BillDateInput } from './BillDateInput';
 import { BillDialog } from './BillEditor';
 import { BillProviderDirectory, PublicBillGuideLink } from './BillProviderDirectory';
+import { BillSheetSummary } from './BillSheetSummary';
 import { Button, ErrorNotice } from './ui';
 
 export const BILL_CANCELLATION_CHANNELS = [
-  { label: 'Provider', steps: 'Use the provider’s app or the website where you pay. Open your account’s billing settings and find the subscription. Use the support option in that account if you need help.', providerId: null },
-  { label: 'Apple App Store', steps: 'Sign in with the Apple Account used to subscribe. On iPhone or iPad, you can also open Settings, tap your name, and choose Subscriptions.', providerId: 'apple' },
-  { label: 'Google Play', steps: 'Sign in with the Google Account used to subscribe. In the Play Store app, tap your profile, then Payments & subscriptions and Subscriptions.', providerId: 'google-play' },
+  { label: 'Provider', shortLabel: 'Provider', steps: 'Open the subscription in your provider’s billing settings. Check the notice deadline and final charge.', providerId: null },
+  { label: 'Apple App Store', shortLabel: 'App Store', steps: 'Use the Apple Account you subscribed with. In Settings on iPhone or iPad, tap your name, then Subscriptions.', providerId: 'apple' },
+  { label: 'Google Play', shortLabel: 'Google Play', steps: 'Use the Google Account you subscribed with. In Google Play, open your profile, then Payments & subscriptions → Subscriptions.', providerId: 'google-play' },
 ] as const;
 type CancellationChannel = (typeof BILL_CANCELLATION_CHANNELS)[number]['label'];
+const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const colorMotion = 'web:motion-safe:transition-colors web:motion-safe:duration-150';
 
 export function CancellationChannelInstructions({ channel }: { channel: CancellationChannel }) {
   const option = BILL_CANCELLATION_CHANNELS.find(({ label }) => label === channel);
   if (!option) return null;
   return (
     <View className="gap-1.5">
-      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{option.steps}</Text>
+      <Text className={detail}>{option.steps}</Text>
       {option.providerId ? <PublicBillGuideLink providerId={option.providerId} kind="cancel" /> : null}
     </View>
   );
@@ -42,6 +45,12 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
   onRecord: (date: string) => void;
 }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const readableWidth = width / Math.max(1, fontScale);
+  const stackChannels = readableWidth < 360;
+  const stackActions = readableWidth < 560;
+  const actionWidth = `${stackActions ? 'w-full' : 'min-w-0 flex-1'} ${colorMotion}`;
+  const actionRow = `gap-2 ${stackActions ? '' : 'flex-row'}`;
   const [channel, setChannel] = useState<CancellationChannel>('Provider');
   const [recording, setRecording] = useState(Boolean(confirmedDate));
   const [date, setDate] = useState(confirmedDate ?? '');
@@ -53,7 +62,8 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
 
   return (
     <BillDialog title={recording ? 'Record cancellation' : 'Cancellation options'} onClose={onClose} visible={visible} busy={busy}>
-      <Text className="text-base font-semibold text-ink-900 dark:text-ink-100">{bill.name}</Text>
+      <BillSheetSummary name={bill.name} amountCents={bill.plan?.amount_cents ?? bill.estimatedAmountCents}
+        currency={bill.currency} cadence={bill.cadence} nextDue={bill.nextTrackedDue} />
       {stale ? (
         <View className="items-start gap-2">
           <ErrorNotice message={onReload ? 'The subscription changed. Check the latest schedule before recording the date.'
@@ -77,45 +87,48 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
               The provider or app store confirmed the cancellation and effective date.
             </Text>
           </Pressable>
-          <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
-            This updates your Mintea schedule and future reminders. Remove any reminders you already imported into your calendar.
+          <Text className={detail}>
+            Your Mintea schedule and future reminders will update. Remove any reminders already imported into your calendar.
           </Text>
           {error ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">{error}</Text> : null}
-          <View className="flex-row flex-wrap gap-2">
-            <Button label="Back to instructions" variant="secondary" disabled={busy} onPress={() => setRecording(false)} />
-            <Button label="Record cancellation" loading={busy} disabled={!canRecord} onPress={() => {
+          <View className={actionRow}>
+            <Button label="Record cancellation" className={actionWidth} loading={busy} disabled={!canRecord} onPress={() => {
               if (canRecord) onRecord(date);
             }} />
+            <Button label="Back to options" className={actionWidth} variant="secondary" disabled={busy} onPress={() => setRecording(false)} />
           </View>
         </>
       ) : (
         <>
-          <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Cancel with whoever bills you. Keep their confirmation and the effective date to record here.</Text>
-          {bill.nextTrackedDue ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-            Next scheduled charge {formatFullDate(bill.nextTrackedDue)}. Check the billing service’s last charge and notice deadline.
-          </Text> : null}
-          <Text className="text-sm font-medium text-ink-800 dark:text-ink-100">Who bills you?</Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Who bills you?" className="flex-row flex-wrap gap-2"
-            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
-            {BILL_CANCELLATION_CHANNELS.map(({ label }) => (
-              <Pressable key={label} accessibilityRole="radio" accessibilityState={{ checked: channel === label }}
-                aria-checked={channel === label} tabIndex={Platform.OS === 'web' ? (channel === label ? 0 : -1) : undefined} onPress={() => {
-                  if (channel !== label) setConfirmation(null);
-                  setChannel(label);
-                }}
-                className={`min-h-11 max-w-full justify-center rounded-xl border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${channel === label
-                  ? 'border-mint-400 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
-                  : 'border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900'}`}>
-                <Text className="min-w-0 text-sm font-semibold text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">{label}</Text>
-              </Pressable>
-            ))}
+          <View className="gap-2.5">
+            <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-950 dark:text-ink-50">Who bills you?</Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel="Who bills you?" className={`gap-1.5 ${stackChannels ? '' : 'flex-row'}`}
+              {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+              {BILL_CANCELLATION_CHANNELS.map(({ label, shortLabel }) => (
+                <Pressable key={label} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: channel === label }}
+                  aria-checked={channel === label} tabIndex={Platform.OS === 'web' ? (channel === label ? 0 : -1) : undefined} onPress={() => {
+                    if (channel !== label) setConfirmation(null);
+                    setChannel(label);
+                  }}
+                  className={`min-h-11 justify-center rounded-xl border px-2 py-2 hover:border-mint-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${colorMotion} ${stackChannels ? 'w-full' : 'min-w-0 flex-1'} ${channel === label
+                    ? 'border-mint-500 bg-mint-50 dark:border-mint-500 dark:bg-mint-950'
+                    : 'border-ink-300 bg-white dark:border-ink-700 dark:bg-ink-900'}`}>
+                  <Text className={`text-center text-sm text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere] ${channel === label ? 'font-bold' : 'font-semibold'}`}>
+                    {stackChannels ? label : shortLabel}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <CancellationChannelInstructions key={channel} channel={channel} />
+            <BillProviderDirectory kind="cancel" fullWidth />
+            {request}
           </View>
-          <CancellationChannelInstructions key={channel} channel={channel} />
-          <BillProviderDirectory kind="cancel" />
-          {request}
-          <View className="flex-row flex-wrap gap-2">
-            <Button label="I have confirmation" variant="secondary" disabled={stale} onPress={() => setRecording(true)} />
-            {onGetHelp ? <Button label="Get free cancellation help" variant="ghost" disabled={stale} onPress={onGetHelp} /> : null}
+          <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
+            <Text className={detail}>Keep the biller’s written confirmation and effective date.</Text>
+            <View className={actionRow}>
+              <Button label="I have confirmation" className={actionWidth} disabled={stale} onPress={() => setRecording(true)} />
+              {onGetHelp ? <Button label="Get cancellation help" className={actionWidth} variant="secondary" disabled={stale} onPress={onGetHelp} /> : null}
+            </View>
           </View>
         </>
       )}

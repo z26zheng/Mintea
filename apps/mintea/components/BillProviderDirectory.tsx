@@ -39,7 +39,7 @@ export function PublicBillGuideLink({ providerId, kind }: { providerId: string; 
   );
 }
 
-export function BillProviderDirectory({ kind }: { kind: AssistedBillKind }) {
+export function BillProviderDirectory({ kind, fullWidth = false }: { kind: AssistedBillKind; fullWidth?: boolean }) {
   const { colors } = useTheme();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -60,11 +60,11 @@ export function BillProviderDirectory({ kind }: { kind: AssistedBillKind }) {
   }
 
   return (
-    <View className="items-start gap-2">
+    <View className={`gap-2 ${fullWidth ? 'w-full' : 'items-start'}`}>
       <Pressable accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }}
         className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-xl border border-ink-200 px-3 py-2 dark:border-ink-800 ${focus}`}
         onPress={() => setOpen(!open)}>
-        <Text className={`min-w-0 shrink ${strong}`}>{open ? 'Hide provider guides' : cancellation ? 'Find official cancellation guides' : 'Find official billing support'}</Text>
+        <Text className={`min-w-0 ${fullWidth ? 'flex-1' : 'shrink'} ${strong}`}>{open ? 'Hide provider guides' : cancellation ? 'Find official cancellation guides' : 'Find official billing support'}</Text>
         <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} />
       </Pressable>
       {open ? (

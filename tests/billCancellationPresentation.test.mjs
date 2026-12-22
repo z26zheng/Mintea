@@ -3,14 +3,18 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
-import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
+import { formatCompactDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 
 const { outputText } = ts.transpileModule(
   readFileSync(new URL('../apps/mintea/components/BillCancellationDialog.tsx', import.meta.url), 'utf8'),
   { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } },
 );
+const summary = ts.transpileModule(
+  readFileSync(new URL('../apps/mintea/components/BillSheetSummary.tsx', import.meta.url), 'utf8'),
+  { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } },
+).outputText;
 
-function cancellation() {
+function cancellation(width = 360, fontScale = 1, platform = 'web') {
   const rendered = [];
   const state = [];
   const node = (type, props) => ({ type, props });
@@ -23,36 +27,46 @@ function cancellation() {
       return [state[slot], (value) => { state[slot] = typeof value === 'function' ? value(state[slot]) : value; }];
     } },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View', Pressable: 'Pressable' },
+    'react-native': { Platform: { OS: platform }, Text: 'Text', View: 'View', Pressable: 'Pressable',
+      useWindowDimensions: () => ({ width, fontScale }) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
-    '@mintea/core': { formatFullDate, isValidIsoDate },
+    '@mintea/core': { formatCompactDate, isValidIsoDate },
     '../lib/choiceKeyboard': { moveInlineRadio() {} },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './BillDateInput': { BillDateInput: 'BillDateInput' },
     './BillEditor': { BillDialog: 'BillDialog' },
     './BillProviderDirectory': { BillProviderDirectory: 'BillProviderDirectory', PublicBillGuideLink: 'PublicBillGuideLink' },
-    './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice' },
+    './RecurringBills': { BILL_CADENCE_LABELS: { monthly: 'Monthly' } },
+    './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Money: 'Money' },
   };
   const exports = {};
-  new Function('require', 'exports', outputText)((name) => {
+  const resolve = (name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports);
+  };
+  modules['./BillSheetSummary'] = {};
+  new Function('require', 'exports', summary)(resolve, modules['./BillSheetSummary']);
+  new Function('require', 'exports', outputText)(resolve, exports);
   function render(component, props) {
     cursor = 0;
     rendered.length = 0;
+    const text = [];
     function visit(element) {
       if (Array.isArray(element)) return element.forEach(visit);
+      if (typeof element === 'string') { text.push(element); return; }
       if (!element?.props) return;
+      if (typeof element.type === 'function') return visit(element.type(element.props));
       rendered.push(element);
       visit(element.props.children);
     }
     visit(component(props));
-    return (type, value) => rendered.find((item) => item.type === type &&
+    const find = (type, value) => rendered.find((item) => item.type === type &&
       (value === undefined || item.props.label === value || item.props.accessibilityRole === value))?.props;
+    return Object.assign(find, { text: text.join(' '), all: (role) => rendered.filter(({ props }) => props.accessibilityRole === role).map(({ props }) => props) });
   }
   const today = '2026-12-21';
-  const bill = { id: 'private-subscription', name: 'Streaming', nextTrackedDue: '2026-12-24', plan: { updated_at: 'initial' } };
+  const bill = { id: 'private-subscription', name: 'Streaming', nextTrackedDue: '2026-12-24', cadence: 'monthly', currency: 'CAD',
+    estimatedAmountCents: 3499, plan: { updated_at: 'initial', amount_cents: 3499 } };
   return {
     record,
     instructions: (channel) => render(exports.CancellationChannelInstructions, { channel }),
@@ -69,6 +83,31 @@ test('store shortcuts resolve public guides and direct provider search stays use
   }
   assert.equal(ui.instructions('Provider')('PublicBillGuideLink'), undefined);
   assert.equal(ui.dialog()('BillProviderDirectory').kind, 'cancel');
+});
+
+test('cancellation gives schedule context, equal choices and clear separate actions at small widths', () => {
+  for (const [platform, width, fontScale, stacked] of [['web', 360, 1, false], ['ios', 360, 1.7, true], ['android', 320, 1, true]]) {
+    const ui = cancellation(width, fontScale, platform);
+    let requested = 0;
+    const render = () => ui.dialog({ onGetHelp: () => requested++ });
+    const options = render();
+    assert.match(options.text, /Streaming Monthly Next scheduled charge\s+Dec 24, 2026\s+Who bills you/);
+    assert.equal(options('Money').cents, 3499);
+    assert.equal(options('Money').currency, 'CAD');
+    const channels = options.all('radio');
+    assert.deepEqual(channels.map(({ accessibilityLabel }) => accessibilityLabel), ['Provider', 'Apple App Store', 'Google Play']);
+    assert.ok(channels.every(({ className }) => (stacked ? /w-full/ : /flex-1/).test(className)));
+    assert.deepEqual(channels.map(({ tabIndex }) => tabIndex), platform === 'web' ? [0, -1, -1] : [undefined, undefined, undefined]);
+    channels[1].onPress();
+    assert.equal(render()('PublicBillGuideLink').providerId, 'apple');
+    assert.equal(options('BillProviderDirectory').fullWidth, true);
+    assert.match(options('Button', 'I have confirmation').className, /w-full/);
+    assert.equal(options('Button', 'Get cancellation help').variant, 'secondary');
+    assert.match(options('Button', 'Get cancellation help').className, /w-full/);
+    options('Button', 'Get cancellation help').onPress();
+    assert.equal(requested, 1);
+    assert.deepEqual(ui.record, []);
+  }
 });
 
 test('a cancellation record binds to the entered date and the current schedule without losing the date on reload', () => {

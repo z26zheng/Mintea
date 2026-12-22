@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { Keyboard, Platform, Pressable, Text, View, type TextInput } from 'react-native';
+import { Keyboard, Platform, Pressable, Text, View, useWindowDimensions, type TextInput } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   BILL_SAVINGS_CADENCES, addBillDays, billIntroductionEnd, billOfferPriceTarget, compareBillCosts, formatBudgetAmount, formatFullDate,
@@ -12,6 +12,7 @@ import { BudgetDialog } from './budget/BudgetDialog';
 import { BILL_CANCELLATION_CHANNELS } from './BillCancellationDialog';
 import { BillProviderDirectory } from './BillProviderDirectory';
 import { BillDateInput } from './BillDateInput';
+import { BillSheetSummary } from './BillSheetSummary';
 import { BILL_CADENCE_LABELS } from './RecurringBills';
 import { Button, ErrorNotice, Field, Loading, Money } from './ui';
 
@@ -181,6 +182,10 @@ export function BillSavingsDialog({
   const [assumptions, setAssumptions] = useState(false);
   const [cancellation, setCancellation] = useState(false);
   const [channel, setChannel] = useState<(typeof CHANNELS)[number]['value']>('Provider');
+  const { width, fontScale } = useWindowDimensions();
+  const stackActions = width / Math.max(1, fontScale) < 560;
+  const actionRow = `gap-2 ${stackActions ? '' : 'flex-row flex-wrap'}`;
+  const actionWidth = `${stackActions ? 'w-full' : 'min-w-0 flex-1'} web:motion-safe:transition-colors web:motion-safe:duration-150`;
   const focusId = useId();
   const focusHeading = useRef<Text>(null);
   const currentPriceField = useRef<TextInput>(null);
@@ -259,16 +264,27 @@ export function BillSavingsDialog({
   }
 
   const title = !available ? 'Compare prices' : step === 'guide' ? 'Prepare to negotiate' : reviewing ? 'First-year comparison' : 'Compare prices';
+  const summary = available ? <BillSheetSummary name={bill.plan.name} amountCents={bill.plan.amount_cents} currency={currency}
+    cadence={bill.plan.cadence} nextDue={bill.nextTrackedDue} /> : null;
+  const helpAction = onConcierge ? <Button label="Get negotiation help" variant="secondary" className={actionWidth} onPress={() => {
+    Keyboard.dismiss();
+    onConcierge();
+  }} /> : null;
   return (
-    <BudgetDialog visible={visible} title={title} subtitle={available ? bill.plan.name : undefined} close={onClose}
-      focusTarget={focusHeading} focusTargetId={focusId} focusKey={available ? step : issue}>
+    <BudgetDialog visible={visible} title={title} subtitle={reviewing ? bill?.plan.name : undefined} close={onClose}
+      focusTarget={available && (step === 'guide' || reviewing) ? focusHeading : undefined}
+      focusTargetId={available && (step === 'guide' || reviewing) ? focusId : undefined} focusKey={available ? step : issue}>
       {!available || !form ? (
         issue === 'checking' ? <Loading label="Checking the bill and linked account…" />
           : <ErrorNotice message={issue === 'retry' ? 'Couldn’t verify this bill. Try again to continue.' : 'This bill or its linked account changed. Close this comparison and open it from the current schedule.'}
             onRetry={issue === 'retry' ? onRetry : undefined} />
       ) : step === 'guide' ? (
         <>
-          <Text ref={focusHeading} nativeID={focusId} tabIndex={-1} accessibilityRole="header" aria-level={3} className={HEADING}>Ask about a lower price</Text>
+          {summary}
+          <View className="gap-2">
+            <Text ref={focusHeading} nativeID={focusId} tabIndex={-1} accessibilityRole="header" aria-level={3} className={HEADING}>Ask about a lower price</Text>
+            {helpAction ? <View className={actionRow}>{helpAction}</View> : null}
+          </View>
           {target ? <OfferTarget target={target} currency={currency} cadence={form.offerCadence} /> : (
             <Text className={SUBTLE}>{offerType === 'other' ? UNSUPPORTED_OFFER
               : 'Complete the current price, comparison start, and any fees or promotion to see a first-year price target.'}</Text>
@@ -286,7 +302,7 @@ export function BillSavingsDialog({
               {'\n\n'}Are there setup or cancellation fees, service changes or a minimum contract term? Could you send me the full terms in writing?
             </Text>
           </View>
-          <BillProviderDirectory kind="negotiate" />
+          <BillProviderDirectory kind="negotiate" fullWidth />
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: cancellation }} aria-expanded={cancellation}
             onPress={() => setCancellation((open) => !open)}
             className="min-h-11 justify-center self-start rounded-xl px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
@@ -305,9 +321,9 @@ export function BillSavingsDialog({
               ) : null}
             </View>
           ) : null}
-          <View className="flex-row flex-wrap gap-2">
-            <Button label="Edit terms" variant="secondary" onPress={() => setStep('edit')} />
-            {returnStep === 'review' && compare ? <Button label="Back to comparison" variant="ghost" onPress={() => setStep('review')} /> : null}
+          <View className={actionRow}>
+            <Button label="Edit terms" className={actionWidth} variant="secondary" onPress={() => setStep('edit')} />
+            {returnStep === 'review' && compare ? <Button label="Back to comparison" className={actionWidth} variant="ghost" onPress={() => setStep('review')} /> : null}
           </View>
         </>
       ) : reviewing && compare && current !== null && offer !== null && fee !== null ? (
@@ -356,23 +372,25 @@ export function BillSavingsDialog({
           {assumptions ? <Text className={SUBTLE}>
             Both options start with a full charge on the comparison date. Calendar-based charges use the comparison day or the last available day of a shorter month. If you keep the current billing frequency, the current plan keeps its saved billing day after the first charge. The anniversary charge falls outside the first year. Include tax in your prices and check refunds, overlapping service, and proration with the provider.
           </Text> : null}
-          <View className="flex-row flex-wrap gap-2">
-            <Button label="Edit prices" variant="secondary" onPress={() => setStep('edit')} />
-            <Button label="Prepare to negotiate" variant="ghost" onPress={() => showGuide('review')} />
+          <View className={actionRow}>
+            <Button label="Edit prices" className={actionWidth} variant="secondary" onPress={() => setStep('edit')} />
+            <Button label="Prepare to negotiate" className={actionWidth} variant="ghost" onPress={() => showGuide('review')} />
           </View>
         </>
       ) : (
         <>
-          <View className="gap-1">
-            <Text ref={focusHeading} nativeID={focusId} tabIndex={-1} className={SUBTLE}>Compare the same service from one start date. Enter the full price per charge in {currency}, including tax. Your edits stay in this session.</Text>
-            <View className="flex-row flex-wrap gap-2">
-              <Button label="Prepare to negotiate" variant="ghost" onPress={() => showGuide('edit')} />
-              {onConcierge ? <Button label="Get free negotiation help" variant="secondary" onPress={onConcierge} /> : null}
+          {summary}
+          <View className="gap-2 rounded-2xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950 sm:p-4">
+            <Text accessibilityRole="header" aria-level={3} className={HEADING}>Need a quote?</Text>
+            <Text className={SUBTLE}>{onConcierge ? 'Use call notes for your biller or check if a concierge can help.' : 'Use call notes to ask your biller about a lower price.'}</Text>
+            <View className={actionRow}>
+              {helpAction}
+              <Button label="Prepare to negotiate" className={actionWidth} variant="ghost" onPress={() => showGuide('edit')} />
             </View>
           </View>
           <View className={PANEL}>
             <Text accessibilityRole="header" aria-level={3} className={HEADING}>Current terms</Text>
-            <Text className={SUBTLE}>Scheduled {priceText(bill.plan.amount_cents, currency, bill.plan.cadence)}{bill.nextTrackedDue ? ` · Due ${formatFullDate(bill.nextTrackedDue)}` : ''}</Text>
+            <Text className={SUBTLE}>Compare the same service over one year. Include tax in each price.</Text>
             <Field ref={currentPriceField} label="Current price per charge" value={form.current} onChangeText={(value) => update('current', value)}
               inputMode="decimal" keyboardType="decimal-pad" maxLength={18}
               returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => startField.current?.focus()}
@@ -438,9 +456,9 @@ export function BillSavingsDialog({
               </>
             )}
           </View>
-          <View className="flex-row flex-wrap gap-2">
-            {offerType === 'fixed' ? <Button label="Review comparison" onPress={review} /> : null}
-            <Button label="Reset prices" variant="ghost" onPress={reset} />
+          <View className={actionRow}>
+            {offerType === 'fixed' ? <Button label="Review comparison" className={actionWidth} onPress={review} /> : null}
+            <Button label="Reset prices" className={actionWidth} variant="ghost" onPress={reset} />
           </View>
         </>
       )}

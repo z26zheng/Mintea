@@ -8,7 +8,7 @@ import { Button, ErrorNotice } from './ui';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
-export function BillPrivateRequest({ kind }: { kind: AssistedBillKind }) {
+export function BillPrivateRequest({ kind, fullWidth = false }: { kind: AssistedBillKind; fullWidth?: boolean }) {
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -44,7 +44,7 @@ export function BillPrivateRequest({ kind }: { kind: AssistedBillKind }) {
   }
 
   return (
-    <View className="items-start gap-2">
+    <View className={`gap-2 ${fullWidth ? 'w-full' : 'items-start'}`}>
       <Pressable accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open, disabled: saving }}
         disabled={saving} onPress={() => { setOpen(!open); setFeedback(''); setError(''); }}
         className="min-h-11 justify-center rounded-xl border border-ink-200 px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-800">

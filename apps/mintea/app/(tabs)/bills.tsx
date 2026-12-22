@@ -1060,7 +1060,7 @@ export default function Bills() {
               {dialog.kind === 'cancel-subscription' ? (
                 <BillCancellationDialog key={dialog.bill.id} bill={dialog.bill} today={today ?? dialog.bill.nextDate}
                   busy={recurring.isSaving} visible={visible} stale={staleCancellation} confirmedDate={dialog.confirmedDate}
-                  request={visible ? <BillPrivateRequest kind="cancel" /> : undefined}
+                  request={visible ? <BillPrivateRequest kind="cancel" fullWidth /> : undefined}
                   onGetHelp={() => openConcierge(dialog.bill, 'cancel')}
                   error={recurring.saveError?.message} onClose={closeDialog}
                   onReload={latestCancellation ? () => openDialog({ ...dialog, bill: latestCancellation }, 'replace') : undefined}
