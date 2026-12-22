@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, Text, View } from 'react-native';
@@ -7,6 +7,7 @@ import {
   addBillDays,
   assistedBillEvidenceGuide,
   assistedBillHistory,
+  assistedBillRequestDetail,
   assistedBillStatus,
   assistedQuoteCost,
   formatExactMoney,
@@ -74,7 +75,7 @@ export function AssistedBillOffer({ quote, currency, baseline, today }: {
       </View>
       {cost.differenceCents !== null && cost.baselineCents !== null ? (
         <Text className={strong}>
-          Scheduled cost for the same period · {money(cost.baselineCents)}. {cost.differenceCents === 0 ? 'Same projected cost.'
+          Recorded schedule at intake over the same period · {money(cost.baselineCents)}. {cost.differenceCents === 0 ? 'Same projected cost.'
             : `Offer is ${money(Math.abs(cost.differenceCents))} ${cost.differenceCents > 0 ? 'lower' : 'higher'} than your recorded schedule.`}
         </Text>
       ) : null}
@@ -83,9 +84,9 @@ export function AssistedBillOffer({ quote, currency, baseline, today }: {
   );
 }
 
-function ProviderHandoff({ item }: { item: AssistedBillCase }) {
+function ProviderHandoff({ item, authorized }: { item: AssistedBillCase; authorized: boolean }) {
   const [notice, setNotice] = useState('');
-  const canLink = item.authorized && officialLink.test(item.provider.url);
+  const canLink = authorized && officialLink.test(item.provider.url);
   const href = item.provider.url;
   return (
     <View className={panel}>
@@ -158,12 +159,33 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
     gcTime: 0,
     retry: false,
     refetchInterval: visible ? 30_000 : false,
+    refetchOnWindowFocus: 'always',
   });
   const items = history.data?.pages.flat() ?? [];
-  const item = items.find(({ id }) => id === selectedId);
+  const listedItem = items.find(({ id }) => id === selectedId);
+  const unlisted = visible && Boolean(selectedId && !listedItem);
+  const detailQuery = useQuery({
+    queryKey: ['assisted-bill-detail', queryViewer, selectedId],
+    queryFn: ({ signal }) => selectedId ? assistedBillRequestDetail(client, selectedId, signal) : null,
+    enabled: unlisted && Boolean(session && queryViewer),
+    gcTime: 0,
+    retry: false,
+    refetchInterval: unlisted ? 30_000 : false,
+    refetchOnWindowFocus: 'always',
+  });
+  const item = listedItem ?? detailQuery.data;
+  const detailError = unlisted && detailQuery.isError;
   const currentConfirmation = item && confirmation?.caseId === item.id &&
     (confirmation.action === 'withdrawn' || confirmation.revision === item.revision) ? confirmation : null;
-  const today = new Date().toISOString().slice(0, 10);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!visible || !item) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 5_000);
+    return () => clearInterval(timer);
+  }, [visible, item?.id]);
+  const today = new Date(now).toISOString().slice(0, 10);
+  const permissionCurrent = Boolean(item?.authorized && Date.parse(item.expires_at) > now);
   const terminal = item?.status === 'closed' || item?.status === 'withdrawn';
   const quote = item?.result?.type === 'quote' ? item.result : null;
   const published = item?.history.find(({ action }) => action === 'quote')?.occurred_at.slice(0, 10);
@@ -200,7 +222,7 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
     setUpdating(true);
     try {
       await resolveAssistedBill(client, item, intent.current.key, action, confirmationDate);
-      await history.refetch();
+      await Promise.all([history.refetch(), ...(unlisted ? [detailQuery.refetch()] : [])]);
       if (!active.current) return;
       setConfirmation(null);
       setFeedback(action === 'withdrawn' ? 'Permission withdrawn.' : 'Request outcome recorded.');
@@ -208,6 +230,7 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
       if (active.current) {
         setError(failure instanceof Error ? failure.message : 'Could not confirm this update.');
         void history.refetch();
+        if (unlisted) void detailQuery.refetch();
       }
     } finally {
       pending.current = false;
@@ -218,15 +241,15 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
   return (
     <BudgetDialog title={currentConfirmation ? 'Review your decision' : item ? 'Bill request' : 'Bill requests'} close={close} busy={updating} visible={visible}
       focusKey={currentConfirmation?.action ?? item?.id ?? 'list'}>
-      {history.isPending ? <Loading label="Loading private bill requests…" /> : null}
-      {history.isError ? <ErrorNotice message="Could not refresh your private requests." onRetry={() => void history.refetch()} /> : null}
+      {(!selectedId && history.isPending) || (unlisted && detailQuery.isPending) ? <Loading label="Loading private bill requests…" /> : null}
+      {history.isError && !unlisted ? <ErrorNotice message="Could not refresh your private requests." onRetry={() => void history.refetch()} /> : null}
+      {detailError ? <ErrorNotice message="Could not refresh this private request." onRetry={() => void detailQuery.refetch()} /> : null}
       {notice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={strong}>{notice}</Text> : null}
       {feedback ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={strong}>{feedback}</Text> : null}
       {error ? <ErrorNotice message={error} /> : null}
-      {!item && selectedId && !history.isPending && !history.isError ? (
+      {!item && selectedId && !detailQuery.isPending ? (
         <View className="items-start gap-2">
-          <Text className={detail}>Your request may still be loading.</Text>
-          <Button label="Check requests" variant="secondary" onPress={() => void history.refetch()} />
+          {detailQuery.isSuccess ? <Text className={detail}>This request is unavailable.</Text> : null}
           <Button label="View all requests" variant="ghost" onPress={() => openCase()} />
         </View>
       ) : null}
@@ -277,15 +300,19 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
         <>
           <CaseSummary item={item} name={item.bill_id ? titleFor(item.bill_id) : undefined} />
           {!terminal ? (
-            <Text className={detail}>{item.authorized
+            <Text className={detail}>{permissionCurrent
               ? `Concierge permission ends at ${new Date(item.expires_at).toISOString().slice(11, 16)} UTC on ${formatFullDate(item.expires_at.slice(0, 10))} unless you withdraw sooner.`
               : 'Concierge permission has ended. You can record an outcome from your provider or close the request.'}</Text>
+          ) : null}
+          {!terminal && item.service_paused && item.status !== 'ready' ? (
+            <Text className={detail}>The concierge desk is paused. Use the provider directly or withdraw your request.</Text>
           ) : null}
           {item.resolution ? <Text className={strong}>{ASSISTED_BILL_EVENT_LABELS[item.resolution.action]}{item.resolution.date ? ` · ${formatFullDate(item.resolution.date)}` : ''}</Text> : null}
           {quote ? <AssistedBillOffer quote={quote} currency={item.currency} baseline={item.baseline_monthly_cents} today={today} /> : null}
           {item.result?.type === 'cancellation_steps' ? <Text className={detail}>{handoffs[item.result.next_step]}</Text> : null}
           {item.result?.type === 'unavailable' ? <Text className={detail}>{resultLabels[item.result.reason]}</Text> : null}
-          {item.status === 'ready' && (!quote || quote.expires_on >= today) ? <ProviderHandoff key={item.id} item={item} /> : null}
+          {item.status === 'ready' && (!quote || quote.expires_on >= today) ? <ProviderHandoff key={item.id} item={item} authorized={permissionCurrent &&
+            !(unlisted ? detailQuery.isError || detailQuery.isPaused : history.isError || history.isPaused)} /> : null}
           {!terminal && item.result ? <Text className={detail}>{assistedBillEvidenceGuide(item.kind)}</Text> : null}
           {!terminal ? (
             <View className="flex-row flex-wrap gap-2">
@@ -309,7 +336,8 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
           </View>
           <View className="flex-row flex-wrap gap-2">
             <Button label="Back to all requests" variant="secondary" onPress={() => openCase()} />
-            <Button label="Refresh request" variant="ghost" disabled={history.isFetching} onPress={() => void history.refetch()} />
+            <Button label="Refresh request" variant="ghost" disabled={unlisted ? detailQuery.isFetching : history.isFetching}
+              onPress={() => { if (unlisted) void detailQuery.refetch(); else void history.refetch(); }} />
           </View>
         </>
       ) : null}

@@ -30,7 +30,8 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   const options = useQuery({
     queryKey: ['assisted-bill-options', queryViewer, target.billId, target.revision, target.kind],
     queryFn: ({ signal }) => assistedBillOptions(client, target, signal),
-    enabled: visible && current && Boolean(session && queryViewer),
+    enabled: visible && Boolean(session && queryViewer),
+    refetchOnWindowFocus: 'always',
     gcTime: 0,
     retry: false,
   });
@@ -48,14 +49,16 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   }, []);
 
   const cancellation = target.kind === 'cancel';
-  const list = options.data ?? [];
+  const list = options.data?.providers ?? [];
+  const openRequestId = options.data?.openRequestId;
+  const reviewingConsent = selected && !openRequestId;
   const providerStillCurrent = selected !== null && list.some((provider) =>
     provider.id === selected.id && provider.url === selected.url && provider.name === selected.name &&
     provider.channel === selected.channel && provider.market === selected.market);
   const matching = list.filter((provider) => `${provider.name} ${provider.market}`.toLowerCase().includes(search.trim().toLowerCase()));
 
   async function submit() {
-    if (!selected || !providerStillCurrent || !consent || !current || options.isFetching || options.isError || pending.current) return;
+    if (!selected || openRequestId || !providerStillCurrent || !consent || !current || options.isFetching || options.isError || pending.current) return;
     if (intent.current?.provider !== selected) intent.current = { provider: selected, key: randomUUID() };
     pending.current = true;
     setSubmitting(true);
@@ -64,7 +67,10 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
       const id = await submitAssistedBill(client, target, selected, intent.current.key);
       if (active.current) history(id);
     } catch (failure) {
-      if (active.current) setError(failure instanceof Error ? failure.message : 'Could not confirm your request.');
+      if (active.current) {
+        setError(failure instanceof Error ? failure.message : 'Could not confirm your request.');
+        void options.refetch();
+      }
     } finally {
       pending.current = false;
       if (active.current) setSubmitting(false);
@@ -78,8 +84,8 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   }
 
   return (
-    <BudgetDialog title={selected ? 'Authorize concierge help' : cancellation ? 'Get cancellation help' : 'Get a lower price'}
-      subtitle={name} close={close} busy={submitting} visible={visible} focusKey={selected ? 'authorization' : 'options'}>
+    <BudgetDialog title={reviewingConsent ? 'Authorize concierge help' : cancellation ? 'Get cancellation help' : 'Get a lower price'}
+      subtitle={name} close={close} busy={submitting} visible={visible} focusKey={reviewingConsent ? 'authorization' : 'options'}>
       <View className="gap-2 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
         <Text accessibilityRole="header" aria-level={3} className={heading}>Free concierge</Text>
         <Text className={detail}>{cancellation
@@ -87,7 +93,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
           : 'A concierge can ask the provider for a nonbinding quote and send you the full price, fees, and terms to review.'}</Text>
         <Text className={detail}>You sign in or verify ownership directly with the provider. You decide whether to proceed there.</Text>
       </View>
-      {selected ? (
+      {reviewingConsent ? (
         <>
           <View className="gap-2">
             <Text accessibilityRole="header" aria-level={3} className={heading}>{selected.name} · {selected.market}</Text>
@@ -112,11 +118,18 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
         </>
       ) : (
         <>
-          {current && options.isPending ? <Loading label="Checking concierge availability…" /> : null}
-          {current && options.isError ? <ErrorNotice message="Could not check concierge availability." onRetry={() => void options.refetch()} /> : null}
-          {current && options.isSuccess && !list.length ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Concierge help is unavailable for this schedule right now. You can contact the provider today.</Text> : null}
+          {options.isPending ? <Loading label="Checking concierge availability…" /> : null}
+          {options.isError ? <ErrorNotice message="Could not check concierge availability." onRetry={() => void options.refetch()} /> : null}
+          {openRequestId ? (
+            <View className="items-start gap-2">
+              <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>This bill already has a private concierge request. Check its status or close it before starting another.</Text>
+              <Button label="View existing request" variant="secondary" onPress={() => history(openRequestId)} />
+            </View>
+          ) : current && options.isSuccess && !list.length ? (
+            <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Concierge help is unavailable for this schedule right now. You can contact the provider today.</Text>
+          ) : null}
           {!current ? <ErrorNotice message="This schedule changed. Reopen it to check concierge availability." /> : null}
-          {current && !options.isError && list.length ? (
+          {current && !openRequestId && !options.isError && list.length ? (
             <View className="gap-2">
               <Text accessibilityRole="header" aria-level={3} className={heading}>Choose who bills you</Text>
               <Text className={detail}>Use the company and region shown on your provider statement.</Text>

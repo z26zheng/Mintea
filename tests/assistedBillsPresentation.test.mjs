@@ -18,7 +18,7 @@ const ready = {
   result: quote, resolution: null, history: [{ revision: 4, action: 'quote', occurred_at: time }],
 };
 
-function harness(file, { platform = 'web', providers = [provider], cases = [ready] } = {}) {
+function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null } = {}) {
   const state = [];
   const refs = [];
   let index = 0;
@@ -44,7 +44,8 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View',
       Linking: { openURL: async (url) => { calls.links.push(url); } } },
     '@tanstack/react-query': {
-      useQuery: () => ({ data: providers, isSuccess: true, refetch }),
+      useQuery: ({ queryKey }) => ({ data: queryKey[0] === 'assisted-bill-detail'
+        ? detailCase : { providers, openRequestId }, isSuccess: true, refetch }),
       useInfiniteQuery: () => ({ data: { pages: [cases] }, isSuccess: true, refetch }),
     },
     'expo-crypto': { randomUUID: () => 'fixture-request-id' },
@@ -71,10 +72,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', outputText)((name) => {
+  new Function('require', 'exports', 'setInterval', outputText)((name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports);
+  }, exports, (...args) => setInterval(...args).unref());
 
   function render(component, props) {
     index = 0;
@@ -184,4 +185,30 @@ test('offer review includes total cost and material terms without accepting or s
 test('offer total uses the exact service period and keeps the baseline out of unlike comparisons', () => {
   const cost = concierge.assistedQuoteCost({ ...quote, commitment_months: 6, renewal: 'ends', service: 'bundle' }, 4500);
   assert.deepEqual(cost, { months: 6, totalCents: 19000, baselineCents: null, differenceCents: null });
+});
+
+test('a current bill request redirects to the exact case and the case opens even when it is outside the listed page', () => {
+  const intake = harness('AssistedBillIntake', { providers: [], openRequestId: ready.id });
+  const screen = intake.render('AssistedBillIntake', { target, name: 'Private bill', currency: 'CAD', current: true,
+    close() {}, history: (id) => intake.calls.view.push(id) });
+  assert.match(screen.text, /already has a private concierge request/);
+  assert.doesNotMatch(screen.text, /Concierge help is unavailable/);
+  assert.equal(screen.get('Button', 'Send private request'), undefined);
+  assert.ok(screen.get('BillProviderDirectory'));
+  screen.get('Button', 'View existing request').onPress();
+  assert.deepEqual(intake.calls.view, [ready.id]);
+
+  const history = harness('AssistedBillHistory', { cases: [], detailCase: ready });
+  const item = history.render('AssistedBillHistory', { initialId: ready.id, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {} });
+  assert.match(item.text, /Provider offer/);
+  assert.match(item.text, /Recorded schedule at intake/);
+});
+
+test('an expired cached case preserves the historical offer and disables its scoped provider link', () => {
+  const expired = { ...ready, authorized: true, expires_at: '2000-01-01T00:00:00Z' };
+  const history = harness('AssistedBillHistory', { cases: [expired] });
+  const item = history.render('AssistedBillHistory', { initialId: ready.id, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {} });
+  assert.match(item.text, /Concierge permission has ended/);
+  assert.match(item.text, /Provider offer/);
+  assert.equal(item.get('Pressable', 'link'), undefined);
 });

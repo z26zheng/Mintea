@@ -43,6 +43,7 @@ export type AssistedBillCase = {
   status: 'queued' | 'working' | 'ready' | 'withdrawn' | 'closed';
   revision: number;
   authorized: boolean;
+  service_paused?: boolean;
   result: AssistedBillResult | null;
   resolution: { action: AssistedBillResolution; date: string | null } | null;
   history: { revision: number; action: AssistedBillAction; occurred_at: string }[];

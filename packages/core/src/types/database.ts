@@ -1429,6 +1429,14 @@ export type Database = {
         Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_result?: Json };
         Returns: string;
       };
+      assisted_bill_intake_state: {
+        Args: { p_bill_id: string; p_plan_revision: string; p_kind: string };
+        Returns: Json;
+      };
+      assisted_bill_request: {
+        Args: { p_case_id: string };
+        Returns: Json;
+      };
       assisted_bill_options: {
         Args: { p_bill_id: string; p_plan_revision: string; p_kind: string };
         Returns: Json;

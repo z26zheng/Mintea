@@ -7,12 +7,24 @@ type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[
 export type AssistedBillTarget = { billId: string; revision: string; kind: AssistedBillKind };
 
 export async function assistedBillOptions(client: MinteaClient, target: AssistedBillTarget, signal?: RequestSignal) {
-  const request = client.rpc('assisted_bill_options', {
+  const request = client.rpc('assisted_bill_intake_state', {
     p_bill_id: target.billId, p_plan_revision: target.revision, p_kind: target.kind,
   });
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
-  if (error || !Array.isArray(data)) throw new Error('Could not check concierge availability.');
-  return data as AssistedBillProvider[];
+  if (error || !data || typeof data !== 'object' || !('providers' in data) || !Array.isArray(data.providers)) {
+    throw new Error('Could not check concierge availability.');
+  }
+  return {
+    providers: data.providers as AssistedBillProvider[],
+    openRequestId: typeof data.open_request_id === 'string' ? data.open_request_id : null,
+  };
+}
+
+export async function assistedBillRequestDetail(client: MinteaClient, caseId: string, signal?: RequestSignal) {
+  const request = client.rpc('assisted_bill_request', { p_case_id: caseId });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  if (error) throw new Error('Could not load this private request.');
+  return data as AssistedBillCase | null;
 }
 
 export async function assistedBillHistory(client: MinteaClient, cursor?: string, signal?: RequestSignal) {

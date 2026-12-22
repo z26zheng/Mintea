@@ -13,10 +13,12 @@ const plan = (db, user = owner, account = null, classification = 'subscription')
     values ($1,$2,$3,'Synthetic plan',5000,'CAD','monthly','2026-12-22',$4)
     returning id,updated_at::text as revision`, [home, user, account, classification]).then(([bill]) => bill);
 
-async function authorizeDesk(db, staffId) {
-  const session = randomUUID();
-  await db.query("insert into auth.sessions(id,user_id,aal) values ($1,$2,'aal2')", [session, staffId]);
+async function authorizeDesk(db, staffId, { fresh = false } = {}) {
+  const [shift] = fresh ? [] : await rows(db, 'select shift_session_id from bill_concierge.staff where user_id = $1', [staffId]);
+  const session = shift?.shift_session_id ?? randomUUID();
+  if (!shift?.shift_session_id) await db.query("insert into auth.sessions(id,user_id,aal) values ($1,$2,'aal2')", [session, staffId]);
   await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ aal: 'aal2', session_id: session })]);
+  return session;
 }
 
 const options = (db, user, bill, kind) => call(db, user, 'assisted_bill_options($1,$2,$3)', [bill.id, bill.revision, kind]);
@@ -37,8 +39,9 @@ async function registerProvider(db) {
 
 async function startShift(db, actor = outsider) {
   await db.query('insert into bill_concierge.staff(user_id,enabled) values ($1,true)', [actor]);
-  await authorizeDesk(db, actor);
+  const session = await authorizeDesk(db, actor);
   await call(db, actor, 'assisted_bill_staff_shift(true)');
+  return session;
 }
 
 test('intake is disabled until staffed, consent binds to the plan and provider, and cases remain owner only', () => scenario(async (db) => {
@@ -226,4 +229,87 @@ test('Settings can check staff access without loading cases and contact prefligh
   await call(db, outsider, 'assisted_bill_staff_shift(false)');
   assert.equal(await call(db, outsider, 'assisted_bill_staff_access()'), true);
   assert.deepEqual((await queue(db)).assigned, []);
+}));
+
+test('only a live verified shift supports intake, and another staff member can reclaim an offline assignment', () => scenario(async (db) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled=true');
+  const firstSession = await startShift(db);
+  const bill = await plan(db, member);
+  const [provider] = await options(db, member, bill, 'cancel');
+  const id = await submit(db, member, bill, 'cancel', provider);
+  await staff(db, { id, revision: 1 }, 'claim');
+  const [claimed] = (await queue(db)).assigned;
+
+  await authorizeDesk(db, outsider, { fresh: true });
+  assert.equal((await queue(db)).available_until, null);
+  assert.deepEqual((await queue(db)).assigned, []);
+  await assert.rejects(call(db, outsider, 'assisted_bill_staff_prepare_contact($1,$2,$3)', [id, claimed.revision, claimed.reference]), { code: '55000' });
+  await db.query('delete from auth.sessions where id=$1', [firstSession]);
+  assert.deepEqual(await options(db, member, bill, 'cancel'), []);
+  await assert.rejects(staff(db, claimed, 'provider_contacted'), { code: '55000' });
+  assert.equal((await history(db, member))[0].status, 'queued');
+
+  await startShift(db, owner);
+  const [reclaimable] = (await queue(db, owner)).queue;
+  assert.equal(reclaimable.id, id);
+  await staff(db, reclaimable, 'claim', null, randomUUID(), owner);
+  assert.equal((await queue(db, owner)).assigned[0].revision, 3);
+}));
+
+test('intake deep-links only the owner’s active request, including one outside the first history page', () => scenario(async (db) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled=true');
+  await startShift(db);
+  const bill = await plan(db);
+  const [provider] = await options(db, owner, bill, 'cancel');
+  const id = await submit(db, owner, bill, 'cancel', provider);
+  const state = (actor) => call(db, actor, 'assisted_bill_intake_state($1,$2,$3)', [bill.id, bill.revision, 'negotiate']);
+  const detail = (actor) => call(db, actor, 'assisted_bill_request($1)', [id]);
+  await db.query(`insert into bill_concierge.cases
+    (id, user_id, reviewed_bill_id, bill_revision, membership_token, provider_id, provider, kind, currency,
+      consent_version, created_at, expires_at, status, resolution)
+    select gen_random_uuid(), user_id, reviewed_bill_id, bill_revision, membership_token, provider_id, provider,
+      kind, currency, consent_version, created_at + make_interval(secs => n), expires_at + make_interval(secs => n),
+      'closed', '{"action":"closed_without_change","date":null}'::jsonb
+    from generate_series(1,20) as n cross join bill_concierge.cases where id=$1`, [id]);
+  assert.equal((await history(db, owner)).some((item) => item.id === id), false);
+  assert.deepEqual(await state(owner), { open_request_id: id, providers: [] });
+  assert.deepEqual(await state(member), { open_request_id: null, providers: [] });
+  assert.equal((await detail(owner)).id, id);
+  assert.equal(await detail(outsider), null);
+
+  await db.exec('update bill_concierge.settings set enabled=false');
+  assert.equal((await detail(owner)).service_paused, true);
+  assert.deepEqual(await state(owner), { open_request_id: id, providers: [] });
+  await resolve(db, { id, revision: 1 }, 'withdrawn');
+  assert.deepEqual(await state(owner), { open_request_id: null, providers: [] });
+}));
+
+test('membership rejoin invalidates earlier consent, and database deletion purges private case data before Auth deletion', () => scenario(async (db) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled=true');
+  await startShift(db);
+  const bill = await plan(db, member);
+  const [provider] = await options(db, member, bill, 'cancel');
+  const old = await submit(db, member, bill, 'cancel', provider);
+  await db.query('delete from public.household_members where user_id=$1 and household_id=$2', [member, home]);
+  await db.query("insert into public.household_members(user_id,household_id,role) values ($1,$2,'member')", [member, home]);
+  assert.deepEqual((await queue(db)).queue, []);
+  assert.equal((await history(db, member))[0].authorized, false);
+  await resolve(db, { id: old, revision: 1 }, 'withdrawn', null, randomUUID(), member);
+
+  const id = await submit(db, member, bill, 'cancel', provider);
+  await staff(db, { id, revision: 1 }, 'claim');
+  await db.query('insert into bill_concierge.staff(user_id,enabled) values ($1,true)', [member]);
+  await db.query('select public.prepare_account_deletion($1)', [member]);
+  await assert.rejects(history(db, member), { code: '42501' });
+  assert.deepEqual((await queue(db)).assigned, []);
+  assert.equal((await rows(db, 'select id from bill_concierge.cases where user_id=$1', [member])).length, 2);
+
+  await db.query('select public.finish_account_deletion($1)', [member]);
+  assert.equal((await rows(db, 'select id from auth.users where id=$1', [member])).length, 1);
+  assert.deepEqual(await rows(db, 'select id from bill_concierge.cases where user_id=$1', [member]), []);
+  assert.deepEqual(await rows(db, 'select case_id from bill_concierge.events where case_id in ($1,$2)', [id, old]), []);
+  assert.deepEqual(await rows(db, 'select user_id from bill_concierge.staff where user_id=$1', [member]), []);
 }));
