@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ComponentProps, type Ref } from 'react';
 import { Keyboard, Platform, Pressable, Text, View, useWindowDimensions, type TextInput } from 'react-native';
-import { formatMoney, parseBudgetAmount, previewBudgetPurchase } from '@mintea/core';
+import { formatMoney, isPlanningAmount, parseBudgetAmount, previewBudgetPurchase } from '@mintea/core';
 
 import { decimalKeyboardAmount } from '../../lib/formKeyboard';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
@@ -55,7 +55,7 @@ function Comparison({ label, before, after, over = false }: {
 }
 
 export function BudgetTools({
-  visible, expanded, onExpanded, categories, budget, today, unavailable, onTargets, onSavings, savingsTrigger,
+  visible, expanded, onExpanded, categories, budget, today, unavailable, onTargets, onSavings, savingsTrigger, onCheckCash,
 }: {
   visible: boolean;
   expanded: boolean;
@@ -67,6 +67,7 @@ export function BudgetTools({
   onTargets?: (() => void) | undefined;
   onSavings?: (() => void) | undefined;
   savingsTrigger?: Ref<View>;
+  onCheckCash?: (amountCents: number) => void;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -214,6 +215,9 @@ export function BudgetTools({
                   </View>
                   {result.before.category.status === 'unplanned' ? <Text className={muted}>This category has no monthly limit.</Text> : null}
                   {!result.after.daily ? <Text className={muted}>Set a monthly cap or flexible category limit to calculate daily room.</Text> : null}
+                  {onCheckCash && cents !== null && isPlanningAmount(cents) ? (
+                    <Button label="Check cash in Plan" variant="secondary" className="self-start" onPress={() => onCheckCash(cents)} />
+                  ) : null}
                 </View>
               ) : null}
             </>

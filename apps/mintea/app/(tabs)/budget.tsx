@@ -31,6 +31,7 @@ import {
   queryKeys,
   saveBudgetPlan,
   shiftBudgetMonth,
+  tryToIsoDateInTimeZone,
   updateCategory,
   weeklyBudgetPace,
   type BudgetBucket,
@@ -43,6 +44,7 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { stageBudgetPurchase } from '../../lib/budgetPurchaseHandoff';
 import { decimalKeyboardAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, useRequireHouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
 import { useTheme } from '../../lib/theme';
@@ -424,6 +426,15 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     budgetReads.every((query) => query.isSuccess && !query.isPlaceholderData && !query.isPaused && !query.isFetching &&
       query.dataUpdatedAt > 0 && (query.isFetchedAfterMount || !query.isStale))
     ? { ...monthlyPlan, activity: spending.data.rows } : null;
+  function checkPurchaseCash(amountCents: number) {
+    if (!purchaseBudget || !session || !onlineManager.isOnline() ||
+        tryToIsoDateInTimeZone(new Date(), profile.data.timezone) !== today) return;
+    try { requireCalendar(); } catch { return; }
+    if (stageBudgetPurchase(session, { userId: session.user.id, householdId, today, timezone: profile.data.timezone,
+      currency: BUDGET_CURRENCY }, amountCents)) {
+      router.navigate({ pathname: '/(tabs)/plan', params: { section: 'cashflow' } });
+    }
+  }
   const purchaseUnavailable = !online ? 'Reconnect to check this month’s budget.'
     : partial ? 'Posted activity is incomplete for this month.'
       : checkingPurchaseBudget ? 'Checking this month’s budget…' : 'This preview needs a current budget and posted activity.';
@@ -549,6 +560,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
           <BudgetTools key={`purchase:${currentMonth}`} visible={month === currentMonth} expanded={purchaseExpanded}
             categories={purchaseCategories} budget={purchaseBudget} today={today} unavailable={purchaseUnavailable}
             onExpanded={(open) => setPurchaseMonth(open ? currentMonth : null)}
+            onCheckCash={purchaseBudget ? checkPurchaseCash : undefined}
             onTargets={categories.isSuccess ? openUpcomingTargets : undefined}
             onSavings={categories.isSuccess && ready && canPreviewSavings ? checkSavingsRoom : undefined}
             savingsTrigger={savingsTrigger} />

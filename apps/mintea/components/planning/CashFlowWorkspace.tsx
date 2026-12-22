@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import type { CashDebtForecastPlan, SavedCashFlowScenario } from '@mintea/core';
 
 import { SegmentedControl } from '../ui';
 import { CashFlowPlan } from './CashFlowPlan';
 import { DailyCashForecast } from './DailyCashForecast';
+import { useBudgetPurchase } from './useBudgetPurchase';
 
 type Mode = 'daily' | 'monthly';
 const MODES: { value: Mode; label: string }[] = [
@@ -30,8 +31,16 @@ export function CashFlowWorkspace({
   const [mode, setMode] = useState<Mode>('daily');
   const [monthlyVisited, setMonthlyVisited] = useState(false);
   const [scenarioToReview, setScenarioToReview] = useState<{ id: string }>();
+  const budgetPurchase = useBudgetPurchase(active, today);
+  const purchaseRequest = budgetPurchase?.request;
+  const openedPurchase = useRef<object>(null);
   const daily = mode === 'daily';
   useEffect(() => { if (debtPlan?.id) setMode('daily'); }, [debtPlan?.id]);
+  useEffect(() => {
+    if (!purchaseRequest || openedPurchase.current === purchaseRequest) return;
+    openedPurchase.current = purchaseRequest;
+    setMode('daily');
+  }, [purchaseRequest]);
 
   return (
     <View className="gap-4">
@@ -46,6 +55,7 @@ export function CashFlowWorkspace({
       />
       <View className={daily ? '' : 'hidden'} accessibilityElementsHidden={!daily} importantForAccessibility={daily ? 'auto' : 'no-hide-descendants'}>
         <DailyCashForecast today={today} scenarios={scenarios} active={active && daily}
+          budgetPurchase={budgetPurchase}
           debtPlan={debtPlan} onClearDebtPlan={onClearDebtPlan} onEditDebtPlan={onEditDebtPlan}
           onReviewScenario={(id) => { if (id) setScenarioToReview({ id }); setMonthlyVisited(true); setMode('monthly'); }} />
       </View>

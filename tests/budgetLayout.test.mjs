@@ -1115,6 +1115,29 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   assert.equal(focus.at(-1), 'amount');
   assert.equal(view.fields.get('Purchase amount (USD)').value, '');
   assert.equal(view.fields.get('Minimum closing cash (USD)').value, '0.00');
+
+  view.fields.get('Purchase amount (USD)').onChange('20.00');
+  view.render(props);
+  view.fields.get('Purchase date').onChange(purchase);
+  view.render(props);
+  view.fields.get('Minimum closing cash (USD)').onChange('60');
+  const redemptions = [];
+  const budgetPurchase = { request: {}, currency: 'USD', amountCents: 725,
+    take: (currency) => { redemptions.push(currency); return redemptions.length === 1 ? 725 : null; }, dismiss() {} };
+  assert.doesNotMatch(view.render({ ...props, budgetPurchase, days: undefined }), /\$7\.25/);
+  assert.match(view.render({ ...props, budgetPurchase: { ...budgetPurchase, currency: 'CAD' } }), /Choose a CAD cash account or forecast/);
+  assert.deepEqual(redemptions, []);
+  view.render({ ...props, budgetPurchase });
+  assert.equal(view.fields.get('Purchase amount (USD)').value, '20.00');
+  const replace = view.buttons.get('Replace amount with $7.25 from Budget');
+  replace.onPress();
+  assert.doesNotMatch(view.render(props), /Without purchase/);
+  assert.equal(view.fields.get('Purchase amount (USD)').value, '7.25');
+  assert.equal(view.fields.get('Purchase date').value, purchase);
+  assert.equal(view.fields.get('Minimum closing cash (USD)').value, '60');
+  view.buttons.get('Check purchase').onPress();
+  assert.match(view.render(props), /With purchase.*\$62\.75/);
+  assert.deepEqual(redemptions, ['USD']);
 });
 
 test('compact weekly pace starts closed and opens the original target for the selected week', () => {
@@ -2171,8 +2194,9 @@ test('a due-today calculator shows the immediate cash and shortfall without a la
 
 test('the inline purchase preview compares draft amounts and hides them until the same month is verified', () => {
   const view = budgetView('BudgetTools', {
-    '@mintea/core': { ...budget, formatMoney },
+    '@mintea/core': { ...budget, formatMoney, isPlanningAmount },
   });
+  const handoffs = [];
   const month = '2026-12-01';
   const props = {
     visible: true, expanded: true, onExpanded() {}, today: '2026-12-31',
@@ -2183,8 +2207,10 @@ test('the inline purchase preview compares draft amounts and hides them until th
       activity: [{ id: 'food', amountCents: 500 }],
     },
     unavailable: 'Reconnect to check this month’s budget.',
+    onCheckCash: (amountCents) => handoffs.push(amountCents),
   };
   view.render(props);
+  assert.equal(view.buttons.has('Check cash in Plan'), false);
   view.buttons.get('Compare budget').onPress();
   view.render(props);
   assert.match(view.fields.get('Purchase amount (USD)').error, /up to two decimal places/);
@@ -2202,11 +2228,14 @@ test('the inline purchase preview compares draft amounts and hides them until th
   assert.match(comparison, /Budget impact for Groceries/);
   assert.match(comparison, /\$15\.00 per day/);
   assert.match(comparison, /\$7\.75 per day/);
+  view.buttons.get('Check cash in Plan').onPress();
+  assert.deepEqual(handoffs, [725]);
 
   const paused = view.render({ ...props, budget: null });
   assert.match(paused, /Reconnect/);
   assert.doesNotMatch(paused, /Groceries|\$7\.75|Purchase amount/);
   assert.equal(view.buttons.has('Compare budget'), false);
+  assert.equal(view.buttons.has('Check cash in Plan'), false);
   assert.equal(view.render({ ...props, visible: false }), '');
   assert.match(view.render(props), /\$7\.75 per day/);
   assert.equal(view.fields.get('Purchase amount (USD)').value, '7.25');

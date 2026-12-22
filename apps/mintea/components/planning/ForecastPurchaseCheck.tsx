@@ -8,6 +8,7 @@ import { DateInput } from '../DateInput';
 import { Button, DecorativeIcon, ErrorNotice, Money } from '../ui';
 import { ForecastDayReview, type ForecastEvidenceActions } from './ForecastDayReview';
 import { MoneyField, readPlanMoney } from './fields';
+import type { BudgetPurchaseOffer } from './useBudgetPurchase';
 
 type Draft = { scope: string; amount: string; date: string; minimum: string; checked: boolean };
 type Comparison = NonNullable<ReturnType<typeof compareForecastPurchase>>;
@@ -37,7 +38,7 @@ function FloorSummary({ label, summary, currency }: { label: string; summary: Co
 }
 
 export function ForecastPurchaseCheck({
-  scope, days, today, through, currency, unavailable, assumptions, actions, onEnterCash,
+  scope, days, today, through, currency, unavailable, assumptions, actions, onEnterCash, budgetPurchase,
 }: {
   scope: string | undefined;
   days: readonly ForecastDay[] | undefined;
@@ -48,6 +49,7 @@ export function ForecastPurchaseCheck({
   assumptions: string;
   actions: ForecastEvidenceActions;
   onEnterCash?: () => void;
+  budgetPurchase?: BudgetPurchaseOffer | null;
 }) {
   const { colors } = useTheme();
   const focus = useInlineFocus<'toggle' | 'amount' | 'minimum' | 'date' | 'result'>();
@@ -57,6 +59,13 @@ export function ForecastPurchaseCheck({
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [showDay, setShowDay] = useState(false);
+  const purchaseRequest = budgetPurchase?.request;
+  const openedPurchase = useRef<object>(null);
+  useEffect(() => {
+    if (!purchaseRequest || openedPurchase.current === purchaseRequest) return;
+    openedPurchase.current = purchaseRequest;
+    setExpanded(true);
+  }, [purchaseRequest]);
   useEffect(() => {
     if (!scope) return;
     setDraft((saved) => saved && saved.scope !== scope ? null : saved);
@@ -100,6 +109,15 @@ export function ForecastPurchaseCheck({
     setShowDay(false);
   }
 
+  function useBudgetAmount() {
+    if (!form || !days || budgetPurchase?.currency !== currency) return;
+    const amount = budgetPurchase.take(currency);
+    if (amount === null) return;
+    focus.request('amount');
+    setDraft({ ...form, amount: formatBudgetAmount(amount), checked: false });
+    setShowDay(false);
+  }
+
   function tryAlternative(edit: { amount: string } | { date: string }) {
     if (!form || !result) return;
     focus.request('result');
@@ -128,6 +146,19 @@ export function ForecastPurchaseCheck({
       {expanded ? (
         <View className="gap-3 pb-3" {...inlineEscape(() => { focus.request('toggle'); setExpanded(false); })}>
           <Text className={detail}>Try a cost you haven’t already counted in your balance, bills or spending. This preview won’t change your forecast.</Text>
+          {budgetPurchase ? (
+            <View className="gap-2 rounded-xl bg-mint-50 p-3 dark:bg-mint-950" accessibilityLiveRegion="polite">
+              {budgetPurchase.currency !== currency ? (
+                <Text className={detail}>Choose a {budgetPurchase.currency} cash account or forecast to use the Budget purchase.</Text>
+              ) : form && days ? (
+                <Button label={`${current?.amount ? 'Replace amount with' : 'Use'} ${formatMoney(budgetPurchase.amountCents, { currency })} from Budget`}
+                  variant="secondary" className="self-start max-w-full" onPress={useBudgetAmount} />
+              ) : (
+                <Text className={detail}>The Budget purchase needs a current cash forecast.</Text>
+              )}
+              <Button label="Dismiss Budget purchase" variant="ghost" className="self-start" onPress={budgetPurchase.dismiss} />
+            </View>
+          ) : null}
           {form && days ? (
             <>
               <View className="gap-3 sm:flex-row">
