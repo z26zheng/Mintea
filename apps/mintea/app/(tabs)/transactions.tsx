@@ -887,10 +887,12 @@ export default function Transactions() {
     </>
   );
 
+  const visibleScopes = SCOPES.filter(({ value }) => value !== 'assigned' || state.scope === 'assigned' ||
+    accounts.data?.some(({ visibility }) => visibility === 'family'));
+  const wrapScopes = layout.wrapFamilyScopes && visibleScopes.length === 4;
   const scopes = (
-    <View className="min-w-0 flex-row gap-0.5 rounded-xl bg-ink-200/60 p-0.5 dark:bg-ink-900 sm:self-start">
-      {SCOPES.filter(({ value }) => value !== 'assigned' || state.scope === 'assigned' ||
-        accounts.data?.some(({ visibility }) => visibility === 'family')).map(({ value, label }) => (
+    <View className={`min-w-0 flex-row gap-0.5 rounded-xl bg-ink-200/60 p-0.5 dark:bg-ink-900 ${wrapScopes ? 'flex-wrap' : 'sm:self-start'}`}>
+      {visibleScopes.map(({ value, label }) => (
         <Pressable
           key={value}
           accessibilityRole="button" accessibilityLabel={label}
@@ -904,7 +906,9 @@ export default function Transactions() {
             if (value === 'hidden') forgetLinkedFilters('review', 'visibility', 'mine');
             else forgetLinkedFilters('review', 'visibility');
           }}
-          className={`min-h-11 flex-1 items-center justify-center rounded-lg px-1.5 sm:min-w-[68px] sm:flex-initial sm:px-2.5 ${FOCUS} ${CONTROL_FEEDBACK} ${state.scope === value
+          className={`min-h-11 items-center justify-center rounded-lg ${wrapScopes
+            ? 'basis-[48%] grow px-1'
+            : 'flex-1 px-1.5 sm:min-w-[68px] sm:flex-initial sm:px-2.5'} ${FOCUS} ${CONTROL_FEEDBACK} ${state.scope === value
             ? 'bg-white shadow-sm shadow-ink-900/10 dark:bg-ink-800'
             : 'hover:bg-ink-100/70 dark:hover:bg-ink-800/65'}`}
         >

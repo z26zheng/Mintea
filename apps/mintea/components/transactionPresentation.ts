@@ -104,6 +104,7 @@ export function activityLayout(contentWidth: number, fontScale: number) {
     showCompactControlLabels: stackSearchControls && readableWidth >= 320,
     showAddLabel: readableWidth >= 480,
     showFullScopeLabels: readableWidth >= 420,
+    wrapFamilyScopes: readableWidth < 320,
     // Leave a full category icon on standard phones. Narrow layouts and
     // large accessibility text need that space for the merchant and amount.
     compactRows: readableWidth < 368,

@@ -159,10 +159,11 @@ test('the action strip keeps each action once and sends the review count to the 
 test('compact Overview assigns definite widths to every action and stacks at large text sizes', () => {
   const rows = [];
   const buttons = [];
+  const labels = [];
   const { OverviewActions } = loadOverview('OverviewActions.tsx', {
     'react-native': {
       View: (props) => { rows.push(props); return props.children; },
-      Text: pass,
+      Text: (props) => { labels.push(props); return props.children; },
       Pressable: (props) => { buttons.push(props); return props.children; },
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
@@ -173,6 +174,7 @@ test('compact Overview assigns definite widths to every action and stacks at lar
   const render = (width, fontScale = 1, badge = review) => {
     rows.length = 0;
     buttons.length = 0;
+    labels.length = 0;
     return renderToStaticMarkup(createElement(OverviewActions, { review: badge, width, fontScale,
       add() {}, weekly() {}, queue() {}, issue: null, retry() {} }));
   };
@@ -182,12 +184,19 @@ test('compact Overview assigns definite widths to every action and stacks at lar
     const markup = render(width, fontScale);
     assert.match(markup, /AddThis week3 to review/);
     assert.deepEqual(buttons.map(({ style }) => style.width), expected);
+    const weekly = labels.find(({ children }) => children === 'This week');
+    assert.equal(weekly.style.width, Math.ceil(74 * fontScale));
+    assert.ok(weekly.style.width + (width / fontScale >= 366 ? 32 : 10) <= expected[1]);
     assert.equal(expected.reduce((sum, size) => sum + size, 0) + 2 * rows[1].style.columnGap, width);
     assert.doesNotMatch(rows[1].className, /flex-wrap/);
     assert.ok(buttons.every(({ className }) => className.includes('min-h-11')));
   }
   render(288, 1, null);
   assert.deepEqual(buttons.map(({ style }) => style.width), [123, 157]);
+  render(389, 1, null);
+  assert.equal(labels.find(({ children }) => children === 'Weekly review').style, undefined);
+  render(389, 1);
+  assert.equal(labels.find(({ children }) => children === 'This week').style.width, 74);
 
   assert.match(render(384, 2), /Add transactionWeekly review3 transactions to review/);
   assert.doesNotMatch(rows[1].className, /flex-row/);

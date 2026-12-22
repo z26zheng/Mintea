@@ -174,6 +174,29 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
   };
 }
 
+test('family Activity gives four scopes two rows at large text and retains the selected scope through resize', () => {
+  const screen = activityScreen({ platform: 'android', width: 432, fontScale: 2, wide: false });
+  screen.render();
+  for (const label of ['Activity', 'Needs review', 'Assigned to me', 'Hidden']) {
+    assert.match(screen.action(label).props.className, /basis-\[48%\]/);
+  }
+  const assigned = () => screen.action('Assigned to me');
+  assert.equal(renderedText(assigned()), 'Assigned');
+  assigned().props.onPress();
+  screen.render();
+  assert.equal(assigned().props.accessibilityState.selected, true);
+  screen.measure(700);
+  screen.render();
+  assert.equal(assigned().props.accessibilityState.selected, true);
+  assert.doesNotMatch(assigned().props.className, /basis-/);
+  screen.action('Activity').props.onPress();
+  screen.accountCatalog.data[0].visibility = 'private';
+  screen.measure(432);
+  screen.render();
+  assert.equal(assigned(), undefined);
+  assert.doesNotMatch(screen.action('Hidden').props.className, /basis-/);
+});
+
 test('Activity waits for the household year before loading a relative range', async () => {
   const screen = activityScreen();
   const verifiedProfile = screen.profile.data;

@@ -29,7 +29,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   const visibleCount = `${count}${review?.more ? '+' : ''}`;
   const queueLabel = `${visibleCount} ${count === 1 && !review?.more ? 'transaction to review' : 'transactions to review'}`;
   const readableWidth = width / Math.max(1, fontScale);
-  const stacked = readableWidth < 252;
+  const stacked = readableWidth < 272;
   const short = !stacked && readableWidth < (hasReview ? 588 : 368);
   const size = short ? 'px-1' : 'px-3.5';
   // Use definite widths for the compact row. Percentage flex bases in a
@@ -38,6 +38,10 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   const addWidth = Math.floor(compactWidth * (hasReview ? 0.26 : 0.44));
   const weeklyWidth = hasReview ? Math.floor(compactWidth * 0.33) : compactWidth - addWidth;
   const icon = !short || readableWidth >= 366;
+  // On Android an intrinsic text width rounded down during the transition
+  // from two actions to three can wrap "week" below a one-line measurement.
+  // Give the label its own space without pushing the icon to the edge.
+  const weeklyLabelWidth = short ? Math.min(Math.ceil(74 * Math.max(1, fontScale)), weeklyWidth - (icon ? 32 : 10)) : undefined;
   const addLabel = needsAccount ? 'Add manual account' : firstTransaction ? 'Add your first transaction' : 'Add transaction';
   return (
     <View className="min-w-0 max-w-full gap-1.5">
@@ -53,7 +57,8 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
           style={short ? { width: weeklyWidth } : undefined}
           className={`${action} ${size} border border-ink-200 bg-white hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${focus}`}>
           {icon ? <Ionicons name="calendar-outline" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
-          <Text className={`${label} text-ink-900 dark:text-ink-50`}>{short ? 'This week' : 'Weekly review'}</Text>
+          <Text style={short ? { width: weeklyLabelWidth } : undefined}
+            className={`${label} text-ink-900 dark:text-ink-50`}>{short ? 'This week' : 'Weekly review'}</Text>
         </Pressable>
         {hasReview ? (
           <Pressable accessibilityRole="button" accessibilityLabel={short ? `${visibleCount} to review, transactions marked for review` : queueLabel}
