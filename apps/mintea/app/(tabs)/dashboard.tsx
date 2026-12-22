@@ -12,8 +12,8 @@ import {
   accountsQuery, ACTIVITY_SETUP_HELP, BUDGET_CURRENCY, breakdownByCategory, budgetMonthCapQuery,
   budgetIrregularTargetsQuery, budgetPlansQuery, monthlyBudget,
   buildGroupTypeByCategoryId, categoriesQuery, estimateSavingsGoal, fetchEarliestFinancialActivityDate,
-  fetchFinancialChartSeries, fetchReportPeriod, formatFullDate, formatMoney, formatMonthLabel,
-  fromIsoDate, hydrateTransactions,
+  fetchFinancialChartSeries, fetchReportPeriod, formatCompactDate, formatFullDate, formatMoney, formatMonthLabel,
+  formatMonthName, hydrateTransactions,
   isBudgetCategory, isManualAccountCurrency, manualActivityAccounts, profileQuery, queryKeys, reportCurrencyCode,
   resolveRange, savingsGoalForProjection, summarizeNetWorth, summarizePeriod,
   transactionsQuery, type AccountRow, type ProfileRow, type RangePreset,
@@ -144,7 +144,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
       : trendDisplay.metric === 'liabilities' ? !account.is_asset : trendDisplay.metric === 'netWorth'));
   const today = useReportingDate(profile.timezone);
   const month = today.slice(0, 7) + '-01';
-  const monthName = new Intl.DateTimeFormat('en-US', { month: 'long' }).format(fromIsoDate(today));
+  const monthName = formatMonthName(today);
   const household = profile.household_id;
   const historyScope = useMemo(() => overviewHistoryScope(profile.id, household, accounts), [accounts, household, profile.id]);
   const earliest = useQuery({ queryKey: [...queryKeys.earliestFinancialActivity, currency, 'overview', historyScope],
@@ -375,7 +375,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
           <View className="flex-row flex-wrap items-center justify-between gap-3 pb-3 pt-4 sm:pb-5 sm:pt-7">
             <View className="min-w-[112px] max-w-full flex-1">
               <Text accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
-              <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(fromIsoDate(today)) : formatFullDate(today)}</Text>
+              <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
             </View>
             {details && inlineActions ? actions : null}
             <View className="max-w-full flex-row flex-wrap items-center gap-1 sm:gap-2">

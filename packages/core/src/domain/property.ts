@@ -1,23 +1,14 @@
-import {
-  addMonths,
-  differenceInCalendarDays,
-  format,
-  isAfter,
-  parseISO,
-  startOfMonth,
-} from 'date-fns';
+import { format } from 'date-fns';
 
 import type { PropertyDetailsRow } from '../types/database';
 import type { Cents } from './money';
 import type { IsoDate } from './dates';
 
-// `parseISO`/`format` are used directly rather than via `domain/dates` because
-// this module is unit tested, and the test runner can only resolve type-only
-// relative imports. The behaviour is identical: `parseISO` reads a date-only
-// string as local midnight, where `new Date(str)` would read it as UTC and
-// shift every date a day backwards west of Greenwich.
-const fromIsoDate = (value: IsoDate): Date => parseISO(value);
-const toIsoDate = (date: Date): IsoDate => format(date, 'yyyy-MM-dd');
+function valuationDay(value: IsoDate) {
+  const date = new Date(`${value}T00:00:00Z`);
+  if (date.toISOString().slice(0, 10) !== value) throw new RangeError('Invalid valuation date');
+  return date;
+}
 
 /** Property types RentCast recognises, in the order worth offering. */
 export const PROPERTY_TYPES = [
@@ -125,20 +116,19 @@ export function interpolateValuationHistory(input: {
   todayIso?: IsoDate;
   today?: Date;
 }): ValuationPoint[] {
-  // Parsed as local midnight so date-fns does calendar arithmetic only; the
-  // device zone is irrelevant from here.
-  const today = input.todayIso
-    ? fromIsoDate(input.todayIso)
-    : (input.today ?? new Date());
-  const start = fromIsoDate(input.purchaseDate);
+  // Resolve the legacy instant once. UTC arithmetic keeps the entire curve
+  // on household calendar dates, including dates skipped by the device.
+  const endDate = input.todayIso ?? format(input.today ?? new Date(), 'yyyy-MM-dd');
+  const today = valuationDay(endDate);
+  const start = valuationDay(input.purchaseDate);
 
   // A future purchase date has no history to draw.
-  if (isAfter(start, today)) return [];
+  if (start > today) return [];
 
-  const totalDays = differenceInCalendarDays(today, start);
+  const duration = today.getTime() - start.getTime();
 
-  if (totalDays <= 0) {
-    return [{ date: toIsoDate(today), balanceCents: input.currentValueCents }];
+  if (duration === 0) {
+    return [{ date: endDate, balanceCents: input.currentValueCents }];
   }
 
   // Compounding needs a positive base; fall back to a straight line when the
@@ -150,7 +140,7 @@ export function interpolateValuationHistory(input: {
     : 1;
 
   const valueAt = (date: Date): Cents => {
-    const fraction = differenceInCalendarDays(date, start) / totalDays;
+    const fraction = (date.getTime() - start.getTime()) / duration;
 
     if (!canCompound) {
       return Math.round(
@@ -168,23 +158,16 @@ export function interpolateValuationHistory(input: {
 
   // One point on the first of each month in between, which is enough shape for
   // the chart without writing a row per day.
-  let cursor = startOfMonth(addMonths(start, 1));
+  const cursor = new Date(start);
+  cursor.setUTCMonth(start.getUTCMonth() + 1, 1);
 
   while (cursor < today) {
-    points.push({ date: toIsoDate(cursor), balanceCents: valueAt(cursor) });
-    cursor = addMonths(cursor, 1);
+    points.push({ date: cursor.toISOString().slice(0, 10), balanceCents: valueAt(cursor) });
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
   }
 
-  points.push({ date: toIsoDate(today), balanceCents: input.currentValueCents });
-
-  // The purchase date can land on the 1st, colliding with a generated point.
-  // `account_balances` is unique per (account, date), so the later value wins.
-  const byDate = new Map<IsoDate, Cents>();
-  for (const point of points) byDate.set(point.date, point.balanceCents);
-
-  return [...byDate.entries()]
-    .map(([date, balanceCents]) => ({ date, balanceCents }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  points.push({ date: endDate, balanceCents: input.currentValueCents });
+  return points;
 }
 
 /** Gain since purchase, or null when there's nothing to compare against. */

@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  eachDayInRange,
+  formatFullDate,
+  formatMonthLabel,
+  formatShortDate,
+  formatTransactionDate,
+  isValidIsoDate,
   isValidTimeZone,
+  monthRange,
+  rangeLengthInDays,
   resolveRange,
   toIsoDateInTimeZone,
 } from '../packages/core/src/domain/dates.ts';
@@ -96,4 +104,41 @@ test('chart ranges keep household dates skipped by the device time zone', () => 
     if (original === undefined) delete process.env.TZ;
     else process.env.TZ = original;
   }
+});
+
+test('a skipped device date still has its own ledger label, relative day and chart point', () => {
+  const original = process.env.TZ;
+  try {
+    const range = { start: '2011-12-29', end: '2011-12-31' };
+    for (const zone of ['Pacific/Apia', 'America/Los_Angeles', 'Pacific/Kiritimati']) {
+      process.env.TZ = zone;
+      assert.equal(formatFullDate('2011-12-30'), 'December 30, 2011', zone);
+      assert.equal(formatShortDate('2011-12-30'), 'Dec 30', zone);
+      assert.equal(formatTransactionDate('2011-12-30', '2011-12-30'), 'Today', zone);
+      assert.equal(formatTransactionDate('2011-12-30', new Date(2011, 11, 31, 20)), 'Yesterday', zone);
+      assert.equal(formatTransactionDate('2011-12-30', '2011-12-28'), 'Fri, Dec 30', zone);
+      assert.equal(formatTransactionDate('2011-12-30', '2012-01-01'), 'Dec 30, 2011', zone);
+      assert.equal(rangeLengthInDays({ ...range, start: '2011-12-30' }), 2, zone);
+      assert.deepEqual(eachDayInRange(range), ['2011-12-29', '2011-12-30', '2011-12-31'], zone);
+    }
+    process.env.TZ = 'Pacific/Kiritimati';
+    assert.equal(formatMonthLabel('1994-12-31'), 'Dec 1994');
+    assert.equal(formatMonthLabel('1994-12'), 'Dec 1994');
+    assert.equal(formatFullDate('1994-12-31'), 'December 31, 1994');
+    assert.deepEqual(monthRange(new Date(1994, 11, 15)), { start: '1994-12-01', end: '1994-12-31' });
+  } finally {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  }
+});
+
+test('impossible calendar dates cannot roll over to another label or chart sample', () => {
+  for (const date of ['2026-02-29', '2026-04-31', '2026-1-21', '2026-07-27T01:00:00Z']) {
+    assert.equal(isValidIsoDate(date), false);
+    assert.throws(() => formatFullDate(date), RangeError);
+    assert.deepEqual(eachDayInRange({ start: date, end: '2026-07-28' }), []);
+  }
+  assert.equal(isValidIsoDate('2024-02-29'), true);
+  assert.equal(formatMonthLabel('2024-02-29'), 'Feb 2024');
+  assert.deepEqual(eachDayInRange({ start: '2024-02-29', end: '2024-02-28' }), []);
 });

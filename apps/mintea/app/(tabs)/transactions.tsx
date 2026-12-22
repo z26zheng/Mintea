@@ -29,7 +29,6 @@ import {
   categoryTreeQuery,
   formatFullDate,
   formatTransactionDate,
-  fromIsoDate,
   hydrateTransactions,
   isValidActivityDate,
   ledgerBulkMessage,
@@ -439,7 +438,7 @@ export default function Transactions() {
   }, [accounts.data, categoryTree.data, merchants.data, queryResult, tags.data]);
   const sections = useMemo(() => ledgerDaySections(transactions, page.hasNextPage)
     .map((day) => ({ ...day, key: day.date, totals: overlappingSplits ? [] : day.totals,
-      title: today ? formatTransactionDate(day.date, fromIsoDate(today)) : formatFullDate(day.date) })),
+      title: today ? formatTransactionDate(day.date, today) : formatFullDate(day.date) })),
   [overlappingSplits, page.hasNextPage, today, transactions]);
   const offlineMessage = ledgerOfflineMessage(online, page.isPaused, transactions.length > 0);
   const offline = offlineMessage !== null;

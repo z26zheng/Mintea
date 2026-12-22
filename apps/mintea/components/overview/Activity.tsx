@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from 'react';
 import { Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
-import { addBillDays, formatFullDate, formatMoney, formatShortDate, formatTransactionDate, fromIsoDate, recurringTotals } from '@mintea/core';
+import { addBillDays, formatFullDate, formatMoney, formatShortDate, formatTransactionDate, recurringTotals } from '@mintea/core';
 import { ActivityGlyph } from '../ActivityGlyph';
 import { Card, Money } from '../ui';
 
@@ -51,7 +51,7 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
             <View className={`${compact ? 'max-w-full flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'max-w-[44%] items-end gap-1'}`}>
               <Money cents={entry.amountCents} size="sm" currency={entry.currency} colorize="income-only" />
               <Text className={`${compact ? '' : 'text-right'} text-xs leading-4 text-ink-600 dark:text-ink-300`}>
-                {entry.pending ? 'Pending · ' : ''}{formatTransactionDate(entry.date, fromIsoDate(today))}
+                {entry.pending ? 'Pending · ' : ''}{formatTransactionDate(entry.date, today)}
               </Text>
             </View>
           </View>

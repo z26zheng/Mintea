@@ -1,12 +1,4 @@
-import {
-  addDays,
-  differenceInCalendarDays,
-  endOfMonth,
-  format,
-  isValid,
-  parseISO,
-  startOfMonth,
-} from 'date-fns';
+import { format, parseISO } from 'date-fns';
 
 /** A calendar date with no time or zone, `YYYY-MM-DD`. Matches Postgres `date`. */
 export type IsoDate = string;
@@ -20,14 +12,22 @@ export const RANGE_PRESETS: RangePreset[] = ['1M', '3M', '6M', 'YTD', '1Y', 'ALL
 export const toIsoDate = (date: Date): IsoDate => format(date, 'yyyy-MM-dd');
 
 /**
- * Parses `YYYY-MM-DD` as local midnight. Using `parseISO` rather than
- * `new Date(str)` matters: the latter treats a date-only string as UTC, which
- * shifts every transaction a day backwards for anyone west of Greenwich.
+ * For controls that require a device-local Date. Keep household dates as
+ * ISO strings for display and arithmetic. Some local dates never existed.
  */
 export const fromIsoDate = (value: IsoDate): Date => parseISO(value);
 
-export const isValidIsoDate = (value: string): boolean =>
-  /^\d{4}-\d{2}-\d{2}$/.test(value) && isValid(parseISO(value));
+const DAY_MS = 86_400_000;
+
+// UTC is a coordinate system here. A ledger day is already resolved to its
+// household calendar, so never apply the device's offset or DST rules again.
+function calendarTime(value: IsoDate): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date.getTime() : NaN;
+}
+
+export const isValidIsoDate = (value: string): boolean => Number.isFinite(calendarTime(value));
 
 export const todayIso = (): IsoDate => toIsoDate(new Date());
 
@@ -193,28 +193,41 @@ export function resolveRange(
 }
 
 export function monthRange(date: Date): DateRange {
-  return {
-    start: toIsoDate(startOfMonth(date)),
-    end: toIsoDate(endOfMonth(date)),
-  };
+  const start = `${toIsoDate(date).slice(0, 7)}-01`;
+  const end = new Date(calendarTime(start));
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  return { start, end: end.toISOString().slice(0, 10) };
 }
 
 /** Inclusive day count, used to pick chart tick density. */
 export const rangeLengthInDays = (range: DateRange): number =>
-  differenceInCalendarDays(fromIsoDate(range.end), fromIsoDate(range.start)) + 1;
+  (calendarTime(range.end) - calendarTime(range.start)) / DAY_MS + 1;
 
 export function eachDayInRange(range: DateRange): IsoDate[] {
   const days: IsoDate[] = [];
-  const end = fromIsoDate(range.end);
-  let cursor = fromIsoDate(range.start);
-
-  while (cursor <= end) {
-    days.push(toIsoDate(cursor));
-    cursor = addDays(cursor, 1);
+  const end = calendarTime(range.end);
+  for (let time = calendarTime(range.start); time <= end; time += DAY_MS) {
+    days.push(new Date(time).toISOString().slice(0, 10));
   }
 
   return days;
 }
+
+function calendarLabel(options: Intl.DateTimeFormatOptions) {
+  let formatter: Intl.DateTimeFormat | undefined;
+  return (value: IsoDate) => {
+    formatter ??= new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
+    return formatter.format(calendarTime(value));
+  };
+}
+
+const weekdayLabel = calendarLabel({ weekday: 'short', month: 'short', day: 'numeric' });
+export const formatShortDate = calendarLabel({ month: 'short', day: 'numeric' });
+const monthYear = calendarLabel({ month: 'short', year: 'numeric' });
+export const formatMonthLabel = (value: IsoDate) => monthYear(/^\d{4}-\d{2}$/.test(value) ? `${value}-01` : value);
+export const formatMonthName = calendarLabel({ month: 'long' });
+export const formatCompactDate = calendarLabel({ month: 'short', day: 'numeric', year: 'numeric' });
+export const formatFullDate = calendarLabel({ month: 'long', day: 'numeric', year: 'numeric' });
 
 /**
  * Section headers in the transaction list: "Today", "Yesterday", then a
@@ -222,24 +235,13 @@ export function eachDayInRange(range: DateRange): IsoDate[] {
  */
 export function formatTransactionDate(
   value: IsoDate,
-  today: Date = new Date(),
+  today: IsoDate | Date = new Date(),
 ): string {
-  const date = fromIsoDate(value);
-  const dayDelta = differenceInCalendarDays(today, date);
+  const reference = typeof today === 'string' ? today : toIsoDate(today);
+  const dayDelta = (calendarTime(reference) - calendarTime(value)) / DAY_MS;
 
   if (dayDelta === 0) return 'Today';
   if (dayDelta === 1) return 'Yesterday';
 
-  return date.getFullYear() === today.getFullYear()
-    ? format(date, 'EEE, MMM d')
-    : format(date, 'MMM d, yyyy');
+  return value.slice(0, 4) === reference.slice(0, 4) ? weekdayLabel(value) : formatCompactDate(value);
 }
-
-export const formatShortDate = (value: IsoDate): string =>
-  format(fromIsoDate(value), 'MMM d');
-
-export const formatMonthLabel = (value: IsoDate): string =>
-  format(fromIsoDate(value), 'MMM yyyy');
-
-export const formatFullDate = (value: IsoDate): string =>
-  format(fromIsoDate(value), 'MMMM d, yyyy');
