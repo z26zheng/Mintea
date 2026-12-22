@@ -79,8 +79,7 @@ function Import() {
   const profileUnavailable = profile.isError || profile.isPaused;
   const dismiss = useDismiss('/(tabs)/settings');
   if (!readerId || !householdId) return (
-    <Screen scroll maxWidth="5xl">
-      <ModalHeader title="Import transactions" onClose={dismiss} />
+    <Screen scroll maxWidth="5xl" header={<ModalHeader title="Import transactions" onClose={dismiss} />}>
       <View className="px-4 py-5 md:px-7">
         {profileUnavailable ? <ErrorNotice message="Could not verify your household for this import." onRetry={() => profile.refetch()} />
           : <Text className={detailText}>Checking your household…</Text>}
@@ -486,6 +485,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   function submit(commit: boolean) {
     if (activeRequest.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
         (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
+    if (Platform.OS !== 'web') Keyboard.dismiss();
     activeRequest.current = true;
     focus.request('response');
     setError(null);
@@ -505,8 +505,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   }
 
   return (
-    <Screen scroll maxWidth="5xl">
-      <ModalHeader title="Import transactions" onClose={exit.close} closeDisabled={exitBusy} />
+    <Screen scroll="form" maxWidth="5xl"
+      header={<ModalHeader title="Import transactions" onClose={exit.close} closeDisabled={exitBusy} />}>
       {profileUnavailable ? (
         <View className="px-4 pt-5 md:px-7">
           <ErrorNotice message="Could not verify your household for this import." onRetry={retryProfile} />

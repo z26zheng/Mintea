@@ -27,7 +27,7 @@ import { cssInterop } from 'nativewind';
 import { useTheme } from '../lib/theme';
 import { segmentLabel, segmentSurface } from '../lib/segmentStyles';
 import { useMotionAllowed } from '../lib/useMotionAllowed';
-import { formSubmitProps } from '../lib/formKeyboard';
+import { formKeyboardDismissMode, formSubmitProps } from '../lib/formKeyboard';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 const AnimatedView = cssInterop(Animated.View, { className: 'style' });
@@ -40,12 +40,14 @@ const AnimatedView = cssInterop(Animated.View, { className: 'style' });
 
 export function Screen({
   children,
+  header,
   scroll = false,
   className = '',
   maxWidth = '3xl',
 }: {
   children: ReactNode;
-  scroll?: boolean;
+  header?: ReactNode;
+  scroll?: boolean | 'form';
   className?: string;
   maxWidth?: '3xl' | '5xl' | '6xl' | 'workspace';
 }) {
@@ -61,6 +63,11 @@ export function Screen({
       className="flex-1"
       contentContainerClassName="pb-16"
       showsVerticalScrollIndicator={false}
+      {...(scroll === 'form' ? {
+        keyboardShouldPersistTaps: 'handled',
+        keyboardDismissMode: formKeyboardDismissMode(Platform.OS),
+        automaticallyAdjustKeyboardInsets: Platform.OS === 'ios',
+      } : {})}
     >
       {children}
     </ScrollView>
@@ -75,6 +82,7 @@ export function Screen({
     >
       {/* Wide screens get a centred column; phones fill the width. */}
       <View className={`flex-1 w-full ${maxWidthClass} self-center`}>
+        {header}
         {body}
       </View>
     </SafeAreaView>

@@ -5,6 +5,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { enterPickerResults, movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { authKeyboardSubmission } from '../apps/mintea/lib/authFlow.ts';
+import { formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 
 const app = new URL('../apps/mintea/', import.meta.url);
 const require = createRequire(import.meta.url);
@@ -451,6 +452,33 @@ test('merchant actions and transaction rule glyphs use the shared decorative ico
   assert.equal(icon.props.accessible, false);
   assert.equal(icon.props.accessibilityElementsHidden, true);
   assert.equal(icon.props.importantForAccessibility, 'no-hide-descendants');
+});
+
+test('scrolling forms keep the close header above the scroll and handle action taps with the keyboard open', () => {
+  const platform = { OS: 'ios' };
+  const { Screen } = load('components/ui.tsx', {
+    'react-native': { Animated: { View: 'animated' }, Platform: platform, ScrollView: 'scroll', View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' }, '@mintea/core': {},
+    nativewind: { cssInterop: (component) => component }, '../lib/theme': {},
+    '../lib/useMotionAllowed': {}, '../lib/formKeyboard': { formKeyboardDismissMode }, '../lib/segmentStyles': {},
+  });
+  const header = 'fixed close';
+  const children = 'form content';
+  for (const [os, dismissMode, adjustInsets] of [
+    ['ios', 'interactive', true], ['android', 'on-drag', false], ['web', 'none', false],
+  ]) {
+    platform.OS = os;
+    const [fixed, scroll] = Screen({ children, header, scroll: 'form' }).props.children.props.children;
+    assert.equal(fixed, header);
+    assert.equal(scroll.type, 'scroll');
+    assert.equal(scroll.props.children, children);
+    assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled');
+    assert.equal(scroll.props.keyboardDismissMode, dismissMode);
+    assert.equal(scroll.props.automaticallyAdjustKeyboardInsets, adjustInsets);
+  }
+  const [, ordinary] = Screen({ children, scroll: true }).props.children.props.children;
+  assert.equal(ordinary.props.keyboardShouldPersistTaps, undefined);
 });
 
 test('authentication submissions preserve editable web focus and can dismiss the native keyboard', () => {

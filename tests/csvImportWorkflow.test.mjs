@@ -178,7 +178,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   }, browser, '\nexport { Import };');
   function elements(node) {
     if (Array.isArray(node)) return node.flatMap(elements);
-    return node?.props ? [node, ...elements(node.props.children)] : [];
+    return node?.props ? [node, ...elements(node.props.header), ...elements(node.props.children)] : [];
   }
   return {
     requests,

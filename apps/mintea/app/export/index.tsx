@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Keyboard, Platform, Pressable, Text, View } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigation, useRouter } from 'expo-router';
 import {
@@ -162,6 +162,7 @@ function Export() {
 
   function previewFile() {
     if (activeRead.current || !canPrepare) return;
+    if (Platform.OS !== 'web') Keyboard.dismiss();
     save.reset();
     setLoaded(0);
     prepare.mutate(startRead());
@@ -173,8 +174,7 @@ function Export() {
   }
 
   return (
-    <Screen scroll maxWidth="5xl">
-      <ModalHeader title="Export data" onClose={dismiss} />
+    <Screen scroll="form" maxWidth="5xl" header={<ModalHeader title="Export data" onClose={dismiss} />}>
       <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
         {!canSaveFiles ? (
           <Card className="p-5">
