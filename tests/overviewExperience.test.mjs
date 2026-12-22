@@ -112,7 +112,7 @@ test('the action strip keeps each action once and sends the review count to the 
     '../ui': { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; } },
   };
   const { OverviewActions } = loadOverview('OverviewActions.tsx', modules);
-  const props = { readableWidth: 920, add: () => clicked.push('add'), weekly: () => clicked.push('weekly'), queue: () => clicked.push('queue'),
+  const props = { width: 920, fontScale: 1, add: () => clicked.push('add'), weekly: () => clicked.push('weekly'), queue: () => clicked.push('queue'),
     retry: () => clicked.push('retry'), issue: null };
   const review = { count: 1, more: true };
   const markup = renderToStaticMarkup(createElement(OverviewActions, { ...props, review }));
@@ -126,10 +126,10 @@ test('the action strip keeps each action once and sends the review count to the 
   assert.doesNotMatch(offline, /transactions to review/);
   actions.get('Check review queue')();
   assert.deepEqual(clicked, ['queue', 'retry']);
-  for (const readableWidth of [288, 344, 512]) {
+  for (const width of [288, 344, 512]) {
     actions.clear();
     clicked.length = 0;
-    const phone = renderToStaticMarkup(createElement(OverviewActions, { ...props, review, readableWidth }));
+    const phone = renderToStaticMarkup(createElement(OverviewActions, { ...props, review, width }));
     assert.match(phone, /AddThis week1\+ to review/);
     actions.get('Add transaction')();
     actions.get('This week, weekly review')();
@@ -137,23 +137,64 @@ test('the action strip keeps each action once and sends the review count to the 
     assert.deepEqual(clicked, ['add', 'weekly', 'queue']);
   }
   const largeText = renderToStaticMarkup(createElement(OverviewActions, {
-    ...props, review: { count: 1, more: false }, readableWidth: 190,
+    ...props, review: { count: 1, more: false }, width: 380, fontScale: 2,
   }));
   assert.match(largeText, /Add transactionWeekly review1 transaction to review/);
   const firstRun = renderToStaticMarkup(createElement(OverviewActions, {
-    ...props, review: null, firstTransaction: true, readableWidth: 280,
+    ...props, review: null, firstTransaction: true, width: 280,
   }));
   assert.match(firstRun, /Add your first transaction/);
   actions.get('Add your first transaction')();
   assert.equal(clicked.at(-1), 'add');
-  for (const readableWidth of [288, 920]) {
+  for (const width of [288, 920]) {
     actions.clear();
-    const setup = renderToStaticMarkup(createElement(OverviewActions, { ...props, needsAccount: true, readableWidth }));
+    const setup = renderToStaticMarkup(createElement(OverviewActions, { ...props, needsAccount: true, width }));
     assert.match(setup, /Add (?:manual )?account/);
     assert.doesNotMatch(setup, /Add transaction/);
     actions.get('Add manual account')();
     assert.equal(clicked.at(-1), 'add');
   }
+});
+
+test('compact Overview assigns definite widths to every action and stacks at large text sizes', () => {
+  const rows = [];
+  const buttons = [];
+  const { OverviewActions } = loadOverview('OverviewActions.tsx', {
+    'react-native': {
+      View: (props) => { rows.push(props); return props.children; },
+      Text: pass,
+      Pressable: (props) => { buttons.push(props); return props.children; },
+    },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../ui': { Button: empty },
+  });
+  const review = { count: 3, more: false };
+  const render = (width, fontScale = 1, badge = review) => {
+    rows.length = 0;
+    buttons.length = 0;
+    return renderToStaticMarkup(createElement(OverviewActions, { review: badge, width, fontScale,
+      add() {}, weekly() {}, queue() {}, issue: null, retry() {} }));
+  };
+  for (const [width, fontScale, expected] of [
+    [288, 1, [70, 89, 113]], [384, 1, [95, 121, 152]], [384, 1.4, [95, 121, 152]],
+  ]) {
+    const markup = render(width, fontScale);
+    assert.match(markup, /AddThis week3 to review/);
+    assert.deepEqual(buttons.map(({ style }) => style.width), expected);
+    assert.equal(expected.reduce((sum, size) => sum + size, 0) + 2 * rows[1].style.columnGap, width);
+    assert.doesNotMatch(rows[1].className, /flex-wrap/);
+    assert.ok(buttons.every(({ className }) => className.includes('min-h-11')));
+  }
+  render(288, 1, null);
+  assert.deepEqual(buttons.map(({ style }) => style.width), [123, 157]);
+
+  assert.match(render(384, 2), /Add transactionWeekly review3 transactions to review/);
+  assert.doesNotMatch(rows[1].className, /flex-row/);
+  assert.ok(buttons.every(({ style }) => style === undefined));
+  assert.match(render(740), /Add transactionWeekly review3 transactions to review/);
+  assert.match(rows[1].className, /flex-row flex-wrap/);
+  assert.ok(buttons.every(({ style }) => style === undefined));
 });
 
 test('Overview and Accounts share first-account choices and remember both editor openers', () => {

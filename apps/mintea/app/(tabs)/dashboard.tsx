@@ -111,7 +111,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
   const { width, fontScale } = useWindowDimensions();
   const [contentWidth, setContentWidth] = useState(0);
   const layoutWidth = contentWidth / Math.max(1, fontScale);
-  const headerWidth = (contentWidth || width - 32) / Math.max(1, fontScale);
+  const actionWidth = contentWidth || width - 32;
+  const headerWidth = actionWidth / Math.max(1, fontScale);
   const prefs = useOverviewLayout(profile.id);
   const privacy = useOverviewPrivacy(profile.id);
   const privacyFocus = useInlineFocus();
@@ -259,7 +260,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
   const monthlyBudgetAmounts = monthly?.budget;
   const inlineActions = headerWidth >= 944 && !reviewFailed;
   const actions = (
-    <OverviewActions readableWidth={headerWidth} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
+    <OverviewActions width={actionWidth} fontScale={fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget, () => addAction.current)}
       review={reviewAction} queue={reviewQueue}
       issue={!unavailable && reviewFailed ? (reviewChanged ? 'Account access changed.' : 'Review count unavailable.') : null}
