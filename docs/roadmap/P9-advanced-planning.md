@@ -24,6 +24,10 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   build, **Start free** opens account setup. An offline release keeps the
   sample and help links and omits the unavailable account actions.
   [Native sample](../../apps/mintea/app/preview.native.tsx)
+- **Homepage motion.** The closing illustration loads a 3D scene as it
+  approaches the viewport. Small screens, reduced motion and Save Data
+  use the still image. If the browser loses its graphics context, the
+  still image returns while the scene rebuilds on a new canvas.
 - **Retrace a sample decision.** On web, leaving a sample limit editor
   for a purchase review discards the unfinished amount. Back returns to
   the budget control. When a purchase is opened from cash flow through

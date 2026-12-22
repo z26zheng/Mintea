@@ -90,8 +90,10 @@ transactions of its own.
 - **Implemented** — Ask Mintea answers common questions from the selected report on all three platforms.
 - **Implemented locally** — ask “How many no-spend days did I have?” and
   follow up with “What was my longest no-spend streak?” A date with one
-  or more posted expense debits counts once, even after a refund. The
-  answer shows the earliest tied stretch and the supporting purchases.
+  or more posted purchases counts once, even after a refund. A bank
+  correction to a split cannot create a purchase day. A filter that
+  matches only adjustments needs a wider selection. The answer shows
+  the earliest tied stretch and the supporting purchases.
   The current report filters, currency and household dates apply. Today
   and future dates are excluded. A period with no posted activity cannot
   establish a streak. Missing cash or bank purchases can still leave gaps.
@@ -164,7 +166,11 @@ Put a name in quotes if it contains words that could be a date or currency.
 “How much money came in and went out?” shows gross posted movement and its net.
 Money in includes expense credits. Money out includes income reversals.
 “What were my three largest purchases?” ranks posted expense debits, with
-split allocations listed separately. Transfers remain outside these totals.
+split allocations listed separately. Ask excludes automatic bank corrections
+from purchases, charge rankings and merchant purchase counts. To inspect a
+correction alongside other debits, ask for “Largest expense entries.” The
+correction stays in cash flow and net spending. Transfers remain outside
+these totals.
 Open the supporting entries to see amounts, dates, categories, and accounts.
 A comparison without named dates uses the previous period from Reports.
 
