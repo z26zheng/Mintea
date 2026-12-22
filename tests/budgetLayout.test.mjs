@@ -702,6 +702,99 @@ test('native monthly cap rejects ambiguous precision and saves the corrected cen
   assert.deepEqual(writes, [1234]);
 });
 
+test('monthly cap recovery preserves the draft when reloading fails and uses a newly read revision when it succeeds', async () => {
+  const month = '2026-11-01';
+  const cap = { cap_cents: 3000, updated_at: 'reviewed' };
+  const latest = { cap_cents: 7500, updated_at: 'partner-edit' };
+  const queryKey = ['budget', 'cap', 'home', month];
+  const writes = [];
+  const reads = [];
+  const mutations = [{}, {}];
+  let mutationIndex;
+  let readError = true;
+  let closed = false;
+  const view = budgetView('BudgetCapEditor', {
+    '@mintea/core': {
+      ...budget, formatMoney, formatMonthLabel: (value) => value,
+      queryKeys: { budgetMonthCap: () => queryKey },
+      budgetMonthCapQuery: (_, householdId, selectedMonth) => ({ queryKey: ['budget', 'cap', householdId, selectedMonth] }),
+      async saveBudgetMonthCap(_, input) {
+        writes.push(input);
+        if (input.lastUpdated !== latest.updated_at) {
+          throw new Error('This month’s cap changed. Review the latest amount and try again.');
+        }
+      },
+    },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({
+        async invalidateQueries() {},
+        getQueryData: () => cap,
+        async fetchQuery({ queryKey }) {
+          reads.push(queryKey);
+          if (readError) throw new Error('Network unavailable');
+          return latest;
+        },
+      }),
+      useMutation({ mutationFn, onSuccess, onError }) {
+        const mutation = mutations[mutationIndex++];
+        return {
+          error: mutation.error,
+          reset() { mutation.error = undefined; },
+          async mutate(input) {
+            try {
+              await mutationFn(input);
+              await onSuccess();
+            } catch (error) {
+              mutation.error = error;
+              await onError();
+            }
+          },
+        };
+      },
+    },
+  });
+  const props = { month, householdId: 'home', cap, close: () => { closed = true; }, applied() {} };
+  function render() {
+    mutationIndex = 0;
+    return view.render(props);
+  }
+  const field = () => view.fields.get('Overall cap (USD)');
+  const press = (label) => view.buttons.get(label).onPress();
+
+  render();
+  field().onChangeText('54.32');
+  render();
+  press('Save cap');
+  await setImmediate();
+  assert.match(render(), /This month’s cap changed/);
+
+  press('Load latest cap');
+  await setImmediate();
+  const failed = render();
+  assert.match(failed, /Could not load the latest cap/);
+  assert.match(failed, /This month’s cap changed/);
+  assert.equal(field().value, '54.32');
+  assert.equal(view.buttons.get('Save cap').disabled, true);
+  assert.equal(view.buttons.get('Remove cap').disabled, true);
+  field().onSubmitEditing();
+  assert.equal(writes.length, 1);
+
+  readError = false;
+  press('Load latest cap');
+  await setImmediate();
+  assert.match(render(), /Current shared cap: \$75\.00/);
+  assert.notEqual(view.getDialog().focusTargetId, field().nativeID);
+  assert.equal(field().value, '54.32');
+  assert.deepEqual(reads, [queryKey, queryKey]);
+  assert.equal(writes.length, 1);
+  press('Save cap');
+  await setImmediate();
+  assert.equal(closed, true);
+  assert.deepEqual(writes.map(({ lastUpdated, capCents }) => [lastUpdated, capCents]), [
+    ['reviewed', 5432], ['partner-edit', 5432],
+  ]);
+});
+
 test('web and native planning entry accepts signed and unsigned comma decimals without misreading three places', () => {
   function parser(platform) {
     const stubs = {

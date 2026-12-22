@@ -2,8 +2,10 @@ import { useId, useRef, useState } from 'react';
 import { Platform, Text, TextInput, View } from 'react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  budgetMonthCapQuery,
   deleteBudgetMonthCap,
   formatBudgetAmount,
+  formatMoney,
   formatMonthLabel,
   parseBudgetAmount,
   queryKeys,
@@ -16,6 +18,8 @@ import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field } from '../ui';
 import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
+
+const CAP_CHANGED = 'This month’s cap changed. Review the latest amount and try again.';
 
 export function BudgetCapEditor({
   client, householdId, month, cap, close, applied,
@@ -32,23 +36,26 @@ export function BudgetCapEditor({
   const [snapshot, setSnapshot] = useState(cap);
   const [draft, setDraft] = useState(cap ? formatBudgetAmount(cap.cap_cents) : '');
   const [showError, setShowError] = useState(false);
+  const [reload, setReload] = useState<'loading' | 'failed' | 'reviewed'>();
   const input = useRef<TextInput>(null);
   const inputId = useId();
+  const latestCap = useRef<Text>(null);
+  const latestCapId = useId();
   const capCents = parseBudgetAmount(decimalFormAmount(draft) ?? '');
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.budgetMonthCap(householdId, month) });
   const save = useMutation({
     mutationFn: (cents: number) => {
       requireCalendar();
       return saveBudgetMonthCap(client, {
-      householdId, month, capCents: cents, lastUpdated: snapshot?.updated_at,
-    });
+        householdId, month, capCents: cents, lastUpdated: snapshot?.updated_at,
+      });
     },
     onSuccess: async () => {
       await refresh();
       applied('Overall cap saved.');
       close();
     },
-    onError: refresh,
+    onError: () => { void refresh(); },
   });
   const remove = useMutation({
     mutationFn: (lastUpdated: string) => {
@@ -60,26 +67,62 @@ export function BudgetCapEditor({
       applied('Overall cap removed.');
       close();
     },
-    onError: refresh,
+    onError: () => { void refresh(); },
   });
-  const busy = save.isPending || remove.isPending;
+  const writeError = save.error ?? remove.error;
+  const writing = save.isPending || remove.isPending;
+  const busy = writing || reload === 'loading';
+  const needsLatest = writeError?.message === CAP_CHANGED;
+
+  async function loadLatestCap() {
+    if (busy) return;
+    setReload('loading');
+    try {
+      requireCalendar();
+      const current = await queryClient.fetchQuery({
+        ...budgetMonthCapQuery(client, householdId, month), staleTime: 0, retry: false, networkMode: 'always',
+      });
+      requireCalendar();
+      setSnapshot(current);
+      save.reset();
+      remove.reset();
+      setReload('reviewed');
+    } catch {
+      setReload('failed');
+    }
+  }
 
   function submit() {
-    if (busy) return;
+    if (busy || needsLatest) return;
     if (capCents === null) {
       setShowError(true);
       input.current?.focus();
       return;
     }
     remove.reset();
+    setReload(undefined);
     save.mutate(capCents);
   }
 
+  function removeCap() {
+    if (!snapshot || busy || needsLatest) return;
+    save.reset();
+    setReload(undefined);
+    remove.mutate(snapshot.updated_at);
+  }
+
   return (
-    <BudgetDialog title={snapshot ? 'Edit overall spending cap' : 'Set an overall spending cap'} headingLevel={2} subtitle={formatMonthLabel(month)} focusTarget={input} focusTargetId={inputId} busy={busy} close={close}>
+    <BudgetDialog title={snapshot ? 'Edit overall spending cap' : 'Set an overall spending cap'} headingLevel={2} subtitle={formatMonthLabel(month)}
+      focusTarget={reload === 'reviewed' ? latestCap : input} focusTargetId={reload === 'reviewed' ? latestCapId : inputId} busy={writing} close={close}>
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
         One shared USD cap for the month. It counts posted spending you can see, including uncategorized activity. Credits free up room. Transfers and excluded categories stay outside the cap.
       </Text>
+      {reload === 'reviewed' ? (
+        <Text ref={latestCap} nativeID={latestCapId} tabIndex={-1} className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          {snapshot ? `Current shared cap: ${formatMoney(snapshot.cap_cents)}. Review your draft below before saving.`
+            : 'This month has no shared cap. Saving your draft will set a new cap.'}
+        </Text>
+      ) : null}
       <Field
         label="Overall cap (USD)"
         accessibilityLabel="Overall cap in USD"
@@ -94,28 +137,20 @@ export function BudgetCapEditor({
         {...(Platform.OS === 'web' ? { blurOnSubmit: false } : { submitBehavior: 'submit' as const })}
         onSubmitEditing={submit}
       />
-      {save.error || remove.error ? (
+      {writeError ? (
         <View className="gap-2">
-          <ErrorNotice message={(save.error ?? remove.error)!.message} />
-          <Button label="Load latest cap" variant="ghost" className="self-start" onPress={() => {
-            void refresh().then(() => {
-              const current = queryClient.getQueryData<BudgetMonthCapRow | null>(queryKeys.budgetMonthCap(householdId, month));
-              if (current !== undefined) {
-                setSnapshot(current);
-                setDraft(current ? formatBudgetAmount(current.cap_cents) : '');
-                save.reset();
-                remove.reset();
-              }
-            });
-          }} />
+          <ErrorNotice message={writeError.message} />
+          {reload === 'failed' ? <ErrorNotice message="Could not load the latest cap. Try again." /> : null}
+          <Button label="Load latest cap" variant="ghost" className="self-start" disabled={busy} loading={reload === 'loading'}
+            onPress={() => { void loadLatestCap(); }} />
         </View>
       ) : null}
       <View className="flex-row flex-wrap gap-2">
-        <Button label="Save cap" loading={save.isPending} disabled={remove.isPending} onPress={submit} />
+        <Button label="Save cap" loading={save.isPending} disabled={busy || needsLatest} onPress={submit} />
         {snapshot ? (
           <Button
-            label="Remove cap" variant="ghost" loading={remove.isPending} disabled={save.isPending}
-            onPress={() => { save.reset(); remove.mutate(snapshot.updated_at); }}
+            label="Remove cap" variant="ghost" loading={remove.isPending} disabled={busy || needsLatest}
+            onPress={removeCap}
           />
         ) : null}
       </View>
