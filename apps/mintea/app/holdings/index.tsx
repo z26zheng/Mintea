@@ -483,7 +483,7 @@ function Holdings() {
           close={() => setSalesOpened(null)} refreshAccounts={refetchAccounts} opener={salesButton} />
       ) : null}
       {dialogDay && history ? (<>
-        <DialogFocusReturn />
+        <DialogFocusReturn fallback={positionsHeading} section={pageHeading} />
         <HoldingPriceHistory key={history.record.id} client={client} holding={history.record} visible={history.visible}
           cacheKey={[...holdingsPrefix, 'prices', scope, history.record.id]} today={dialogDay}
           canEdit={owners.some(({ id }) => id === history.record.account_id)}
@@ -495,7 +495,7 @@ function Holdings() {
       ) : null}
       {dialogDay && importOpened && importOpened.household === household ? (
         <HoldingImport client={client} accounts={importAccounts} initialAccount={importOpened.initialAccount}
-          today={dialogDay} visible={dialogsVerified} opener={importButton} close={() => setImportOpened(null)}
+          today={dialogDay} visible={dialogsVerified} opener={importButton} section={pageHeading} close={() => setImportOpened(null)}
           onImported={(count, unit) => {
             setPickedCurrency(unit);
             setPositionsFilter(null);
@@ -504,7 +504,7 @@ function Holdings() {
           }} />
       ) : null}
       {dialogDay && editor && (!dialogsVerified || editedAccountVisible) ? (<>
-        <DialogFocusReturn fallback={editor.existing ? undefined : addButton} />
+        <DialogFocusReturn fallback={editor.existing ? positionsHeading : addButton} section={pageHeading} />
         <HoldingEditor key={editor.requestId} visible={dialogsVerified} accounts={editorAccounts}
           startingAccountId={editor.accountId} existing={editor.existing} today={dialogDay}
           busy={save.isPending || remove.isPending} saveError={save.error?.message ?? remove.error?.message ?? null}

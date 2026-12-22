@@ -359,6 +359,7 @@ export function SavingsGoals({
   const [writeError, setWriteError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const addTrigger = useRef<View>(null);
+  const section = useRef<Text>(null);
   const editTrigger = useRef<RefObject<View | null>>(null);
   const { width, fontScale } = useWindowDimensions();
   const spacious = Platform.OS === 'web' && goals.length === 1 && width / Math.max(1, fontScale) >= 1024;
@@ -437,7 +438,7 @@ export function SavingsGoals({
   return (
     <View className="gap-4">
       <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <Text accessibilityRole="header" aria-level={2} className="min-w-0 shrink text-lg font-semibold text-ink-900 dark:text-ink-50">
+        <Text ref={section} tabIndex={-1} accessibilityRole="header" aria-level={2} className="min-w-0 shrink text-lg font-semibold text-ink-900 dark:text-ink-50">
           {synced ? 'Private savings goals' : 'Local savings goals'}
         </Text>
         {canAdd && goals.length > 0 ? <Button ref={addTrigger} label="New goal" onPress={() => begin()} disabled={saving} /> : null}
@@ -458,7 +459,7 @@ export function SavingsGoals({
       ) : null}
       {draft && active ? (
         <>
-          <DialogFocusReturn fallback={editTrigger.current ?? addTrigger} />
+          <DialogFocusReturn fallback={editTrigger.current ?? addTrigger} section={section} />
           <BudgetDialog visible={visible} headingLevel={2} title={draft.editing ? 'Edit savings goal' : synced ? 'New synced goal' : 'New local goal'}
             subtitle={`${synced ? 'Private sync' : storageLabel ?? 'Local goal'} · USD`} busy={saving}
             close={() => { if (!saving) setDraft(null); }}>

@@ -111,7 +111,7 @@ function PreviewRow({ row, status }: { row: HoldingImportRow; status: HoldingImp
   );
 }
 
-export function HoldingImport({ client, accounts, initialAccount, today, visible, close, opener, onImported }: {
+export function HoldingImport({ client, accounts, initialAccount, today, visible, close, opener, section, onImported }: {
   client: MinteaClient;
   accounts: readonly AccountRow[];
   initialAccount: string;
@@ -119,6 +119,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   visible: boolean;
   close: () => void;
   opener: RefObject<View | null>;
+  section: RefObject<Text | null>;
   onImported: (count: number, currency: string) => void;
 }) {
   const [accountId, setAccountId] = useState<string | null>(initialAccount);
@@ -238,7 +239,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   if (!visible) return null;
   return (
     <SceneModal visible transparent animationType="none" onRequestClose={requestClose}>
-      <DialogFocusReturn fallback={opener} />
+      <DialogFocusReturn fallback={opener} section={section} />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1 justify-end bg-black/45 p-2 sm:justify-center sm:p-5">
         <View accessibilityViewIsModal className="max-h-[94%] w-full max-w-3xl self-center overflow-hidden rounded-[22px] bg-ink-50 dark:bg-ink-950">
           <ModalHeader title={discardAsked ? 'Discard holdings import?' : 'Import holdings'} headingLevel={2}

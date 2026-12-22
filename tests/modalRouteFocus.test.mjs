@@ -141,6 +141,67 @@ test('never steals existing focus, restores behind another dialog or focuses a h
   assert.equal(doc.activeElement, opener);
 });
 
+function dialogFixture() {
+  const { doc, Element } = documentFixture();
+  doc.location = { href: '/holdings' };
+  doc.querySelector = () => doc.dialogs[0];
+  const original = new Element();
+  const fallback = { current: new Element() };
+  const section = { current: new Element() };
+  doc.activeElement = original;
+  let cleanup;
+  let frame;
+  const source = readFileSync(new URL('../apps/mintea/components/DialogFocusReturn.tsx', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName: 'DialogFocusReturn.tsx', compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const modules = {
+    react: { useState: (initial) => [initial()], useEffect: (effect) => { cleanup = effect(); } },
+    'react-native': { Platform: { OS: 'web' } },
+    '../lib/modalRouteFocus': routeFocus,
+  };
+  const ui = {};
+  new Function('require', 'exports', 'document', 'HTMLElement', 'requestAnimationFrame', outputText)(
+    (name) => modules[name], ui, doc, Element, (fn) => { frame = fn; },
+  );
+  ui.DialogFocusReturn({ fallback, section });
+  doc.activeElement = doc.body;
+  return { doc, original, fallback, section, close() { cleanup(); frame(); } };
+}
+
+test('a dialog restores the current action or section if the original button was replaced or removed', () => {
+  const unchanged = dialogFixture();
+  unchanged.close();
+  assert.equal(unchanged.doc.activeElement, unchanged.original);
+  for (const change of [{ isConnected: false }, { disabled: true }, { hidden: true }]) {
+    const replaced = dialogFixture();
+    Object.assign(replaced.original, change);
+    replaced.close();
+    assert.equal(replaced.doc.activeElement, replaced.fallback.current);
+  }
+  const removed = dialogFixture();
+  removed.original.isConnected = false;
+  removed.fallback.current = null;
+  removed.close();
+  assert.equal(removed.doc.activeElement, removed.section.current);
+});
+
+test('closing a dialog never moves focus across routes, a new action, another dialog or a hidden tab', () => {
+  for (const change of [
+    (doc) => { doc.location.href = '/accounts'; },
+    (doc) => { doc.activeElement = new doc.defaultView.HTMLElement(); },
+    (doc) => { doc.dialogs.push(new doc.defaultView.HTMLElement()); },
+    (doc) => { doc.visibilityState = 'hidden'; },
+  ]) {
+    const { doc, original, close } = dialogFixture();
+    original.isConnected = false;
+    change(doc);
+    const previous = doc.activeElement;
+    close();
+    assert.equal(doc.activeElement, previous);
+  }
+});
+
 function accountRouteFixture() {
   const { doc, Element } = documentFixture();
   const owner = tabs('accounts');
