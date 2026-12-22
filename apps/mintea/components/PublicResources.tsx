@@ -1,5 +1,8 @@
 import { Link, type Href } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Linking, Platform, Pressable, Text, View } from 'react-native';
+
+import { getPublicSupportContact, publicContactCopy, publicContactSafety, type PublicResourceKind } from '../lib/publicResources';
 
 import { useTheme } from '../lib/theme';
 import { MinteaLockup } from './BrandMark';
@@ -38,5 +41,41 @@ export function PublicResourceLink({ href, label, primary = false, onPress }: {
         <DecorativeIcon name="arrow-forward" color={primary ? (isDark ? '#0D1411' : '#FFFFFF') : colors.accent} size={17} />
       </Pressable>
     </Link>
+  );
+}
+
+export function PublicSupportContact({ kind }: { kind: PublicResourceKind }) {
+  const [mailUnavailable, setMailUnavailable] = useState(false);
+  const contact = getPublicSupportContact();
+  if (!contact) return null;
+  const { heading, description } = publicContactCopy[kind];
+
+  return (
+    <View className="gap-2">
+      <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold tracking-tight text-ink-950 dark:text-ink-50">
+        {heading}
+      </Text>
+      <Text selectable className={`text-base leading-6 ${publicMuted}`}>Published by {contact.publisher}</Text>
+      <Text className={`text-base leading-6 ${publicMuted}`}>{description}</Text>
+      {Platform.OS === 'web' ? (
+        <PublicResourceLink href={contact.href} label={contact.email} />
+      ) : (
+        <>
+          <Text selectable className={`text-base leading-6 ${publicAccent}`}>{contact.email}</Text>
+          <Pressable accessibilityRole="link"
+            onPress={() => {
+              setMailUnavailable(false);
+              void Linking.openURL(contact.href).catch(() => setMailUnavailable(true));
+            }}
+            className="min-h-11 justify-center self-start rounded-lg px-1">
+            <Text className={`text-base font-semibold ${publicAccent}`}>Open email app</Text>
+          </Pressable>
+          {mailUnavailable ? <Text accessibilityRole="alert" className={`text-base leading-6 ${publicMuted}`}>
+            Copy the address into your email app.
+          </Text> : null}
+        </>
+      )}
+      <Text className={`text-sm leading-5 ${publicMuted}`}>{publicContactSafety}</Text>
+    </View>
   );
 }

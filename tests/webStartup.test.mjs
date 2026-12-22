@@ -15,6 +15,9 @@ import { workspacePages } from '../apps/mintea/lib/appDestinations.ts';
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const require = createRequire(import.meta.url);
 const metadataInjector = fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url));
+const contactEnv = { ...process.env, EXPO_NO_CLIENT_ENV_VARS: '0', EXPO_NO_DOTENV: '0', __EXPO_ENV_LOADED: '' };
+delete contactEnv.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME;
+delete contactEnv.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL;
 
 test('web release splitting is opt-in only for production web and the generated startup state works before React', () => {
   const { expo } = JSON.parse(read('apps/mintea/app.json'));
@@ -128,7 +131,7 @@ test('production public URLs get independent metadata and readable content witho
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, 'dist'));
   writeFileSync(join(cwd, 'dist/index.html'), '<!doctype html><html lang="en"><head></head><body><div id="root"></div><script src="/entry.js" defer></script></body></html>');
-  execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd });
+  execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd, env: contactEnv });
 
   const { rewrites } = JSON.parse(read('vercel.json'));
   for (const [index, [slug, title, heading, expected]] of [
@@ -146,6 +149,48 @@ test('production public URLs get independent metadata and readable content witho
     assert.match(html, expected);
     assert.doesNotMatch(html, /<form|mailto:|api\/delete-account|confirm=true/i);
     assert.match(html, /<div id="root"><\/div><script src="\/entry.js" defer>/);
+  }
+});
+
+test('static public pages use escaped build-time publisher details and a blank support email', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mintea-contact-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'dist'));
+  writeFileSync(join(cwd, 'dist/index.html'), '<html><head></head><body><div id="root"></div></body></html>');
+  writeFileSync(join(cwd, '.env.production.local'), "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME=Local Fixture\nEXPO_PUBLIC_MINTEA_SUPPORT_EMAIL=local@example.test\n");
+  const configured = {
+    ...contactEnv,
+    EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Société d\'Essai & Fils "Test"',
+    EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help+mintea@publisher.example.test',
+  };
+  const pages = [
+    ['help', 'Account support'], ['privacy', 'Privacy contact'], ['delete-account', 'Help with account deletion'],
+  ];
+  const decorate = (env) => execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd, env });
+  const resource = (slug) => readFileSync(join(cwd, 'dist', 'static', 'resources', `${slug}.html`), 'utf8');
+
+  decorate(contactEnv);
+  for (const [slug] of pages) assert.match(resource(slug), /Published by Local Fixture.*mailto:local@example\.test/s);
+
+  decorate(configured);
+  for (const [slug, heading] of pages) {
+    const html = resource(slug);
+    assert.ok(html.includes(`<h2>${heading}</h2>`));
+    assert.match(html, /Published by Société d&#39;Essai &amp; Fils &quot;Test&quot;/);
+    assert.match(html, /href="mailto:help%2Bmintea@publisher\.example\.test">help\+mintea@publisher\.example\.test<\/a>/);
+    assert.match(html, /Keep passwords, verification codes and financial details out of email/);
+    assert.doesNotMatch(html, /[?&](?:subject|body|bcc)=/i);
+  }
+
+  for (const overrides of [
+    { EXPO_NO_CLIENT_ENV_VARS: '1' },
+    { EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: '<img src=x onerror=alert(1)>' },
+    { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help@example.test?bcc=another@example.test' },
+  ]) {
+    decorate({ ...configured, ...overrides });
+    for (const [slug] of pages) assert.doesNotMatch(resource(slug), /mailto:|Published by|onerror=alert/);
+    assert.match(resource('help'), /Forgot your password.*Known issues/s);
+    assert.match(resource('delete-account'), /href="\/security\/delete-account"/);
   }
 });
 

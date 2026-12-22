@@ -18,6 +18,38 @@ export const publicResources = {
   },
 } as const;
 
+export type PublicResourceKind = keyof typeof publicResources;
+
+export const publicContactCopy = {
+  help: { heading: 'Account support', description: 'Email for help with sign-in or other account questions.' },
+  privacy: { heading: 'Privacy contact', description: 'Email about Mintea’s privacy practices or your personal data.' },
+  'delete-account': { heading: 'Help with account deletion', description: 'Email if you can’t sign in or finish deleting your account.' },
+} satisfies Record<PublicResourceKind, { heading: string; description: string }>;
+
+export const publicContactSafety = 'Keep passwords, verification codes and financial details out of email.';
+
+export function getPublicSupportContact({
+  publisherName = '',
+  email = '',
+}: { publisherName?: string; email?: string } = {
+  publisherName: process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
+  email: process.env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL,
+}) {
+  const publisher = publisherName.trim();
+  if (publisher.length > 120 || !/[\p{L}\p{N}]/u.test(publisher)
+      || /[<>@\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(publisherName)) return null;
+
+  const address = email.trim();
+  // Accept one conventional mailbox. URL delimiters, recipient lists and
+  // encoded control characters are outside this format.
+  if (address.length > 254 || /\p{Cc}/u.test(email)
+      || !/^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(address)) return null;
+  const [local, domain] = address.split('@');
+  if (local.length > 64) return null;
+
+  return { publisher, email: address, href: `mailto:${encodeURIComponent(local)}@${domain}` as const };
+}
+
 export const publicIssueTracker = 'https://github.com/z26zheng/Mintea/issues';
 export const publicIssueScope = 'Use the public GitHub tracker for general app issues. Use Mintea’s sign-in and account deletion flows for account-specific steps.';
 

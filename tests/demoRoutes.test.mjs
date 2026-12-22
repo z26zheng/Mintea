@@ -16,6 +16,7 @@ import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import * as publicResources from '../apps/mintea/lib/publicResources.ts';
+import * as guideTopics from '../apps/mintea/lib/guideTopics.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
@@ -178,6 +179,7 @@ test('deletion information renders with accessible headings and routes only into
       '../lib/supabase': { isSupabaseConfigured: configured },
       '../lib/useDismiss': { useDismiss: () => empty },
       '../components/PublicResources': {
+        PublicSupportContact: empty,
         PublicResourceHeader: ({ label }) => createElement('button', { 'aria-label': label }),
         PublicResourceLink: ({ href, label, onPress }) => {
           links.push({ href, onPress });
@@ -198,6 +200,59 @@ test('deletion information renders with accessible headings and routes only into
       authTask.rememberGuarded(review.href);
       assert.equal(authTask.peek(), '/security/delete-account');
     } else assert.match(html, /use the Mintea app or website where you created your account/);
+  }
+});
+
+test('the signed-out public guides show the configured contact on web and native', () => {
+  const contact = publicResources.getPublicSupportContact({
+    publisherName: 'Fixture & Company', email: 'help+mintea@example.test',
+  });
+  for (const platform of ['web', 'ios', 'android']) for (const support of [null, contact]) {
+    const native = {
+      Platform: { OS: platform }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty,
+      Text: ({ accessibilityRole, 'aria-level': level, children }) =>
+        createElement(accessibilityRole === 'header' ? `h${level}` : 'p', null, children),
+      Pressable: ({ href, children }) => createElement(href ? 'a' : 'div', { href }, children),
+      useWindowDimensions: () => ({ width: 320, fontScale: 2 }),
+    };
+    const router = {
+      useFocusEffect: empty, useLocalSearchParams: () => ({}),
+      Link: ({ href, asChild, children }) => {
+        const url = typeof href === 'string' ? href : href.pathname;
+        return asChild ? createElement(children.type, { ...children.props, href: url }) : createElement('a', { href: url }, children);
+      },
+    };
+    const shared = { ...publicResources, getPublicSupportContact: () => support };
+    const resources = loadRoute('components/PublicResources.tsx', {
+      'expo-router': router, 'react-native': native, '../lib/publicResources': shared,
+      '../lib/theme': theme, './BrandMark': { MinteaLockup: empty }, './ui': { DecorativeIcon: empty },
+    });
+    const modules = {
+      'expo-router': router, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: unexpected }, '../lib/publicResources': shared, '../lib/guideTopics': guideTopics,
+      '../lib/formKeyboard': formKeyboard, '../lib/routeModal': { useRememberRouteModal: () => empty },
+      '../lib/supabase': { isSupabaseConfigured: false }, '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty },
+      '../lib/workspaceCommands': { workspaceCommands: [] }, './PublicResources': resources,
+      '../components/PublicResources': resources, './ui': { DecorativeIcon: empty },
+    };
+    const { Guide } = loadRoute('components/Guide.tsx', modules);
+    const { default: DeleteAccount } = loadRoute('app/delete-account.tsx', modules);
+    for (const [screen, heading] of [
+      [createElement(Guide, { kind: 'help' }), 'Account support'],
+      [createElement(Guide, { kind: 'privacy' }), 'Privacy contact'],
+      [createElement(DeleteAccount), 'Help with account deletion'],
+    ]) {
+      const html = renderToStaticMarkup(screen);
+      if (!support) {
+        assert.doesNotMatch(html, /Published by|mailto:|Open email app/);
+        continue;
+      }
+      assert.ok(html.includes(`<h2>${heading}</h2>`));
+      assert.match(html, /Published by Fixture &amp; Company/);
+      assert.match(html, /help\+mintea@example\.test/);
+      if (platform === 'web') assert.match(html, /href="mailto:help%2Bmintea@example\.test"/);
+      else assert.match(html, /Open email app/);
+    }
   }
 });
 

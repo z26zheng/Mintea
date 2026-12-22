@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { guideResults, guides, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
+import { getPublicSupportContact } from '../apps/mintea/lib/publicResources.ts';
 import { searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
 import { searchWorkspaceCommands, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
@@ -58,4 +59,21 @@ test('help and privacy remain discoverable through command and settings searches
     assert.equal(searchSettings(query, false)[0].path, href);
   }
   assert.equal(searchSettings('delete account', false)[0].path, '/security/delete-account');
+});
+
+test('public contact requires a publisher and a single safe mailbox and opens a blank draft', () => {
+  const publisherName = '  Société d’Essai & Fils "Test"  ';
+  const email = '  help+mintea@publisher.example.test  ';
+  assert.deepEqual(getPublicSupportContact({ publisherName, email }), {
+    publisher: publisherName.trim(), email: email.trim(), href: 'mailto:help%2Bmintea@publisher.example.test',
+  });
+  for (const badPublisher of ['', ' ', '  <script>', 'Publisher\nName', 'Publisher\u202eName', 'p'.repeat(121)]) {
+    assert.equal(getPublicSupportContact({ publisherName: badPublisher, email }), null);
+  }
+  for (const badEmail of [
+    '', 'help', 'mailto:help@publisher.example.test', '"Help" <help@publisher.example.test>',
+    'help@publisher.example.test,other@example.test', 'help@publisher.example.test?body=fixture',
+    'help@publisher.example.test#fragment', 'help%0A@example.test', 'help@example.test\r\n',
+    'help..desk@example.test', 'help@-publisher.example.test', 'f'.repeat(65) + '@example.test',
+  ]) assert.equal(getPublicSupportContact({ publisherName, email: badEmail }), null);
 });

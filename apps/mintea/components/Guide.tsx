@@ -15,7 +15,7 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { useTheme } from '../lib/theme';
 import { useDismiss } from '../lib/useDismiss';
 import { workspaceCommands } from '../lib/workspaceCommands';
-import { PublicResourceHeader, PublicResourceLink, publicFocus as focus, publicMuted as muted, publicAccent as accent } from './PublicResources';
+import { PublicResourceHeader, PublicResourceLink, PublicSupportContact, publicFocus as focus, publicMuted as muted, publicAccent as accent } from './PublicResources';
 import { DecorativeIcon } from './ui';
 
 export function Guide({ kind }: { kind: GuideKind }) {
@@ -187,6 +187,7 @@ function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAcco
               <Text accessibilityLiveRegion="polite" aria-live="polite" className={`text-sm leading-5 ${muted}`}>
                 {query.trim() ? entries.length + (entries.length === 1 ? ' answer' : ' answers') : 'Searches stay on this device.'}
               </Text>
+              <PublicSupportContact kind={kind} />
             </View>
             <View className={`gap-7 ${desktop ? 'min-w-0 flex-1' : ''}`}>
               {!entries.length ? (

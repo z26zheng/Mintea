@@ -30,7 +30,7 @@ function cacheVersion(env) {
   return config.exports.cacheVersion;
 }
 
-test('a cached Expo transform cannot silently reuse another project, key, push mode or demo', () => {
+test('a cached Expo transform cannot silently reuse different public build settings', () => {
   const version = cacheVersion(local);
   assert.equal(cacheVersion({ ...local, SERVER_ONLY: 'does not affect client' }), version);
   assert.equal(cacheVersion(Object.fromEntries(Object.entries(local).reverse())), version);
@@ -39,6 +39,8 @@ test('a cached Expo transform cannot silently reuse another project, key, push m
     {}, hosted, { ...local, EXPO_PUBLIC_SUPABASE_URL: hosted.EXPO_PUBLIC_SUPABASE_URL },
     { ...local, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_rotated' },
     { ...local, EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true' }, { ...local, EXPO_NO_CLIENT_ENV_VARS: '1' },
+    { ...local, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Fixture Company' },
+    { ...local, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help@example.test' },
   ]) assert.notEqual(cacheVersion(different), version);
 });
 

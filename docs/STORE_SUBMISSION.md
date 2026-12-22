@@ -73,6 +73,23 @@ Publish retention periods and support response expectations based on the
 actual deployment.
 [Apple support fields](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/) · [Apple privacy and deletion](https://developer.apple.com/app-store/review/guidelines/#data-collection-and-storage) · [Google privacy policy](https://support.google.com/googleplay/android-developer/answer/13316080?hl=en) · [Google web deletion requirements](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en)
 
+### Public publisher contact
+
+Set `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`
+in the production Vercel and EAS build environments. Use the verified legal
+publisher name shown in the store and a publisher-controlled role mailbox
+that is approved for publication and monitored for account and privacy
+questions. Enter a plain email address without a display name, list of
+recipients or URL parameters.
+
+When both values are valid, the app, web routes and static fallbacks show the
+publisher and the same email address. The link opens a blank message
+addressed to the mailbox. Missing or invalid configuration leaves the
+existing guides, recovery steps and public general-issues link available.
+Before entering the store URLs, verify the signed-out pages with JavaScript
+enabled and disabled, check the native guides, and confirm the release owner
+receives and can respond to messages sent to the published address.
+
 ## Publisher setup and remaining gates
 
 - **Apple organization.** Confirm the eligible legal entity and authorized Account Holder, the D-U-N-S record (with Apple's government exception), two-factor Apple Account, domain email, functional public website, and legal authority to sign the agreement. Apple uses the legal entity name as the seller name. Its current standard membership is USD 99 per year or the regional equivalent. Review guidelines 5.1.1(ix) and 3.2.1(viii) on financial services and money-management submissions. Confirm any licensing or publisher obligations for Mintea's actual services with the publisher before claiming an exemption or submitting. [Apple organization enrollment](https://developer.apple.com/programs/enroll/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)

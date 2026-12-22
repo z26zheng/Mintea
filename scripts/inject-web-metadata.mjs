@@ -1,7 +1,16 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import expoEnv from '@expo/env';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
-import { deletionSections, landingSiteTitle, publicIssueScope, publicIssueTracker, publicResources } from '../apps/mintea/lib/publicResources.ts';
+import {
+  deletionSections, getPublicSupportContact, landingSiteTitle, publicContactCopy, publicContactSafety,
+  publicIssueScope, publicIssueTracker, publicResources,
+} from '../apps/mintea/lib/publicResources.ts';
+
+// The postexport runs in a separate process. Match the production Expo export's
+// dotenv precedence and its offline preview switch.
+expoEnv.loadProjectEnv(process.cwd(), { mode: 'production' });
+const contact = /^(?:1|true)$/i.test(process.env.EXPO_NO_CLIENT_ENV_VARS ?? '') ? null : getPublicSupportContact();
 
 const indexPath = path.resolve(process.cwd(), 'dist/index.html');
 const description =
@@ -133,6 +142,14 @@ function section({ title, paragraphs }) {
   return `<section><h2>${escapeHtml(title)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}</section>`;
 }
 
+function contactSection(route) {
+  if (!contact) return '';
+  const { heading, description } = publicContactCopy[route];
+  return `<section><h2>${escapeHtml(heading)}</h2><p>Published by ${escapeHtml(contact.publisher)}</p>
+    <p>${escapeHtml(description)} <a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
+    <p>${escapeHtml(publicContactSafety)}</p></section>`;
+}
+
 function resourceFallback(route, page) {
   const topics = route === 'delete-account' ? deletionSections : guides[route];
   const related = Object.entries(publicResources).filter(([slug]) => slug !== route)
@@ -141,7 +158,7 @@ function resourceFallback(route, page) {
     <style>
       .mintea-resource { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem; font: 1rem/1.55 system-ui, sans-serif; color: #172d24; }
       .mintea-resource nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
-      .mintea-resource a { color: #0a674a; }
+      .mintea-resource a { color: #0a674a; overflow-wrap: anywhere; }
       .mintea-resource a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
       .mintea-resource h2 { margin-top: 1.8rem; font-size: 1.25rem; }
       @media (prefers-color-scheme: dark) {
@@ -154,6 +171,7 @@ function resourceFallback(route, page) {
       <nav aria-label="Mintea resources"><a href="/">Mintea</a>${related}</nav>
       <h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.description)}</p>
       ${route === 'delete-account' ? '<p>Use the Mintea app or enable JavaScript to <a href="/security/delete-account">open the signed-in deletion review</a>.</p>' : ''}
+      ${contactSection(route)}
       ${topics.map(section).join('\n')}
       ${route === 'help' ? `<section><h2>Known issues</h2><p>${escapeHtml(publicIssueScope)}</p><a href="${publicIssueTracker}">View public issues</a></section>` : ''}
     </main>

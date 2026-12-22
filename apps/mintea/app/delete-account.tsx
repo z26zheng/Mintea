@@ -3,7 +3,7 @@ import { useFocusEffect } from 'expo-router';
 import { AccessibilityInfo, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { PublicResourceHeader, PublicResourceLink, publicMuted } from '../components/PublicResources';
+import { PublicResourceHeader, PublicResourceLink, PublicSupportContact, publicMuted } from '../components/PublicResources';
 import { useAuth } from '../lib/auth';
 import { deletionSections, publicResources } from '../lib/publicResources';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -73,6 +73,7 @@ export default function DeleteAccountInformation() {
                 {paragraphs.map((paragraph) => <Paragraph key={paragraph}>{paragraph}</Paragraph>)}
               </DeletionSection>
             ))}
+            <PublicSupportContact kind="delete-account" />
           </View>
         </View>
       </ScrollView>
