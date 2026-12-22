@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import { MANUAL_ACCOUNT_CURRENCIES } from '@mintea/core';
 
+import { movePickerFocus } from '../lib/choiceKeyboard';
 import { useTheme } from '../lib/theme';
-import { Field } from './ui';
+import { useInlineFocus } from '../lib/useInlineFocus';
+import { DecorativeIcon, Field } from './ui';
 
 function currencyNames() {
   try {
@@ -25,10 +26,10 @@ export function ManualCurrencyPicker({
 }) {
   const { colors } = useTheme();
   const [open, setOpen] = useState(false);
-  const trigger = useRef<View>(null);
+  const focus = useInlineFocus<'trigger'>();
   function close() {
+    focus.request('trigger');
     setOpen(false);
-    if (Platform.OS === 'web') trigger.current?.focus();
   }
   const label = useMemo(() => MANUAL_ACCOUNT_CURRENCIES.includes(value) ? currencyNames()?.of(value) : null, [value]);
   return (
@@ -41,14 +42,16 @@ export function ManualCurrencyPicker({
       },
     } : {})}>
       <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Account currency</Text>
-      <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={`Choose account currency, ${value}`}
+      <Pressable ref={focus.target('trigger')} accessibilityRole="button" accessibilityLabel={`Choose account currency, ${value}`}
         aria-expanded={open}
         accessibilityState={{ expanded: open, disabled }} disabled={disabled}
         onPress={() => setOpen(!open)}
         className="min-h-12 flex-row items-center gap-3 rounded-2xl border border-ink-300 px-4 py-3 hover:bg-ink-50 focus-visible:ring-2 focus-visible:ring-mint-600 dark:border-ink-700 dark:hover:bg-ink-800">
-        <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">{value}</Text>
-        <Text className="min-w-0 flex-1 text-sm text-ink-600 dark:text-ink-300">{label && label !== value ? label : ''}</Text>
-        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textMuted} accessible={false} />
+        <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-3 gap-y-1">
+          <Text className="shrink-0 text-base font-semibold text-ink-900 dark:text-ink-50">{value}</Text>
+          {label && label !== value ? <Text className="min-w-0 max-w-full shrink text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{label}</Text> : null}
+        </View>
+        <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textMuted} />
       </Pressable>
       {open ? (
         <CurrencyList value={value} household={household} disabled={disabled}
@@ -95,21 +98,35 @@ export function CurrencyList({
           const selected = exact ?? (matches.length === 1 ? matches[0] : null);
           if (selected && !disabled) onSelect(selected.code);
         }} />
-      {matches.slice(0, limit).map(({ code, name }) => (
-        <Pressable key={code} accessibilityRole="button"
-          accessibilityLabel={`${code}${name !== code ? `, ${name}` : ''}${code === household ? ', household default' : ''}`}
-          accessibilityState={{ selected: code === value, disabled }}
-          aria-pressed={code === value} disabled={disabled}
-          onPress={() => onSelect(code)}
-          className="min-h-11 flex-row items-center gap-3 rounded-xl px-3 py-2 hover:bg-white focus-visible:ring-2 focus-visible:ring-mint-600 dark:hover:bg-ink-800">
-          <Text className="w-10 font-semibold text-ink-900 dark:text-ink-50">{code}</Text>
-          <View className="min-w-0 flex-1">
-            {name !== code ? <Text className="text-sm text-ink-700 dark:text-ink-200">{name}</Text> : null}
-            {household === code ? <Text className="text-xs text-ink-500 dark:text-ink-400">Household default</Text> : null}
-          </View>
-          {value === code ? <Ionicons name="checkmark" color={colors.accent} size={18} accessible={false} /> : null}
-        </Pressable>
-      ))}
+      {matches.length ? (
+        <View role="group" accessibilityLabel="Currency options" className="gap-1"
+          {...(Platform.OS === 'web' ? { onKeyDown: movePickerFocus } : {})}>
+          {matches.slice(0, limit).map(({ code, name }) => {
+            const selected = code === value;
+            const isDefault = code === household;
+            return (
+              <Pressable key={code} accessibilityRole="button"
+                accessibilityLabel={`${code}${name !== code ? `, ${name}` : ''}${isDefault ? ', household default' : ''}`}
+                accessibilityState={{ selected, disabled }}
+                aria-pressed={selected} disabled={disabled}
+                onPress={() => onSelect(code)}
+                className={`min-h-12 flex-row items-center gap-3 rounded-xl px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 ${
+                  selected ? 'bg-mint-50 dark:bg-mint-950' : 'hover:bg-white dark:hover:bg-ink-800'}`}>
+                <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <Text className="shrink-0 text-sm font-semibold text-ink-900 dark:text-ink-50">{code}</Text>
+                  {name !== code || isDefault ? (
+                    <View className="min-w-0 max-w-full shrink">
+                      {name !== code ? <Text className="text-sm text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">{name}</Text> : null}
+                      {isDefault ? <Text className="text-xs text-ink-600 dark:text-ink-400">Household default</Text> : null}
+                    </View>
+                  ) : null}
+                </View>
+                {selected ? <DecorativeIcon name="checkmark" color={colors.accent} size={18} /> : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
       {!matches.length ? (
         <Text accessibilityLiveRegion="polite" className="px-3 py-2 text-sm text-ink-600 dark:text-ink-300">
           {household ? 'No matches. Manual balances require a currency with two decimal places.'
@@ -117,7 +134,7 @@ export function CurrencyList({
         </Text>
       ) : matches.length > limit ? (
         <Pressable accessibilityRole="button" disabled={disabled} onPress={() => setLimit(limit + 12)}
-          className="min-h-11 justify-center rounded-xl px-3 focus-visible:ring-2 focus-visible:ring-mint-600">
+          className="min-h-12 justify-center rounded-xl px-3 focus-visible:ring-2 focus-visible:ring-mint-600">
           <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Show more currencies</Text>
         </Pressable>
       ) : null}

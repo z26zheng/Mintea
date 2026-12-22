@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+import { accountDisplayBalance } from '../packages/core/src/domain/accounts.ts';
+import { MANUAL_ACCOUNT_CURRENCIES } from '../packages/core/src/domain/manualAccounts.ts';
+import { formatMoney } from '../packages/core/src/domain/money.ts';
+import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
+import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
+
+function renderer(file, { os, width = 320, fontScale = 1 } = {}) {
+  const source = new URL(`../apps/mintea/components/${file}.tsx`, import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
+    fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const state = [];
+  const focus = [];
+  let cursor = 0;
+  const makeNode = (type, props) => ({ type, props });
+  const modules = {
+    react: {
+      useState(initial) {
+        const slot = cursor++;
+        if (!(slot in state)) state[slot] = initial;
+        return [state[slot], (value) => { state[slot] = value; }];
+      },
+      useMemo: (callback) => callback(),
+      useRef: (initial) => ({ current: initial }),
+    },
+    'react/jsx-runtime': { jsx: makeNode, jsxs: makeNode },
+    'react-native': { Platform: { OS: os }, FlatList: 'FlatList', Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput' },
+    '@mintea/core': { accountDisplayBalance, formatMoney, MANUAL_ACCOUNT_CURRENCIES, reportCurrencyCode },
+    '../lib/breakpoints': { useBreakpoint: () => ({ width, fontScale, isWide: width >= 768 }) },
+    '../lib/choiceKeyboard': choiceKeyboard,
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useInlineFocus': { useInlineFocus: () => ({ request: (target) => focus.push(target), target: () => undefined }) },
+    './PickerModal': { PickerModal: 'PickerModal', PickerBackdrop: 'PickerBackdrop', usePickerReturnFocus: () => () => {} },
+    './ui': { Field: 'Field', IconBadge: 'IconBadge', DecorativeIcon: 'DecorativeIcon', Money: 'Money' },
+  };
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => {
+    assert.ok(Object.hasOwn(modules, name), name);
+    return modules[name];
+  }, exports);
+  return {
+    focus,
+    render(name, props) {
+      cursor = 0;
+      return exports[name](props);
+    },
+  };
+}
+
+function nodes(element) {
+  if (Array.isArray(element)) return element.flatMap(nodes);
+  return element?.props ? [element, ...nodes(element.props.children)] : [];
+}
+
+function find(element, type, predicate = () => true) {
+  return nodes(element).find((node) => (!type || node.type === type) && predicate(node.props))?.props;
+}
+
+test('account options keep distinguishing digits and precise foreign balances at large text sizes', () => {
+  const asset = {
+    id: 'cash', name: 'Primary account with a long shared prefix', type: 'depository',
+    mask: '73109244', is_asset: true, current_balance_cents: -9007199254740990, currency: 'CHF',
+  };
+  const card = { ...asset, id: 'credit', type: 'credit', mask: '3125', is_asset: false, currency: 'EUR' };
+  const accounts = [asset, card];
+  for (const [os, width, panelWidth] of [['ios', 320, 320], ['android', 412, 404], ['web', 1100, 576]]) {
+    const view = renderer('AccountPicker', { os, width, fontScale: 2 });
+    const calls = [];
+    function render() {
+      return view.render('AccountPicker', {
+        visible: true, accounts, selectedId: card.id,
+        onSelect: (account) => calls.push(account.id), onClose: () => calls.push('close'),
+      });
+    }
+    find(render(), 'View', (props) => props.accessibilityViewIsModal)
+      .onLayout({ nativeEvent: { layout: { width: panelWidth } } });
+    const tree = render();
+    const list = find(tree, 'FlatList');
+    const cashRow = list.renderItem({ item: asset });
+    const cardRow = list.renderItem({ item: card });
+    assert.match(cashRow.props.accessibilityLabel, /ending in 9244/);
+    assert.doesNotMatch(cashRow.props.accessibilityLabel, /73109244/);
+    assert.match(cardRow.props.accessibilityLabel, /ending in 3125/);
+    assert.equal(cardRow.props['aria-checked'], true);
+    assert.equal(cardRow.props.accessibilityState.checked, true);
+    assert.ok(find(cardRow, 'DecorativeIcon', ({ name }) => name === 'checkmark'));
+    const layout = nodes(cashRow).find(({ props }) => props.className?.startsWith('min-w-0 flex-1 gap-x-3'));
+    assert.match(layout.props.className, /items-start/);
+    assert.doesNotMatch(layout.props.className, /flex-row/);
+    const mask = find(cashRow, 'Text', ({ children }) => Array.isArray(children) && children.join('') === '••9244');
+    assert.ok(mask);
+    assert.equal(mask.numberOfLines, undefined);
+    const visibleAmount = find(cashRow, 'Money');
+    assert.equal(visibleAmount.cents, asset.current_balance_cents);
+    const spokenAmount = formatMoney(visibleAmount.cents, { currency: visibleAmount.currency });
+    assert.ok(cashRow.props.accessibilityLabel.endsWith(spokenAmount));
+    assert.ok(spokenAmount.startsWith('-'));
+    assert.equal(find(cardRow, 'Money').cents, Math.abs(card.current_balance_cents));
+    assert.equal(cashRow.props.tabIndex, os === 'web' ? 0 : undefined);
+    assert.equal(list.onKeyDown, os === 'web' ? choiceKeyboard.movePickerRadioFocus : undefined);
+    assert.match(find(tree, 'Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Close account picker').className, /h-12 w-12/);
+    find(tree, 'TextInput').onChangeText('7310');
+    assert.deepEqual(find(render(), 'FlatList').data, []);
+    find(render(), 'TextInput').onChangeText('9244');
+    assert.deepEqual(find(render(), 'FlatList').data, [asset]);
+    cashRow.props.onPress();
+    assert.deepEqual(calls, ['cash', 'close']);
+  }
+});
+
+test('the account chooser keeps its wide layout and does not assign an unknown denomination', () => {
+  const view = renderer('AccountPicker', { os: 'web', width: 1100 });
+  const account = { id: 'old', name: 'Old account', type: 'depository', is_asset: true, current_balance_cents: 1234, currency: '?' };
+  const tree = view.render('AccountPicker', { visible: true, accounts: [account], onClose() {}, onSelect() {} });
+  const row = find(tree, 'FlatList').renderItem({ item: account });
+  assert.match(row.props.accessibilityLabel, /Currency unavailable$/);
+  assert.equal(find(row, 'Money'), undefined);
+  assert.ok(find(row, 'View', ({ className }) => className?.includes('flex-row flex-wrap')));
+});
+
+test('currency choices give the code a flexible row and preserve selected, keyboard and return-focus behavior', () => {
+  for (const os of ['ios', 'android', 'web']) {
+    const view = renderer('ManualCurrencyPicker', { os, fontScale: 2 });
+    const selected = [];
+    const onSelect = (code) => selected.push(code);
+    const renderPicker = () => view.render('ManualCurrencyPicker', { value: 'CAD', household: 'USD', onSelect });
+    const trigger = find(renderPicker(), 'Pressable');
+    trigger.onPress();
+    const list = find(renderPicker(), undefined, (props) => props.household === 'USD');
+    const choices = renderer('ManualCurrencyPicker', { os, fontScale: 2 });
+    const tree = choices.render('CurrencyList', { value: 'CAD', household: 'USD', onSelect: list.onSelect });
+    const group = find(tree, 'View', ({ role }) => role === 'group');
+    assert.equal(group.onKeyDown, os === 'web' ? choiceKeyboard.movePickerFocus : undefined);
+    const cad = nodes(tree).find(({ props }) => props.accessibilityLabel?.startsWith('CAD,'));
+    const usd = nodes(tree).find(({ props }) => props.accessibilityLabel?.startsWith('USD,'));
+    assert.match(cad.props.className, /min-h-12.*bg-mint-50/);
+    assert.equal(cad.props['aria-pressed'], true);
+    assert.equal(cad.props.accessibilityState.selected, true);
+    assert.ok(find(cad, 'DecorativeIcon', ({ name }) => name === 'checkmark'));
+    assert.match(usd.props.accessibilityLabel, /household default/);
+    assert.equal(usd.props.accessibilityState.selected, false);
+    const code = find(usd, 'Text', ({ children }) => children === 'USD');
+    assert.doesNotMatch(code.className, /\bw-10\b/);
+    assert.ok(find(usd, 'View', ({ className }) => className?.includes('flex-wrap')));
+    usd.props.onPress();
+    assert.deepEqual(selected, ['USD']);
+    assert.deepEqual(view.focus, ['trigger']);
+  }
+});

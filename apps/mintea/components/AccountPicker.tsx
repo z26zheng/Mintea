@@ -12,17 +12,19 @@ import {
   TextInput,
   View,
 } from "react-native";
-import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   accountDisplayBalance,
+  formatMoney,
+  reportCurrencyCode,
   type AccountRow,
   type AccountType,
 } from "@mintea/core";
 
 import { useBreakpoint } from "../lib/breakpoints";
+import { movePickerRadioFocus } from "../lib/choiceKeyboard";
 import { useTheme } from "../lib/theme";
 import { PickerBackdrop, PickerModal, usePickerReturnFocus } from "./PickerModal";
-import { IconBadge, Money } from "./ui";
+import { DecorativeIcon, IconBadge, Money } from "./ui";
 
 const TYPE_LABELS: Record<AccountType, string> = {
   depository: "Cash account",
@@ -32,6 +34,10 @@ const TYPE_LABELS: Record<AccountType, string> = {
   real_estate: "Property",
   other: "Other asset",
 };
+
+function lastFour(mask: AccountRow["mask"]) {
+  return mask?.trim().slice(-4);
+}
 
 export function AccountPicker({
   visible,
@@ -50,18 +56,21 @@ export function AccountPicker({
   returnFocusRef?: RefObject<unknown>;
   subtitle?: string;
 }) {
-  const { isWide } = useBreakpoint();
+  const { isWide, width, fontScale } = useBreakpoint();
   const { colors } = useTheme();
   const [search, setSearch] = useState("");
+  const [panelWidth, setPanelWidth] = useState(0);
   const searchInput = useRef<TextInput>(null);
   const restoreFocus = usePickerReturnFocus(visible, returnFocusRef);
+  const web = Platform.OS === "web";
+  const stackBalance = (panelWidth || width) / Math.max(1, fontScale) < 400;
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) return accounts;
 
     return accounts.filter((account) =>
-      [account.name, account.mask, TYPE_LABELS[account.type]]
+      [account.name, lastFour(account.mask), TYPE_LABELS[account.type]]
         .filter(Boolean)
         .some((value) => value!.toLowerCase().includes(term)),
     );
@@ -93,6 +102,7 @@ export function AccountPicker({
 
         <View
           accessibilityViewIsModal
+          onLayout={({ nativeEvent }) => setPanelWidth(nativeEvent.layout.width)}
           className={`w-full overflow-hidden bg-ink-50 dark:bg-ink-950 ${
             isWide
               ? "max-h-[720px] max-w-xl rounded-3xl border border-ink-200 shadow-2xl dark:border-ink-800"
@@ -104,9 +114,9 @@ export function AccountPicker({
               onPress={close}
               accessibilityRole="button"
               accessibilityLabel="Close account picker"
-              className="h-10 w-10 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700"
+              className="h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700"
             >
-              <Ionicons name="close" size={20} color={colors.textMuted} />
+              <DecorativeIcon name="close" size={20} color={colors.textMuted} />
             </Pressable>
             <View className="min-w-0 flex-1">
               <Text
@@ -123,8 +133,8 @@ export function AccountPicker({
           </View>
 
           <View className="p-4 pb-3">
-            <View className="h-12 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white px-3 focus-within:border-mint-500 focus-within:ring-2 focus-within:ring-mint-500/20 dark:border-ink-700 dark:bg-ink-900">
-              <Ionicons name="search" size={18} color={colors.textMuted} />
+            <View className="min-h-12 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white px-3 focus-within:border-mint-500 focus-within:ring-2 focus-within:ring-mint-500/20 dark:border-ink-700 dark:bg-ink-900">
+              <DecorativeIcon name="search" size={18} color={colors.textMuted} />
               <TextInput
                 ref={searchInput}
                 value={search}
@@ -133,21 +143,21 @@ export function AccountPicker({
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
-                autoFocus={isWide && Platform.OS === "web"}
+                autoFocus={isWide && web}
                 accessibilityLabel="Search accounts"
-                className="min-w-0 flex-1 text-base text-ink-900 outline-none dark:text-ink-50"
+                className="min-h-11 min-w-0 flex-1 py-2 text-base text-ink-900 outline-none dark:text-ink-50"
               />
               {search ? (
                 <Pressable
                   onPress={() => {
                     setSearch("");
-                    if (Platform.OS === "web") searchInput.current?.focus();
+                    if (web) searchInput.current?.focus();
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Clear account search"
-                  className="h-9 w-9 items-center justify-center rounded-lg"
+                  className="h-12 w-12 shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
                 >
-                  <Ionicons
+                  <DecorativeIcon
                     name="close-circle"
                     size={18}
                     color={colors.textMuted}
@@ -162,6 +172,8 @@ export function AccountPicker({
             keyExtractor={(account) => account.id}
             keyboardShouldPersistTaps="handled"
             accessibilityRole="radiogroup"
+            accessibilityLabel="Available accounts"
+            {...(web ? { onKeyDown: movePickerRadioFocus } : {})}
             contentContainerClassName="px-4 pb-8"
             ListEmptyComponent={
               <View className="items-center px-6 py-12">
@@ -176,7 +188,13 @@ export function AccountPicker({
             }
             renderItem={({ item: account }) => {
               const selected = selectedId === account.id;
-              const displayBalance = accountDisplayBalance(account);
+              const { cents } = accountDisplayBalance(account);
+              const typeLabel = TYPE_LABELS[account.type];
+              const mask = lastFour(account.mask);
+              const currency = reportCurrencyCode(account.currency);
+              const balanceLabel = !currency ? "Currency unavailable" : Number.isSafeInteger(cents)
+                ? formatMoney(cents, { currency })
+                : "Amount outside the supported range";
 
               return (
                 <Pressable
@@ -185,9 +203,11 @@ export function AccountPicker({
                     close();
                   }}
                   accessibilityRole="radio"
+                  accessibilityLabel={[account.name, typeLabel, mask ? `ending in ${mask}` : null, balanceLabel].filter(Boolean).join(", ")}
                   accessibilityState={{ checked: selected }}
                   aria-checked={selected}
-                  className={`mb-2 min-h-16 flex-row items-center gap-3 rounded-2xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+                  tabIndex={web ? 0 : undefined}
+                  className={`mb-2 min-h-16 flex-row items-start gap-3 rounded-2xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${
                     selected
                       ? "border-mint-500 bg-mint-50 dark:bg-mint-950/50"
                       : "border-ink-200 bg-white hover:bg-ink-50 active:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800"
@@ -206,37 +226,25 @@ export function AccountPicker({
                     size={38}
                     tone={selected ? "accent" : "neutral"}
                   />
-                  <View className="min-w-0 flex-1">
-                    <Text
-                      numberOfLines={1}
-                      className={`text-sm ${
-                        selected
-                          ? "font-semibold text-mint-700 dark:text-mint-300"
-                          : "font-medium text-ink-900 dark:text-ink-50"
-                      }`}
-                    >
-                      {account.name}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      className="mt-0.5 text-xs text-ink-500 dark:text-ink-400"
-                    >
-                      {TYPE_LABELS[account.type]}
-                      {account.mask ? ` · ••${account.mask}` : ""}
-                    </Text>
-                  </View>
-                  <View className="shrink-0 items-end">
-                    <Money
-                      cents={displayBalance.cents}
-                      currency={account.currency}
-                      size="sm"
-                    />
-                    {selected ? (
-                      <Text className="mt-0.5 text-xs font-semibold text-mint-700 dark:text-mint-300">
-                        Selected
+                  <View className={`min-w-0 flex-1 gap-x-3 gap-y-1 ${stackBalance ? "items-start" : "flex-row flex-wrap items-center justify-between"}`}>
+                    <View className={stackBalance ? "max-w-full" : "min-w-[124px] flex-1"}>
+                      <Text className={`text-sm web:[overflow-wrap:anywhere] ${selected
+                        ? "font-semibold text-mint-700 dark:text-mint-300"
+                        : "font-medium text-ink-900 dark:text-ink-50"}`}>
+                        {account.name}
                       </Text>
-                    ) : null}
+                      <View className="mt-0.5 flex-row flex-wrap gap-x-2">
+                        <Text className="min-w-0 max-w-full text-xs text-ink-600 dark:text-ink-400">{typeLabel}</Text>
+                        {mask ? <Text className="shrink-0 text-xs tabular-nums text-ink-600 dark:text-ink-400">••{mask}</Text> : null}
+                      </View>
+                    </View>
+                    <View className={stackBalance ? "max-w-full" : "min-w-0 max-w-[52%] shrink"}>
+                      {currency ? (
+                        <Money cents={cents} currency={currency} size="sm" className={stackBalance ? "" : "text-right"} />
+                      ) : <Text className="text-sm text-ink-600 dark:text-ink-300">{balanceLabel}</Text>}
+                    </View>
                   </View>
+                  {selected ? <DecorativeIcon name="checkmark" size={18} color={colors.accent} /> : null}
                 </Pressable>
               );
             }}
