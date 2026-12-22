@@ -11,14 +11,35 @@ type Browser = Pick<Window, 'localStorage' | 'addEventListener' | 'removeEventLi
 
 const signal = 'refresh';
 const channelName = 'mintea:changes:v1';
-const publishers = new WeakMap<MutationCache, () => void>();
+const mutationOwners = new WeakMap<MutationCache, Monitor>();
+const relays = new WeakMap<Monitor, { cache: QueryClient; publish: () => void; queueRefresh: () => void }>();
+const pendingSuccesses = new WeakSet<Monitor>();
+
+function relayPendingSuccess(monitor: Monitor) {
+  const { cache, status } = monitor.getSnapshot();
+  const relay = relays.get(monitor);
+  if (status !== 'ready' || relay?.cache !== cache || !pendingSuccesses.delete(monitor)) return;
+  relay.publish();
+  relay.queueRefresh();
+}
 
 export function createTabRefreshMutationCache() {
   const cache = new MutationCache({
     onSuccess: (_result, _inputs, _context, mutation) => {
-      // A local onSuccess can invalidate account access and replace this cache
-      // before TanStack emits its final success event.
-      if (mutation.meta?.shareChanges !== false) publishers.get(cache)?.();
+      if (mutation.meta?.shareChanges === false) return;
+      const monitor = mutationOwners.get(cache);
+      if (!monitor) return;
+      const current = monitor.getSnapshot().cache;
+      if (current.getMutationCache() === cache) {
+        // Publish before the mutation's own success handler can replace the cache.
+        relays.get(monitor)?.publish();
+      } else {
+        // A different write can replace the cache while this save is in flight.
+        // Its old success handler invalidates the retired cache, so the current
+        // monitor must recheck access and refresh its own queries.
+        pendingSuccesses.add(monitor);
+        relayPendingSuccess(monitor);
+      }
     },
   });
   return cache;
@@ -62,27 +83,27 @@ export function linkTabRefresh(
   connect: () => Channel = connectTabRefreshChannel,
   delayMs = 180,
 ) {
-  let channel: Channel;
+  let channel: Channel | undefined;
   try {
     channel = connect();
   } catch {
-    // The browser may disable both transports.
-    return;
+    // Local revalidation still works when the browser disables both transports.
   }
   let queued = false;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const mutations = cache.getMutationCache();
+  // An in-flight mutation can outlive this listener. The weak key retains
+  // only the original monitor, which is replaced on an auth scope change.
+  mutationOwners.set(mutations, monitor);
   const publish = () => {
     if (disposed || monitor.getSnapshot().cache !== cache) return;
     try {
-      channel.postMessage(signal);
+      channel?.postMessage(signal);
     } catch {
       // A closed transport must not turn a successful save into a failed one.
     }
   };
-  publishers.set(mutations, publish);
-
   const flush = () => {
     if (!queued || disposed || timer !== undefined) return;
     const state = monitor.getSnapshot();
@@ -95,9 +116,8 @@ export function linkTabRefresh(
         resource !== 'personal-plans' && resource !== 'initial-reporting-zone',
     });
   };
-  const detachAccess = monitor.subscribe(flush);
-  channel.onmessage = (event) => {
-    if (event.data !== signal || disposed) return;
+  const queueRefresh = () => {
+    if (disposed) return;
     queued = true;
     clearTimeout(timer);
     const latest = setTimeout(async () => {
@@ -111,13 +131,23 @@ export function linkTabRefresh(
     }, delayMs);
     timer = latest;
   };
+  const relay = { cache, publish, queueRefresh };
+  relays.set(monitor, relay);
+  const detachAccess = monitor.subscribe(() => {
+    relayPendingSuccess(monitor);
+    flush();
+  });
+  if (channel) channel.onmessage = (event) => {
+    if (event.data === signal) queueRefresh();
+  };
+  relayPendingSuccess(monitor);
 
   return () => {
     if (disposed) return;
     disposed = true;
     clearTimeout(timer);
     detachAccess();
-    if (publishers.get(mutations) === publish) publishers.delete(mutations);
-    channel.close();
+    if (relays.get(monitor) === relay) relays.delete(monitor);
+    channel?.close();
   };
 }

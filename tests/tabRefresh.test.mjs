@@ -102,6 +102,87 @@ test('a confirmed first account reaches another tab before the saving tab replac
   assert.deepEqual(receiver.sent, []);
 });
 
+test('a save that finishes after a cache rotation refreshes the same viewer and other tabs', async (t) => {
+  for (const completesBeforeLink of [false, true]) {
+    const sender = await setup(t);
+    const receiver = await setup(t);
+    const ledger = ['transactions', 'fictional-reader'];
+    const draft = ['personal-plans', 'fictional-reader'];
+    const response = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    let rows = ['old'];
+    const write = sender.cache.getMutationCache().build(sender.cache, {
+      mutationFn: async () => {
+        started.resolve();
+        return response.promise;
+      },
+      onSuccess: () => sender.cache.invalidateQueries(),
+    }).execute(undefined);
+    await started.promise;
+    sender.setScope('an unrelated account changed');
+    await sender.monitor.verify();
+    const current = sender.monitor.getSnapshot().cache;
+    assert.notEqual(current, sender.cache);
+    sender.disconnect();
+
+    for (const cache of [current, receiver.cache]) {
+      cache.setQueryData(ledger, rows);
+      cache.setQueryData(draft, ['editing']);
+      const observer = new QueryObserver(cache, { queryKey: ledger, staleTime: Infinity, queryFn: async () => rows });
+      t.after(observer.subscribe(() => {}));
+    }
+
+    async function finishWrite() {
+      rows = ['updated'];
+      response.resolve('saved');
+      assert.equal(await write, 'saved');
+    }
+    if (completesBeforeLink) await finishWrite();
+    const published = [];
+    const disconnect = linkTabRefresh(sender.monitor, current, () => ({
+      close() {},
+      postMessage(message) {
+        published.push(message);
+        receiver.receive(message);
+      },
+    }), 0);
+    t.after(disconnect);
+    if (!completesBeforeLink) await finishWrite();
+    await wait(20);
+    assert.deepEqual(published, ['refresh']);
+    for (const cache of [current, receiver.cache]) {
+      assert.deepEqual(cache.getQueryData(ledger), ['updated']);
+      assert.equal(cache.getQueryState(draft).isInvalidated, false);
+      assert.deepEqual(cache.getQueryData(draft), ['editing']);
+    }
+    assert.equal(sender.monitor.getSnapshot().cache, current);
+    assert.deepEqual(receiver.sent, []);
+  }
+});
+
+test('retired saves cannot refresh a different auth monitor', async (t) => {
+  const sender = await setup(t);
+  const otherViewer = await setup(t);
+  const response = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const write = sender.cache.getMutationCache().build(sender.cache, {
+    mutationFn: async () => { started.resolve(); return response.promise; },
+  }).execute(undefined);
+  await started.promise;
+  sender.setScope('account changed before sign-out');
+  await sender.monitor.verify();
+  sender.monitor.pause();
+  sender.disconnect();
+  const ledger = ['transactions', 'different-fictional-reader'];
+  otherViewer.cache.setQueryData(ledger, ['other ledger']);
+  response.resolve('saved before sign-out');
+  await write;
+  await wait(10);
+  assert.equal(otherViewer.cache.getQueryState(ledger).isInvalidated, false);
+  assert.deepEqual(otherViewer.sent, []);
+  assert.deepEqual(sender.sent, []);
+});
+
 test('a burst of changes refreshes visible server data once, preserves local plans, and never echoes', async (t) => {
   const { cache, sent, receive } = await setup(t);
   const key = ['bills', 'scope'];
@@ -231,9 +312,8 @@ test('without BroadcastChannel, a temporary storage pulse makes the other tab ve
 });
 
 test('a blocked or disposed channel cannot break a local session', async (t) => {
-  const { cache, monitor, disconnect, receive } = await setup(t);
+  const { cache, monitor, disconnect, receive, setScope } = await setup(t);
   const blocked = { get localStorage() { throw new Error('Unavailable'); } };
-  assert.equal(linkTabRefresh(monitor, cache, () => connectTabRefreshChannel(blocked, unavailableBroadcast)), undefined);
   cache.setQueryData(['bills'], ['mine']);
   receive();
   disconnect();
@@ -248,4 +328,24 @@ test('a blocked or disposed channel cannot break a local session', async (t) => 
   t.after(unlink);
   const write = cache.getMutationCache().build(cache, { mutationFn: async () => 'Saved' });
   assert.equal(await write.execute(undefined), 'Saved');
+
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const delayed = cache.getMutationCache().build(cache, {
+    mutationFn: async () => { started.resolve(); return response.promise; },
+  }).execute(undefined);
+  await started.promise;
+  setScope('another account changed');
+  await monitor.verify();
+  const current = monitor.getSnapshot().cache;
+  assert.notEqual(current, cache);
+  unlink();
+  current.setQueryData(['bills'], ['earlier bill']);
+  response.resolve('Saved');
+  await delayed;
+  const unlinkBlocked = linkTabRefresh(monitor, current,
+    () => connectTabRefreshChannel(blocked, unavailableBroadcast), 0);
+  t.after(unlinkBlocked);
+  await wait(20);
+  assert.equal(current.getQueryState(['bills']).isInvalidated, true);
 });
