@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 import { formatLedgerBound, parseLedgerAmountRange } from '../apps/mintea/components/transactionPresentation.ts';
-import { decimalKeyboardAmount } from '../apps/mintea/lib/formKeyboard.ts';
+import { decimalFormAmount } from '../apps/mintea/lib/formKeyboard.ts';
 import { parseManualAccountAmount } from '../packages/core/src/domain/manualAccounts.ts';
 
 const component = '../apps/mintea/components/LedgerFilters.tsx';
@@ -23,17 +23,28 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 const { isValidActivityDate } = await import(activityDates);
 hooks.deregister();
 
-function renderFilter(platform, range, { date = false } = {}) {
+function filterDialog(platform, range, { date = false } = {}) {
   const exports = {};
   const applied = [];
   const buttons = new Map();
+  const fields = new Map();
+  const state = [];
+  let stateIndex = 0;
   const passthrough = ({ children }) => children;
-  const errorField = ({ error }) => error ? createElement('p', {}, error) : null;
+  const errorField = (props) => {
+    fields.set(props.label, props);
+    return props.error ? createElement('p', {}, props.error) : null;
+  };
   const modules = {
+    react: { useState(initial) {
+      const index = stateIndex++;
+      if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+      return [state[index], (value) => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
+    } },
     'react-native': { Platform: { OS: platform }, Pressable: passthrough, Text: passthrough, View: passthrough },
     '@mintea/core': { isValidActivityDate, parseManualAccountAmount },
     '../lib/choiceKeyboard': {},
-    '../lib/formKeyboard': { decimalKeyboardAmount: (input, target) => decimalKeyboardAmount(input, target, 'fr-FR') },
+    '../lib/formKeyboard': { decimalFormAmount: (input) => decimalFormAmount(input, 'fr-FR') },
     './BillDateInput': { BillDateInput: errorField },
     './LedgerActionDialog': { LedgerActionDialog: passthrough },
     './transactionPresentation': { formatLedgerBound, parseLedgerAmountRange },
@@ -43,45 +54,86 @@ function renderFilter(platform, range, { date = false } = {}) {
     },
   };
   new Function('require', 'exports', outputText)((name) => Object.hasOwn(modules, name) ? modules[name] : require(name), exports);
-  const html = renderToStaticMarkup(createElement(date ? exports.LedgerDateFilter : exports.LedgerAmountFilter, {
-    range, period: 'all', close: () => {}, apply: (...values) => applied.push(date ? values : values[0]),
-  }));
-  return { button: buttons.get(date ? 'Apply dates' : 'Apply amount'), applied, html };
+  return { applied, render() {
+    stateIndex = 0;
+    fields.clear();
+    buttons.clear();
+    const html = renderToStaticMarkup(createElement(date ? exports.LedgerDateFilter : exports.LedgerAmountFilter, {
+      range, period: 'all', close: () => {}, apply: (...values) => applied.push(date ? values : values[0]),
+    }));
+    return { button: buttons.get(date ? 'Apply dates' : 'Apply amount'), buttons, fields, applied, html };
+  } };
 }
 
-test('the native filter refuses ambiguous text and submits exact canonical bounds', () => {
-  const ambiguous = renderFilter('ios', { min: '1,234', max: '' });
-  assert.equal(ambiguous.button.disabled, true);
-  ambiguous.button.onPress();
-  assert.deepEqual(ambiguous.applied, []);
-  assert.match(ambiguous.html, /Enter a nonnegative amount/);
+test('typed comma amounts validate and round-trip as ungrouped bounds on web and native', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const dialog = filterDialog(platform, { min: '', max: '' });
+    dialog.render().fields.get('At least').onChangeText('1,234');
+    const ambiguous = dialog.render();
+    assert.equal(ambiguous.button.disabled, true);
+    ambiguous.fields.get('At least').onSubmitEditing();
+    assert.deepEqual(ambiguous.applied, []);
+    assert.match(ambiguous.html, /Enter a nonnegative amount/);
 
-  const precise = renderFilter('ios', { min: '12,50', max: '90071992547409,91' });
-  assert.equal(precise.button.disabled, false);
-  precise.button.onPress();
-  assert.deepEqual(precise.applied, [{ min: '12.50', max: '90071992547409.91' }]);
+    ambiguous.fields.get('At least').onChangeText('12,50');
+    ambiguous.fields.get('At most').onChangeText('90071992547409,91');
+    const precise = dialog.render();
+    assert.equal(precise.button.disabled, false);
+    precise.button.onPress();
+    assert.deepEqual(precise.applied, [{ min: '12.50', max: '90071992547409.91' }]);
+    assert.deepEqual(parseLedgerAmountRange(precise.applied[0], parseManualAccountAmount), {
+      minimum: 1250, maximum: Number.MAX_SAFE_INTEGER, minInvalid: false, maxInvalid: false, reversed: false,
+    });
+    const reopened = filterDialog(platform, precise.applied[0]).render();
+    assert.equal(reopened.fields.get('At least').value, '12.50');
+    assert.equal(reopened.fields.get('At most').value, '90071992547409.91');
+  }
 });
 
-test('web filters keep the existing grouped input and decimal rules', () => {
-  const grouped = renderFilter('web', { min: ' 1,234 ', max: '' });
+test('reopening a saved grouped range in a decimal-comma locale preserves its original cents', () => {
+  const grouped = filterDialog('web', { min: ' 1,234 ', max: '9,001.25' }).render();
+  assert.equal(grouped.fields.get('At least').value, '1234');
+  assert.equal(grouped.fields.get('At most').value, '9001.25');
   assert.equal(grouped.button.disabled, false);
   grouped.button.onPress();
-  assert.deepEqual(grouped.applied, [{ min: '1,234', max: '' }]);
-  assert.equal(renderFilter('web', { min: '12,50', max: '' }).button.disabled, true);
+  assert.deepEqual(grouped.applied, [{ min: '1234', max: '9001.25' }]);
+  assert.deepEqual(parseLedgerAmountRange(grouped.applied[0], parseManualAccountAmount), {
+    minimum: 123400, maximum: 900125, minInvalid: false, maxInvalid: false, reversed: false,
+  });
+});
+
+test('invalid and reversed bounds cannot apply, while blanks, zero and explicit clearing stay distinct', () => {
+  const dialog = filterDialog('web', { min: '20', max: '25' });
+  let view = dialog.render();
+  for (const [value, message] of [['-0', /Enter a nonnegative amount/], ['19,99', /at least as much as the minimum/]]) {
+    view.fields.get('At most').onChangeText(value);
+    view = dialog.render();
+    assert.equal(view.button.disabled, true);
+    view.button.onPress();
+    assert.match(view.html, message);
+  }
+  assert.deepEqual(dialog.applied, []);
+  view.fields.get('At least').onChangeText(' ');
+  view.fields.get('At most').onChangeText('0,00');
+  view = dialog.render();
+  assert.equal(view.button.disabled, false);
+  view.fields.get('At most').onSubmitEditing();
+  view.buttons.get('Clear amount').onPress();
+  assert.deepEqual(dialog.applied, [{ min: '', max: '0' }, { min: '', max: '' }]);
 });
 
 test('custom Activity dates reject year zero and reversed ranges while accepting a leap day', () => {
   for (const range of [
     { start: '0000-01-01', end: '2024-02-29' }, { start: '2024-03-01', end: '2024-02-29' },
   ]) {
-    const invalid = renderFilter('web', range, { date: true });
+    const invalid = filterDialog('web', range, { date: true }).render();
     assert.equal(invalid.button.disabled, true);
     invalid.button.onPress();
     assert.deepEqual(invalid.applied, []);
     assert.match(invalid.html, /Choose a valid/);
   }
   const range = { start: '2024-02-29', end: '2024-02-29' };
-  const leapDay = renderFilter('ios', range, { date: true });
+  const leapDay = filterDialog('ios', range, { date: true }).render();
   assert.equal(leapDay.button.disabled, false);
   leapDay.button.onPress();
   assert.deepEqual(leapDay.applied, [['all', range]]);

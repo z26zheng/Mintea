@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { isValidActivityDate, parseManualAccountAmount, type DateRange } from '@mintea/core';
-import { decimalKeyboardAmount } from '../lib/formKeyboard';
+import { decimalFormAmount } from '../lib/formKeyboard';
 import { BillDateInput } from './BillDateInput';
 import { LedgerActionDialog } from './LedgerActionDialog';
 import { formatLedgerBound, parseLedgerAmountRange, type LedgerAmountRange } from './transactionPresentation';
@@ -60,13 +60,21 @@ export function LedgerDateFilter({ period, range, today, close, apply }: {
 export function LedgerAmountFilter({ range, close, apply }: {
   range: LedgerAmountRange; close: () => void; apply: (range: LedgerAmountRange) => void;
 }) {
-  const [draft, setDraft] = useState(range);
+  const [draft, setDraft] = useState(() => {
+    // Saved Activity searches can reopen with grouped US-formatted bounds.
+    // Read those with the stored syntax before applying the keyboard locale.
+    const stored = parseLedgerAmountRange(range, parseManualAccountAmount);
+    return {
+      min: stored.minimum === null || stored.minInvalid ? range.min : formatLedgerBound(stored.minimum, false),
+      max: stored.maximum === null || stored.maxInvalid ? range.max : formatLedgerBound(stored.maximum, false),
+    };
+  });
   const { minimum, maximum, minInvalid, maxInvalid, reversed } = parseLedgerAmountRange(draft, (input) =>
-    parseManualAccountAmount(decimalKeyboardAmount(input, Platform.OS) ?? ''));
+    parseManualAccountAmount(decimalFormAmount(input) ?? ''));
   const invalid = minInvalid || maxInvalid || reversed;
   const submit = () => {
     if (invalid) return;
-    apply(Platform.OS === 'web' ? { min: draft.min.trim(), max: draft.max.trim() } : {
+    apply({
       min: minimum === null ? '' : formatLedgerBound(minimum, false),
       max: maximum === null ? '' : formatLedgerBound(maximum, false),
     });

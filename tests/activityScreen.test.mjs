@@ -130,6 +130,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '../../components/transactionPresentation': presentation,
     '../../components/LedgerFilters': {
       LedgerDateFilter: 'LedgerDateFilter',
+      LedgerAmountFilter: 'LedgerAmountFilter',
       LEDGER_PERIODS: [{ value: 'all', label: 'Any time' }, { value: 'YTD', label: 'This year' }],
     },
   };
@@ -197,6 +198,30 @@ test('Activity waits for the household year before loading a relative range', as
   assert.equal(screen.queryEnabled(), true);
   assert.equal(screen.filters().startDate, '2026-01-01');
   assert.equal(screen.filters().endDate, '2026-12-31');
+});
+
+test('reapplying canonical amount bounds preserves the opened saved search and exact query scope', () => {
+  const screen = activityScreen();
+  screen.render();
+  const savedSearches = () => screen.find(({ type }) => type === 'ActivitySavedSearches').props;
+  const settings = { ...savedSearches().draft, accountIds: [accountId], minCents: 123400, maxCents: 900125 };
+  savedSearches().onOpen({ id: 'saved-amount-search', revision: day }, settings);
+  screen.render();
+  const openedFilters = screen.filters();
+  assert.deepEqual(openedFilters.accountIds, [accountId]);
+  assert.equal(openedFilters.minCents, 123400);
+  assert.equal(openedFilters.maxCents, 900125);
+  assert.equal(openedFilters.savedActivitySearch.id, 'saved-amount-search');
+
+  screen.find(({ props }) => props.testID === 'edit-filter-amount').props.onPress();
+  screen.render();
+  const edit = screen.find(({ type }) => type === 'LedgerAmountFilter').props;
+  assert.deepEqual(edit.range, { min: '1,234', max: '9,001.25' });
+  edit.apply({ min: '1234', max: '9001.25' });
+  screen.render();
+  assert.deepEqual(screen.filters(), openedFilters);
+  assert.deepEqual(savedSearches().draft, settings);
+  assert.equal(savedSearches().activeId, 'saved-amount-search');
 });
 
 test('Activity offers account setup only for a verified household without a transaction destination', () => {
