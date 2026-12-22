@@ -116,7 +116,10 @@ export type ColumnRole = 'date' | 'description' | 'amount' | 'debit' | 'credit' 
   | 'pending' | 'status' | 'hidden' | 'splitOf' | 'accountId' | 'sourceAccount' | 'originalDescription';
 
 const POSTED_DATE_HEADERS = ['posted date', 'post date', 'posting date', 'date posted', 'clearing date'];
-const ACCOUNT_NUMBER_HEADERS = ['account number', 'account mask'];
+const ACCOUNT_NUMBER_HEADERS = [
+  'account number', 'account mask', 'account #', 'account no', 'account no.',
+  'card number', 'card #', 'card no', 'card no.',
+];
 const ACCOUNT_NAME_HEADERS = ['source account', 'account name', 'account', 'bank account', 'financial account'];
 const INSTITUTION_HEADERS = ['institution name', 'financial institution', 'institution', 'bank name'];
 // A baseline of ISO codes gives consistent results across runtimes with different
@@ -249,9 +252,9 @@ export function detectColumns(header: string[]): ColumnMapping {
     }
     if (index === -1 && ['date', 'description', 'amount', 'debit', 'credit'].includes(role)) {
       index = normalized.findIndex((cell) =>
-        (role !== 'amount' || !/\b(debit|credit|withdrawal|deposit|outflow|inflow|balance|ledger|original)\b/.test(cell)) &&
+        (role !== 'amount' || !/\b(debit|credit|withdrawal|deposit|outflow|inflow|available|balance|ledger|limit|original|rate)\b/.test(cell)) &&
         (role !== 'description' || !/\b(date|original|account|currency|status|category|pending|institution)\b/.test(cell)) &&
-        (role !== 'debit' && role !== 'credit' || !/\b(account|type|direction)\b|\//.test(cell)) &&
+        (role !== 'debit' && role !== 'credit' || !/\b(account|type|direction|available|balance|limit|date|rate)\b|\//.test(cell)) &&
         hints.some((hint) => cell.includes(hint)),
       );
     }
@@ -592,12 +595,14 @@ export type ParsedRow = {
 };
 
 export type RowProblem = { line: number; reason: string };
+const ROW_WIDTH_PROBLEM = 'This row has a different number of columns from the header';
 
 export type CsvSourceField = 'category' | 'note' | 'tag' | 'reportExclusion';
 
 export type ParseResult = {
   rows: ParsedRow[];
   problems: RowProblem[];
+  unassignedProblems?: RowProblem[];
   fileProblem?: string;
   dateOrder: DateOrder | null;
   /** True when the order had to be assumed because the data did not prove it. */
@@ -771,9 +776,19 @@ export function buildImportRows(
       ? [{ column, field: sourceFieldHeaders[heading]! }] : []);
   const linkedTransferColumn = isMinteaExport ? normalized.indexOf('linked transfer') : -1;
   const sourceText = (raw: string) => (isMinteaExport ? minteaExportText(raw) : raw).trim();
-  const scopedRows = body.flatMap((cells, index) => !accountScope ||
-    accountScope.sourceValue(cells) === sourceValue
-    ? [{ cells, line: options.lines?.[index + offset - 1] ?? index + offset }] : []);
+  const unassignedProblems: RowProblem[] = [];
+  const scopedRows = body.flatMap((cells, index) => {
+    const line = options.lines?.[index + offset - 1] ?? index + offset;
+    if (!accountScope) return [{ cells, line }];
+    const rowSource = accountScope.sourceValue(cells);
+    if (rowSource === undefined) {
+      const reason = cells.length !== header?.length ? ROW_WIDTH_PROBLEM
+        : cells[accountScope.column]?.trim() ? 'Missing account details needed to distinguish this source'
+          : 'The mapped source account cell is blank';
+      unassignedProblems.push({ line, reason });
+    }
+    return rowSource === sourceValue ? [{ cells, line }] : [];
+  });
   const sourceScope = accountScope ? {
     selected: scopedRows.length, otherAccounts: body.length - scopedRows.length - accountScope.unassigned,
     unassigned: accountScope.unassigned,
@@ -903,7 +918,7 @@ export function buildImportRows(
 
   scopedBody.forEach(({ cells, line, hidden, skip, allocation }) => {
     if (hasHeader && cells.length !== grid[0]?.length) {
-      problems.push({ line, reason: 'This row has a different number of columns from the header' });
+      problems.push({ line, reason: ROW_WIDTH_PROBLEM });
       return;
     }
     if (skip) {
@@ -965,6 +980,7 @@ export function buildImportRows(
   });
 
   return { rows, problems, dateOrder, dateOrderAssumed, amountFormat, amountFormatAssumed, sourceScope,
+    ...(unassignedProblems.length ? { unassignedProblems } : {}),
     ...(declaredCurrency ? { declaredCurrency } : {}),
     ...(fieldsByLine.size || skippedAllocations ? { sourceReview: {
       fieldsByLine, skippedAllocations, ...(categoryByLine.size ? { categoryByLine } : {}),

@@ -83,6 +83,22 @@ test('detects separate debit and credit columns', () => {
   assert.equal(mapping.amount, undefined);
 });
 
+test('available credit and balances are never suggested as transaction amounts', () => {
+  const grid = parseCsv([
+    'Posting Date,Description,Debit Amount,Available Credit,Credit Limit,Running Credit Balance,Credit Amount',
+    '12/19/2026,Market,38.19,2500.00,4000.00,1450.00,',
+    '12/20/2026,Market refund,,2512.00,4000.00,1438.00,12.00',
+  ].join('\n'));
+  const columns = detectColumns(grid[0]);
+  assert.deepEqual(columns, { date: 0, description: 1, debit: 2, credit: 6 });
+  assert.deepEqual(buildImportRows(grid, columns).rows.map(({ amountCents }) => amountCents), [-3819, 1200]);
+
+  for (const heading of ['Available Credit', 'Credit Limit', 'Running Credit Balance', 'Available Amount']) {
+    const header = ['Posting Date', 'Description', heading];
+    assert.match(importColumnProblem(detectColumns(header), header), /Choose an amount column/);
+  }
+});
+
 test('a real amount column wins over a debit/credit pair', () => {
   const mapping = detectColumns(['Date', 'Memo', 'Debit', 'Credit', 'Amount']);
   assert.equal(mapping.amount, 4);
@@ -660,6 +676,10 @@ test('each chosen source account is scoped before date, decimal, and direction i
     [2, '2026-12-25', -1250], [5, '2026-04-03', 123456],
   ]);
   assert.match(everyday.problems[0].reason, /direction/);
+  assert.deepEqual(everyday.unassignedProblems, [
+    { line: 7, reason: 'The mapped source account cell is blank' },
+    { line: 8, reason: 'This row has a different number of columns from the header' },
+  ]);
 
   const card = buildImportRows(file.grid, columns, {
     lines: file.lines, amountSign: 'direction-column', sourceAccountValue: 'Card', currency: 'CAD',
@@ -1252,6 +1272,32 @@ test('bank statements default to the posted date when both transaction and post 
   ]);
   const withReviewedDateColumn = buildImportRows(grid, { ...columns, date: 0 }, { currency: 'USD', amountSign: 'positive-inflow' });
   assert.equal(withReviewedDateColumn.rows[0].date, '2026-12-19');
+});
+
+test('card numbers printed in bank exports separate cards before any rows can import', () => {
+  const capitalOne = parseCsv([
+    'Transaction Date,Posted Date,Card No.,Description,Category,Debit,Credit',
+    '12/18/2026,12/19/2026,7780,Market,Groceries,38.19,',
+    '12/19/2026,12/20/2026,3241,Market refund,Groceries,,7.45',
+  ].join('\n'));
+  const amex = parseCsv([
+    'Date,Description,Card Member,Account #,Amount',
+    '12/19/2026,Market,One,7780,38.19',
+    '12/20/2026,Market refund,Two,3241,-7.45',
+  ].join('\n'));
+  for (const grid of [capitalOne, amex]) {
+    const columns = detectColumns(grid[0]);
+    const scope = csvSourceAccounts(grid, columns);
+    assert.equal(defaultCsvSourceAccount(scope), undefined);
+    assert.deepEqual(scope.groups.map(({ label, count }) => [label, count]), [['7780', 1], ['3241', 1]]);
+    const options = { amountSign: 'positive-outflow', currency: 'USD' };
+    assert.match(buildImportRows(grid, columns, options).fileProblem, /more than one account/);
+    for (const [sourceAccountValue, date, cents] of [['7780', '2026-12-19', -3819], ['3241', '2026-12-20', 745]]) {
+      const parsed = buildImportRows(grid, columns, { ...options, sourceAccountValue });
+      assert.deepEqual(parsed.rows.map(({ date, amountCents }) => [date, amountCents]), [[date, cents]]);
+      assert.equal(parsed.sourceScope.otherAccounts, 1);
+    }
+  }
 });
 
 test('a second recognized account-name column prevents combining distinct source accounts', () => {

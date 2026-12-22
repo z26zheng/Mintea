@@ -700,7 +700,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   ) : null}
                   {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
                   {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
-                    <ImportPreview key={`preview-${reviewRevision}`} rows={parsed.rows} skipped={parsed.problems} plan={plan}
+                    <ImportPreview key={`preview-${reviewRevision}`} rows={parsed.rows} skipped={parsed.problems}
+                      unassigned={parsed.unassignedProblems} plan={plan}
                       approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy} categories={kept?.byLine}
                       onOverride={(line) => setOverrides((current) => current.includes(line)
                         ? current.filter((value) => value !== line) : [...current, line])} />
@@ -815,13 +816,13 @@ function ImportTotals({ currency, amounts }: { currency: string; amounts: Return
   );
 }
 
-type ReviewTab = 'included' | 'duplicates' | 'possible' | 'pending' | 'skipped';
+type ReviewTab = 'included' | 'duplicates' | 'possible' | 'pending' | 'skipped' | 'unassigned';
 const PAGE_SIZE = 8;
 
 function ImportPreview({
-  rows, skipped, plan, approvedRows, overrides, currency, busy, onOverride, categories,
+  rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories,
 }: {
-  rows: ParsedRow[]; skipped: RowProblem[]; plan: ImportPlan | null; approvedRows: ParsedRow[];
+  rows: ParsedRow[]; skipped: RowProblem[]; unassigned?: RowProblem[]; plan: ImportPlan | null; approvedRows: ParsedRow[];
   overrides: number[]; currency: string | undefined; busy: boolean; onOverride: (line: number) => void;
   categories?: ReadonlyMap<number, string> | undefined;
 }) {
@@ -846,14 +847,16 @@ function ImportPreview({
       ...(pending.length ? [{ id: 'pending', label: 'Awaiting bank posting', count: pending.length }] as const : []),
     ] as const : []),
     { id: 'skipped', label: 'Skipped', count: skipped.length },
+    ...(unassigned.length ? [{ id: 'unassigned', label: 'Unassigned', count: unassigned.length }] as const : []),
   ] as const;
-  const list = { included, duplicates, possible, pending, skipped }[current];
+  const list = { included, duplicates, possible, pending, skipped, unassigned }[current];
   const emptyMessage = {
     included: 'No transactions in this view.',
     duplicates: 'No exact matches.',
     possible: 'No possible matches.',
     pending: 'No rows awaiting bank posting.',
     skipped: 'No skipped rows.',
+    unassigned: 'Every row has an identified source account.',
   }[current];
   const start = page * PAGE_SIZE;
   return (

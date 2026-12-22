@@ -607,6 +607,8 @@ test('detailed Rocket Money preview separates reused account numbers and explain
     'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Custom Name,Amount,Description,Category,Note,Ignored From',
     '12/16/2026,12/14/2026,checking,Checking,9981,Harbor Bank,Market,Groceries,19.27,POS MARKET,Groceries,private note,Budgets',
     '12/17/2026,12/15/2026,checking,Checking,9981,Maple Bank,Market,,-4.70,POS REFUND,Groceries,,',
+    '12/18/2026,12/16/2026,checking,Checking,9981,,Market,,-7.45,REFUND WITHOUT INSTITUTION,Groceries,,',
+    '12/19/2026,12/17/2026,checking,Checking,9981,Harbor Bank,Market,,-3.24,REFUND WITH EXTRA COLUMN,Groceries,,,extra',
   ].join('\r\n'));
   await view.show().button('Choose CSV file').onPress();
   const { checklist } = view.show();
@@ -614,6 +616,7 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   assert.equal(checklist.headingRef, 'file');
   assert.equal(view.show().section('Statement CSV').headingRef, undefined);
   assert.deepEqual(checklist.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1], ['Maple Bank', 1]]);
+  assert.equal(checklist.unassigned, 2);
   checklist.onSelect(checklist.groups[0]);
   assert.equal(view.focus.at(-1), 'destination');
   assert.equal(view.show().section('Destination account').headingRef, 'destination');
@@ -625,6 +628,11 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   assert.match(formatted.text, /Report exclusions · 1 row/);
   assert.match(formatted.text, /hide it in Activity/);
   assert.doesNotMatch(formatted.text, /private note|Budgets/);
+  assert.deepEqual(formatted.preview.skipped, []);
+  assert.deepEqual(formatted.preview.unassigned, [
+    { line: 4, reason: 'Missing account details needed to distinguish this source' },
+    { line: 5, reason: 'This row has a different number of columns from the header' },
+  ]);
   assert.equal(view.requests.length, 0);
   formatted.button('Preview import').onPress();
   assert.equal(view.focus.at(-1), 'response');
