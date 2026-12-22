@@ -80,6 +80,17 @@ function GoalProjection({ date, months, motion }: {
 }) {
   const [offset] = useState(() => new Animated.Value(0));
   const lastDate = useRef(date);
+  const dateLabel = date ? formatFullDate(date) : 'No completion date';
+  const paceLabel = months ? `${months} ${months === 1 ? 'month' : 'months'} at this pace.` : '';
+  const projection = `Projected completion. ${dateLabel}. ${paceLabel}`.trim();
+  const lastProjection = useRef(projection);
+  useEffect(() => {
+    if (lastProjection.current === projection) return;
+    lastProjection.current = projection;
+    if (Platform.OS === 'ios') {
+      AccessibilityInfo.announceForAccessibilityWithOptions(projection, { queue: true });
+    }
+  }, [projection]);
   useEffect(() => {
     const changed = lastDate.current !== date;
     lastDate.current = date;
@@ -100,10 +111,10 @@ function GoalProjection({ date, months, motion }: {
       <Text className={detail}>Projected completion</Text>
       <Animated.View style={{ transform: [{ translateY: motion ? offset : 0 }] }}>
         <Text className="text-lg font-semibold tabular-nums text-mint-800 dark:text-mint-200">
-          {date ? formatFullDate(date) : 'No completion date'}
+          {dateLabel}
         </Text>
       </Animated.View>
-      <Text className={detail}>{months ? `${months} ${months === 1 ? 'month' : 'months'} at this pace. ` : ''}Assumes regular contributions and no interest.</Text>
+      <Text className={detail}>{paceLabel ? `${paceLabel} ` : ''}Assumes regular contributions and no interest.</Text>
     </View>
   );
 }
@@ -170,12 +181,16 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   const [reviewFrom, setReviewFrom] = useState<Page>('overview');
   const scroll = useRef<ScrollView>(null);
   const heading = useRef<Text>(null);
-  const focusHeading = useRef(true);
+  const [headingUpdate, setHeadingUpdate] = useState({ announcement: '' });
   useEffect(() => {
-    if (!focusHeading.current || !heading.current) return;
-    focusHeading.current = false;
+    if (!heading.current) return;
     AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
-  }, [page, notice, editing]);
+    // Native live regions announce on Android. VoiceOver needs a queued result
+    // after focus moves to the heading of the destination panel.
+    if (Platform.OS === 'ios' && headingUpdate.announcement) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(headingUpdate.announcement, { queue: true });
+    }
+  }, [headingUpdate]);
 
   const rows = sampleRows(assignments);
   const purchase = rows.find(({ category }) => category === 'Uncategorized');
@@ -206,7 +221,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
 
   const go = useCallback((next: Page, message = '') => {
     if (next !== page || message || editing) {
-      focusHeading.current = true;
+      setHeadingUpdate({ announcement: message });
       scroll.current?.scrollTo({ y: 0, animated: false });
     }
     Keyboard.dismiss();

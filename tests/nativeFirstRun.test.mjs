@@ -33,6 +33,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const effects = [];
   const cleanups = [];
   const focus = [];
+  const accessibilityEvents = [];
   const animations = [];
   let motionListener;
   let cursor = 0;
@@ -83,7 +84,11 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       },
       View: ({ children, className }) => { classes.push(className); return children; },
       AccessibilityInfo: {
-        sendAccessibilityEvent: (target) => focus.push(target),
+        sendAccessibilityEvent: (target) => {
+          focus.push(target);
+          accessibilityEvents.push(['focus', target]);
+        },
+        announceForAccessibilityWithOptions: (text, options) => accessibilityEvents.push(['announcement', text, options]),
         addEventListener: (event, listener) => {
           assert.equal(event, 'reduceMotionChanged');
           motionListener = listener;
@@ -144,7 +149,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   const exports = load(path);
   return {
-    actions, fields, calls, classes, images, focus, animations,
+    actions, fields, calls, classes, images, focus, animations, accessibilityEvents,
     setReduceMotion(reduced) { motionListener(reduced); },
     render() {
       cursor = 0;
@@ -432,6 +437,60 @@ test('canceling a limit edit returns to the same unchanged budget before leaving
     assert.equal(screen.render(), initial);
     assert.equal(screen.focus.length, announcements + 1);
     assert.equal(screen.focus.at(-1), 'June budget');
+  }
+});
+
+test('VoiceOver reads the native demo result after focusing the destination heading', () => {
+  const screen = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'budget' } });
+  const pressMatching = (prefix) => [...screen.actions].find(([label]) => label.startsWith(prefix))[1].onPress();
+  screen.render();
+  assert.deepEqual(screen.accessibilityEvents, [['focus', 'June budget']]);
+  pressMatching('Groceries,');
+  screen.render();
+  screen.fields.get('Groceries limit (USD)').onChangeText('600.25');
+  screen.render();
+  screen.actions.get('Apply limit').onPress();
+  assert.match(screen.render(), /Groceries limit updated to \$600\.25/);
+  assert.deepEqual(screen.accessibilityEvents.slice(-2), [
+    ['focus', 'June budget'], ['announcement', 'Groceries limit updated to $600.25.', { queue: true }],
+  ]);
+
+  screen.actions.get('Back to Sample household').onPress();
+  screen.render();
+  pressMatching('Categorize a purchase,');
+  screen.render();
+  pressMatching('Groceries, after applying');
+  assert.match(screen.render(), /Cove Market categorized as Groceries/);
+  assert.deepEqual(screen.accessibilityEvents.slice(-2), [
+    ['focus', 'Sample household'], ['announcement', 'Cove Market categorized as Groceries.', { queue: true }],
+  ]);
+
+  screen.actions.get('Reset sample').onPress();
+  assert.match(screen.render(), /Sample restored/);
+  assert.deepEqual(screen.accessibilityEvents.slice(-2), [
+    ['focus', 'Sample household'], ['announcement', 'Sample restored.', { queue: true }],
+  ]);
+  const eventCount = screen.accessibilityEvents.length;
+  screen.render();
+  assert.equal(screen.accessibilityEvents.length, eventCount);
+});
+
+test('the savings projection announces changed estimates only on VoiceOver alongside Android live regions', () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = view('components/sample/NativeSampleHousehold.tsx', { platform, params: { section: 'goal' } });
+    screen.render();
+    assert.deepEqual(screen.accessibilityEvents, [['focus', 'Savings goal']]);
+    screen.actions.get('$800').onPress();
+    assert.match(screen.render(), /2 months at this pace/);
+    screen.actions.get('$800').onPress();
+    screen.render();
+    const announcements = screen.accessibilityEvents.filter(([event]) => event === 'announcement');
+    if (platform === 'ios') {
+      assert.equal(announcements.length, 1);
+      const [, text, options] = announcements[0];
+      assert.match(text, /^Projected completion\. .+\. 2 months at this pace\.$/);
+      assert.deepEqual(options, { queue: true });
+    } else assert.deepEqual(announcements, []);
   }
 });
 
