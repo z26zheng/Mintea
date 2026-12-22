@@ -69,7 +69,74 @@ function FamilyChoices({ label, items, isChecked, selected, busy, toggle }: {
   );
 }
 
-export function FamilyReports({ client, scope, view, accounts, categories, tags, open, setBusy, back, canPublish }: {
+// The saved-report session outlives its system dialog during a calendar
+// recheck. Keep editable choices and in-flight writes here. The final review
+// and withdrawal confirmation belong to the visible dialog and never resume.
+export function useFamilyReportDraft(client: MinteaClient, { userId, householdId }: { userId: string; householdId: string }) {
+  const queryClient = useQueryClient();
+  const queryKey = ['reports', 'family-list', userId, householdId] as const;
+  const writing = useRef(false);
+  const [review, setReview] = useState(false);
+  const [name, setName] = useState('');
+  const [accountIds, setAccountIds] = useState<string[]>([]);
+  const [recipients, setRecipients] = useState<Recipient[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  function resetReview() {
+    setReview(false);
+    setName('');
+    setAccountIds([]);
+    setRecipients([]);
+  }
+
+  function finish() { writing.current = false; }
+  const publish = useMutation({
+    networkMode: 'always', retry: false, gcTime: 0,
+    mutationFn: ({ reviewed, reviewedName, audience }: { reviewed: ReportView; reviewedName: string; audience: Recipient[] }) =>
+      publishFamilyReport(client, householdId, reviewedName, reviewed, audience),
+    onSuccess: async (_, { audience }) => {
+      resetReview();
+      setNotice(`View published to ${audience.length} ${audience.length === 1 ? 'recipient' : 'recipients'}.`);
+      await queryClient.invalidateQueries({ queryKey });
+    },
+    onError: async (error: Error & { code?: string }) => {
+      if (error.code === '40001') {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['reports', 'family-recipients', userId, householdId] }),
+          queryClient.invalidateQueries({ queryKey: ['accounts'] }),
+        ]);
+      }
+    },
+    onSettled: finish,
+  });
+  const withdraw = useMutation({
+    networkMode: 'always', retry: false, gcTime: 0,
+    mutationFn: (id: string) => withdrawFamilyReport(client, householdId, id),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey });
+      setNotice('Family view withdrawn.');
+    },
+    onSettled: finish,
+  });
+  const busy = publish.isPending || withdraw.isPending;
+  function publishReview(view: ReportView) {
+    if (busy || writing.current) return;
+    writing.current = true;
+    publish.mutate({ reviewed: view, reviewedName: name, audience: recipients });
+  }
+  function withdrawView(id: string, done: () => void) {
+    if (busy || writing.current) return;
+    writing.current = true;
+    withdraw.mutate(id, { onSuccess: done });
+  }
+
+  return {
+    review, setReview, resetReview, name, setName, accountIds, setAccountIds,
+    recipients, setRecipients, notice, setNotice, publish, withdraw, busy, publishReview, withdrawView,
+  };
+}
+
+export function FamilyReports({ client, scope, view, accounts, categories, tags, open, draft, back, canPublish }: {
   back: Ref<() => boolean>;
   client: MinteaClient;
   scope: { userId: string; householdId: string };
@@ -78,10 +145,13 @@ export function FamilyReports({ client, scope, view, accounts, categories, tags,
   categories: ReportOptions['categoryIds'];
   tags: ReportOptions['tagIds'];
   open: (id: string) => void;
-  setBusy: (busy: boolean) => void;
+  draft: ReturnType<typeof useFamilyReportDraft>;
   canPublish: boolean;
 }) {
-  const queryClient = useQueryClient();
+  const {
+    review, setReview, resetReview, name, setName, accountIds, setAccountIds,
+    recipients, setRecipients, notice, setNotice, publish, withdraw, busy, publishReview, withdrawView,
+  } = draft;
   const queryKey = ['reports', 'family-list', scope.userId, scope.householdId] as const;
   const reports = useQuery({ queryKey, queryFn: ({ signal }) => fetchFamilyReports(client, scope.householdId, undefined, signal),
     retry: false, gcTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
@@ -89,7 +159,6 @@ export function FamilyReports({ client, scope, view, accounts, categories, tags,
     queryFn: ({ signal }) => fetchFamilyReportRecipients(client, scope.householdId, signal),
     retry: false, gcTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
 
-  const [review, setReview] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const reviewTitle = useRef<Text>(null);
   const nameInput = useRef<TextInput>(null);
@@ -97,11 +166,7 @@ export function FamilyReports({ client, scope, view, accounts, categories, tags,
   const status = useRef<Text>(null);
   const withdrawalCancel = useRef<View>(null);
   const withdrawActions = useRef(new Map<string, View>());
-  const [name, setName] = useState('');
-  const [accountIds, setAccountIds] = useState<string[]>([]);
-  const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   useEffect(() => {
@@ -119,8 +184,10 @@ export function FamilyReports({ client, scope, view, accounts, categories, tags,
     sublabel: display_name?.trim() && email ? email : undefined,
   }));
   const activeTokens = new Map(availableRecipients.map(({ user_id, membership_token }) => [user_id, membership_token]));
-  const accountChanged = accountIds.some((id) => !availableAccounts.has(id));
-  const recipientChanged = recipients.some(({ user_id, membership_token }) => activeTokens.get(user_id) !== membership_token);
+  const currentAccounts = accountIds.filter((id) => availableAccounts.has(id));
+  const currentRecipients = recipients.filter(({ user_id, membership_token }) => activeTokens.get(user_id) === membership_token);
+  const accountChanged = currentAccounts.length !== accountIds.length;
+  const recipientChanged = currentRecipients.length !== recipients.length;
   const selectedCategories = view.filters.categoryIds.map((id) => categories.find((category) => category.id === id)?.label);
   const selectedTags = view.filters.tagIds.map((id) => tags.find((tag) => tag.id === id)?.label);
   const blocked = !canPublish ? 'Verify the current report and reopen Saved reports to share its settings.'
@@ -139,42 +206,13 @@ export function FamilyReports({ client, scope, view, accounts, categories, tags,
           : !name.trim() ? 'Enter a name for this view.'
             : !copy ? 'Review the selected accounts and filters.' : null);
 
-  function resetReview() {
-    setReview(false);
-    setConfirming(false);
-    setName('');
-    setAccountIds([]);
-    setRecipients([]);
-    setAttempted(false);
-    setSelectionNotice(null);
-  }
-
-  const publish = useMutation({
-    networkMode: 'always', retry: false,
-    mutationFn: ({ reviewed, reviewedName, audience }: { reviewed: ReportView; reviewedName: string; audience: Recipient[] }) =>
-      publishFamilyReport(client, scope.householdId, reviewedName, reviewed, audience),
-    onSuccess: async (_, { audience }) => {
-      resetReview();
-      setNotice(`View published to ${audience.length} ${audience.length === 1 ? 'recipient' : 'recipients'}.`);
-      await queryClient.invalidateQueries({ queryKey });
-    },
-    onError: async (error: Error & { code?: string }) => {
-      if (error.code === '40001') {
-        await Promise.all([members.refetch(), queryClient.invalidateQueries({ queryKey: ['accounts'] })]);
-      }
-    },
-  });
-  const withdraw = useMutation({
-    networkMode: 'always', retry: false,
-    mutationFn: (id: string) => withdrawFamilyReport(client, scope.householdId, id),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey });
-      setRemoving(null);
-      setNotice('Family view withdrawn.');
-    },
-  });
-  const busy = publish.isPending || withdraw.isPending;
-  useEffect(() => { setBusy(busy); }, [busy, setBusy]);
+  useEffect(() => {
+    if (!review || invalid) setConfirming(false);
+    if (!review) {
+      setAttempted(false);
+      setSelectionNotice(null);
+    }
+  }, [review, invalid]);
 
   function toggleAccount(id: string) {
     if (busy) return;
@@ -226,7 +264,7 @@ export function FamilyReports({ client, scope, view, accounts, categories, tags,
       return;
     }
     if (!confirming) setConfirming(true);
-    else publish.mutate({ reviewed: copy, reviewedName: name, audience: recipients });
+    else publishReview(copy);
   }
 
   return (
@@ -258,19 +296,19 @@ export function FamilyReports({ client, scope, view, accounts, categories, tags,
           ) : null}
           {!blocked && !confirming ? (
             <View className="gap-4 sm:flex-row sm:items-start">
-              <FamilyChoices label="Accounts" items={eligible} selected={accountIds.length} busy={busy}
+              <FamilyChoices label="Accounts" items={eligible} selected={currentAccounts.length} busy={busy}
                 isChecked={(id) => accountIds.includes(id)} toggle={toggleAccount} />
-              <FamilyChoices label="Recipients" items={recipientOptions} selected={recipients.length} busy={busy}
+              <FamilyChoices label="Recipients" items={recipientOptions} selected={currentRecipients.length} busy={busy}
                 isChecked={(id) => recipients.some(({ user_id, membership_token }) => user_id === id && activeTokens.get(id) === membership_token)}
                 toggle={toggleRecipient} />
             </View>
           ) : null}
           {!blocked && !confirming ? <Field ref={nameInput} label="View name" value={name} maxLength={60} editable={!busy} placeholder="Household spending"
             onChangeText={(value) => { setName(value); publish.reset(); }} returnKeyType="done" onSubmitEditing={submit} /> : null}
-          {!confirming && (accountChanged || recipientChanged) ? (
+          {!blocked && !confirming && (accountChanged || recipientChanged) ? (
             <Button label="Remove unavailable selections" variant="ghost" disabled={busy} className="self-start" onPress={() => {
-              setAccountIds(accountIds.filter((id) => availableAccounts.has(id)));
-              setRecipients(recipients.filter(({ user_id, membership_token }) => activeTokens.get(user_id) === membership_token));
+              setAccountIds(currentAccounts);
+              setRecipients(currentRecipients);
               publish.reset();
             }} />
           ) : null}
@@ -322,7 +360,7 @@ export function FamilyReports({ client, scope, view, accounts, categories, tags,
                   <View className="gap-2 rounded-xl bg-ink-50 p-2.5 dark:bg-ink-800">
                     <Text className={detail}>Withdraw access to this view?</Text>
                     <View className="flex-row flex-wrap gap-2">
-                      <Button label="Withdraw view" variant="danger" loading={withdraw.isPending} disabled={busy} onPress={() => withdraw.mutate(report.id)} />
+                      <Button label="Withdraw view" variant="danger" loading={withdraw.isPending} disabled={busy} onPress={() => withdrawView(report.id, () => setRemoving(null))} />
                       <Button ref={withdrawalCancel} label="Cancel" variant="ghost" disabled={busy} onPress={stepBack} />
                     </View>
                     {withdraw.error ? <ErrorNotice message={withdraw.error.message} /> : null}

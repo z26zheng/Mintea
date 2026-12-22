@@ -11,7 +11,7 @@ import {
 } from '@mintea/core';
 
 import { Button, ErrorNotice, Field, IconButton, SegmentedControl, Skeleton } from '../ui';
-import { FamilyReports } from './FamilyReports';
+import { FamilyReports, useFamilyReportDraft } from './FamilyReports';
 import { ReportDialog, reportPeriodLabel, type ReportOptions } from './ReportControls';
 import { focusReportControl } from './reportFocus';
 import { ReportList } from './ReportList';
@@ -43,7 +43,7 @@ export function SavedReports({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [section, setSection] = useState<'personal' | 'family'>('personal');
-  const [familyBusy, setFamilyBusy] = useState(false);
+  const familyDraft = useFamilyReportDraft(client, scope);
   const activeMutation = useRef(false);
   const familyBack = useRef<(() => boolean) | null>(null);
   const nameInput = useRef<TextInput>(null);
@@ -114,13 +114,13 @@ export function SavedReports({
   }
 
   return (
-    <ReportDialog title="Saved reports" close={close} back={goBack} busy={busy || familyBusy}>
+    <ReportDialog title="Saved reports" close={close} back={goBack} busy={busy || familyDraft.busy}>
       <SegmentedControl options={[{ value: 'personal', label: 'Personal' }, { value: 'family', label: 'Family' }]}
         value={section} onChange={(next) => {
           if (section !== next) { setRemoving(null); setNotice(null); setError(null); setSection(next); }
-        }} disabled={busy || familyBusy} />
+        }} disabled={busy || familyDraft.busy} />
       {section === 'family' ? <FamilyReports client={client} scope={scope} view={reviewedView} accounts={familyAccounts} canPublish={canSaveReview}
-        categories={categories} tags={tags} open={openFamily} setBusy={setFamilyBusy} back={familyBack} /> : <>
+        categories={categories} tags={tags} open={openFamily} draft={familyDraft} back={familyBack} /> : <>
       <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">
         Save the dates and filters for a view you want to revisit. Your saved reports are private to your account.
       </Text>
