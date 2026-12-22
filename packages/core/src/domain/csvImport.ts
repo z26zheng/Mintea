@@ -132,6 +132,26 @@ const baselineCurrencyCodes = (
 ).split(' ');
 const currencyCodes = new Set([...baselineCurrencyCodes, ...(Intl.supportedValuesOf?.('currency') ?? [])]);
 const amountHeaderAnnotations = new Set(['AMT', 'FEE', 'NET', 'TAX']);
+const symbolCurrencies = { '€': 'EUR', '£': 'GBP', '¥': 'JPY CNY', '$': 'USD CAD AUD NZD SGD HKD MXN TWD ARS CLP COP' };
+
+function currencySymbols(text: string) {
+  return [...text].filter((symbol): symbol is keyof typeof symbolCurrencies => Object.hasOwn(symbolCurrencies, symbol));
+}
+
+function amountHeaderCurrencies(heading: string) {
+  // Require uppercase for bare currency codes to distinguish them from words like "all".
+  const labels = new Set(heading.split(/[^a-z]/i).filter((word) => currencyCodes.has(word)));
+  const bracketed = heading.matchAll(/\(\s*([a-z]{3})\s*\)|\[\s*([a-z]{3})\s*\]/gi);
+  for (const [match, parenthesized, squareBracketed] of bracketed) {
+    const code = (parenthesized ?? squareBracketed ?? '').toUpperCase();
+    if (code && !amountHeaderAnnotations.has(code) && (currencyCodes.has(code) || heading.trimEnd().endsWith(match))) labels.add(code);
+  }
+  for (const symbol of currencySymbols(heading)) {
+    const code = symbolCurrencies[symbol];
+    if (!code.includes(' ')) labels.add(code);
+  }
+  return [...labels];
+}
 
 /** Header names seen across common bank exports, lowercased. */
 const HEADER_HINTS: Record<ColumnRole, string[]> = {
@@ -141,10 +161,10 @@ const HEADER_HINTS: Record<ColumnRole, string[]> = {
   debit: ['debit', 'withdrawal', 'withdrawals', 'money out', 'paid out'],
   credit: ['credit', 'deposit', 'deposits', 'money in', 'paid in'],
   direction: ['direction', 'transaction direction', 'debit/credit', 'credit/debit', 'transaction type'],
-  currency: ['currency', 'currency code'],
+  currency: ['currency', 'currency code', 'transaction currency', 'transaction currency code', 'amount currency', 'amount currency code'],
   pending: ['pending', 'is pending'],
   status: ['transaction status', 'posting status', 'status'],
-  hidden: ['hidden'],
+  hidden: ['hidden', 'is hidden'],
   splitOf: ['split of'],
   accountId: ['account id', 'accountid', 'account identifier', 'account uuid'],
   sourceAccount: [...ACCOUNT_NUMBER_HEADERS, ...ACCOUNT_NAME_HEADERS],
@@ -167,8 +187,13 @@ const normalizedHeader = (cell: string) => cell.trim().toLowerCase().replace(/[_
 
 export function isMinteaTransactionExport(header: string[]) {
   const normalized = header.map(normalizedHeader);
-  return ['ledger amount', 'account id', 'hidden'].every((column) => normalized.includes(column)) &&
+  return normalized.includes('ledger amount') && normalized.includes('account id') &&
+    normalized.some((column) => HEADER_HINTS.hidden.includes(column)) &&
     (normalized.includes('split of') || normalized.includes('id'));
+}
+
+function minteaExportText(raw: string) {
+  return raw.startsWith("'") ? raw.slice(1) : raw;
 }
 
 /** Detailed exports can include a custom name, a merchant name and the bank's text. */
@@ -250,6 +275,7 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
   const column = detected.accountId ?? mapping.accountId ?? mapping.sourceAccount ?? detected.sourceAccount;
   if (column === undefined || !header || column < 0 || column >= header.length) return null;
   const headings = header.map(normalizedHeader);
+  const isMinteaExport = isMinteaTransactionExport(header);
   const nameColumn = ACCOUNT_NAME_HEADERS.includes(headings[column]!) ? column
     : headings.findIndex((name) => ACCOUNT_NAME_HEADERS.includes(name));
   const institutionColumn = headings.findIndex((name) => INSTITUTION_HEADERS.includes(name));
@@ -293,7 +319,8 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
     }
     const group = values.get(value) ?? { labels: new Map<number, Set<string>>(), count: 0 };
     for (const qualifier of qualifiers) {
-      const label = cells[qualifier]?.trim();
+      const raw = cells[qualifier] ?? '';
+      const label = (isMinteaExport ? minteaExportText(raw) : raw).trim();
       if (!label) continue;
       const labels = group.labels.get(qualifier) ?? new Set<string>();
       labels.add(label);
@@ -582,7 +609,7 @@ const emptyReportExclusions = new Set(['', 'no', 'false', 'none', '[]', '0', 'n/
 function categoryLabel(raw: string) {
   const label = raw.trim();
   // Formulas and spreadsheet-escaped formulas are not category labels.
-  return /^'?[=＝]/u.test(label) ? '' : label;
+  return /^'?[\s\u200B-\u200F\u202A-\u202E\u2060]*[=＝]/u.test(label) ? '' : label;
 }
 
 type ImportCategoryGroup = CategoryGroupRow & { type: 'income' | 'expense' };
@@ -694,7 +721,7 @@ export function buildImportRows(
     Object.hasOwn(sourceFieldHeaders, heading) && column !== mapping.description && column !== mapping.originalDescription
       ? [{ column, field: sourceFieldHeaders[heading]! }] : []);
   const linkedTransferColumn = isMinteaExport ? normalized.indexOf('linked transfer') : -1;
-  const descriptionText = (raw: string) => (isMinteaExport && raw.startsWith("'") ? raw.slice(1) : raw).trim();
+  const sourceText = (raw: string) => (isMinteaExport ? minteaExportText(raw) : raw).trim();
   const scopedRows = body.flatMap((cells, index) => !accountScope ||
     accountScope.sourceValue(cells) === sourceValue
     ? [{ cells, line: options.lines?.[index + offset - 1] ?? index + offset }] : []);
@@ -704,34 +731,29 @@ export function buildImportRows(
   } : undefined;
 
   const dateColumn = mapping.date!;
-  const amountColumns = mapping.amount === undefined ? [mapping.debit, mapping.credit] : [mapping.amount];
-  const amountCurrencies = new Map(amountColumns.flatMap((column) => {
-    if (column === undefined) return [];
-    const match = /(?:\(\s*([a-z]{3})\s*\)|\[\s*([a-z]{3})\s*\])\s*$/i.exec(header?.[column] ?? '');
-    const code = (match?.[1] ?? match?.[2])?.toUpperCase();
-    return code && !amountHeaderAnnotations.has(code) ? [[column, code]] as const : [];
-  }));
-  const commonAmountCode = amountCurrencies.values().next().value;
+  const amountColumns = (mapping.amount === undefined ? [mapping.debit, mapping.credit] : [mapping.amount])
+    .flatMap((column) => column === undefined ? [] : [{ column, labels: amountHeaderCurrencies(header?.[column] ?? '') }]);
+  const commonAmountCode = amountColumns[0]?.labels[0];
   const declaredCurrency = commonAmountCode && currencyCodes.has(commonAmountCode) &&
-    amountCurrencies.size === amountColumns.filter((column) => column !== undefined).length &&
-    new Set(amountCurrencies.values()).size === 1 ? commonAmountCode : undefined;
+    amountColumns.every(({ labels }) => labels.length === 1 && labels[0] === commonAmountCode) ? commonAmountCode : undefined;
   const destinationCurrency = options.currency?.trim().toUpperCase();
   const read = (cells: readonly string[], column: number | undefined) =>
     column === undefined ? '' : (cells[column] ?? '').trim();
   function currencyProblem(cells: readonly string[], format?: CsvAmountFormat) {
     const currency = read(cells, mapping.currency).toUpperCase();
     if (currency && !currencyCodes.has(currency)) return `Unknown row currency (${currency})`;
-    const activeColumns = amountColumns.flatMap((column) => {
-      if (column === undefined) return [];
+    const activeColumns = amountColumns.flatMap(({ column, labels }) => {
       const value = read(cells, column);
       if (!value || (format ? parseCsvAmount(value, format) === 0
         : parseCsvAmount(value, 'decimal-point') === 0 || parseCsvAmount(value, 'decimal-comma') === 0)) return [];
-      return [{ value, code: amountCurrencies.get(column) }];
+      return [{ labels, value }];
     });
-    const usedCurrencies = new Set(activeColumns.flatMap(({ code }) => code ? [code] : []));
-    if (usedCurrencies.size > 1) return 'This row combines amount columns with different currencies';
-    const headerCurrency = usedCurrencies.values().next().value;
-    if (headerCurrency && !currencyCodes.has(headerCurrency)) return `Unknown currency label (${headerCurrency}) in the amount header`;
+    const usedCurrencies = [...new Set(activeColumns.flatMap(({ labels }) => labels))];
+    const unknownLabel = usedCurrencies.find((code) => !currencyCodes.has(code));
+    if (unknownLabel) return `Unknown currency label (${unknownLabel}) in the amount header`;
+    if (activeColumns.some(({ labels }) => labels.length > 1)) return 'An amount header contains conflicting currencies';
+    if (usedCurrencies.length > 1) return 'This row combines amount columns with different currencies';
+    const [headerCurrency] = usedCurrencies;
     if (currency && headerCurrency && currency !== headerCurrency) {
       return `The amount header currency (${headerCurrency}) differs from the row currency (${currency})`;
     }
@@ -740,11 +762,7 @@ export function buildImportRows(
       return `Currency ${statementCurrency} does not match the destination account (${destinationCurrency})`;
     }
     const rowCurrency = statementCurrency || destinationCurrency;
-    const symbolCurrencies = { '€': 'EUR', '£': 'GBP', '¥': 'JPY CNY', '$': 'USD CAD AUD NZD SGD HKD MXN TWD ARS CLP COP' };
-    const symbols = activeColumns.flatMap(({ value }) => [...value].filter((symbol): symbol is keyof typeof symbolCurrencies =>
-      Object.hasOwn(symbolCurrencies, symbol),
-    ));
-    return rowCurrency && symbols.some((symbol) => !symbolCurrencies[symbol].split(' ').includes(rowCurrency))
+    return rowCurrency && activeColumns.some(({ value }) => currencySymbols(value).some((symbol) => !symbolCurrencies[symbol].split(' ').includes(rowCurrency)))
       ? 'Amount symbol does not match the destination currency' : null;
   }
 
@@ -759,9 +777,9 @@ export function buildImportRows(
   }
 
   function readDescription(cells: readonly string[]) {
-    const originalDescription = descriptionText(cells[mapping.originalDescription ?? -1] ?? '');
-    const statementName = names && mapping.description === names.display ? descriptionText(cells[names.name] ?? '') : '';
-    const description = descriptionText(cells[mapping.description!] ?? '') || statementName || originalDescription;
+    const originalDescription = sourceText(cells[mapping.originalDescription ?? -1] ?? '');
+    const statementName = names && mapping.description === names.display ? sourceText(cells[names.name] ?? '') : '';
+    const description = sourceText(cells[mapping.description!] ?? '') || statementName || originalDescription;
     return { description, originalDescription };
   }
 
@@ -820,7 +838,7 @@ export function buildImportRows(
   const dateOrder = options.dateOrder ?? detected ?? 'mdy';
   const dateOrderAssumed = options.dateOrder === undefined && detected === null;
   const detectedFormat = isMinteaExport ? 'decimal-point' : detectCsvAmountFormat(formatSamples.flatMap(({ cells }) =>
-    amountColumns.map((column) => column === undefined ? '' : cells[column] ?? ''),
+    amountColumns.map(({ column }) => cells[column] ?? ''),
   ));
   const amountFormat = isMinteaExport ? 'decimal-point' : options.amountFormat ?? detectedFormat ?? 'decimal-point';
   const amountFormatAssumed = !isMinteaExport && options.amountFormat === undefined && detectedFormat === null;
@@ -879,7 +897,7 @@ export function buildImportRows(
     }
 
     const transferCandidate = csvFlag(cells[linkedTransferColumn]) === true ||
-      categoryColumns.some((column) => transferCategories.has(categoryKey(read(cells, column))));
+      categoryColumns.some((column) => transferCategories.has(categoryKey(sourceText(cells[column] ?? ''))));
     rows.push({ line, date, description, amountCents, ...(hidden ? { hidden: true } : {}),
       ...(originalDescription ? { originalDescription } : {}), ...(transferCandidate ? { transferCandidate: true } : {}) });
     const fields = new Set<CsvSourceField>();
@@ -889,7 +907,7 @@ export function buildImportRows(
     }
     if (fields.size) fieldsByLine.set(line, fields);
     if (!transferCandidate && !splitParentIds.has(read(cells, idColumn).toLowerCase())) {
-      const category = categoryLabel(read(cells, reviewedCategoryColumn));
+      const category = categoryLabel(sourceText(cells[reviewedCategoryColumn ?? -1] ?? ''));
       if (category) categoryByLine.set(line, category);
     }
   });

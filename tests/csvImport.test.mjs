@@ -332,6 +332,31 @@ test('recognizes protected Mintea file text and refuses to combine different sou
   assert.match(buildImportRows(multi, detectColumns(multi[0])).problems[0].reason, /more than one account/);
 });
 
+test('Mintea account names and literal category names round-trip through spreadsheet escaping', () => {
+  const base = { date: '2026-01-15', currency: 'USD', amount_cents: -1200, parent_id: null, tags: [] };
+  const data = [
+    { ...base, id: 'purchase', description: '=Literal merchant', original_description: "'Statement",
+      account_id: 'checking', account: { name: '=Checking' }, category: { name: "'Shared" } },
+    { ...base, id: 'same-account', description: 'Another charge', account_id: 'checking', account: { name: '=Checking' },
+      category: { name: '\u200B=SUM(1)' } },
+    { ...base, id: 'other-account', description: 'Other', account_id: 'savings', account: { name: "  'Savings" } },
+  ];
+  const { grid, lines } = parseTransactionCsvFile(toCsv(data, transactionExportColumns()));
+  const mapping = detectColumns(grid[0]);
+  assert.deepEqual(csvSourceAccounts(grid, mapping).groups.map(({ value, label }) => [value, label]),
+    [['checking', '=Checking'], ['savings', "'Savings"]]);
+  const result = buildImportRows(grid, mapping, { lines, sourceAccountValue: 'checking', currency: 'USD' });
+  assert.deepEqual(result.rows[0], {
+    line: 2, date: '2026-01-15', description: '=Literal merchant', originalDescription: "'Statement", amountCents: -1200,
+  });
+  assert.deepEqual(result.sourceReview.categoryByLine, new Map([[2, "'Shared"]]));
+
+  const other = parseCsv("Date,Description,Amount,Category\n2026-01-15,'Shop,-12,''Shared");
+  const external = buildImportRows(other, detectColumns(other[0]));
+  assert.equal(external.rows[0].description, "'Shop");
+  assert.deepEqual(external.sourceReview.categoryByLine, new Map([[2, "''Shared"]]));
+});
+
 test('clearing a Mintea split parent reference cannot import the allocation as a second charge', () => {
   const base = { date: '2026-01-15', currency: 'CAD', account_id: 'checking', parent_id: null, tags: [] };
   const parent = { ...base, id: 'purchase', description: 'Market', amount_cents: -10000 };
@@ -387,6 +412,10 @@ test('conflicting Mintea amount and split evidence or repeated transaction IDs e
   const mappedLedger = buildImportRows(grid, { ...columns, amount: grid[0].indexOf('Ledger amount') }, options);
   assert.deepEqual(mappedLedger.rows, result.rows);
   assert.deepEqual(mappedLedger.problems, result.problems);
+
+  const aliased = [grid[0].map((heading) => heading === 'Hidden' ? 'Is Hidden' : heading), ...grid.slice(1)];
+  const aliasedResult = buildImportRows(aliased, detectColumns(aliased[0]), options);
+  assert.deepEqual(aliasedResult.problems, result.problems);
 });
 
 test('Mintea files reject duplicate identity columns while ordinary statements keep their existing mapping', () => {
@@ -678,6 +707,61 @@ test('row currency cannot override a conflicting explicit currency on the chosen
   const amountWithoutCurrency = buildImportRows(net, detectColumns(net[0]), { currency: 'CAD' });
   assert.equal(amountWithoutCurrency.declaredCurrency, undefined);
   assert.equal(amountWithoutCurrency.rows[0].amountCents, -1500);
+});
+
+test('explicit currency codes and symbols in mapped amount headings protect the ledger currency', () => {
+  for (const [header, currency] of [
+    ['Amount CAD', 'CAD'], ['EUR Amount', 'EUR'], ['Amount in CAD', 'CAD'], ['Amount (€)', 'EUR'], ['£ Amount', 'GBP'],
+  ]) {
+    const grid = parseCsv(`Date,Description,${header}\n2026-12-19,Market,-15.00\n2026-12-20,Refund,8.00`);
+    const mapping = detectColumns(grid[0]);
+    assert.equal(mapping.amount, 2);
+    const wrong = buildImportRows(grid, mapping, { currency: 'USD' });
+    assert.equal(wrong.declaredCurrency, currency);
+    assert.deepEqual(wrong.rows, []);
+    assert.ok(wrong.problems.every(({ reason }) => reason === `Currency ${currency} does not match the destination account (USD)`));
+    const right = buildImportRows(grid, mapping, { currency });
+    assert.deepEqual(right.rows.map(({ amountCents }) => amountCents), [-1500, 800]);
+  }
+
+  const conflicting = parseCsv('Date,Description,USD Amount (EUR)\n2026-12-19,Market,-15.00');
+  assert.deepEqual(buildImportRows(conflicting, detectColumns(conflicting[0]), { currency: 'USD' }).problems,
+    [{ line: 2, reason: 'An amount header contains conflicting currencies' }]);
+
+  const dollar = parseCsv('Date,Description,Amount ($)\n2026-12-19,Market,-15.00');
+  const columns = detectColumns(dollar[0]);
+  for (const currency of ['USD', 'CAD']) {
+    const approved = buildImportRows(dollar, columns, { currency });
+    assert.equal(approved.declaredCurrency, undefined);
+    assert.equal(approved.rows.length, 1);
+  }
+});
+
+test('only the used debit or credit heading constrains each currency', () => {
+  const grid = parseCsv('Date,Description,Debit CAD,Credit USD\n2026-12-19,Canadian purchase,15.00,0\n2026-12-20,US refund,0,8.00');
+  const mapping = detectColumns(grid[0]);
+  const usd = buildImportRows(grid, mapping, { currency: 'USD' });
+  assert.equal(usd.declaredCurrency, undefined);
+  assert.deepEqual(usd.rows.map(({ line, amountCents }) => [line, amountCents]), [[3, 800]]);
+  const cad = buildImportRows(grid, mapping, { currency: 'CAD' });
+  assert.deepEqual(cad.rows.map(({ line, amountCents }) => [line, amountCents]), [[2, -1500]]);
+});
+
+test('mapped CSV rows honor transaction currency and hidden flag aliases', () => {
+  const grid = parseCsv([
+    'Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Transaction Currency,Original Currency,Is Hidden',
+    '2026-12-19,Foreign purchase,Groceries,Checking,FOREIGN,,-15.00,,CAD,CAD,no',
+    '2026-12-20,Hidden refund,Groceries,Checking,REFUND,,8.00,,USD,CAD,yes',
+    '2026-12-21,Visible purchase,Groceries,Checking,VISIBLE,,-7.25,,USD,USD,false',
+  ].join('\n'));
+  const { currency, hidden, ...columns } = detectColumns(grid[0]);
+  assert.equal(currency, 8);
+  assert.equal(hidden, 10);
+  assert.deepEqual(suggestedCsvAmountSign(grid[0], columns), { source: 'Monarch Money', sign: 'positive-inflow' });
+  const result = buildImportRows(grid, columns, { currency: 'USD', amountSign: 'positive-inflow' });
+  assert.deepEqual(result.rows.map(({ line, amountCents, hidden }) => [line, amountCents, !!hidden]),
+    [[3, 800, true], [4, -725, false]]);
+  assert.deepEqual(result.problems, [{ line: 2, reason: 'Currency CAD does not match the destination account (USD)' }]);
 });
 
 test('amount header currencies work without Intl.supportedValuesOf', async () => {
