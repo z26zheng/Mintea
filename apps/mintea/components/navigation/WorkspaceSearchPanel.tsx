@@ -10,6 +10,7 @@ import { useTheme } from '../../lib/theme';
 import { moveWorkspaceResult, searchWorkspaceCommands, submittedSearchResult, type WorkspaceCommand } from '../../lib/workspaceCommands';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+const iconButton = `h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-100 ${focus}`;
 
 export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   visible: boolean;
@@ -22,6 +23,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   const desktop = Platform.OS === 'web' && width >= 640;
   const isWeb = Platform.OS === 'web';
   const field = useRef<TextInput>(null);
+  const list = useRef<ScrollView>(null);
   const id = useId();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -37,6 +39,20 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   function updateQuery(value: string) {
     setQuery(value);
     setActive(0);
+    // Start the new result set where Enter and the combobox selection start.
+    list.current?.scrollTo({ y: 0, animated: false });
+  }
+
+  function revealResult(commandId: string) {
+    const scroll = list.current;
+    const viewport: HTMLElement | undefined = scroll?.getScrollableNode();
+    const row = document.getElementById(`${id}-${commandId}`);
+    if (!scroll || !viewport || !row || !viewport.contains(row)) return;
+    const top = viewport.getBoundingClientRect().top;
+    const { top: rowTop, bottom: rowBottom, height: rowHeight } = row.getBoundingClientRect();
+    const offset = rowTop < top || rowHeight > viewport.clientHeight ? rowTop - top
+      : Math.max(0, rowBottom - (top + viewport.clientHeight));
+    if (offset !== 0) scroll.scrollTo({ y: Math.max(0, viewport.scrollTop + offset), animated: false });
   }
 
   const webInput = isWeb ? {
@@ -68,12 +84,11 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
               <View className="flex-row flex-wrap items-center justify-between gap-x-3">
                 <Text nativeID={`${id}-title`} accessibilityRole="header" aria-level={2}
                   className="min-w-0 flex-1 text-lg font-semibold tracking-tight text-ink-950 dark:text-ink-50">Search Mintea</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={close}
-                  className={`min-h-11 justify-center rounded-lg px-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
-                  <Ionicons name="close" color={colors.textMuted} size={22} accessible={false} />
+                <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={close} className={iconButton}>
+                  <Ionicons aria-hidden name="close" color={colors.textMuted} size={22} accessible={false} />
                 </Pressable>
               </View>
-              <View className="min-h-12 flex-row items-center gap-2 rounded-xl border border-ink-200 bg-ink-50 px-2.5 dark:border-ink-700 dark:bg-ink-950">
+              <View className="min-h-[48px] flex-row items-center gap-2 rounded-xl border border-ink-200 bg-ink-50 px-2.5 dark:border-ink-700 dark:bg-ink-950">
                 <Ionicons aria-hidden name="search-outline" size={19} color={colors.accent} accessible={false} />
                 <TextInput ref={field} inputMode="search" accessibilityLabel="Find pages and tasks" placeholder="Find pages and tasks"
                   placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} maxLength={100}
@@ -86,23 +101,24 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                   onKeyPress={(event) => {
                     if (!isWeb) return;
                     const key = event.nativeEvent as unknown as KeyboardEvent;
-                    if (key.isComposing || key.keyCode === 229) return;
+                    if (key.defaultPrevented || key.isComposing || key.keyCode === 229 || key.shiftKey || key.altKey || key.ctrlKey || key.metaKey) return;
                     if (key.key !== 'ArrowDown' && key.key !== 'ArrowUp') return;
-                    event.preventDefault();
                     const next = moveWorkspaceResult(active, key.key === 'ArrowDown' ? 1 : -1, results.length);
-                    if (next < 0) return;
+                    const command = results[next];
+                    if (!command) return;
+                    event.preventDefault();
                     setActive(next);
-                    document.getElementById(`${id}-${results[next]!.id}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                    revealResult(command.id);
                   }}
                   className="min-h-12 min-w-0 flex-1 rounded-lg px-1 py-2 text-base text-ink-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:text-ink-50 dark:focus-visible:ring-mint-300"
                 />
                 {query.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search"
-                  onPress={() => { updateQuery(''); field.current?.focus(); }} className={`h-11 w-11 items-center justify-center rounded-lg ${focus}`}>
-                  <Ionicons name="close-circle-outline" size={19} color={colors.textMuted} accessible={false} />
+                  onPress={() => { updateQuery(''); field.current?.focus(); }} className={iconButton}>
+                  <Ionicons aria-hidden name="close-circle-outline" size={19} color={colors.textMuted} accessible={false} />
                 </Pressable> : null}
               </View>
             </View>
-            <ScrollView className="min-h-0 flex-1" contentContainerClassName="gap-1 px-2 py-3 sm:px-3"
+            <ScrollView ref={list} className="min-h-0 flex-1" contentContainerClassName="gap-1 px-2 py-3 sm:px-3"
               keyboardShouldPersistTaps="always" keyboardDismissMode="on-drag">
               <Text accessibilityLiveRegion="polite" aria-live="polite"
                 className="px-3 pb-1 text-xs font-semibold text-ink-600 dark:text-ink-300">
@@ -115,7 +131,8 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                     {...(isWeb ? { role: 'option', 'aria-selected': active === index, tabIndex: -1 } as const : { accessibilityRole: 'button' } as const)}
                     accessibilityLabel={label} accessibilityHint={detail}
                     onPress={() => select(results[index]!)} className={`min-h-14 flex-row items-center gap-3 rounded-xl px-3 py-2 ${focus} ${
-                      isWeb && active === index ? 'bg-mint-50 dark:bg-mint-950' : 'hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800'
+                      isWeb && active === index ? 'bg-mint-50 active:bg-mint-100 dark:bg-mint-950 dark:active:bg-mint-900'
+                        : 'hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700'
                     }`}>
                     <View className="h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink-100 dark:bg-ink-800">
                       <Ionicons name={icon} size={18} color={colors.accent} accessible={false} />

@@ -665,16 +665,23 @@ test('search dismissal skips hidden launchers and leaves a newer focus or dialog
   assert.deepEqual(search.focusChanges, ['Overview Search', 'content']);
 });
 
-test('no workspace search results leave focus in the input and clear back to quick access', () => {
+function searchPanel(os = 'web') {
   const state = ['', 0];
   const selections = [];
+  const scrolls = [];
+  const rows = new Map();
+  const viewport = { scrollTop: 0, clientHeight: 112, getBoundingClientRect: () => ({ top: 100 }), contains: (row) => row?.isResult };
+  const scroll = { getScrollableNode: () => viewport, scrollTo: (position) => {
+    scrolls.push(position);
+    viewport.scrollTop = position.y;
+  } };
   let slot = 0;
   let focused = false;
   const element = (type, props) => ({ type, props });
   const { WorkspaceSearchPanel } = load('navigation/WorkspaceSearchPanel.tsx', {
     react: {
       useEffect() {}, useId: () => 'workspace', useMemo: (factory) => factory(),
-      useRef: () => ({ current: { focus: () => { focused = true; } } }),
+      useRef: (initial) => ({ current: initial }),
       useState() {
         const index = slot++;
         return [state[index], (value) => { state[index] = value; }];
@@ -682,7 +689,7 @@ test('no workspace search results leave focus in the input and clear back to qui
     },
     'react/jsx-runtime': { jsx: element, jsxs: element },
     'react-native': {
-      Platform: { OS: 'web' }, useWindowDimensions: () => ({ width: 390, height: 700 }),
+      Platform: { OS: os }, useWindowDimensions: () => ({ width: os === 'web' ? 1280 : 320, height: 700 }),
       KeyboardAvoidingView: 'KeyboardAvoidingView', ScrollView: 'ScrollView', Text: 'Text',
       Pressable: 'Pressable', TextInput: 'TextInput', View: 'View',
     },
@@ -691,34 +698,119 @@ test('no workspace search results leave focus in the input and clear back to qui
     '../SceneModal': { SceneModal: 'SceneModal' },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/workspaceCommands': workspaceCommands,
-  });
+  }, { getElementById: (id) => rows.get(id) });
   function render() {
     slot = 0;
+    rows.clear();
     const elements = [];
     function visit(node) {
       if (Array.isArray(node)) return node.forEach(visit);
       if (!node?.props) return;
       elements.push(node);
+      if (node.type === 'TextInput') node.props.ref.current = { focus: () => { focused = true; } };
+      if (node.type === 'ScrollView') node.props.ref.current = scroll;
+      if (node.props.role === 'option') {
+        const offset = 20 + rows.size * 56;
+        rows.set(node.props.nativeID, { isResult: true, getBoundingClientRect: () => {
+          const top = 100 + offset - viewport.scrollTop;
+          return { top, bottom: top + 56, height: 56 };
+        } });
+      }
       visit(node.props.children);
     }
     visit(WorkspaceSearchPanel({ visible: true, close() {}, dismissed() {}, select: (command) => selections.push(command) }));
-    return elements;
+    return {
+      elements, input: elements.find(({ type }) => type === 'TextInput').props,
+      button: (label) => elements.find(({ props }) => props.accessibilityLabel === label)?.props,
+      options: elements.filter(({ props }) => props.role === 'option').map(({ props }) => props.nativeID),
+    };
   }
-  const input = (elements) => elements.find(({ type }) => type === 'TextInput').props;
-  input(render()).onChangeText('zebra unknown task');
-  const empty = render();
-  assert.equal(input(empty)['aria-expanded'], false);
-  assert.equal(input(empty)['aria-activedescendant'], undefined);
-  assert.equal(empty.some(({ props }) => props.role === 'listbox'), false);
-  assert.ok(empty.some(({ props }) => props['aria-live'] === 'polite' && props.children === 'No matching pages or tasks'));
-  input(empty).onSubmitEditing({ nativeEvent: { text: 'zebra unknown task' } });
-  assert.deepEqual(selections, []);
+  function key(input, key, options = {}) {
+    let prevented = false;
+    input.onKeyPress({ nativeEvent: { key, ...options }, preventDefault: () => { prevented = true; } });
+    return prevented;
+  }
+  return { render, key, viewport, scrolls, selections, get focused() { return focused; } };
+}
 
-  empty.find(({ props }) => props.accessibilityLabel === 'Clear search').props.onPress();
-  assert.equal(focused, true);
-  const quick = render();
-  assert.equal(input(quick)['aria-expanded'], true);
-  assert.ok(quick.some(({ props }) => props.role === 'option' && props.accessibilityLabel === 'Sign out or switch account'));
+test('no workspace search results leave focus in the input and clear back to quick access', () => {
+  const panel = searchPanel();
+  panel.render().input.onChangeText('zebra unknown task');
+  const empty = panel.render();
+  assert.equal(empty.input['aria-expanded'], false);
+  assert.equal(empty.input['aria-activedescendant'], undefined);
+  assert.equal(empty.elements.some(({ props }) => props.role === 'listbox'), false);
+  assert.ok(empty.elements.some(({ props }) => props['aria-live'] === 'polite' && props.children === 'No matching pages or tasks'));
+  assert.equal(panel.key(empty.input, 'ArrowDown'), false);
+  empty.input.onSubmitEditing({ nativeEvent: { text: 'zebra unknown task' } });
+  assert.deepEqual(panel.selections, []);
+
+  empty.button('Clear search').onPress();
+  assert.equal(panel.focused, true);
+  const quick = panel.render();
+  assert.equal(quick.input['aria-expanded'], true);
+  assert.equal(quick.button('Sign out or switch account').role, 'option');
+});
+
+test('workspace search keeps arrow navigation inside the results and resets scrolling on query edits', () => {
+  const panel = searchPanel();
+  const first = panel.render();
+  assert.equal(first.input['aria-activedescendant'], first.options[0]);
+  assert.equal(panel.key(first.input, 'ArrowDown'), true);
+  const second = panel.render();
+  assert.equal(second.input['aria-activedescendant'], first.options[1]);
+  assert.deepEqual(panel.scrolls, [{ y: 20, animated: false }]);
+
+  for (const options of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true },
+    { defaultPrevented: true }, { isComposing: true }, { keyCode: 229 }]) {
+    assert.equal(panel.key(second.input, 'ArrowUp', options), false);
+  }
+  assert.equal(panel.render().input['aria-activedescendant'], first.options[1]);
+  assert.equal(panel.key(second.input, 'ArrowUp'), true);
+  assert.equal(panel.scrolls.length, 1);
+  assert.equal(panel.key(panel.render().input, 'ArrowUp'), true);
+  const last = panel.render();
+  assert.equal(last.input['aria-activedescendant'], first.options.at(-1));
+  assert.deepEqual(panel.scrolls.at(-1), { y: 20 + 56 * first.options.length - panel.viewport.clientHeight, animated: false });
+  assert.equal(panel.key(last.input, 'ArrowDown'), true);
+  assert.deepEqual(panel.scrolls.at(-1), { y: 20, animated: false });
+
+  panel.render().input.onChangeText('bank');
+  assert.deepEqual(panel.scrolls.at(-1), { y: 0, animated: false });
+  const filtered = panel.render();
+  assert.equal(filtered.input['aria-activedescendant'], filtered.options[0]);
+  filtered.input.onSubmitEditing({ nativeEvent: { text: 'bank' } });
+  assert.equal(panel.selections[0].id, workspaceCommands.searchWorkspaceCommands('bank')[0].id);
+});
+
+test('workspace search keeps the title visible when a result is taller than the available scroll area', () => {
+  const panel = searchPanel();
+  panel.viewport.clientHeight = 36;
+  const first = panel.render();
+  assert.equal(panel.key(first.input, 'ArrowDown'), true);
+  assert.deepEqual(panel.scrolls, [{ y: 76, animated: false }]);
+  assert.equal(panel.render().input['aria-activedescendant'], first.options[1]);
+});
+
+test('compact native search resets a scrolled list and offers equally sized touch controls', () => {
+  for (const os of ['ios', 'android']) {
+    const panel = searchPanel(os);
+    panel.viewport.scrollTop = 180;
+    panel.render().input.onChangeText('bank');
+    const filtered = panel.render();
+    const clear = filtered.button('Clear search');
+    const close = filtered.button('Close search');
+    assert.deepEqual(panel.scrolls, [{ y: 0, animated: false }]);
+    assert.equal(close.className, clear.className);
+    assert.match(close.className, /\bh-\[44px\] w-\[44px\]/);
+    assert.match(close.className, /\bactive:bg-ink-200\b/);
+    assert.match(close.className, /web:motion-safe:transition-colors/);
+    panel.viewport.scrollTop = 100;
+    clear.onPress();
+    assert.equal(panel.focused, true);
+    assert.equal(panel.viewport.scrollTop, 0);
+    assert.equal(panel.render().button('Clear search'), undefined);
+  }
 });
 
 test('an access check clears workspace search and discards an interrupted selection', () => {
