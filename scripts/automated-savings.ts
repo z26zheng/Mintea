@@ -17,6 +17,8 @@ const usage = [
   '         --checking UUID --savings UUID --checking-funding UUID --savings-funding UUID [--check]',
   '  revoke --household UUID --owner UUID --customer UUID --attestation UUID',
   '  run --provider dwolla-sandbox|simulator',
+  '  review',
+  '  resolve --occurrence UUID --evidence UUID --resolution no-transfer|returned|recheck --confirm-provider-evidence',
 ].join('\n');
 
 function requireEnv(env: Environment, name: string): string {
@@ -47,6 +49,21 @@ function parseOperatorArgs(args: string[]) {
       const { values } = parseArgs({ args: rest, options: { provider: { type: 'string' } } });
       if (values.provider !== 'dwolla-sandbox' && values.provider !== 'simulator') throw new Error();
       return { command, provider: values.provider } as const;
+    }
+    if (command === 'review') {
+      if (rest.length) throw new Error();
+      return { command } as const;
+    }
+    if (command === 'resolve') {
+      const { values } = parseArgs({ args: rest, options: {
+        occurrence: { type: 'string' }, evidence: { type: 'string' }, resolution: { type: 'string' },
+        'confirm-provider-evidence': { type: 'boolean' },
+      } });
+      const { occurrence, evidence, resolution } = values;
+      if (!occurrence || !uuid.test(occurrence) || !evidence || !uuid.test(evidence) ||
+          (resolution !== 'no-transfer' && resolution !== 'returned' && resolution !== 'recheck') ||
+          values['confirm-provider-evidence'] !== true) throw new Error();
+      return { command, occurrence: occurrence.toLowerCase(), evidence: evidence.toLowerCase(), resolution } as const;
     }
     if (command !== 'attest' && command !== 'enroll' && command !== 'revoke') throw new Error();
     const base = {
@@ -141,6 +158,34 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
 
   async function verify(name: string, body: object, failure: string): Promise<void> {
     if (await call('/rest/v1/rpc/' + name, body, failure) !== true) throw new OperatorError(failure);
+  }
+
+  if (options.command === 'review') {
+    const failure = 'Could not load the Sandbox savings recovery queue.';
+    const data = await call('/rest/v1/rpc/automated_savings_review_queue', {}, failure);
+    if (!Array.isArray(data) || data.length > 50) throw new OperatorError(failure);
+    return JSON.stringify(data.map((row) => {
+      if (!row || typeof row !== 'object' || !uuid.test(row.occurrence_id) ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(row.due_on) || !['submitting', 'pending', 'unknown'].includes(row.status) ||
+          typeof row.verified_provider_id !== 'boolean' || typeof row.operator_review_required !== 'boolean' ||
+          (row.next_check_at !== null && (typeof row.next_check_at !== 'string' || !Number.isFinite(Date.parse(row.next_check_at))))) {
+        throw new OperatorError(failure);
+      }
+      return {
+        occurrence: row.occurrence_id, scheduledOn: row.due_on, status: row.status,
+        providerIdVerified: row.verified_provider_id, requiresReview: row.operator_review_required, nextCheck: row.next_check_at,
+      };
+    }));
+  }
+
+  if (options.command === 'resolve') {
+    await verify('record_automated_savings_recovery', {
+      p_occurrence_id: options.occurrence, p_evidence_id: options.evidence,
+      p_resolution: options.resolution, p_provider_evidence_confirmed: true,
+    }, 'Could not record provider evidence. Review the current Sandbox outcome and whether another worker is checking it.');
+    return options.resolution === 'recheck'
+      ? 'Provider evidence recorded. The next worker invocation will recheck the existing transfer.'
+      : 'Provider evidence recorded. The occurrence is closed.';
   }
 
   if (options.command === 'revoke') {

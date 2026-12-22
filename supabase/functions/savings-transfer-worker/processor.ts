@@ -30,6 +30,8 @@ export type ProcessorObservation = {
   transferId: string | null;
   /** Positive evidence of inconsistent financial state, rather than an unavailable lookup. */
   requiresReview?: boolean;
+  /** The verified debit identifies a linked credit leg. */
+  linkedCreditSeen?: boolean;
 };
 
 export interface TransferProcessor {
@@ -37,8 +39,8 @@ export interface TransferProcessor {
   readAvailability(intent: TransferIntent): Promise<SourceAvailability | null>;
 
   /** A single idempotent submission between the two verified funding sources. */
-  submit(intent: TransferIntent, authorizeBy?: string): Promise<ProcessorObservation>;
+  submit(intent: TransferIntent, authorizeBy?: string, minimumObservedAt?: string): Promise<ProcessorObservation>;
 
   /** Read-only reconciliation, including recovery by occurrence ID after a timeout. */
-  lookup(intent: TransferIntent, providerTransferId: string | null): Promise<ProcessorObservation>;
+  lookup(intent: TransferIntent, providerTransferId: string | null, providerIdVerified?: boolean): Promise<ProcessorObservation>;
 }

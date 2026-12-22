@@ -125,7 +125,8 @@ const store = (db) => ({
   authorize: (work, balance) => rpc(db, 'authorize_automated_savings_submission',
     work.intent.id, work.leaseToken, balance?.availableCents ?? null, balance?.observedAt ?? null),
   observe: (work, observation) => rpc(db, 'record_automated_savings_observation',
-    work.intent.id, work.leaseToken, observation.state, observation.transferId, observation.requiresReview === true),
+    work.intent.id, work.leaseToken, observation.state, observation.transferId, observation.requiresReview === true,
+    observation.linkedCreditSeen === true),
 });
 
 async function work(db, load = (item) => simulator(db, item), provider = 'simulator') {
@@ -327,23 +328,26 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     await setDue(db, rule.id);
 
     let writes = 0;
-    let next = { state: 'unknown', transferId: null };
+    let next = { state: 'pending', transferId: 'synthetic-debit', linkedCreditSeen: true };
+    let legacyLocator = true;
     const processor = () => ({
       readAvailability: async () => ({ availableCents: 50000, observedAt: new Date().toISOString() }),
       submit: async (_intent, authorizeBy) => {
         assert.ok(Date.parse(authorizeBy) > Date.now());
         assert.ok(Date.parse(authorizeBy) <= Date.now() + 45000);
         writes += 1;
-        return { state: 'settled', transferId: 'synthetic-debit' };
+        return { state: 'unknown', transferId: null };
       },
-      lookup: async (_intent, transferId) => {
-        assert.equal(transferId, 'synthetic-debit');
+      lookup: async (_intent, transferId, verified) => {
+        assert.equal(transferId, legacyLocator ? 'old-location-hint' : 'synthetic-debit');
+        assert.equal(verified, !legacyLocator);
         return next;
       },
     });
     const state = async () => {
       const { rows: [entry] } = await db.query(
-        'select status, check_after is not null as monitored from automated_savings_occurrences where rule_id = $1', [rule.id]);
+        `select status, check_after is not null as monitored, review_required, provider_id_verified
+          from automated_savings_occurrences where rule_id = $1`, [rule.id]);
       return entry;
     };
     async function checkAgain() {
@@ -352,7 +356,22 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     }
 
     assert.equal((await work(db, processor, provider)).submitted, 1);
-    assert.deepEqual(await state(), { status: 'settled', monitored: true });
+    await db.query(`update automated_savings_occurrences set provider_transfer_id = 'old-location-hint' where rule_id = $1`, [rule.id]);
+    await checkAgain();
+    legacyLocator = false;
+    assert.deepEqual(await state(), { status: 'pending', monitored: true, review_required: false, provider_id_verified: true });
+    // A cached debit-only return cannot erase a credit leg already observed.
+    next = { state: 'returned', transferId: 'synthetic-debit' };
+    await checkAgain();
+    const underReview = { status: 'unknown', monitored: false, review_required: true, provider_id_verified: true };
+    assert.deepEqual(await state(), underReview);
+    const { rows: [linkedReview] } = await db.query('select * from automated_savings_review_queue()');
+    const recheckEvidence = '00000000-bbbb-4000-8000-000000000008';
+    assert.equal(await operator('record_automated_savings_recovery', linkedReview.occurrence_id, recheckEvidence, 'recheck', true), true);
+    next = { state: 'settled', transferId: 'synthetic-debit' };
+    await checkAgain();
+    const settled = { status: 'settled', monitored: true, review_required: false, provider_id_verified: true };
+    assert.deepEqual(await state(), settled);
     assert.equal(await operator('revoke_automated_savings_sandbox_enrollment', ...proof), true);
     assert.equal(await operator('check_automated_savings_customer_attestation', ...proof), false);
     const stopped = await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id));
@@ -360,15 +379,31 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     assert.equal(stopped.rule.ready, false);
     // Revoking the connector cannot remove the obligation to finish already
     // authorized observations, including after a previously seen settlement.
+    next = { state: 'unknown', transferId: null };
     await checkAgain();
-    assert.deepEqual(await state(), { status: 'settled', monitored: true });
+    assert.deepEqual(await state(), settled);
     next = { state: 'unknown', transferId: 'synthetic-debit', requiresReview: true };
     await checkAgain();
-    assert.deepEqual(await state(), { status: 'unknown', monitored: true });
+    assert.deepEqual(await state(), underReview);
     assert.equal(await rpc(db, 'automated_savings_deletion_blocked', alice), true);
-    next = { state: 'returned', transferId: 'synthetic-debit' };
+    const { rows: [reviewItem] } = await db.query('select * from automated_savings_review_queue()');
+    const reviewHistory = await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id));
+    assert.equal(reviewHistory.history[0].requiresReview, true);
+    assert.equal(JSON.stringify(reviewHistory).includes('synthetic-debit'), false);
+    const evidence = '00000000-bbbb-4000-8000-000000000007';
+    // A late, nominally successful read cannot overwrite the known conflict.
+    next = { state: 'settled', transferId: 'synthetic-debit' };
     await checkAgain();
-    assert.deepEqual(await state(), { status: 'returned', monitored: false });
+    assert.deepEqual(await state(), underReview);
+    assert.equal(await operator('record_automated_savings_recovery', reviewItem.occurrence_id, evidence, 'no-transfer', true), false);
+    await assert.rejects(operator('record_automated_savings_recovery', reviewItem.occurrence_id, evidence, 'returned', false),
+      { code: '22023' });
+    await assert.rejects(asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'record_automated_savings_recovery', reviewItem.occurrence_id, evidence, 'returned', true)), { code: '42501' });
+    assert.equal(await operator('record_automated_savings_recovery', reviewItem.occurrence_id, evidence, 'returned', true), true);
+    assert.equal(await operator('record_automated_savings_recovery', reviewItem.occurrence_id, evidence, 'returned', true), true);
+    assert.deepEqual(await state(), { status: 'returned', monitored: false, review_required: false, provider_id_verified: true });
+    assert.equal(await rpc(db, 'automated_savings_deletion_blocked', alice), false);
     assert.equal(writes, 1);
     await assert.rejects(operator('record_automated_savings_customer_attestation', ...proof, true), { code: '40001' });
     const renewal = [household, alice, customer, '00000000-bbbb-4000-8000-000000000006'];
@@ -401,4 +436,50 @@ test('a worker returning after its dispatch deadline makes no provider write', a
   assert.deepEqual(observed, { state: 'failed', transferId: null });
   assert.equal(result.skipped, 1);
   assert.equal(result.submitted, 0);
+});
+
+test('Expired leases, a paused schedule, and a lost worker cannot create another debit or extend the cap', async () => {
+  await withDatabase(async (db, household) => {
+    const source = await seedAccount(db, household, 'Test checking', 'checking', alice, 50000);
+    const destination = await seedAccount(db, household, 'Test savings', 'savings', alice, 1000);
+    const goal = await privateGoal(db, destination, 'shutdown');
+    await enableProgram(db, household);
+    const offer = await asRole(db, 'authenticated', alice, () => preview(db, household, goal, source, { cap: 5000 }));
+    const rule = await asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'activate_automated_savings', household, goal.id, offer.id, 1, true));
+    const paused = await asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'change_automated_savings', household, goal.id, rule.id, rule.revision, 'pause'));
+
+    await setDue(db, rule.id, 14);
+    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 0, skipped: 0, uncertain: 0 });
+    const resumed = await asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'change_automated_savings', household, goal.id, rule.id, paused.revision, 'resume'));
+    assert.ok(resumed.nextOn > new Date().toISOString().slice(0, 10));
+    const { rows: skipped } = await db.query('select status, reason from automated_savings_occurrences where rule_id = $1', [rule.id]);
+    assert.deepEqual(skipped, Array.from({ length: 3 }, () => ({ status: 'skipped', reason: 'inactive' })));
+
+    // Advance the synthetic clock to the next run without changing the
+    // real clock. The direct fixture edits never reach the product or ledger.
+    await db.query(`delete from automated_savings_occurrences where rule_id = $1 and due_on = current_date`, [rule.id]);
+    await db.query(`update automated_savings_rules set next_due_on = current_date where id = $1`, [rule.id]);
+    const pipeline = store(db);
+    assert.equal(await pipeline.stage('simulator'), 1);
+    const firstClaim = await pipeline.claim('simulator');
+    assert.equal(await pipeline.claim('simulator'), null);
+    await db.query(`update automated_savings_occurrences set lease_until = now() - interval '1 second' where id = $1`, [firstClaim.intent.id]);
+    const replacement = await pipeline.claim('simulator');
+    assert.notEqual(firstClaim.leaseToken, replacement.leaseToken);
+    const availability = await simulator(db, replacement).readAvailability();
+    assert.equal(await pipeline.authorize(firstClaim, availability), null);
+    assert.ok(await pipeline.authorize(replacement, availability));
+
+    // Simulate a worker termination right after database authorization.
+    // The new claim must reconcile rather than invoke submit.
+    await db.query(`update automated_savings_occurrences set lease_until = now() - interval '1 second' where id = $1`, [firstClaim.intent.id]);
+    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0 });
+    const { rows: [finished] } = await db.query(`select status, committed_cents::int, reason
+      from automated_savings_rules where id = $1`, [rule.id]);
+    assert.deepEqual(finished, { status: 'completed', committed_cents: 5000, reason: 'cap' });
+    assert.equal((await db.query('select * from automated_savings_simulator_entries')).rows.length, 0);
+  });
 });

@@ -11,6 +11,7 @@ export type TransferWork = {
   checkAvailability: boolean;
   leaseToken: string;
   providerTransferId: string | null;
+  providerIdVerified?: boolean;
   intent: TransferIntent;
 };
 
@@ -26,7 +27,8 @@ const observationStates: ReadonlySet<string> = new Set(['pending', 'settled', 'f
 
 function readAvailability(value: SourceAvailability | null): SourceAvailability | null {
   if (value && Number.isSafeInteger(value.availableCents) && value.availableCents >= 0 &&
-      value.availableCents <= 1_000_000_000_000 && Number.isFinite(Date.parse(value.observedAt))) {
+      value.availableCents <= 1_000_000_000_000 && typeof value.observedAt === 'string' &&
+      Number.isFinite(Date.parse(value.observedAt))) {
     return value;
   }
   return null;
@@ -34,7 +36,8 @@ function readAvailability(value: SourceAvailability | null): SourceAvailability 
 
 function readObservation(value: ProcessorObservation): ProcessorObservation {
   if (!value || !observationStates.has(value.state)) return unknownObservation;
-  if (value.transferId !== null && !/^[a-zA-Z0-9_-]{1,256}$/.test(value.transferId)) {
+  if (value.transferId !== null &&
+      (typeof value.transferId !== 'string' || !/^[a-zA-Z0-9_-]{1,256}$/.test(value.transferId))) {
     return unknownObservation;
   }
   return value;
@@ -54,8 +57,8 @@ export async function runSavingsWorker(
     if (work.intent.provider !== provider) throw new Error('Savings processor routing did not match the claim.');
     const processor = loadProcessor(work);
     let authorizeBy: string | undefined;
+    let availability: SourceAvailability | null = null;
     if (work.kind === 'evaluate') {
-      let availability = null;
       try {
         if (work.checkAvailability) availability = readAvailability(await processor.readAvailability(work.intent));
       } catch {
@@ -73,10 +76,10 @@ export async function runSavingsWorker(
     let observation = unknownObservation;
     try {
       if (work.kind === 'reconcile') {
-        observation = readObservation(await processor.lookup(work.intent, work.providerTransferId));
+        observation = readObservation(await processor.lookup(work.intent, work.providerTransferId, work.providerIdVerified));
       } else if (authorizeBy && Date.parse(authorizeBy) > Date.now()) {
         counts.submitted += 1;
-        observation = readObservation(await processor.submit(work.intent, authorizeBy));
+        observation = readObservation(await processor.submit(work.intent, authorizeBy, availability?.observedAt));
       } else {
         // No mutating call was attempted before this dispatch window expired.
         counts.skipped += 1;

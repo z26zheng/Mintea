@@ -66,6 +66,7 @@ Deno.serve(handler(async (request) => {
       p_id: work.intent.id, p_lease: work.leaseToken,
       p_status: observation.state, p_transfer_id: observation.transferId,
       p_requires_review: observation.requiresReview === true,
+      p_linked_credit_seen: observation.linkedCreditSeen === true,
     }),
   };
 

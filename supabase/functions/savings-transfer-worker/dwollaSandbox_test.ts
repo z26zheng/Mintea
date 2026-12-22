@@ -106,7 +106,7 @@ function mock(changes: Record<string, unknown> = {}, now: () => number = () => D
 Deno.test('Dwolla verifies two distinct same-customer banks and the available reserve before a cent-exact submission', async () => {
   const { processor, calls, violations, posts } = mock();
   equal(await processor.readAvailability(intent), { availableCents: 2807, observedAt: instant });
-  equal(await processor.submit(intent, authorizeBy), { state: 'pending', transferId: uuid(5) });
+  equal(await processor.submit(intent, authorizeBy, instant), { state: 'pending', transferId: uuid(5), linkedCreditSeen: true });
   equal(violations, []);
   equal(calls[0].init.body, 'grant_type=client_credentials');
   equal(posts().length, 1);
@@ -138,7 +138,7 @@ Deno.test('Malformed, overlapping, oversized and live intents cannot reach any H
   ) {
     const invalid = { ...intent, ...patch } as TransferIntent;
     equal(await processor.readAvailability(invalid), null);
-    equal(await processor.submit(invalid, authorizeBy), { state: 'unknown', transferId: null });
+    equal(await processor.submit(invalid, authorizeBy, instant), { state: 'unknown', transferId: null });
     equal(await processor.lookup(invalid, null), { state: 'unknown', transferId: null });
   }
   equal(await processor.lookup(intent, 'unexpected'), { state: 'unknown', transferId: null });
@@ -175,7 +175,7 @@ Deno.test('Unverified, revoked, duplicate and substituted banks fail closed befo
   ) {
     const { processor, posts, violations } = mock(patch);
     equal(await processor.readAvailability(intent), null);
-    equal(await processor.submit(intent, authorizeBy), { state: 'failed', transferId: null });
+    equal(await processor.submit(intent, authorizeBy, instant), { state: 'failed', transferId: null });
     equal(posts(), []);
     equal(violations, []);
   }
@@ -183,19 +183,19 @@ Deno.test('Unverified, revoked, duplicate and substituted banks fail closed befo
 Deno.test('Stale, future, missing, impossible or malformed available balances and a one-cent reserve gap block submission', async () => {
   for (
     const fields of [
-      ...['2026-12-19T15:14:59.999Z', '2026-12-19T15:20:00.001Z', '2026-12-19T15:19:60Z', '2026-12-19', 'bad'].map(
+      ...['2026-12-19T15:14:59.999Z', '2026-12-19T15:19:59Z', '2026-12-19T15:20:00.001Z', '2026-12-19T15:19:60Z', '2026-12-19', 'bad'].map(
         (lastUpdated) => ({ lastUpdated }),
       ),
       { _links: { ...available._links, 'funding-source': item(bank(4)) } },
       { available: null },
       { available: { currency: 'CAD', value: '30.00' } },
-      ...['28.06', '28.070', '-50', 'NaN', '2e3', '1,000.00', 40].map((value) => ({
+      ...['28.06', '28.070', '10000000000.01', '-50', 'NaN', '2e3', '1,000.00', 40].map((value) => ({
         available: { currency: 'USD', value },
       })),
     ]
   ) {
     const { processor, posts } = mock({ [bank(3) + '/balance']: { ...available, ...fields } });
-    equal(await processor.submit(intent, authorizeBy), { state: 'failed', transferId: null });
+    equal(await processor.submit(intent, authorizeBy, instant), { state: 'failed', transferId: null });
     equal(posts(), []);
   }
 });
@@ -211,7 +211,7 @@ Deno.test('Ambiguous POST, redirects or foreign resource URLs require read-only 
     ]
   ) {
     const { processor, posts, violations } = mock({ '/transfers': result });
-    equal(await processor.submit(intent, authorizeBy), { state: 'unknown', transferId: null });
+    equal(await processor.submit(intent, authorizeBy, instant), { state: 'unknown', transferId: null });
     equal(await processor.lookup(intent, null), { state: 'settled', transferId: uuid(5) });
     equal(posts().length, 1);
     equal(violations, []);
@@ -239,12 +239,12 @@ Deno.test('Reconciliation rejects conflicting, duplicate, unbound, incorrectly p
 Deno.test('Only reciprocal processed legs for the authorized amount, currency, customer and banks can settle', async () => {
   const debitOnly = { self: item(leg(5)), source: item(bank(3)), destination: item(customer) };
   for (
-    const [status, changes] of [
+    const [status, changes, linkedCreditSeen] of [
       ['settled', {}],
       ['settled', { [leg(6)]: { ...second, correlationId: undefined } }],
       ['pending', { [leg(5)]: { ...first, status: 'pending', _links: debitOnly } }],
       ['pending', { [leg(5)]: { ...first, _links: debitOnly } }],
-      ['pending', { [leg(6)]: { ...second, status: 'pending' } }],
+      ['pending', { [leg(6)]: { ...second, status: 'pending' } }, true],
       ['failed', { [leg(5)]: { ...first, status: 'cancelled', _links: debitOnly } }],
       ['returned', { [leg(5)]: { ...first, status: 'failed', _links: debitOnly } }],
       ['unknown', {
@@ -272,7 +272,9 @@ Deno.test('Only reciprocal processed legs for the authorized amount, currency, c
     ] as const
   ) {
     const { processor, posts, violations } = mock(changes);
-    equal(await processor.lookup(intent, uuid(5)), { state: status, transferId: uuid(5) });
+    equal(await processor.lookup(intent, uuid(5)), {
+      state: status, transferId: uuid(5), ...(linkedCreditSeen ? { linkedCreditSeen } : {}),
+    });
     equal(violations, []);
     equal(posts(), []);
   }
@@ -282,12 +284,12 @@ Deno.test('Submission authorization must still be valid after verification finis
   const refused = { state: 'failed', transferId: null };
   const { processor, calls } = mock();
   for (const expiry of [undefined, instant, 'bad', '2026-12-20', '2026-12-19T15:19:59Z']) {
-    equal(await processor.submit(intent, expiry), refused);
+    equal(await processor.submit(intent, expiry, instant), refused);
   }
   equal(calls, []);
   let tick = 0;
   const delayed = mock({}, () => Date.parse(++tick <= 2 ? instant : authorizeBy));
-  equal(await delayed.processor.submit(intent, authorizeBy), refused);
+  equal(await delayed.processor.submit(intent, authorizeBy, instant), refused);
   equal(delayed.posts(), []);
   equal(delayed.calls.some((c) => c.path.endsWith('/balance')), true);
 });
@@ -304,4 +306,16 @@ Deno.test('A failed linked leg requires review even after initial settlement', a
       equal(posts(), []);
     }
   }
+});
+
+Deno.test('An unbound Location is never treated as the known debit and legacy hints are repaired by correlation', async () => {
+  const foreign = mock({
+    '/transfers': response(origin + leg(9)),
+    [leg(9)]: { ...first, id: uuid(9), correlationId: uuid(11) },
+  });
+  equal(await foreign.processor.submit(intent, authorizeBy, instant), { state: 'unknown', transferId: null });
+  equal(await foreign.processor.lookup(intent, uuid(9), false), { state: 'settled', transferId: uuid(5) });
+  equal(foreign.posts().length, 1);
+  equal(foreign.calls.filter(({ path }) => path === leg(9)).length, 1);
+  equal(foreign.violations, []);
 });

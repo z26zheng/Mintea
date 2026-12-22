@@ -58,19 +58,26 @@ continues for settled Sandbox records while the goal exists.
   transfers, remaining cap, and a source availability observation no older
   than five minutes. The dispatch window closes no later than the occurrence's
   local midnight. A worker heartbeat older than fifteen minutes makes the
-  workspace unavailable for enrollment.
+  workspace unavailable for enrollment. Before submission, Dwolla Sandbox
+  verifies availability again using a reading at least as recent as the one
+  that authorized the attempt.
 - A consumed authorization transitions the occurrence to reconciliation.
   The occurrence UUID stays the processor correlation and idempotency key.
   After a timeout, later ticks make read-only status calls. The rule cap counts
   authorizations, including returns and unresolved attempts. A pending or
   ambiguous result blocks another run from the same checking account until it
-  is resolved.
+  is resolved. The worker rechecks ordinary pending outcomes every five
+  minutes and backs off repeated unresolved lookups up to six hours.
 - The simulator stores its test debits, holds, credits and returns in dedicated
   tables. Dwolla Sandbox uses paired transfers. Both verified legs must succeed
-  for settlement. If one leg may have succeeded and the other failed or cannot
-  be verified, the occurrence stays under review and preserves its reservation.
-  The worker rechecks settled Dwolla Sandbox transfers daily for 65 days for
-  later returns.
+  for settlement. A submission response's transfer reference is accepted only
+  after verifying that it matches the authorized debit. The worker can
+  recover an unverified reference using the original correlation key.
+  The worker rechecks settled Dwolla Sandbox transfers daily for 65 days.
+  Confirmed contradictory leg outcomes require operator review, including when
+  a provider later shows a failed debit after previously exposing a linked
+  credit. A later ordinary status response cannot release that reservation
+  on its own.
 - Pause a single rule in Goals. For an operational pause, set the workspace's
   program `active` field to false and keep the processor worker running for
   reconciliation. Disabling the adapter stops provider calls, including
@@ -155,6 +162,30 @@ Use `--provider simulator` for the loopback simulator. The command can be
 invoked by an operator's existing scheduler. Enrollment revocation closes
 future authorization for that customer while previously authorized transfers
 continue through reconciliation. It requires the current attestation UUID.
+
+### Evidence-backed recovery
+
+Use `savings_operator review` to list the oldest outstanding Sandbox outcomes
+and cases requiring operator review. The list includes the opaque occurrence ID,
+which is also the Dwolla correlation key, scheduled date, and next check.
+Recent or temporary provider delays can resolve through normal worker ticks.
+
+If the provider confirms the definitive disposition, retain the provider's
+confirmation in the authorized operator audit system and use its opaque
+evidence UUID. A missing search result alone cannot prove that a request was
+never accepted. For `no-transfer`, verify that the original request cannot
+still create a transfer and that funds did not move. For `returned`, verify
+that the known transfer was reversed and no funds remain in transit. For
+`recheck`, first confirm that the contradictory provider state has been
+corrected. The next worker tick then checks the existing transfer through the
+provider and may record settlement if both legs match. The operator command
+records evidence and changes recovery state without initiating a transfer.
+
+```sh
+savings_operator review
+savings_operator resolve --occurrence "$OCCURRENCE_ID" --evidence "$EVIDENCE_ID" \
+  --resolution recheck --confirm-provider-evidence
+```
 
 ## Isolated local exercise
 

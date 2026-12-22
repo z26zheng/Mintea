@@ -42,6 +42,11 @@ function dependencies({ operatorAttested = true, accountEligible = true, fundsFr
         if (path === '/rest/v1/rpc/configure_automated_savings_sandbox_enrollment') return Response.json(accountEligible);
         if (path === '/rest/v1/rpc/record_automated_savings_customer_attestation') return Response.json(true);
         if (path === '/rest/v1/rpc/revoke_automated_savings_sandbox_enrollment') return Response.json(true);
+        if (path === '/rest/v1/rpc/automated_savings_review_queue') return Response.json([{
+          occurrence_id: id(9), due_on: '2026-12-22', status: 'unknown', verified_provider_id: false,
+          operator_review_required: true, next_check_at: null, extra: 'omitted',
+        }]);
+        if (path === '/rest/v1/rpc/record_automated_savings_recovery') return Response.json(true);
         if (path === '/functions/v1/savings-transfer-worker') {
           assert.equal(headers.get('x-mintea-savings-worker-secret'), settings.MINTEA_SAVINGS_WORKER_SECRET);
           return Response.json({ staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0, extra: 'omitted' });
@@ -78,6 +83,24 @@ Deno.test('operator attestation checks a previously verified customer and requir
   ]);
   assert.equal(network.observed[2].body?.p_same_legal_owner_confirmed, true);
   assert.equal(network.observed[2].body?.p_attestation_reference, id(4));
+});
+
+Deno.test('Operator review shows opaque recovery state and recording an outcome requires explicit provider evidence', async () => {
+  const network = dependencies();
+  assert.deepEqual(JSON.parse(await runSavingsOperator(['review'], network)), [{
+    occurrence: id(9), scheduledOn: '2026-12-22', status: 'unknown',
+    providerIdVerified: false, requiresReview: true, nextCheck: null,
+  }]);
+  const recovery = ['resolve', '--occurrence', id(9), '--evidence', id(10), '--resolution', 'no-transfer'];
+  await assert.rejects(runSavingsOperator(recovery, network), /confirm-provider-evidence/);
+  await runSavingsOperator([...recovery, '--confirm-provider-evidence'], network);
+  assert.deepEqual(network.observed, [
+    { path: '/rest/v1/rpc/automated_savings_review_queue', method: 'POST', body: {} },
+    {
+      path: '/rest/v1/rpc/record_automated_savings_recovery', method: 'POST',
+      body: { p_occurrence_id: id(9), p_evidence_id: id(10), p_resolution: 'no-transfer', p_provider_evidence_confirmed: true },
+    },
+  ]);
 });
 
 Deno.test('enrollment proves owner and account eligibility before Sandbox metadata and can check without recording', async () => {

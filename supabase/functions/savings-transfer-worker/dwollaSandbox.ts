@@ -60,6 +60,16 @@ function validIntent(intent: TransferIntent) {
     Number.isSafeInteger(intent.amountCents) && intent.amountCents >= 1 && intent.amountCents <= 100000 &&
     Number.isSafeInteger(intent.reserveCents) && intent.reserveCents >= 2500 && intent.reserveCents <= 10000000;
 }
+function matchesDebit(debit: Json, id: string, intent: TransferIntent) {
+  return debit.id === id && link(debit, 'self') === origin + '/transfers/' + id &&
+    debit.correlationId === intent.id && link(debit, 'source') === origin + '/funding-sources/' + intent.source.reference &&
+    link(debit, 'destination') === origin + '/customers/' + intent.customerReference && dollars(debit.amount) === intent.amountCents;
+}
+function pendingDebit(id: string, debit: Json): ProcessorObservation {
+  return fromLocation(link(debit, 'funded-transfer'))
+    ? { state: 'pending', transferId: id, linkedCreditSeen: true }
+    : { state: 'pending', transferId: id };
+}
 function checkBank(entries: unknown[], id: string, bankType: string, customer: string) {
   const matches = entries.map(object).filter((v) => v.id === id);
   if (matches.length !== 1) throw new Error('Funding source unavailable');
@@ -149,12 +159,16 @@ export function createDwollaSandboxProcessor(
       new Date(timestamp).toISOString().slice(0, 19) !== observedAt.slice(0, 19)
     ) return null;
     const availableCents = dollars(result.available);
-    return availableCents === null ? null : { availableCents, observedAt };
+    return availableCents === null || availableCents > 1_000_000_000_000 ? null : { availableCents, observedAt };
   }
 
-  async function lookup(intent: TransferIntent, savedId: string | null): Promise<ProcessorObservation> {
+  async function lookup(intent: TransferIntent, savedId: string | null, providerIdVerified = true): Promise<ProcessorObservation> {
     if (!validIntent(intent) || (savedId !== null && !recordId(savedId))) return unknown();
-    let id = savedId;
+    // Older workers may have stored a syntactically valid Location header
+    // before confirming it described this occurrence. Resolve those by the
+    // original correlation key, the same as a lost submission response.
+    const boundId = providerIdVerified ? savedId : null;
+    let id = boundId;
     let expectedCredit: string | null = null;
     try {
       const { read } = await session();
@@ -188,16 +202,9 @@ export function createDwollaSandboxProcessor(
         id = debits[0].id;
       }
       const first = await read('/transfers/' + id);
-      if (
-        first.id !== id || link(first, 'self') !== origin + '/transfers/' + id ||
-        first.correlationId !== intent.id ||
-        link(first, 'source') !== source || link(first, 'destination') !== owner ||
-        dollars(first.amount) !== intent.amountCents
-      ) {
-        return unknown(savedId);
-      }
+      if (!matchesDebit(first, id, intent)) return unknown(boundId);
       const next = link(first, 'funded-transfer');
-      if (expectedCredit && fromLocation(next) !== expectedCredit) return unknown(savedId);
+      if (expectedCredit && fromLocation(next) !== expectedCredit) return unknown(boundId);
       if ((first.status === 'failed' || first.status === 'cancelled') && next) {
         return { state: 'unknown', transferId: id, requiresReview: true };
       }
@@ -210,7 +217,7 @@ export function createDwollaSandboxProcessor(
         return unknown(id);
       }
       if (first.status === 'pending' || (first.status === 'processed' && !next)) {
-        return { state: 'pending', transferId: id };
+        return pendingDebit(id, first);
       }
       const secondId = fromLocation(next);
       if (first.status !== 'processed' || !secondId || secondId === id) return unknown(id);
@@ -228,10 +235,10 @@ export function createDwollaSandboxProcessor(
         return { state: 'unknown', transferId: id, requiresReview: true };
       }
       if (second.status === 'processed') return { state: 'settled', transferId: id };
-      if (second.status === 'pending') return { state: 'pending', transferId: id };
+      if (second.status === 'pending') return { state: 'pending', transferId: id, linkedCreditSeen: true };
       return unknown(id);
     } catch {
-      return unknown(savedId);
+      return unknown(boundId);
     }
   }
   return {
@@ -260,18 +267,20 @@ export function createDwollaSandboxProcessor(
         return null;
       }
     },
-    async submit(intent, authorizeBy?: string) {
+    async submit(intent, authorizeBy?: string, minimumObservedAt?: string) {
       if (!validIntent(intent)) return unknown();
       const expires =
         authorizeBy && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(authorizeBy)
           ? Date.parse(authorizeBy)
           : NaN;
-      if (!(now() < expires)) return { state: 'failed', transferId: null };
+      const earliestBalance = Date.parse(minimumObservedAt ?? '');
+      if (!(now() < expires) || !Number.isFinite(earliestBalance)) return { state: 'failed', transferId: null };
       let posted = false;
       try {
         const auth = await session();
         const fresh = await balance(auth, intent);
-        if (!(now() < expires) || !fresh || fresh.availableCents < intent.reserveCents + intent.amountCents) {
+        if (!(now() < expires) || !fresh || Date.parse(fresh.observedAt) < earliestBalance ||
+            fresh.availableCents < intent.reserveCents + intent.amountCents) {
           // No transfer POST occurred. We know that no funds moved.
           return { state: 'failed', transferId: null };
         }
@@ -292,7 +301,9 @@ export function createDwollaSandboxProcessor(
         });
         if (result.status !== 201) return unknown();
         const transferId = fromLocation(result.headers.get('location'));
-        return transferId ? { state: 'pending', transferId } : unknown();
+        if (!transferId) return unknown();
+        const debit = await auth.read('/transfers/' + transferId);
+        return matchesDebit(debit, transferId, intent) ? pendingDebit(transferId, debit) : unknown();
       } catch {
         return posted ? unknown() : { state: 'failed', transferId: null };
       }
