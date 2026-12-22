@@ -21,9 +21,10 @@ import { addBillDays, addBillMonths } from '../packages/core/src/domain/recurrin
 const require = createRequire(import.meta.url);
 const pass = ({ children }) => children;
 const empty = () => null;
+class AuthActionError extends Error {}
 
 function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
-  fontScale = 1, insets = {}, canGoBack = false, auth = {} } = {}) {
+  fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown } = {}) {
   const actions = new Map();
   const fields = new Map();
   const calls = [];
@@ -43,7 +44,11 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     actions.set(label ?? accessibilityLabel ?? children?.props?.children, { onPress, disabled, accessibilityRole, accessibilityState });
     return children ?? label;
   };
-  const field = (props) => { fields.set(props.label, props); return null; };
+  const field = (props) => {
+    fields.set(props.label, props);
+    if (props.ref) props.ref.current = { focus: () => focus.push(props.label) };
+    return null;
+  };
   const trackEffect = (effect, deps) => {
     const index = cursor++;
     const previous = state[index];
@@ -127,7 +132,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...budget, ...dates, ...money, ...planning, addBillDays, addBillMonths },
     '../../lib/formKeyboard': keyboard, '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../../lib/sample': sample,
-    '../../lib/auth': { useAuth: () => ({
+    '../../lib/auth': { AuthActionError, useAuth: () => ({
       providers: platform === 'web' ? ['google'] : [], authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth,
     }) },
     '../../lib/authFlow': authFlow,
@@ -138,7 +143,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '../../components/auth/AuthPasswordField': { AuthPasswordField: field },
     '../../components/auth/FinishSignIn': { FinishSignIn: empty },
     '../../components/auth/useClearOnLeave': { useClearOnLeave: empty },
-    '../../components/auth/useEmailCooldown': { useEmailCooldown: () => ({ seconds: 0, clear: empty, start: empty }) },
+    '../../components/auth/useEmailCooldown': {
+      useEmailCooldown: () => emailCooldown ?? { seconds: 0, clear: empty, start: empty, canResend: () => true },
+    },
     '../../components/ui': { Field: field, Loading: empty },
     '../../assets/welcome-mint.jpg': 1, '../BrandMark': { MinteaLockup: empty, MinteaMark: empty },
     '../auth/AuthFrame': { AuthTextButton: button },
@@ -161,8 +168,14 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     );
     return exports;
   }
-  if (path === 'app/(auth)/sign-in.tsx') {
+  if (path === 'app/(auth)/sign-in.tsx' || path === 'app/(auth)/auth/callback.tsx') {
     module['../../components/auth/AuthFrame'].AuthFrame = load('components/auth/AuthFrame.tsx').AuthFrame;
+  }
+  if (path === 'app/(auth)/auth/callback.tsx') {
+    for (const name of ['lib/auth', 'lib/authFlow', 'components/ui', 'components/auth/AuthFrame',
+      'components/auth/FinishSignIn', 'components/auth/useEmailCooldown']) {
+      module[`../../../${name}`] = module[`../../${name}`];
+    }
   }
   if (path === 'components/landing/LandingPage.tsx' || path === 'components/sample/NativeSampleHousehold.tsx') {
     const card = load('components/sample/SampleBalanceCard.tsx', { ...module, '../landing/sampleGraph': graph });
@@ -481,6 +494,105 @@ test('native Home is disabled while submitting signup and returns on email confi
   await pending;
   assert.match(screen.render(), /Home.*Check your inbox/);
   assert.equal(screen.actions.get('Home').accessibilityState.disabled, false);
+});
+
+test('an expired signup link can be resent by email with its family invitation intact', async () => {
+  const invite = 'a'.repeat(64);
+  const requests = [];
+  const signInActions = [];
+  const pending = Promise.withResolvers();
+  const emailCooldown = {
+    seconds: 0,
+    canResend: () => emailCooldown.seconds === 0,
+    start: () => { emailCooldown.seconds = 60; },
+  };
+  const screen = view('app/(auth)/auth/callback.tsx', {
+    platform: 'web', emailCooldown,
+    auth: {
+      authReturn: { flow: 'signup', outcome: 'failed', invite },
+      linkError: 'This link has expired.',
+      resendConfirmation: (...args) => { requests.push(args); return pending.promise; },
+      clearLinkError: () => signInActions.push('clear link error'),
+      resumeInvite: (token) => signInActions.push(token),
+    },
+  });
+
+  assert.match(screen.render(), /Confirmation link unavailable.*This link has expired/);
+  assert.deepEqual([...screen.fields.keys()], ['Email address']);
+  assert.deepEqual(requests, []);
+  await screen.actions.get('Send confirmation email').onPress();
+  screen.render();
+  assert.equal(screen.focus.at(-1), 'Email address');
+  assert.equal(screen.fields.get('Email address').error, 'Enter your email address.');
+  screen.fields.get('Email address').onChangeText('typo');
+  screen.render();
+  await screen.fields.get('Email address').onSubmitEditing();
+  screen.render();
+  assert.equal(screen.fields.get('Email address').error, 'Enter a valid email address.');
+  assert.deepEqual(requests, []);
+
+  screen.fields.get('Email address').onChangeText('  reader@example.test  ');
+  screen.render();
+  const submit = screen.fields.get('Email address').onSubmitEditing;
+  const request = submit();
+  await submit();
+  screen.render();
+  assert.equal(screen.fields.get('Email address').editable, false);
+  assert.equal(screen.actions.get('Go to sign in').disabled, true);
+  assert.deepEqual(requests, [['reader@example.test', invite]]);
+  pending.resolve();
+  await request;
+
+  const inbox = screen.render();
+  assert.match(inbox, /If this address still needs confirmation, a new link is on its way\. Open it in this browser\./);
+  assert.doesNotMatch(inbox, /This link has expired/);
+  assert.equal(screen.actions.get('Resend in 60s').disabled, true);
+  await screen.fields.get('Email address').onSubmitEditing();
+  assert.equal(requests.length, 1);
+  emailCooldown.seconds = 0;
+  screen.render();
+  await screen.actions.get('Resend confirmation email').onPress();
+  assert.deepEqual(requests, [['reader@example.test', invite], ['reader@example.test', invite]]);
+  screen.render();
+  screen.actions.get('Go to sign in').onPress();
+  assert.deepEqual(signInActions, ['clear link error', invite]);
+  assert.deepEqual(screen.calls, [['replace', { pathname: '/(auth)/sign-in', params: { resume: 'family' } }]]);
+});
+
+test('a confirmation resend failure leaves the entered email available to retry', async () => {
+  let requests = 0;
+  const screen = view('app/(auth)/auth/callback.tsx', {
+    auth: {
+      authReturn: { flow: 'signup', outcome: 'failed', invite: null },
+      linkError: 'This link was opened on a different device.',
+      resendConfirmation: async () => {
+        if (++requests === 1) throw new AuthActionError('Check your internet connection and try again.');
+      },
+    },
+  });
+  screen.render();
+  screen.fields.get('Email address').onChangeText('reader@example.test');
+  screen.render();
+  await screen.actions.get('Send confirmation email').onPress();
+  assert.match(screen.render(), /Check your internet connection and try again/);
+  assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
+  assert.equal(screen.fields.get('Email address').editable, true);
+  await screen.actions.get('Send confirmation email').onPress();
+  assert.match(screen.render(), /If this address still needs confirmation.*Open it on this device/);
+  assert.equal(requests, 2);
+});
+
+test('failed provider callbacks and signed-in sessions do not show the confirmation resend form', () => {
+  for (const auth of [
+    { authReturn: { flow: 'oauth', outcome: 'failed', invite: null } },
+    { authReturn: { flow: 'signup', outcome: 'failed', invite: null }, session: {}, mfaStatus: 'ready' },
+  ]) {
+    const screen = view('app/(auth)/auth/callback.tsx', { auth: { linkError: 'Could not open link.', ...auth } });
+    screen.render();
+    assert.equal(screen.fields.size, 0);
+    assert.equal(screen.actions.has('Send confirmation email'), false);
+    assert.equal(screen.actions.has('Go to sign in'), true);
+  }
 });
 
 test('native recovery and MFA still take priority over the sign-in form', () => {
