@@ -7,11 +7,17 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
+import * as overviewReadScope from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { addBillDays, recurringTotals } from '../packages/core/src/domain/recurring.ts';
+import * as dates from '../packages/core/src/domain/dates.ts';
 import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { BUDGET_CURRENCY, monthlyBudget } from '../packages/core/src/domain/budget.ts';
 import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
+import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
+import * as reports from '../packages/core/src/domain/reports.ts';
+import * as overview from '../apps/mintea/lib/overview.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
 
@@ -481,6 +487,153 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.doesNotMatch(render({ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }), /Connect a bank with Plaid/);
   assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Open Budget/);
   assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import CSV.*Credit center shortcut/);
+});
+
+test('the empty Overview shows the monthly budget, lets the reader skip and reopen setup, then guides first entry', () => {
+  const actions = new Map();
+  const routes = [];
+  const calls = new Map();
+  const slots = [];
+  const effects = [];
+  const focused = [];
+  let slot = 0;
+  const setFocus = (name) => ({ focus: () => focused.push(name) });
+  const attach = (ref, name) => {
+    if (typeof ref === 'function') ref(setFocus(name));
+    else if (ref) ref.current = setFocus(name);
+  };
+  const successful = (data) => ({ data, isSuccess: true, refetch: empty });
+  const query = (name) => () => ({ queryKey: [name] });
+  const reads = {
+    profile: successful({ id: 'reader', household_id: 'home', timezone: 'UTC', currency: 'USD' }),
+    accounts: successful([]), plans: successful([]), cap: successful(null), targets: successful([]),
+    reports: successful({ transactions: [], categories: [], groups: [] }), categories: successful([]),
+    activity: successful({ pages: [{ transactions: [], nextPage: null }] }),
+    review: successful({ pages: [{ transactions: [], nextPage: null }] }),
+  };
+  const ui = {
+    Button: ({ label, onPress, ref }) => { actions.set(label, onPress); attach(ref, label); return label; },
+    Card: pass, ErrorNotice: ({ message }) => message, IconButton: empty,
+    Money: ({ cents }) => formatMoney(cents), Screen: pass, Skeleton: empty,
+  };
+  const react = {
+    useState(initial) {
+      const index = slot++;
+      if (!(index in slots)) slots[index] = initial;
+      return [slots[index], (next) => { slots[index] = next; }];
+    },
+    useRef(initial) { return react.useState({ current: initial })[0]; },
+    useEffect(effect) { effects.push(effect); },
+    useMemo: (calculate) => calculate(),
+  };
+  const native = {
+    Platform: { OS: 'web' }, View: pass, ScrollView: pass, RefreshControl: empty,
+    Text: ({ children, ref }) => { attach(ref, children); return children; },
+    Pressable: ({ children, onPress, accessibilityLabel }) => {
+      if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
+      return children;
+    },
+    useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+  };
+  const inline = loadOverview('../../lib/useInlineFocus.ts', { react, 'react-native': native },
+    { document: { visibilityState: 'visible', activeElement: null, body: null } });
+  const core = {
+    ...dates, ...reports, ...manualAccounts, BUDGET_CURRENCY, monthlyBudget, formatMoney,
+    accountsQuery: query('accounts'), profileQuery: query('profile'), budgetMonthCapQuery: query('cap'),
+    budgetPlansQuery: query('plans'), budgetIrregularTargetsQuery: query('targets'), categoriesQuery: query('categories'),
+    transactionsQuery: (_client, options) => ({ queryKey: [options.needsReview ? 'review' : 'activity'] }),
+    queryKeys: { earliestFinancialActivity: [], financialChart: () => ['chart'] },
+    summarizeNetWorth: () => ({}), hydrateTransactions: (rows) => rows,
+  };
+  const read = ({ queryKey: [name], enabled }) => { calls.set(name, enabled); return reads[name] ?? successful(undefined); };
+  const shared = {
+    react, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
+    'expo-router': { useRouter: () => ({ navigate: (href) => routes.push(href) }) },
+    '../../lib/routeModal': { useRouteModal: () => (href) => routes.push(href) },
+    '@mintea/core': core, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../ui': ui,
+  };
+  const setup = loadOverview('Welcome.tsx', {
+    ...shared, '../PlaidConnectOptions': { PlaidConnectionFeedback: empty }, './FirstBankAction': { FirstBankAction: empty },
+    './WelcomeIllustration': { WelcomeIllustration: empty },
+  });
+  const monthly = loadOverview('MonthlyCards.tsx', {
+    ...shared, 'react-native-svg': { __esModule: true, default: empty, Path: empty }, '../../lib/overview': overview,
+    '../reports/spendingDisplay': {},
+  });
+  const actualActions = loadOverview('OverviewActions.tsx', shared);
+  let hideDetails = false;
+  const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
+    ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read },
+    '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
+    '../../lib/overview': overview, '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
+    '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
+    '../../lib/recurringBills': { useRecurringBills: () => ({}) },
+    '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({ sync: { goals: [] }, localGoals: [] }) },
+    '../../lib/choiceKeyboard': {}, '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },
+    '../../components/overview/TrendControls': {}, '../../components/ui': ui,
+    '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
+    '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewLayout.DEFAULT_OVERVIEW }) },
+    '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: true, hidden: hideDetails }) },
+    '../../components/overview/PrivateOverview': { PrivateOverview: () => 'Details hidden' },
+    '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
+    '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
+    '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: () => 'Balance chart' },
+    '../../components/overview/MonthlyCards': monthly,
+    '../../components/overview/Activity': { Activity: () => 'Recent activity', ComingUp: empty },
+    '../../components/AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: empty },
+    '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
+  });
+  function render() {
+    slot = 0;
+    actions.clear();
+    calls.clear();
+    const html = renderToStaticMarkup(createElement(Dashboard));
+    for (const effect of effects.splice(0)) effect();
+    return html;
+  }
+
+  const first = render();
+  assert.match(first, /Add your first account.*Add manual account.*Open Budget.*December budget.*Set your first limit/);
+  assert.doesNotMatch(first, /Balance chart|Recent activity|December cash flow/);
+  assert.equal(calls.get('chart'), false);
+  assert.equal(calls.get('activity'), false);
+  assert.equal(calls.get('review'), false);
+  actions.get('Open Budget')();
+  assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
+  reads.cap = successful({ cap_cents: 15_000 });
+  actions.get('Skip for now')();
+  const skipped = render();
+  assert.doesNotMatch(skipped, /Add your first account|Add manual account|Set your first limit/);
+  assert.match(skipped, /December budget.*\$150\.00.*Left under the cap.*Show account setup/);
+  assert.equal(focused.at(-1), 'Show account setup');
+  actions.get('Show account setup')();
+  assert.match(render(), /Add your first account.*December budget.*\$150\.00/);
+  assert.equal(focused.at(-1), 'Add your first account');
+  actions.get('Add manual account')();
+  assert.equal(routes.pop(), '/account/new');
+  hideDetails = true;
+  assert.doesNotMatch(render(), /\$150\.00/);
+  hideDetails = false;
+  reads.accounts = { ...successful([]), isPaused: true };
+  assert.doesNotMatch(render(), /Add your first account|December budget/);
+
+  reads.accounts = successful([account('cash', { household_id: 'home', owner_user_id: 'reader',
+    visibility: 'private', is_manual: true, current_balance_cents: 0 })]);
+  const opened = render();
+  assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity/);
+  assert.doesNotMatch(opened, /Add your first account|Show account setup/);
+  actions.get('Add your first transaction')();
+  assert.equal(routes.pop(), '/transaction/new');
+
+  const purchase = { id: 'first', account_id: 'cash', household_id: 'home', date: '2026-12-21',
+    currency: 'USD', amount_cents: -1_275, description: 'Groceries' };
+  reads.activity = successful({ pages: [{ transactions: [purchase], nextPage: null }] });
+  reads.reports = successful({ transactions: [purchase], categories: [], groups: [] });
+  const posted = render();
+  assert.match(posted, /December budget.*\$137\.25.*\$12\.75 spent.*December cash flow.*Posted entries1/);
+  assert.ok(actions.has('Add transaction'));
+  assert.ok(!actions.has('Add your first transaction'));
 });
 
 test('the first-visit artwork is one static decorative vector with light and dark materials', () => {

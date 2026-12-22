@@ -43,7 +43,7 @@ import { BudgetSnapshot, CashSnapshot } from '../../components/overview/MonthlyC
 import { Activity, ComingUp } from '../../components/overview/Activity';
 import { RefreshFeedback, useAccountRefresh } from '../../components/AccountRefresh';
 import { PlaidConnectionFeedback } from '../../components/PlaidConnectOptions';
-import { Welcome } from '../../components/overview/Welcome';
+import { AccountSetupCard } from '../../components/overview/Welcome';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
@@ -98,7 +98,6 @@ export default function Dashboard() {
       </Screen>
     );
   }
-  if (state === 'welcome') return <Welcome householdId={profile.data.household_id} page="Overview" nextFocus={addAction} />;
   return <Overview key={`${profile.data.id}.${profile.data.household_id}`}
     verified={!unavailable && !accounts.isFetching && !profile.isFetching}
     accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} />;
@@ -121,6 +120,9 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
   const prefs = useOverviewLayout(profile.id);
   const privacy = useOverviewPrivacy(profile.id);
   const privacyFocus = useInlineFocus();
+  const setupFocus = useInlineFocus<'setup' | 'resume'>();
+  const [skipSetup, setSkipSetup] = useState(false);
+  const hasAccounts = accounts.length > 0;
   const details = privacy.ready && !privacy.hidden;
   const reveal = () => {
     privacyFocus.request('privacy');
@@ -134,7 +136,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
   const [trendDisplay, setTrendDisplay] = useState(DEFAULT_TREND_DISPLAY);
   const currencies = accountCurrencies(accounts);
   const currency = activeCurrency(currencies, chosen, profile.currency);
-  const visible = visibleOverviewCards(prefs.layout, currency === BUDGET_CURRENCY);
+  const visible = visibleOverviewCards(prefs.layout, currency === BUDGET_CURRENCY)
+    .filter((card) => hasAccounts || card === 'budget');
   const chartVisible = details && visible.includes('trend');
   const budgetVisible = visible.includes('budget');
   const activityVisible = details && visible.includes('activity');
@@ -189,7 +192,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
   const projection = goal && !goalError ? savingsGoalForProjection(goal, syncedGoal?.funding) : null;
   const estimate = projection ? estimateSavingsGoal(projection, today) : null;
   const recent = useInfiniteQuery({ ...transactionsQuery(client, { includeRowReferences: true }), enabled: activityVisible });
-  const review = useInfiniteQuery({ ...transactionsQuery(client, { needsReview: true, includeRowReferences: true }), enabled: details });
+  const review = useInfiniteQuery({ ...transactionsQuery(client, { needsReview: true, includeRowReferences: true }), enabled: details && hasAccounts });
   const categories = useQuery({ ...categoriesQuery(client), enabled: activityVisible });
   const reviewEntries = review.data?.pages[0]?.transactions;
   const reviewChanged = reviewEntries && !overviewPageMatches(household, monthlyAccounts, reviewEntries, true);
@@ -263,6 +266,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
   ) : !monthly ? <Card><BusyPanel /></Card> : null;
   const budgetQueries = [monthCap, plans, targets];
   const monthlyBudgetAmounts = monthly?.budget;
+  const showActions = details && hasAccounts;
   const inlineActions = headerWidth >= 944 && !reviewFailed;
   const actions = (
     <OverviewActions width={actionWidth} fontScale={fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
@@ -382,7 +386,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
               <Text accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
               <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
             </View>
-            {details && inlineActions ? actions : null}
+            {showActions && inlineActions ? actions : null}
             <View className="max-w-full flex-row flex-wrap items-center gap-1 sm:gap-2">
               <IconButton ref={privacyFocus.target('privacy')} label={details ? 'Hide overview details' : 'Show overview details'}
                 name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
@@ -391,7 +395,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
               <IconButton label={refreshing ? 'Refreshing' : 'Refresh overview'} name="refresh-outline" onPress={refresh} disabled={refreshing} />
             </View>
           </View>
-          {details && !inlineActions ? <View className="pb-3 sm:pb-5">{actions}</View> : null}
+          {showActions && !inlineActions ? <View className="pb-3 sm:pb-5">{actions}</View> : null}
           {privacy.error ? (
             <ErrorNotice message={privacy.error === 'read' ? 'Couldn’t read your preference. Details are hidden until you show them.'
               : 'Couldn’t save this view on your device. It may change when you reopen Mintea.'}
@@ -420,6 +424,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
             </View>
           ) : null}
           <View className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}>
+            {details && !hasAccounts && !skipSetup ? (
+              <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
+                secondaryAction={<>
+                  <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
+                  <Button label="Skip for now" variant="ghost" className="px-2.5"
+                    onPress={() => { setupFocus.request('resume'); setSkipSetup(true); }} />
+                </>} />
+            ) : null}
             {!prefs.ready || !privacy.ready ? (
               <Card>
                 <Text role="status" accessibilityLiveRegion="polite" className="px-5 pt-5 text-sm text-ink-600 dark:text-ink-300">
@@ -441,7 +453,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
             ) : !visible.length ? (
               <Card className="gap-4 p-5">
                 <Text className="text-base leading-6 text-ink-700 dark:text-ink-200">
-                  Budgets are in USD. Choose other cards to see your {currency} activity.
+                  {hasAccounts ? `Budgets are in USD. Choose other cards to see your ${currency} activity.`
+                    : 'Show the Budget card to see your spending limits here.'}
                 </Text>
                 <Button label="Edit overview" onPress={prefs.edit} />
               </Card>
@@ -464,6 +477,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
                 </View>
               );
             })}
+            {details && !hasAccounts && skipSetup ? (
+              <Button ref={setupFocus.target('resume')} label="Show account setup" variant="secondary" className="self-start"
+                onPress={() => { setupFocus.request('setup'); setSkipSetup(false); }} />
+            ) : null}
           </View>
         </View>
       </ScrollView>
