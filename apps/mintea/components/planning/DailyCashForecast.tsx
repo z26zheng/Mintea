@@ -53,7 +53,8 @@ import { MoneyField, PlanFigure, PlanHeading, readPlanMoney } from './fields';
 import { ForecastExcludedBills } from './ForecastExcludedBills';
 import { ForecastBeforePayday } from './ForecastBeforePayday';
 import { ForecastPaycheckEntry } from './ForecastPaycheckEntry';
-import { cashBalanceReviewMessage, forecastCashDrafts, forecastLimitations, forecastOverdueBillCount, forecastScope, readAccountCashDraft, retainAccountCashDrafts, reviewCashBalance } from './forecastScope';
+import { cashBalanceReviewMessage, forecastCashAccountKey, forecastCashDrafts, forecastLimitations, forecastOverdueBillCount,
+  forecastScope, readAccountCashDraft, readPooledCashDraft, retainForecastCashDrafts, reviewCashBalance } from './forecastScope';
 import { ForecastDayReview, ForecastShortfallReview, type ForecastEvidenceActions } from './ForecastDayReview';
 import { ForecastPurchaseCheck, type RevealBudgetPurchase } from './ForecastPurchaseCheck';
 import type { BudgetPurchaseTransfer } from './useBudgetPurchase';
@@ -254,8 +255,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   useEffect(() => {
     if (accountsChecked) setStoredCash((previous) => {
       const current = forecastCashDrafts(calendarScope, previous);
-      const accounts = retainAccountCashDrafts(current.accounts, eligibleAccounts);
-      return accounts === current.accounts ? current : { ...current, accounts };
+      return retainForecastCashDrafts(current, eligibleAccounts);
     });
   }, [accountsChecked, calendarScope, eligibleAccounts]);
 
@@ -274,6 +274,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     [accountId, accountsChecked, choices, pooledCurrency],
   );
   const accountUnavailable = accountId !== null && !account;
+  const cashAccountKey = forecastCashAccountKey(cashAccounts);
   const horizon = range === '30' ? 30 : range === '60' ? 60 : 90;
   const lastDay = shiftForecastDate(today, horizon - 1);
   const lastSupportedDay = shiftForecastDate(today, 89);
@@ -285,7 +286,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const cashTotal = Number(usable.reduce((sum, account) => sum + BigInt(account.cents ?? 0), 0n));
   const currentCash = usable.length && Number.isSafeInteger(cashTotal) ? cashTotal : null;
   const oldest = usable.map(({ date }) => date).filter((date): date is string => date !== null).sort()[0];
-  const cashDraft = accountId ? readAccountCashDraft(accountCash, account) : manualCash[currency] ?? '';
+  const cashDraft = accountId ? readAccountCashDraft(accountCash, account) : readPooledCashDraft(manualCash, currency, cashAccountKey);
   const override = cashDraft.trim() ? readPlanMoney(cashDraft, true) : null;
   const useEnteredCash = override !== null;
   const invalidOverride = Boolean(cashDraft.trim()) && override === null;
@@ -337,7 +338,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   function changeCash(value: string) {
     setStoredCash((previous) => {
       const current = forecastCashDrafts(calendarScope, previous);
-      if (!accountId) return { ...current, expired: false, pooled: { ...current.pooled, [currency]: value } };
+      if (!accountId) return { ...current, expired: false, pooled: { ...current.pooled, [currency]: { accountKey: cashAccountKey, value } } };
       return account ? { ...current, expired: false, accounts: { ...current.accounts, [account.id]: { currency, value } } } : current;
     });
   }
@@ -421,7 +422,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const draftCurrency = accountId
     ? accountData.data?.cashAccounts.find(({ id }) => id === accountId)?.currency ?? currency
     : currency;
-  const paycheckScope = JSON.stringify([scope.timezone, accountId, currency]);
+  const paycheckScope = JSON.stringify([scope.timezone, accountId, currency, cashAccountKey]);
   const scopedPaycheck = enteredPaycheck?.scope === paycheckScope && enteredPaycheck.value.date > today ? enteredPaycheck.value : null;
   const enteredScope = useMemo(() => ({ today, end: lastDay, currency, accountIds: scopedCashIds, activity: scopedActivity }),
     [today, lastDay, currency, scopedCashIds, scopedActivity]);
@@ -461,7 +462,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const hasDebtEvents = Boolean(appliedDebt?.events.length);
   const comparison = hasDebtEvents ? 'extra payments' : scenario ? 'scenario' : undefined;
   const cushionReviewKey = JSON.stringify([calendarScope, accountId, draftCurrency, range, chosenScenario?.id, debtSelected ? debtPlan?.id : null]);
-  const cushionScope = JSON.stringify([calendarScope, accountId, currency, range, scenario?.id, debtSelected ? debtPlan?.id : null]);
+  const cushionScope = JSON.stringify([calendarScope, accountId, currency, cashAccountKey, range, scenario?.id, debtSelected ? debtPlan?.id : null]);
   const cushion = cushionPreview?.scope === cushionScope ? cushionPreview.value : null;
   const events = useMemo(() => [...forecastInputs.events, ...paychecks], [forecastInputs.events, paychecks]);
   const models = useMemo(() => {
@@ -631,7 +632,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
               </View>
             </Pressable>
             {expiredCash ? <Text accessibilityLiveRegion="polite" className={MUTED}>
-              The reporting date or time zone changed. Enter your current balance to use a manual amount again.
+              The reporting date, time zone, or forecast accounts changed. Enter your current balance to use a manual amount again.
             </Text> : null}
             {editingCash ? (
               <View className="gap-2 pb-1">

@@ -4,7 +4,8 @@ import test from 'node:test';
 import { initialGoalLocation, savingsProgressLabel } from '../apps/mintea/components/planning/planNavigation.ts';
 import { compareCompletedPayoffs, totalEnteredMinimums } from '../apps/mintea/components/planning/debtComparison.ts';
 import { scopedBillPayments, scopedPlanEntries, visiblePlanAccounts } from '../apps/mintea/components/planning/planDataScope.ts';
-import { forecastCashDrafts, forecastScope, readAccountCashDraft, retainAccountCashDrafts } from '../apps/mintea/components/planning/forecastScope.ts';
+import { forecastCashAccountKey, forecastCashDrafts, forecastScope, readAccountCashDraft, retainAccountCashDrafts,
+  retainForecastCashDrafts } from '../apps/mintea/components/planning/forecastScope.ts';
 
 const goalDefaults = { syncLoading: false, syncAvailable: true, syncedCount: 0, hasLocalPlan: false };
 
@@ -89,7 +90,7 @@ test('accounts that lose access or change currency cannot reuse an account draft
 
 test('entered opening cash expires at the next reporting day or after a zone change', () => {
   const current = '2026-12-31:America/New_York';
-  const amounts = { ...forecastCashDrafts(current), pooled: { USD: '1000.00' }, accounts: {
+  const amounts = { ...forecastCashDrafts(current), pooled: { USD: { accountKey: forecastCashAccountKey([{ id: 'checking' }]), value: '1000.00' } }, accounts: {
     checking: { currency: 'USD', value: '0.00' },
   } };
   assert.equal(forecastCashDrafts(current, amounts), amounts);
@@ -99,6 +100,20 @@ test('entered opening cash expires at the next reporting day or after a zone cha
     assert.deepEqual(forecastCashDrafts(current, next), { calendar: current, pooled: {}, accounts: {}, expired: true });
   }
   assert.equal(forecastCashDrafts('2027-01-01:America/New_York', forecastCashDrafts(current)).expired, false);
+});
+
+test('verified forecast accounts preserve unchanged manual drafts in other currencies', () => {
+  const checking = { id: 'checking', currency: 'USD', cents: 20000 };
+  const cad = { id: 'cad', currency: 'CAD', cents: 30000 };
+  const drafts = { ...forecastCashDrafts('2026-12-31:UTC'), pooled: {
+    USD: { accountKey: forecastCashAccountKey([checking]), value: '200.00' },
+    CAD: { accountKey: forecastCashAccountKey([cad]), value: '300.00' },
+    EUR: { accountKey: forecastCashAccountKey([]), value: '123.00' },
+  } };
+  assert.equal(retainForecastCashDrafts(drafts, [cad, { ...checking, cents: 21000 }]), drafts);
+  const next = retainForecastCashDrafts(drafts, [cad, { ...checking, currency: 'EUR' }]);
+  assert.deepEqual(next.pooled, { CAD: drafts.pooled.CAD });
+  assert.equal(next.expired, true);
 });
 
 test('goal progress shows small contributions and never rounds an unfinished goal to 100%', () => {

@@ -16,7 +16,7 @@ type LedgerMovement = {
 export type AccountCashDrafts = Record<string, { currency: string; value: string }>;
 type ForecastCashDrafts = {
   calendar: string;
-  pooled: Record<string, string>;
+  pooled: Record<string, { accountKey: string; value: string }>;
   accounts: AccountCashDrafts;
   expired: boolean;
 };
@@ -24,9 +24,18 @@ type ForecastCashDrafts = {
 /** Entered opening cash represents one reporting day, in one reporting zone. */
 export function forecastCashDrafts(calendar: string, previous?: ForecastCashDrafts): ForecastCashDrafts {
   if (previous?.calendar === calendar) return previous;
-  const expired = previous ? previous.expired || Object.values(previous.pooled).some((value) => value.trim())
+  const expired = previous ? previous.expired || Object.values(previous.pooled).some(({ value }) => value.trim())
     || Object.values(previous.accounts).some(({ value }) => value.trim()) : false;
   return { calendar, pooled: {}, accounts: {}, expired };
+}
+
+export function forecastCashAccountKey(accounts: readonly Pick<CashAccount, 'id'>[]) {
+  return JSON.stringify(accounts.map(({ id }) => id).sort());
+}
+
+export function readPooledCashDraft(drafts: ForecastCashDrafts['pooled'], currency: string, accountKey: string) {
+  const draft = drafts[currency];
+  return draft?.accountKey === accountKey ? draft.value : '';
 }
 
 export function forecastScope<T extends CashAccount>(accounts: readonly T[], accountId: string | null, pooledCurrency: string) {
@@ -51,6 +60,18 @@ export function retainAccountCashDrafts(drafts: AccountCashDrafts, accounts: rea
   const currencies = new Map(accounts.map(({ id, currency }) => [id, currency]));
   const retained = Object.entries(drafts).filter(([id, draft]) => currencies.get(id) === draft.currency);
   return retained.length === Object.keys(drafts).length ? drafts : Object.fromEntries(retained);
+}
+
+export function retainForecastCashDrafts(drafts: ForecastCashDrafts, accounts: readonly CashAccount[]): ForecastCashDrafts {
+  const pooled = Object.fromEntries(Object.entries(drafts.pooled).filter(([currency, { accountKey }]) =>
+    accountKey === forecastCashAccountKey(accounts.filter((account) => account.currency === currency))));
+  const individual = retainAccountCashDrafts(drafts.accounts, accounts);
+  const droppedPool = Object.keys(pooled).length !== Object.keys(drafts.pooled).length;
+  if (!droppedPool && individual === drafts.accounts) return drafts;
+  const expired = drafts.expired || Object.entries(drafts.pooled).some(([currency, draft]) =>
+    Boolean(draft.value.trim()) && !pooled[currency]) ||
+    Object.entries(drafts.accounts).some(([id, draft]) => Boolean(draft.value.trim()) && !individual[id]);
+  return { ...drafts, pooled: droppedPool ? pooled : drafts.pooled, accounts: individual, expired };
 }
 
 type CashBalanceReview = 'later-date' | 'same-day-uncertain' | null;

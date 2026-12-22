@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { buildRecurringWorkspace, collectBillPayments } from '../packages/core/src/domain/recurring.ts';
-import { forecastLimitations, forecastOverdueBillCount, reviewCashBalance } from '../apps/mintea/components/planning/forecastScope.ts';
+import { forecastCashAccountKey, forecastCashDrafts, forecastLimitations, forecastOverdueBillCount, forecastScope,
+  readPooledCashDraft, retainForecastCashDrafts, reviewCashBalance } from '../apps/mintea/components/planning/forecastScope.ts';
+import { accountAccessFingerprint } from '../apps/mintea/lib/accountAccess.ts';
 
 const forecastUrl = new URL('../packages/core/src/domain/cashForecast.ts', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -24,6 +26,36 @@ const {
   summarizeForecastShortfall,
 } = await import(forecastUrl);
 hooks.deregister();
+
+test('hiding a cash account invalidates its previous pooled opening balance before comparing a purchase', () => {
+  const date = '2026-12-21';
+  const reader = { household_id: 'home', owner_user_id: 'reader', visibility: 'private' };
+  const checking = { ...reader, id: 'checking', currency: 'USD', cents: 50000, is_hidden: false };
+  const savings = { ...checking, id: 'savings' };
+  const hidden = { ...savings, is_hidden: true };
+  const members = [{ household_id: 'home', user_id: 'reader', role: 'owner' }];
+  assert.equal(accountAccessFingerprint('reader', members, [checking, savings]),
+    accountAccessFingerprint('reader', members, [checking, hidden]));
+
+  const pooled = (accounts) => forecastScope(accounts.filter(({ is_hidden }) => !is_hidden), null, 'USD').scopedAccounts;
+  const before = pooled([checking, savings]);
+  const after = pooled([checking, hidden]);
+  const drafts = { ...forecastCashDrafts(date), pooled: {
+    USD: { accountKey: forecastCashAccountKey(before), value: '1000.00' },
+  }, accounts: { checking: { currency: 'USD', value: '500.00' } } };
+  assert.equal(readPooledCashDraft(drafts.pooled, 'USD', forecastCashAccountKey([savings, checking])), '1000.00');
+  const entered = readPooledCashDraft(drafts.pooled, 'USD', forecastCashAccountKey(after));
+  assert.equal(entered, '', 'a render with changed accounts must reject the old amount before effects run');
+  const startingCents = entered ? Number(entered) * 100 : after.reduce((sum, { cents }) => sum + cents, 0);
+  const forecast = projectDailyCash({ today: date, horizon: 30, startingCents, everydayCents: 0, events: [] });
+  const purchase = compareForecastPurchase(forecast.days, { date, amountCents: 75000, minimumCents: 10000 });
+  assert.deepEqual(purchase.after.lowest, { date, balanceCents: -25000, marginCents: -35000 });
+
+  const retained = retainForecastCashDrafts(drafts, after);
+  assert.equal(readPooledCashDraft(retained.pooled, 'USD', forecastCashAccountKey(before)), '', 'unhiding does not restore stale cash');
+  assert.deepEqual(retained.accounts, drafts.accounts);
+  assert.equal(retained.expired, true);
+});
 
 function payroll(date, fields = {}) {
   return {
