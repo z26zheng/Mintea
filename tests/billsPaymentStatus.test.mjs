@@ -129,9 +129,9 @@ test('the narrow Bills header places refresh with the title and preserves the la
     assert.equal(page.parent('Pressable', 'Add subscription'), page.parent('FamilyBillSchedules'));
     assert.notEqual(page.parent('Pressable', 'Refresh bills'), page.parent('FamilyBillSchedules'));
     const refresh = page.find('Pressable', 'Refresh bills');
-    assert.match(refresh.className, /\bh-11\b.*\bw-11\b/);
-    assert.match(page.find('Pressable', 'Add subscription').className, /\bmin-h-11\b/);
-    assert.equal(page.find('DecorativeIcon', undefined)?.name, 'refresh');
+    assert.match(refresh.className, /\bh-12\b.*\bw-12\b/);
+    assert.match(page.find('Pressable', 'Add subscription').className, /\bmin-h-12\b/);
+    assert.equal(refresh.children.props.name, 'refresh');
     assert.equal(page.all('DecorativeIcon').some(({ name }) => name === 'add'), false);
     assert.equal(page.find('Pressable', 'Subscriptions')['aria-pressed'], true);
     assert.match(page.find('Pressable', 'Subscriptions').className, /dark:bg-mint-200/);

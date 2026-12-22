@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import {
   SUBSCRIPTION_REVIEW_DAYS,
+  formatCompactDate,
   formatFullDate,
   formatMoney,
   formatMonthLabel,
@@ -17,7 +18,7 @@ import { decimalFormAmount } from '../lib/formKeyboard';
 import { AccountPicker } from './AccountPicker';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { BillDateInput } from './BillDateInput';
-import { BILL_CADENCE_LABELS } from './RecurringBills';
+import { BILL_CADENCE_LABELS, useCompactBillRows } from './RecurringBills';
 import { Switch } from './Switch';
 import { Button, ErrorNotice, Field } from './ui';
 
@@ -342,6 +343,7 @@ function SchedulePreview({ preview, currency, startsInFuture }: {
   startsInFuture: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const rangeDate = useCompactBillRows() ? formatCompactDate : formatFullDate;
   const { dates, amountCents, rateCents, start, end } = preview;
   const count = dates.length;
   const months = new Map<string, number[]>();
@@ -365,7 +367,7 @@ function SchedulePreview({ preview, currency, startsInFuture }: {
       <Text className="text-sm leading-5 text-ink-800 dark:text-ink-200">
         {count} scheduled {count === 1 ? 'charge' : 'charges'} at {formatMoney(rateCents, { currency })}
       </Text>
-      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{formatFullDate(start)} – {formatFullDate(end)}</Text>
+      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{rangeDate(start)} – {rangeDate(end)}</Text>
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Includes all scheduled charges, even if you’ve already paid.</Text>
       {count ? (
         <Pressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}

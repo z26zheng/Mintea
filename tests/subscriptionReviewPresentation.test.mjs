@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
-import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { formatCompactDate, formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, buildRecurringWorkspace, previewBillSchedule, subscriptionCalendarMonths, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
 import { subscriptionReviewQueue, subscriptionSavingsOptions } from '../apps/mintea/components/subscriptionSavingsComparison.ts';
@@ -56,7 +56,7 @@ function reviewer({ initialExpanded, compact = false } = {}) {
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths },
+    '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatCompactDate, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/useInlineFocus': { useInlineFocus: () => ({ target() {}, request: (key) => focusRequests.push(key) }) },
     './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual', monthly: 'Monthly' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,
@@ -128,6 +128,8 @@ test('the saved estimate rolls from today and shows a future schedule start beyo
   assert.deepEqual(current.totals, [{ currency: 'USD', amountCents: 50_949, hasOverlap: false }]);
   const ui = reviewer();
   const savings = { savingsFocused: true, savingsReady: true };
+  assert.match(reviewer({ compact: true }).render({ savedAgenda: current, savings }).text,
+    /Dec 21, 2026 – Dec 20, 2027/);
   assert.match(ui.render({ savedAgenda: current, savings }).text,
     /Next 12 months.*December 21, 2026 – December 20, 2027.*\$509\.49/);
 

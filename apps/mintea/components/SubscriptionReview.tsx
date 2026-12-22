@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import {
-  ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths,
+  ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatCompactDate, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths,
   type AccountRow, type BillEvent, type SubscriptionReviewReason, type VisibleBill, type subscriptionReviewAgenda,
 } from '@mintea/core';
 
@@ -56,6 +56,7 @@ export function SubscriptionReview({
   onShowRenewalDate: (bill: VisibleBill, date: string, nominalDate?: string) => void; onExplore: () => void } & ReviewActions) {
   const { colors } = useTheme();
   const compact = useCompactBillRows();
+  const rangeDate = compact ? formatCompactDate : formatFullDate;
   const [expanded, setExpanded] = useState<{ id: string } | null>(initialExpanded ? { id: initialExpanded } : null);
   const [filter, setFilter] = useState<SubscriptionFilter | null>(() => initialExpanded
     ? agenda.rows.find(({ bill }) => bill.id === initialExpanded)?.ended ? 'ended' : 'active'
@@ -166,7 +167,7 @@ export function SubscriptionReview({
         <View className="flex-row flex-wrap items-start gap-x-10 gap-y-5 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 sm:p-6">
           <View className="min-w-0 max-w-full grow basis-[274px] gap-1">
             <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-white">Next 12 months</Text>
-            <Text className="text-sm leading-5 text-mint-100">{formatFullDate(today)} – {formatFullDate(addBillDays(agenda.through, -1))}</Text>
+            <Text className="text-sm leading-5 text-mint-100">{rangeDate(today)} – {rangeDate(addBillDays(agenda.through, -1))}</Text>
             <View className="mt-2 flex-row flex-wrap items-end gap-x-6 gap-y-3">
               {agenda.totals.length ? agenda.totals.map(({ currency, amountCents, hasOverlap }) => (
                 <View key={currency} className="min-w-0 max-w-full flex-row flex-wrap items-baseline gap-x-2">

@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 import * as budget from '../packages/core/src/domain/budget.ts';
-import { formatFullDate, formatMonthLabel, formatShortDate, isValidIsoDate, reportingTimestampFormatter, toIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
+import { formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate, isValidIsoDate, reportingTimestampFormatter, toIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import * as notificationInbox from '../packages/core/src/domain/notificationInbox.ts';
 import { countUnreadNotifications, isBudgetReminderKind } from '../packages/core/src/domain/notifications.ts';
 import { formatMoney, parseMoney } from '../packages/core/src/domain/money.ts';
@@ -888,14 +888,15 @@ test('opening repeating payments allows transaction inspection and a subscriptio
 test('the first paid date sets the estimate and renewal review is opt-in on new subscriptions only', () => {
   const saves = [];
   const toggle = 'Flag renewals in Bills 14 days before each charge';
+  let compact = false;
   let view;
   view = budgetView('BillEditor', {
     '@mintea/core': { isCalendarBillCadence, isValidIsoDate, parseMoney, previewBillSchedule,
-      SUBSCRIPTION_REVIEW_DAYS, formatMoney, formatFullDate, formatMonthLabel },
+      SUBSCRIPTION_REVIEW_DAYS, formatMoney, formatCompactDate, formatFullDate, formatMonthLabel },
     '../lib/formKeyboard': frenchKeyboard,
     './AccountPicker': { AccountPicker: empty }, './budget/BudgetDialog': { BudgetDialog: pass },
     './BillDateInput': { BillDateInput: (props) => { view.fields.set(props.label, props); return null; } },
-    './RecurringBills': { BILL_CADENCE_LABELS: { monthly: 'Monthly', weekly: 'Weekly', once: 'One time' } },
+    './RecurringBills': { useCompactBillRows: () => compact, BILL_CADENCE_LABELS: { monthly: 'Monthly', weekly: 'Weekly', once: 'One time' } },
     './ui': { Button: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
       Field: (props) => { view.fields.set(props.label, props); return null; }, ErrorNotice: empty },
   }, 'BillEditor', '../apps/mintea/components/');
@@ -904,6 +905,9 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
   const props = { initial, creating: true, accounts: [], today: '2026-12-21', visible: true, onSave: (draft) => saves.push(draft) };
   assert.match(view.render(props), /free trial.*12 months from the first scheduled charge.*\$529\.47.*53 scheduled charges.*January 1, 2027 – December 31, 2027/);
   assert.equal(view.fields.get('Subscription name').placeholder, 'Music or streaming');
+  compact = true;
+  assert.match(view.render(props), /Jan 1, 2027 – Dec 31, 2027/);
+  compact = false;
   assert.equal(view.fields.get(toggle).value, false);
   view.buttons.get('Show charge dates').onPress();
   assert.match(view.render(props), /Jan 2027.*1, 8, 15, 22, 29.*Dec 2027.*3, 10, 17, 24, 31/);

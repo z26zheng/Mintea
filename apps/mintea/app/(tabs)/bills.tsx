@@ -553,7 +553,7 @@ export default function Bills() {
   const refresh = (
     <Pressable accessibilityRole="button" accessibilityLabel="Refresh bills" disabled={recurring.isRefreshing}
       onPress={() => void recurring.refetch()}
-      className={`h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-white hover:bg-ink-100 disabled:opacity-50 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS}`}>
+      className={`h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-ink-200 bg-white hover:bg-ink-100 disabled:opacity-50 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS}`}>
       <DecorativeIcon name="refresh" size={18} color={colors.accent} />
     </Pressable>
   );
@@ -581,7 +581,7 @@ export default function Bills() {
               <FamilyBillSchedules focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
               <Pressable ref={addTrigger} accessibilityRole="button" accessibilityLabel={addLabel} onPress={addBill}
                 disabled={!data || recurring.isError || recurring.isSaving || calendarPhase === 'saving'}
-                className={`min-h-11 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-600 px-3 py-2.5 hover:bg-mint-700 active:bg-mint-800 disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${stackHeader ? 'grow' : ''} ${FOCUS}`}>
+                className={`min-h-12 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-600 px-3 py-2.5 hover:bg-mint-700 active:bg-mint-800 disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${stackHeader ? 'grow' : ''} ${FOCUS}`}>
                 {!stackHeader ? <DecorativeIcon name="add" size={19} color="#fff" /> : null}
                 <Text className="min-w-0 shrink text-center text-sm font-semibold text-white web:[overflow-wrap:anywhere]">{addLabel}</Text>
               </Pressable>
