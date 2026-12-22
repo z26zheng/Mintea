@@ -217,6 +217,28 @@ test('picker cancellation and CSV failures are harmless, and only temporary copi
   }
 });
 
+test('Android accepts a generic provider MIME type only for a valid CSV selection', async (t) => {
+  const original = device.platform.OS;
+  t.after(() => { device.platform.OS = original; });
+  const uri = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.csv';
+  const mime = 'application/octet-stream';
+  const text = 'Date,Amount\n2026-01-05,2';
+  device.platform.OS = 'android';
+  choose(uri, text, mime, 'checking.CSV');
+  assert.deepEqual(await pickCsvFile(), { name: 'checking.CSV', text });
+  assert.ok(device.lastOptions.type.includes(mime));
+  assert.equal(device.storage.has(uri), false);
+  for (const [filename, data] of [['checking.exe', text], ['checking.csv', '\0binary']]) {
+    choose(uri, data, mime, filename);
+    await assert.rejects(pickCsvFile(), /readable UTF-8/);
+    assert.equal(device.storage.has(uri), false);
+  }
+  device.platform.OS = 'ios';
+  device.picker = { canceled: true };
+  assert.equal(await pickCsvFile(), null);
+  assert.ok(!device.lastOptions.type.includes(mime));
+});
+
 test('Expo document copies are cleaned when a picked filename has an unusual extension', async () => {
   const copy = root + 'DocumentPicker/D6B39E60-0794-46F4-9D38-76457A05887B';
   for (const suffix of ['.', '', '.c%C3%A9']) {

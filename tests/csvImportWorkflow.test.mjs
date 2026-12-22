@@ -703,6 +703,24 @@ test('file and source selection stay clean until the user edits the mapping', as
   assert.equal(view.guarded, false);
 });
 
+test('an unfinished destination stays protected when the reader visits the next source', async () => {
+  const multi = 'Date,Description,Account,Amount\n2026-12-16,Market,Checking,-12.00\n2026-12-17,Fuel,Card,-18.00';
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([account], multi, undefined, os);
+    await view.show().button('Choose CSV file').onPress();
+    const { groups } = view.show().checklist;
+    view.show().checklist.onSelect(groups[0]);
+    view.show().accountPicker.onSelect(account);
+    view.show().checklist.onSelect(groups[1]);
+    view.show().close.onClose();
+    assert.equal(view.show().confirmation?.title, 'Discard changes?');
+    assert.deepEqual(view.departures, []);
+    view.show().button('Keep editing').onPress();
+    assert.equal(view.show().checklist.mappings.get(groups[0].value).destination.id, account.id);
+    assert.equal(view.requests.length, 0);
+  }
+});
+
 test('explicit destination, statement format and single-account confirmation are draft work', async () => {
   for (const edit of [
     (screen) => screen.accountPicker.onSelect(account),

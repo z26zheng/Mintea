@@ -354,8 +354,10 @@ export default function Transactions() {
   const entryAccounts = online && householdId && session && accounts.data && accounts.isSuccess && profile.isSuccess &&
     !accounts.isPaused && !profile.isPaused ? manualActivityAccounts(accounts.data, householdId, session.user.id) : null;
   const setup = !accounts.isFetching && !profile.isFetching ? entryAccounts?.setup : null;
-  // A first statement can be chosen before creating its destination in Import.
-  const canImport = Boolean(entryAccounts?.eligible.length) || (setup === 'empty' && accounts.data?.length === 0);
+  // Import can add a destination even when existing accounts cannot receive
+  // transactions. Removed accounts alone are not proof of an empty household.
+  const canImport = Boolean(entryAccounts?.eligible.length) ||
+    Boolean(setup && (setup !== 'empty' || accounts.data?.length === 0));
   const addLabel = setup ? 'Add manual account' : 'Add transaction';
   const workspace = session && householdId ? `${session.user.id}:${householdId}` : null;
   const currentWorkspace = useRef(workspace);
@@ -630,6 +632,7 @@ export default function Transactions() {
     if (!activeSelection || actionsDisabled || !hasSelectedOriginal || latestSelection.current !== activeSelection
       || pickerRevision.current !== renderedPickerRevision || nextPicker !== null) return;
     const rows = action === 'review' ? markReviewedRows : action === 'unreview' ? markUnreviewedRows : selectedRows;
+    if (!rows.length) return;
     runBulk({
       kind: 'apply',
       operation: {

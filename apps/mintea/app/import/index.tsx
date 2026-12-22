@@ -308,11 +308,15 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     columnRoles.some((role) => columns[role] !== detected[role]);
   const reviewEditable = !!plan && (plan.toImport.length > 0 || plan.possibleMatches.length > 0 ||
     overrides.length > 0 || choices.size > 0);
+  // A different source can still have an unfinished mapping even when the
+  // current source has no edits. A file or source selection alone stays clean.
+  const unfinishedMapping = multiSource && [...mappings.values()].some(({ outcome }) =>
+    !outcome || outcome.pending > 0 || (!outcome.imported && outcome.possible > 0));
   // A confirmed commit may still be refreshing queries when its receipt appears.
   const refreshingAfterCommit = !!done && run.variables?.approval !== undefined;
   const exitBusy = choosingFile || pickingAccount || pickingSource || (run.isPending && !refreshingAfterCommit);
   const exit = useDraftExit({
-    dirty: !!source && !done && (plan ? reviewEditable : mappingEdited),
+    dirty: !!source && !done && (unfinishedMapping || (plan ? reviewEditable : mappingEdited)),
     busy: exitBusy,
     dismiss,
     message: 'Your CSV mapping and review choices for this import will be lost.',

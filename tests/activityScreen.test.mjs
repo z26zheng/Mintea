@@ -260,10 +260,8 @@ test('Activity offers account setup only for a verified household without a tran
     [[{ ...bank, is_hidden: true }], /Hidden/], [[{ ...bank, currency: 'JPY' }], /two decimal places/]]) {
     screen.accountCatalog.data = data;
     screen.render();
-    if (data.length === 0) {
-      screen.action('Import transactions').props.onPress({ currentTarget: {} });
-      assert.equal(screen.opened.at(-1), '/import');
-    } else assert.equal(screen.action('Import transactions'), undefined);
+    screen.action('Import transactions').props.onPress({ currentTarget: {} });
+    assert.equal(screen.opened.at(-1), '/import');
     screen.action('Add manual account').props.onPress({ currentTarget: {} });
     assert.equal(screen.opened.at(-1), '/account/new');
     assert.match(renderedText(screen.list().props.ListEmptyComponent), help);
@@ -315,17 +313,21 @@ test('Transactions offers a named import action and keeps Add one click away on 
   }
 });
 
-test('a first statement can open from a verified empty household on every platform', () => {
+test('a first statement can open on every platform before an eligible ledger exists', () => {
   for (const platform of ['web', 'ios', 'android']) {
     const screen = activityScreen({ platform, width: 320, wide: false, fontScale: 2 });
-    screen.accountCatalog.data = [];
-    screen.render();
-    screen.action('Import transactions').props.onPress({ currentTarget: {} });
-    assert.deepEqual(screen.opened, ['/import']);
-    assert.ok(screen.action('Add manual account'));
-    screen.profile.isFetching = true;
-    screen.render();
-    assert.equal(screen.action('Import transactions'), undefined);
+    const [bank] = screen.accountCatalog.data;
+    for (const rows of [[], [{ ...bank, type: 'real_estate' }], [{ ...bank, currency: 'JPY' }], [{ ...bank, is_hidden: true }]]) {
+      screen.accountCatalog.data = rows;
+      screen.profile.isFetching = false;
+      screen.render();
+      screen.action('Import transactions').props.onPress({ currentTarget: {} });
+      assert.equal(screen.opened.at(-1), '/import');
+      assert.ok(screen.action('Add manual account'));
+      screen.profile.isFetching = true;
+      screen.render();
+      assert.equal(screen.action('Import transactions'), undefined);
+    }
   }
 });
 
