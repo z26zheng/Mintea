@@ -139,12 +139,19 @@ function currencySymbols(text: string) {
   return [...text].filter((symbol): symbol is keyof typeof symbolCurrencies => Object.hasOwn(symbolCurrencies, symbol));
 }
 
-function amountHeaderCurrency(heading: string) {
+export function csvCurrencySymbolsMatch(symbols: readonly (keyof typeof symbolCurrencies)[], currency: string) {
+  return symbols.every((symbol) => symbolCurrencies[symbol].split(' ').includes(currency));
+}
+
+export function csvAmountHeaderCurrency(heading: string, fieldNames: readonly string[] = ['amount', 'transaction amount']) {
   const isBareCurrency = (word: string) => currencyCodes.has(word) && !currencyWords.has(word);
   const labels = new Set(heading.split(/[^a-z]/i).filter(isBareCurrency));
   // Accept mixed case next to an explicit amount heading. Codes that are also words need brackets.
-  const adjacent = /^(?:(?:transaction )?amount (?:in )?([a-z]{3})|([a-z]{3}) (?:transaction )?amount)$/.exec(normalizedHeader(heading));
-  const adjacentCode = (adjacent?.[1] ?? adjacent?.[2])?.toUpperCase();
+  const normalized = normalizedHeader(heading);
+  const [, precedingField, trailingCode] = /^(.+?) (?:in )?([a-z]{3})$/.exec(normalized) ?? [];
+  const [, leadingCode, followingField] = /^([a-z]{3}) (.+)$/.exec(normalized) ?? [];
+  const adjacent = fieldNames.includes(precedingField ?? '') ? trailingCode : fieldNames.includes(followingField ?? '') ? leadingCode : undefined;
+  const adjacentCode = adjacent?.toUpperCase();
   if (adjacentCode && isBareCurrency(adjacentCode)) labels.add(adjacentCode);
   const bracketed = heading.matchAll(/\(\s*([a-z]{3})\s*\)|\[\s*([a-z]{3})\s*\]/gi);
   for (const [match, parenthesized, squareBracketed] of bracketed) {
@@ -738,7 +745,7 @@ export function buildImportRows(
 
   const dateColumn = mapping.date!;
   const amountColumns = (mapping.amount === undefined ? [mapping.debit, mapping.credit] : [mapping.amount])
-    .flatMap((column) => column === undefined ? [] : [{ column, ...amountHeaderCurrency(header?.[column] ?? '') }]);
+    .flatMap((column) => column === undefined ? [] : [{ column, ...csvAmountHeaderCurrency(header?.[column] ?? '') }]);
   const commonAmountCode = amountColumns[0]?.labels[0];
   const declaredCurrency = commonAmountCode && currencyCodes.has(commonAmountCode) &&
     amountColumns.every(({ labels }) => labels.length === 1 && labels[0] === commonAmountCode) ? commonAmountCode : undefined;
@@ -768,7 +775,7 @@ export function buildImportRows(
       return `Currency ${statementCurrency} does not match the destination account (${destinationCurrency})`;
     }
     const rowCurrency = statementCurrency || destinationCurrency;
-    return rowCurrency && activeColumns.some(({ symbols }) => symbols.some((symbol) => !symbolCurrencies[symbol].split(' ').includes(rowCurrency)))
+    return rowCurrency && activeColumns.some(({ symbols }) => !csvCurrencySymbolsMatch(symbols, rowCurrency))
       ? 'Amount symbol does not match the destination currency' : null;
   }
 

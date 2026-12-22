@@ -1,3 +1,4 @@
+import { csvAmountHeaderCurrency, csvCurrencySymbolsMatch } from '@mintea/core/domain/csvImport';
 import { formatExactMoney } from '@mintea/core/domain/money';
 import type { AccountRow, HoldingAssetClass, InvestmentHoldingPriceRow, InvestmentHoldingRow, InvestmentOpenLot, InvestmentOpenLotPosition } from '../types/database';
 
@@ -431,6 +432,13 @@ export function prepareHoldingImport(source: HoldingImportGrid, mapping: Holding
     return fail('Assign a different CSV column to each field.');
   }
 
+  const mismatchedAmounts = HOLDING_IMPORT_FIELDS.flatMap(({ key, label, headers: aliases }) => {
+    const column = mapping[key];
+    if (column === undefined || (key !== 'unit_price_micros' && key !== 'cost_basis_cents')) return [];
+    const { labels, symbols } = csvAmountHeaderCurrency(headers[column]!, aliases);
+    return labels.some((code) => code !== currency) || !csvCurrencySymbolsMatch(symbols, currency) ? [{ key, label }] : [];
+  });
+
   data.forEach((cells, index) => {
     const line = source.lines[index + 1] ?? index + 2;
     const cell = (key: HoldingImportField) => (cells[mapping[key] ?? -1] ?? '').trim();
@@ -444,12 +452,14 @@ export function prepareHoldingImport(source: HoldingImportGrid, mapping: Holding
     const basis = cell('cost_basis_cents');
     const cost_basis_cents = basis ? parseHoldingDecimal(basis, 2) : null;
     const rowCurrency = cell('currency').toUpperCase() || currency;
+    const mismatchedAmount = mismatchedAmounts.find(({ key }) => cell(key) !== '');
     let message: string | null = null;
     if (cells.length !== headers.length) message = 'Use the same number of columns as the header.';
     else if (!name || [...name].length > 80 || /[\x00-\x1f\x7f]/.test(name)) message = 'Enter a name of up to 80 characters.';
     else if (ticker && !/^[A-Z0-9][A-Z0-9.:/-]{0,15}$/.test(ticker)) message = 'Use a ticker of up to 16 letters, digits, or market punctuation.';
     else if (!asset_class) message = 'Choose stock, fund, bond, cash, crypto, or other as the asset class.';
     else if (rowCurrency !== currency) message = `Use the account currency, ${currency}, for every row.`;
+    else if (mismatchedAmount) message = `The ${mismatchedAmount.label.toLowerCase()} column must use the account currency, ${currency}.`;
     else if (!quantity_micros) message = 'Enter a positive quantity with up to six decimal places.';
     else if (unit_price_micros === null) message = 'Enter a unit price of zero or more with up to six decimal places.';
     else if (holdingPriceDate(price_as_of) === null || price_as_of > today) message = 'Enter a price date through today using YYYY-MM-DD.';

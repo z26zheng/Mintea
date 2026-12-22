@@ -63,3 +63,28 @@ test('ambiguous headers are left unassigned and file row numbers survive quoted 
   const result = prepare(parsed);
   assert.deepEqual(result.rows.map(({ line, name }) => [line, name]), [[2, 'One Fund'], [4, 'Second']]);
 });
+
+test('mapped price and basis headings cannot relabel foreign amounts as the account currency', () => {
+  const mapping = { name: 0, asset_class: 1, quantity_micros: 2, unit_price_micros: 3, price_as_of: 4, cost_basis_cents: 5 };
+  const prepareHeaders = (price, basis, amount = '1100', currency = 'USD') => prepareHoldingImport(parseCsvFile(
+    `Name,Asset class,Quantity,${price},Price date,${basis}\nEuropean Fund,fund,12,100.00,2026-12-20,${amount}`,
+  ), mapping, currency, date);
+
+  for (const result of [
+    prepareHeaders('Unit price (EUR)', 'Cost basis (EUR)'),
+    prepareHeaders('Price per share in eur', 'Cost basis'),
+    prepareHeaders('Unit price [€]', 'Cost basis'),
+    prepareHeaders('Unit price ($)', 'Cost basis', '1100', 'EUR'),
+  ]) {
+    assert.deepEqual(result.rows, []);
+    assert.match(result.issues[0].message, /unit price column must use the account currency/);
+  }
+  const wrongBasis = prepareHeaders('Unit price (USD)', 'Total cost basis [CAD]');
+  assert.deepEqual(wrongBasis.rows, []);
+  assert.match(wrongBasis.issues[0].message, /total cost basis column must use the account currency/);
+
+  const matching = prepareHeaders('Unit price ($)', 'Cost basis (USD)');
+  assert.deepEqual(matching.issues, []);
+  assert.equal(matching.rows[0].cost_basis_cents, 110000);
+  assert.equal(prepareHeaders('Unit Price', 'Cost basis (EUR)', '').rows[0].cost_basis_cents, null);
+});
