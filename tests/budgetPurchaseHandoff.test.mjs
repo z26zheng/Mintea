@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as handoff from '../apps/mintea/lib/budgetPurchaseHandoff.ts';
+import { transitionCredential } from '../apps/mintea/lib/assuranceState.ts';
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 
 const { budgetPurchaseRequest, discardBudgetPurchase, readBudgetPurchase, stageBudgetPurchase,
@@ -51,12 +52,14 @@ test('a newer Budget purchase replaces the pending request and an expired reques
   assert.equal(takeBudgetPurchase(current, session, scope), null);
 });
 
-test('Plan waits for a successful current profile read and retires a stale verification', async (t) => {
+test('cold Plan entry waits for the current profile and survives a copied credential', async (t) => {
   const timezone = 'UTC';
   const today = tryToIsoDateInTimeZone(new Date(), timezone);
   const scope = { userId: 'reader', householdId: 'home', today, timezone, currency: 'USD' };
   const profile = { id: scope.userId, household_id: scope.householdId, timezone };
-  const session = { user: { id: scope.userId } };
+  const session = { user: { id: scope.userId }, access_token: 'credential' };
+  let credential = transitionCredential({ session: null, credentialScope: null }, 'INITIAL_SESSION', session);
+  const owner = credential.credentialScope;
   const reads = [];
   const state = [];
   let slot;
@@ -83,12 +86,15 @@ test('Plan waits for a successful current profile read and retires a stale verif
     },
     '@tanstack/react-query': { onlineManager: { isOnline: () => true } },
     '@mintea/core': { tryToIsoDateInTimeZone },
-    '../../lib/auth': { useAuth: () => ({ session, mfaStatus: 'ready' }) },
+    '../../lib/auth': { useAuth: () => ({ ...credential, mfaStatus: 'ready' }) },
     '../../lib/budgetPurchaseHandoff': handoff,
     '../../lib/householdCalendar': { useHouseholdCalendar: () => calendar },
   };
-  const calendar = { ready: true, requireCurrent() {}, profile: { data: profile,
-    refetch: () => new Promise((resolve) => reads.push(resolve)) } };
+  const calendar = { ready: true, requireCurrent() {}, profile: { data: { ...profile, household_id: 'stale-cache' },
+    refetch: ({ cancelRefetch }) => {
+      assert.equal(cancelRefetch, false);
+      return new Promise((resolve) => reads.push(resolve));
+    } } };
   const source = readFileSync(new URL('../apps/mintea/components/planning/useBudgetPurchase.ts', import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
   const exports = {};
@@ -101,28 +107,33 @@ test('Plan waits for a successful current profile read and retires a stale verif
   };
   t.after(() => discardBudgetPurchase(budgetPurchaseRequest()));
 
-  stageBudgetPurchase(session, scope, 725);
-  assert.equal(render(), null);
-  stageBudgetPurchase(session, scope, 1999);
-  assert.equal(render(), null);
+  stageBudgetPurchase(owner, scope, 725);
+  assert.equal(render().status, 'checking');
+  credential = transitionCredential(credential, 'SIGNED_IN', { ...session, user: { ...session.user } });
+  assert.equal(render().status, 'checking');
+  assert.equal(reads.length, 1);
+  stageBudgetPurchase(owner, scope, 1999);
+  assert.equal(render().status, 'checking');
   reads[0]({ isSuccess: true, data: profile });
   await Promise.resolve();
-  assert.equal(render(), null);
+  assert.equal(render().status, 'checking');
   reads[1]({ isSuccess: false });
   await Promise.resolve();
   assert.equal(budgetPurchaseRequest(), null);
-  assert.equal(render(), null);
+  assert.equal(render().status, 'unavailable');
 
-  stageBudgetPurchase(session, scope, 999);
-  assert.equal(render(), null);
+  stageBudgetPurchase(owner, scope, 999);
+  assert.equal(render().status, 'checking');
   reads[2]({ isSuccess: true, data: profile });
   await Promise.resolve();
+  assert.equal(render().status, 'checking');
+  calendar.profile.data = profile;
   const offer = render();
   assert.equal(offer.amountCents, 999);
   assert.equal(offer.take('CAD'), null);
   assert.equal(render(false), null);
   assert.equal(offer.take('USD'), null);
-  assert.equal(render(), null);
+  assert.equal(render().status, 'checking');
   reads[3]({ isSuccess: true, data: profile });
   await Promise.resolve();
   assert.equal(render().take('USD'), 999);

@@ -23,6 +23,7 @@ function screen(name) {
   let online = true;
   let budgetResults = {};
   const purchasePreviews = [];
+  const purchaseReveals = [];
   const siblingKeys = [];
   let profile = { isPending: true };
   let viewer = reader.id;
@@ -113,9 +114,12 @@ function screen(name) {
       sync: { goals: [], available: false, loading: true },
     }) },
     '../../components/planning/CashFlowWorkspace': {
-      CashFlowWorkspace: ({ active, today }) => {
+      CashFlowWorkspace: ({ active, today, onRevealBudgetPurchase }) => {
         planMounts.push({ active, today });
-        if (active) plans.push(today);
+        if (active) {
+          plans.push(today);
+          purchaseReveals.push(onRevealBudgetPurchase);
+        }
         return `Plan starts ${today}`;
       },
     },
@@ -149,7 +153,7 @@ function screen(name) {
       : key === '../components/ui' ? ui : require(key));
   const exports = load(`app/(tabs)/${name}`, (key) => module[key] ?? (key.startsWith('.') ? {} : require(key)));
   return {
-    activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews, siblingKeys,
+    activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews, purchaseReveals, siblingKeys,
     setBudgetResults(results) { budgetResults = results; },
     setOnline(value) { online = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
@@ -159,6 +163,24 @@ function screen(name) {
     },
   };
 }
+
+test('Plan reveals only a connected Budget heading in its active scene', () => {
+  const plan = screen('plan');
+  plan.render({ isSuccess: true, data: reader });
+  const reveal = plan.purchaseReveals.at(-1);
+  const actions = [];
+  const title = {
+    isConnected: true, closest: () => null,
+    focus: (options) => actions.push(['focus', options.preventScroll]),
+    scrollIntoView: (options) => actions.push(['scroll', options.block]),
+  };
+  reveal(title, () => false);
+  reveal({ ...title, isConnected: false }, () => true);
+  reveal({ ...title, closest: () => ({ inert: true }) }, () => true);
+  assert.deepEqual(actions, []);
+  reveal(title, () => true);
+  assert.deepEqual(actions, [['focus', true], ['scroll', 'center']]);
+});
 
 test('Budget waits for a verified calendar before rendering a month or starting its reads', () => {
   const budget = screen('budget');

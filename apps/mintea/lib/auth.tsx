@@ -13,7 +13,7 @@ import { sessionStorage } from './sessionStorage';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import { createNativeLinkQueue, initialNativeUrl, watchNativeTokenRefresh } from './nativeAuth';
 import { homeShortcutInbox } from './homeShortcuts';
-import { sessionAccess, transitionAssurance, type Assurance } from './assuranceState';
+import { sessionAccess, transitionAssurance, transitionCredential, type Assurance, type CredentialState } from './assuranceState';
 import {
   AUTH_INTENT_TTL_MS,
   RECOVERY_INVITE_TTL_MS,
@@ -54,6 +54,7 @@ type AuthReturnState = {
 type AuthState = {
   client: MinteaClient;
   session: Session | null;
+  credentialScope: object | null;
   isLoading: boolean;
   isRecoveringPassword: boolean;
   mfaStatus: MfaStatus;
@@ -192,7 +193,9 @@ function rememberRecovery(session: Session, invite: string | null, destination: 
 }
 
 export function AuthProvider({ client, children }: { client: MinteaClient; children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
+  const [{ session, credentialScope }, setCredential] = useState<CredentialState<Session | null>>({
+    session: null, credentialScope: null,
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [recoveryUserId, setRecoveryUserId] = useState<string | null>(null);
   const [linkReturn, setAuthReturn] = useState<AuthReturnState | null>(null);
@@ -301,7 +304,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
       if (initialized) {
         setAssurance((previous) => transitionAssurance(previous, event, next));
-        setSession(next);
+        setCredential((previous) => transitionCredential(previous, event, next));
         // Recovery can arrive for the same credential, so revalidate even if
         // the token itself did not change.
         if (event === 'PASSWORD_RECOVERY') setMfaCheck((current) => current + 1);
@@ -353,7 +356,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         setLinkError(null);
       }
       initialized = true;
-      setSession(current);
+      setCredential((previous) => transitionCredential(previous, 'INITIAL_SESSION', current));
       setIsLoading(pendingLinks > 0);
     };
 
@@ -386,6 +389,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const value = useMemo<AuthState>(() => ({
     client,
     session,
+    credentialScope,
     isLoading,
     isRecoveringPassword,
     mfaStatus,
@@ -475,7 +479,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setRecoveryUserId((current) => current === session.user.id ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
     },
-  }), [authReturn, authTask, client, isLoading, isRecoveringPassword, linkError, mfaStatus, passwordResetDraft, queryViewer, recheckMfa, resumedInvite, retainingSession, session]);
+  }), [authReturn, authTask, client, credentialScope, isLoading, isRecoveringPassword, linkError, mfaStatus, passwordResetDraft, queryViewer, recheckMfa, resumedInvite, retainingSession, session]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

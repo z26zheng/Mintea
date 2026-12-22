@@ -112,7 +112,7 @@ function BudgetCalendar() {
 
 function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Calendar }) {
   const requireCalendar = useRequireHouseholdCalendar();
-  const { client, session, mfaStatus } = useAuth();
+  const { client, session, mfaStatus, credentialScope } = useAuth();
   const focused = useIsFocused();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
   const queryClient = useQueryClient();
@@ -427,10 +427,10 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       query.dataUpdatedAt > 0 && (query.isFetchedAfterMount || !query.isStale))
     ? { ...monthlyPlan, activity: spending.data.rows } : null;
   function checkPurchaseCash(amountCents: number) {
-    if (!purchaseBudget || !session || !onlineManager.isOnline() ||
+    if (!purchaseBudget || !session || !credentialScope || !onlineManager.isOnline() ||
         tryToIsoDateInTimeZone(new Date(), profile.data.timezone) !== today) return;
     try { requireCalendar(); } catch { return; }
-    if (stageBudgetPurchase(session, { userId: session.user.id, householdId, today, timezone: profile.data.timezone,
+    if (stageBudgetPurchase(credentialScope, { userId: session.user.id, householdId, today, timezone: profile.data.timezone,
       currency: BUDGET_CURRENCY }, amountCents)) {
       router.navigate({ pathname: '/(tabs)/plan', params: { section: 'cashflow' } });
     }
@@ -560,7 +560,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
           <BudgetTools key={`purchase:${currentMonth}`} visible={month === currentMonth} expanded={purchaseExpanded}
             categories={purchaseCategories} budget={purchaseBudget} today={today} unavailable={purchaseUnavailable}
             onExpanded={(open) => setPurchaseMonth(open ? currentMonth : null)}
-            onCheckCash={purchaseBudget ? checkPurchaseCash : undefined}
+            onCheckCash={purchaseBudget && credentialScope ? checkPurchaseCash : undefined}
             onTargets={categories.isSuccess ? openUpcomingTargets : undefined}
             onSavings={categories.isSuccess && ready && canPreviewSavings ? checkSavingsRoom : undefined}
             savingsTrigger={savingsTrigger} />

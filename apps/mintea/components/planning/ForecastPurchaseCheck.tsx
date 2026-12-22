@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, Text, View, type TextInput } from 'react-native';
 import { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount, formatFullDate, formatMoney, type ForecastDay } from '@mintea/core';
 
@@ -8,10 +8,11 @@ import { DateInput } from '../DateInput';
 import { Button, DecorativeIcon, ErrorNotice, Money } from '../ui';
 import { ForecastDayReview, type ForecastEvidenceActions } from './ForecastDayReview';
 import { MoneyField, readPlanMoney } from './fields';
-import type { BudgetPurchaseOffer } from './useBudgetPurchase';
+import type { BudgetPurchaseTransfer } from './useBudgetPurchase';
 
 type Draft = { scope: string; amount: string; date: string; minimum: string; checked: boolean };
 type Comparison = NonNullable<ReturnType<typeof compareForecastPurchase>>;
+export type RevealBudgetPurchase = (title: Text, current: () => boolean) => void;
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const heading = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 
@@ -38,7 +39,7 @@ function FloorSummary({ label, summary, currency }: { label: string; summary: Co
 }
 
 export function ForecastPurchaseCheck({
-  scope, days, today, through, currency, unavailable, assumptions, actions, onEnterCash, budgetPurchase,
+  scope, days, today, through, currency, unavailable, assumptions, actions, onEnterCash, budgetPurchase, onRevealBudgetPurchase,
 }: {
   scope: string | undefined;
   days: readonly ForecastDay[] | undefined;
@@ -49,7 +50,8 @@ export function ForecastPurchaseCheck({
   assumptions: string;
   actions: ForecastEvidenceActions;
   onEnterCash?: () => void;
-  budgetPurchase?: BudgetPurchaseOffer | null;
+  budgetPurchase?: BudgetPurchaseTransfer | null;
+  onRevealBudgetPurchase?: RevealBudgetPurchase;
 }) {
   const { colors } = useTheme();
   const focus = useInlineFocus<'toggle' | 'amount' | 'minimum' | 'date' | 'result'>();
@@ -61,11 +63,24 @@ export function ForecastPurchaseCheck({
   const [showDay, setShowDay] = useState(false);
   const purchaseRequest = budgetPurchase?.request;
   const openedPurchase = useRef<object>(null);
-  useEffect(() => {
+  const revealedPurchase = useRef<object>(null);
+  const purchaseTitle = useRef<Text>(null);
+  useLayoutEffect(() => {
     if (!purchaseRequest || openedPurchase.current === purchaseRequest) return;
     openedPurchase.current = purchaseRequest;
     setExpanded(true);
   }, [purchaseRequest]);
+  useLayoutEffect(() => {
+    if (!expanded || !purchaseRequest || !onRevealBudgetPurchase || revealedPurchase.current === purchaseRequest) return;
+    let current = true;
+    const frame = requestAnimationFrame(() => {
+      const title = purchaseTitle.current;
+      if (!title) return;
+      revealedPurchase.current = purchaseRequest;
+      onRevealBudgetPurchase(title, () => current);
+    });
+    return () => { current = false; cancelAnimationFrame(frame); };
+  }, [expanded, purchaseRequest, onRevealBudgetPurchase]);
   useEffect(() => {
     if (!scope) return;
     setDraft((saved) => saved && saved.scope !== scope ? null : saved);
@@ -110,7 +125,7 @@ export function ForecastPurchaseCheck({
   }
 
   function useBudgetAmount() {
-    if (!form || !days || budgetPurchase?.currency !== currency) return;
+    if (!form || !days || budgetPurchase?.status !== 'ready' || budgetPurchase.currency !== currency) return;
     const amount = budgetPurchase.take(currency);
     if (amount === null) return;
     focus.request('amount');
@@ -145,20 +160,25 @@ export function ForecastPurchaseCheck({
       </Pressable>
       {expanded ? (
         <View className="gap-3 pb-3" {...inlineEscape(() => { focus.request('toggle'); setExpanded(false); })}>
-          <Text className={detail}>Try a cost you haven’t already counted in your balance, bills or spending. This preview won’t change your forecast.</Text>
           {budgetPurchase ? (
-            <View className="gap-2 rounded-xl bg-mint-50 p-3 dark:bg-mint-950" accessibilityLiveRegion="polite">
-              {budgetPurchase.currency !== currency ? (
+            <View className="gap-2 rounded-xl bg-mint-50 p-3 dark:bg-mint-950" accessibilityLiveRegion="polite" aria-live="polite">
+              <Text ref={purchaseTitle} accessibilityRole="header" aria-level={3} tabIndex={-1} className={heading}>Budget purchase</Text>
+              {budgetPurchase.status === 'unavailable' ? (
+                <Text className={detail}>Couldn’t verify the purchase. Open Budget to check it again.</Text>
+              ) : budgetPurchase.status === 'checking' ? (
+                <Text className={detail}>Checking your Budget purchase…</Text>
+              ) : budgetPurchase.currency !== currency ? (
                 <Text className={detail}>Choose a {budgetPurchase.currency} cash account or forecast to use the Budget purchase.</Text>
               ) : form && days ? (
                 <Button label={`${current?.amount ? 'Replace amount with' : 'Use'} ${formatMoney(budgetPurchase.amountCents, { currency })} from Budget`}
                   variant="secondary" className="self-start max-w-full" onPress={useBudgetAmount} />
               ) : (
-                <Text className={detail}>The Budget purchase needs a current cash forecast.</Text>
+                <Text className={detail}>{unavailable}</Text>
               )}
               <Button label="Dismiss Budget purchase" variant="ghost" className="self-start" onPress={budgetPurchase.dismiss} />
             </View>
           ) : null}
+          <Text className={detail}>Try a cost you haven’t already counted in your balance, bills or spending. This preview won’t change your forecast.</Text>
           {form && days ? (
             <>
               <View className="gap-3 sm:flex-row">
@@ -186,7 +206,9 @@ export function ForecastPurchaseCheck({
             </>
           ) : (
             <>
-              <Text className={detail} accessibilityLiveRegion="polite">{unavailable}</Text>
+              {budgetPurchase?.status !== 'ready' || budgetPurchase.currency !== currency ? (
+                <Text className={detail} accessibilityLiveRegion="polite">{unavailable}</Text>
+              ) : null}
               {onEnterCash ? <Button label="Enter current starting cash" variant="secondary" className="self-start" onPress={onEnterCash} /> : null}
               {current ? <Button label="Reset purchase" variant="ghost" className="self-start" onPress={reset} /> : null}
             </>

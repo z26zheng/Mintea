@@ -1,10 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sessionAccess, transitionAssurance } from '../apps/mintea/lib/assuranceState.ts';
+import { sessionAccess, transitionAssurance, transitionCredential } from '../apps/mintea/lib/assuranceState.ts';
 
 const ready = { userId: 'reader', token: 'prior', status: 'ready' };
 const session = { user: { id: 'reader' }, access_token: 'new' };
 const checking = { mfaStatus: 'checking', retainingSession: false, queryViewer: null };
+
+test('credential scope follows the confirmed credential across copied session objects', () => {
+  const initial = transitionCredential({ session: null, credentialScope: null }, 'INITIAL_SESSION', session);
+  const clone = { ...session, user: { ...session.user } };
+  const confirmed = transitionCredential(initial, 'SIGNED_IN', clone);
+  assert.equal(confirmed.session, clone);
+  assert.equal(confirmed.credentialScope, initial.credentialScope);
+  assert.notEqual(transitionCredential(initial, 'TOKEN_REFRESHED', { ...session, access_token: 'rotated' }).credentialScope,
+    initial.credentialScope);
+  assert.notEqual(transitionCredential(initial, 'SIGNED_IN', { ...session, user: { id: 'other' } }).credentialScope,
+    initial.credentialScope);
+  assert.notEqual(transitionCredential(initial, 'PASSWORD_RECOVERY', clone).credentialScope, initial.credentialScope);
+  const signedOut = transitionCredential(initial, 'SIGNED_OUT', null);
+  assert.equal(signedOut.credentialScope, null);
+  assert.notEqual(transitionCredential(signedOut, 'SIGNED_IN', clone).credentialScope, initial.credentialScope);
+});
 
 test('a routine refresh retains this reader’s cache but does not expose content before verification', () => {
   const pending = transitionAssurance(ready, 'TOKEN_REFRESHED', session);

@@ -5,6 +5,7 @@ import type { CashDebtForecastPlan, SavedCashFlowScenario } from '@mintea/core';
 import { SegmentedControl } from '../ui';
 import { CashFlowPlan } from './CashFlowPlan';
 import { DailyCashForecast } from './DailyCashForecast';
+import type { RevealBudgetPurchase } from './ForecastPurchaseCheck';
 import { useBudgetPurchase } from './useBudgetPurchase';
 
 type Mode = 'daily' | 'monthly';
@@ -14,7 +15,7 @@ const MODES: { value: Mode; label: string }[] = [
 ];
 
 export function CashFlowWorkspace({
-  today, scenarios, saving, onSave, onRemove, active, remembered, canKeep, debtPlan, onClearDebtPlan, onEditDebtPlan,
+  today, scenarios, saving, onSave, onRemove, active, remembered, canKeep, debtPlan, onClearDebtPlan, onEditDebtPlan, onRevealBudgetPurchase,
 }: {
   today: string;
   scenarios: readonly SavedCashFlowScenario[];
@@ -27,6 +28,7 @@ export function CashFlowWorkspace({
   debtPlan: CashDebtForecastPlan | null;
   onClearDebtPlan: () => void;
   onEditDebtPlan: () => void;
+  onRevealBudgetPurchase?: RevealBudgetPurchase;
 }) {
   const [mode, setMode] = useState<Mode>('daily');
   const [monthlyVisited, setMonthlyVisited] = useState(false);
@@ -55,7 +57,7 @@ export function CashFlowWorkspace({
       />
       <View className={daily ? '' : 'hidden'} accessibilityElementsHidden={!daily} importantForAccessibility={daily ? 'auto' : 'no-hide-descendants'}>
         <DailyCashForecast today={today} scenarios={scenarios} active={active && daily}
-          budgetPurchase={budgetPurchase}
+          budgetPurchase={budgetPurchase} onRevealBudgetPurchase={onRevealBudgetPurchase}
           debtPlan={debtPlan} onClearDebtPlan={onClearDebtPlan} onEditDebtPlan={onEditDebtPlan}
           onReviewScenario={(id) => { if (id) setScenarioToReview({ id }); setMonthlyVisited(true); setMode('monthly'); }} />
       </View>

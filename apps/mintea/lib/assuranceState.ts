@@ -10,6 +10,19 @@ export type Assurance = {
 
 type SessionRef = { access_token: string; user: { id: string } } | null;
 
+export type CredentialState<S extends SessionRef> = { session: S; credentialScope: object | null };
+
+export function transitionCredential<S extends SessionRef>(
+  previous: CredentialState<S>, event: string, session: S,
+): CredentialState<S> {
+  if (!session?.access_token || event === 'SIGNED_OUT') return { session, credentialScope: null };
+  // Supabase can re-emit SIGNED_IN for an existing credential after reloading
+  // it from storage, with a new session and user object.
+  const same = event !== 'PASSWORD_RECOVERY' && previous.session?.access_token === session.access_token &&
+    previous.session.user.id === session.user.id;
+  return { session, credentialScope: (same ? previous.credentialScope : null) ?? {} };
+}
+
 /**
  * Only a refresh of an already verified reader can carry the screen state
  * forward. Its new credential must still pass a fresh assurance check.

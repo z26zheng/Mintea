@@ -52,8 +52,8 @@ import { ForecastBeforePayday } from './ForecastBeforePayday';
 import { ForecastPaycheckEntry } from './ForecastPaycheckEntry';
 import { cashBalanceReviewMessage, forecastCashDrafts, forecastLimitations, forecastOverdueBillCount, forecastScope, readAccountCashDraft, retainAccountCashDrafts, reviewCashBalance } from './forecastScope';
 import { ForecastDayReview, ForecastShortfallReview, type ForecastEvidenceActions } from './ForecastDayReview';
-import { ForecastPurchaseCheck } from './ForecastPurchaseCheck';
-import type { BudgetPurchaseOffer } from './useBudgetPurchase';
+import { ForecastPurchaseCheck, type RevealBudgetPurchase } from './ForecastPurchaseCheck';
+import type { BudgetPurchaseTransfer } from './useBudgetPurchase';
 import { usePlanProfile } from './usePlanAccounts';
 import { scopedBillPayments, scopedPlanEntries, visiblePlanAccounts } from './planDataScope';
 
@@ -173,9 +173,14 @@ type DebtComparisonProps = {
   onReviewScenario: (id: string | null) => void;
 };
 
-function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClearDebtPlan, onEditDebtPlan, onReviewScenario, budgetPurchase }: DebtComparisonProps & {
+type BudgetPurchaseProps = {
+  budgetPurchase?: BudgetPurchaseTransfer | null;
+  onRevealBudgetPurchase?: RevealBudgetPurchase;
+};
+
+function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClearDebtPlan, onEditDebtPlan, onReviewScenario,
+  budgetPurchase, onRevealBudgetPurchase }: DebtComparisonProps & BudgetPurchaseProps & {
   scope: ProfileScope; scenarios: readonly SavedCashFlowScenario[]; active: boolean; refreshCalendar: () => Promise<unknown>;
-  budgetPurchase?: BudgetPurchaseOffer | null;
 }) {
   const { client } = useAuth();
   const router = useRouter();
@@ -555,6 +560,10 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
             ))}
           </View>
         ) : null}
+        <ForecastPurchaseCheck scope={purchaseScope} days={verifiedForecastDays} today={today} through={lastDay} currency={currency}
+          unavailable={purchaseUnavailable} onEnterCash={!pending && !accountUnavailable && balanceReview ? enterCurrentCash : undefined}
+          assumptions={purchaseAssumptions} actions={evidenceActions} budgetPurchase={active ? budgetPurchase : null}
+          onRevealBudgetPurchase={onRevealBudgetPurchase} />
         <ForecastShortfallReview key={cushionReviewKey} result={result} beforeCushion={models?.reviewed} cushion={cushion}
             currency={currency} limitations={limitations} actions={evidenceActions} cushionApplied={!!activeCushion}
             onCushion={(value) => {
@@ -571,9 +580,6 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
           pausedMessage={pausedPaycheckMessage} accountName={account?.name}
           scenarioIncome={Boolean(scenario && scenario.assumptions.incomeChangeCents > 0)}
           onChange={(value) => setEnteredPaycheck(value ? { scope: paycheckScope, value } : null)} />
-        <ForecastPurchaseCheck scope={purchaseScope} days={verifiedForecastDays} today={today} through={lastDay} currency={currency}
-          unavailable={purchaseUnavailable} onEnterCash={!pending && !accountUnavailable && balanceReview ? enterCurrentCash : undefined}
-          assumptions={purchaseAssumptions} actions={evidenceActions} budgetPurchase={active ? budgetPurchase : null} />
         {!accountUnavailable ? (
           <View className="gap-2 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
             <Pressable accessibilityRole="button" onPress={() => setEditingCash(!editingCash)}
@@ -794,9 +800,9 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   );
 }
 
-export function DailyCashForecast({ active, today, scenarios, debtPlan, onClearDebtPlan, onEditDebtPlan, onReviewScenario, budgetPurchase }: DebtComparisonProps & {
+export function DailyCashForecast({ active, today, scenarios, debtPlan, onClearDebtPlan, onEditDebtPlan, onReviewScenario,
+  budgetPurchase, onRevealBudgetPurchase }: DebtComparisonProps & BudgetPurchaseProps & {
   active: boolean; today: string; scenarios: readonly SavedCashFlowScenario[];
-  budgetPurchase?: BudgetPurchaseOffer | null;
 }) {
   const { userId, profile, householdId } = usePlanProfile(active);
   if (!profile.data || !userId || !householdId) return <Skeleton className="h-44" />;
@@ -814,6 +820,7 @@ export function DailyCashForecast({ active, today, scenarios, debtPlan, onClearD
       scenarios={scenarios}
       active={active}
       budgetPurchase={budgetPurchase}
+      onRevealBudgetPurchase={onRevealBudgetPurchase}
       refreshCalendar={() => profile.refetch({ cancelRefetch: false })}
       debtPlan={debtPlan?.userId === current.id && debtPlan.householdId === current.household_id ? debtPlan : null}
       onClearDebtPlan={onClearDebtPlan}

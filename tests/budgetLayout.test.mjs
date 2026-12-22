@@ -1014,6 +1014,7 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   ] });
   let view;
   const focus = [];
+  const title = {};
   const field = (props) => {
     view.fields.set(props.label, props);
     if (props.ref) props.ref.current = { focus: () => focus.push(props.label) };
@@ -1027,7 +1028,10 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   };
   const { readPlanMoney } = loadView('fields.tsx', '../apps/mintea/components/planning/', (name) => fieldStubs[name] ?? require(name));
   view = budgetView('ForecastPurchaseCheck', {
-    'react-native': { Platform: { OS: 'ios' }, Text: pass, View: pass, Keyboard: { dismiss() {} },
+    'react-native': { Platform: { OS: 'ios' }, Text: ({ children, ref }) => {
+      if (children === 'Budget purchase' && ref) ref.current = title;
+      return children;
+    }, View: pass, Keyboard: { dismiss() {} },
       Pressable: ({ onPress, children }) => { view.buttons.set('expand', { onPress }); return children; } },
     '@mintea/core': { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: (_, ref) => ref, request: key => focus.push(key) }), inlineEscape: () => ({}) },
@@ -1123,7 +1127,7 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   view.render(props);
   view.fields.get('Minimum closing cash (USD)').onChange('60');
   const redemptions = [];
-  const budgetPurchase = { request: {}, currency: 'USD', amountCents: 725,
+  const budgetPurchase = { request: {}, status: 'ready', currency: 'USD', amountCents: 725,
     take: (currency) => { redemptions.push(currency); return redemptions.length === 1 ? 725 : null; }, dismiss() {} };
   assert.doesNotMatch(view.render({ ...props, budgetPurchase, days: undefined }), /\$7\.25/);
   assert.match(view.render({ ...props, budgetPurchase: { ...budgetPurchase, currency: 'CAD' } }), /Choose a CAD cash account or forecast/);
@@ -1139,6 +1143,24 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   view.buttons.get('Check purchase').onPress();
   assert.match(view.render(props), /With purchase.*\$62\.75/);
   assert.deepEqual(redemptions, ['USD']);
+
+  view.buttons.get('expand').onPress();
+  const reveal = [];
+  const arrival = { ...props, days: undefined, unavailable: 'Three tracked bills are outside this forecast.',
+    onRevealBudgetPurchase: (node, current) => reveal.push({ node, current }) };
+  const checking = { ...budgetPurchase, request: {}, status: 'checking' };
+  view.render({ ...arrival, budgetPurchase: checking });
+  assert.match(view.render({ ...arrival, budgetPurchase: checking }), /Budget purchase.*Checking your Budget purchase/);
+  view.paint();
+  assert.equal(reveal[0].node, title);
+  assert.equal(reveal[0].current(), true);
+  const unavailable = view.render({ ...arrival, budgetPurchase: { ...budgetPurchase, request: checking.request } });
+  assert.match(unavailable, /Budget purchase.*Three tracked bills are outside this forecast.*Dismiss Budget purchase/);
+  assert.doesNotMatch(unavailable, /\$7\.25/);
+  view.paint();
+  assert.equal(reveal.length, 1);
+  view.unmount();
+  assert.equal(reveal[0].current(), false);
 });
 
 test('compact weekly pace starts closed and opens the original target for the selected week', () => {

@@ -10,8 +10,6 @@ type Request = object;
 type PendingPurchase = { request: Request; owner: object; scope: Scope; amountCents: number; stagedAt: number };
 
 const lifetime = 2 * 60 * 1000;
-// A session change invalidates the handoff without retaining credentials.
-const owners = new WeakMap<object, object>();
 const listeners = new Set<() => void>();
 let pending: PendingPurchase | null = null;
 let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -33,13 +31,8 @@ export function discardBudgetPurchase(request: Request) {
   listeners.forEach((listener) => listener());
 }
 
-export function stageBudgetPurchase(session: object, scope: Scope, amountCents: number) {
+export function stageBudgetPurchase(owner: object, scope: Scope, amountCents: number) {
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0) return false;
-  let owner = owners.get(session);
-  if (!owner) {
-    owner = {};
-    owners.set(session, owner);
-  }
   const request = {};
   pending = { request, owner, scope: { ...scope }, amountCents, stagedAt: Date.now() };
   clearTimeout(expiry);
@@ -48,17 +41,21 @@ export function stageBudgetPurchase(session: object, scope: Scope, amountCents: 
   return true;
 }
 
-export function readBudgetPurchase(request: Request, session: object, scope: BudgetPurchaseScope) {
-  if (pending?.request !== request || pending.owner !== owners.get(session) ||
+export function ownsBudgetPurchase(request: Request, owner: object) {
+  if (pending?.request !== request || pending.owner !== owner) return false;
+  const age = Date.now() - pending.stagedAt;
+  return age >= 0 && age < lifetime;
+}
+
+export function readBudgetPurchase(request: Request, owner: object, scope: BudgetPurchaseScope) {
+  if (!pending || !ownsBudgetPurchase(request, owner) ||
       pending.scope.userId !== scope.userId || pending.scope.householdId !== scope.householdId ||
       pending.scope.today !== scope.today || pending.scope.timezone !== scope.timezone) return null;
-  const age = Date.now() - pending.stagedAt;
-  if (age < 0 || age >= lifetime) return null;
   return { amountCents: pending.amountCents, currency: pending.scope.currency };
 }
 
-export function takeBudgetPurchase(request: Request, session: object, scope: Scope) {
-  const purchase = readBudgetPurchase(request, session, scope);
+export function takeBudgetPurchase(request: Request, owner: object, scope: Scope) {
+  const purchase = readBudgetPurchase(request, owner, scope);
   if (purchase?.currency !== scope.currency) return null;
   discardBudgetPurchase(request);
   return purchase.amountCents;

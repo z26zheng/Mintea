@@ -2,7 +2,7 @@ import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { onlineManager } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
@@ -12,6 +12,7 @@ import { RequireAuth } from '../../components/RequireAuth';
 import { CashFlowWorkspace } from '../../components/planning/CashFlowWorkspace';
 import { DebtPayoff, type DebtMode } from '../../components/planning/DebtPayoff';
 import { FamilySavingsGoals } from '../../components/planning/FamilySavingsGoals';
+import type { RevealBudgetPurchase } from '../../components/planning/ForecastPurchaseCheck';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { SavingsFundingEditor } from '../../components/planning/SavingsFundingEditor';
 import { SavingsGoals } from '../../components/planning/SavingsGoals';
@@ -85,6 +86,24 @@ function Plan({ calendar }: { calendar: Calendar }) {
   const [fundingOpened, setFundingOpened] = useState<SyncedSavingsGoal | null>(null);
   const goalCheck = useRef(0);
   const scroll = useRef<ScrollView>(null);
+  const scrollContent = useRef<View>(null);
+  const revealBudgetPurchase = useCallback<RevealBudgetPurchase>((title, current) => {
+    if (!current()) return;
+    if (Platform.OS === 'web') {
+      const element = title as unknown as HTMLElement;
+      if (!element.isConnected || element.closest('[inert], [aria-hidden="true"]')) return;
+      element.focus({ preventScroll: true });
+      element.scrollIntoView({ block: 'center', inline: 'nearest' });
+      return;
+    }
+    const focusTitle = () => { if (current()) AccessibilityInfo.sendAccessibilityEvent(title, 'focus'); };
+    if (!scrollContent.current) { focusTitle(); return; }
+    title.measureLayout(scrollContent.current, (_x, y) => {
+      if (!current()) return;
+      scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+      focusTitle();
+    }, focusTitle);
+  }, []);
   const workspace = usePlanningWorkspace();
   const today = useReportingDate(timezone);
   const state = workspace.data;
@@ -207,7 +226,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)} contentContainerClassName="pb-16">
-        <View className="w-full max-w-[1272px] self-center gap-4 px-4 pt-4 sm:gap-5 sm:px-7 sm:pt-7 lg:px-9">
+        <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-4 px-4 pt-4 sm:gap-5 sm:px-7 sm:pt-7 lg:px-9">
           <View className="gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
             <Text accessibilityRole="header" className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Plan</Text>
             <View className="w-full sm:max-w-[500px] lg:flex-1">
@@ -292,6 +311,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
             <View className={section === 'cashflow' ? '' : 'hidden'} accessibilityElementsHidden={section !== 'cashflow'} importantForAccessibility={section === 'cashflow' ? 'auto' : 'no-hide-descendants'}>
               <Text className="mb-3 text-sm text-ink-700 dark:text-ink-200">{state?.remember ? 'Scenarios saved on this device' : 'Scenarios last until you close or reload'}</Text>
               <CashFlowWorkspace active={calendarReady && focused && section === 'cashflow'} today={today} scenarios={state?.scenarios ?? []}
+                onRevealBudgetPurchase={revealBudgetPurchase}
                 debtPlan={debtForecast} onClearDebtPlan={() => setDebtForecast(null)} onEditDebtPlan={() => {
                   if (debtForecast) setDebtMode(reviewedPortfolio ? 'compare' : 'single');
                   router.setParams({ section: 'debt' });
