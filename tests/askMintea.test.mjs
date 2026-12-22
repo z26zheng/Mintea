@@ -1032,3 +1032,131 @@ test('daily spending rates divide exact totals before enforcing the currency dis
   assert.equal(answerMinteaQuestion('What was my average daily spend?', context).figures[0].value, maximum);
   assert.equal(answerMinteaQuestion('What was my average weekly spend?', context).title, 'The amount exceeds the supported range');
 });
+
+test('purchase days count each completed household date once and preserve posted debit evidence', () => {
+  const range = { start: '2026-12-01', end: '2026-12-10' };
+  const noCategory = { category: null, category_id: null, merchant: null, merchant_id: null };
+  const entries = [
+    transaction('purchase', -1200, { date: '2026-12-01' }),
+    transaction('refund', 1200, { date: '2026-12-01' }),
+    transaction('pending', -1100, { date: '2026-12-02', is_pending: true }),
+    transaction('hidden', -1100, { date: '2026-12-02', is_hidden: true }),
+    transaction('private', -1100, { date: '2026-12-02', account_id: 'not-visible' }),
+    transaction('transfer', -1100, { date: '2026-12-02', transfer_pair_id: 'paired' }),
+    transaction('split', 0, { date: '2026-12-03', has_splits: true, ...noCategory }),
+    transaction('split-first', -100, { date: '2026-12-03', parent_id: 'split' }),
+    transaction('split-second', -600, { date: '2026-12-03', parent_id: 'split' }),
+    transaction('bank-expense-adjustment', 700, { date: '2026-12-03', parent_id: 'split', plaid_split_adjustment: true, ...noCategory }),
+    transaction('deposit', 500, { date: '2026-12-04', has_splits: true, category: pay, category_id: pay.id }),
+    transaction('allocation', 700, { date: '2026-12-04', parent_id: 'deposit', category: pay, category_id: pay.id }),
+    transaction('bank-income-adjustment', -200, { date: '2026-12-04', parent_id: 'deposit', plaid_split_adjustment: true, ...noCategory }),
+    transaction('orphan', -700, { date: '2026-12-05', parent_id: 'missing' }),
+    transaction('uncategorized', -1700, { date: '2026-12-06', ...noCategory }),
+    transaction('second-purchase', -900, { date: '2026-12-06' }),
+    transaction('foreign-currency', -1200, { date: '2026-12-07', currency: 'CAD' }),
+    transaction('deleted', -1200, { date: '2026-12-08', deleted_at: '2026-12-09' }),
+    transaction('today', -1300, { date: '2026-12-09' }),
+    transaction('future', -1400, { date: '2026-12-10' }),
+  ];
+  const context = spendingDaysView(entries, range, '2026-12-09');
+  const noSpend = answerMinteaQuestion('How many no-spend days did I have?', context);
+  assert.equal(noSpend.title, 'Days with no recorded purchases');
+  assert.deepEqual(noSpend.figures.map(({ value }) => value), [5]);
+  assert.deepEqual(noSpend.breakdown.map(({ value }) => value), [3, 8]);
+  assert.deepEqual(noSpend.requestedRange, { start: '2026-12-01', end: '2026-12-08' });
+  const debitIds = ['purchase', 'split-first', 'split-second', 'uncategorized', 'second-purchase'];
+  assert.deepEqual(ids(noSpend.evidence[0]), debitIds);
+  assert.match(noSpend.note, /posted expense debit in the filtered report counts as one purchase day/);
+  assert.match(noSpend.note, /Refunds leave purchase days in place/);
+  assert.match(noSpend.note, /partial day/);
+  assert.match(noSpend.note, /may miss cash or other purchases/);
+
+  const spend = answerMinteaQuestion('How many days did I spend money?', context);
+  assert.equal(spend.title, 'Days with recorded purchases');
+  assert.equal(spend.figures[0].value, 3);
+  assert.deepEqual(spend.breakdown.map(({ value }) => value), [5, 8]);
+  assert.deepEqual(ids(spend.evidence[0]), debitIds);
+
+  const streak = answerMinteaQuestion('What was my longest no-spend streak?', context);
+  assert.equal(streak.title, 'Longest stretch without recorded purchases');
+  assert.equal(streak.figures[0].value, 2);
+  assert.match(streak.note, /earliest of the tied stretches ran from 2026-12-04 through 2026-12-05/);
+  assert.deepEqual(ids(streak.evidence[0]), debitIds);
+  const suggestion = suggestAskQuestions(context).find(({ label }) => label === 'Days without recorded purchases');
+  assert.equal(answerMinteaQuestion(suggestion.question, context).figures[0].value, 5);
+  assert.ok(!suggestAskQuestions(context, suggestion.question).some(({ question }) => question === suggestion.question));
+});
+
+test('purchase days preserve explicit dates, account, currency, and inherited split tag filters', () => {
+  const entries = [
+    inAccount(transaction('first-checking', -1200, { date: '2026-12-01' }), checking),
+    inAccount(transaction('first-card', -3000, { date: '2026-12-02' }), card),
+    inAccount(transaction('split-parent', -1500, { date: '2026-12-03', has_splits: true, tags: [{ id: 'work' }] }), checking),
+    inAccount(transaction('allocation', -1500, { date: '2026-12-03', parent_id: 'split-parent' }), checking),
+    inAccount(transaction('foreign-card', -400, { date: '2026-12-04', currency: 'CAD' }), card),
+    inAccount(transaction('last-checking', -1200, { date: '2026-12-06' }), checking),
+  ];
+  const range = { start: '2026-12-01', end: '2026-12-10' };
+  const context = {
+    ...spendingDaysView(entries, range, '2026-12-10'),
+    current: buildPeriod(entries, range, EMPTY_REPORT_FILTERS, 'USD', scopedIds),
+    previous: buildPeriod(previousRows.map((row) => inAccount(row, checking)), priorRange),
+  };
+  const checkingDays = answerMinteaQuestion('How many days did I go without spending in account "Everyday Checking" from 2026-12-01 to 2026-12-04 in USD?', context);
+  assert.equal(checkingDays.title, 'Days with no recorded purchases · Everyday Checking');
+  assert.equal(checkingDays.figures[0].value, 2);
+  assert.deepEqual(ids(checkingDays.evidence[0]), ['first-checking', 'allocation']);
+  assert.equal(answerMinteaQuestion('How many days did I spend in the previous period?', context).figures[0].value, 1);
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have in CAD?', context).title, 'Choose a currency in Reports');
+  const cad = { ...context, currency: 'CAD', current: buildPeriod(entries, range, EMPTY_REPORT_FILTERS, 'CAD', scopedIds), previous: null };
+  const cardDays = answerMinteaQuestion('How many days did I spend in account "Rewards Card" in CAD?', cad);
+  assert.equal(cardDays.figures[0].value, 1);
+  assert.deepEqual(ids(cardDays.evidence[0]), ['foreign-card']);
+
+  const tagged = { ...context, current: buildPeriod(entries, range, { ...EMPTY_REPORT_FILTERS, tagIds: ['work'] }, 'USD', scopedIds) };
+  const taggedDays = answerMinteaQuestion('How many days with no recorded purchases did I have?', tagged);
+  assert.equal(taggedDays.figures[0].value, 8);
+  assert.deepEqual(ids(taggedDays.evidence[0]), ['allocation']);
+
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have from 2026-12-01 to 2026-12-05?', context).figures[0].value, 2);
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have over the last 7 days?', context).figures[0].value, 5);
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have vs last month?', context).title, 'Use one period');
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have on 2026-11-22?', context).title, 'Those dates aren’t fully loaded');
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have on 2026-12-11?', context).title, 'Choose dates through today');
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have in account "Unknown"?', context).title, 'No matching account in this report');
+});
+
+test('purchase gaps include the period boundaries and withhold results without completed posted activity', () => {
+  const range = { start: '2024-02-28', end: '2024-03-03' };
+  const entries = [
+    transaction('pay', 1000, { date: '2024-02-28', category: pay, category_id: pay.id }),
+    transaction('purchase', -300, { date: '2024-03-01' }),
+  ];
+  const context = spendingDaysView(entries, range, '2024-03-03');
+  const longest = answerMinteaQuestion('How long was my longest no-spend streak?', context);
+  assert.equal(longest.figures[0].value, 2);
+  assert.match(longest.note, /2024-02-28 through 2024-02-29/);
+  const purchaseDay = answerMinteaQuestion('What was my longest stretch without spending on 2024-03-01?', context);
+  assert.equal(purchaseDay.figures[0].value, 0);
+  assert.match(purchaseDay.note, /Every completed day had a recorded purchase/);
+  const incomeDay = answerMinteaQuestion('What was the longest I went without spending money on 2024-02-28?', context);
+  assert.equal(incomeDay.figures[0].value, 1);
+  assert.match(incomeDay.note, /was on 2024-02-28/);
+  assert.deepEqual(ids(incomeDay.evidence[0]), []);
+  const trailing = answerMinteaQuestion('Longest no-spend streak from 2024-03-01 to 2024-03-02', context);
+  assert.equal(trailing.figures[0].value, 1);
+  assert.match(trailing.note, /was on 2024-03-02/);
+
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have on 2024-03-02?', context).title, 'No posted activity in these dates');
+  assert.equal(answerMinteaQuestion('How many days did I spend money today?', context).title, 'No completed days in these dates');
+  assert.equal(answerMinteaQuestion('How many days did I spend money?', { ...context, today: undefined }).title, 'The report date is unavailable');
+  const onlyToday = spendingDaysView([transaction('today', -400, { date: range.end })], range, range.end);
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have?', onlyToday).title, 'No posted activity in these dates');
+  assert.ok(!suggestAskQuestions(onlyToday).some(({ label }) => label === 'Days without recorded purchases'));
+  const unreadable = spendingDaysView([transaction('unsafe', -(2 ** 53), { date: range.start })], range, range.end);
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have?', unreadable).title, 'The amount exceeds the supported range');
+  assert.ok(!suggestAskQuestions(unreadable).some(({ label }) => label === 'Days without recorded purchases'));
+  for (const prompt of ['Will I have a no-spend streak?', 'What is my current no-spend streak?', 'How many days did I spend money across currencies?']) {
+    assert.equal(answerMinteaQuestion(prompt, context).status, 'unsupported', prompt);
+  }
+});

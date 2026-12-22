@@ -9,6 +9,7 @@ const MIN_COMPARISON_PURCHASES = 3;
 const DAY_MS = 86_400_000;
 const SPENDING_RATE_PROMPT = 'How much do I spend on average per day?';
 const SPENDING_BY_DAY_PROMPT = 'Where does most of my money go on weekends vs weekdays?';
+const NO_PURCHASE_DAYS_PROMPT = 'How many no-spend days did I have?';
 
 const patternPrompts = {
   'more-often': 'Which merchants did I buy from more often?',
@@ -20,6 +21,7 @@ type PurchasePattern = keyof typeof patternPrompts;
 type Dimension = 'category' | 'merchant';
 type ExpenseEntity = { dimension: Dimension | 'either'; name: string; exact?: boolean };
 type SpendingRate = 'day' | 'week';
+type PurchaseDayView = 'with-purchases' | 'without-purchases' | 'longest-gap';
 type Metric = 'spending' | 'income' | 'cashFlow' | 'savingsRate' | 'credits' | 'inflow' | 'outflow';
 
 export type AskExpenseGroup = {
@@ -51,6 +53,7 @@ type AskQuestion = (
   | { kind: 'metric'; metric: Metric; entity?: ExpenseEntity; period: 'current' | 'previous' | 'compare' }
   | { kind: 'spending-rate'; interval: SpendingRate; entity?: ExpenseEntity; includeOverall: boolean; period: 'current' | 'previous' }
   | { kind: 'spending-by-day'; period: 'current' | 'previous' }
+  | { kind: 'purchase-days'; view: PurchaseDayView; period: 'current' | 'previous' }
   | { kind: 'rank'; dimension: Dimension; period: 'current' | 'previous'; limit: number }
   | { kind: 'expense-entries'; period: 'current' | 'previous'; limit: number }
   | { kind: 'movement'; period: 'current' | 'previous' }
@@ -144,6 +147,15 @@ const rateWording = /^(?:on average,? )?how much (?:do|did) i spend (.+)$/;
 const rateFirst = /^(?:on average )?(?:per|a|each) (day|week)(?: on average)?(?:,? (including )?(on|at|for) (.+))?$/;
 const subjectFirst = /^(on|at|for) (.+?) (?:on average )?(?:per|a|each) (day|week)(?: on average)?$/;
 const spendingByDay = /^(?:where (?:does most of my money go|did most of my money go|(?:did|do) i spend the most)|what (?:do|did) i spend the most on|(?:show|compare) (?:my )?(?:net )?spending|how much (?:do|did) i spend) (?:on )?(?:weekends (?:vs\.?|versus|compared (?:with|to)|and) (?:on )?weekdays|weekdays (?:vs\.?|versus|compared (?:with|to)|and) (?:on )?weekends)$/;
+
+function purchaseDaysRequest(question: string): PurchaseDayView | undefined {
+  if (/^how many days did i (?:spend(?: money)?|make (?:a purchase|purchases))$/.test(question) ||
+      /^how many (?:spending days|days with (?:recorded )?purchases)(?: did i have)?$/.test(question)) return 'with-purchases';
+  if (/^how many (?:no[- ]spend days|days (?:without spending|with no (?:recorded )?purchases))(?: did i have)?$/.test(question) ||
+      /^how many days did i (?:not spend(?: (?:any )?money)?|go without spending(?: (?:any )?money)?)$/.test(question)) return 'without-purchases';
+  if (/^(?:(?:what (?:was|is)|how long (?:was|is)|show me) )?(?:my |the )?longest (?:no[- ]spend streak|(?:streak|stretch) without spending(?: money)?)$/.test(question) ||
+      /^what was the longest i went without spending(?: money)?$/.test(question)) return 'longest-gap';
+}
 
 function spendingRateRequest(question: string): { interval: SpendingRate; entity?: ExpenseEntity; includeOverall: boolean } | null {
   const average = averageSpending.exec(question);
@@ -405,6 +417,14 @@ export function parseMinteaQuestion(raw: string, scope: AskContext): ParseResult
   const rate = spendingRateRequest(question);
   if (hasOtherAskDates(question, entityRequest.test(question) || Boolean(namedSpendingDrivers || requestedFrequency || rate?.entity)) ||
       (range && askDateSuffix(question, scope.today, windows))) return { error: clearerDates() };
+
+  const purchaseDays = purchaseDaysRequest(question);
+  if (purchaseDays) {
+    if (comparing || (previous && range)) {
+      return { error: unsupported('Use one period', 'Ask about recorded purchase days within one report period.') };
+    }
+    return { question: { kind: 'purchase-days', view: purchaseDays, period: previous ? 'previous' : 'current', range, account: account?.name } };
+  }
 
   if (rate || spendingByDay.test(question)) {
     if (comparisonBasis || (rate && comparing) || (previous && range)) {
@@ -748,6 +768,57 @@ function spendingByDayAnswer(main: AskPeriod, partialDay: string): AskAnswer {
   };
 }
 
+function hasUsablePostedActivity(period: AskPeriod, range: DateRange) {
+  return period.posted.some(({ date, amount_cents }) => range.start <= date && date <= range.end && Number.isSafeInteger(amount_cents));
+}
+
+function longestPurchaseGap(range: DateRange, purchaseDates: ReadonlySet<string>) {
+  const afterEnd = Date.parse(range.end) + DAY_MS;
+  const sortedDays = [...purchaseDates].sort().map((date) => Date.parse(date));
+  let start = Date.parse(range.start);
+  let longest = { start, end: start, length: 0, ties: 0 };
+  for (const nextPurchase of [...sortedDays, afterEnd]) {
+    const length = (nextPurchase - start) / DAY_MS;
+    if (length > longest.length) longest = { start, end: nextPurchase - DAY_MS, length, ties: 1 };
+    else if (length > 0 && length === longest.length) longest.ties++;
+    start = nextPurchase + DAY_MS;
+  }
+  return longest;
+}
+
+function purchaseDaysAnswer(main: AskPeriod, view: PurchaseDayView, partialDay: string): AskAnswer {
+  if (main.expenses.some(({ amount_cents }) => !Number.isSafeInteger(amount_cents))) return unsupportedRange();
+  if (!hasUsablePostedActivity(main, main.range)) return unsupported('No posted activity in these dates',
+    'Choose completed dates with posted activity under the current report filters.');
+
+  const transactions = main.expenses.filter(({ amount_cents }) => amount_cents < 0);
+  const purchaseDates = new Set(transactions.map(({ date }) => date));
+  const total = duration(main.range) / DAY_MS + 1;
+  const withPurchases = { label: 'Days with recorded purchases', unit: 'count' as const, value: purchaseDates.size };
+  const withoutPurchases = { label: 'Days with no recorded purchases', unit: 'count' as const, value: total - purchaseDates.size };
+  const totalDays = { label: 'Completed days', unit: 'count' as const, value: total };
+  const gap = view === 'longest-gap' ? longestPurchaseGap(main.range, purchaseDates) : null;
+  const primary: AnswerFigure = gap ? { label: 'Consecutive days', unit: 'count', value: gap.length }
+    : view === 'with-purchases' ? withPurchases : withoutPurchases;
+  const title = gap ? 'Longest stretch without recorded purchases' : primary.label;
+  const breakdown = gap ? [withPurchases, withoutPurchases, totalDays]
+    : [view === 'with-purchases' ? withoutPurchases : withPurchases, totalDays];
+  let dates = '';
+  if (gap) {
+    if (gap.length) {
+      const first = new Date(gap.start).toISOString().slice(0, 10);
+      const last = new Date(gap.end).toISOString().slice(0, 10);
+      const stretch = gap.ties > 1 ? 'The earliest of the tied stretches' : 'The longest stretch';
+      dates = `${stretch} ${first === last ? `was on ${first}` : `ran from ${rangeLabel({ start: first, end: last })}`}. `;
+    } else dates = 'Every completed day had a recorded purchase. ';
+  }
+  return {
+    status: 'answer', title, requestedRange: main.range, figures: [primary], breakdown,
+    note: `${dates}A completed day with any posted expense debit in the filtered report counts as one purchase day. Refunds leave purchase days in place. The report may miss cash or other purchases.${partialDay}`,
+    evidence: [{ label: 'Posted expense debits', range: main.range, transactions }],
+  };
+}
+
 function exactFigure(value: number | null, unit: AnswerFigure['unit']) {
   return value === null || (unit === 'currency' ? Number.isSafeInteger(value) : Number.isFinite(value));
 }
@@ -1022,7 +1093,7 @@ function promptEntity(entity: ExpenseEntity) {
 
 function comparativePrompt(query: AskQuestion, { current, prior }: ComparisonDates): string | null {
   if (query.kind === 'rank' || query.kind === 'currency' || query.kind === 'movement' || query.kind === 'expense-entries' ||
-    query.kind === 'spending-rate' || query.kind === 'spending-by-day') return null;
+    query.kind === 'spending-rate' || query.kind === 'spending-by-day' || query.kind === 'purchase-days') return null;
   let prompt = 'Compare totals';
   if (query.kind === 'metric') {
     const entity = query.entity;
@@ -1137,7 +1208,10 @@ export function suggestAskQuestions(context: AskContext, draft = ''): AnswerChoi
     const days = calendarCounts(completed);
     const rate = { label: 'Average daily spending', question: SPENDING_RATE_PROMPT };
     const split = { label: 'Weekend vs weekday spending', question: SPENDING_BY_DAY_PROMPT };
-    choices.splice(2, 0, rate, ...(!days.weekend || !days.weekday ? [] : [split]));
+    const purchaseDays = { label: 'Days without recorded purchases', question: NO_PURCHASE_DAYS_PROMPT };
+    const hasActivity = hasUsablePostedActivity(current, completed) && !current.expenses.some(({ date, amount_cents }) =>
+      completed.start <= date && date <= completed.end && !Number.isSafeInteger(amount_cents));
+    choices.splice(2, 0, ...(hasActivity ? [purchaseDays] : []), rate, ...(!days.weekend || !days.weekday ? [] : [split]));
   }
   const asked = normalize(draft).replace(/[?.!]+$/, '');
   return choices.filter(({ question }) => question.length <= MAX_MINTEA_QUESTION_LENGTH && normalize(question).replace(/[?.!]+$/, '') !== asked);
@@ -1172,13 +1246,14 @@ export function answerMinteaQuestion(raw: string, context: AskContext): AskAnswe
     nameSource = loaded;
     main = askPeriodWithin(loaded, query.range);
   }
-  const calendarAverage = query.kind === 'spending-rate' || query.kind === 'spending-by-day';
+  const requiresCompletedDays = query.kind === 'spending-rate' || query.kind === 'spending-by-day' || query.kind === 'purchase-days';
   let partialDay = '';
-  if (calendarAverage) {
+  if (requiresCompletedDays) {
     const completed = completedAskRange(main.range, context.today);
     if (!completed) return dateIssue('missing-today');
     if (completed.end < completed.start) return unsupported('No completed days in these dates',
-      'Choose report dates before today. The current partial day is excluded from spending averages.');
+      query.kind === 'purchase-days' ? 'Choose report dates before today to count completed household days.'
+        : 'Choose report dates before today. The current partial day is excluded from spending averages.');
     if (completed.end < main.range.end) partialDay = ' Today’s partial day and any future dates are excluded.';
     main = askPeriodWithin(main, completed);
     nameSource = askPeriodWithin(nameSource, completedAskRange(nameSource.range, context.today)!);
@@ -1201,7 +1276,7 @@ export function answerMinteaQuestion(raw: string, context: AskContext): AskAnswe
   let accountLabel: string | undefined;
   if (query.account) {
     const loaded = context.previous ? [context.current, context.previous] : [context.current];
-    const visible = calendarAverage ? loaded.map((period) => askPeriodWithin(period, completedAskRange(period.range, context.today)!)) : loaded;
+    const visible = requiresCompletedDays ? loaded.map((period) => askPeriodWithin(period, completedAskRange(period.range, context.today)!)) : loaded;
     const matches = verifiedAccounts(visible).filter(({ names }) => names.has(normalize(query.account!)));
     if (!matches.length) return unsupported('No matching account in this report', 'Use the full account name from the loaded reports, or check the account and currency filters in Reports.');
     if (matches.length > 1) return unsupported('Several accounts share that name', 'Select the intended account in Reports, then ask again.');
@@ -1222,6 +1297,10 @@ export function answerMinteaQuestion(raw: string, context: AskContext): AskAnswe
   if (query.kind === 'spending-rate' || query.kind === 'spending-by-day') {
     const result = query.kind === 'spending-rate' ? spendingRateAnswer(main, query, context, nameSource, partialDay)
       : spendingByDayAnswer(main, partialDay);
+    return result.status === 'answer' ? { ...result, title: scopedTitle(result.title) } : result;
+  }
+  if (query.kind === 'purchase-days') {
+    const result = purchaseDaysAnswer(main, query.view, partialDay);
     return result.status === 'answer' ? { ...result, title: scopedTitle(result.title) } : result;
   }
   if (query.kind === 'change-rank') {

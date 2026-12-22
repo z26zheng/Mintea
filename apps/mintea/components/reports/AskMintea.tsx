@@ -311,7 +311,7 @@ function Answer({ result, currency, scope, openEvidence, onChoose }: {
                     <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
                   </Pressable>
                   {isOpen ? count ? <SpendingTransactions transactions={transactions} openTransaction={openEvidence} showContext currency={currency} />
-                    : <Text className={`px-3 pb-3 ${muted}`}>No posted entries contributed to this amount.</Text> : null}
+                    : <Text className={`px-3 pb-3 ${muted}`}>No posted entries in this group.</Text> : null}
                 </View>
               );
             })}
