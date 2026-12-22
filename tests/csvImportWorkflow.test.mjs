@@ -137,6 +137,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   }, browser);
   const { Import } = loadRouteModule('app/import/index.tsx', {
     ...common,
+    react: { ...react, useLayoutEffect: react.useEffect },
     '@tanstack/react-query': {
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : queryKey[0] === 'categoryTree' ? tree : { isSuccess: true, data: accounts },
       useQueryClient: () => ({ invalidateQueries: () => queryRefresh }),
@@ -666,7 +667,12 @@ test('the transaction preview and receipt mask repeated card numbers and identif
   const text = review.previewText();
   assert.match(text, /Refund from •••• 9981/);
   assert.doesNotMatch(text, /2345|6789/);
+  assert.equal(review.button('Preview import').disabled, true);
   review.button('Preview import').onPress();
+  assert.equal(view.requests.length, 0);
+  assert.equal(review.control('full-text').value, '');
+  review.control('full-text').onChange('full-text');
+  view.show().button('Preview import').onPress();
   const [row] = view.requests[0].input.rows;
   assert.equal(row.description, 'Refund from 2345\u202f6789 9981');
   const plan = { toImport: [row], duplicates: [], possibleMatches: [], pendingMatches: [], rows: [row] };
@@ -677,6 +683,79 @@ test('the transaction preview and receipt mask repeated card numbers and identif
   await view.complete({ plan, imported: 1, changed: false });
   assert.equal(view.show().section('Imported 1 transaction').detail,
     'Daily Card •••• 9981 · Example Bank · Source 2 imported into Travel checking. New transactions are marked for review.');
+});
+
+test('a statement needs a separate choice before sending numbers in either description to the matcher', async () => {
+  const family = { ...account, visibility: 'family' };
+  const file = [
+    'Date,Description,Original Description,Account,Amount',
+    '2026-12-16,Market,Account 1234 5678 9000,Checking,-19.27',
+    '2026-12-17,Bistro 4444-1234-9012,Bistro,Checking,-2.30',
+    '2026-12-18,Gym membership,December,Checking,-15.85',
+  ].join('\n');
+  for (const platform of ['web', 'ios', 'android']) {
+    const view = workflow([family], file, { width: 320, fontScale: 2 }, platform);
+    await view.show().button('Choose CSV file').onPress();
+    view.show().accountPicker.onSelect(family);
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    const unreviewed = view.show();
+    assert.equal(unreviewed.button('Preview import').disabled, true);
+    assert.equal(unreviewed.control('skip-rows').columns, 1);
+    assert.match(unreviewed.text, /Lines 2, 3/);
+    assert.doesNotMatch(unreviewed.text + unreviewed.previewText(), /1234|5678|4444/);
+    unreviewed.button('Preview import').onPress();
+    assert.equal(view.requests.length, 0);
+    unreviewed.control('skip-rows').onChange('skip-rows');
+    const safe = view.show();
+    assert.deepEqual(safe.preview.rows.map(({ line }) => line), [4]);
+    assert.deepEqual(safe.preview.skipped.map(({ line }) => line), [2, 3]);
+    assert.equal(safe.button('Preview import').disabled, false);
+    safe.button('Preview import').onPress();
+    const [{ input, scope }] = view.requests;
+    assert.equal(scope.skipped, 2);
+    assert.doesNotMatch(JSON.stringify(input), /1234|5678|4444/);
+    assert.equal(input.rows[0].description, 'Gym membership');
+    const plan = { toImport: input.rows, duplicates: [], possibleMatches: [], pendingMatches: [], rows: input.rows };
+    await view.complete({ plan, imported: 0, changed: false });
+    const checked = view.show();
+    const stalePost = checked.button('Import 1 transaction');
+    checked.control('full-text').onChange('full-text');
+    stalePost.onPress();
+    assert.equal(view.requests.length, 1);
+    const all = view.show();
+    assert.equal(all.button('Import 1 transaction'), undefined);
+    assert.match(all.text, /full descriptions/i);
+    assert.equal(all.preview.rows.length, 3);
+    assert.equal(all.button('Preview import').disabled, false);
+    all.control('skip-rows').onChange('skip-rows');
+    view.show();
+    stalePost.onPress();
+    assert.equal(view.requests.length, 1, 'returning to the same choice needs a new preview');
+    view.show().control('full-text').onChange('full-text');
+    view.show().control('positive-outflow').onChange('positive-outflow');
+    all.button('Preview import').onPress();
+    assert.equal(view.requests.length, 1);
+    assert.equal(view.show().control('full-text').value, '');
+    view.show().control('full-text').onChange('full-text');
+    family.visibility = 'private';
+    assert.equal(view.show().button('Preview import').disabled, true);
+    family.visibility = 'family';
+    assert.equal(view.show().control('full-text').value, '');
+  }
+});
+
+test('skipping every flagged row cannot submit an empty request or report a duplicate', async () => {
+  const view = workflow([account], 'Date,Description,Account,Amount\n2026-12-16,Card 123456789012,Savings,-2.50');
+  await view.show().button('Choose CSV file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().control('skip-rows').onChange('skip-rows');
+  const skipped = view.show();
+  assert.equal(skipped.button('Preview import').disabled, true);
+  assert.deepEqual(skipped.preview.rows, []);
+  assert.match(skipped.text, /No rows left to preview/);
+  skipped.button('Preview import').onPress();
+  assert.equal(view.requests.length, 0);
 });
 
 test('mapping examples mask account values even in a different column picker', () => {

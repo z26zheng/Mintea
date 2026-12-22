@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -65,6 +65,7 @@ function SectionHeading({ title, detail, level = 2, headingRef }: {
 }
 
 type SourceFile = ReturnType<typeof parseTransactionCsvFile> & { name: string; revision: number };
+type DescriptionChoice = 'skip-rows' | 'full-text';
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput };
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number };
 type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
@@ -117,6 +118,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const [columns, setColumns] = useState<ColumnMapping>(resumed?.columns ?? {});
   const [showColumns, setShowColumns] = useState(resumed?.showColumns ?? false);
   const [review, setReview] = useState<ImportReview | null>(null);
+  const [numberChoice, setNumberChoice] = useState<{ key: string; value: DescriptionChoice } | null>(null);
+  const currentReview = useRef<string | null>(null);
   const [overrides, setOverrides] = useState<number[]>([]);
   const [choices, setChoices] = useState<CategoryChoices>(() => new Map());
   const [error, setError] = useState<string | null>(null);
@@ -179,8 +182,18 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     (!selectedAmountSign || (selectedAmountSign === 'direction-column' && columns.direction === undefined));
   const destinationIdentity = selected ? csvImportDestinationIdentity(selected) : undefined;
   const reportingYear = Number(today.slice(0, 4));
-  const reviewKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, selected?.name, resolvedSourceValue, confirmedSingleAccount,
+  const setupKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, selected?.name, resolvedSourceValue, confirmedSingleAccount,
     columns, dateOrder, selectedAmountSign, amountFormat, reportingYear]);
+  const descriptionChoice = numberChoice?.key === setupKey ? numberChoice.value : null;
+  const reviewKey = JSON.stringify([setupKey, descriptionChoice]);
+  const reviewAttempt = `${reviewRevision}:${reviewKey}`;
+  useLayoutEffect(() => {
+    currentReview.current = reviewAttempt;
+    return () => { currentReview.current = null; };
+  }, [reviewAttempt]);
+  useEffect(() => {
+    if (numberChoice && numberChoice.key !== setupKey) setNumberChoice(null);
+  }, [numberChoice, setupKey]);
   const activeReview = review?.key === reviewKey ? review : null;
   const plan = activeReview?.plan ?? null;
   const approvedRows = useMemo(() => {
@@ -189,13 +202,35 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     return [...plan.toImport, ...plan.possibleMatches.filter(({ line }) => chosen.has(line))]
       .sort((a, b) => a.line - b.line);
   }, [plan, overrides]);
-  const parsed = useMemo(() => source && !columnError && sourceConfirmed ? buildImportRows(source.grid, columns, {
+  const statement = useMemo(() => source && !columnError && sourceConfirmed ? buildImportRows(source.grid, columns, {
     lines: source.lines,
     requireSourceAccount: true, sourceAccountValue: resolvedSourceValue,
     dateOrder: dateOrder ?? undefined, amountSign: selectedAmountSign, amountFormat: amountFormat ?? undefined,
     currency, reportingYear,
   }) : null, [columnError, columns, currency, dateOrder, selectedAmountSign, amountFormat, reportingYear, source, sourceConfirmed, resolvedSourceValue]);
-  const limitExceeded = (parsed?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
+  const limitExceeded = (statement?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
+  // The duplicate check also receives original bank descriptions. Never send a
+  // number hidden by the local preview without an explicit choice for this file
+  // and destination. Rewriting descriptions could merge distinct references.
+  const numberLines = useMemo(() => {
+    const lines = new Set<number>();
+    if (statement && !limitExceeded) {
+      for (const { line, description, originalDescription } of statement.rows) {
+        if (maskCsvAccountText(description, sourceNumber) !== description ||
+          (originalDescription && maskCsvAccountText(originalDescription, sourceNumber) !== originalDescription)) lines.add(line);
+      }
+    }
+    return lines;
+  }, [limitExceeded, sourceNumber, statement]);
+  const parsed = useMemo(() => {
+    if (!statement || descriptionChoice !== 'skip-rows' || !numberLines.size) return statement;
+    return {
+      ...statement,
+      rows: statement.rows.filter(({ line }) => !numberLines.has(line)),
+      problems: [...statement.problems, ...[...numberLines].map((line) => ({ line, reason: 'Skipped by choice · number in description' }))]
+        .sort((a, b) => a.line - b.line),
+    };
+  }, [descriptionChoice, numberLines, statement]);
   const formatConfirmed = parsed && !parsed.dateOrderAssumed && !parsed.amountFormatAssumed && !needsSign;
   const categoryLabels = parsed?.sourceReview?.categoryByLine;
   const checkCategories = !!plan && !!categoryLabels && approvedRows.some(({ line }) => categoryLabels.has(line));
@@ -225,14 +260,16 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   }, [approvedRows, formatConfirmed, kept, parsed, plan]);
   const overlappingSources = selected ? [...mappings].flatMap(([sourceKey, progress]) =>
     sourceKey !== resolvedSourceValue && progress.destination.id === selected.id ? [sourceKey] : []) : [];
-  const overlapKey = overlappingSources.length ? JSON.stringify([reviewKey, overlappingSources.sort()]) : null;
+  const overlapKey = overlappingSources.length ? JSON.stringify([setupKey, overlappingSources.sort()]) : null;
   const canPreview = !profileUnavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
-    formatConfirmed && !limitExceeded && (!overlapKey || overlapKey === acknowledgedOverlap);
+    formatConfirmed && !limitExceeded && (!numberLines.size || !!descriptionChoice) && (!overlapKey || overlapKey === acknowledgedOverlap);
   const previewHelp = !selected ? 'Choose a destination account to preview this file.'
     : overlapKey && overlapKey !== acknowledgedOverlap ? 'Confirm that the sources belong in the same destination account.'
     : parsed?.dateOrderAssumed ? 'Choose the date order in Statement format.'
     : needsSign ? 'Choose how the file marks money in and out under Amount signs.'
     : parsed?.amountFormatAssumed ? 'Choose a decimal separator in Statement format.'
+    : numberLines.size && !descriptionChoice ? 'Choose how to handle numbers in descriptions before previewing.'
+    : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Edit the descriptions in your CSV or choose another file.'
     : null;
   const previousDestination = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue)?.destination;
   const reusableDestination = previousDestination && !selected ? importable.find((account) =>
@@ -354,6 +391,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   }
 
   function resetPreview() {
+    currentReview.current = null;
+    setNumberChoice(null);
     focus.cancel();
     run.reset();
     setReview(null);
@@ -445,7 +484,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   }
 
   function submit(commit: boolean) {
-    if (activeRequest.current || !selected || !parsed || !canPreview ||
+    if (activeRequest.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
         (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
     activeRequest.current = true;
     focus.request('response');
@@ -706,6 +745,32 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                     </Text>
                   ) : null}
                   {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
+                  {selected && formatConfirmed && numberLines.size > 0 ? (
+                    <View className="gap-2 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950">
+                      <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+                        Numbers in descriptions
+                      </Text>
+                      <Text className={detailText}>
+                        {`${numberLines.size === 1 ? 'Line' : 'Lines'} ${[...numberLines].slice(0, 6).join(', ')}${numberLines.size > 6 ? ` and ${(numberLines.size - 6).toLocaleString()} more` : ''}`}
+                      </Text>
+                      <Text className={detailText}>
+                        These rows may contain account or reference numbers, including in the bank’s original description. This screen hides most digits.
+                      </Text>
+                      <SegmentedControl<DescriptionChoice | ''> columns={formatWidth < 275 ? 1 : undefined}
+                        options={[{ value: 'skip-rows', label: 'Skip flagged rows' }, { value: 'full-text', label: 'Keep full text' }]}
+                        value={descriptionChoice ?? ''} disabled={busy} onChange={(value) => {
+                          if (!value || value === descriptionChoice || activeRequest.current || currentReview.current !== reviewAttempt) return;
+                          invalidateCurrentOutcome();
+                          resetPreview();
+                          setNumberChoice({ key: setupKey, value });
+                        }} />
+                      <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
+                        {descriptionChoice === 'skip-rows'
+                          ? 'Preview and import will leave these rows out. You can edit the CSV and try again.'
+                          : 'If you keep the full descriptions, Preview sends them to Mintea to check for matches. Anyone with account access can see the numbers after import.'}
+                      </Text>
+                    </View>
+                  ) : null}
                   {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
                     <ImportPreview key={`preview-${reviewRevision}`} rows={parsed.rows} skipped={parsed.problems}
                       unassigned={parsed.unassignedProblems} plan={plan} sourceNumber={sourceNumber}
