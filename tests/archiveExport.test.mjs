@@ -186,7 +186,9 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
     account_balances: () => archivedBalances ?? [{ id: 'balance', account_id: sharedId, household_id: 'family', balance_cents: 123n }],
     transactions: () => [{ id: 'entry', account_id: sharedId, household_id: 'family', is_hidden: false, deleted_at: null, amount_cents: -12n },
       ...portableMetadata ? [{ id: 'owned-entry', account_id: ownedId, household_id: 'family', deleted_at: null,
-        amount_cents: -25n, category_id: null, category_overridden: true }] : []],
+        amount_cents: -25n, category_id: 'groceries', category_overridden: true, needs_review: true }] : []],
+    categories: () => portableMetadata ? [{ id: 'groceries', group_id: 'everyday', household_id: 'family', name: 'Groceries' }] : [],
+    category_groups: () => portableMetadata ? [{ id: 'everyday', household_id: 'family', name: 'Everyday', type: 'expense' }] : [],
     family_transaction_attributions: () => [
       { account_id: sharedId, household_id: 'family', transaction_id: 'entry', member_user_id: 'SECRET-R', revision: 'SECRET' },
       { account_id: ownedId, household_id: 'family', transaction_id: 'other', member_user_id: 'SECRET-S' },
@@ -366,8 +368,12 @@ test('JSON archive v2 includes own receipt, correction and preference metadata w
   assert.equal(otherReview.applied_transaction_id, null);
   assert.deepEqual(archive.data.preferences, { preferred_currency: 'EUR', notifications: [{ notification_kind: 'weekly-review',
     in_app_enabled: true, email_enabled: false, quiet_hours_start: '22:00:00', quiet_hours_end: '06:15:00', timezone: 'Europe/Paris' }] });
-  assert.equal(archive.data.transactions.find(({ id }) => id === 'owned-entry').category_overridden, true);
-  assert.equal(archive.data.transactions.find(({ id }) => id === 'owned-entry').category_id, null);
+  const categorized = archive.data.transactions.find(({ id }) => id === 'owned-entry');
+  assert.equal(categorized.category_id, 'groceries');
+  assert.equal(categorized.category_overridden, true);
+  assert.equal(categorized.needs_review, true);
+  assert.deepEqual(archive.data.categories.map(({ id, group_id, name }) => [id, group_id, name]), [['groceries', 'everyday', 'Groceries']]);
+  assert.deepEqual(archive.data.category_groups.map(({ id, type }) => [id, type]), [['everyday', 'expense']]);
   assert.doesNotMatch(JSON.stringify(archive), /SECRET|provider_id|device_id|item_id|request_id/);
   assert.throws(() => assertArchiveAccess(access, { ...access, currency: 'CAD' }), /preferences/);
   assert.throws(() => assertArchiveAccess(access, { ...access, timezone: 'America/Toronto' }), /preferences/);
@@ -807,4 +813,35 @@ test('account archives keep exact credit limits on visible accounts outside bala
     { id: 'mine', limit_cents: '9007199254740991' }, { id: 'shared', limit_cents: '50075' },
   ]);
   assert.ok(archive.data.balance_history.every((row) => !Object.hasOwn(row, 'limit_cents')));
+});
+
+test('archive preparation rejects an account edit between reading its current balance and balance history', async () => {
+  const history = { id: 'balance', account_id: 'mine', household_id: 'family', balance_cents: 100n };
+  const fixture = createStub({
+    accountState: (row) => row.id === 'mine' ? { ...row, current_balance_cents: history.balance_cents } : row,
+    profileState: (reads) => {
+      if (reads === 2) history.balance_cents = 200n;
+    },
+    archivedBalances: [history],
+  });
+  await assert.rejects(prepareArchive(fixture, options()), /account details changed/i);
+  const { archive } = await prepareArchive(fixture, options());
+  assert.equal(archive.data.accounts.find(({ id }) => id === 'mine').current_balance_cents, '200');
+  assert.equal(archive.data.balance_history[0].balance_cents, '200');
+});
+
+test('saving a reviewed archive requires ordinary account details to match the preview', async () => {
+  let limit = 100n;
+  let version = date;
+  const fixture = createStub({
+    accountState: (row) => row.id === 'mine' ? { ...row, type: 'credit', limit_cents: limit } : row,
+    accountVersions: () => version,
+  });
+  const { access, archive, savingsTransfers, openLots, activitySearches } = await prepareArchive(fixture, options());
+  const verify = () => verifyArchiveBeforeSave(fixture, access, archive.data.account_sharing_history,
+    savingsTransfers, openLots, activitySearches, options().signal);
+  version = '2026-12-21T12:01:00.000Z';
+  await verify();
+  limit = 200n;
+  await assert.rejects(verify(), /account details changed/i);
 });

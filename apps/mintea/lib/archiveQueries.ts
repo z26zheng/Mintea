@@ -364,6 +364,15 @@ function readArchiveIrregularFunding(client: MinteaClient, readerId: string, sig
     .eq('owner_user_id', readerId), signal, onPage);
 }
 
+function assertArchiveAccountDetails(reviewed: ArchiveAccess, ...checks: ArchiveAccess[]) {
+  const reviewedRows = new Map(projectArchiveRows('accounts', reviewed.accounts).map((row) => [row.id, JSON.stringify(row)]));
+  for (const check of checks) {
+    if (projectArchiveRows('accounts', check.accounts).some((row) => reviewedRows.get(row.id) !== JSON.stringify(row))) {
+      throw new Error('Account details changed. Prepare the archive again.');
+    }
+  }
+}
+
 export async function verifyArchiveBeforeSave(
   client: MinteaClient, access: ArchiveAccess, sharingHistory: PortableSharingHistory,
   savingsTransfers: ArchiveSavingsTransferReview, openLots: OpenLotsReview, activitySearches: SavedActivitySearch[], signal: AbortSignal,
@@ -387,6 +396,7 @@ export async function verifyArchiveBeforeSave(
   assertSharingAccountVersions(access, before, current);
   assertSharingAccountVersions(access, after, current);
   assertOpenLotAccountVersions(openLots, after);
+  assertArchiveAccountDetails(access, before, after);
   if (JSON.stringify(openLots) !== JSON.stringify(currentOpenLots)) throw new Error(openLotsChanged);
   if (options.investmentDisposals) assertInvestmentDisposals(options.investmentDisposals, currentDisposals);
   if (JSON.stringify(sharingHistory) !== JSON.stringify(projectArchiveSharingHistory(current, access))) throw new Error(sharingChanged);
@@ -520,6 +530,7 @@ export async function prepareArchive(client: MinteaClient, options: {
   assertArchiveAccess(access, current);
   assertSharingAccountVersions(access, current, sharingHistory);
   assertOpenLotAccountVersions(openLots, current);
+  assertArchiveAccountDetails(access, current);
   const rows: ArchiveRows = {
     accounts: [], balance_history, transactions, family_attributions,
     family_savings_goals: [], family_savings_contributions,
