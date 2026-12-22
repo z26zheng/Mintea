@@ -2170,7 +2170,7 @@ test('a due-today calculator shows the immediate cash and shortfall without a la
 
 
 test('the inline purchase preview compares draft amounts and hides them until the same month is verified', () => {
-  const view = budgetView('BudgetPurchasePreview', {
+  const view = budgetView('BudgetTools', {
     '@mintea/core': { ...budget, formatMoney },
   });
   const month = '2026-12-01';
@@ -2214,12 +2214,31 @@ test('the inline purchase preview compares draft amounts and hides them until th
   assert.doesNotMatch(view.render({ ...props, categories: [] }), /Groceries|\$7\.75/);
 });
 
+test('the budget tools keep targets and savings available independently of the current-month preview', () => {
+  const view = budgetView('BudgetTools', {
+    '@mintea/core': { ...budget, formatMoney },
+  });
+  const actions = [];
+  const props = {
+    visible: false, expanded: false, categories: [], budget: null, today: '2026-12-31',
+    onTargets: () => actions.push('targets'), onSavings: () => actions.push('savings'),
+    onExpanded: (open) => actions.push(open),
+  };
+  view.render(props);
+  assert.equal(view.buttons.has('Test a purchase'), false);
+  view.buttons.get('Upcoming targets').onPress();
+  view.buttons.get('Preview savings goals').onPress();
+  view.render({ ...props, visible: true, categories: [{ id: 'food', name: 'Groceries', group: 'Food' }] });
+  view.buttons.get('Test a purchase').onPress();
+  assert.deepEqual(actions, ['targets', 'savings', true]);
+});
+
 test('the native purchase decimal keyboard closes when advancing to category selection', () => {
   const actions = [];
-  const view = budgetView('BudgetPurchasePreview', {
+  const view = budgetView('BudgetTools', {
     '@mintea/core': { ...budget, formatMoney },
     'react-native': { Text: pass, View: pass, Pressable: pass, Platform: { OS: 'android' },
-      Keyboard: { dismiss: () => actions.push('dismiss keyboard') } },
+      Keyboard: { dismiss: () => actions.push('dismiss keyboard') }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
     '../../lib/formKeyboard': frenchKeyboard,
     '../../lib/useInlineFocus': {
       useInlineFocus: () => ({ target: (_, input) => input, request: (item) => actions.push(item) }),

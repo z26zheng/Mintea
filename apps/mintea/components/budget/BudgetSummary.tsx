@@ -70,8 +70,8 @@ export function BudgetSummary({
   const daily = verifiedActivity && !future && !incomplete && !loadingRoom && summary && room?.remainingCents != null ? allowance : null;
   const dailyChange = daily && daily.plannedDailyCents !== null ? daily.dailyCents - daily.plannedDailyCents : null;
   const hasReserves = Boolean(room && (room.fixedReserveCents > 0 || room.irregularReserveCents > 0));
-  const basis = summary?.basis === 'cap' ? 'Monthly cap after posted activity and reserves'
-    : summary?.basis === 'flexible' ? 'Flexible limits after posted flexible activity'
+  const basis = summary?.basis === 'cap' ? 'After spending, credits and reserves'
+    : summary?.basis === 'flexible' ? 'After spending and credits in your flexible budget'
       : 'Only categories with monthly limits';
   const toggle = (panel: 'activity' | 'calculation') => setOpen((current) => current === panel ? null : panel);
 

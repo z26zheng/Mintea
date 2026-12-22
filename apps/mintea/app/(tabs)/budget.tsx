@@ -59,7 +59,7 @@ import { BudgetHistoryReset } from '../../components/budget/BudgetHistoryReset';
 import { BudgetDialog } from '../../components/budget/BudgetDialog';
 import { BudgetMonthNavigation, budgetMonthLabel } from '../../components/budget/BudgetMonthNavigation';
 import { BudgetSummary } from '../../components/budget/BudgetSummary';
-import { BudgetPurchasePreview } from '../../components/budget/BudgetPurchasePreview';
+import { BudgetTools } from '../../components/budget/BudgetTools';
 import { showBudgetStarter } from '../../components/budget/budgetStarter';
 import { BudgetSpendingRow } from '../../components/budget/BudgetSpendingRow';
 import { BudgetWeeklyPace } from '../../components/budget/BudgetWeeklyPace';
@@ -546,25 +546,14 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             capError={monthCap.isError} onCap={capAction} capTrigger={capTrigger}
             canAdd={eligibleIds.size > 0 && !changing} onAdd={addLimit} transactions={postedTransactions} starter={starter}
             future={month > currentMonth} postedThrough={month === currentMonth && !cachedActivity ? formatShortDate(today) : undefined} /> : null}
-          <BudgetPurchasePreview key={`purchase:${currentMonth}`} visible={month === currentMonth} expanded={purchaseExpanded}
+          <BudgetTools key={`purchase:${currentMonth}`} visible={month === currentMonth} expanded={purchaseExpanded}
             categories={purchaseCategories} budget={purchaseBudget} today={today} unavailable={purchaseUnavailable}
-            onExpanded={(open) => setPurchaseMonth(open ? currentMonth : null)} />
+            onExpanded={(open) => setPurchaseMonth(open ? currentMonth : null)}
+            onTargets={categories.isSuccess ? openUpcomingTargets : undefined}
+            onSavings={categories.isSuccess && ready && canPreviewSavings ? checkSavingsRoom : undefined}
+            savingsTrigger={savingsTrigger} />
           {categories.isSuccess ? (
             <>
-              <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-                <Pressable accessibilityRole="button" onPress={openUpcomingTargets}
-                  className={`min-h-11 flex-row items-center gap-2 self-start rounded-xl px-2.5 hover:bg-ink-100 dark:hover:bg-ink-900 ${focus}`}>
-                  <Ionicons name="calendar-outline" size={16} color={colors.accent} accessible={false} aria-hidden />
-                  <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Upcoming targets</Text>
-                </Pressable>
-                {ready && canPreviewSavings ? (
-                  <Pressable ref={savingsTrigger} accessibilityRole="button" onPress={checkSavingsRoom}
-                    className={`min-h-11 flex-row items-center gap-2 self-start rounded-xl px-2.5 hover:bg-ink-100 dark:hover:bg-ink-900 ${focus}`}>
-                    <Ionicons name="wallet-outline" size={16} color={colors.accent} accessible={false} aria-hidden />
-                    <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Preview savings goals</Text>
-                  </Pressable>
-                ) : null}
-              </View>
               {notice?.month === month ? (
                 <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm font-medium text-mint-800 dark:text-mint-200">{notice.message}</Text>
               ) : null}
