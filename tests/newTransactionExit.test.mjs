@@ -49,6 +49,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
   let mutationOptions;
   let refresh = Promise.resolve();
   let reportingDay = '2026-12-21';
+  let motionAllowed = false;
   const requests = [];
   const modalOpeners = [];
   const account = (id) => ({ id, household_id: 'household', owner_user_id: 'reader', name: id, currency: 'USD',
@@ -147,6 +148,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
       expo.useRouter().push(href);
     } },
     '../../lib/useDismiss': { useDismiss: () => () => { assert.equal(removeGuard, null); commands.push(['dismiss']); } },
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/BillDateInput': { BillDateInput: 'BillDateInput' },
@@ -179,6 +181,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
   }
   return {
     render, commands, requests, catalog, profile, modalOpeners,
+    setMotionAllowed(value) { motionAllowed = value; },
     setReportingDay(value) { reportingDay = value; },
     suspendLayout() {
       for (const slot of layoutSlots) {
@@ -223,6 +226,27 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     },
   };
 }
+
+test('an invalid new transaction reveals its errors after render and uses the current motion preference', () => {
+  const screen = draftScreen('web');
+  let get = screen.render();
+  const scrolls = [];
+  get('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+
+  get('Header').onSave();
+  assert.deepEqual(scrolls, []);
+  get = screen.render();
+  assert.equal(get('ErrorNotice').message, 'Check the highlighted fields before recording.');
+  assert.deepEqual(scrolls, [{ y: 0, animated: false }]);
+
+  screen.setMotionAllowed(true);
+  get = screen.render();
+  assert.equal(scrolls.length, 1);
+  get('Header').onSave();
+  screen.render();
+  assert.deepEqual(scrolls, [{ y: 0, animated: false }, { y: 0, animated: true }]);
+  assert.deepEqual(screen.requests, []);
+});
 
 test('direct activity entry offers a usable next step only after confirming the ledger and profile', () => {
   const screen = draftScreen('android');

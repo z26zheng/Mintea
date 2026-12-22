@@ -14,6 +14,7 @@ import { summarizeHoldingExposure } from '@mintea/core/domain/holdings';
 import { useAuth } from '../../lib/auth';
 import { retainedReview } from '../../lib/retainedReview';
 import { useDismiss } from '../../lib/useDismiss';
+import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { AccountPicker } from '../../components/AccountPicker';
@@ -70,19 +71,18 @@ function Holdings() {
   const [returnOpened, setReturnOpened] = useState<AccountRow | null>(null);
   const [salesOpened, setSalesOpened] = useState<{ household: string; owner: string; accountId: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const motionAllowed = useMotionAllowed();
   const scroll = useRef<ScrollView>(null);
   const pageHeading = useRef<Text>(null);
   const positionsHeading = useRef<Text>(null);
-  const positionsOffset = useRef(0);
+  const revealPositions = useRef(false);
   const addButton = useRef<View>(null);
   const importButton = useRef<View>(null);
   const returnButton = useRef<View>(null);
   const salesButton = useRef<View>(null);
   const historyLink = useRef<View>(null);
   const returnHistoryFocus = useRef(false);
-  const drilldownFrame = useRef(0);
   const activeMutation = useRef(false);
-  useEffect(() => () => cancelAnimationFrame(drilldownFrame.current), []);
 
   const profile = useQuery({
     queryKey: [...queryKeys.profile, user],
@@ -217,6 +217,7 @@ function Holdings() {
   }
 
   function pickAccount(id: string | null) {
+    revealPositions.current = false;
     setChosenAccount(id);
     setPickedCurrency(null);
     setPositionsFilter(null);
@@ -225,17 +226,10 @@ function Holdings() {
   }
 
   function showPositions(filter: HoldingFilter, openDetail = false) {
+    revealPositions.current = true;
     setView('positions');
     setPositionsFilter(filter);
     setExpandedPosition(openDetail && filter.kind === 'position' ? filter.id : undefined);
-    scroll.current?.scrollTo({ y: Math.max(0, positionsOffset.current - 16), animated: true });
-    cancelAnimationFrame(drilldownFrame.current);
-    drilldownFrame.current = requestAnimationFrame(() => {
-      const heading = positionsHeading.current;
-      if (!heading) return;
-      if (Platform.OS === 'web') (heading as unknown as HTMLElement).focus({ preventScroll: true });
-      else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
-    });
   }
 
   const editorAccounts = editor?.existing ? owners : addAccounts;
@@ -388,6 +382,7 @@ function Holdings() {
               {!emptyPositions ? <View className="flex-row flex-wrap items-center justify-between gap-2">
                 <SegmentedControl className="min-w-0 max-w-full grow basis-56 sm:max-w-[370px]" value={view} onChange={(next) => {
                   if (next === view) return;
+                  revealPositions.current = false;
                   setView(next);
                   if (next === 'positions') { setPositionsFilter(null); setExpandedPosition(undefined); }
                 }} options={[{ value: 'overview', label: 'Overview' }, { value: 'movers', label: 'Movers' }, { value: 'positions', label: 'Positions' }]} />
@@ -425,7 +420,15 @@ function Holdings() {
                 </>
               ) : null}
               {portfolio && hasPositions && view === 'positions' ? (
-                  <View onLayout={(event) => { positionsOffset.current = event.nativeEvent.layout.y; }} className="gap-3">
+                  <View onLayout={(event) => {
+                    if (!revealPositions.current) return;
+                    revealPositions.current = false;
+                    scroll.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 16), animated: motionAllowed });
+                    const heading = positionsHeading.current;
+                    if (!heading) return;
+                    if (Platform.OS === 'web') (heading as unknown as HTMLElement).focus({ preventScroll: true });
+                    else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
+                  }} className="gap-3">
                     <View className="gap-2">
                       <Text ref={positionsHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
                         className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Positions by account</Text>
@@ -449,7 +452,7 @@ function Holdings() {
                         {...(!selectedAccount ? { onScope: () => {
                           pickAccount(item.account.id);
                           setPickedCurrency(currency);
-                          scroll.current?.scrollTo({ y: 0, animated: true });
+                          scroll.current?.scrollTo({ y: 0, animated: motionAllowed });
                         } } : {})} />
                     ))}
                     {!visibleCoverage.length && filter ? (

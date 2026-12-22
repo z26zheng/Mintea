@@ -1,5 +1,5 @@
 import { useReportingDate } from '../../lib/useReportingDate';
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { Keyboard, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
@@ -26,6 +26,7 @@ import { BREAKPOINTS } from '../../lib/breakpoints';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
+import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useTheme } from '../../lib/theme';
 import { AccountPicker } from '../../components/AccountPicker';
 import { BillDateInput } from '../../components/BillDateInput';
@@ -105,6 +106,7 @@ function NewTransaction() {
   const router = useRouter();
   const openModal = useRouteModal();
   const focused = useIsFocused();
+  const motionAllowed = useMotionAllowed();
   const scroll = useRef<ScrollView>(null);
   const dismiss = useDismiss('/(tabs)/transactions');
   const { accountId: linkedAccountId } = useLocalSearchParams<{ accountId?: string }>();
@@ -136,7 +138,14 @@ function NewTransaction() {
   const [notes, setNotes] = useState('');
   const [showDetails, setShowDetails] = useState(false);
   const [picker, setPicker] = useState<'account' | 'destination' | 'category' | 'tags' | null>(null);
-  const [attempted, setAttempted] = useState(false);
+  const [invalidAttempts, setInvalidAttempts] = useState(0);
+  const attempted = invalidAttempts > 0;
+  const revealedAttempt = useRef(0);
+  useLayoutEffect(() => {
+    if (invalidAttempts === revealedAttempt.current) return;
+    revealedAttempt.current = invalidAttempts;
+    if (attempted) scroll.current?.scrollTo({ y: 0, animated: motionAllowed });
+  }, [attempted, invalidAttempts, motionAllowed]);
   const pendingRequest = useRef<string | null>(null);
   const saving = useRef(false);
   const completedExit = useRef(false);
@@ -228,7 +237,7 @@ function NewTransaction() {
 
   function changeKind(next: ManualCaptureKind) {
     if (saving.current || kind === next) return;
-    setAttempted(false);
+    setInvalidAttempts(0);
     setKind(next);
     if (next === 'transfer' && !transferSources.some((account) => account.id === source?.id)) {
       setAccountId(null);
@@ -238,10 +247,9 @@ function NewTransaction() {
 
   function submit(openReceipt = false) {
     if (saving.current || create.isSuccess || picker || exit.confirmation || recordDisabled || (openReceipt && !receiptEligible)) return;
-    setAttempted(true);
     create.reset();
     if (!householdId || !source || !validAmount || !validDate || !validDescription || (isTransfer && !destination)) {
-      scroll.current?.scrollTo({ y: 0, animated: true });
+      setInvalidAttempts((attempts) => attempts + 1);
       return;
     }
     saving.current = true;

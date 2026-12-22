@@ -137,11 +137,12 @@ test('optional timestamps preserve the household date or show that it is unavail
   assert.match(reportingTimestampFormatter('America/Los_Angeles')(instant), /Dec 31, 2025/);
 });
 
-function calendarScreen(file) {
+function calendarScreen(file, { withHoldings = false } = {}) {
   const virtual = (type, props) => ({ type, props });
   const host = new Proxy({}, { get: (_, name) => name });
   const instant = new Date('2027-01-01T03:00:00Z');
   const account = { id: 'test', household_id: 'home', owner_user_id: 'viewer', type: 'depository', is_manual: true, is_asset: true, currency: 'USD', name: 'Cash' };
+  const position = { id: 'position', account_id: account.id, currency: 'USD', name: 'Fictional fund' };
   const session = { user: { id: 'viewer' } };
   const profile = { data: { id: 'viewer', household_id: 'home', timezone: 'America/Los_Angeles' }, isSuccess: true, isFetchedAfterMount: false };
   const reads = [];
@@ -150,6 +151,7 @@ function calendarScreen(file) {
   let focus;
   const slots = [];
   let slot = 0;
+  let motionAllowed = false;
   const empty = () => {};
   const modules = {
     react: { useState(initial) {
@@ -169,19 +171,29 @@ function calendarScreen(file) {
       addBillDays, canReconcileManualAccount: () => true, isManualAccountCurrency: () => true, isInvestmentReturnAccount: () => true,
       isStatementDate: () => false, parseManualAccountAmount, firstInvalidAddressField: () => null,
       parsePropertyMeasurement: () => 0, PROPERTY_TYPES: [], queryKeys: { profile: ['profile'], accounts: ['accounts'] },
-      summarizeInvestmentHoldings: (_accounts, _holdings, _currency, date) => { calls.push(['valuation', date]); return { positions: [], coverage: [] }; },
+      summarizeInvestmentHoldings: (_accounts, _holdings, _currency, date) => {
+        calls.push(['valuation', date]);
+        return withHoldings
+          ? { positions: [position], coverage: [{ account, positions: [position] }], currentValueCents: 1200 }
+          : { positions: [], coverage: [] };
+      },
     },
+    '@mintea/core/domain/holdings': { summarizeHoldingExposure: () => null },
     '@tanstack/react-query': {
       useQuery: ({ queryKey, enabled }) => {
         reads.push({ queryKey, enabled });
         if (queryKey[0] === 'profile') return profile;
-        return { data: queryKey[0] === 'accounts' ? [account] : [], isSuccess: true, refetch: () => Promise.resolve() };
+        return {
+          data: queryKey[0] === 'accounts' ? [account] : queryKey[0] === 'holdings' && withHoldings ? [position] : [],
+          isSuccess: true, refetch: () => Promise.resolve(),
+        };
       },
       useQueryClient: () => ({}), useMutation: () => ({ mutate: (...args) => calls.push(['write', ...args]), reset: empty }),
     },
     '../../lib/auth': { useAuth: () => ({ session, client: {}, mfaStatus: 'ready' }) },
     '../../lib/useReportingDate': { useReportingDate: (zone) => tryToIsoDateInTimeZone(instant, zone) },
     '../../lib/useDismiss': { useDismiss: () => empty }, '../../components/useDraftExit': { useDraftExit: () => ({ confirmReset: (fn) => fn() }) },
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
     '../../lib/formKeyboard': { formKeyboardDismissMode: empty }, '../../lib/routeModal': { useRouteModal: empty, useRememberRouteModal: empty },
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({}) }, '../../lib/retainedReview': { retainedReview: () => null },
     '../../components/WorkspacePage': { WorkspacePage: 'WorkspacePage', useWorkspaceSidebar: () => false },
@@ -204,9 +216,10 @@ function calendarScreen(file) {
     visit(Screen());
     layouts.splice(0).forEach((effect) => effect());
     return (label) => nodes.find(({ type, props }) =>
-      (props.label ?? props.children?.props?.children ?? props.children ?? type) === label)?.props;
+      typeof label === 'function' ? label(type, props) :
+        (props.label ?? props.children?.props?.children ?? props.children ?? type) === label)?.props;
   }
-  return { profile, reads, calls, render, focus: () => focus() };
+  return { profile, reads, calls, render, focus: () => focus(), setMotionAllowed(value) { motionAllowed = value; } };
 }
 
 test('account date fields wait for this household rather than exposing the UTC day at New Year', () => {
@@ -263,4 +276,33 @@ test('investment reads and valuations wait for the verified calendar and stop wh
   assert.equal(paused('HoldingEditor').today, '2026-12-31');
   paused('HoldingEditor').onSave('test', 'USD', {});
   assert.equal(screen.calls.some(([action, date]) => action === 'write' || date === '2027-01-01'), false);
+});
+
+test('holdings drill-down waits for the Positions layout and keeps the account scroll destination', async () => {
+  const screen = calendarScreen('app/holdings/index.tsx', { withHoldings: true });
+  screen.profile.isFetchedAfterMount = true;
+  screen.render();
+  screen.focus();
+  await Promise.resolve();
+  let get = screen.render();
+  const scrolls = [];
+  const focuses = [];
+  get((type) => type === 'ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+  get('PortfolioInsights').onFilter({ kind: 'position', id: 'position', label: 'Fictional fund' });
+  assert.deepEqual(scrolls, []);
+
+  get = screen.render();
+  get('Positions by account').ref.current = { focus: (options) => focuses.push(options) };
+  const positions = get((_type, props) => Boolean(props.onLayout));
+  const layout = { nativeEvent: { layout: { y: 326 } } };
+  positions.onLayout(layout);
+  positions.onLayout(layout);
+  assert.deepEqual(scrolls, [{ y: 310, animated: false }]);
+  assert.deepEqual(focuses, [{ preventScroll: true }]);
+  assert.equal(get('PortfolioAccount').positions[0].id, 'position');
+
+  screen.setMotionAllowed(true);
+  get = screen.render();
+  get('PortfolioAccount').onScope();
+  assert.deepEqual(scrolls, [{ y: 310, animated: false }, { y: 0, animated: true }]);
 });

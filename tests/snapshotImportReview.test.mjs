@@ -189,7 +189,7 @@ test('equal cents with an unverified or foreign denomination need explicit per-d
   assert.deepEqual(retry.changes, []);
 });
 
-function historyView(saved) {
+function historyView(saved, { startAdd = false, platform = 'android' } = {}) {
   const view = reviewView();
   const file = new URL('../apps/mintea/app/account/history.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -203,6 +203,7 @@ function historyView(saved) {
   const hooks = [];
   let slot;
   let key;
+  let motionAllowed = true;
   const require = createRequire(import.meta.url);
   const exports = {};
   const modules = {
@@ -216,8 +217,8 @@ function historyView(saved) {
       useEffect: () => {},
       useLayoutEffect: (effect) => effect(),
     },
-    'react-native': { Platform: { OS: 'android' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
-    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ id: owner.id }) },
+    'react-native': { Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
+    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ id: owner.id, add: startAdd ? '1' : undefined }) },
     '@tanstack/react-query': {
       useQuery: ({ result }) => result, useQueryClient: () => ({}),
       useMutation: () => ({ mutate: (changes) => writes.push(changes), reset: () => {} }),
@@ -225,7 +226,7 @@ function historyView(saved) {
     '@mintea/core': {
       accountsQuery: () => ({ result: accounts }), accountBalanceHistoryQuery: () => ({ result: history }),
       profileQuery: () => ({ result: profile }), isManualAccountCurrency: () => true,
-      isHistoricalBalanceDate: () => true, formatFullDate: (date) => date,
+      isHistoricalBalanceDate: () => true, formatFullDate: (date) => date, parseManualAccountAmount: () => null, addBillDays: () => '2026-10-14',
       previewBalanceHistoryCsv, prepareBalanceHistoryChanges,
     },
     '../../components/accounts/BalanceImportReview': {
@@ -237,7 +238,9 @@ function historyView(saved) {
     '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => ({ text: csv, name: 'history.csv' }) },
     '../../components/useDraftExit': { useDraftExit: ({ dismiss }) => ({ close: dismiss }) },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({ captureOrigin() {}, cancel() {}, request() {}, target() {} }) },
+    '../../lib/manualAccountEntry': { normalizeOpeningBalance: (value) => value },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
   };
   const hosts = new Proxy({}, { get: (_, name) => name });
   new Function('require', 'exports', outputText)((name) =>
@@ -248,7 +251,8 @@ function historyView(saved) {
         const found = find(child, type, label);
         if (found) return found;
       }
-    } else if (node?.type === type && (label === undefined || node.props.label === label)) {
+    } else if (node?.type === type &&
+      (typeof label === 'function' ? label(node.props) : label === undefined || node.props.label === label)) {
       return node.props;
     } else if (node?.props) {
       return find(node.props.children, type, label);
@@ -265,10 +269,30 @@ function historyView(saved) {
       button: (label) => find(tree, 'Button', label),
       error: find(tree, 'ErrorNotice')?.message,
       review: review ? view.render(review) : null,
+      scroll: find(tree, 'ScrollView'),
+      editorPanel: find(tree, 'View', (props) => Boolean(props.onLayout)),
     };
   }
-  return { accounts, history, writes, render, actions: view.actions };
+  return { accounts, history, writes, render, actions: view.actions, setMotionAllowed(value) { motionAllowed = value; } };
 }
+
+test('opening a history editor on a phone reveals its offset within the whole scroll view', () => {
+  const flow = historyView(snapshots, { startAdd: true, platform: 'web' });
+  const { scroll, editorPanel } = flow.render();
+  const content = {};
+  const scrolls = [];
+  let measured;
+  scroll.ref.current = { scrollTo: (options) => scrolls.push(options), getInnerViewNode: () => content };
+  editorPanel.ref.current = { measureLayout: (relativeTo, callback) => {
+    assert.equal(relativeTo, content);
+    measured = callback;
+  } };
+  editorPanel.onLayout({ nativeEvent: { layout: { y: 125 } } });
+  flow.setMotionAllowed(false);
+  flow.render();
+  measured(0, 354);
+  assert.deepEqual(scrolls, [{ y: 354, animated: false }]);
+});
 
 test('a temporary account or history refresh failure hides the review and restores the confirmed dates on recovery', async () => {
   const saved = snapshots.map((row) => ({ ...row, currency: 'USD' }));

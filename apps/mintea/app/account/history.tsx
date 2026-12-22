@@ -1,5 +1,5 @@
 import { useReportingDate } from '../../lib/useReportingDate';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -44,6 +44,7 @@ import { useDraftExit } from '../../components/useDraftExit';
 import { useInlineFocus } from '../../lib/useInlineFocus';
 import { normalizeOpeningBalance } from '../../lib/manualAccountEntry';
 import { useDismiss } from '../../lib/useDismiss';
+import { useMotionAllowed } from '../../lib/useMotionAllowed';
 
 const PAGE_SIZE = 20;
 
@@ -92,6 +93,11 @@ function AccountHistory({ account, viewerId, startAdd, accountError, retryAccoun
   const queryClient = useQueryClient();
   const dismiss = useDismiss('/(tabs)/accounts');
   const scroll = useRef<ScrollView>(null);
+  const scrollContent = useRef<View>(null);
+  const editorPanel = useRef<View>(null);
+  const motionAllowed = useMotionAllowed();
+  const latestMotionAllowed = useRef(motionAllowed);
+  useLayoutEffect(() => { latestMotionAllowed.current = motionAllowed; }, [motionAllowed]);
   const dateInput = useRef<TextInput>(null);
   const amountInput = useRef<TextInput>(null);
   const revealEditor = useRef(startAdd);
@@ -314,7 +320,7 @@ function AccountHistory({ account, viewerId, startAdd, accountError, retryAccoun
   return (
     <>
       {header}
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-16"
+      <ScrollView ref={scroll} innerViewRef={scrollContent as RefObject<View>} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-16"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
         {today && (snapshots.length || (from && to)) ? (
           <BalanceDateComparison key={JSON.stringify([account.id, from, to])} account={account} today={today}
@@ -327,11 +333,18 @@ function AccountHistory({ account, viewerId, startAdd, accountError, retryAccoun
           </Card>
 
           {canManage ? (
-            <View className={isLarge ? 'min-w-0 flex-1' : undefined}
-              onLayout={(event) => {
-                if (!revealEditor.current) return;
+            <View ref={editor ? editorPanel : undefined} collapsable={false} className={isLarge ? 'min-w-0 flex-1' : undefined}
+              onLayout={() => {
+                const target = editorPanel.current;
+                // React Native Web exposes the content through this getter.
+                const content = Platform.OS === 'web' ? scroll.current?.getInnerViewNode() as View | undefined : scrollContent.current;
+                if (!editor || !revealEditor.current || !target || !content) return;
                 revealEditor.current = false;
-                if (!isLarge) scroll.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: true });
+                if (!isLarge) target.measureLayout(content, (_x, y) => {
+                  if (editorPanel.current === target && !revealEditor.current) {
+                    scroll.current?.scrollTo({ y, animated: latestMotionAllowed.current });
+                  }
+                });
               }}>
               <Card className="gap-3 p-4">
                 <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Record a past balance</Text>

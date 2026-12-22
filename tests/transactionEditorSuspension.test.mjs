@@ -9,7 +9,7 @@ import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as editor from '../packages/core/src/domain/transactionEditor.ts';
 
-function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false } = {}) {
+function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -20,6 +20,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   let hook = 0;
   let commit = [];
   let removeGuard;
+  let motionAllowed = false;
+  let saveRequest;
+  let mutationIndex;
   const initial = {
     transaction: { id: 'transaction', account_id: 'checking', description: 'Original', date: '2026-12-21',
       currency: 'USD', amount_cents: -1200, notes: null, category_id: null, merchant_id: null, is_hidden: false,
@@ -46,7 +49,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   };
   const node = (type, props) => ({ type, props });
   const query = () => ({ queryKey: [] });
-  const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner }];
+  const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner, visibility: 'private' }];
   const editorResult = () => ({
     isSuccess: !unavailable, isError: unavailable, isFetchedAfterMount: true,
     data: unavailable ? undefined : initial, refetch: async () => editorResult(),
@@ -59,7 +62,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const modules = {
     react: { useState, useEffect, useLayoutEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: 'ios' }, Keyboard: { dismiss() {} }, Text: 'Text' },
+    'react-native': { Platform: { OS: 'ios' }, Keyboard: { dismiss() {} }, Text: 'Text', View: 'View', ScrollView: 'ScrollView' },
     'expo-router': { useRouter: () => ({}), useNavigation: () => navigation,
       useIsFocused: () => true, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
     'expo-router/react-navigation': { usePreventRemove: (guarded, callback) => useEffect(() => {
@@ -70,18 +73,26 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       onlineManager: { isOnline: () => true },
       useQuery: ({ queryKey }) => queryKey[1] === 'editor' ? editorResult()
         : ({ isSuccess: true, data: queryKey[0] === 'accounts' ? accountRows : [] }),
-      useQueryClient: () => ({}),
-      useMutation: () => ({ reset() {} }),
+      useQueryClient: () => ({
+        getQueryData: () => initial, cancelQueries: async () => {}, setQueryData() {}, invalidateQueries: async () => {},
+      }),
+      useMutation: ({ onSuccess }) => ({
+        reset() {},
+        mutate: mutationIndex++ === 0 ? (request) => {
+          saveRequest = () => onSuccess({ ...initial, transaction: { ...initial.transaction, ...request.patch } }, request);
+        } : undefined,
+      }),
     },
-    '@mintea/core': { ...accounts, ...editor, isValidIsoDate, formatFullDate: (date) => date,
+    '@mintea/core': { ...accounts, ...editor, isValidIsoDate, formatFullDate: (date) => date, canCalculateReceiptItems: () => receiptScan,
       accountsQuery: () => ({ queryKey: ['accounts'] }), categoriesQuery: query, categoryTreeQuery: query, profileQuery: query,
       tagsQuery: query, transactionQuery: query, transferCandidatesQuery: query },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
-    '../../lib/receiptScan': { receiptTextReader: { available: false } },
+    '../../lib/receiptScan': { receiptTextReader: { available: receiptScan } },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
     '../../lib/routeModal': { useRouteModal: () => (...args) => opened.push(args) },
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
     '../../lib/transactionEditorExit': exit,
@@ -102,6 +113,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   return {
     dispatched,
     opened,
+    setMotionAllowed(value) { motionAllowed = value; },
+    finishSave() { assert.ok(saveRequest); return saveRequest(); },
     restoreAccess() { unavailable = false; },
     back(action) { assert.ok(removeGuard); removeGuard({ data: { action } }); },
     suspend() {
@@ -119,6 +132,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     },
     render() {
       hook = 0;
+      mutationIndex = 0;
       commit = [];
       const tree = exports.TransactionDetail({ id: initial.transaction.id, focus: params.focus });
       for (const effect of commit) effect();
@@ -131,10 +145,73 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       }
       walk(tree);
       return (type, label) => nodes.find((value) => value.type === type &&
-        (label === undefined || value.props.label === label))?.props;
+        (typeof label === 'function' ? label(value.props) : label === undefined || value.props.label === label))?.props;
     },
   };
 }
+
+test('an invalid edit from Actions reveals the Details errors at the top', () => {
+  const screen = transactionScreen();
+  screen.render();
+  let get = screen.render();
+  const scrolls = [];
+  get('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+  get('Field', 'Description').onChangeText('');
+  get('SegmentedControl').onChange('actions');
+  get = screen.render();
+  assert.equal(get('Field', 'Description'), undefined);
+
+  get('TransactionFormHeader').onSave();
+  assert.deepEqual(scrolls, []);
+  get = screen.render();
+  assert.equal(get('Field', 'Description').error, 'Enter a description.');
+  const firstVisible = get('ScrollView').children.find(Boolean);
+  assert.equal(firstVisible.props.accessibilityRole, 'alert');
+  assert.deepEqual(scrolls, [{ y: 0, animated: false }]);
+});
+
+test('a delayed edit save uses the motion preference at completion', async () => {
+  const screen = transactionScreen();
+  screen.setMotionAllowed(true);
+  screen.render();
+  let get = screen.render();
+  const scrolls = [];
+  get('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+  get('Field', 'Description').onChangeText('Edited description');
+  get = screen.render();
+  get('TransactionFormHeader').onSave();
+  const save = screen.finishSave();
+  screen.setMotionAllowed(false);
+  screen.render();
+  await save;
+  assert.deepEqual(scrolls, [{ y: 0, animated: false }]);
+});
+
+test('scanned receipt items reveal the measured split panel with the latest preference', () => {
+  const screen = transactionScreen({ focus: 'receipt', receiptScan: true });
+  screen.setMotionAllowed(true);
+  screen.render();
+  screen.render();
+  let get = screen.render();
+  const scrolls = [];
+  const content = {};
+  get('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+  get('ScrollView').innerViewRef.current = content;
+  get('TransactionReceipt').scanTarget.onApply([]);
+  get = screen.render();
+  const split = get('View', (props) => props.children?.type === 'TransactionSplitEditor');
+  let measured;
+  split.ref.current = { measureLayout: (relativeTo, callback) => {
+    assert.equal(relativeTo, content);
+    measured = callback;
+  } };
+  split.onLayout();
+  assert.deepEqual(scrolls, []);
+  screen.setMotionAllowed(false);
+  screen.render();
+  measured(0, 412);
+  assert.deepEqual(scrolls, [{ y: 412, animated: false }]);
+});
 
 test('an interrupted iOS dismissal keeps transaction edits and requires a fresh discard confirmation', () => {
   const screen = transactionScreen();

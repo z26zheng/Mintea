@@ -23,6 +23,7 @@ import { Button, Card, Divider, ErrorNotice, Field, Loading, ModalHeader, Screen
 import { BillDateInput } from '../../components/BillDateInput';
 import { RequireAuth } from '../../components/RequireAuth';
 import { useDismiss } from '../../lib/useDismiss';
+import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useRouteModal } from '../../lib/routeModal';
 import { isNativeTabRemoval, nativeTabHandoff, type NativeTabRemoval } from '../../lib/nativeTabIntent';
 import { editorBrowserEntry, guardEditorHistory, transactionEditorExit } from '../../lib/transactionEditorExit';
@@ -164,6 +165,9 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const { colors } = useTheme();
   const { isLarge } = useBreakpoint();
   const scroll = useRef<ScrollView>(null);
+  const motionAllowed = useMotionAllowed();
+  const latestMotionAllowed = useRef(motionAllowed);
+  useLayoutEffect(() => { latestMotionAllowed.current = motionAllowed; }, [motionAllowed]);
   const scrollContent = useRef<View>(null);
   const splitEditor = useRef<View>(null);
   const scrollToScannedItems = useRef(false);
@@ -219,7 +223,14 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const [removalAttempt, setRemovalAttempt] = useState(0);
   const [unlinkReview, setUnlinkReview] = useState<ReviewedTransactionAction | null>(null);
   const openedReceipt = useRef(false);
-  const [attempted, setAttempted] = useState(false);
+  const [invalidAttempts, setInvalidAttempts] = useState(0);
+  const attempted = invalidAttempts > 0;
+  const revealedAttempt = useRef(0);
+  useLayoutEffect(() => {
+    if (invalidAttempts === revealedAttempt.current) return;
+    revealedAttempt.current = invalidAttempts;
+    if (attempted) scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
+  }, [attempted, invalidAttempts]);
   const [status, setStatus] = useState<string | null>(null);
   const [undo, setUndo] = useState<SaveRequest | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
@@ -240,7 +251,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   function initialize(baseline: Baseline) {
     setForm({ baseline, draft: draftFrom(baseline) });
     setNewTags([]);
-    setAttempted(false);
+    setInvalidAttempts(0);
     setDialog(null);
     setReloadError(false);
   }
@@ -339,7 +350,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
         patch: inverseTransactionEdit(request.baseline.transaction, request.baseline.context.tag_ids, request.patch),
         reverse: true,
       });
-      scroll.current?.scrollTo({ y: 0, animated: true });
+      scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
       await queryClient.invalidateQueries();
     },
     onSettled: () => { pendingOperation.current = false; },
@@ -614,10 +625,9 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
 
   function submit(allowUnlink = false) {
     if (pendingOperation.current || reloadingRef.current || splitOpen) return;
-    setAttempted(true);
     if (!dirty || !valid || !form || disposition === 'unavailable') {
       if (!dateValid || !amountValid || !draft.description.trim() || reviewCategory) setSection('details');
-      scroll.current?.scrollTo({ y: 0, animated: true });
+      setInvalidAttempts((attempts) => attempts + 1);
       return;
     }
     if (!canCommit(form.baseline)) return;
@@ -636,10 +646,16 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
 
   function revealScannedItems() {
     if (!scrollToScannedItems.current || !receiptScanScope) return;
-    const content = scrollContent.current;
-    if (!content) return;
+    // React Native Web exposes the content through this getter.
+    const content = Platform.OS === 'web' ? scroll.current?.getInnerViewNode() as View | undefined : scrollContent.current;
+    const target = splitEditor.current;
+    if (!content || !target) return;
     scrollToScannedItems.current = false;
-    splitEditor.current?.measureLayout(content, (_x, y) => scroll.current?.scrollTo({ y, animated: true }));
+    target.measureLayout(content, (_x, y) => {
+      if (splitEditor.current === target && navigation.isFocused()) {
+        scroll.current?.scrollTo({ y, animated: latestMotionAllowed.current });
+      }
+    });
   }
 
   const editor = (
@@ -651,6 +667,10 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
         contentContainerClassName="gap-4 px-4 py-5 pb-16 sm:px-6">
+        {attempted && !valid ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">
+          {patch.rule?.action === 'enable' && !hasAutomationAction ? 'Choose a merchant or category to enable automation.' : 'Review the highlighted fields before saving.'}
+        </Text> : null}
+        {disposition === 'unavailable' && dirty ? <ErrorNotice message="The linked transaction must be available to save this change." /> : null}
         <View className="min-w-0 gap-1 overflow-hidden rounded-[22px] bg-[#0A4937] px-5 py-4 dark:bg-[#104734] sm:px-6 sm:py-5">
           <LeafContours />
           <Text numberOfLines={2} className="text-sm font-medium text-mint-100">
@@ -689,10 +709,6 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
             <ErrorNotice message="Could not check receipt access." onRetry={() => { void accounts.refetch(); }} />
           ) : null}
         {status ? <Text accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-800 dark:text-mint-300">{status}</Text> : null}
-        {attempted && !valid ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">
-          {patch.rule?.action === 'enable' && !hasAutomationAction ? 'Choose a merchant or category to enable automation.' : 'Review the highlighted fields before saving.'}
-        </Text> : null}
-        {disposition === 'unavailable' && dirty ? <ErrorNotice message="The linked transaction must be available to save this change." /> : null}
         {staleSnapshot ? <ErrorNotice message="The transaction or its related records changed. Review the latest details to continue."
           onRetry={busy ? undefined : requestReload} /> : null}
         {updateBlocked && !staleSnapshot ? <ErrorNotice message={updateBlocked} /> : null}
