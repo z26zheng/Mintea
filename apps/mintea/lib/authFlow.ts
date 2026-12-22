@@ -35,12 +35,15 @@ export function normalizeSignInStatus(
 
 export function signInStatusCopy(
   status: SignInStatus | null,
+  googleAvailable: boolean,
 ): SignInStatusCopy | null {
   if (status === 'switch-account') {
     return {
       googleLabel: 'Choose a Google account',
-      notice: 'You’re signed out. Choose another account to continue.',
-      subtitle: 'Use a different Google account or enter another email.',
+      notice: 'You’re signed out of Mintea on this device.',
+      subtitle: googleAvailable
+        ? 'Use a different Google account or enter another email.'
+        : 'Enter the email and password for the other account.',
     };
   }
 

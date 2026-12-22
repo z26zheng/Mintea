@@ -44,7 +44,8 @@ export default function SignIn() {
   const mode = normalizeAuthMode(params.mode);
   const isSignUp = mode === 'sign-up';
   const statusKey = normalizeSignInStatus(params.status);
-  const status = isSignUp ? null : signInStatusCopy(statusKey);
+  const googleAvailable = Platform.OS === 'web';
+  const status = isSignUp ? null : signInStatusCopy(statusKey, googleAvailable);
   const emailInput = useRef<TextInput>(null);
   const passwordInput = useRef<TextInput>(null);
   const activeAction = useRef<Action | null>(null);
@@ -220,7 +221,7 @@ export default function SignIn() {
   }
 
   const googleFirst = statusKey === 'switch-account' && !isSignUp;
-  const google = Platform.OS === 'web' ? (
+  const google = googleAvailable ? (
     <View className="gap-2">
       {googleError ? <AuthNotice error>{googleError}</AuthNotice> : null}
       <AuthButton label={status?.googleLabel ?? 'Continue with Google'} icon="logo-google" onPress={continueWithGoogle}

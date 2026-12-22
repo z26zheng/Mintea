@@ -74,13 +74,17 @@ test('password reset completion stays bound to the reader and waits for recovery
   assert.equal(completedPasswordReset(saved, undefined, 1, false), null);
 });
 
-test('account switching gives the user a clear next step', () => {
-  assert.deepEqual(signInStatusCopy('switch-account'), {
+test('account switching only suggests Google when the form offers it', () => {
+  assert.deepEqual(signInStatusCopy('switch-account', true), {
     googleLabel: 'Choose a Google account',
-    notice: 'You’re signed out. Choose another account to continue.',
+    notice: 'You’re signed out of Mintea on this device.',
     subtitle: 'Use a different Google account or enter another email.',
   });
-  assert.equal(signInStatusCopy(null), null);
+  const native = signInStatusCopy('switch-account', false);
+  assert.equal(native.subtitle, 'Enter the email and password for the other account.');
+  assert.doesNotMatch(native.notice, /Google/);
+  assert.deepEqual(signInStatusCopy('signed-out', false), signInStatusCopy('signed-out', true));
+  assert.equal(signInStatusCopy(null, false), null);
 });
 
 test('sign out ends only the current device session', async () => {
