@@ -498,6 +498,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const effects = [];
   const focused = [];
   let slot = 0;
+  let width = 390;
   const setFocus = (name) => ({ focus: () => focused.push(name) });
   const attach = (ref, name) => {
     if (typeof ref === 'function') ref(setFocus(name));
@@ -515,6 +516,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const ui = {
     Button: ({ label, onPress, ref }) => { actions.set(label, onPress); attach(ref, label); return label; },
     Card: pass, ErrorNotice: ({ message }) => message, IconButton: empty,
+    PageHeader: ({ title, action }) => createElement('header', null, createElement('h1', null, title), action),
     Money: ({ cents }) => formatMoney(cents), Screen: pass, Skeleton: empty,
   };
   const react = {
@@ -534,7 +536,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
       return children;
     },
-    useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+    useWindowDimensions: () => ({ width, fontScale: 1 }),
   };
   const inline = loadOverview('../../lib/useInlineFocus.ts', { react, 'react-native': native },
     { document: { visibilityState: 'visible', activeElement: null, body: null } });
@@ -564,10 +566,12 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   });
   const actualActions = loadOverview('OverviewActions.tsx', shared);
   const actualActivity = loadOverview('Activity.tsx', { ...shared, '../ActivityGlyph': { ActivityGlyph: empty } });
+  const breakpoints = loadOverview('../../lib/breakpoints.ts', shared);
   let hideDetails = false;
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read },
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
+    '../../lib/breakpoints': breakpoints,
     '../../lib/overview': overview, '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
@@ -575,6 +579,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({ sync: { goals: [] }, localGoals: [] }) },
     '../../lib/choiceKeyboard': {}, '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },
     '../../components/overview/TrendControls': {}, '../../components/ui': ui,
+    '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: ({ placement }) =>
+      createElement('button', { 'data-placement': placement }, 'Search') },
     '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
     '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewLayout.DEFAULT_OVERVIEW }) },
     '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: true, hidden: hideDetails }) },
@@ -596,7 +602,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     return html;
   }
 
+  reads.accounts = { isPending: true };
+  assert.match(render(), /<h1>Overview<\/h1><button data-placement="overview">Search<\/button>.*Loading overview/);
+  width = 768;
+  assert.doesNotMatch(render(), /data-placement/);
+  width = 390;
+  reads.accounts = successful([]);
   const first = render();
+  assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*Add your first account/);
   assert.match(first, /Add your first account.*Add manual account.*Open Budget.*December budget.*Set your first limit/);
   assert.doesNotMatch(first, /Balance chart|Recent activity|December cash flow/);
   assert.equal(calls.get('chart'), false);
@@ -619,13 +632,20 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(render(), /\$150\.00/);
   hideDetails = false;
   reads.accounts = { ...successful([]), isPaused: true };
-  assert.doesNotMatch(render(), /Add your first account|December budget/);
+  const paused = render();
+  assert.doesNotMatch(paused, /Add your first account|December budget/);
+  assert.match(paused, /Search<\/button>.*Reconnect to load your overview/);
 
   reads.accounts = successful([account('cash', { household_id: 'home', owner_user_id: 'reader',
     visibility: 'private', is_manual: true, current_balance_cents: 0 })]);
   const opened = render();
+  assert.match(opened, /Search<\/button>.*Add your first transaction/);
   assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity/);
   assert.doesNotMatch(opened, /Add your first account|Show account setup/);
+  width = 1100;
+  assert.doesNotMatch(render(), /data-placement/);
+  width = 390;
+  render();
   actions.get('Add your first transaction')();
   assert.equal(routes.pop(), '/transaction/new');
 

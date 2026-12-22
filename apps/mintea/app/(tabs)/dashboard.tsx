@@ -21,6 +21,7 @@ import {
 
 import { useAuth, useClient } from '../../lib/auth';
 import { activityAccountCatalog } from '../../lib/accountDisambiguation';
+import { useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
 import { useRouteModal } from '../../lib/routeModal';
 import {
@@ -28,7 +29,8 @@ import {
 } from '../../lib/overview';
 import { useRecurringBills } from '../../lib/recurringBills';
 import { usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
-import { Button, Card, ErrorNotice, IconButton, Screen, Skeleton, Title } from '../../components/ui';
+import { Button, Card, ErrorNotice, IconButton, PageHeader, Screen, Skeleton } from '../../components/ui';
+import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { overviewCardsForActivity, overviewRowLayout, overviewRows, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
 import { useOverviewLayout } from '../../components/overview/OverviewLayoutEditor';
@@ -61,6 +63,8 @@ function BusyPanel() {
 
 export default function Dashboard() {
   const { client, queryViewer } = useAuth();
+  const { isCompact } = useBreakpoint();
+  const search = isCompact ? <WorkspaceSearchButton placement="overview" /> : null;
   const addAction = useRef<View>(null);
   const accounts = useQuery({ ...accountsQuery(client), refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
   const profile = useQuery({ ...profileQuery(client), refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
@@ -74,9 +78,7 @@ export default function Dashboard() {
   if (changed || state === 'failed' || (unavailableRead(profile) && !profile.data)) {
     return (
       <Screen scroll>
-        <View className="mx-4 mt-12">
-          <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Overview</Text>
-        </View>
+        <PageHeader title="Overview" action={search} />
         <ErrorNotice message={changed ? 'Your account access changed. Refresh to check it again.'
           : accounts.isPaused || profile.isPaused ? 'Reconnect to load your overview.'
             : accounts.isError ? 'Your accounts couldn’t load.' : 'Your profile couldn’t load.'} onRetry={retry} />
@@ -86,13 +88,11 @@ export default function Dashboard() {
   if (state === 'loading' || !accounts.data || !profile.data) {
     return (
       <Screen scroll maxWidth="6xl">
-        <View className="mx-4 mt-8 gap-5">
-          <View className="gap-1">
-            <Title>Overview</Title>
-            <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
-              Loading overview…
-            </Text>
-          </View>
+        <PageHeader title="Overview" action={search} />
+        <View className="mx-4 gap-5">
+          <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
+            Loading overview…
+          </Text>
           <Card><BusyPanel /><Skeleton className="m-5 h-48" /></Card>
           <Card><BusyPanel /></Card>
         </View>
@@ -102,12 +102,13 @@ export default function Dashboard() {
   return <Overview key={`${profile.data.id}.${profile.data.household_id}`}
     verified={!unavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData &&
       profile.isSuccess && !profile.isFetching && !profile.isPlaceholderData}
-    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} />;
+    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} search={search} />;
 }
 
-function Overview({ accounts, profile, unavailable, retry, addAction, verified }: {
+function Overview({ accounts, profile, unavailable, retry, addAction, verified, search }: {
   accounts: AccountRow[]; profile: ProfileRow; unavailable: boolean; retry: () => void; verified: boolean;
   addAction: RefObject<View | null>;
+  search: ReactNode;
 }) {
   const router = useRouter();
   const open = useRouteModal();
@@ -386,13 +387,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
       <ScrollView contentContainerClassName="pb-16"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
-          <View className="flex-row flex-wrap items-center justify-between gap-3 pb-3 pt-4 sm:pb-5 sm:pt-7">
+          <View className={`flex-row flex-wrap items-center justify-between gap-y-3 pb-3 pt-4 sm:pb-5 sm:pt-7 ${search ? 'gap-x-2' : 'gap-x-3'}`}>
             <View className="min-w-[112px] max-w-full flex-1">
               <Text accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
               <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
             </View>
             {showActions && inlineActions ? actions : null}
-            <View className="max-w-full flex-row flex-wrap items-center gap-1 sm:gap-2">
+            {search}
+            <View className={`max-w-full flex-row flex-wrap items-center gap-1 sm:gap-2 ${search ? 'ml-auto' : ''}`}>
               <IconButton ref={privacyFocus.target('privacy')} label={details ? 'Hide overview details' : 'Show overview details'}
                 name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
                 disabled={!privacy.ready} onPress={() => { void privacy.setHidden(details); }} />

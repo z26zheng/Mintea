@@ -451,7 +451,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
   assert.doesNotMatch(render(), /Skip to content/);
 });
 
-function workspaceSearch(platform) {
+function workspaceSearch(platform, placement = 'sidebar') {
   const dismissal = dismissalHarness(platform);
   let blocked = false;
   let phase = 'closed';
@@ -500,10 +500,11 @@ function workspaceSearch(platform) {
     'expo-router': { useIsFocused: () => true, useRouter: () => router },
     'react-native': {
       Platform: { OS: platform }, Keyboard: { dismiss() {} },
-      Pressable: (props) => { launcher = props; return null; },
-      Text: () => null,
+      AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focusChanges.push([target.name, event]) },
+      Pressable: (props) => { launcher = props; return props.children; },
+      Text: ({ children }) => children,
     },
-    '@expo/vector-icons/Ionicons': {},
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: () => null },
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/routeModal': { useRememberRouteModal: () => () => {} },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -520,7 +521,7 @@ function workspaceSearch(platform) {
     slot = 0;
     panel = undefined;
     effects = [];
-    return renderToStaticMarkup(createElement(WorkspaceSearchProvider, null, createElement(WorkspaceSearchButton, { placement: 'sidebar' })));
+    return renderToStaticMarkup(createElement(WorkspaceSearchProvider, null, createElement(WorkspaceSearchButton, { placement })));
   };
   const setBlocked = (value) => {
     blocked = value;
@@ -540,10 +541,11 @@ function workspaceSearch(platform) {
     visit: () => visits, render, setBlocked, flush,
     focusChanges, document,
     node: (name) => new HTMLElement(name),
+    launcher: () => launcher,
     setLauncher: (node) => { launcher.ref.current = node; },
     setFallback: (id, node) => { fallbacks.set(id, node); },
     setDialog: (value) => { dialog = value; },
-    installKeyboard: () => { for (const effect of effects) effect(); },
+    commitEffects: () => { for (const effect of effects) effect(); },
     pressKey: (key, options = {}) => {
       const event = { key, ctrlKey: false, metaKey: false, preventDefault() {}, stopPropagation() {}, ...options };
       keyListener(event);
@@ -554,10 +556,48 @@ function workspaceSearch(platform) {
   };
 }
 
+test('the phone Overview launcher opens Search, restores focus and routes logout to Settings', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const search = workspaceSearch(platform, 'overview');
+    assert.match(search.setBlocked(false), /Search$/);
+    const launcher = search.launcher();
+    assert.equal(launcher.nativeID, 'workspace-search-overview');
+    assert.equal(launcher.accessibilityRole, 'button');
+    assert.equal(launcher.accessibilityLabel, 'Search Mintea');
+    assert.match(launcher.className, /min-h-11/);
+    if (platform === 'web') assert.equal(launcher['aria-haspopup'], 'dialog');
+    search.setLauncher(search.node('Overview Search'));
+
+    const dismiss = () => {
+      search.render();
+      if (platform === 'android') search.commitEffects();
+      else search.panel().dismissed();
+      search.flush();
+    };
+    search.open();
+    search.render();
+    assert.equal(search.launcher().accessibilityState.expanded, true);
+    assert.equal(search.panel().visible, true);
+    search.panel().close();
+    dismiss();
+    search.render();
+    assert.equal(search.launcher().accessibilityState.expanded, false);
+    assert.deepEqual(search.focusChanges, platform === 'web' ? ['Overview Search'] : [['Overview Search', 'focus']]);
+
+    search.open();
+    search.render();
+    const [task] = workspaceCommands.searchWorkspaceCommands('logout');
+    search.panel().select(task);
+    assert.deepEqual(search.visit(), []);
+    dismiss();
+    assert.deepEqual(search.visit(), [{ pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } }]);
+  }
+});
+
 test('workspace Escape preserves IME composition and restores the keyboard shortcut opener', () => {
   const search = workspaceSearch('web');
   search.setBlocked(false);
-  search.installKeyboard();
+  search.commitEffects();
   const previous = search.node('prior control');
   search.document.activeElement = previous;
   search.pressKey('k', { ctrlKey: true });
@@ -611,8 +651,16 @@ test('search dismissal skips hidden launchers and leaves a newer focus or dialog
   search.setDialog(null);
   dismissSearch();
   launcher.hidden = true;
+  const overview = search.node('Overview Search');
+  search.setFallback('workspace-search-overview', overview);
   search.flush();
-  assert.deepEqual(search.focusChanges, ['content']);
+  assert.deepEqual(search.focusChanges, ['Overview Search']);
+
+  search.document.activeElement = search.document.body;
+  dismissSearch();
+  overview.hidden = true;
+  search.flush();
+  assert.deepEqual(search.focusChanges, ['Overview Search', 'content']);
 });
 
 test('no workspace search results leave focus in the input and clear back to quick access', () => {

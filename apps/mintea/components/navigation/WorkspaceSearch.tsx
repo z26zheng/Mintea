@@ -14,14 +14,21 @@ type LauncherRef = RefObject<View | null>;
 type Search = { open: (launcher?: LauncherRef) => boolean; visible: boolean; focused: boolean };
 const SearchContext = createContext<Search | null>(null);
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+const launcherIds = {
+  sidebar: 'workspace-search-launcher',
+  rail: 'workspace-search-launcher',
+  overview: 'workspace-search-overview',
+  more: 'workspace-search-more',
+} as const;
 
 type Closing = { command: WorkspaceCommand | null };
 type Phase = 'closed' | 'open' | Closing;
 
 function workspaceFocusFallback() {
   return [
-    document.getElementById('workspace-search-launcher'),
-    document.getElementById('workspace-search-more'),
+    document.getElementById(launcherIds.sidebar),
+    document.getElementById(launcherIds.overview),
+    document.getElementById(launcherIds.more),
     document.querySelector<HTMLElement>('a[aria-current="page"]'),
     document.getElementById('mintea-content'),
   ].find((node) => node?.getClientRects().length && !node.closest('[hidden],[inert],[aria-hidden="true"]'));
@@ -156,29 +163,34 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function WorkspaceSearchButton({ placement, short = false }: { placement: 'sidebar' | 'rail' | 'more'; short?: boolean }) {
+export function WorkspaceSearchButton({ placement, short = false }: { placement: keyof typeof launcherIds; short?: boolean }) {
   const search = useContext(SearchContext);
   const launcher = useRef<View>(null);
   const { colors } = useTheme();
   if (!search) return null;
   const compact = placement === 'rail';
   const card = placement === 'more';
+  const overview = placement === 'overview';
   const shortSidebar = short && placement === 'sidebar';
   const web = Platform.OS === 'web';
   const shortcut = web && typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+  const layout = overview ? 'min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-full px-2 py-2'
+    : compact ? 'items-center justify-center gap-0.5 rounded-xl py-1'
+    : shortSidebar ? 'min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-2'
+    : 'flex-row items-center gap-2 rounded-xl px-3';
+  const surface = card || overview ? 'bg-white dark:bg-ink-900' : 'bg-ink-50 dark:bg-ink-800';
+  const spacing = card ? 'mx-4 mb-3 min-h-14' : overview || shortSidebar ? '' : short ? 'mb-1' : 'mb-4';
 
   return (
-    <Pressable ref={launcher} nativeID={!search.focused ? undefined : card ? 'workspace-search-more' : 'workspace-search-launcher'}
+    <Pressable ref={launcher} nativeID={search.focused ? launcherIds[placement] : undefined}
       accessibilityRole="button" accessibilityLabel="Search Mintea"
       accessibilityState={{ expanded: search.visible }} aria-expanded={search.visible}
       {...(web ? { 'aria-haspopup': 'dialog', 'aria-keyshortcuts': 'Meta+K Control+K' } : {})}
       onPress={() => { search.open(launcher); }}
-      className={`min-h-11 rounded-xl border border-ink-200 bg-ink-50 dark:border-ink-700 dark:bg-ink-800 hover:bg-ink-100 dark:hover:bg-ink-700 ${focus} ${compact
-        ? 'items-center justify-center gap-0.5 py-1' : shortSidebar ? 'min-w-0 flex-1 flex-row items-center justify-center gap-1.5 px-2'
-          : 'flex-row items-center gap-2 px-3'} ${card ? 'mx-4 mb-3 min-h-14 bg-white dark:bg-ink-900' : shortSidebar ? '' : short ? 'mb-1' : 'mb-4'}`}>
-      <Ionicons name="search-outline" size={20} color={colors.accent} accessible={false} />
+      className={`min-h-11 border border-ink-200 dark:border-ink-700 hover:bg-ink-100 dark:hover:bg-ink-700 ${focus} ${layout} ${surface} ${spacing}`}>
+      <Ionicons name="search-outline" size={overview ? 18 : 20} color={colors.accent} accessible={false} aria-hidden />
       {compact ? <Text className="text-[11px] font-medium text-ink-800 dark:text-ink-100">Search</Text> : (
-        <Text className={`min-w-0 font-semibold text-ink-800 dark:text-ink-100 ${shortSidebar ? 'shrink text-sm' : card ? 'flex-1 text-base' : 'flex-1 text-sm'}`}>
+        <Text className={`min-w-0 font-semibold text-ink-800 dark:text-ink-100 ${overview || shortSidebar ? 'shrink text-sm' : card ? 'flex-1 text-base' : 'flex-1 text-sm'}`}>
           {card ? 'Find pages and tasks' : 'Search'}
         </Text>
       )}
