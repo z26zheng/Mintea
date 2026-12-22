@@ -7,7 +7,17 @@ import { forecastCashAccountKey, forecastCashDrafts, forecastLimitations, foreca
 import { accountAccessFingerprint } from '../apps/mintea/lib/accountAccess.ts';
 
 const forecastUrl = new URL('../packages/core/src/domain/cashForecast.ts', import.meta.url).href;
+const forecastAdapterUrl = new URL('../packages/core/src/db/cashForecast.ts', import.meta.url).href;
+const forecastStubs = {
+  './accounts': 'export const fetchAccounts = () => []; export const fetchPlaidItems = () => [];',
+  './client': 'export const unwrap = (result) => result.data;',
+};
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  if (context.parentURL === forecastAdapterUrl) {
+    const stub = forecastStubs[specifier];
+    if (stub) return { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true };
+    if (specifier.startsWith('../domain/')) return nextResolve(specifier + '.ts', context);
+  }
   return nextResolve(context.parentURL === forecastUrl && specifier === './planning' ? './planning.ts' : specifier, context);
 } });
 const {
@@ -27,7 +37,33 @@ const {
   summarizeBeforePayday,
   summarizeForecastShortfall,
 } = await import(forecastUrl);
+const { observedCashActivity } = await import(forecastAdapterUrl);
 hooks.deregister();
+
+test('everyday spending excludes an income correction on a bank split', () => {
+  const scope = { householdId: 'home', accountIds: new Set(['cash']), currency: 'USD' };
+  const incomeGroup = { id: 'income', type: 'income' };
+  const category = { id: 'salary', name: 'Salary', group_id: incomeGroup.id };
+  const entry = (id, date, amount_cents, fields = {}) => ({
+    id, date, amount_cents, description: id, household_id: 'home', account_id: 'cash', currency: 'USD',
+    category_id: null, category: null, parent_id: null, has_splits: false, is_pending: false,
+    is_hidden: false, deleted_at: null, transfer_pair_id: null, ...fields,
+  });
+  const ledger = [
+    entry('groceries', '2026-10-23', -6000),
+    entry('fuel', '2026-11-16', -6000),
+    entry('books', '2026-12-16', -6000),
+    entry('payroll', '2026-12-16', 48000, { category, category_id: category.id, has_splits: true }),
+    entry('first-payroll-part', '2026-12-16', 30000, { category, category_id: category.id, parent_id: 'payroll' }),
+    entry('second-payroll-part', '2026-12-16', 30000, { category, category_id: category.id, parent_id: 'payroll' }),
+    entry('bank-adjustment', '2026-12-16', -12000, { parent_id: 'payroll', plaid_split_adjustment: true }),
+  ];
+  const activity = observedCashActivity({ transactions: ledger, categories: [category], groups: [incomeGroup], truncated: false }, scope);
+  assert.equal(estimateEverydayOutflow(activity, new Set(), '2026-12-22'), 300);
+  const correction = activity.find(({ id }) => id === 'bank-adjustment');
+  assert.equal(correction.income, true);
+  assert.equal(correction.paycheck, false);
+});
 
 test('hiding a cash account invalidates its previous pooled opening balance before comparing a purchase', () => {
   const date = '2026-12-21';

@@ -92,9 +92,10 @@ test('posted USD activity reconciles across Reports, Overview, Weekly Review, Bu
     entry('reversal', -1000, salary),
     entry('purchase', -2500, groceries, { currency: 'usd' }),
     entry('refund', 500),
-    entry('split', -500, null, { has_splits: true }),
+    entry('split', -450, null, { has_splits: true }),
     entry('split-groceries', -300, groceries, { parent_id: 'split' }),
     entry('split-dining', -200, dining, { parent_id: 'split' }),
+    entry('bank-adjustment', 50, null, { parent_id: 'split', plaid_split_adjustment: true }),
     entry('excluded-from-budget', -80, excluded),
     entry('uncategorized', -25, null, { account: savings, account_id: savings.id }),
     entry('categorized-transfer', -900, transfer),
@@ -123,7 +124,7 @@ test('posted USD activity reconciles across Reports, Overview, Weekly Review, Bu
   assert.deepEqual(summarizePeriod(overview.transactions, types), reportSummary);
   assert.deepEqual(
     [reportSummary.incomeCents, reportSummary.spendingCents, reportSummary.netCents, reportSummary.countedTransactions],
-    [9000, 2605, 6395, 8],
+    [9000, 2555, 6445, 9],
   );
 
   const weekly = weeklyActivity({
@@ -132,7 +133,7 @@ test('posted USD activity reconciles across Reports, Overview, Weekly Review, Bu
     dates: weeklyDates, householdId, accounts: reviewAccounts(accounts, userId, householdId), currency,
   });
   assert.equal(weekly.kind, 'ready');
-  assert.deepEqual([weekly.current.inflowCents, weekly.current.outflowCents, weekly.current.netCents], [10500, 4105, 6395]);
+  assert.deepEqual([weekly.current.inflowCents, weekly.current.outflowCents, weekly.current.netCents], [10550, 4105, 6445]);
   assert.equal(weekly.previous.netCents, -900);
   const breakdown = breakdownByCategory(matches, types);
   assert.deepEqual(weekly.current.spending, breakdown.rows);
@@ -140,8 +141,12 @@ test('posted USD activity reconciles across Reports, Overview, Weekly Review, Bu
   const ask = buildAskContext(matches);
   const spendingAnswer = answerMinteaQuestion('How much did I spend in the last seven days?', ask);
   assert.equal(spendingAnswer.status, 'answer');
-  assert.deepEqual(spendingAnswer.figures.map(({ value }) => value), [reportSummary.spendingCents, 500]);
+  assert.deepEqual(spendingAnswer.figures.map(({ value }) => value), [reportSummary.spendingCents, 550]);
+  assert.ok(spendingAnswer.evidence[0].transactions.some(({ id }) => id === 'bank-adjustment'));
   assert.deepEqual(spendingAnswer.evidence[0].range, monthToDate);
+  const movementAnswer = answerMinteaQuestion('How much money came in and went out?', ask);
+  assert.equal(movementAnswer.status, 'answer');
+  assert.deepEqual(movementAnswer.figures.map(({ value }) => value), [10550, 4105, 6445]);
   const cashAnswer = answerMinteaQuestion('What was my net cash flow?', ask);
   assert.equal(cashAnswer.status, 'answer');
   assert.equal(cashAnswer.figures[0].value, reportSummary.netCents);
@@ -155,8 +160,8 @@ test('posted USD activity reconciles across Reports, Overview, Weekly Review, Bu
   const budget = monthlyBudget({ ...inputs, activity: budgetActivity.rows });
   const overviewBudget = monthlyBudget({ ...inputs, activity: breakdownByCategory(overview.transactions, types).rows });
   assert.deepEqual(overviewBudget, budget);
-  assert.equal(budget.cap.spentCents, 2525);
-  assert.equal(budget.cap.remainingCents, 475);
+  assert.equal(budget.cap.spentCents, 2475);
+  assert.equal(budget.cap.remainingCents, 525);
 });
 
 test('equivalent dates retain the exact net when individual USD aggregates exceed the supported range', () => {

@@ -3,7 +3,7 @@ import { queryOptions, type QueryFunctionContext } from '@tanstack/react-query';
 import { fetchAccounts, fetchPlaidItems } from './accounts';
 import { unwrap, type MinteaClient } from './client';
 import type { ReportPeriodData } from './reports';
-import { buildGroupTypeByCategoryId, reportCurrencyCode, reportableTransactions } from '../domain/reports';
+import { buildGroupTypeByCategoryId, isReportIncome, reportCurrencyCode, reportableTransactions } from '../domain/reports';
 import type { CashActivity, ForecastTransferEntry } from '../domain/cashForecast';
 import { toIsoDateInTimeZone } from '../domain/dates';
 import { CASH_BALANCE_MAX_AGE_DAYS, forecastAvailableCash, isPaycheckCategory, isRecentCashObservation, shiftForecastDate } from '../domain/cashForecast';
@@ -114,7 +114,7 @@ export function observedCashActivity(
   return reportableTransactions(report.transactions, groupTypes).flatMap((row) => {
     if (row.household_id !== scope.householdId || reportCurrencyCode(row.currency) !== scope.currency ||
         !scope.accountIds.has(row.account_id)) return [];
-    const income = Boolean(row.category && groupTypes.get(row.category.id) === 'income');
+    const income = isReportIncome(row, groupTypes, false);
     return [{
       id: row.id,
       accountId: row.account_id,
