@@ -73,10 +73,9 @@ export function BudgetPurchasePreview({
   function compare() {
     if (!budget) return;
     if (!validAmount) focus.request('amount');
-    else if (!category) focus.request('category');
     else {
       if (Platform.OS !== 'web') Keyboard.dismiss();
-      focus.request('result');
+      focus.request(category ? 'result' : 'category');
     }
     setSubmitted(true);
   }

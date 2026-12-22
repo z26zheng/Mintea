@@ -2213,3 +2213,29 @@ test('the inline purchase preview compares draft amounts and hides them until th
 
   assert.doesNotMatch(view.render({ ...props, categories: [] }), /Groceries|\$7\.75/);
 });
+
+test('the native purchase decimal keyboard closes when advancing to category selection', () => {
+  const actions = [];
+  const view = budgetView('BudgetPurchasePreview', {
+    '@mintea/core': { ...budget, formatMoney },
+    'react-native': { Text: pass, View: pass, Pressable: pass, Platform: { OS: 'android' },
+      Keyboard: { dismiss: () => actions.push('dismiss keyboard') } },
+    '../../lib/formKeyboard': frenchKeyboard,
+    '../../lib/useInlineFocus': {
+      useInlineFocus: () => ({ target: (_, input) => input, request: (item) => actions.push(item) }),
+      inlineEscape: () => ({}),
+    },
+  });
+  const month = '2026-12-01';
+  const props = {
+    visible: true, expanded: true, onExpanded() {}, today: '2026-12-25',
+    categories: [{ id: 'food', name: 'Groceries', group: 'Food' }],
+    budget: { month, capCents: 2_000, eligible: new Set(['food']), targets: [], plans: [], activity: [] },
+  };
+  view.render(props);
+  view.fields.get('Purchase amount (USD)').onChangeText('7,25');
+  view.render(props);
+  view.fields.get('Purchase amount (USD)').onSubmitEditing();
+  assert.deepEqual(actions, ['dismiss keyboard', 'category']);
+  assert.match(view.render(props), /Choose a budget category/);
+});

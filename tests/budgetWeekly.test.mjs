@@ -4,6 +4,7 @@ import {
   budgetDailyAllowance, budgetFlexibleRoom, budgetGroupTotals, flexibleBudgetActivity, flexiblePaceLimit, monthlyBudget, monthlyCapFromWeeklyTarget,
   previewBudgetPurchase, reviewWeeklyBudgetTarget, sameWeeklyBudgetReview, weeklyBudgetPace,
 } from '../packages/core/src/domain/budget.ts';
+import { breakdownByCategory } from '../packages/core/src/domain/reports.ts';
 
 test('daily allowance includes today through leap month end and rounds down to whole cents', () => {
   assert.deepEqual(budgetDailyAllowance('2024-02', '2024-02-28', 301, 2_899),
@@ -103,6 +104,53 @@ test('a verified category can have net spending without a limit or daily flexibl
   }
   const large = { ...input, activity: [{ id: 'supplies', amountCents: Number.MAX_SAFE_INTEGER }] };
   assert.equal(previewBudgetPurchase(large, '2026-12-31', 'supplies', 1), null);
+});
+
+test('purchase projections match a posted USD ledger including refunds and split allocations', () => {
+  const month = '2026-12-01';
+  const today = '2026-12-22';
+  const categories = Object.fromEntries(['food', 'rent', 'annual', 'other', 'excluded', 'transfer']
+    .map((id) => [id, { id, name: id }]));
+  const types = new Map([['transfer', 'transfer']]);
+  const eligible = new Set(['food', 'rent', 'annual', 'other']);
+  let nextId = 0;
+  const entry = (category, amount_cents, extras = {}) => ({
+    id: String(++nextId), category: categories[category] ?? null, amount_cents, currency: 'USD', date: today,
+    household_id: 'home', account_id: 'cash', ...extras,
+  });
+  const parent = entry('food', -12_000, { has_splits: true });
+  const max = Number.MAX_SAFE_INTEGER;
+  const ledger = [
+    entry('food', -max), entry('food', max), entry('food', 9_500), parent,
+    entry('food', -8_000, { parent_id: parent.id }), entry('other', -4_000, { parent_id: parent.id }),
+    entry('rent', -20_000), entry('annual', -5_000), entry(null, -3_000), entry('excluded', -45_000),
+    entry('transfer', -1_000), entry('food', -9_000, { is_pending: true }), entry('food', -8_000, { is_hidden: true }),
+  ];
+  const activity = breakdownByCategory(ledger, types).rows;
+  assert.equal(activity.find(({ id }) => id === 'food').amountCents, -1_500);
+
+  const input = {
+    month, activity, eligible,
+    plans: [
+      { category_id: 'food', month, bucket_type: 'flexible', planned_cents: 35_000 },
+      { category_id: 'rent', month, bucket_type: 'fixed', planned_cents: 40_000 },
+    ],
+    targets: [{ category_id: 'annual', start_month: month, due_month: month, opening_cents: 0, target_cents: 15_000 }],
+  };
+  for (const capCents of [null, 80_000, 100_000]) {
+    for (const category of eligible) {
+      const amount = 7_501;
+      const before = monthlyBudget({ ...input, capCents });
+      const after = monthlyBudget({ ...input, capCents,
+        activity: breakdownByCategory([...ledger, entry(category, -amount)], types).rows });
+      const preview = previewBudgetPurchase({ ...input, capCents }, today, category, amount);
+      assert.deepEqual(preview.before.category, before.rows.get(category).progress);
+      assert.deepEqual(preview.after.category, after.rows.get(category).progress);
+      assert.equal(preview.before.roomCents, before.room.remainingCents);
+      assert.equal(preview.after.roomCents, after.room.remainingCents);
+      assert.equal(preview.after.daily?.dailyCents, Math.floor(Math.max(0, after.room.remainingCents) / 10));
+    }
+  }
 });
 
 test('weekly boundaries are Monday through Sunday, clipped at month boundaries including leap day', () => {

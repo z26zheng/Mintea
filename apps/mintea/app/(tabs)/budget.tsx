@@ -101,7 +101,8 @@ function BudgetCalendar() {
   const { client, session } = useAuth();
   const focused = useIsFocused();
   const reader = session?.user.id;
-  const profile = useQuery({ ...profileQuery(client), ...reportingProfileRefresh(focused), enabled: Boolean(reader) });
+  const profile = useQuery({ ...profileQuery(client), ...reportingProfileRefresh(focused),
+    refetchOnMount: focused ? 'always' : true, enabled: Boolean(reader) });
   return <HouseholdCalendar reader={reader} profile={profile}>{(calendar) => <Budget calendar={calendar} />}</HouseholdCalendar>;
 }
 
@@ -200,14 +201,20 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   useEffect(() => {
     if (!online) setSavingsRequest((request) => request ? { ...request, checkedAfter: Date.now() } : null);
   }, [online]);
-  const categories = useQuery({ ...categoryTreeQuery(client), enabled: calendarReady });
-  const monthCap = useQuery({ ...budgetMonthCapQuery(client, householdId, month), enabled: calendarReady });
-  const targets = useQuery({ ...budgetIrregularTargetsQuery(client, householdId), enabled: calendarReady });
+  // A posted expense, refund, or plan change can arrive during even a brief
+  // interruption, while every cached input is still inside its stale time.
+  const currentMonthRefresh = focused && month === currentMonth ? {
+    refetchOnMount: 'always', refetchOnReconnect: 'always', refetchOnWindowFocus: 'always',
+  } as const : undefined;
+  const categories = useQuery({ ...categoryTreeQuery(client), ...currentMonthRefresh, enabled: calendarReady });
+  const monthCap = useQuery({ ...budgetMonthCapQuery(client, householdId, month), ...currentMonthRefresh, enabled: calendarReady });
+  const targets = useQuery({ ...budgetIrregularTargetsQuery(client, householdId), ...currentMonthRefresh, enabled: calendarReady });
   const targetAccessReady = focused && online && mfaStatus === 'ready' && !!viewerId && calendarReady && profile.data.id === viewerId;
-  const plans = useQuery({ ...budgetPlansQuery(client, month, householdId), enabled: calendarReady });
+  const plans = useQuery({ ...budgetPlansQuery(client, month, householdId), ...currentMonthRefresh, enabled: calendarReady });
   const spending = useQuery({
     queryKey: [...queryKeys.budgetSpending(month), today, householdId],
     queryFn: () => fetchBudgetSpending(client, month, today, 'personal', householdId),
+    ...currentMonthRefresh,
     enabled: calendarReady,
   });
   const editingMonth = editor?.month ?? month;

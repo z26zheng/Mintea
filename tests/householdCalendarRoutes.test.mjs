@@ -11,6 +11,7 @@ import * as budget from '../packages/core/src/domain/budget.ts';
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 
 const require = createRequire(import.meta.url);
+const { QueryClient, QueryObserver } = require('@tanstack/react-query');
 const instant = new Date('2027-01-01T01:00:00Z');
 const reader = { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' };
 const pass = ({ children }) => children;
@@ -30,6 +31,7 @@ function screen(name) {
   const dates = [];
   const spending = [];
   const queries = [];
+  const queryOptions = new Map();
   const plans = [];
   const currentProfile = () => ({ error: null, refetch: noop, dataUpdatedAt: 1, ...profile });
   const ui = {
@@ -47,6 +49,7 @@ function screen(name) {
       useQueryClient: () => ({}), useMutation: () => ({}),
       useQuery(options) {
         const [key] = options.queryKey;
+        queryOptions.set(key, options);
         if (key === 'profile') return currentProfile();
         if (options.enabled !== false) {
           queries.push(key);
@@ -73,7 +76,7 @@ function screen(name) {
     '../../lib/breakpoints': { useBreakpoint: () => ({ width: 800 }) },
     '../../lib/formKeyboard': { formKeyboardDismissMode: () => 'none' },
     '../../lib/useReportingDate': {
-      reportingProfileRefresh: () => ({}),
+      reportingProfileRefresh: (active) => active ? { refetchOnReconnect: 'always', refetchOnWindowFocus: 'always' } : {},
       useReportingDate(timezone) {
         const date = tryToIsoDateInTimeZone(instant, timezone);
         dates.push({ timezone, date });
@@ -135,7 +138,7 @@ function screen(name) {
       : key === '../components/ui' ? ui : require(key));
   const exports = load(`app/(tabs)/${name}`, (key) => module[key] ?? (key.startsWith('.') ? {} : require(key)));
   return {
-    activities, dates, queries, spending, plans, planMounts, purchasePreviews,
+    activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews,
     setBudgetResults(results) { budgetResults = results; },
     setOnline(value) { online = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
@@ -240,4 +243,20 @@ test('Budget withholds purchase inputs while account activity is incomplete, cac
   view.setOnline(true);
   view.render({ isError: true, isRefetchError: true, data: reader });
   assert.equal(view.purchasePreviews.at(-1).budget, null);
+});
+
+test('current Budget reads reverify even a fresh cache after reconnect or scene resumption', () => {
+  const view = screen('budget');
+  view.render({ isSuccess: true, data: reader });
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } } });
+  for (const name of ['profile', 'categories', 'plans', 'cap', 'targets', 'spending']) {
+    const options = view.queryOptions.get(name);
+    client.setQueryData(options.queryKey, []);
+    const observer = new QueryObserver(client, { ...options, _optimisticResults: 'optimistic' });
+    assert.equal(observer.getCurrentResult().isStale, false, name);
+    assert.equal(observer.shouldFetchOnReconnect(), true, name);
+    assert.equal(observer.shouldFetchOnWindowFocus(), true, name);
+    assert.equal(observer.getOptimisticResult(observer.options).isFetching, true, name);
+  }
+  client.clear();
 });
