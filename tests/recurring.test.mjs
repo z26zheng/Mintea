@@ -5,6 +5,7 @@ import ts from 'typescript';
 import * as estimateReview from '../apps/mintea/lib/billEstimateReview.ts';
 import * as calendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as recurring from '../packages/core/src/domain/recurring.ts';
+import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
 import {
   addBillDays,
   addBillMonths,
@@ -540,8 +541,9 @@ function recurringDatabase(accounts = REFERENCE.accounts.map((account) => ({ ...
     './accounts': { fetchAccounts: async () => accounts },
     './categories': { fetchCategories: async () => REFERENCE.categories, fetchCategoryGroups: async () => REFERENCE.groups,
       fetchMerchants: async () => REFERENCE.merchants },
-    '../domain/cashForecast': { CASH_HISTORY_DAYS: 120 },
+    '../domain/cashForecast': { CASH_HISTORY_DAYS: 120, isPaycheckCategory: (name) => name === 'Salary' },
     '../domain/recurring': recurring,
+    '../domain/reports': { reportCurrencyCode },
   };
   new Function('require', 'exports', outputText)((key) => dependencies[key] ?? {}, db);
   return db;
@@ -624,6 +626,34 @@ test('bill review and calendar reads reject a payment moved across account batch
     assert.deepEqual(fixture.batches.map((ids) => ids.length), [50, 50, 1]);
     assert.deepEqual(fixture.reads, [1000, 1000, 1000]);
   }
+});
+
+test('Bills marks same-currency expense credits and keeps uncategorized deposits available for review', async () => {
+  const account = { id: 'checking', name: 'Checking', household_id: 'home', currency: 'CAD', type: 'depository', is_asset: true };
+  const scope = { householdId: 'home', today: '2026-12-22', timezone: 'UTC' };
+  const row = transaction(scope.today, { merchant_id: null, amount_cents: 100_000, currency: 'cAd' });
+  const fixture = recurringPages([[
+    { ...row, id: 'unsupported-currency', currency: 'J1' },
+    { ...row, id: 'uncategorized', category_id: 'unknown', is_pending: true },
+    { ...row, id: 'refund', category_id: 'tv' },
+    { ...row, id: 'other-currency', currency: 'EUR' },
+  ], []]);
+  const refs = {
+    categories: [...REFERENCE.categories, { id: 'unknown', group_id: 'expense', system_key: 'uncategorized' }],
+    category_groups: REFERENCE.groups,
+  };
+  const client = { from(table) {
+    if (table === 'transactions') return fixture.client.from(table);
+    return {
+      select() { return this; }, eq() { return this; },
+      in(_field, ids) { return { data: refs[table].filter(({ id }) => ids.includes(id)) }; },
+    };
+  } };
+  const { credits, nearbyPayments } = await recurringDatabase([account]).fetchBillReviewEvidence(client, scope);
+  assert.deepEqual(credits.map(({ id, currency, expenseCredit, pending }) => [id, currency, expenseCredit, pending]), [
+    ['uncategorized', 'CAD', false, true], ['refund', 'CAD', true, false],
+  ]);
+  assert.deepEqual(nearbyPayments, []);
 });
 
 test('bill windows keep effective dates, cards, and estimates together without counting settled rows', () => {

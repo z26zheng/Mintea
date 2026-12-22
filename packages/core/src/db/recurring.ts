@@ -8,6 +8,7 @@ import type { AccountRow, BillOccurrenceRow, BillPlanRow, CardStatementPayment }
 import type { CardStatementPlan } from '../domain/cardStatements';
 import { CASH_HISTORY_DAYS, isPaycheckCategory, type CashActivity } from '../domain/cashForecast';
 import { toIsoDateInTimeZone } from '../domain/dates';
+import { reportCurrencyCode } from '../domain/reports';
 import {
   addBillDays,
   addBillMonths,
@@ -97,14 +98,17 @@ export async function fetchBillReviewEvidence(
   const merchantNames = new Map(merchants.map(({ id, name }) => [id, name]));
   const credits: CashActivity[] = rows.flatMap((row) => {
     const account = accountById.get(row.account_id);
-    if (!account?.is_asset || account.type !== 'depository' || account.currency !== row.currency ||
+    const currency = reportCurrencyCode(row.currency);
+    if (!account?.is_asset || account.type !== 'depository' || !currency || reportCurrencyCode(account.currency) !== currency ||
         !Number.isSafeInteger(row.amount_cents) || row.amount_cents <= 0) return [];
     const category = row.category_id ? categoryById.get(row.category_id) : undefined;
-    const income = Boolean(category && groupTypes.get(category.group_id) === 'income');
+    const group = category && groupTypes.get(category.group_id);
+    const income = group === 'income';
     return [{
-      id: row.id, date: row.date, accountId: row.account_id, currency: row.currency, amountCents: row.amount_cents,
+      id: row.id, date: row.date, accountId: row.account_id, currency, amountCents: row.amount_cents,
       payee: (row.merchant_id && merchantNames.get(row.merchant_id)) || row.original_description || row.description,
-      income, paycheck: Boolean(income && category && isPaycheckCategory(category.name)), pending: row.is_pending,
+      income, expenseCredit: group === 'expense' && category?.system_key !== 'uncategorized',
+      paycheck: Boolean(income && category && isPaycheckCategory(category.name)), pending: row.is_pending,
     }];
   });
   return {
@@ -145,7 +149,7 @@ async function fetchPaymentReferences(
 ) {
   const [categories, merchants] = await Promise.all([
     fetchReferencedRows(rows.map(({ category_id }) => category_id), (ids) => {
-      const query = client.from('categories').select('id,name,icon,group_id').eq('household_id', householdId).in('id', ids);
+      const query = client.from('categories').select('id,name,icon,group_id,system_key').eq('household_id', householdId).in('id', ids);
       return signal ? query.abortSignal(signal) : query;
     }),
     fetchReferencedRows(rows.map(({ merchant_id }) => merchant_id), (ids) => {

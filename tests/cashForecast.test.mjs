@@ -65,6 +65,34 @@ test('everyday spending excludes an income correction on a bank split', () => {
   assert.equal(correction.paycheck, false);
 });
 
+test('a categorized CAD refund cannot replace a paycheck in Cash Flow', () => {
+  const scope = { today: '2026-12-30', end: '2027-01-30', householdId: 'home', accountIds: new Set(['cash']), currency: 'CAD' };
+  const group = { id: 'expenses', type: 'expense' };
+  const category = { id: 'business-expenses', name: 'Business expenses', group_id: group.id };
+  const entry = { date: '2026-12-31', amountCents: 100_001 };
+  const refund = {
+    id: 'expense-credit', date: scope.today, amount_cents: entry.amountCents, description: 'Acme Payroll',
+    household_id: scope.householdId, account_id: 'cash', currency: 'CAD', category_id: category.id, category,
+    is_pending: false, is_hidden: false, deleted_at: null, parent_id: null, has_splits: false, transfer_pair_id: null,
+  };
+  const report = (transactions) => observedCashActivity({ transactions, categories: [category], groups: [group], truncated: false }, scope);
+  const activity = report([refund, { ...refund, id: 'different-currency', currency: 'USD', category: null, category_id: null },
+    { ...refund, id: 'pending-deposit', is_pending: true, category: null, category_id: null }]);
+  assert.deepEqual(activity.map(({ id }) => id), ['expense-credit']);
+  assert.equal(enteredPaycheckIssue(entry, { ...scope, activity }), null);
+  assert.equal(forecastPaychecksWithEntry([], entry, { ...scope, activity })[0]?.amountCents, entry.amountCents);
+
+  const history = ['2026-09-30', '2026-10-31', '2026-11-30'].map((date) => payroll(date, { currency: 'CAD' }));
+  const dates = (rows) => forecastPaychecks([...history, ...rows], scope.today, scope.end).map(({ date }) => date);
+  assert.deepEqual(dates(activity), [entry.date]);
+  assert.deepEqual(reviewMissedPaychecks([...history, ...activity], '2027-01-05', scope.accountIds).map(({ date }) => date), [entry.date]);
+
+  const unknown = report([{ ...refund, category_id: null, category: null }]);
+  assert.equal(enteredPaycheckIssue(entry, { ...scope, activity: unknown }), 'posted');
+  assert.deepEqual(dates(unknown), []);
+  assert.deepEqual(reviewMissedPaychecks([...history, ...unknown], '2027-01-05', scope.accountIds), []);
+});
+
 test('hiding a cash account invalidates its previous pooled opening balance before comparing a purchase', () => {
   const date = '2026-12-21';
   const reader = { household_id: 'home', owner_user_id: 'reader', visibility: 'private' };
@@ -138,7 +166,7 @@ test('one or more newly posted partial card transfers prompt review without redu
 function payroll(date, fields = {}) {
   return {
     id: date, accountId: 'cash', currency: 'USD', date, amountCents: 100_001,
-    payee: 'Acme Payroll', income: true, paycheck: true, ...fields,
+    payee: 'Acme Payroll', income: true, expenseCredit: false, paycheck: true, ...fields,
   };
 }
 

@@ -123,6 +123,7 @@ export function observedCashActivity(
       amountCents: row.amount_cents,
       payee: row.merchant?.name || row.original_description || row.description,
       income,
+      expenseCredit: row.amount_cents > 0 && !isReportIncome(row, groupTypes),
       paycheck: income && !row.parent_id && isPaycheckCategory(row.category?.name ?? ''),
     }];
   });

@@ -17,6 +17,8 @@ export type CashActivity = {
   amountCents: number;
   payee: string;
   income: boolean;
+  /** A positive entry classified as an expense, such as a refund. */
+  expenseCredit: boolean;
   paycheck: boolean;
   pending?: boolean;
 };
@@ -95,7 +97,8 @@ export function enteredPaycheckIssue({ date, amountCents }: EnteredPaycheck, sco
   if (!isCashFlowDate(date) || date <= scope.today || date > scope.end) return 'date';
   const early = shiftForecastDate(date, -2);
   const alreadyPosted = scope.activity.some((row) => scope.accountIds.has(row.accountId) && row.currency === scope.currency &&
-    !row.pending && row.date >= early && row.date <= scope.today && Number.isSafeInteger(row.amountCents) && row.amountCents > 0 &&
+    !row.pending && !row.expenseCredit && row.date >= early && row.date <= scope.today &&
+    Number.isSafeInteger(row.amountCents) && row.amountCents > 0 &&
     (row.amountCents === amountCents || (row.paycheck && Math.abs(row.amountCents - amountCents) <= Math.round(amountCents * 0.1))));
   return alreadyPosted ? 'posted' : null;
 }
@@ -234,7 +237,7 @@ export function forecastPaychecks(history: CashActivity[], today: string, end: s
     const payee = payrollKey(latest.payee);
     const tolerance = Math.max(1, Math.round(pattern.amountCents * 0.1));
     const corroboratingDates = payee ? history.filter((row) => row.date > latest.date && row.date <= today &&
-      row.accountId === latest.accountId && row.currency === latest.currency && !row.pending &&
+      row.accountId === latest.accountId && row.currency === latest.currency && !row.pending && !row.expenseCredit &&
       Number.isSafeInteger(row.amountCents) && row.amountCents > 0 &&
       Math.abs(row.amountCents - pattern.amountCents) <= tolerance && payrollKey(row.payee) === payee)
       .map(({ date }) => date) : [];
@@ -273,7 +276,7 @@ export function reviewMissedPaychecks(history: CashActivity[], today: string, vi
     if (lateBy < 4 || lateBy > 10 || today >= pattern.advance(2)) return [];
     const newest = pattern.evidence.at(-1)!;
     const mightBeDeposit = visible.some((row) => row.accountId === newest.accountId && row.currency === newest.currency &&
-      row.date >= shiftForecastDate(date, -2) && row.date <= today && row.amountCents > 0 &&
+      !row.expenseCredit && row.date >= shiftForecastDate(date, -2) && row.date <= today && row.amountCents > 0 &&
       (payrollKey(row.payee) === payrollKey(newest.payee) || row.paycheck ||
         Math.abs(row.amountCents - pattern.amountCents) <= Math.max(1, Math.round(pattern.amountCents * 0.1))));
     if (mightBeDeposit) return [];
