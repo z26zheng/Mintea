@@ -3,7 +3,8 @@ import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
+  accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
+  csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   fetchActiveAccountsForExport, fetchProfile, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
   manualActivityAccounts, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
@@ -14,12 +15,14 @@ import {
 
 import { AccountPicker } from '../../components/AccountPicker';
 import { CsvColumnMapping } from '../../components/CsvColumnMapping';
+import { CsvImportCategories } from '../../components/CsvImportCategories';
 import { CsvImportChecklist } from '../../components/CsvImportChecklist';
 import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
 import { CsvSourceAccountPicker, csvSourceAccountLabel } from '../../components/CsvSourceAccountPicker';
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
+import { csvCategoryApproval, reviewedCsvCategories, toggleCsvCategory, type CategoryChoices } from '../../lib/csvCategoryReview';
 import { csvImportDestinationIdentity, csvImportOutcome, type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress } from '../../lib/csvImportChecklist';
 import { useDismiss } from '../../lib/useDismiss';
 import { useInlineFocus } from '../../lib/useInlineFocus';
@@ -61,7 +64,7 @@ function SectionHeading({ title, detail, level = 2, headingRef }: {
 type SourceFile = ReturnType<typeof parseTransactionCsvFile> & { name: string; revision: number };
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput };
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number };
-type PostedImport = { count: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
+type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
 
 function Import() {
   const { client, session } = useAuth();
@@ -105,6 +108,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const [showColumns, setShowColumns] = useState(false);
   const [review, setReview] = useState<ImportReview | null>(null);
   const [overrides, setOverrides] = useState<number[]>([]);
+  const [choices, setChoices] = useState<CategoryChoices>(() => new Map());
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<PostedImport | null>(null);
   const [mappings, setMappings] = useState<ReadonlyMap<string, CsvSourceProgress>>(() => new Map());
@@ -140,7 +144,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const needsSign = columns.amount !== undefined && !fromMintea &&
     (!selectedAmountSign || (selectedAmountSign === 'direction-column' && columns.direction === undefined));
   const destinationIdentity = selected ? csvImportDestinationIdentity(selected) : undefined;
-  const reviewKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, resolvedSourceValue, confirmedSingleAccount,
+  const reviewKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, selected?.name, resolvedSourceValue, confirmedSingleAccount,
     columns, dateOrder, selectedAmountSign, amountFormat]);
   const activeReview = review?.key === reviewKey ? review : null;
   const plan = activeReview?.plan ?? null;
@@ -158,18 +162,32 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   }) : null, [columnError, columns, currency, dateOrder, selectedAmountSign, amountFormat, source, sourceConfirmed, resolvedSourceValue]);
   const limitExceeded = (parsed?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
   const formatConfirmed = parsed && !parsed.dateOrderAssumed && !parsed.amountFormatAssumed && !needsSign;
+  const categoryLabels = parsed?.sourceReview?.categoryByLine;
+  const checkCategories = !!plan && !!categoryLabels && approvedRows.some(({ line }) => categoryLabels.has(line));
+  const tree = useQuery({ ...categoryTreeQuery(client), enabled: checkCategories && !profileUnavailable,
+    staleTime: 0, refetchOnWindowFocus: 'always' });
+  const suggestions = useMemo(() => !checkCategories || !categoryLabels || !tree.data ? [] : csvCategorySuggestions({
+    categoryByLine: categoryLabels, householdId, approvedRows, groups: tree.data,
+    categories: tree.data.flatMap((group) => group.categories),
+  }), [approvedRows, categoryLabels, checkCategories, householdId, tree.data]);
+  const kept = useMemo(() => reviewedCsvCategories(choices, suggestions), [choices, suggestions]);
+  const categoriesUnavailable = tree.isError || tree.isPaused || profileUnavailable;
+  const checkingCategories = checkCategories && !categoriesUnavailable && (tree.isFetching || tree.isPending);
+  const categoryCheckBlocked = !kept || checkingCategories || (choices.size > 0 && categoriesUnavailable);
   const sourceReview = useMemo(() => {
     if (!parsed || (!formatConfirmed && parsed.rows.length > 0)) return null;
     const counts: Record<CsvSourceField, number> = { category: 0, note: 0, tag: 0, reportExclusion: 0 };
     const rows = plan ? approvedRows : parsed.rows;
     for (const { line } of rows) {
-      for (const field of parsed.sourceReview?.fieldsByLine.get(line) ?? []) counts[field]++;
+      for (const field of parsed.sourceReview?.fieldsByLine.get(line) ?? []) {
+        if (field !== 'category' || !kept?.byLine.has(line)) counts[field]++;
+      }
     }
     const fields = (Object.keys(sourceFieldLabels) as CsvSourceField[]).filter((field) => counts[field] > 0);
     const allocations = parsed.sourceReview?.skippedAllocations ?? 0;
     const transfers = rows.some((row) => row.transferCandidate);
     return fields.length || allocations || transfers ? { counts, fields, allocations, transfers } : null;
-  }, [approvedRows, formatConfirmed, parsed, plan]);
+  }, [approvedRows, formatConfirmed, kept, parsed, plan]);
   const overlappingSources = selected ? [...mappings].flatMap(([sourceKey, progress]) =>
     sourceKey !== resolvedSourceValue && progress.destination.id === selected.id ? [sourceKey] : []) : [];
   const overlapKey = overlappingSources.length ? JSON.stringify([reviewKey, overlappingSources.sort()]) : null;
@@ -189,6 +207,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     if (review && review.key !== reviewKey) {
       setReview(null);
       setOverrides([]);
+      setChoices(new Map());
     }
   }, [review, reviewKey]);
   useEffect(() => {
@@ -209,25 +228,27 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       const [reader, [destination]] = await Promise.all([fetchProfile(client), fetchActiveAccountsForExport(client, input.accountId)]);
       if (reader.id !== readerId || reader.household_id !== householdId || !destination ||
           !manualActivityAccounts([destination], householdId, readerId).eligible.length ||
-          csvImportDestinationIdentity(destination) !== scope.destination.identity) {
+          destination.name !== scope.destination.name || csvImportDestinationIdentity(destination) !== scope.destination.identity) {
         throw new Error('The destination or your household access changed. Choose the account and review the import again.');
       }
       return prepareCsvImport(client, input, approval);
     },
     onSuccess: async (result, { input, scope, approval }) => {
+      setChoices(new Map());
       if (result.changed) {
         recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
         setReview({ plan: result.plan, key: scope.key, input });
         setOverrides([]);
         setReviewRevision((revision) => revision + 1);
-        setError('The ledger changed since your preview. Review the updated rows before importing again.');
+        setError('The ledger changed since your preview. Review the updated rows and any category choices before importing again.');
         await queryClient.invalidateQueries();
       } else if (approval) {
         const lines = new Set(approval.approved);
         const outcome = csvImportOutcome(result.plan, scope.skipped, { approval, imported: result.imported });
         recordMapping(scope.sourceKey, scope.destination, outcome);
         const totals = result.imported === lines.size ? sumImportAmounts(input.rows.filter(({ line }) => lines.has(line))) : null;
-        setDone({ count: result.imported, currency: input.currency, scope, totals, outcome });
+        setDone({ count: result.imported, categorized: totals ? approval.categoryReview?.assignments.length ?? 0 : 0,
+          currency: input.currency, scope, totals, outcome });
         setReview(null);
         await queryClient.invalidateQueries();
       } else {
@@ -244,6 +265,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       if (approval) {
         setReview(null);
         setOverrides([]);
+        setChoices(new Map());
       }
     },
     onSettled: () => { activeRequest.current = false; },
@@ -272,6 +294,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     run.reset();
     setReview(null);
     setOverrides([]);
+    setChoices(new Map());
     setError(null);
     setDone(null);
     setReviewRevision((revision) => revision + 1);
@@ -356,7 +379,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   }
 
   function submit(commit: boolean) {
-    if (activeRequest.current || !selected || !parsed || !canPreview || (commit && (!activeReview || !approvedRows.length))) return;
+    if (activeRequest.current || !selected || !parsed || !canPreview ||
+        (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
     activeRequest.current = true;
     focus.request('response');
     setError(null);
@@ -365,11 +389,12 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
         identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
         sourceName: selectedSource ? csvSourceAccountLabel(selectedSource) : undefined, skipped: parsed.problems.length },
-      ...(commit && plan ? { approval: {
+      ...(commit && plan && kept ? { approval: {
         approved: approvedRows.map(({ line }) => line),
         reviewedPossible: plan.possibleMatches.map(({ line }) => line).sort((a, b) => a - b),
         reviewedPending: plan.pendingMatches.map(({ line }) => line).sort((a, b) => a - b),
         overrides,
+        ...csvCategoryApproval(selected, kept.assignments),
       } } : {}),
     });
   }
@@ -399,6 +424,11 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
               </View>
               {done.totals ? <ImportTotals currency={done.currency} amounts={done.totals} /> :
                 <ErrorNotice message="The import did not confirm all reviewed rows. Preview this source again to see what remains." />}
+              {done.categorized ? (
+                <Text className={detailText}>
+                  Kept categories on {done.categorized.toLocaleString()} {done.categorized === 1 ? 'transaction' : 'transactions'}.
+                </Text>
+              ) : null}
               {done.outcome.pendingBank ? (
                 <Text className={detailText}>
                   {done.outcome.pendingBank.toLocaleString()} {done.outcome.pendingBank === 1 ? 'row is' : 'rows are'} deferred
@@ -587,6 +617,9 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                     detail={plan && selected
                     ? `${selectedSource ? `${csvSourceAccountLabel(selectedSource)} → ` : 'Destination: '}${selected.name} · ${selected.currency}.`
                     : 'Preview checks your selected account for existing matches before you import.'} />
+                  {selected?.visibility === 'family' ? (
+                    <Text className={detailText}>Family members with access to this account can see the new transactions and their categories.</Text>
+                  ) : null}
                   {parsed.sourceScope ? (
                     <Text className={detailText}>
                       {parsed.sourceScope.selected.toLocaleString()} {parsed.sourceScope.selected === 1 ? 'row' : 'rows'} for this source.
@@ -597,14 +630,21 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
                   {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
                     <ImportPreview key={reviewRevision} rows={parsed.rows} skipped={parsed.problems} plan={plan}
-                      approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy}
+                      approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy} categories={kept?.byLine}
                       onOverride={(line) => setOverrides((current) => current.includes(line)
                         ? current.filter((value) => value !== line) : [...current, line])} />
+                  ) : null}
+                  {plan && (checkCategories || choices.size > 0) ? (
+                    <CsvImportCategories key={reviewRevision} choices={choices} suggestions={suggestions}
+                      selectedCount={kept?.byLine.size ?? 0} stale={!kept} unavailable={categoriesUnavailable}
+                      loading={checkingCategories} busy={busy} onRetry={() => tree.refetch()}
+                      onClear={() => setChoices(new Map())}
+                      onToggle={(choice) => setChoices((current) => toggleCsvCategory(current, choice))} />
                   ) : null}
                   {sourceReview ? (
                     <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
                       <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-100">
-                        What stays in the CSV
+                        {plan || !categoryLabels ? 'What stays in the CSV' : 'Details in your CSV'}
                       </Text>
                       {sourceReview.fields.length ? (
                         <View className="flex-row flex-wrap gap-x-4 gap-y-1">
@@ -615,7 +655,9 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                           ))}
                         </View>
                       ) : null}
-                      {sourceReview.fields.some((field) => field !== 'reportExclusion') ? (
+                      {!plan && categoryLabels ? (
+                        <Text className={detailText}>Preview to find matching categories. Notes and tags stay in the CSV.</Text>
+                      ) : sourceReview.fields.some((field) => field !== 'reportExclusion') ? (
                         <Text className={detailText}>Keep the CSV for reference when adding these details in Activity.</Text>
                       ) : null}
                       {sourceReview.counts.reportExclusion ? (
@@ -632,7 +674,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   {plan ? (
                     approvedRows.length ? (
                       <Button label={`Import ${approvedRows.length.toLocaleString()} ${approvedRows.length === 1 ? 'transaction' : 'transactions'}`}
-                        onPress={() => submit(true)} loading={run.isPending && run.variables?.approval !== undefined} disabled={!canPreview || busy} />
+                        onPress={() => submit(true)} loading={run.isPending && run.variables?.approval !== undefined}
+                        disabled={!canPreview || busy || categoryCheckBlocked} />
                     ) : (
                       <View className="gap-2">
                         {plan.possibleMatches.length > 0 || plan.pendingMatches.length === 0 ? (
@@ -704,10 +747,11 @@ type ReviewTab = 'included' | 'duplicates' | 'possible' | 'pending' | 'skipped';
 const PAGE_SIZE = 8;
 
 function ImportPreview({
-  rows, skipped, plan, approvedRows, overrides, currency, busy, onOverride,
+  rows, skipped, plan, approvedRows, overrides, currency, busy, onOverride, categories,
 }: {
   rows: ParsedRow[]; skipped: RowProblem[]; plan: ImportPlan | null; approvedRows: ParsedRow[];
   overrides: number[]; currency: string | undefined; busy: boolean; onOverride: (line: number) => void;
+  categories?: ReadonlyMap<number, string> | undefined;
 }) {
   const [current, setCurrent] = useState<ReviewTab>(() => {
     if (plan?.toImport.length) return 'included';
@@ -776,10 +820,11 @@ function ImportPreview({
                 <>
                   <View className="min-w-0 max-w-full grow basis-[116px]">
                     <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{row.description}</Text>
-                    <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
+                    <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
                       {row.date} · Line {row.line.toLocaleString()}{row.hidden ? ' · Hidden' : ''}
                       {row.transferCandidate ? ' · Source marked as transfer' : ''}
                       {current === 'included' && selected.has(row.line) ? ' · Included after review' : ''}
+                      {categories?.has(row.line) ? ` · ${categories.get(row.line)}` : ''}
                     </Text>
                     {'retryAfter' in row && typeof row.retryAfter === 'string' ? (
                       <Text className={detailText}>

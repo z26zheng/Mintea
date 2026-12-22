@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as csv from '../packages/core/src/domain/csvImport.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
+import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
 
 const account = {
   id: 'manual-checking', name: 'Travel checking', currency: 'USD', type: 'depository', is_manual: true,
@@ -32,6 +33,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   let nextFile = { name: 'travel.csv', text: csvText };
   const opener = {};
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' }, refetch() {} };
+  const tree = { isSuccess: true, data: [], refetch() {} };
   const render = (type, props) => ({ type, props });
   let handlers;
   const react = {
@@ -50,7 +52,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View', useWindowDimensions: () => dimensions },
     'expo-router': { useRouter: () => ({ replace: (target) => destinations.push(target) }) },
     '@tanstack/react-query': {
-      useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : { isSuccess: true, data: accounts },
+      useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : queryKey[0] === 'categoryTree' ? tree : { isSuccess: true, data: accounts },
       useQueryClient: () => ({ invalidateQueries: async () => {} }),
       useMutation: (options) => {
         handlers = options;
@@ -58,9 +60,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       },
     },
     '@mintea/core': { ...csv, ...manualAccounts, accountsQuery: () => ({ queryKey: ['accounts'] }),
-      profileQuery: () => ({ queryKey: ['profile'] }) },
+      profileQuery: () => ({ queryKey: ['profile'] }), categoryTreeQuery: () => ({ queryKey: ['categoryTree'] }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/CsvColumnMapping': { CsvColumnMapping: 'CsvColumnMapping' },
+    '../../components/CsvImportCategories': { CsvImportCategories: 'CsvImportCategories' },
     '../../components/CsvImportChecklist': { CsvImportChecklist: 'CsvImportChecklist' },
     '../../components/CsvPurchaseOverlaps': { CsvPurchaseOverlaps: 'CsvPurchaseOverlaps' },
     '../../components/CsvSourceAccountPicker': { CsvSourceAccountPicker: 'CsvSourceAccountPicker', csvSourceAccountLabel: (row) => row.label },
@@ -69,6 +72,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       .map((name) => [name, name])),
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/csvImportChecklist': checklist,
+    '../../lib/csvCategoryReview': categoryReview,
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({
       captureOrigin: () => opener,
@@ -93,6 +97,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     focus,
     choose: (result) => { nextFile = result; },
     profile,
+    tree,
     async complete(result) {
       await handlers.onSuccess(result, requests.at(-1));
       handlers.onSettled();
@@ -108,6 +113,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         section: (title) => nodes.find(({ type, props }) => type.name === 'SectionHeading' && props.title === title)?.props,
         accountPicker: nodes.find(({ type }) => type === 'AccountPicker')?.props,
         checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
+        categories: nodes.find(({ type }) => type === 'CsvImportCategories')?.props,
+        preview: nodes.find(({ type }) => type.name === 'ImportPreview')?.props,
         text: nodes.flatMap(({ type, props }) => type === 'Text' && typeof props.children === 'string' ? [props.children] : []).join(' '),
         overlaps: nodes.find(({ type }) => type === 'CsvPurchaseOverlaps')?.props,
         error: nodes.find(({ type }) => type === 'ErrorNotice')?.props,
@@ -196,7 +203,7 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
     assert.equal(current.control(direction).value, direction);
     assert.equal(current.button('Preview import').disabled, false);
     assert.equal(current.button('Import 2 transactions'), undefined);
-    assert.match(current.text, /What stays in the CSV.*Categories · 2 rows.*Notes · 1 row.*Tags · 1 row/);
+    assert.match(current.text, /Details in your CSV.*Categories · 2 rows.*Notes · 1 row.*Tags · 1 row/);
     assert.doesNotMatch(current.text, /personal note/);
     current.button('Preview import').onPress();
     const [preview] = view.requests;
@@ -218,6 +225,97 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
     view.show().button('Review account in Activity').onPress();
     assert.deepEqual(view.destinations, [{ pathname: '/(tabs)/transactions', params: { accountId: account.id, review: '1' } }]);
   }
+});
+
+async function previewCategoryFile() {
+  const view = workflow([account], [
+    'Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags',
+    '2026-12-13,Bakery,Restaurants,Checking,BAKE,source-only,-18.56,private',
+    '2026-12-14,Bakery,Restaurants,Checking,BAKE RETURN,,5.78,',
+    '2026-12-16,Store,Groceries,Checking,STORE,,-68.95,',
+    '2026-12-16,Market,Groceries,Checking,MARKET,,-69.95,',
+  ].join('\n'));
+  view.tree.data = [{ id: 'food', household_id: 'home', name: 'Dining', type: 'expense', categories:
+    ['Groceries', 'Restaurants'].map((name) => ({ id: name.toLowerCase(), name, group_id: 'food', household_id: 'home',
+      system_key: null, updated_at: '2026-12-10T15:33:05.123456Z' })) }];
+  await view.show().button('Choose CSV file').onPress();
+  view.show().accountPicker.onSelect(account);
+  assert.equal(view.show().categories, undefined);
+  view.show().button('Preview import').onPress();
+  const rows = view.requests[0].input.rows;
+  const plan = { rows, toImport: rows.slice(0, 2), duplicates: [rows[2]], possibleMatches: [rows[3]], pendingMatches: [] };
+  await view.complete({ plan, changed: false, imported: 0 });
+  return { view, plan };
+}
+
+test('category choices apply only to the reviewed rows and reveal what still stays in the statement', async () => {
+  const { view, plan } = await previewCategoryFile();
+  const initial = view.show();
+  assert.equal(initial.categories.choices.size, 0);
+  assert.deepEqual(initial.categories.suggestions.map(({ source, lines }) => [source, lines]), [['Restaurants', [2, 3]]]);
+  assert.match(initial.text, /What stays in the CSV.*Categories · 2 rows/);
+  initial.categories.onToggle(initial.categories.suggestions[0]);
+  const selected = view.show();
+  assert.equal(selected.categories.selectedCount, 2);
+  assert.deepEqual([...selected.preview.categories], [[2, 'Restaurants'], [3, 'Restaurants']]);
+  assert.doesNotMatch(selected.text, /Categories ·/);
+  assert.match(selected.text, /Notes · 1 row.*Tags · 1 row/);
+  selected.button('Import 2 transactions').onPress();
+  const { approval } = view.requests.at(-1);
+  assert.deepEqual(approval.categoryReview, {
+    destination: { name: account.name, household_id: 'home', owner_user_id: 'reader', visibility: 'private', type: 'depository' },
+    assignments: [2, 3].map((line) => ({ line, categoryId: 'restaurants', name: 'Restaurants',
+      updatedAt: '2026-12-10T15:33:05.123456Z', groupId: 'food', groupName: 'Dining', groupType: 'expense' })),
+  });
+  assert.doesNotMatch(JSON.stringify(approval), /source-only|Groceries/);
+  await view.complete({ plan, changed: false, imported: 2 });
+  assert.equal(view.show().categories, undefined);
+  assert.ok(view.show().button('Review account in Activity'));
+});
+
+test('a category revision, failed refresh or changed ledger cannot replace a reviewed assignment', async () => {
+  const { view, plan } = await previewCategoryFile();
+  const { categories } = view.show();
+  categories.onToggle(categories.suggestions[0]);
+  view.tree.isFetching = true;
+  assert.equal(view.show().button('Import 2 transactions').disabled, true);
+  view.tree.isFetching = false;
+  view.tree.isError = true;
+  view.show().button('Import 2 transactions').onPress();
+  assert.equal(view.requests.length, 1);
+  view.tree.isError = false;
+  view.tree.data[0].categories[1].updated_at = '2026-12-10T15:33:05.123457Z';
+  const stale = view.show();
+  assert.equal(stale.categories.stale, true);
+  assert.equal(stale.button('Import 2 transactions').disabled, true);
+  stale.button('Import 2 transactions').onPress();
+  assert.equal(view.requests.length, 1);
+  stale.categories.onClear();
+  const fresh = view.show();
+  fresh.categories.onToggle(fresh.categories.suggestions[0]);
+  view.show().button('Import 2 transactions').onPress();
+  assert.equal(view.requests.at(-1).approval.categoryReview.assignments[0].updatedAt, '2026-12-10T15:33:05.123457Z');
+  await view.complete({ plan, imported: 0, changed: true });
+  assert.equal(view.show().categories.choices.size, 0);
+  assert.match(view.show().error.message, /ledger changed/);
+});
+
+test('an included possible match cannot silently acquire an earlier category selection', async () => {
+  const { view } = await previewCategoryFile();
+  const current = view.show();
+  current.preview.onOverride(5);
+  const expanded = view.show();
+  const groceries = expanded.categories.suggestions.find(({ source }) => source === 'Groceries');
+  assert.deepEqual(groceries.lines, [5]);
+  expanded.categories.onToggle(groceries);
+  view.show().preview.onOverride(5);
+  const reduced = view.show();
+  assert.equal(reduced.categories.stale, true);
+  assert.equal(reduced.button('Import 2 transactions').disabled, true);
+  reduced.categories.onClear();
+  view.show().button('Import 2 transactions').onPress();
+  assert.equal(view.requests.at(-1).approval.categoryReview, undefined);
+  assert.deepEqual(view.requests.at(-1).approval.overrides, []);
 });
 
 test('a canceled picker keeps a reviewed file but a failed replacement revokes its approval', async () => {
