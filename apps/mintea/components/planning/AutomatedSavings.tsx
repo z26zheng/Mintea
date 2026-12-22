@@ -21,6 +21,7 @@ import {
 
 const subscribeOnline = (callback: () => void) => onlineManager.subscribe(callback);
 const isOnline = () => onlineManager.isOnline();
+const REVIEW_DURATION_MS = 10 * 60 * 1000;
 
 const RULE_STATUS = { active: 'Active', paused: 'Paused', revoked: 'Revoked', completed: 'Completed' };
 const MOVE_LABEL = {
@@ -50,12 +51,17 @@ const ACTION = {
   },
   revoke: {
     title: 'Revoke schedule',
-    details: 'End this authorization for future transfers. An already authorized transfer may still finish. You can still view its history.',
+    details: 'Stop future transfers on this schedule. An already authorized transfer may still finish, and its activity stays in history. A replacement needs a fresh review and authorization.',
     success: 'Future transfers revoked.',
   },
 };
 
 type HistoryCursor = Pick<AutomatedSavingsOccurrence, 'id' | 'date'>;
+type OpenReview = { terms: AutomatedSavingsReview; deadline: number; wallDeadline: number };
+
+function timeRemaining(review: OpenReview) {
+  return Math.min(review.deadline - performance.now(), review.wallDeadline - Date.now());
+}
 
 function errorCopy(cause: unknown, fallback: string) {
   return cause instanceof Error && 'code' in cause && ['40001', '22023', '42501', '55000'].includes(String(cause.code))
@@ -81,13 +87,15 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   const online = useSyncExternalStore(subscribeOnline, isOnline, isOnline);
   const queryClient = useQueryClient();
   const scope = { householdId: householdId ?? '', goalId: goal.id };
-  const queryKey = ['automated-savings', userId, householdId, goal.id, revision] as const;
+  const scopeKey = ['automated-savings', userId, householdId, goal.id] as const;
+  const queryKey = [...scopeKey, revision] as const;
   const ready = active && visible && !!householdId && online;
 
   const [dialog, setDialog] = useState<'setup' | 'review' | 'manage' | 'history'>();
   const [openedRevision, setOpenedRevision] = useState<number>();
   const [draft, setDraft] = useState<SavingsScheduleDraft>();
-  const [offer, setOffer] = useState<AutomatedSavingsReview>();
+  const [openReview, setOpenReview] = useState<OpenReview>();
+  const [expiredReviewId, setExpiredReviewId] = useState<string>();
   const [consent, setConsent] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [change, setChange] = useState<{ action: AutomatedSavingsAction; rule: AutomatedSavingsRule }>();
@@ -106,10 +114,22 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
     if (!active || !visible || !householdId) {
       viewVersion.current += 1;
       setDialog(undefined);
-      setOffer(undefined);
+      setOpenReview(undefined);
       setConsent(false);
     }
   }, [active, visible, householdId]);
+
+  useEffect(() => {
+    if (!openReview) return;
+    const expire = () => setExpiredReviewId(openReview.terms.id);
+    const remaining = timeRemaining(openReview);
+    if (remaining <= 0) {
+      expire();
+      return;
+    }
+    const timeout = setTimeout(expire, remaining);
+    return () => clearTimeout(timeout);
+  }, [openReview]);
 
   const snapshot = useQuery({
     queryKey,
@@ -142,17 +162,20 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   const changed = openedRevision !== revision;
   const actionBlocked = !ready || disabled;
   const hasHistory = !!rule || !!data?.history.length;
-  const program = setup?.provider ?? rule?.provider;
+  const program = rule?.provider ?? setup?.provider;
+  const offer = openReview?.terms;
+  const confirmedRule = offer && rule?.id === offer.id ? rule : undefined;
+  const reviewExpired = !!offer && (expiredReviewId === offer.id || (!!setup && offer.startOn <= setup.today));
 
   function open(next: 'setup' | 'manage' | 'history') {
     if (!ready || busy) return;
-    if (next === 'setup' && setup) setDraft(newSavingsSchedule(setup));
+    if (next === 'setup' && setup) setDraft(newSavingsSchedule(setup, rule));
     setOpenedRevision(revision);
     setAttempted(false);
     setConsent(false);
     setChange(undefined);
     setReturnAction(undefined);
-    setOffer(undefined);
+    setOpenReview(undefined);
     setError('');
     setNotice('');
     setDialog(next);
@@ -171,9 +194,12 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
     } catch (cause) {
       if (version === viewVersion.current) setError(errorCopy(cause, failure));
     } finally {
-      if (refresh) await queryClient.invalidateQueries({ queryKey });
-      working.current = false;
-      setBusy(false);
+      try {
+        if (refresh) await queryClient.invalidateQueries({ queryKey: scopeKey });
+      } finally {
+        working.current = false;
+        setBusy(false);
+      }
     }
   }
 
@@ -182,22 +208,31 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
     setAttempted(true);
     const { input } = getSavingsSchedule(draft, setup);
     if (!input) return;
+    // Start the elapsed time at request dispatch. The server validates the
+    // exact expiry independently, including the reporting day rolling over.
+    const deadline = performance.now() + REVIEW_DURATION_MS;
+    const wallDeadline = Date.now() + REVIEW_DURATION_MS;
     void perform(
       () => previewAutomatedSavings(client, scope, { ...input, goalRevision: revision }),
-      (result) => { setOffer(result); setConsent(false); setDialog('review'); },
+      (result) => { setOpenReview({ terms: result, deadline, wallDeadline }); setConsent(false); setDialog('review'); },
       'Couldn’t prepare this review. Check the eligible accounts and try again.',
       false,
     );
   }
 
   function activate() {
-    if (!offer || !consent) return;
+    if (!openReview || !consent || confirmedRule) return;
+    const { terms } = openReview;
+    if (reviewExpired || timeRemaining(openReview) <= 0) {
+      setExpiredReviewId(terms.id);
+      return;
+    }
     void perform(
-      () => activateAutomatedSavings(client, scope, offer, consent),
+      () => activateAutomatedSavings(client, scope, terms, consent),
       (confirmed) => {
         setNotice(confirmed.status === 'active' ? 'Your test transfer schedule is active.' : `This schedule is ${confirmed.status}.`);
         setDialog(undefined);
-        setOffer(undefined);
+        setOpenReview(undefined);
       },
       'Couldn’t confirm activation. Retry this review or close it and check the current schedule.',
       true,
@@ -221,9 +256,11 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
     );
   }
 
-  if (isSavingsSyncUnavailable(snapshot.error) || (!goal.funding && !setup && !hasHistory && !canLink) || !householdId) return null;
+  if (isSavingsSyncUnavailable(snapshot.error) || !householdId) return null;
+  if (!setup && !hasHistory && !canLink && !snapshot.isError && !dialog) return null;
 
-  const title = dialog === 'setup' ? 'Schedule automated savings' : dialog === 'review' ? 'Review transfer authorization'
+  const reviewTitle = confirmedRule ? 'Saved transfer schedule' : 'Review transfer authorization';
+  const title = dialog === 'setup' ? 'Schedule automated savings' : dialog === 'review' ? reviewTitle
     : dialog === 'history' ? 'Automated savings history' : change ? ACTION[change.action].title : 'Manage automated savings';
 
   return (
@@ -238,25 +275,26 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
           {rule ? (
             <>
               <Text className={TRANSFER_DETAIL}>{formatMoney(rule.amountCents)} · {FREQUENCY[rule.cadence]}</Text>
-              {rule.status === 'active' && rule.nextOn && rule.ready !== false ? <Text className={TRANSFER_DETAIL}>Next transfer {formatFullDate(rule.nextOn)}</Text> : null}
+              {rule.status === 'active' && rule.nextOn && rule.ready !== false ? <Text className={TRANSFER_DETAIL}>Next scheduled attempt {formatFullDate(rule.nextOn)}</Text> : null}
               {canManage && rule.ready === false ? (
                 <Text className={TRANSFER_DETAIL}>Transfers need current verification for the original accounts and an available worker.</Text>
               ) : null}
             </>
-          ) : (
+          ) : !snapshot.isError ? (
             <Text className={TRANSFER_DETAIL}>
               {setup ? `Schedule recurring test transfers into ${setup.destination}.`
                 : canLink ? `Choose an enrolled savings account for this goal. ${eligibleSavings.join(', ')}`
                 : snapshot.isFetching ? 'Checking transfer enrollment…' : 'Test transfers require an enrolled workspace with verified checking and savings accounts.'}
             </Text>
-          )}
+          ) : null}
         </View>
       </View>
-      {snapshot.isError ? <ErrorNotice message="Couldn’t check automated savings." onRetry={() => { void snapshot.refetch(); }} /> : null}
+      {snapshot.isError ? <ErrorNotice message="Couldn’t check automated savings."
+        onRetry={online ? () => { void snapshot.refetch(); } : undefined} /> : null}
       {!online ? <Text className={TRANSFER_DETAIL}>Connect to manage automated savings.</Text> : null}
       {canManage || canStart || hasHistory || canLink ? <View className="flex-row flex-wrap gap-1">
         {canManage || canStart ? <SavingsGoalAction ref={mainTrigger} goalName={goal.name} prominent disabled={actionBlocked || busy}
-          label={canManage ? 'Manage transfers' : 'Set up transfers'} onPress={() => open(canManage ? 'manage' : 'setup')} /> : null}
+          label={canManage ? 'Manage transfers' : rule ? 'Set up new schedule' : 'Set up transfers'} onPress={() => open(canManage ? 'manage' : 'setup')} /> : null}
         {hasHistory ? <SavingsGoalAction ref={historyTrigger} goalName={goal.name} disabled={actionBlocked || busy}
           label="Transfer activity" onPress={() => open('history')} /> : null}
         {canLink && onLink ? <SavingsGoalAction goalName={goal.name} prominent={!canManage} disabled={actionBlocked || busy}
@@ -277,15 +315,25 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
             }}>
             {changed && dialog !== 'history' ? <ErrorNotice message="This goal changed. Close this dialog and review the latest goal." /> : null}
             {!online ? <ErrorNotice message="Connect to check the current schedule." /> : null}
-            {error ? <ErrorNotice message={error} /> : null}
+            {error && !confirmedRule ? <ErrorNotice message={error} /> : null}
             {dialog === 'setup' && setup && draft ? (
-              <SavingsScheduleEditor setup={setup} draft={draft} setDraft={setDraft} attempted={attempted}
-                busy={busy} disabled={actionBlocked || changed} submit={preview} />
+              <>
+                {rule ? <Text className={TRANSFER_DETAIL}>Review these settings and choose a maximum total for the new schedule.</Text> : null}
+                <SavingsScheduleEditor setup={setup} draft={draft} setDraft={setDraft} attempted={attempted}
+                  busy={busy} disabled={actionBlocked || changed} submit={preview} />
+              </>
             ) : null}
             {dialog === 'setup' && !setup ? <ErrorNotice message="Transfer enrollment changed. Close this dialog and check the eligible accounts." /> : null}
-            {dialog === 'review' && offer ? (
+            {dialog === 'review' && confirmedRule ? (
+              <>
+                <Text accessibilityLiveRegion="polite" className={TRANSFER_DETAIL}>Your authorization was recorded.</Text>
+                <RuleDetails rule={confirmedRule} />
+                <Button label="Done" className="self-start" disabled={busy} onPress={() => setDialog(undefined)} />
+              </>
+            ) : dialog === 'review' && offer ? (
               <SavingsScheduleReview review={offer} consent={consent} setConsent={setConsent} busy={busy}
-                disabled={actionBlocked || changed} confirm={activate} back={() => { setConsent(false); setError(''); setDialog('setup'); }} />
+                disabled={actionBlocked || changed} expired={reviewExpired} confirm={activate}
+                back={() => { setOpenReview(undefined); setConsent(false); setError(''); setDialog('setup'); }} />
             ) : null}
             {dialog === 'manage' && rule ? (
               <>
@@ -301,14 +349,17 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
                     {change.rule.revision !== rule.revision ? <ErrorNotice message="This schedule changed. Go back to review its current status." /> : null}
                   </View>
                 ) : canManage ? (
-                  <View className="flex-row flex-wrap gap-2">
-                    {rule.status === 'active' ? <Button {...(returnAction === 'pause' ? { ref: manageTrigger } : {})} label="Pause…" variant="secondary" disabled={actionBlocked || changed}
-                      onPress={() => setChange({ action: 'pause', rule })} /> : null}
-                    {rule.status === 'paused' ? <Button {...(returnAction === 'resume' ? { ref: manageTrigger } : {})} label="Resume…" variant="secondary" disabled={actionBlocked || changed || rule.ready === false || !setup}
-                      onPress={() => setChange({ action: 'resume', rule })} /> : null}
-                    <Button {...(returnAction === 'revoke' ? { ref: manageTrigger } : {})} label="Revoke…" variant="ghost" disabled={actionBlocked || changed}
-                      onPress={() => setChange({ action: 'revoke', rule })} />
-                  </View>
+                  <>
+                    <Text className={TRANSFER_DETAIL}>To change the amount, dates or accounts, revoke this schedule and review a new one.</Text>
+                    <View className="flex-row flex-wrap gap-2">
+                      {rule.status === 'active' ? <Button {...(returnAction === 'pause' ? { ref: manageTrigger } : {})} label="Pause…" variant="secondary" disabled={actionBlocked || changed}
+                        onPress={() => setChange({ action: 'pause', rule })} /> : null}
+                      {rule.status === 'paused' ? <Button {...(returnAction === 'resume' ? { ref: manageTrigger } : {})} label="Resume…" variant="secondary" disabled={actionBlocked || changed || rule.ready === false || !setup}
+                        onPress={() => setChange({ action: 'resume', rule })} /> : null}
+                      <Button {...(returnAction === 'revoke' ? { ref: manageTrigger } : {})} label="Revoke…" variant="ghost" disabled={actionBlocked || changed}
+                        onPress={() => setChange({ action: 'revoke', rule })} />
+                    </View>
+                  </>
                 ) : null}
               </>
             ) : null}

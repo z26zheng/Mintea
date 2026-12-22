@@ -5,7 +5,9 @@ checking account into the verified USD savings account linked to that goal.
 Mintea shows setup in **Plan → Goals → Automated savings** after the workspace,
 both accounts and a worker are enrolled. The local simulator and Dwolla Sandbox
 adapters use synthetic test accounts. A production household or an ordinary
-Plaid connection cannot enable transfers.
+Plaid connection cannot enable transfers. Goals without eligible accounts or
+transfer activity hide setup. An enrolled goal can still prompt the owner to
+link an eligible savings account.
 
 ## What the owner reviews
 
@@ -22,8 +24,13 @@ Review lasts ten minutes and can be accepted only by the same signed-in goal
 owner in the same current workspace. The consent binds the versioned terms,
 time zone, immutable schedule and both verified funding references. Renewing a
 binding for a different account requires a new authorization. Changes to the
-goal's account link pause the schedule. To change amount, cadence or caps,
-revoke the schedule and review a new one.
+goal's account link pause the schedule. If the review expires, return to the
+editable draft and review it again before authorizing.
+
+To change a schedule, revoke it and select **Set up new schedule**. The new
+draft carries over the previous amount, checking reserve, cadence and usable
+dates. Enter a new maximum total, select a checking account if several are
+eligible, and authorize the replacement in a fresh review.
 
 Pause and revoke stop future authorization. A transfer already authorized for
 submission may finish or return. Resume uses the next future scheduled date.
@@ -33,8 +40,9 @@ checking source is unresolved, or the available balance would fall below the
 reserve. Other bank activity can change availability before settlement.
 
 The owner can see scheduled dates, outcomes and recent rule changes in
-**Transfer activity**. A schedule may end while an authorized transfer is
-still being confirmed. Goal progress comes from its linked account, and
+**Transfer activity**, including for revoked schedules and while setup is
+unavailable. A schedule may end while an authorized transfer is still being
+confirmed. Goal progress comes from its linked account, and
 transfer history is separate from recorded contribution history.
 
 Deleting a goal or the Mintea user is blocked while a transfer is submitting,

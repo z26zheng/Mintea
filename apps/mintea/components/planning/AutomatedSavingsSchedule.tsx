@@ -1,7 +1,7 @@
 import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import {
-  formatFullDate, formatMoney, isCashFlowDate, type AutomatedSavingsProvider, type AutomatedSavingsReview,
-  type AutomatedSavingsSetup, type SavingsContributionCadence,
+  formatBudgetAmount, formatFullDate, formatMoney, isCashFlowDate, type AutomatedSavingsProvider,
+  type AutomatedSavingsReview, type AutomatedSavingsRule, type AutomatedSavingsSetup, type SavingsContributionCadence,
 } from '@mintea/core';
 
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
@@ -42,11 +42,20 @@ function addCalendarDays(date: string, days: number): string {
   return day.toISOString().slice(0, 10);
 }
 
-export function newSavingsSchedule(setup: AutomatedSavingsSetup): SavingsScheduleDraft {
+export function newSavingsSchedule(setup: AutomatedSavingsSetup, previous?: AutomatedSavingsRule | null): SavingsScheduleDraft {
+  const tomorrow = addCalendarDays(setup.today, 1);
+  const latestFirstDate = addCalendarDays(setup.today, 90);
+  const previousNext = previous?.nextOn;
+  const startOn = previousNext && isCashFlowDate(previousNext) && previousNext >= tomorrow && previousNext <= latestFirstDate
+    ? previousNext : tomorrow;
+  const previousEnd = previous?.endOn;
+  const endOn = previousEnd && isCashFlowDate(previousEnd) && previousEnd >= startOn && previousEnd <= addCalendarDays(startOn, 365)
+    ? previousEnd : addCalendarDays(startOn, 89);
   return {
     sourceId: setup.sources.length === 1 ? setup.sources[0].id : '',
-    amount: '', reserve: '25.00', cap: '', cadence: 'weekly',
-    startOn: addCalendarDays(setup.today, 1), endOn: addCalendarDays(setup.today, 90),
+    amount: previous ? formatBudgetAmount(previous.amountCents) : '',
+    reserve: previous ? formatBudgetAmount(previous.reserveCents) : '25.00',
+    cap: '', cadence: previous?.cadence ?? 'weekly', startOn, endOn,
   };
 }
 
@@ -60,18 +69,22 @@ export function getSavingsSchedule(draft: SavingsScheduleDraft, setup: Automated
   const minStart = addCalendarDays(setup.today, 1);
   const maxStart = addCalendarDays(setup.today, 90);
   const startValid = isCashFlowDate(startOn) && startOn >= minStart && startOn <= maxStart;
-  const endLimit = addCalendarDays(startValid ? startOn : setup.today, 365);
+  const endMin = startValid ? startOn : minStart;
+  const endLimit = addCalendarDays(endMin, 365);
+  const amountValid = amountCents !== null && amountCents >= 1 && amountCents <= 100_000;
+  const sourceValid = setup.sources.some((source) => source.id === sourceId);
   const errors = {
-    sourceId: setup.sources.some((source) => source.id === sourceId) ? undefined : 'Choose a verified checking account.',
-    amount: amountCents === null || amountCents < 1 || amountCents > 100_000 ? 'Enter $0.01 to $1,000.' : undefined,
+    sourceId: sourceValid ? undefined : 'Choose a verified checking account.',
+    amount: amountValid ? undefined : 'Enter $0.01 to $1,000.',
     reserve: reserveCents === null || reserveCents < 2_500 || reserveCents > 10_000_000 ? 'Enter $25 to $100,000.' : undefined,
-    cap: capCents === null || capCents < (amountCents ?? 1) || capCents > 1_000_000
-      ? 'Enter at least one transfer amount and up to $10,000.' : undefined,
+    cap: capCents === null || capCents < 1 || capCents > 1_000_000 ? 'Enter a maximum total of $0.01 to $10,000.'
+      : amountValid && capCents < amountCents ? 'The total must cover at least one transfer.' : undefined,
     startOn: startValid ? undefined : 'Choose a first date in the next 90 days.',
-    endOn: isCashFlowDate(endOn) && endOn >= startOn && endOn <= endLimit ? undefined : 'Choose an end date within one year of the first transfer.',
+    endOn: !isCashFlowDate(endOn) ? 'Enter an end date.'
+      : startValid && (endOn < endMin || endOn > endLimit) ? 'Choose an end date within one year of the first transfer.' : undefined,
   };
   return {
-    minStart, maxStart, endLimit, errors,
+    minStart, maxStart, endMin, endLimit, errors, sourceValid,
     input: Object.values(errors).some(Boolean) || amountCents === null || reserveCents === null || capCents === null
       ? null : { sourceId, amountCents, reserveCents, capCents, cadence, startOn, endOn },
   };
@@ -89,7 +102,7 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const compact = Math.min(width, 576) / Math.max(1, fontScale) < 460;
-  const { errors, minStart, maxStart, endLimit } = getSavingsSchedule(draft, setup);
+  const { errors, input, minStart, maxStart, endMin, endLimit, sourceValid } = getSavingsSchedule(draft, setup);
   const update = (patch: Partial<SavingsScheduleDraft>) => setDraft({ ...draft, ...patch });
   const editable = !disabled && !busy;
 
@@ -104,7 +117,7 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
             const selected = draft.sourceId === id;
             return (
               <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: !editable }} aria-checked={selected}
-                tabIndex={Platform.OS === 'web' ? (selected || (!draft.sourceId && index === 0) ? 0 : -1) : undefined}
+                tabIndex={Platform.OS === 'web' ? (selected || (!sourceValid && index === 0) ? 0 : -1) : undefined}
                 disabled={!editable} onPress={() => update({ sourceId: id })}
                 className={`${fieldButton} ${optionSurface(selected)} flex-row items-center gap-2`}>
                 <DecorativeIcon name={selected ? 'radio-button-on' : 'radio-button-off'} size={18} color={selected ? colors.accent : colors.textMuted} />
@@ -128,6 +141,7 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
         <MoneyField label="Maximum total" value={draft.cap} onChange={(cap) => update({ cap })}
           editable={editable} error={attempted ? errors.cap : undefined} />
       </View>
+      <Text className={TRANSFER_DETAIL}>The maximum total applies to this schedule. Authorized attempts count toward it even if they fail or return.</Text>
       <View className="gap-1.5">
         <MoneyField label="Minimum to keep in checking" value={draft.reserve} onChange={(reserve) => update({ reserve })}
           editable={editable} error={attempted ? errors.reserve : undefined} />
@@ -146,7 +160,7 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
             </Pressable>
           ))}
         </View>
-        {draft.cadence === 'monthly' ? <Text className={TRANSFER_DETAIL}>Shorter months use their last day.</Text> : null}
+        {draft.cadence === 'monthly' ? <Text className={TRANSFER_DETAIL}>Transfers use the day of the month you choose for the first date. Shorter months use their last day.</Text> : null}
       </View>
       <View className={compact ? 'gap-3' : 'flex-row flex-wrap gap-3'}>
         <View className={compact ? 'min-w-0' : 'min-w-[164px] flex-1'}>
@@ -155,21 +169,25 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
         </View>
         <View className={compact ? 'min-w-0' : 'min-w-[164px] flex-1'}>
           <DateInput label="End date" value={draft.endOn} onChange={(endOn) => update({ endOn })}
-            today={setup.today} min={isCashFlowDate(draft.startOn) ? draft.startOn : minStart} max={endLimit}
+            today={setup.today} min={endMin} max={endLimit}
             editable={editable} error={attempted ? errors.endOn : undefined} />
         </View>
       </View>
+      {attempted && !input ? <Text accessibilityRole="alert" className="text-sm text-negative">
+        Check the highlighted fields to continue.
+      </Text> : null}
       <Button label="Review schedule" className="self-start" onPress={submit} loading={busy} disabled={disabled} />
     </>
   );
 }
 
-export function SavingsScheduleReview({ review, consent, setConsent, busy, disabled, confirm, back }: {
+export function SavingsScheduleReview({ review, consent, setConsent, busy, disabled, expired, confirm, back }: {
   review: AutomatedSavingsReview;
   consent: boolean;
   setConsent: (checked: boolean) => void;
   busy: boolean;
   disabled: boolean;
+  expired: boolean;
   confirm: () => void;
   back: () => void;
 }) {
@@ -215,16 +233,22 @@ export function SavingsScheduleReview({ review, consent, setConsent, busy, disab
           Pause or revoke future transfers in this goal. An already authorized transfer may still finish.
         </Text>
       </View>
-      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: consent, disabled: busy || disabled }}
-        aria-checked={consent} disabled={busy || disabled} onPress={() => setConsent(!consent)}
+      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: consent, disabled: busy || disabled || expired }}
+        aria-checked={consent} disabled={busy || disabled || expired} onPress={() => setConsent(!consent)}
         className="min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-200 px-3 py-2 focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700">
         <DecorativeIcon name={consent ? 'checkbox' : 'square-outline'} size={21} color={consent ? colors.accent : colors.textMuted} />
         <Text className={`${TRANSFER_DETAIL} flex-1 font-medium`}>I authorize this recurring test transfer under the terms above.</Text>
       </Pressable>
-      <Text className={TRANSFER_DETAIL}>This review expires after 10 minutes.</Text>
+      <Text accessibilityLiveRegion="polite" className={TRANSFER_DETAIL}>
+        {expired ? 'This review expired. Review your schedule again to authorize it.' : 'This review expires after 10 minutes.'}
+      </Text>
       <View className="flex-row flex-wrap gap-2">
-        <Button label="Authorize schedule" loading={busy} disabled={disabled || !consent} onPress={confirm} />
-        <Button label="Edit schedule" variant="secondary" disabled={busy} onPress={back} />
+        {expired ? <Button label="Back to schedule" disabled={busy} onPress={back} /> : (
+          <>
+            <Button label="Authorize schedule" loading={busy} disabled={disabled || !consent} onPress={confirm} />
+            <Button label="Edit schedule" variant="secondary" disabled={busy} onPress={back} />
+          </>
+        )}
       </View>
     </>
   );
