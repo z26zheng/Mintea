@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   budgetDailyAllowance, budgetFlexibleRoom, budgetGroupTotals, flexibleBudgetActivity, flexiblePaceLimit, monthlyBudget, monthlyCapFromWeeklyTarget,
-  reviewWeeklyBudgetTarget, sameWeeklyBudgetReview, weeklyBudgetPace,
+  previewBudgetPurchase, reviewWeeklyBudgetTarget, sameWeeklyBudgetReview, weeklyBudgetPace,
 } from '../packages/core/src/domain/budget.ts';
 
 test('daily allowance includes today through leap month end and rounds down to whole cents', () => {
@@ -52,6 +52,57 @@ test('daily allowance compares the binding room with the same plan before posted
   }
   const fixedOnly = monthlyBudget({ ...plan, plans: plan.plans.slice(1), capCents: null, activity });
   assert.equal(budgetDailyAllowance(month, '2026-12-22', fixedOnly.room.remainingCents, null), null);
+});
+
+test('a hypothetical expense uses the binding cap, credits, exclusions and daily cent rounding', () => {
+  const month = '2026-12-01';
+  const today = '2026-12-22';
+  const eligible = new Set(['groceries', 'rent', 'insurance', 'unplanned']);
+  const plans = [
+    { category_id: 'groceries', month, bucket_type: 'flexible', planned_cents: 35_000, carry_forward_cents: 5_000 },
+    { category_id: 'rent', month, bucket_type: 'fixed', planned_cents: 40_000 },
+  ];
+  const targets = [{ category_id: 'insurance', start_month: month, due_month: month, opening_cents: 0, target_cents: 15_000 }];
+  const activity = [
+    { id: 'rent', amountCents: 20_000 }, { id: 'insurance', amountCents: 5_000 }, { id: 'groceries', amountCents: -1_500 },
+    { id: 'uncategorized', amountCents: 3_000 }, { id: 'excluded', amountCents: 45_000 },
+  ].map(Object.freeze);
+  const input = { month, eligible, plans, targets, activity: Object.freeze(activity), capCents: 80_000 };
+
+  const grocery = previewBudgetPurchase(input, today, 'groceries', 7_501);
+  assert.equal(grocery.before.category.spentCents, -1_500);
+  assert.equal(grocery.after.category.spentCents, 6_001);
+  assert.equal(grocery.after.category.remainingCents, 28_999);
+  assert.equal(grocery.before.roomCents, 23_500);
+  assert.equal(grocery.after.roomCents, 15_999);
+  assert.deepEqual(grocery.after.daily, { daysLeft: 10, dailyCents: 1_599, plannedDailyCents: null });
+
+  assert.equal(previewBudgetPurchase(input, today, 'rent', 5_000).after.roomCents, 23_500);
+  assert.equal(previewBudgetPurchase(input, today, 'insurance', 10_000).after.roomCents, 23_500);
+  assert.equal(previewBudgetPurchase(input, today, 'rent', 25_000).after.roomCents, 18_500);
+  const overshoot = previewBudgetPurchase(input, today, 'unplanned', 24_000).after;
+  assert.equal(overshoot.category.status, 'unplanned');
+  assert.equal(overshoot.roomCents, -500);
+  assert.equal(overshoot.daily.dailyCents, 0);
+  assert.equal(previewBudgetPurchase(input, today, 'excluded', 1_000), null);
+  assert.equal(previewBudgetPurchase(input, today, 'uncategorized', 1_000), null);
+});
+
+test('a verified category can have net spending without a limit or daily flexible room', () => {
+  const month = '2026-12-01';
+  const input = { month, capCents: null, eligible: new Set(['supplies']), plans: [], targets: [], activity: [] };
+  const comparison = previewBudgetPurchase(input, '2026-12-31', 'supplies', 999);
+  assert.equal(comparison.before.category.spentCents, 0);
+  assert.equal(comparison.after.category.spentCents, 999);
+  assert.equal(comparison.after.roomCents, null);
+  assert.equal(comparison.after.daily, null);
+  assert.equal(previewBudgetPurchase(input, '2027-01-01', 'supplies', 999), null);
+  assert.equal(previewBudgetPurchase(input, '2026-12-32', 'supplies', 999), null);
+  for (const amount of [0, -1, 1.25, Infinity]) {
+    assert.equal(previewBudgetPurchase(input, '2026-12-31', 'supplies', amount), null);
+  }
+  const large = { ...input, activity: [{ id: 'supplies', amountCents: Number.MAX_SAFE_INTEGER }] };
+  assert.equal(previewBudgetPurchase(large, '2026-12-31', 'supplies', 1), null);
 });
 
 test('weekly boundaries are Monday through Sunday, clipped at month boundaries including leap day', () => {

@@ -603,6 +603,44 @@ export function budgetDailyAllowance(month: string, today: string, roomCents: nu
   return { daysLeft, dailyCents, plannedDailyCents };
 }
 
+/** Compare a single hypothetical expense using the posted USD budget model. */
+export function previewBudgetPurchase(
+  input: Parameters<typeof monthlyBudget>[0], today: string, categoryId: string, amountCents: number,
+) {
+  const day = utcDay(today);
+  if (!Number.isFinite(day) || isoDay(day) !== today || input.month !== `${today.slice(0, 7)}-01` || !input.eligible.has(categoryId) ||
+      !Number.isSafeInteger(amountCents) || amountCents <= 0) return null;
+
+  const before = monthlyBudget(input);
+  if (!before?.room) return null;
+  const row = before.rows.get(categoryId);
+  const spentCents = row?.progress.spentCents ?? 0;
+  const projectedCents = spentCents + amountCents;
+  if (!Number.isSafeInteger(projectedCents)) return null;
+
+  // Apply one extra expense to the net category amount without constructing
+  // a ledger record or changing the eligible category and reserve rules.
+  const after = monthlyBudget({
+    ...input,
+    activity: [...input.activity.filter(({ id }) => id !== categoryId), { id: categoryId, amountCents: projectedCents }],
+  });
+  const projected = after?.rows.get(categoryId);
+  if (!after?.room || !projected) return null;
+
+  function comparison(category: BudgetProgress, roomCents: number | null) {
+    return {
+      category,
+      roomCents,
+      daily: budgetDailyAllowance(input.month, today, roomCents, null),
+    };
+  }
+
+  return {
+    before: comparison(row?.progress ?? budgetProgress(null, 0), before.room.remainingCents),
+    after: comparison(projected.progress, after.room.remainingCents),
+  };
+}
+
 function roundedShare(cents: bigint, numerator: number, denominator: number): bigint {
   const divisor = BigInt(denominator);
   return (cents * BigInt(numerator) + divisor / 2n) / divisor;

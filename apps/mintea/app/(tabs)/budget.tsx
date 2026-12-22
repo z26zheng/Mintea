@@ -43,7 +43,7 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalKeyboardAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, useRequireHouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
 import { useTheme } from '../../lib/theme';
 import { reportingProfileRefresh, useReportingDate } from '../../lib/useReportingDate';
@@ -59,6 +59,7 @@ import { BudgetHistoryReset } from '../../components/budget/BudgetHistoryReset';
 import { BudgetDialog } from '../../components/budget/BudgetDialog';
 import { BudgetMonthNavigation, budgetMonthLabel } from '../../components/budget/BudgetMonthNavigation';
 import { BudgetSummary } from '../../components/budget/BudgetSummary';
+import { BudgetPurchasePreview } from '../../components/budget/BudgetPurchasePreview';
 import { showBudgetStarter } from '../../components/budget/budgetStarter';
 import { BudgetSpendingRow } from '../../components/budget/BudgetSpendingRow';
 import { BudgetWeeklyPace } from '../../components/budget/BudgetWeeklyPace';
@@ -148,6 +149,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const [capEditor, setCapEditor] = useState<{ month: string; cap: BudgetMonthCapRow | null } | null>(null);
   const [weeklyEditor, setWeeklyEditor] = useState<{ month: string; start: string; end: string } | null>(null);
   const [savingsRequest, setSavingsRequest] = useState<{ month: string; scope: string; checkedAfter: number } | null>(null);
+  const [purchaseMonth, setPurchaseMonth] = useState<string | null>(null);
   const weeklyTrigger = useRef<View>(null);
   const capTrigger = useRef<View>(null);
   const savingsTrigger = useRef<View>(null);
@@ -186,6 +188,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const today = useReportingDate(profile.data.timezone);
   const currentMonth = today.slice(0, 7) + '-01';
   const month = selectedMonth ?? currentMonth;
+  const purchaseExpanded = purchaseMonth === month && month === currentMonth;
   const viewerId = session?.user.id;
   const savingsScope = viewerId && profile.data?.id === viewerId && householdId ? `${viewerId}:${householdId}` : null;
   const canPreviewSavings = Boolean(savingsScope && month >= currentMonth);
@@ -407,6 +410,19 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     ? budgetDailyAllowance(month, today, flex.remainingCents, plannedRoomCents) : null;
   const incomplete = !loadingRoom && (!flex || (!headline && (plannedRows.length > 0 || !!monthCap.data)));
   const budgetReads = [profile, categories, plans, spending, monthCap, targets];
+  const checkingPurchaseBudget = budgetReads.some((query) => query.isFetching || query.isPending);
+  // The preview uses the screen's established read lifecycle. A stale
+  // value carried in by the cache cannot stand in for an observed read.
+  const purchaseBudget = month === currentMonth && targetAccessReady && summary?.room && spending.data?.truncated === false &&
+    budgetReads.every((query) => query.isSuccess && !query.isPlaceholderData && !query.isPaused && !query.isFetching &&
+      query.dataUpdatedAt > 0 && (query.isFetchedAfterMount || !query.isStale))
+    ? { ...monthlyPlan, activity: spending.data.rows } : null;
+  const purchaseUnavailable = !online ? 'Reconnect to check this month’s budget.'
+    : partial ? 'Posted activity is incomplete for this month.'
+      : checkingPurchaseBudget ? 'Checking this month’s budget…' : 'This preview needs a current budget and posted activity.';
+  const purchaseCategories = useMemo(() => eligibleGroups.flatMap(({ name: group, categories }) =>
+    categories.map(({ id, name }) => ({ id, name, group })))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.group.localeCompare(b.group)), [eligibleGroups]);
   const starter = showBudgetStarter(budgetReads, {
     verified: Boolean(targetAccessReady && summary && summary.room),
     currentMonth: month === currentMonth,
@@ -473,7 +489,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} className="flex-1" contentContainerClassName="pb-16" showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps={panel === 'targets' ? 'handled' : 'never'}>
+        keyboardShouldPersistTaps={panel === 'targets' || purchaseExpanded ? 'handled' : 'never'}
+        keyboardDismissMode={purchaseExpanded ? formKeyboardDismissMode(Platform.OS) : undefined}
+        automaticallyAdjustKeyboardInsets={purchaseExpanded && Platform.OS === 'ios'}>
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-4 sm:gap-4 sm:px-7 sm:pt-7 lg:px-9">
           <View className="flex-row flex-wrap items-center justify-between gap-3">
             <View className="min-w-0">
@@ -514,15 +532,18 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
               {month <= currentMonth ? <Button label="Open USD report" variant="ghost" onPress={() => openCurrencyReport(BUDGET_CURRENCY)} /> : null}
             </Card>
           ) : null}
+          {categories.isSuccess && ready && summary ? <BudgetSummary key={month} summary={headline} room={flex ?? null} cap={summary.cap} limits={summary.total}
+            allowance={dailyAllowance}
+            unplannedCents={summary.unplannedCents} overCount={overCount}
+            incomplete={incomplete} partialActivity={partial} cachedActivity={cachedActivity} loadingRoom={loadingRoom} capLoading={monthCap.isPending}
+            capError={monthCap.isError} onCap={capAction} capTrigger={capTrigger}
+            canAdd={eligibleIds.size > 0 && !changing} onAdd={addLimit} transactions={postedTransactions} starter={starter}
+            future={month > currentMonth} postedThrough={month === currentMonth && !cachedActivity ? formatShortDate(today) : undefined} /> : null}
+          <BudgetPurchasePreview key={currentMonth} visible={month === currentMonth} expanded={purchaseExpanded}
+            categories={purchaseCategories} budget={purchaseBudget} today={today} unavailable={purchaseUnavailable}
+            onExpanded={(open) => setPurchaseMonth(open ? currentMonth : null)} />
           {categories.isSuccess ? (
             <>
-              {ready && summary ? <BudgetSummary key={month} summary={headline} room={flex ?? null} cap={summary.cap} limits={summary.total}
-                allowance={dailyAllowance}
-                unplannedCents={summary.unplannedCents} overCount={overCount}
-                incomplete={incomplete} partialActivity={partial} cachedActivity={cachedActivity} loadingRoom={loadingRoom} capLoading={monthCap.isPending}
-                capError={monthCap.isError} onCap={capAction} capTrigger={capTrigger}
-                canAdd={eligibleIds.size > 0 && !changing} onAdd={addLimit} transactions={postedTransactions} starter={starter}
-                future={month > currentMonth} postedThrough={month === currentMonth && !cachedActivity ? formatShortDate(today) : undefined} /> : null}
               <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
                 <Pressable accessibilityRole="button" onPress={openUpcomingTargets}
                   className={`min-h-11 flex-row items-center gap-2 self-start rounded-xl px-2.5 hover:bg-ink-100 dark:hover:bg-ink-900 ${focus}`}>

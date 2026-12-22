@@ -2167,3 +2167,49 @@ test('a due-today calculator shows the immediate cash and shortfall without a la
   assert.doesNotMatch(expired, /Suggested today|Later set-asides/);
   assert.deepEqual(view.writes, []);
 });
+
+
+test('the inline purchase preview compares draft amounts and hides them until the same month is verified', () => {
+  const view = budgetView('BudgetPurchasePreview', {
+    '@mintea/core': { ...budget, formatMoney },
+  });
+  const month = '2026-12-01';
+  const props = {
+    visible: true, expanded: true, onExpanded() {}, today: '2026-12-31',
+    categories: [{ id: 'food', name: 'Groceries', group: 'Food' }],
+    budget: {
+      month, capCents: null, eligible: new Set(['food']), targets: [],
+      plans: [{ category_id: 'food', month, bucket_type: 'flexible', planned_cents: 2_000 }],
+      activity: [{ id: 'food', amountCents: 500 }],
+    },
+    unavailable: 'Reconnect to check this month’s budget.',
+  };
+  view.render(props);
+  view.buttons.get('Compare budget').onPress();
+  view.render(props);
+  assert.match(view.fields.get('Purchase amount (USD)').error, /up to two decimal places/);
+  view.fields.get('Purchase amount (USD)').onChangeText('7.25');
+  view.buttons.get('Choose a category').onPress();
+  view.render(props);
+  view.fields.get('Find a category').onChangeText('none');
+  assert.match(view.render(props), /No budget categories match/);
+  view.fields.get('Find a category').onChangeText('Food');
+  view.render(props);
+  view.buttons.get('Groceries, Food').onPress();
+  view.render(props);
+  view.buttons.get('Compare budget').onPress();
+  const comparison = view.render(props);
+  assert.match(comparison, /Budget impact for Groceries/);
+  assert.match(comparison, /\$15\.00 per day/);
+  assert.match(comparison, /\$7\.75 per day/);
+
+  const paused = view.render({ ...props, budget: null });
+  assert.match(paused, /Reconnect/);
+  assert.doesNotMatch(paused, /Groceries|\$7\.75|Purchase amount/);
+  assert.equal(view.buttons.has('Compare budget'), false);
+  assert.equal(view.render({ ...props, visible: false }), '');
+  assert.match(view.render(props), /\$7\.75 per day/);
+  assert.equal(view.fields.get('Purchase amount (USD)').value, '7.25');
+
+  assert.doesNotMatch(view.render({ ...props, categories: [] }), /Groceries|\$7\.75/);
+});

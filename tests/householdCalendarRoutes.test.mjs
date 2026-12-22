@@ -19,6 +19,9 @@ const noop = () => {};
 const query = (name) => (...args) => ({ queryKey: [name, ...args] });
 
 function screen(name) {
+  let online = true;
+  let budgetResults = {};
+  const purchasePreviews = [];
   let profile = { isPending: true };
   let viewer = reader.id;
   let retainedScope = null;
@@ -28,7 +31,7 @@ function screen(name) {
   const spending = [];
   const queries = [];
   const plans = [];
-  const currentProfile = () => ({ error: null, refetch: noop, ...profile });
+  const currentProfile = () => ({ error: null, refetch: noop, dataUpdatedAt: 1, ...profile });
   const ui = {
     Screen: pass, Loading: ({ label }) => label, ErrorNotice: ({ message }) => message,
     Card: pass, Button: empty, IconButton: empty, IconBadge: empty, DecorativeIcon: empty, EmptyState: empty, Skeleton: empty,
@@ -40,7 +43,7 @@ function screen(name) {
     'expo-router': { useIsFocused: () => true, useFocusEffect: noop,
       useRouter: () => ({}), useLocalSearchParams: () => ({ section: 'cashflow' }) },
     '@tanstack/react-query': {
-      onlineManager: { subscribe: () => noop, isOnline: () => true },
+      onlineManager: { subscribe: () => noop, isOnline: () => online },
       useQueryClient: () => ({}), useMutation: () => ({}),
       useQuery(options) {
         const [key] = options.queryKey;
@@ -49,7 +52,11 @@ function screen(name) {
           queries.push(key);
           if (key === 'spending') options.queryFn();
         }
-        return { isSuccess: true, data: key === 'spending' ? { rows: [] } : key === 'cap' ? null : [] };
+        return {
+          isSuccess: true, dataUpdatedAt: 1, isFetchedAfterMount: true,
+          data: key === 'spending' ? { rows: [], truncated: false } : key === 'cap' ? null : [],
+          ...budgetResults[key],
+        };
       },
     },
     '@mintea/core': {
@@ -75,6 +82,9 @@ function screen(name) {
     },
     '../../components/budget/BudgetMonthNavigation': { BudgetMonthNavigation: ({ month }) => `Budget month ${month}` },
     '../../components/budget/BudgetSummary': { BudgetSummary: empty },
+    '../../components/budget/BudgetPurchasePreview': {
+      BudgetPurchasePreview: (props) => { purchasePreviews.push(props); return null; },
+    },
     '../../components/budget/BudgetWeeklyPace': { BudgetWeeklyPace: empty },
     '../../components/budget/budgetStarter': { showBudgetStarter: () => false },
     '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff: noop },
@@ -125,7 +135,9 @@ function screen(name) {
       : key === '../components/ui' ? ui : require(key));
   const exports = load(`app/(tabs)/${name}`, (key) => module[key] ?? (key.startsWith('.') ? {} : require(key)));
   return {
-    activities, dates, queries, spending, plans, planMounts,
+    activities, dates, queries, spending, plans, planMounts, purchasePreviews,
+    setBudgetResults(results) { budgetResults = results; },
+    setOnline(value) { online = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
       profile = nextProfile;
       viewer = nextViewer;
@@ -202,3 +214,30 @@ for (const route of ['budget', 'plan']) {
     assert.equal(view.activities.length, count);
   });
 }
+
+
+test('Budget withholds purchase inputs while account activity is incomplete, cached or being verified', () => {
+  const view = screen('budget');
+  const verified = { isSuccess: true, data: reader };
+  view.render(verified);
+  assert.deepEqual(view.purchasePreviews.at(-1).budget.activity, []);
+  assert.equal(view.purchasePreviews.at(-1).budget.month, '2026-12-01');
+  for (const results of [
+    { spending: { isFetchedAfterMount: false, isStale: true } },
+    { spending: { data: { rows: [], truncated: true } } },
+    { spending: { isFetching: true } },
+    { spending: { isPlaceholderData: true } },
+    { targets: { isSuccess: false, isError: true, error: new Error('Unavailable') } },
+  ]) {
+    view.setBudgetResults(results);
+    view.render(verified);
+    assert.equal(view.purchasePreviews.at(-1).budget, null);
+  }
+  view.setBudgetResults({});
+  view.setOnline(false);
+  view.render(verified);
+  assert.equal(view.purchasePreviews.at(-1).budget, null);
+  view.setOnline(true);
+  view.render({ isError: true, isRefetchError: true, data: reader });
+  assert.equal(view.purchasePreviews.at(-1).budget, null);
+});
