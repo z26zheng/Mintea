@@ -49,6 +49,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
   let refresh = Promise.resolve();
   let reportingDay = '2026-12-21';
   const requests = [];
+  const modalOpeners = [];
   const account = (id) => ({ id, household_id: 'household', owner_user_id: 'reader', name: id, currency: 'USD',
     visibility: 'private', type: 'depository', is_manual: true });
   const accounts = [account('checking'), account('savings')];
@@ -136,6 +137,10 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/breakpoints': { BREAKPOINTS: { lg: 1024 } },
     '../../lib/formKeyboard': { ...formKeyboard, decimalFormAmount: (amount) => formKeyboard.decimalFormAmount(amount, locale) },
+    '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => {
+      modalOpeners.push({ opener, fallback });
+      expo.useRouter().push(href);
+    } },
     '../../lib/useDismiss': { useDismiss: () => () => { assert.equal(removeGuard, null); commands.push(['dismiss']); } },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
@@ -168,7 +173,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
       && (label === undefined || node.props.label === label))?.props;
   }
   return {
-    render, commands, requests, catalog, profile,
+    render, commands, requests, catalog, profile, modalOpeners,
     setReportingDay(value) { reportingDay = value; },
     expireTimers() {
       for (const run of [...timed]) {
@@ -233,6 +238,68 @@ test('direct activity entry offers a usable next step only after confirming the 
   screen.profile.data.id = 'previous';
   assert.ok(screen.render()('ErrorNotice'));
   assert.equal(screen.guarded, false);
+});
+
+test('Transfer can open manual account setup without replacing or posting its draft', () => {
+  for (const os of ['android', 'web']) {
+    const screen = draftScreen(os);
+    const [checking, savings] = screen.catalog.data;
+    let get = screen.render();
+    assert.equal(get('Button', 'Add manual account'), undefined);
+    get('SegmentedControl').onChange('transfer');
+    get = screen.render();
+    assert.equal(get('Button', 'Add manual account').variant, 'ghost');
+
+    get('PickerField', 'From account').onPress();
+    get = screen.render();
+    assert.equal(get('AccountPicker').subtitle, 'Choose the account money came from');
+    assert.equal(get('Button', 'Add manual account').disabled, true);
+    get('Button', 'Add manual account').onPress();
+    assert.equal(screen.modalOpeners.length, 0);
+    get('AccountPicker').onSelect(checking);
+    get('AccountPicker').onClose();
+
+    screen.render()('PickerField', 'To account').onPress();
+    get = screen.render();
+    assert.equal(get('AccountPicker').subtitle, 'Choose the account money went to');
+    get('AccountPicker').onSelect(savings);
+    get('AccountPicker').onClose();
+    screen.render()('Field', 'Amount (USD)').onChangeText('45.60');
+
+    get = screen.render();
+    const trigger = {};
+    const fallback = {};
+    get('Button', 'Add manual account').ref.current = trigger;
+    get('PickerField', 'From account').buttonRef.current = fallback;
+    get('Button', 'Add manual account').onPress();
+    assert.deepEqual(screen.commands.at(-1), ['push', '/account/new']);
+    if (os === 'android') assert.deepEqual(screen.commands.at(-2), ['keyboard']);
+    assert.equal(screen.modalOpeners[0].opener, trigger);
+    assert.equal(screen.modalOpeners[0].fallback(), fallback);
+    assert.equal(screen.guarded, true);
+    assert.equal(screen.requests.length, 0);
+
+    screen.focus(false);
+    const newAccount = { ...checking, id: 'new', name: 'New savings' };
+    screen.catalog.data = [...screen.catalog.data, newAccount];
+    screen.render();
+    screen.focus(true);
+    get = screen.render();
+    assert.equal(get('PickerField', 'From account').value, 'checking');
+    assert.equal(get('PickerField', 'To account').value, 'savings');
+    assert.equal(get('Field', 'Amount (USD)').value, '45.60');
+    assert.equal(screen.requests.length, 0);
+
+    get('PickerField', 'To account').onPress();
+    get = screen.render();
+    assert.deepEqual(get('AccountPicker').accounts, [savings, newAccount]);
+    get('AccountPicker').onSelect(newAccount);
+    get('AccountPicker').onClose();
+    screen.render()('Header').onSave();
+    assert.equal(screen.requests[0].input.accountId, 'checking');
+    assert.equal(screen.requests[0].input.destinationAccountId, 'new');
+    assert.equal(screen.requests[0].input.amountCents, 4560);
+  }
 });
 
 test('an edited activity draft keeps its reporting date through a year rollover and profile retry', () => {

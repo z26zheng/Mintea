@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
-import { Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -25,6 +25,7 @@ import { useDraftExit } from '../../components/useDraftExit';
 import { useAuth } from '../../lib/auth';
 import { csvCategoryApproval, reviewedCsvCategories, toggleCsvCategory, type CategoryChoices } from '../../lib/csvCategoryReview';
 import { csvImportDestinationIdentity, csvImportOutcome, type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress } from '../../lib/csvImportChecklist';
+import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { useInlineFocus } from '../../lib/useInlineFocus';
 import { useReportingDate } from '../../lib/useReportingDate';
@@ -92,6 +93,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   client: MinteaClient; readerId: string; householdId: string; today: string; profileUnavailable: boolean; retryProfile: () => void;
 }) {
   const router = useRouter();
+  const openModal = useRouteModal();
   const dismiss = useDismiss('/(tabs)/settings');
   const queryClient = useQueryClient();
   const accounts = useQuery({ ...accountsQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
@@ -117,6 +119,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const [reviewRevision, setReviewRevision] = useState(0);
   const activeRequest = useRef(false);
   const fileRevision = useRef(0);
+  const manualAccountTrigger = useRef<View>(null);
+  const destinationTrigger = useRef<View>(null);
   const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker'>();
   const { width, fontScale } = useWindowDimensions();
   // Three equal desktop columns have less room than a wide phone.
@@ -287,6 +291,13 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     dismiss,
     message: 'Your CSV mapping and review choices for this import will be lost.',
   });
+  const accountEditorBlocked = exitBusy || profileUnavailable || Boolean(exit.confirmation);
+
+  function addManualAccount() {
+    if (activeRequest.current || accountEditorBlocked) return;
+    if (Platform.OS !== 'web') Keyboard.dismiss();
+    openModal('/account/new', manualAccountTrigger.current, () => destinationTrigger.current);
+  }
 
   function recordMapping(sourceKey: string | undefined, destination: CsvImportDestination, outcome?: CsvImportOutcome) {
     if (sourceKey !== undefined) setMappings((current) => new Map(current).set(sourceKey, { destination, outcome }));
@@ -499,10 +510,18 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   ) : destinations.setup ? (
                     <>
                       <Text className={detailText}>{ACTIVITY_SETUP_HELP[destinations.setup]}</Text>
-                      <Button label="Add manual account" variant="secondary" onPress={() => router.push('/account/new')} />
+                      <Button ref={manualAccountTrigger} label="Add manual account" variant="secondary"
+                        onPress={addManualAccount} disabled={accountEditorBlocked} />
                     </>
                   ) : (
-                    <Button label={selected ? 'Change account' : 'Choose account'} variant="secondary" onPress={() => setPickingAccount(true)} disabled={busy} />
+                    <View className="flex-row flex-wrap items-center gap-2">
+                      <Button ref={destinationTrigger} label={selected ? 'Change account' : 'Choose account'} variant="secondary"
+                        onPress={() => setPickingAccount(true)} disabled={busy} />
+                      {importable.length > 0 ? (
+                        <Button ref={manualAccountTrigger} label="Add manual account" variant="ghost"
+                          onPress={addManualAccount} disabled={accountEditorBlocked} />
+                      ) : null}
+                    </View>
                   )}
                   {reusableDestination ? <Button label={`Use previous destination: ${reusableDestination.name}`} variant="ghost"
                     disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination)} /> : null}

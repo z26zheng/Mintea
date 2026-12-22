@@ -24,6 +24,7 @@ import { useAuth } from '../../lib/auth';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { BREAKPOINTS } from '../../lib/breakpoints';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
+import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { useTheme } from '../../lib/theme';
 import { AccountPicker } from '../../components/AccountPicker';
@@ -102,6 +103,7 @@ function accountHint(account: AccountRow | undefined) {
 function NewTransaction() {
   const { client, queryViewer } = useAuth();
   const router = useRouter();
+  const openModal = useRouteModal();
   const focused = useIsFocused();
   const scroll = useRef<ScrollView>(null);
   const dismiss = useDismiss('/(tabs)/transactions');
@@ -141,6 +143,7 @@ function NewTransaction() {
   const accountTrigger = useRef<View>(null);
   const destinationTrigger = useRef<View>(null);
   const categoryTrigger = useRef<View>(null);
+  const manualAccountTrigger = useRef<View>(null);
 
   const date = dateOverride ?? draftDay ?? today;
   const isTransfer = kind === 'transfer';
@@ -212,6 +215,7 @@ function NewTransaction() {
     onSave: !recordDisabled && !picker && !create.isSuccess ? submit : undefined,
     message: 'Your unsaved activity will be cleared.',
   });
+  const accountEditorBlocked = busy || Boolean(picker || exit.confirmation);
   const recorded = create.data?.transaction_id;
   const addReceipt = create.variables?.openReceipt;
 
@@ -272,6 +276,12 @@ function NewTransaction() {
     setPicker(next);
   }
 
+  function addManualAccount() {
+    if (!focused || saving.current || accountEditorBlocked) return;
+    if (native) Keyboard.dismiss();
+    openModal('/account/new', manualAccountTrigger.current, () => accountTrigger.current);
+  }
+
   const errorNotice = queryError ? (
     <ErrorNotice message={paused ? 'Reconnect to verify your accounts and reporting settings.'
       : 'Could not verify your accounts and reporting settings.'}
@@ -288,7 +298,7 @@ function NewTransaction() {
               Choose where to record activity
             </Text>
             <Text className="text-base leading-6 text-ink-700 dark:text-ink-300">{ACTIVITY_SETUP_HELP[setup]}</Text>
-            <Button label="Add manual account" onPress={() => router.push('/account/new')} />
+            <Button ref={manualAccountTrigger} label="Add manual account" onPress={addManualAccount} />
             {setup === 'hidden' ? <Button label="Review accounts" variant="secondary"
               onPress={() => router.replace('/(tabs)/accounts')} /> : null}
           </Card>
@@ -350,9 +360,13 @@ function NewTransaction() {
                   {setup ? ACTIVITY_SETUP_HELP[setup] : 'A transfer needs two manual accounts you own in the same currency.'}
                 </Text>
                 <View className="self-start">
-                  <Button label="Add manual account" variant="secondary" onPress={() => router.push('/account/new')} />
+                  <Button ref={manualAccountTrigger} label="Add manual account" variant="secondary"
+                    onPress={addManualAccount} disabled={accountEditorBlocked} />
                 </View>
               </View>
+            ) : isTransfer && transferSources.length > 0 && !queryError ? (
+              <Button ref={manualAccountTrigger} label="Add manual account" variant="ghost" className="self-start"
+                onPress={addManualAccount} disabled={accountEditorBlocked} />
             ) : null}
 
             <Field
@@ -470,6 +484,8 @@ function NewTransaction() {
         visible={picker === 'account' || picker === 'destination'}
         accounts={picker === 'destination' ? transferDestinations : sourceOptions}
         selectedId={picker === 'destination' ? destination?.id ?? null : source?.id ?? null}
+        subtitle={isTransfer ? (picker === 'destination'
+          ? 'Choose the account money went to' : 'Choose the account money came from') : undefined}
         onClose={() => setPicker(null)}
         onSelect={(account) => {
           if (picker === 'destination') setDestinationId(account.id);

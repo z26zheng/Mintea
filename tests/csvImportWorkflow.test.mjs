@@ -45,6 +45,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const destinations = [];
   const focus = [];
   const departures = [];
+  const modalOpeners = [];
   const hardware = new Set();
   const browser = new EventTarget();
   browser.navigation = new EventTarget();
@@ -154,6 +155,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/csvImportChecklist': checklist,
     '../../lib/csvCategoryReview': categoryReview,
+    '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => modalOpeners.push({ href, opener, fallback }) },
     '../../lib/useDismiss': { useDismiss: () => dismiss },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({
       captureOrigin: () => opener,
@@ -172,6 +174,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     destinations,
     focus,
     departures,
+    modalOpeners,
     get guarded() { return !!removeGuard; },
     remove(action) {
       if (removeGuard) removeGuard({ data: { action } });
@@ -255,6 +258,57 @@ test('CSV offers only available two-decimal ledgers, including linked accounts',
   assert.deepEqual(workflow([...unusable, bank, account]).show().accountPicker.accounts, [account, bank]);
   assert.ok(workflow(unusable).show().button('Add manual account'));
   assert.equal(workflow([{ ...account, household_id: 'previous' }]).show().button('Add manual account'), undefined);
+});
+
+test('CSV can open manual account setup without replacing its destination or posting', async () => {
+  for (const os of ['android', 'web']) {
+    const later = { ...account, id: 'new', name: 'New savings' };
+    const accounts = [account];
+    const view = workflow(accounts, statement, undefined, os);
+    await view.show().button('Choose CSV file').onPress();
+    view.show().button('Choose account').onPress();
+    let screen = view.show();
+    assert.equal(screen.accountPicker.visible, true);
+    assert.equal(screen.button('Add manual account').disabled, true);
+    screen.button('Add manual account').onPress();
+    assert.equal(view.modalOpeners.length, 0);
+    screen.accountPicker.onSelect(account);
+    screen.accountPicker.onClose();
+    view.show().control('mdy').onChange('mdy');
+    view.show().control('positive-inflow').onChange('positive-inflow');
+
+    screen = view.show();
+    const trigger = {};
+    const fallback = {};
+    screen.button('Add manual account').ref.current = trigger;
+    screen.button('Change account').ref.current = fallback;
+    assert.equal(screen.button('Add manual account').variant, 'ghost');
+    screen.button('Add manual account').onPress();
+    const [modal] = view.modalOpeners;
+    assert.equal(modal.href, '/account/new');
+    assert.equal(modal.opener, trigger);
+    assert.equal(modal.fallback(), fallback);
+    assert.equal(view.guarded, true);
+    assert.equal(view.requests.length, 0);
+
+    accounts.push(later);
+    screen = view.show();
+    assert.equal(screen.section('Statement CSV').detail, 'travel.csv');
+    assert.equal(screen.section('Destination account').detail, 'Travel checking · USD');
+    assert.equal(screen.control('mdy').value, 'mdy');
+    assert.equal(screen.control('positive-inflow').value, 'positive-inflow');
+    assert.equal(screen.accountPicker.selectedId, account.id);
+    assert.equal(view.requests.length, 0);
+    screen.button('Change account').onPress();
+    screen = view.show();
+    assert.deepEqual(screen.accountPicker.accounts, [later, account]);
+    screen.accountPicker.onSelect(later);
+    screen.accountPicker.onClose();
+    view.show().button('Preview import').onPress();
+    assert.equal(view.requests[0].input.accountId, later.id);
+    assert.equal(view.requests[0].input.rows[0].date, '2026-03-04');
+    assert.equal(view.requests[0].approval, undefined);
+  }
 });
 
 test('review asks for an ambiguous date and can revisit possible matches after importing the confirmed rows', async () => {
