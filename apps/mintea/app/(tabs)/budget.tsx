@@ -3,7 +3,7 @@ import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, TextInput, Vi
 import { Switch } from '../../components/Switch';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   BUDGET_CURRENCY,
@@ -105,6 +105,11 @@ const CATEGORY_FILTERS: { value: CategoryFilter; label: string }[] = [
 
 type IrregularEditor = { month: string; category: CategoryRow; target?: BudgetIrregularTargetRow; newScheduleMonth?: string };
 
+function budgetMonthFromLink(value: string | string[] | undefined) {
+  if (typeof value !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])(?:-01)?$/.test(value) || value.slice(0, 4) < '1900') return null;
+  return `${value.slice(0, 7)}-01`;
+}
+
 function BudgetCalendar() {
   const { client, session } = useAuth();
   const focused = useIsFocused();
@@ -121,22 +126,30 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
   const queryClient = useQueryClient();
   const router = useRouter();
-  const { fromOverview, fromBudgetAlert, targetId, categoryId, dueOn } = useLocalSearchParams<{
-    fromOverview?: string; fromBudgetAlert?: string; targetId?: string; categoryId?: string; dueOn?: string;
+  const params = useLocalSearchParams<{
+    month?: string | string[]; fromOverview?: string; fromBudgetAlert?: string; targetId?: string; categoryId?: string; dueOn?: string;
   }>();
+  const navigation = useNavigation<{ setParams(next: Partial<typeof params>): void }>();
+  const { month: monthParam, fromOverview, fromBudgetAlert, targetId, categoryId, dueOn } = params;
   const hasReminderLink = fromBudgetAlert !== undefined;
+  const openingOverview = fromOverview === '1' && !hasReminderLink;
   const reminderLink = useMemo(() => fromBudgetAlert === '1'
     ? parseBudgetReminderTarget({ targetId, categoryId, dueOn }) : null, [fromBudgetAlert, targetId, categoryId, dueOn]);
   const { colors } = useTheme();
   const { isLarge } = useBreakpoint();
-  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const householdId = profile.data.household_id;
+  const today = useReportingDate(profile.data.timezone);
+  const currentMonth = today.slice(0, 7) + '-01';
+  const linkedMonth = budgetMonthFromLink(monthParam);
+  const requestedMonth = openingOverview ? currentMonth : linkedMonth ?? currentMonth;
+  const [retainedMonth, setRetainedMonth] = useState(requestedMonth);
   const [editor, setEditor] = useState<PlanEditor | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [picker, setPicker] = useState<BudgetBucket | null>(null);
   const [filter, setFilter] = useState<CategoryFilter>('all');
   const [panel, setPanel] = useState<'categories' | 'targets' | 'tags'>('categories');
   const [targetView, setTargetView] = useState<'month' | 'upcoming'>('month');
-  const [selectedTargetId, setSelectedTargetId] = useState<string>();
+  const [selectedTarget, setSelectedTarget] = useState<{ id: string; month: string }>();
   const [reminderFocus, setReminderFocus] = useState(0);
   const [reminderError, setReminderError] = useState<string>();
   const childDrafts = useRef(new Set<string>());
@@ -179,24 +192,34 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const latestLimitId = useId();
   const { handoff, didDismiss, dismissing } = useBudgetDialogHandoff();
 
-  useEffect(() => {
-    if (fromOverview !== '1' || hasReminderLink || editor || targetEditor || capEditor || copyMonth || resetMonth || picker || weeklyEditor || savingsRequest) return;
-    setSelectedMonth(null);
-    setPanel('categories');
-    setTargetView('month');
-    setSelectedTargetId(undefined);
-    setFilter('all');
-    setExpandedId(null);
-    setShowOutside(false);
-    setMenu(null);
+  // A browser history entry or household date change can arrive while a dialog
+  // is open. Keep the displayed month and its month-keyed drafts together.
+  const editing = Boolean(editor || picker || targetEditor || capEditor || copyMonth || resetMonth ||
+    weeklyEditor || savingsRequest || menu || dismissing || childDraftOpen);
+  const month = editing ? retainedMonth : requestedMonth;
+  const selectedTargetId = selectedTarget?.month === month ? selectedTarget.id : undefined;
+  const resetMonthView = useCallback(() => {
     setNotice(null);
-    router.setParams({ fromOverview: undefined });
-  }, [fromOverview, hasReminderLink, editor, targetEditor, capEditor, copyMonth, resetMonth, picker, router, weeklyEditor, savingsRequest]);
+    setExpandedId(null);
+    setFilter('all');
+    setShowOutside(false);
+    setTargetView('month');
+    setReminderError(undefined);
+  }, []);
+  if (month !== retainedMonth) {
+    setRetainedMonth(month);
+    resetMonthView();
+    if (selectedTarget?.month !== month) setSelectedTarget(undefined);
+  }
 
-  const householdId = profile.data.household_id;
-  const today = useReportingDate(profile.data.timezone);
-  const currentMonth = today.slice(0, 7) + '-01';
-  const month = selectedMonth ?? currentMonth;
+  useEffect(() => {
+    if (!openingOverview || !focused || !calendarReady || editing) return;
+    setPanel('categories');
+    setSelectedTarget(undefined);
+    resetMonthView();
+    navigation.setParams({ fromOverview: undefined, month: undefined });
+  }, [openingOverview, focused, calendarReady, editing, navigation, resetMonthView]);
+
   const purchaseExpanded = purchaseMonth === month && month === currentMonth;
   const viewerId = session?.user.id;
   const savingsScope = viewerId && profile.data?.id === viewerId && householdId ? `${viewerId}:${householdId}` : null;
@@ -339,17 +362,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const limitBusy = changing || editor?.revision === 'loading';
 
   const goToMonth = useCallback((next: string) => {
-    setSelectedMonth(next === currentMonth ? null : next);
-    setNotice(null);
-    setExpandedId(null);
-    setPicker(null);
-    setFilter('all');
-    setShowOutside(false);
-    setWeeklyEditor(null);
-    setTargetView('month');
-    setSelectedTargetId(undefined);
-    setReminderError(undefined);
-  }, [currentMonth]);
+    const selected = budgetMonthFromLink(next);
+    if (selected) navigation.setParams({ month: selected === currentMonth ? undefined : selected.slice(0, 7) });
+  }, [currentMonth, navigation]);
 
   function editPlan(category: CategoryRow, plan?: BudgetCategoryPlanRow, preferred?: MonthlyBudgetBucket) {
     const active = activeTargets.get(category.id);
@@ -370,7 +385,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   function openUpcomingTargets() {
     setPanel('targets');
     setTargetView('upcoming');
-    setSelectedTargetId(undefined);
+    setSelectedTarget(undefined);
     requestAnimationFrame(() => {
       scroll.current?.scrollTo({ y: Math.max(0, planOffset.current - 12), animated: false });
       if (!targetHeading.current) return;
@@ -383,14 +398,14 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const openTargetMonth = useCallback((next: string, target: BudgetIrregularTargetRow) => {
     goToMonth(next);
     setPanel('targets');
-    setSelectedTargetId(target.id);
+    setTargetView('month');
+    setSelectedTarget({ id: target.id, month: next });
   }, [goToMonth]);
 
-  const budgetBusy = Boolean(changing || editor || picker || targetEditor || capEditor || copyMonth || resetMonth ||
-    weeklyEditor || savingsRequest || menu || dismissing || childDraftOpen);
-  const clearReminderParams = useCallback(() => router.setParams({
+  const budgetBusy = Boolean(changing || editing);
+  const clearReminderParams = useCallback(() => navigation.setParams({
     fromBudgetAlert: undefined, targetId: undefined, categoryId: undefined, dueOn: undefined, fromOverview: undefined,
-  }), [router]);
+  }), [navigation]);
   const openReminderTarget = useCallback((target: BudgetIrregularTargetRow) => {
     openTargetMonth(target.due_month, target);
     setReminderFocus((value) => value + 1);
@@ -555,7 +570,13 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
               <Text accessibilityRole="header" aria-level={1} className="text-[30px] font-semibold leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Budget</Text>
               <Text className={muted}>Posted spending · USD</Text>
             </View>
-            <BudgetMonthNavigation month={month} currentMonth={currentMonth} disabled={changing || profile.isPending} onPick={goToMonth} />
+            <BudgetMonthNavigation month={month} currentMonth={currentMonth} disabled={budgetBusy || profile.isPending}
+              onPick={(next) => {
+                if (budgetBusy) return;
+                setSelectedTarget(undefined);
+                resetMonthView();
+                goToMonth(next);
+              }} />
           </View>
 
           {reportCurrencies.length > 0 && month <= currentMonth ? (
@@ -615,7 +636,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
               <View onLayout={({ nativeEvent }) => { planOffset.current = nativeEvent.layout.y; }} className="gap-3 lg:flex-row lg:items-start lg:gap-4">
                 <Card key="plan" className="min-w-0 overflow-hidden rounded-[22px] lg:flex-[1.8]">
                   <BudgetPlanToolbar panel={panel} changing={changing}
-                    onPanel={(value) => { setPanel(value); setSelectedTargetId(undefined); }}
+                    onPanel={(value) => { setPanel(value); setSelectedTarget(undefined); }}
                     filter={CATEGORY_FILTERS.find(({ value }) => filter === value)?.label ?? 'All'}
                     onFilter={groupedRows.length ? () => setMenu('filter') : undefined}
                     onOptions={() => setMenu('options')} />
@@ -634,7 +655,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
                           onPress={() => setPicker('irregular')} /> : null}
                       </View>
                       <SegmentedControl options={[{ value: 'month', label: 'Selected month' }, { value: 'upcoming', label: 'Upcoming' }]}
-                        value={targetView} onChange={(value) => { setTargetView(value); setSelectedTargetId(undefined); }} />
+                        value={targetView} onChange={(value) => { setTargetView(value); setSelectedTarget(undefined); }} />
                       {targets.isPaused && targets.isPending ? <Text className={muted}>Reconnect to load your targets.</Text>
                         : targets.isPending ? <Skeleton className="h-28" rounded="xl" /> : targets.isError ? (
                         <ErrorNotice message="Could not load irregular targets." onRetry={() => { void targets.refetch(); }} />

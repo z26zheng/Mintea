@@ -2040,6 +2040,22 @@ test('Budget category search keeps group context and skips decorative emoji', ()
   assert.deepEqual(selected, ['tax']);
 });
 
+test('Budget month arrows cross the year boundary and the picker can return to the household’s current month', () => {
+  const view = budgetView('BudgetMonthNavigation', { '../../lib/breakpoints': { useBreakpoint: () => ({ width: 800 }) },
+    '@mintea/core': budget });
+  const picks = [];
+  const currentMonth = '2026-11-01';
+  const render = (month) => view.render({ month, currentMonth, disabled: false, onPick: (value) => picks.push(value) });
+  render('2026-12-01');
+  view.buttons.get('Previous month').onPress();
+  view.buttons.get('Next month').onPress();
+  const open = [...view.buttons].find(([label]) => label.startsWith('Choose a month'));
+  open[1].onPress();
+  render('2026-12-01');
+  view.buttons.get('Go to current month').onPress();
+  assert.deepEqual(picks, ['2026-11-01', '2027-01-01', currentMonth]);
+});
+
 test('a covered private draft remains registered, hides its balance, and resumes with the same input', () => {
   const view = fundingView();
   const changes = [];

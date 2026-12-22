@@ -23,6 +23,10 @@ const query = (name) => (...args) => ({ queryKey: [name, ...args] });
 
 function screen(name, limitStore) {
   let online = true;
+  let observedInstant = instant;
+  let params = { section: 'cashflow' };
+  const paramChanges = [];
+  const navigation = { setParams(change) { paramChanges.push(change); params = { ...params, ...change }; } };
   let budgetResults = {};
   const purchasePreviews = [];
   const purchaseReveals = [];
@@ -37,6 +41,7 @@ function screen(name, limitStore) {
   const queries = [];
   const queryOptions = new Map();
   const plans = [];
+  const reminders = [];
   const state = [];
   const limitControls = new Map();
   let slot;
@@ -45,7 +50,7 @@ function screen(name, limitStore) {
     Screen: pass, Loading: ({ label }) => label, ErrorNotice: ({ message }) => message,
     Card: pass, Button: (props) => { limitControls.set(props.label, props); return null; },
     Field: (props) => { limitControls.set(props.label, props); return null; },
-    IconButton: empty, IconBadge: empty, DecorativeIcon: empty, EmptyState: empty, Money: empty, Skeleton: empty,
+    IconButton: empty, IconBadge: empty, DecorativeIcon: empty, EmptyState: empty, Money: empty, SegmentedControl: empty, Skeleton: empty,
   };
   const module = {
     ...(limitStore ? { react: {
@@ -69,7 +74,7 @@ function screen(name, limitStore) {
     'react-native-safe-area-context': { SafeAreaView: pass },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     'expo-router': { useIsFocused: () => true, useFocusEffect: noop,
-      useRouter: () => ({}), useLocalSearchParams: () => ({ section: 'cashflow' }) },
+      useRouter: () => navigation, useLocalSearchParams: () => params, useNavigation: () => navigation },
     '@tanstack/react-query': {
       onlineManager: { subscribe: () => noop, isOnline: () => online },
       useQueryClient: () => limitStore ?? {},
@@ -116,7 +121,7 @@ function screen(name, limitStore) {
     '../../lib/useReportingDate': {
       reportingProfileRefresh: (active) => active ? { refetchOnReconnect: 'always', refetchOnWindowFocus: 'always' } : {},
       useReportingDate(timezone) {
-        const date = tryToIsoDateInTimeZone(instant, timezone);
+        const date = tryToIsoDateInTimeZone(observedInstant, timezone);
         dates.push({ timezone, date });
         return date;
       },
@@ -131,14 +136,15 @@ function screen(name, limitStore) {
       BudgetTools: (props) => { purchasePreviews.push(props); return null; },
     },
     '../../components/budget/BudgetWeeklyPace': { BudgetWeeklyPace: empty },
+    '../../components/budget/BudgetIrregularTargets': { BudgetIrregularTargets: (props) => { limitControls.set('targets', props); return null; } },
     '../../components/budget/BudgetSpendingRow': {
       BudgetSpendingRow: (props) => { limitControls.set(props.label, props); return null; },
     },
-    '../../components/budget/BudgetDialog': { BudgetDialog: pass },
+    '../../components/budget/BudgetDialog': { BudgetDialog: (props) => { limitControls.set('dialog', props); return props.children; } },
     '../../components/Switch': { Switch: empty },
     '../../components/DialogFocusReturn': { DialogFocusReturn: empty },
     '../../components/budget/budgetStarter': { showBudgetStarter: () => false },
-    '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff: noop },
+    '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff: (props) => reminders.push(props) },
     '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({}) },
     '../../components/planning/usePlanAccounts': {
       usePlanProfile: () => ({ userId: viewer, profile: currentProfile() }),
@@ -191,6 +197,9 @@ function screen(name, limitStore) {
   const exports = load(`app/(tabs)/${name}`, (key) => module[key] ?? (key.startsWith('.') ? {} : require(key)));
   return {
     activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews, purchaseReveals, siblingKeys, limitControls,
+    paramChanges, reminders,
+    setParams(value) { params = value; },
+    setInstant(value) { observedInstant = new Date(value); },
     setBudgetResults(results) { budgetResults = results; },
     setOnline(value) { online = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
@@ -379,7 +388,7 @@ function sharedLimitFixture() {
   render();
   control(category.name).onEdit();
   render();
-  return { month, plan, writes, reads, invalidations, control, render,
+  return { month, plan, writes, reads, invalidations, control, render, view,
     changePlan(value) { current = value; },
     failReads(value) { readError = value; },
   };
@@ -435,4 +444,75 @@ test('Budget stops offering removal when the latest shared limit has already bee
   assert.match(render(), /This category no longer has a shared limit/);
   assert.equal(control('Remove limit'), undefined);
   assert.deepEqual(writes, [{ id: plan.id, revision: plan.updated_at }]);
+});
+
+test('Budget uses only valid linked months after verifying the signed-in household calendar', () => {
+  const view = screen('budget');
+  const verified = { isSuccess: true, data: reader };
+  view.setParams({ month: '2026-02' });
+  assert.match(view.render(), /Checking your household calendar/);
+  assert.deepEqual(view.spending, []);
+  assert.match(view.render(verified), /Budget month 2026-02-01/);
+  assert.deepEqual(view.spending.at(-1), { month: '2026-02-01', date: '2026-12-31', household: 'home' });
+  view.setParams({ month: '2027-01-01' });
+  const other = { id: 'other', household_id: 'other-home', timezone: 'Pacific/Auckland' };
+  assert.match(view.render({ isSuccess: true, data: other }, other.id), /Budget month 2027-01-01/);
+  assert.deepEqual(view.spending.at(-1), { month: '2027-01-01', date: '2027-01-01', household: 'other-home' });
+
+  for (const month of [undefined, '', '2026-1', '2026-00', '2026-13', '2026-02-28', '1899-01', '10000-01', ['2026-01', '2026-02']]) {
+    view.setParams({ month });
+    assert.match(view.render(verified), /Budget month 2026-12-01/, String(month));
+  }
+});
+
+test('Budget month controls store just the month, and an unpinned month follows household rollover', () => {
+  const view = screen('budget', {});
+  const render = () => view.render({ isSuccess: true, data: reader });
+  const pick = (month) => view.limitControls.get('month navigation').onPick(month);
+  assert.match(render(), /Budget month 2026-12-01/);
+  pick('2026-11-01');
+  assert.deepEqual(view.paramChanges.at(-1), { month: '2026-11' });
+  assert.match(render(), /Budget month 2026-11-01/);
+  pick('2026-12-01');
+  assert.deepEqual(view.paramChanges.at(-1), { month: undefined });
+  assert.match(render(), /Budget month 2026-12-01/);
+  view.setInstant('2027-01-01T08:00:00Z');
+  assert.match(render(), /Budget month 2027-01-01/);
+
+  view.setParams({ month: '2026-12' });
+  assert.match(render(), /Budget month 2026-12-01/);
+  view.setInstant('2027-02-01T08:00:00Z');
+  assert.match(render(), /Budget month 2026-12-01/);
+
+  view.setParams({ month: '2026-12', fromOverview: '1' });
+  assert.match(render(), /Budget month 2027-02-01/);
+});
+
+test('Budget defers history navigation until the old month’s limit editor closes', () => {
+  const { view, control, render } = sharedLimitFixture();
+  control('Monthly limit (USD)').onChangeText('51.42');
+  view.setParams({ month: '2026-10' });
+  assert.match(render(), /Budget month 2026-11-01/);
+  assert.equal(control('month navigation').disabled, true);
+  assert.equal(control('Monthly limit (USD)').value, '51.42');
+  assert.equal(control('dialog').subtitle, '2026-11-01');
+  assert.equal(view.reminders.at(-1).blocked, true);
+  control('dialog').close();
+  assert.match(render(), /Budget month 2026-10-01/);
+});
+
+test('a verified Budget reminder updates the linked month without retaining its transient URL params', () => {
+  const view = screen('budget', {});
+  const render = () => view.render({ isSuccess: true, data: reader });
+  view.setParams({ month: '2026-10', fromBudgetAlert: '1' });
+  render();
+  const reminder = view.reminders.at(-1);
+  reminder.open({ id: 'target', due_month: '2027-04-01' });
+  reminder.clear();
+  assert.match(render(), /Budget month 2027-04-01/);
+  assert.equal(view.limitControls.get('targets').selectedTargetId, 'target');
+  assert.deepEqual(view.paramChanges, [
+    { month: '2027-04' },
+    { fromBudgetAlert: undefined, targetId: undefined, categoryId: undefined, dueOn: undefined, fromOverview: undefined },
+  ]);
 });
