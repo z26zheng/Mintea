@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addBillDays, annualSubscriptionReviewKey, billScheduleDates, buildRecurringWorkspace, collectBillPayments, reviewOverdueBills, subscriptionAmountEvidence, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
+import { addBillDays, annualSubscriptionReviewKey, billScheduleDates, buildRecurringWorkspace, collectBillPayments, previewBillSchedule, reviewOverdueBills, subscriptionAmountEvidence, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
 import { billCalendarFile, calendarReminders } from '../packages/core/src/domain/billCalendar.ts';
 import { buildBillDueAlerts } from '../packages/core/src/domain/notifications.ts';
 import { toIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
@@ -56,6 +56,42 @@ test('explicit month anchors retain the first date, clip shorter months, and rec
   assert.deepEqual(billScheduleDates({ ...feb, cadence: 'quarterly', anchor_date: '2026-11-29', month_anchor_day: 30 }, {
     start: '2026-11-01', end: '2027-06-01',
   }), ['2026-11-29', '2027-02-28', '2027-05-30']);
+});
+
+test('a draft shows the actual first twelve months after a trial, including 53 weekly or 27 biweekly charges', () => {
+  const draft = plan({ anchor_date: '2027-01-01', cadence: 'weekly', amount_cents: 999 });
+  const preview = previewBillSchedule(draft, TODAY);
+  assert.equal(preview.start, '2027-01-01');
+  assert.equal(preview.end, '2027-12-31');
+  assert.equal(preview.dates.length, 53);
+  assert.equal(preview.dates.at(-1), '2027-12-31');
+  assert.equal(preview.amountCents, 52947);
+  assert.equal(previewBillSchedule({ ...draft, cadence: 'biweekly' }, TODAY).amountCents, 26973);
+  assert.equal(previewBillSchedule({ ...draft, cadence: 'monthly' }, TODAY).amountCents, 11988);
+  assert.equal(previewBillSchedule({ ...draft, cadence: 'quarterly' }, TODAY).amountCents, 3996);
+});
+
+test('a past anchor keeps the saved date rule and matches the unpaid subscription calendar', () => {
+  const bill = plan({ classification: 'subscription', anchor_date: '2026-02-28', month_anchor_day: 31 });
+  const preview = previewBillSchedule(bill, TODAY);
+  const current = workspace({ plans: [bill] });
+  const agenda = subscriptionReviewAgenda(current.bills, current.events, TODAY, true);
+  assert.equal(preview.start, TODAY);
+  assert.equal(preview.end, '2027-12-20');
+  assert.deepEqual(preview.dates.slice(0, 4), ['2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31']);
+  assert.deepEqual(preview.dates, agenda.upcoming.map(({ date }) => date));
+  assert.equal(preview.amountCents, agenda.totals[0].amountCents);
+  const leap = previewBillSchedule(plan({ cadence: 'annual', anchor_date: '2028-02-29' }), TODAY);
+  assert.deepEqual(leap.dates, ['2028-02-29']);
+  assert.equal(leap.end, '2029-02-27');
+});
+
+test('incomplete, one-time and out-of-range drafts never display an annual cost', () => {
+  for (const edit of [
+    { cadence: 'once' }, { anchor_date: '2026-02-29' }, { anchor_date: '2026-11-' },
+    { anchor_date: '9999-01-01' }, { amount_cents: 0 }, { amount_cents: 1.5 }, { amount_cents: 1_000_000_000_001 },
+  ]) assert.equal(previewBillSchedule(plan(edit), TODAY), null);
+  assert.equal(previewBillSchedule(plan(), 'not a date'), null);
 });
 
 test('moving and skipping one due date leaves later dates on the original schedule', () => {

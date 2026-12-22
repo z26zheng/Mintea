@@ -917,7 +917,7 @@ export default function Bills() {
         {dialog?.kind === 'schedule' ? (
           <BillEditor key={`${dialog.id ?? dialog.input.source_payment_id ?? 'manual'}:${dialog.editedAt ?? dialog.draftVersion ?? ''}`} title={dialog.title}
             initial={dialog.input} accounts={data?.accounts ?? []} today={today ?? dialog.input.anchor_date} saving={recurring.isSaving}
-            visible={canShowDialog} stale={staleSchedule} reviewingEstimate={Boolean(source)}
+            visible={canShowDialog} stale={staleSchedule} creating={!dialog.id} reviewingEstimate={Boolean(source)}
             error={recurring.saveError?.message ?? null} onClose={closeDialog}
             onReload={latestSchedule ? () => openDialog({ ...dialog, editedAt: latestSchedule.updated_at, input: editablePlan(latestSchedule),
               title: latestSchedule.classification === 'subscription' ? 'Edit subscription' : 'Edit bill' })

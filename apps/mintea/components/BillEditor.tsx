@@ -1,9 +1,14 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import {
+  SUBSCRIPTION_REVIEW_DAYS,
+  formatFullDate,
+  formatMoney,
+  formatMonthLabel,
   isCalendarBillCadence,
   isValidIsoDate,
   parseMoney,
+  previewBillSchedule,
   type AccountRow,
   type BillCadence,
   type BillPlanInput,
@@ -13,6 +18,7 @@ import { AccountPicker } from './AccountPicker';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { BillDateInput } from './BillDateInput';
 import { BILL_CADENCE_LABELS } from './RecurringBills';
+import { Switch } from './Switch';
 import { Button, ErrorNotice, Field } from './ui';
 
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -37,6 +43,7 @@ export function BillEditor({
   error,
   visible,
   stale,
+  creating = false,
   reviewingEstimate = false,
   onReload,
   onClose,
@@ -50,6 +57,7 @@ export function BillEditor({
   error: string | null;
   visible: boolean;
   stale: boolean;
+  creating?: boolean;
   reviewingEstimate?: boolean;
   onReload?: () => void;
   onClose: () => void;
@@ -60,6 +68,7 @@ export function BillEditor({
   const [amount, setAmount] = useState(initialAmount);
   const [attempted, setAttempted] = useState(false);
   const [currencyTouched, setCurrencyTouched] = useState(false);
+  const [flagRenewals, setFlagRenewals] = useState(false);
   const [selectAccount, setSelectAccount] = useState(false);
   const [reloadAsked, setReloadAsked] = useState(false);
   const [discardAsked, setDiscardAsked] = useState(false);
@@ -77,11 +86,14 @@ export function BillEditor({
   const validAmount = parsedAmount !== null && parsedAmount > 0 && parsedAmount <= 1_000_000_000_000;
   const validCurrency = /^[A-Z]{3}$/.test(currency);
   const validDate = isValidIsoDate(draft.anchor_date) && draft.anchor_date >= '1900-01-01';
+  const preview = creating && !stale && validDate && validCurrency && validAmount
+    ? previewBillSchedule({ ...draft, amount_cents: parsedAmount }, today) : null;
+  const optIn = creating && subscription && draft.cadence !== 'once' && flagRenewals;
   const account = accounts.find(({ id }) => id === draft.account_id);
   const savedMonthDay = initial.month_anchor_day;
   const monthChoices = [{ value: null, label: 'Same day as first payment' }, { value: 31, label: 'Last day of the month' }];
   if (savedMonthDay && savedMonthDay !== 31) monthChoices.splice(1, 0, { value: savedMonthDay, label: `Day ${savedMonthDay}` });
-  const dirty = draft.name !== initial.name || amount !== initialAmount || draft.currency !== initial.currency ||
+  const dirty = optIn || draft.name !== initial.name || amount !== initialAmount || draft.currency !== initial.currency ||
     draft.anchor_date !== initial.anchor_date || draft.cadence !== initial.cadence || draft.account_id !== initial.account_id ||
     (draft.month_anchor_day ?? null) !== (initial.month_anchor_day ?? null) ||
     (draft.classification ?? 'bill') !== (initial.classification ?? 'bill');
@@ -93,7 +105,7 @@ export function BillEditor({
     if (!validAmount) { amountInput.current?.focus(); return; }
     if (!validCurrency) { currencyInput.current?.focus(); return; }
     if (!validDate) return;
-    onSave({ ...draft, name, currency, amount_cents: parsedAmount,
+    onSave({ ...draft, name, currency, amount_cents: parsedAmount, ...(optIn ? { review_renewal: true } : {}),
       month_anchor_day: isCalendarBillCadence(draft.cadence) ? draft.month_anchor_day ?? null : null });
   }
 
@@ -173,6 +185,11 @@ export function BillEditor({
         />
       </View>
 
+      {creating && subscription && !reviewingEstimate ? (
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          On a free trial? Use the regular price and the first date you’ll be charged.
+        </Text>
+      ) : null}
       <BillDateInput
         label={draft.cadence === 'once' ? 'Due date' : 'First due date'}
         value={draft.anchor_date}
@@ -193,10 +210,13 @@ export function BillEditor({
               disabled={saving}
               aria-checked={draft.cadence === value}
               key={value}
-              onPress={() => setDraft((state) => ({
-                ...state, cadence: value,
-                classification: value === 'once' ? 'bill' : state.classification,
-              }))}
+              onPress={() => {
+                if (value === 'once') setFlagRenewals(false);
+                setDraft((state) => ({
+                  ...state, cadence: value,
+                  classification: value === 'once' ? 'bill' : state.classification,
+                }));
+              }}
               className={`${BUTTON_SURFACE} ${FOCUS} ${draft.cadence === value
                 ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950'
                 : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
@@ -240,7 +260,10 @@ export function BillEditor({
                   disabled={saving}
                   aria-checked={selected}
                   className={`${BUTTON_SURFACE} ${FOCUS} ${selected ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950' : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
-                  onPress={() => setDraft((current) => ({ ...current, classification }))}>
+                  onPress={() => {
+                    if (classification === 'bill') setFlagRenewals(false);
+                    setDraft((current) => ({ ...current, classification }));
+                  }}>
                   <Text className="text-sm font-medium text-ink-800 dark:text-ink-100">
                     {classification === 'bill' ? 'Bill' : 'Subscription'}
                   </Text>
@@ -248,6 +271,22 @@ export function BillEditor({
               );
             })}
           </View>
+        </View>
+      ) : null}
+
+      {preview ? (
+        <SchedulePreview preview={preview} currency={currency} />
+      ) : null}
+      {creating && subscription ? (
+        <View className="flex-row items-center gap-3">
+          <View className="min-w-0 flex-1 gap-1">
+            <Text className="text-sm font-semibold text-ink-900 dark:text-ink-100">Flag upcoming renewals</Text>
+            <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+              Bills flags this subscription {SUBSCRIPTION_REVIEW_DAYS} days before each charge. Check the provider’s cancellation deadline.
+            </Text>
+          </View>
+          <Switch accessibilityLabel={`Flag renewals in Bills ${SUBSCRIPTION_REVIEW_DAYS} days before each charge`}
+            value={flagRenewals} disabled={saving || stale} onValueChange={setFlagRenewals} />
         </View>
       ) : null}
 
@@ -294,5 +333,51 @@ export function BillEditor({
         }}
       />
     </BillDialog>
+  );
+}
+
+function SchedulePreview({ preview, currency }: {
+  preview: NonNullable<ReturnType<typeof previewBillSchedule>>;
+  currency: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const { dates, amountCents, rateCents, start, end } = preview;
+  const count = dates.length;
+  const months = new Map<string, number[]>();
+  if (expanded) {
+    for (const date of dates) {
+      const month = date.slice(0, 7);
+      const days = months.get(month) ?? [];
+      days.push(Number(date.slice(8)));
+      months.set(month, days);
+    }
+  }
+  return (
+    <View className="gap-1 rounded-2xl bg-mint-50 px-4 py-3 dark:bg-mint-950">
+      <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">12-month estimate</Text>
+      <Text className="text-2xl font-semibold tabular-nums tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]"
+        aria-live="polite" accessibilityLiveRegion="polite">
+        {formatMoney(amountCents, { currency })}
+      </Text>
+      <Text className="text-sm leading-5 text-ink-800 dark:text-ink-200">
+        {count} {count === 1 ? 'charge' : 'charges'} at {formatMoney(rateCents, { currency })} · {formatFullDate(start)} – {formatFullDate(end)}
+      </Text>
+      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Includes all scheduled charges, even if you’ve already paid.</Text>
+      {count ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}
+          onPress={() => setExpanded((current) => !current)}
+          className={`min-h-11 self-start justify-center rounded-lg px-1 ${FOCUS}`}>
+          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">
+            {expanded ? 'Hide charge dates' : 'Show charge dates'}
+          </Text>
+        </Pressable>
+      ) : null}
+      {[...months].map(([month, days]) => (
+        <View key={month} className="flex-row flex-wrap justify-between gap-x-3 border-t border-mint-200 py-2 dark:border-mint-800">
+          <Text className="text-sm text-ink-800 dark:text-ink-200">{formatMonthLabel(month)}</Text>
+          <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-100">{days.join(', ')}</Text>
+        </View>
+      ))}
+    </View>
   );
 }

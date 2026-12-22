@@ -12,7 +12,7 @@ import { formatFullDate, formatMonthLabel, formatShortDate, isValidIsoDate, repo
 import * as notificationInbox from '../packages/core/src/domain/notificationInbox.ts';
 import { countUnreadNotifications, isBudgetReminderKind } from '../packages/core/src/domain/notifications.ts';
 import { formatMoney, parseMoney } from '../packages/core/src/domain/money.ts';
-import { addBillMonths, isCalendarBillCadence, subscriptionPriceChange } from '../packages/core/src/domain/recurring.ts';
+import { addBillMonths, isCalendarBillCadence, previewBillSchedule, SUBSCRIPTION_REVIEW_DAYS, subscriptionPriceChange } from '../packages/core/src/domain/recurring.ts';
 import { cardStatementFundingAccounts, isCardStatementPlan } from '../packages/core/src/domain/cardStatements.ts';
 import { isManualAccountCurrency, manualAccountAmountInput } from '../packages/core/src/domain/manualAccounts.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
@@ -108,6 +108,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
       Field: (props) => { fields.set(props.label, props); return null; },
     },
     './BudgetDialog': { BudgetDialog: (props) => { dialog = props; return props.children; } },
+    './Switch': { Switch: (props) => { fields.set(props.accessibilityLabel, props); return null; } },
     './BudgetMonthNavigation': { budgetMonthLabel: (month) => month },
     './weeklyBudgetReview': { budgetWeekLabel: (start, end) => `${start} – ${end}` },
     ...overrides,
@@ -882,6 +883,53 @@ test('opening repeating payments allows transaction inspection and a subscriptio
   view.render({ ...props, onTrackSubscription: undefined });
   assert.ok(view.buttons.has('Hide estimate'));
   assert.ok(view.buttons.has('Track bill'));
+});
+
+test('the first paid date sets the estimate and renewal review is opt-in on new subscriptions only', () => {
+  const saves = [];
+  const toggle = 'Flag renewals in Bills 14 days before each charge';
+  let view;
+  view = budgetView('BillEditor', {
+    '@mintea/core': { isCalendarBillCadence, isValidIsoDate, parseMoney, previewBillSchedule,
+      SUBSCRIPTION_REVIEW_DAYS, formatMoney, formatFullDate, formatMonthLabel },
+    '../lib/formKeyboard': frenchKeyboard,
+    './AccountPicker': { AccountPicker: empty }, './budget/BudgetDialog': { BudgetDialog: pass },
+    './BillDateInput': { BillDateInput: (props) => { view.fields.set(props.label, props); return null; } },
+    './RecurringBills': { BILL_CADENCE_LABELS: { monthly: 'Monthly', weekly: 'Weekly', once: 'One time' } },
+    './ui': { Button: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
+      Field: (props) => { view.fields.set(props.label, props); return null; }, ErrorNotice: empty },
+  }, 'BillEditor', '../apps/mintea/components/');
+  const initial = { name: 'Stream', currency: 'USD', amount_cents: 999, classification: 'subscription',
+    cadence: 'weekly', anchor_date: '2027-01-01', account_id: null, source_payment_id: null, evidence_ids: [], state: 'tracked' };
+  const props = { initial, creating: true, accounts: [], today: '2026-12-21', visible: true, onSave: (draft) => saves.push(draft) };
+  assert.match(view.render(props), /free trial.*12-month estimate.*\$529\.47.*53 charges/);
+  assert.equal(view.fields.get(toggle).value, false);
+  view.buttons.get('Show charge dates').onPress();
+  assert.match(view.render(props), /Jan 2027.*1, 8, 15, 22, 29.*Dec 2027.*3, 10, 17, 24, 31/);
+  view.fields.get('First due date').onChange('2027-02-29');
+  assert.doesNotMatch(view.render(props), /12-month estimate/);
+  view.buttons.get('Save subscription').onPress();
+  assert.deepEqual(saves, []);
+  view.fields.get('First due date').onChange('2027-02-28');
+  view.buttons.get('Monthly').onPress();
+  assert.match(view.render(props), /\$119\.88.*12 charges/);
+  view.fields.get(toggle).onValueChange(true);
+  assert.doesNotMatch(view.render({ ...props, stale: true }), /12-month estimate/);
+  assert.equal(view.fields.get(toggle).disabled, true);
+  assert.deepEqual(saves, []);
+  view.render(props);
+  view.buttons.get('Save subscription').onPress();
+  assert.deepEqual(saves, [{ ...initial, cadence: 'monthly', anchor_date: '2027-02-28', month_anchor_day: null, review_renewal: true }]);
+  view.buttons.get('Bill').onPress();
+  view.render(props);
+  assert.equal(view.fields.has(toggle), false);
+  view.buttons.get('Subscription').onPress();
+  view.render(props);
+  assert.equal(view.fields.get(toggle).value, false);
+  view.buttons.get('Save subscription').onPress();
+  assert.equal('review_renewal' in saves[1], false);
+  assert.doesNotMatch(view.render({ ...props, creating: false }), /free trial|12-month estimate/);
+  assert.equal(view.fields.has(toggle), false);
 });
 
 test('the subscription draft preserves corrections until explicit save or confirmed replacement', () => {

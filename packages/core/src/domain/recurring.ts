@@ -711,6 +711,28 @@ export function billScheduleDates(
   }
 }
 
+/** New schedules only. Existing schedules also need their payment evidence,
+ * moves, skips, price history and cancellations before displaying a cost. */
+export function previewBillSchedule(
+  draft: Schedule & { amount_cents: number },
+  today: IsoDate,
+) {
+  if (draft.cadence === 'once' || !Number.isSafeInteger(draft.amount_cents) ||
+      draft.amount_cents <= 0 || draft.amount_cents > 1_000_000_000_000) return null;
+  for (const date of [today, draft.anchor_date]) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '1900-01-01' ||
+        !Number.isFinite(dayNumber(date)) || addBillDays(date, 0) !== date) return null;
+  }
+  const start = draft.anchor_date > today ? draft.anchor_date : today;
+  const anniversary = addBillMonths(start, 12);
+  if (anniversary.startsWith('+')) return null;
+  // The first charge is included. The same date next year starts a new
+  // window, just as it does in subscriptionReviewAgenda.
+  const end = addBillDays(anniversary, -1);
+  const dates = billScheduleDates(draft, { start, end });
+  return { start, end, dates, rateCents: draft.amount_cents, amountCents: draft.amount_cents * dates.length };
+}
+
 function paymentTolerance(cadence: BillCadence) {
   return cadence === 'once' ? 3 : Math.min(5, CADENCE[cadence].tolerance);
 }

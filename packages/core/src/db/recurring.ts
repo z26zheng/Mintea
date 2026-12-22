@@ -239,7 +239,7 @@ type PlanScope = { userId: string; householdId: string };
 export type BillPlanInput = Pick<BillPlanRow,
   | 'name' | 'amount_cents' | 'currency' | 'cadence' | 'anchor_date'
   | 'state' | 'account_id' | 'source_payment_id' | 'evidence_ids'
-> & Partial<Pick<BillPlanRow, 'classification' | 'month_anchor_day'>>;
+> & Partial<Pick<BillPlanRow, 'classification' | 'month_anchor_day' | 'review_renewal'>>;
 
 type SubscriptionReviewFields = Pick<BillPlanRow,
   'review_renewal' | 'reviewed_renewal_date' | 'cancellation_effective_date' | 'cancellation_payee_key'

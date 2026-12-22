@@ -175,6 +175,18 @@ test('month anchors remain explicit across corrections and the reminders server 
 
 test('subscription review and confirmed cancellation stay private and never write ledger rows', () => fixture(async (db) => {
   await asUser(db, a);
+  const trial = (await db.query(`
+    insert into recurring_bill_plans (user_id, household_id, name, amount_cents, currency,
+      cadence, anchor_date, classification, review_renewal)
+    values ($1, $2, 'First paid month', 999, 'USD', 'monthly', '2027-01-01', 'subscription', true)
+    returning id, review_renewal, reviewed_renewal_date
+  `, [a, household])).rows[0];
+  assert.equal(trial.review_renewal, true);
+  assert.equal(trial.reviewed_renewal_date, null);
+  assert.equal((await db.query('select count(*)::int as count from transactions')).rows[0].count, 2);
+  await asUser(db, b);
+  assert.deepEqual((await db.query('select id from recurring_bill_plans where id = $1', [trial.id])).rows, []);
+  await asUser(db, a);
   const id = await insertPlan(db, { accountId: shared, evidence: posted, name: 'Streaming subscription' });
   await assert.rejects(db.query(
     "update recurring_bill_plans set cancellation_effective_date = '2026-12-26' where id = $1",
