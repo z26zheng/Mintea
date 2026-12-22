@@ -1,4 +1,5 @@
-import type { IsoDate, RangePreset } from './dates';
+import type { DateRange, IsoDate, RangePreset } from './dates';
+import type { BalanceChartCoverage } from '../types/database';
 
 export type FinancialMetric =
   | 'netWorth'
@@ -20,11 +21,14 @@ export type FinancialSeriesPoint = {
   cashCents: number | null;
   netCents: number | null;
   cashFlowCents: number;
+  balanceCoverage?: Record<Exclude<FinancialMetric, 'cashFlow'>, BalanceChartCoverage> | null;
 };
 
 export type FinancialChartPoint = {
   date: IsoDate;
   valueCents: number;
+  coverage?: BalanceChartCoverage;
+  breakBefore?: boolean;
 };
 
 export type FinancialMetricDefinition = {
@@ -87,7 +91,7 @@ export function chartGranularityForPreset(
 /**
  * Converts a database point into the value users expect to see. Liabilities
  * are stored as negative net-worth contributions but charted as a positive
- * amount owed.
+ * amount owed. A net credit crosses below zero instead of becoming debt.
  */
 export function financialMetricValue(
   point: FinancialSeriesPoint,
@@ -103,10 +107,20 @@ export function financialMetricValue(
     case 'liabilities':
       return point.liabilitiesCents === null
         ? null
-        : Math.abs(point.liabilitiesCents);
+        : -point.liabilitiesCents || 0;
     case 'cashFlow':
       return point.cashFlowCents;
   }
+}
+
+function exactChartCents(value: number): number {
+  if (!Number.isSafeInteger(value)) throw new RangeError('This chart exceeds the supported amount range.');
+  return value;
+}
+
+function flowTotal(points: FinancialChartPoint[]): number {
+  const sum = points.reduce((total, point) => total + BigInt(exactChartCents(point.valueCents)), 0n);
+  return exactChartCents(Number(sum));
 }
 
 /**
@@ -121,12 +135,19 @@ export function buildFinancialChartSeries(
   metric: FinancialMetric,
   granularity: ChartGranularity,
 ): FinancialChartPoint[] {
+  let breakBefore = false;
   const daily = series.flatMap((point) => {
     const valueCents = financialMetricValue(point, metric);
-
-    return valueCents === null
-      ? []
-      : [{ date: point.date, valueCents }];
+    const coverage = metric === 'cashFlow' ? undefined : point.balanceCoverage?.[metric];
+    const unverified = Boolean(coverage?.unverifiedAccounts);
+    if (valueCents === null || coverage?.coveredAccounts === 0) {
+      breakBefore ||= unverified;
+      return [];
+    }
+    const pointStartsNewSegment = breakBefore || unverified;
+    breakBefore = unverified;
+    return [{ date: point.date, valueCents: exactChartCents(valueCents), ...(coverage ? { coverage } : {}),
+      ...(pointStartsNewSegment ? { breakBefore: true } : {}) }];
   });
 
   if (granularity === 'daily' || daily.length === 0) return daily;
@@ -152,10 +173,7 @@ export function buildFinancialChartSeries(
       return [
         {
           date: latest.date,
-          valueCents: month.reduce(
-            (total, point) => total + point.valueCents,
-            0,
-          ),
+          valueCents: flowTotal(month),
         },
       ];
     });
@@ -172,6 +190,27 @@ export function buildFinancialChartSeries(
   });
 }
 
+export function sameBalanceChartScope(first: FinancialChartPoint, last: FinancialChartPoint) {
+  return first.coverage?.coveredAccounts === last.coverage?.coveredAccounts &&
+    first.coverage?.eligibleAccounts === last.coverage?.eligibleAccounts;
+}
+
+export function balanceTrendComparison(points: FinancialChartPoint[]) {
+  const first = points[0];
+  const latest = points.at(-1);
+  const hasCoverage = Boolean(first?.coverage && latest?.coverage);
+  const observations = hasCoverage
+    ? new Set(points.flatMap(({ coverage }) => coverage?.lastRecordedDate ? [coverage.lastRecordedDate] : [])).size
+    : points.length;
+  const scopeChanged = Boolean(first && hasCoverage && points.some((point) => !sameBalanceChartScope(first, point)));
+  return {
+    observations,
+    scopeChanged,
+    change: observations >= 2 && !scopeChanged && !points.some((point) => point.breakBefore || point.coverage?.unverifiedAccounts)
+      ? financialChartChange(points) : null,
+  };
+}
+
 /**
  * The default headline is the latest balance, or the net cash flow across the
  * whole selected period.
@@ -183,7 +222,7 @@ export function financialMetricHeadline(
   if (points.length === 0) return null;
 
   if (metric === 'cashFlow') {
-    return points.reduce((total, point) => total + point.valueCents, 0);
+    return flowTotal(points);
   }
 
   return points[points.length - 1]?.valueCents ?? null;
@@ -198,7 +237,7 @@ export function financialChartChange(points: FinancialChartPoint[]): {
 
   if (!first || !last) return { changeCents: 0, changeRatio: null };
 
-  const changeCents = last.valueCents - first.valueCents;
+  const changeCents = exactChartCents(last.valueCents - first.valueCents);
   const crossesZero =
     (first.valueCents < 0 && last.valueCents > 0) ||
     (first.valueCents > 0 && last.valueCents < 0);
@@ -210,4 +249,72 @@ export function financialChartChange(points: FinancialChartPoint[]): {
         ? null
         : changeCents / Math.abs(first.valueCents),
   };
+}
+
+const UTC_DAY_MS = 86_400_000;
+// PostgREST caps each RPC response at 1,000 rows. These RPCs return one row per
+// UTC calendar day, so page by date and never rely on row-offset ordering.
+const HISTORY_PAGE_DAYS = 1_000;
+
+function historyDay(value: string): Date {
+  const date = new Date(value + 'T00:00:00Z');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-') ||
+      !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new RangeError('Enter a valid history date in YYYY-MM-DD format.');
+  }
+  return date;
+}
+
+function historyIso(timestamp: number): IsoDate {
+  return new Date(timestamp).toISOString().slice(0, 10);
+}
+
+export function normalizeHistoryCurrency(currency: string): string {
+  const normalized = currency.trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(normalized)) {
+    throw new RangeError('History requires a three-letter currency code.');
+  }
+  return normalized;
+}
+
+export function financialHistoryPages(range: DateRange): DateRange[] {
+  const start = historyDay(range.start).getTime();
+  const endDate = historyDay(range.end);
+  const end = endDate.getTime();
+  const earliest = new Date(end);
+  earliest.setUTCDate(1);
+  earliest.setUTCFullYear(earliest.getUTCFullYear() - 5);
+  const lastDay = new Date(earliest);
+  lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
+  earliest.setUTCDate(Math.min(endDate.getUTCDate(), lastDay.getUTCDate()));
+  if (start < earliest.getTime()) throw new RangeError('History ranges can span up to five years.');
+
+  const pages: DateRange[] = [];
+  for (let first = start; first <= end; first += HISTORY_PAGE_DAYS * UTC_DAY_MS) {
+    const last = Math.min(end, first + (HISTORY_PAGE_DAYS - 1) * UTC_DAY_MS);
+    pages.push({ start: historyIso(first), end: historyIso(last) });
+  }
+  return pages;
+}
+
+/** Combine complete date batches, allowing a leading gap before the first balance snapshot. */
+export async function readFinancialHistory<T extends { day: IsoDate }>(
+  range: DateRange,
+  fetchPage: (page: DateRange) => Promise<T[]>,
+  startsAtFirstSnapshot = false,
+): Promise<T[]> {
+  const pages = financialHistoryPages(range);
+  if (!pages.length) return [];
+  const results = await Promise.all(pages.map(fetchPage));
+  const rows = results.flat().sort((a, b) => a.day.localeCompare(b.day));
+  if (startsAtFirstSnapshot && !rows.length) return [];
+
+  const first = historyDay(startsAtFirstSnapshot ? rows[0]!.day : range.start).getTime();
+  const end = historyDay(range.end).getTime();
+  const expectedDays = (end - first) / UTC_DAY_MS + 1;
+  if (first < historyDay(range.start).getTime() || rows.length !== expectedDays ||
+      rows.some((row, index) => row.day !== historyIso(first + index * UTC_DAY_MS))) {
+    throw new Error('Financial history is incomplete. Try loading this range again.');
+  }
+  return rows;
 }

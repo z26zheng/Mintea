@@ -32,6 +32,31 @@ export const PROPERTY_TYPES = [
 
 export type PropertyType = (typeof PROPERTY_TYPES)[number];
 
+const US_REGIONS = new Set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI'.split(' '));
+
+type UsPropertyAddress = { line: string; city: string; state: string; postalCode: string };
+
+export function firstInvalidAddressField(input: UsPropertyAddress): keyof UsPropertyAddress | null {
+  if (!input.line.trim() || input.line.trim().length > 180) return 'line';
+  if (!input.city.trim() || input.city.trim().length > 100) return 'city';
+  if (!US_REGIONS.has(input.state.trim().toUpperCase())) return 'state';
+  if (!/^\d{5}(-\d{4})?$/.test(input.postalCode.trim())) return 'postalCode';
+  return null;
+}
+
+export function validUsPropertyAddress(input: UsPropertyAddress): boolean {
+  return firstInvalidAddressField(input) === null;
+}
+
+/** Blanks stay optional; malformed measurements never become zero. */
+export function parsePropertyMeasurement(value: string, whole = false): number | null | undefined {
+  const cleaned = value.trim();
+  if (!cleaned) return undefined;
+  if (!(whole ? /^\d+$/ : /^\d+(\.\d)?$/).test(cleaned)) return null;
+  const number = Number(cleaned);
+  return number >= (whole ? 1 : 0) && number <= (whole ? 2147483647 : 999.9) ? number : null;
+}
+
 /** Single-line address, preferring the provider's normalised form. */
 export function propertyAddress(details: PropertyDetailsRow): string {
   if (details.formatted_address) return details.formatted_address;

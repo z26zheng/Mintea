@@ -36,14 +36,12 @@ export type ValuePreview = {
 };
 
 /**
- * Matches free-text input against the US Census address database.
- *
- * Free and unmetered, and deliberately a different service from the valuation:
- * searching costs nothing, so only a confirmed match spends a RentCast call.
+ * Sends one explicitly approved address search to the geocoding providers.
  */
 export const searchAddresses = (client: MinteaClient, query: string) =>
   invokeFunction<{ matches: AddressMatch[] }>(client, 'address-search', {
     query,
+    providerConsent: true,
   }).then((result) => result.matches);
 
 /**
@@ -62,6 +60,7 @@ export const previewPropertyValue = (
 ) =>
   invokeFunction<{ preview: ValuePreview }>(client, 'property-value', {
     ...input,
+    providerConsent: true,
   }).then((result) => result.preview);
 
 /**
@@ -75,9 +74,10 @@ export const previewPropertyValue = (
 export const refreshPropertyValue = (
   client: MinteaClient,
   accountId?: string,
+  monthly?: boolean,
 ) =>
   invokeFunction<PropertyValueResult>(
     client,
     'property-value',
-    accountId ? { accountId } : {},
+    accountId ? { accountId, providerConsent: true, monthly } : {},
   );

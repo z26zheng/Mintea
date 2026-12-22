@@ -27,22 +27,30 @@ function stripBom(text: string): string {
  * Handles quoted fields containing the delimiter, doubled quotes, and embedded
  * line breaks. Accepts CRLF or LF, since exports vary.
  */
-export function parseCsv(text: string, delimiter = ','): string[][] {
-  const rows: string[][] = [];
+export function parseCsvFile(text: string, delimiter = ','): { grid: string[][]; lines: number[] } {
+  const grid: string[][] = [];
+  const lines: number[] = [];
   let row: string[] = [];
   let field = '';
   let quoted = false;
+  let quoteClosed = false;
   let started = false;
+  let line = 1;
+  let rowStart = 1;
 
   const source = stripBom(text);
 
   const endField = () => {
     row.push(field);
     field = '';
+    quoteClosed = false;
   };
   const endRow = () => {
     endField();
-    rows.push(row);
+    if (row.some((cell) => cell.trim() !== '')) {
+      grid.push(row);
+      lines.push(rowStart);
+    }
     row = [];
     started = false;
   };
@@ -57,14 +65,16 @@ export function parseCsv(text: string, delimiter = ','): string[][] {
           i += 1;
         } else {
           quoted = false;
+          quoteClosed = true;
         }
       } else {
         field += char;
+        if (char === '\n' || (char === '\r' && source[i + 1] !== '\n')) line += 1;
       }
       continue;
     }
 
-    if (char === '"' && field === '') {
+    if (!quoteClosed && char === '"' && field === '') {
       quoted = true;
       started = true;
       continue;
@@ -76,39 +86,94 @@ export function parseCsv(text: string, delimiter = ','): string[][] {
       continue;
     }
 
-    if (char === '\r') continue;
-
-    if (char === '\n') {
+    if (char === '\r' || char === '\n') {
+      if (char === '\r' && source[i + 1] === '\n') i += 1;
       // A trailing newline should not produce a phantom empty row.
       if (started || field !== '' || row.length > 0) endRow();
+      line += 1;
+      rowStart = line;
       continue;
     }
 
+    if (quoteClosed && (char === ' ' || char === '\t')) continue;
+    if (quoteClosed || char === '"') throw new Error(`Invalid CSV quote on line ${line}.`);
     field += char;
     started = true;
   }
 
+  if (quoted) throw new Error(`Unclosed quote on line ${rowStart}.`);
   if (started || field !== '' || row.length > 0) endRow();
 
-  return rows.filter((cells) => cells.some((cell) => cell.trim() !== ''));
+  return { grid, lines };
 }
 
-export type ColumnRole = 'date' | 'description' | 'amount' | 'debit' | 'credit';
+export function parseCsv(text: string, delimiter = ','): string[][] {
+  return parseCsvFile(text, delimiter).grid;
+}
+
+export type ColumnRole = 'date' | 'description' | 'amount' | 'debit' | 'credit' | 'direction' | 'currency'
+  | 'pending' | 'status' | 'hidden' | 'splitOf' | 'accountId' | 'sourceAccount' | 'originalDescription';
+
+const POSTED_DATE_HEADERS = ['posted date', 'post date', 'posting date', 'date posted', 'clearing date'];
+const ACCOUNT_NUMBER_HEADERS = ['account number', 'account mask'];
+const ACCOUNT_NAME_HEADERS = ['source account', 'account name', 'account', 'bank account', 'financial account'];
+const INSTITUTION_HEADERS = ['institution name', 'financial institution', 'institution', 'bank name'];
+// A baseline of ISO codes gives consistent results across runtimes with different
+// currency data and on native runtimes that omit Intl.supportedValuesOf.
+const baselineCurrencyCodes = (
+  'AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD ' +
+  'CAD CDF CHF CLP CNY COP CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD ' +
+  'GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT ' +
+  'LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR ' +
+  'NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD ' +
+  'SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD ' +
+  'XCG XDR XOF XPF XSU YER ZAR ZMW ZWG ZWL'
+).split(' ');
+const currencyCodes = new Set([...baselineCurrencyCodes, ...(Intl.supportedValuesOf?.('currency') ?? [])]);
+const amountHeaderAnnotations = new Set(['AMT', 'FEE', 'NET', 'TAX']);
 
 /** Header names seen across common bank exports, lowercased. */
 const HEADER_HINTS: Record<ColumnRole, string[]> = {
-  date: ['date', 'transaction date', 'posted date', 'posting date', 'trans date'],
+  date: [...POSTED_DATE_HEADERS, 'date', 'transaction date', 'trans date'],
   description: ['description', 'name', 'payee', 'merchant', 'memo', 'details', 'transaction'],
   amount: ['amount', 'transaction amount', 'value'],
   debit: ['debit', 'withdrawal', 'withdrawals', 'money out', 'paid out'],
   credit: ['credit', 'deposit', 'deposits', 'money in', 'paid in'],
+  direction: ['direction', 'transaction direction', 'debit/credit', 'credit/debit', 'transaction type'],
+  currency: ['currency', 'currency code'],
+  pending: ['pending', 'is pending'],
+  status: ['transaction status', 'posting status', 'status'],
+  hidden: ['hidden'],
+  splitOf: ['split of'],
+  accountId: ['account id', 'accountid', 'account identifier', 'account uuid'],
+  sourceAccount: [...ACCOUNT_NUMBER_HEADERS, ...ACCOUNT_NAME_HEADERS],
+  originalDescription: ['original description', 'original statement'],
 };
 
 export type ColumnMapping = Partial<Record<ColumnRole, number>>;
 
+const PROTECTED_ROLES = ['pending', 'status', 'hidden', 'splitOf', 'accountId', 'originalDescription'] as const;
+
+export function isMinteaTransactionExport(header: string[]) {
+  const normalized = header.map((cell) => cell.trim().toLowerCase());
+  return ['ledger amount', 'account id', 'split of', 'hidden', 'id'].every((column) => normalized.includes(column));
+}
+
+const normalizedHeader = (cell: string) => cell.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+
+/** Detailed exports can include a custom name, a merchant name and the bank's text. */
+function statementNames(headers: readonly string[]) {
+  const name = headers.indexOf('name');
+  const custom = headers.indexOf('custom name');
+  const bank = headers.indexOf('description');
+  if (name === -1 || bank === -1 || !headers.includes('account name') || !headers.includes('institution name') ||
+      (custom === -1 && !headers.includes('original date'))) return null;
+  return { display: custom === -1 ? name : custom, name, bank };
+}
+
 /** Best-guess mapping from a header row. Callers may override any of it. */
 export function detectColumns(header: string[]): ColumnMapping {
-  const normalized = header.map((cell) => cell.trim().toLowerCase());
+  const normalized = header.map(normalizedHeader);
   const mapping: ColumnMapping = {};
 
   for (const [role, hints] of Object.entries(HEADER_HINTS) as Array<
@@ -116,9 +181,17 @@ export function detectColumns(header: string[]): ColumnMapping {
   >) {
     // Exact match first; a column literally called "Amount" should win over
     // one called "Amount in account currency" matched by prefix.
-    let index = normalized.findIndex((cell) => hints.includes(cell));
+    // When both dates are present, use the day the bank posted the ledger entry.
+    let index = role === 'date' ? normalized.findIndex((cell) => POSTED_DATE_HEADERS.includes(cell)) : -1;
     if (index === -1) {
+      index = role === 'sourceAccount' ? hints.map((hint) => normalized.indexOf(hint)).find((position) => position !== -1) ?? -1
+        : normalized.findIndex((cell) => hints.includes(cell));
+    }
+    if (index === -1 && ['date', 'description', 'amount', 'debit', 'credit'].includes(role)) {
       index = normalized.findIndex((cell) =>
+        (role !== 'amount' || !/\b(debit|credit|withdrawal|deposit|outflow|inflow|balance|ledger|original)\b/.test(cell)) &&
+        (role !== 'description' || !/\b(date|original|account|currency|status|category|pending|institution)\b/.test(cell)) &&
+        (role !== 'debit' && role !== 'credit' || !/\b(account|type|direction)\b|\//.test(cell)) &&
         hints.some((hint) => cell.includes(hint)),
       );
     }
@@ -131,8 +204,109 @@ export function detectColumns(header: string[]): ColumnMapping {
     delete mapping.debit;
     delete mapping.credit;
   }
+  const names = statementNames(normalized);
+  if (names) {
+    mapping.description = names.display;
+    mapping.originalDescription ??= names.bank;
+  }
+  if (mapping.description === undefined && mapping.originalDescription !== undefined) mapping.description = mapping.originalDescription;
 
   return mapping;
+}
+
+export function parseTransactionCsvFile(text: string) {
+  const header = /^(?:[^\S\r\n]*(?:\r\n?|\n))*([^\r\n]*)/.exec(stripBom(text))?.[1] ?? '';
+  const candidates = [',', ';', '\t'].flatMap((delimiter) => {
+    try {
+      const fields = parseCsvFile(header, delimiter).grid[0] ?? [];
+      return fields.length > 1 ? [{ delimiter, mapped: importColumnProblem(detectColumns(fields), fields) === null }] : [];
+    } catch {
+      return [];
+    }
+  });
+  const mapped = candidates.filter(({ mapped }) => mapped);
+  const delimiter = mapped.length === 1 ? mapped[0]!.delimiter
+    : candidates.length === 1 ? candidates[0]!.delimiter : ',';
+  return { ...parseCsvFile(text, delimiter), delimiter };
+}
+
+export type CsvSourceAccount = { value: string; label: string; count: number; institution?: string; ambiguous?: boolean };
+
+export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
+  const [header, ...body] = grid;
+  const detected = detectColumns(header ?? []);
+  const column = detected.accountId ?? mapping.accountId ?? mapping.sourceAccount ?? detected.sourceAccount;
+  if (column === undefined || !header || column < 0 || column >= header.length) return null;
+  const headings = header.map(normalizedHeader);
+  const nameColumn = ACCOUNT_NAME_HEADERS.includes(headings[column]!) ? column
+    : headings.findIndex((name) => ACCOUNT_NAME_HEADERS.includes(name));
+  const institutionColumn = headings.findIndex((name) => INSTITUTION_HEADERS.includes(name));
+  const protectedIdentifier = detected.accountId === column;
+  // A protected ID already identifies the account. Other selections must
+  // agree with every available name, masked number and institution.
+  const identityHeaders = new Set([...ACCOUNT_NAME_HEADERS, ...ACCOUNT_NUMBER_HEADERS, ...INSTITUTION_HEADERS]);
+  const qualifiers = headings.flatMap((name, index) => identityHeaders.has(name) ? [index] : []);
+  const values = new Map<string, { labels: Map<number, Set<string>>; count: number }>();
+  let unassigned = 0;
+  for (const cells of body) {
+    const value = cells.length === header.length ? cells[column] : undefined;
+    if (!value?.trim()) {
+      unassigned++;
+      continue;
+    }
+    const group = values.get(value) ?? { labels: new Map<number, Set<string>>(), count: 0 };
+    for (const qualifier of qualifiers) {
+      const label = cells[qualifier]?.trim();
+      if (!label) continue;
+      const labels = group.labels.get(qualifier) ?? new Set<string>();
+      labels.add(label);
+      group.labels.set(qualifier, labels);
+    }
+    group.count++;
+    values.set(value, group);
+  }
+  const groups: CsvSourceAccount[] = [...values].map(([value, { labels, count }]) => {
+    const names = labels.get(nameColumn);
+    const institutions = labels.get(institutionColumn);
+    const ambiguous = !protectedIdentifier && qualifiers.some((index) => index !== column && (labels.get(index)?.size ?? 0) > 1);
+    const institution = institutions?.size === 1 ? [...institutions][0] : undefined;
+    return { value, label: names?.size === 1 ? [...names][0]! : value, count,
+      ...(institution ? { institution } : {}), ...(ambiguous ? { ambiguous: true } : {}) };
+  });
+  return { column, groups, unassigned };
+}
+
+/** Only an unambiguous, fully assigned single-source statement may be selected automatically. */
+export function defaultCsvSourceAccount(scope: ReturnType<typeof csvSourceAccounts>) {
+  const source = scope?.groups.length === 1 && scope.unassigned === 0 ? scope.groups[0] : undefined;
+  return source && !source.ambiguous ? source.value : undefined;
+}
+
+export function importColumnProblem(mapping: ColumnMapping, header?: string[]): string | null {
+  if (mapping.date === undefined || mapping.description === undefined) return 'Choose a date and description column.';
+  if (mapping.amount === undefined && mapping.debit === undefined && mapping.credit === undefined) {
+    return 'Choose an amount column or at least one debit or credit column.';
+  }
+  if (mapping.amount !== undefined && (mapping.debit !== undefined || mapping.credit !== undefined)) {
+    return 'Choose either a signed amount or separate debit and credit columns.';
+  }
+  if (header) {
+    // A second safety column can contradict the first. Keep explicit
+    // posting and currency evidence intact even after manual mapping.
+    const names = header.map(normalizedHeader);
+    for (const role of ['pending', 'status', 'currency'] as const) {
+      if (names.filter((name) => HEADER_HINTS[role].includes(name)).length > 1) {
+        return `This file has multiple ${role} columns. Keep one verified ${role} column before importing.`;
+      }
+    }
+  }
+  const assigned = Object.entries(mapping).flatMap(([role, index]) =>
+    role === 'originalDescription' && index === mapping.description ? [] : [index]);
+  if (assigned.some((index) => !Number.isInteger(index) || index < 0 || (header && index >= header.length))) {
+    return 'Choose columns from this file’s header.';
+  }
+  if (new Set(assigned).size !== assigned.length) return 'Choose a different column for each field.';
+  return null;
 }
 
 /**
@@ -141,39 +315,62 @@ export function detectColumns(header: string[]): ColumnMapping {
  * Returns null rather than 0 for anything unparseable — a silent zero would
  * import a transaction with the wrong amount, which is worse than skipping it.
  */
-export function parseCsvAmount(raw: string): number | null {
-  let text = raw.trim();
+export type CsvAmountFormat = 'decimal-point' | 'decimal-comma';
+export function parseCsvAmount(raw: string, format: CsvAmountFormat = 'decimal-point'): number | null {
+  let text = raw.trim().replaceAll('−', '-');
   if (!text) return null;
 
-  let negative = false;
+  const parenthesized = text.startsWith('(') && text.endsWith(')');
+  if (parenthesized) text = text.slice(1, -1).trim();
+  if ((text.match(/[$£€¥]/g)?.length ?? 0) > 1) return null;
+  text = text.replace(/^([$£€¥])\s*([+-])\s*/, '$2$1');
+  const leadingSign = text.match(/^[+-]/)?.[0];
+  const trailingSign = text.match(/[+-]$/)?.[0];
+  if ((leadingSign && trailingSign) || (parenthesized && (leadingSign || trailingSign))) return null;
+  if (leadingSign) text = text.slice(1).trim();
+  if (trailingSign) text = text.slice(0, -1).trim();
+  const negative = parenthesized || leadingSign === '-' || trailingSign === '-';
 
-  // Accountants wrap negatives in parentheses.
-  if (text.startsWith('(') && text.endsWith(')')) {
-    negative = true;
-    text = text.slice(1, -1).trim();
-  }
-  // Some exports put the sign after the number.
-  if (text.endsWith('-')) {
-    negative = true;
-    text = text.slice(0, -1).trim();
-  }
-  if (text.startsWith('-')) {
-    negative = true;
-    text = text.slice(1).trim();
-  }
-  if (text.startsWith('+')) text = text.slice(1).trim();
-
-  // Currency symbols and thousands separators.
-  text = text.replace(/[$£€¥]/g, '').replace(/,/g, '').replace(/\s/g, '');
-  if (!/^\d+(\.\d+)?$/.test(text)) return null;
-
-  const cents = Math.round(Number(text) * 100);
-  if (!Number.isFinite(cents)) return null;
-
+  // Validate the thousands groups before removing commas so a decimal-comma
+  // value such as 12,50 cannot silently become 1,250 units of the currency.
+  text = text.replace(/^[$£€¥]\s*|\s*[$£€¥]$/, '');
+  const decimalComma = format === 'decimal-comma';
+  const parts = text.match(decimalComma
+    ? /^(\d+|\d{1,3}(?:\.\d{3})+)?(?:,(\d{1,2}))?$/
+    : /^(\d+|\d{1,3}(?:,\d{3})+)?(?:\.(\d{1,2}))?$/);
+  if (!parts || !(parts[1] || parts[2])) return null;
+  const units = BigInt((parts[1] ?? '0').replaceAll(decimalComma ? '.' : ',', ''));
+  const cents = Number(units * 100n + BigInt((parts[2] ?? '').padEnd(2, '0')));
+  if (!Number.isSafeInteger(cents)) return null;
   return negative ? -cents : cents;
 }
 
 export type DateOrder = 'iso' | 'mdy' | 'dmy';
+export type AmountSign = 'positive-inflow' | 'positive-outflow' | 'direction-column';
+export const CSV_IMPORT_ROW_LIMIT = 20_000;
+
+export function detectCsvAmountFormat(samples: string[]): CsvAmountFormat | null {
+  let point = false;
+  let comma = false;
+  let uncertainGrouping = false;
+  for (const sample of samples) {
+    const magnitude = sample.replace(/[()$£€¥+−-]/g, '').trim();
+    if (/\.\d{1,2}$/.test(magnitude) && parseCsvAmount(sample, 'decimal-point') !== null) point = true;
+    else if (/,\d{1,2}$/.test(magnitude) && parseCsvAmount(sample, 'decimal-comma') !== null) comma = true;
+    else if (parseCsvAmount(sample, 'decimal-point') !== parseCsvAmount(sample, 'decimal-comma')) uncertainGrouping = true;
+  }
+  if (point && comma) return null;
+  if (point) return 'decimal-point';
+  if (comma) return 'decimal-comma';
+  return uncertainGrouping ? null : 'decimal-point';
+}
+
+function csvDirection(raw: string): 1 | -1 | null {
+  const value = raw.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (['credit', 'deposit', 'income', 'inflow', 'money in'].includes(value)) return 1;
+  if (['debit', 'withdrawal', 'expense', 'outflow', 'money out'].includes(value)) return -1;
+  return null;
+}
 
 /**
  * Which order a column's dates are in.
@@ -182,23 +379,30 @@ export type DateOrder = 'iso' | 'mdy' | 'dmy';
  * read either way — so the caller can ask instead of silently choosing.
  */
 export function detectDateOrder(samples: string[]): DateOrder | null {
-  const parts = samples
-    .map((sample) => sample.trim().match(/^(\d{1,4})[/\-.](\d{1,2})[/\-.](\d{2,4})$/))
-    .filter((match): match is RegExpMatchArray => match !== null);
-
-  if (parts.length === 0) return null;
-
-  // A four-digit leading field can only be a year.
-  if (parts.every((match) => match[1]!.length === 4)) return 'iso';
-
-  const firstOverTwelve = parts.some((match) => Number(match[1]) > 12);
-  const secondOverTwelve = parts.some((match) => Number(match[2]) > 12);
-
-  if (firstOverTwelve && secondOverTwelve) return null; // contradictory
-  if (firstOverTwelve) return 'dmy';
-  if (secondOverTwelve) return 'mdy';
-
-  return null; // every row reads both ways
+  let yearFirst = false;
+  let monthFirst = false;
+  let dayFirst = false;
+  let sameEitherWay = false;
+  let ambiguous = false;
+  for (const sample of samples) {
+    if (parseCsvDate(sample, 'iso')) {
+      yearFirst = true;
+      continue;
+    }
+    const mdy = parseCsvDate(sample, 'mdy');
+    const dmy = parseCsvDate(sample, 'dmy');
+    if (mdy && dmy) {
+      if (mdy === dmy) sameEitherWay = true;
+      else ambiguous = true;
+    } else if (mdy) monthFirst = true;
+    else if (dmy) dayFirst = true;
+  }
+  if (monthFirst && dayFirst) return null;
+  if (monthFirst) return 'mdy';
+  if (dayFirst) return 'dmy';
+  if (ambiguous) return null;
+  if (sameEitherWay) return 'mdy';
+  return yearFirst ? 'iso' : null;
 }
 
 function pad(value: number): string {
@@ -207,20 +411,22 @@ function pad(value: number): string {
 
 /** An ISO date, or null if the text is not a date in the given order. */
 export function parseCsvDate(raw: string, order: DateOrder): string | null {
-  const match = raw.trim().match(/^(\d{1,4})[/\-.](\d{1,2})[/\-.](\d{2,4})$/);
+  const match = raw.trim().match(/^(\d{1,2}|\d{4})([/\-.])(\d{1,2})\2(\d{1,2}|\d{4})$/);
   if (!match) return null;
 
-  const [, a, b, c] = match as unknown as [string, string, string, string];
+  const [, a, , b, c] = match as unknown as [string, string, string, string, string];
 
   let year: number;
   let month: number;
   let day: number;
 
-  if (order === 'iso') {
+  if (a.length === 4) {
+    if (c.length > 2) return null;
     year = Number(a);
     month = Number(b);
     day = Number(c);
   } else {
+    if (order === 'iso' || c.length === 1) return null;
     year = Number(c);
     month = order === 'mdy' ? Number(a) : Number(b);
     day = order === 'mdy' ? Number(b) : Number(a);
@@ -228,7 +434,7 @@ export function parseCsvDate(raw: string, order: DateOrder): string | null {
     if (year < 100) year += 2000;
   }
 
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  if (year < 1000 || month < 1 || month > 12 || day < 1 || day > 31) return null;
 
   // Reject a day that does not exist in that month rather than letting Date
   // roll it forward into the next one.
@@ -244,6 +450,9 @@ export type ParsedRow = {
   date: string;
   description: string;
   amountCents: number;
+  hidden?: boolean;
+  originalDescription?: string;
+  transferCandidate?: boolean;
 };
 
 export type RowProblem = { line: number; reason: string };
@@ -251,10 +460,46 @@ export type RowProblem = { line: number; reason: string };
 export type ParseResult = {
   rows: ParsedRow[];
   problems: RowProblem[];
+  fileProblem?: string;
   dateOrder: DateOrder | null;
   /** True when the order had to be assumed because the data did not prove it. */
   dateOrderAssumed: boolean;
+  amountFormat?: CsvAmountFormat;
+  amountFormatAssumed?: boolean;
+  declaredCurrency?: string;
+  hasSourceCategories?: boolean;
+  sourceScope?: { selected: number; otherAccounts: number; unassigned: number };
 };
+
+function csvFlag(raw: string | undefined) {
+  const value = raw?.trim().toLowerCase() ?? '';
+  if (['yes', 'true', '1'].includes(value)) return true;
+  if (['', 'no', 'false', '0'].includes(value)) return false;
+  return null;
+}
+
+function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hidden: boolean; skip?: string } {
+  const read = (column?: number) => column === undefined ? undefined : cells[column];
+  const hidden = csvFlag(read(mapping.hidden));
+  if (read(mapping.splitOf)?.trim()) return { hidden: false, skip: 'Split allocation skipped. Import the original transaction instead' };
+  const pendingText = read(mapping.pending)?.trim().toLowerCase();
+  const pending = pendingText === 'pending' ? true : pendingText === 'posted' ? false : csvFlag(pendingText);
+  if (pending === null || hidden === null) return { hidden: false, skip: 'Could not read the pending or hidden flag' };
+  const rawStatus = read(mapping.status)?.trim() ?? '';
+  const status = rawStatus.toLowerCase();
+  if (pending || ['pending', 'authorized', 'authorised', 'processing'].includes(status)) {
+    return { hidden, skip: 'Pending transaction skipped. Import it after it posts' };
+  }
+  if (['void', 'voided', 'canceled', 'cancelled', 'declined', 'failed'].includes(status)) {
+    return { hidden, skip: `${rawStatus} transaction skipped because it did not post` };
+  }
+  if (status && !['posted', 'cleared', 'settled', 'completed', 'complete'].includes(status)) {
+    return { hidden, skip: `Unrecognized transaction status "${rawStatus}". Confirm it has posted in the source file` };
+  }
+  return { hidden };
+}
+
+const transferCategories = new Set(['transfer', 'transfers', 'internal transfer', 'account transfer', 'credit card payment', 'credit card payments']);
 
 /**
  * Turns a parsed grid into transaction rows.
@@ -265,84 +510,209 @@ export type ParseResult = {
 export function buildImportRows(
   grid: string[][],
   mapping: ColumnMapping,
-  options: { dateOrder?: DateOrder; hasHeader?: boolean } = {},
+  options: {
+    dateOrder?: DateOrder; hasHeader?: boolean; currency?: string; amountSign?: AmountSign; amountFormat?: CsvAmountFormat;
+    lines?: number[]; sourceAccountValue?: string; requireSourceAccount?: boolean;
+  } = {},
 ): ParseResult {
   const hasHeader = options.hasHeader ?? true;
   const body = hasHeader ? grid.slice(1) : grid;
   const offset = hasHeader ? 2 : 1;
 
-  if (mapping.date === undefined || mapping.description === undefined) {
-    return {
-      rows: [],
-      problems: [{ line: 1, reason: 'Could not find a date and description column' }],
-      dateOrder: null,
-      dateOrderAssumed: false,
-    };
+  const header = hasHeader ? grid[0] ?? [] : undefined;
+  const detectedMapping = detectColumns(header ?? []);
+  mapping = { ...mapping };
+  for (const role of [...PROTECTED_ROLES, 'currency'] as const) {
+    if (detectedMapping[role] !== undefined) mapping[role] = detectedMapping[role];
   }
-  if (
-    mapping.amount === undefined &&
-    (mapping.debit === undefined && mapping.credit === undefined)
-  ) {
+  const columnProblem = importColumnProblem(mapping, header);
+  if (columnProblem) {
     return {
       rows: [],
-      problems: [{ line: 1, reason: 'Could not find an amount column' }],
+      problems: [{ line: options.lines?.[0] ?? 1, reason: columnProblem }],
+      fileProblem: columnProblem,
       dateOrder: null,
       dateOrderAssumed: false,
     };
   }
 
-  const dateColumn = mapping.date;
-  const detected = detectDateOrder(body.map((cells) => cells[dateColumn] ?? ''));
+  const accountScope = hasHeader ? csvSourceAccounts(grid, mapping) : null;
+  const sourceValue = options.sourceAccountValue ?? (accountScope?.groups.length === 1 && !options.requireSourceAccount
+    ? accountScope.groups[0]!.value : undefined);
+  const selectedSource = accountScope?.groups.find(({ value }) => value === sourceValue);
+  if ((!accountScope && options.sourceAccountValue !== undefined) ||
+    (accountScope && (!selectedSource || selectedSource.ambiguous))) {
+    const groupCount = accountScope?.groups.length ?? 0;
+    const reason = selectedSource?.ambiguous ? 'This source value matches multiple account names, numbers, or institutions. Choose a column that separates them or split the CSV by account.'
+      : !accountScope ? 'Choose a source account column for this selection.'
+      : groupCount > 1 ? 'This file contains more than one account. Choose a source account to import.'
+        : groupCount ? 'Choose the source account to import.' : 'The source account column has no usable account values.';
+    return {
+      rows: [], problems: [{ line: options.lines?.[0] ?? 1, reason }], fileProblem: reason,
+      dateOrder: null, dateOrderAssumed: false,
+    };
+  }
+  const isMinteaExport = isMinteaTransactionExport(header ?? []);
+  const normalized = (header ?? []).map(normalizedHeader);
+  const names = statementNames(normalized);
+  const categoryColumn = normalized.findIndex((name) => ['category', 'transaction category'].includes(name));
+  const descriptionText = (raw: string) => (isMinteaExport && raw.startsWith("'") ? raw.slice(1) : raw).trim();
+  const scopedBody = body.flatMap((cells, index) => !accountScope ||
+    (cells.length === header?.length && cells[accountScope.column] === sourceValue)
+    ? [{ cells, line: options.lines?.[index + offset - 1] ?? index + offset,
+      ...readCsvRowState(cells, mapping) }] : []);
+  const sourceScope = accountScope ? {
+    selected: scopedBody.length, otherAccounts: body.length - scopedBody.length - accountScope.unassigned,
+    unassigned: accountScope.unassigned,
+  } : undefined;
+
+  const dateColumn = mapping.date!;
+  const amountColumns = mapping.amount === undefined ? [mapping.debit, mapping.credit] : [mapping.amount];
+  const amountCurrencies = new Map(amountColumns.flatMap((column) => {
+    if (column === undefined) return [];
+    const match = /(?:\(\s*([a-z]{3})\s*\)|\[\s*([a-z]{3})\s*\])\s*$/i.exec(header?.[column] ?? '');
+    const code = (match?.[1] ?? match?.[2])?.toUpperCase();
+    return code && !amountHeaderAnnotations.has(code) ? [[column, code]] as const : [];
+  }));
+  const commonAmountCode = amountCurrencies.values().next().value;
+  const declaredCurrency = commonAmountCode && currencyCodes.has(commonAmountCode) &&
+    amountCurrencies.size === amountColumns.filter((column) => column !== undefined).length &&
+    new Set(amountCurrencies.values()).size === 1 ? commonAmountCode : undefined;
+  const destinationCurrency = options.currency?.trim().toUpperCase();
+  const read = (cells: readonly string[], column: number | undefined) =>
+    column === undefined ? '' : (cells[column] ?? '').trim();
+  function currencyProblem(cells: readonly string[], format?: CsvAmountFormat) {
+    const currency = read(cells, mapping.currency).toUpperCase();
+    if (currency && !currencyCodes.has(currency)) return `Unknown row currency (${currency})`;
+    const activeColumns = amountColumns.flatMap((column) => {
+      if (column === undefined) return [];
+      const value = read(cells, column);
+      if (!value || (format ? parseCsvAmount(value, format) === 0
+        : parseCsvAmount(value, 'decimal-point') === 0 || parseCsvAmount(value, 'decimal-comma') === 0)) return [];
+      return [{ value, code: amountCurrencies.get(column) }];
+    });
+    const usedCurrencies = new Set(activeColumns.flatMap(({ code }) => code ? [code] : []));
+    if (usedCurrencies.size > 1) return 'This row combines amount columns with different currencies';
+    const headerCurrency = usedCurrencies.values().next().value;
+    if (headerCurrency && !currencyCodes.has(headerCurrency)) return `Unknown currency label (${headerCurrency}) in the amount header`;
+    if (currency && headerCurrency && currency !== headerCurrency) {
+      return `The amount header currency (${headerCurrency}) differs from the row currency (${currency})`;
+    }
+    const statementCurrency = currency || headerCurrency;
+    if (statementCurrency && destinationCurrency && statementCurrency !== destinationCurrency) {
+      return `Currency ${statementCurrency} does not match the destination account (${destinationCurrency})`;
+    }
+    const rowCurrency = statementCurrency || destinationCurrency;
+    const symbolCurrencies = { '€': 'EUR', '£': 'GBP', '¥': 'JPY CNY', '$': 'USD CAD AUD NZD SGD HKD MXN TWD ARS CLP COP' };
+    const symbols = activeColumns.flatMap(({ value }) => [...value].filter((symbol): symbol is keyof typeof symbolCurrencies =>
+      Object.hasOwn(symbolCurrencies, symbol),
+    ));
+    return rowCurrency && symbols.some((symbol) => !symbolCurrencies[symbol].split(' ').includes(rowCurrency))
+      ? 'Amount symbol does not match the destination currency' : null;
+  }
+
+  function readAmount(cells: readonly string[], format: CsvAmountFormat): number | null {
+    if (mapping.amount !== undefined) return parseCsvAmount(read(cells, mapping.amount), format);
+    const debit = read(cells, mapping.debit);
+    const credit = read(cells, mapping.credit);
+    const debitCents = debit ? parseCsvAmount(debit, format) : 0;
+    const creditCents = credit ? parseCsvAmount(credit, format) : 0;
+    if (debitCents === null || creditCents === null || (debitCents !== 0 && creditCents !== 0)) return null;
+    return debitCents ? -Math.abs(debitCents) : Math.abs(creditCents);
+  }
+
+  function readDescription(cells: readonly string[]) {
+    const originalDescription = descriptionText(cells[mapping.originalDescription ?? -1] ?? '');
+    const statementName = names && mapping.description === names.display ? descriptionText(cells[names.name] ?? '') : '';
+    const description = descriptionText(cells[mapping.description!] ?? '') || statementName || originalDescription;
+    return { description, originalDescription };
+  }
+
+  const fixedFormat = isMinteaExport ? 'decimal-point' : options.amountFormat;
+  const usesDirection = mapping.amount !== undefined && options.amountSign === 'direction-column' && !isMinteaExport;
+  const sampleFormats: CsvAmountFormat[] = fixedFormat ? [fixedFormat] : ['decimal-point', 'decimal-comma'];
+  const sampleOrders: DateOrder[] = options.dateOrder ? [options.dateOrder] : ['mdy', 'dmy'];
+  const formatSamples = scopedBody.filter(({ cells, skip }) => !skip && (!header || cells.length === header.length) &&
+    !currencyProblem(cells, fixedFormat) && readDescription(cells).description &&
+    (!usesDirection || csvDirection(read(cells, mapping.direction)) !== null) &&
+    sampleOrders.some((order) => parseCsvDate(cells[dateColumn] ?? '', order)) &&
+    sampleFormats.some((format) => Boolean(readAmount(cells, format))));
+  const detected = detectDateOrder(formatSamples.map(({ cells }) => cells[dateColumn] ?? ''));
   const dateOrder = options.dateOrder ?? detected ?? 'mdy';
   const dateOrderAssumed = options.dateOrder === undefined && detected === null;
+  const detectedFormat = isMinteaExport ? 'decimal-point' : detectCsvAmountFormat(formatSamples.flatMap(({ cells }) =>
+    amountColumns.map((column) => column === undefined ? '' : cells[column] ?? ''),
+  ));
+  const amountFormat = isMinteaExport ? 'decimal-point' : options.amountFormat ?? detectedFormat ?? 'decimal-point';
+  const amountFormatAssumed = !isMinteaExport && options.amountFormat === undefined && detectedFormat === null;
 
   const rows: ParsedRow[] = [];
   const problems: RowProblem[] = [];
 
-  body.forEach((cells, index) => {
-    const line = index + offset;
+  scopedBody.forEach(({ cells, line, hidden, skip }) => {
+    if (hasHeader && cells.length !== grid[0]?.length) {
+      problems.push({ line, reason: 'This row has a different number of columns from the header' });
+      return;
+    }
+    if (skip) {
+      problems.push({ line, reason: skip });
+      return;
+    }
+    const incompatibleCurrency = currencyProblem(cells, amountFormat);
+    if (incompatibleCurrency) {
+      problems.push({ line, reason: incompatibleCurrency });
+      return;
+    }
     const date = parseCsvDate(cells[dateColumn] ?? '', dateOrder);
     if (!date) {
       problems.push({ line, reason: `Could not read the date "${cells[dateColumn] ?? ''}"` });
       return;
     }
 
-    const description = (cells[mapping.description!] ?? '').trim();
+    const { description, originalDescription } = readDescription(cells);
     if (!description) {
       problems.push({ line, reason: 'No description' });
       return;
     }
 
-    let amountCents: number | null = null;
-
-    if (mapping.amount !== undefined) {
-      amountCents = parseCsvAmount(cells[mapping.amount] ?? '');
-    } else {
-      const debit = mapping.debit !== undefined
-        ? parseCsvAmount(cells[mapping.debit] ?? '')
-        : null;
-      const credit = mapping.credit !== undefined
-        ? parseCsvAmount(cells[mapping.credit] ?? '')
-        : null;
-
-      // A debit column holds money out even though it is written unsigned.
-      if (debit !== null && debit !== 0) amountCents = -Math.abs(debit);
-      else if (credit !== null && credit !== 0) amountCents = Math.abs(credit);
-    }
-
+    let amountCents = readAmount(cells, amountFormat);
     if (amountCents === null) {
-      problems.push({ line, reason: 'Could not read the amount' });
+      problems.push({ line, reason: mapping.amount === undefined ? 'Expected one valid debit or credit amount' : 'Could not read the amount' });
       return;
+    }
+    if (usesDirection) {
+      const sign = csvDirection(read(cells, mapping.direction));
+      if (sign === null) {
+        problems.push({ line, reason: 'Could not read the direction. Use an explicit value such as debit or credit' });
+        return;
+      }
+      amountCents = sign * Math.abs(amountCents);
+    } else if (mapping.amount !== undefined && options.amountSign === 'positive-outflow' && !isMinteaExport) {
+      amountCents = -amountCents;
     }
     if (amountCents === 0) {
       problems.push({ line, reason: 'Amount is zero' });
       return;
     }
 
-    rows.push({ line, date, description, amountCents });
+    const transferCandidate = transferCategories.has((cells[categoryColumn] ?? '').trim().toLowerCase());
+    rows.push({ line, date, description, amountCents, ...(hidden ? { hidden: true } : {}),
+      ...(originalDescription ? { originalDescription } : {}), ...(transferCandidate ? { transferCandidate: true } : {}) });
   });
 
-  return { rows, problems, dateOrder, dateOrderAssumed };
+  return { rows, problems, dateOrder, dateOrderAssumed, amountFormat, amountFormatAssumed, sourceScope,
+    ...(declaredCurrency ? { declaredCurrency } : {}), ...(categoryColumn >= 0 ? { hasSourceCategories: true } : {}) };
+}
+
+export function sumImportAmounts(rows: readonly Pick<ParsedRow, 'amountCents'>[]) {
+  let inflow = 0n;
+  let outflow = 0n;
+  for (const { amountCents } of rows) {
+    const amount = BigInt(amountCents);
+    if (amount >= 0n) inflow += amount;
+    else outflow -= amount;
+  }
+  return { inflow, outflow, net: inflow - outflow };
 }
 
 export type MatchCandidate = { date: string; amountCents: number };
@@ -352,6 +722,8 @@ export type ClassifiedRow = ParsedRow & { duplicate: boolean };
 export type ImportPlan = {
   toImport: ParsedRow[];
   duplicates: ParsedRow[];
+  possibleMatches: ParsedRow[];
+  pendingMatches: (ParsedRow & { retryAfter?: string })[];
   rows: ClassifiedRow[];
 };
 
@@ -399,6 +771,8 @@ export function planImport(
     rows: classified,
     toImport: classified.filter((row) => !row.duplicate),
     duplicates: classified.filter((row) => row.duplicate),
+    possibleMatches: [],
+    pendingMatches: [],
   };
 }
 

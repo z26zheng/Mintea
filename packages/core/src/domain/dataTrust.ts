@@ -74,14 +74,20 @@ function compareAccounts(
   if (
     first.deleted_at !== null ||
     second.deleted_at !== null ||
+    first.merged_into_account_id ||
+    second.merged_into_account_id ||
     first.is_manual ||
     second.is_manual ||
     !first.plaid_item_id ||
     !second.plaid_item_id ||
     first.plaid_item_id === second.plaid_item_id ||
+    first.owner_user_id !== second.owner_user_id ||
+    first.household_id !== second.household_id ||
+    first.visibility !== second.visibility ||
     first.type !== second.type ||
     first.currency !== second.currency ||
-    first.is_asset !== second.is_asset
+    first.is_asset !== second.is_asset ||
+    (first.institution?.status === 'revoked' && second.institution?.status === 'revoked')
   ) {
     return null;
   }
@@ -111,7 +117,7 @@ function compareAccounts(
   const institutionLabel =
     first.institution?.name ?? second.institution?.name ?? 'institution';
   const reasons = [
-    `Same ${institutionLabel} connection`,
+    `Same institution · ${institutionLabel}`,
     `Same last four ••${first.mask}`,
     ...(officialNameMatches
       ? [`Same official account name`]
@@ -133,6 +139,11 @@ function compareAccounts(
     reasons,
     recommendedKeepId: recommendedKeep(first, second),
   };
+}
+
+/** Only the account owner can act on a merge suggestion. */
+export function findOwnedDuplicateAccountCandidates(accounts: AccountWithInstitution[], ownerId: string | undefined) {
+  return ownerId ? findDuplicateAccountCandidates(accounts.filter((account) => account.owner_user_id === ownerId)) : [];
 }
 
 /**

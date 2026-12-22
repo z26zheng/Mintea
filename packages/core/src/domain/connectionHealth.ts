@@ -100,10 +100,10 @@ export function assessConnection(
   // Consent expiry is checked before staleness: a connection can be syncing
   // perfectly today and still be days from going dark.
   if (item.consent_expires_at) {
-    const expires = new Date(item.consent_expires_at);
-    const days = daysBetween(now, expires);
+    const remaining = Date.parse(item.consent_expires_at) - now.getTime();
+    const days = Math.ceil(remaining / DAY_MS);
 
-    if (days <= 0) {
+    if (remaining <= 0) {
       return {
         severity: 'critical',
         label: 'Access expired',

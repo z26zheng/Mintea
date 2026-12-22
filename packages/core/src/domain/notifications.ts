@@ -1,4 +1,7 @@
+import type { BudgetReminderKind, BudgetReminderTarget } from './budget';
 import type { ConnectionHealth } from './connectionHealth';
+import type { BillEvent } from './recurring';
+import type { CurrentAccountAlert, CurrentAccountAlertDetail, NotificationPreferenceRow } from '../types/database';
 
 export type NotificationClass = 'condition' | 'event';
 export type NotificationSeverity = 'critical' | 'warning' | 'info' | 'success';
@@ -6,7 +9,110 @@ export type NotificationKind =
   | 'connection-health'
   | 'duplicate-accounts'
   | 'budget'
-  | 'family-membership';
+  | 'family-membership'
+  | 'bill-due'
+  | BudgetReminderKind
+  | 'weekly-review'
+  | 'low-balance'
+  | 'large-transaction';
+
+export type AlertPreferenceKind = Exclude<NotificationKind, CurrentAccountAlert['kind']>;
+export type AlertPreference = Pick<NotificationPreferenceRow, 'notification_kind' | 'in_app_enabled' | 'email_enabled'>;
+
+export function isBudgetReminderKind(kind: string): kind is BudgetReminderKind {
+  return kind === 'budget-funding-due' || kind === 'budget-expense-due';
+}
+
+export function isAlertEnabled(kind: NotificationKind, preferences: readonly AlertPreference[]) {
+  const defaultEnabled = kind !== 'bill-due' && kind !== 'weekly-review' && !isBudgetReminderKind(kind);
+  return preferences.find((preference) => preference.notification_kind === kind)?.in_app_enabled ?? defaultEnabled;
+}
+
+export function buildBudgetReminder(kind: BudgetReminderKind, target: BudgetReminderTarget, categoryName: string, dueLabel: string): DerivedNotification {
+  const funding = kind === 'budget-funding-due';
+  return {
+    key: `condition:irregular-budget:${target.targetId}`,
+    class: 'condition',
+    kind,
+    severity: 'info',
+    icon: funding ? 'wallet-outline' : 'calendar-outline',
+    title: funding ? 'Savings deadline coming up' : 'Irregular expense coming up',
+    message: funding
+      ? `${categoryName} is due by ${dueLabel}. Review what you’ve set aside.`
+      : `${categoryName} is due by ${dueLabel} in your Budget plan.`,
+    actionLabel: 'Review Budget target',
+    href: '/(tabs)/budget',
+    budgetTarget: target,
+  };
+}
+
+export function buildAccountAlerts(source: (CurrentAccountAlert | CurrentAccountAlertDetail)[]): DerivedNotification[] {
+  return source.flatMap<DerivedNotification>((alert) => {
+    const details = 'account_name' in alert ? {
+      label: alert.account_name,
+      currency: alert.currency,
+      amountCents: alert.amount_cents,
+      thresholdCents: alert.threshold_cents,
+      date: alert.observed_on,
+    } : undefined;
+    if (alert.kind === 'low-balance') {
+      return [{
+        key: `condition:low-balance:${alert.source_id}`,
+        class: 'condition',
+        kind: alert.kind,
+        severity: 'warning',
+        icon: 'wallet-outline',
+        title: 'Low balance',
+        message: 'The recorded balance is below your threshold.',
+        details,
+        actionLabel: 'Review account',
+        href: `/account/${alert.source_id}`,
+      }];
+    }
+    if (alert.kind === 'large-transaction') {
+      return [{
+        key: `condition:large-transaction:${alert.source_id}`,
+        class: 'condition',
+        kind: alert.kind,
+        severity: 'info',
+        icon: 'receipt-outline',
+        title: 'Large transaction',
+        message: 'A posted debit meets your threshold.',
+        details,
+        actionLabel: 'Review transaction',
+        href: `/transaction/${alert.source_id}`,
+      }];
+    }
+    return [];
+  });
+}
+
+type BillReminderEvent = BillEvent & { bill: BillEvent['bill'] & { plan: NonNullable<BillEvent['bill']['plan']> } };
+
+export function upcomingBillReminderEvents(events: BillEvent[], today: string, end: string): BillReminderEvent[] {
+  return events.filter((event): event is BillReminderEvent =>
+    event.bill.plan?.state === 'tracked' && event.status === 'expected' && !event.paymentId &&
+    event.date >= today && event.date <= end &&
+    (!event.bill.plan.cancellation_effective_date || event.date < event.bill.plan.cancellation_effective_date));
+}
+
+export function buildBillDueAlerts(events: BillEvent[], today: string, end: string): DerivedNotification[] {
+  return upcomingBillReminderEvents(events, today, end).map(({ bill, nominalDate, date, hasPossibleMatch }) => ({
+    key: `condition:bill-due:${bill.plan.id}:${nominalDate}:${date}`,
+    class: 'condition',
+    kind: 'bill-due',
+    severity: date === today ? 'warning' : 'info',
+    icon: 'calendar-outline',
+    title: hasPossibleMatch ? 'Check a possible bill payment' : date === today ? 'Bill due today' : 'Bill due soon',
+    message: hasPossibleMatch ? 'A posted charge could match this due date.' : 'A tracked bill is coming up.',
+    possibleBillPayment: hasPossibleMatch || undefined,
+    details: bill.plan.name ? {
+      label: bill.plan.name, currency: bill.plan.currency, amountCents: bill.plan.amount_cents, date,
+    } : undefined,
+    actionLabel: 'Review bill schedule',
+    href: '/(tabs)/bills',
+  }));
+}
 
 export type ConnectionNotificationSource = {
   id: string;
@@ -24,6 +130,9 @@ export type DerivedNotification = {
   title: string;
   message: string;
   actionLabel: string;
+  details?: { label: string; currency: string; amountCents: number; thresholdCents?: number; date: string | null };
+  budgetTarget?: BudgetReminderTarget;
+  possibleBillPayment?: boolean;
   /** Expo Router path; kept as a string so core stays platform-agnostic. */
   href: string;
 };
@@ -59,6 +168,7 @@ export type NotificationState = {
   notification_key: string;
   read_at: string | null;
   dismissed_until: string | null;
+  dismissed_at?: string | null;
 };
 
 export type InAppNotification = NotificationDisplay & {
@@ -289,7 +399,7 @@ export function applyNotificationStates(
       const state = stateByKey.get(notification.key);
       const dismissedUntil = state?.dismissed_until ?? null;
       const isDismissed = Boolean(
-        dismissedUntil && new Date(dismissedUntil).getTime() > now.getTime(),
+        state?.dismissed_at || (dismissedUntil && new Date(dismissedUntil).getTime() > now.getTime()),
       );
 
       return {
