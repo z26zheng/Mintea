@@ -7,14 +7,16 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { formatMoney, formatSignedChange } from '../packages/core/src/domain/money.ts';
 
-test('cash-flow rows disclose inline evidence and chart ribbons disclose evidence beside the diagram', () => {
+function cashFlowPresentation(initialScale = 1) {
   const fileName = 'ReportCashFlow.tsx';
   const source = readFileSync(new URL(`../apps/mintea/components/reports/${fileName}`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
   const state = [];
   const actions = new Map();
+  const endpoints = [];
   let index = 0;
-  let ribbons = [];
+  let fontScale = initialScale;
+  let graphic;
   let layout;
   const pass = ({ children }) => children;
   const empty = () => null;
@@ -27,22 +29,29 @@ test('cash-flow rows disclose inline evidence and chart ribbons disclose evidenc
     },
     'react-native': {
       Platform: { OS: 'web' },
-      useWindowDimensions: () => ({ fontScale: 1.6 }),
-      View: ({ children, onLayout, nativeID }) => {
+      useWindowDimensions: () => ({ fontScale }),
+      View: ({ children, onLayout, nativeID, pointerEvents, style, className, 'aria-hidden': hidden }) => {
         if (onLayout) layout = onLayout;
-        return createElement('div', { id: nativeID }, children);
+        if (pointerEvents === 'none') endpoints.push(style);
+        return createElement('div', { id: nativeID, style, className, 'aria-hidden': hidden }, children);
       },
-      Text: pass,
+      Text: ({ children, numberOfLines, 'aria-hidden': hidden }) =>
+        createElement('span', { 'data-direct-label': numberOfLines, 'aria-hidden': hidden }, children),
       Pressable: (props) => {
         actions.set(props.accessibilityLabel, props.onPress);
         return createElement('button', {
+          className: props.className,
           'aria-label': props.accessibilityLabel, 'aria-expanded': props['aria-expanded'], 'aria-controls': props['aria-controls'],
         }, props.children);
       },
     },
     'react-native-svg': {
       __esModule: true,
-      default: ({ children }) => { ribbons = children.flat(Infinity).filter(({ type }) => type === 'path'); return null; },
+      default: ({ width, height, children }) => {
+        graphic = { width, height, ribbons: children.flat(Infinity).filter(({ type }) => type === 'path') };
+        return null;
+      },
+      G: pass,
       Path: empty,
       Rect: empty,
     },
@@ -54,32 +63,92 @@ test('cash-flow rows disclose inline evidence and chart ribbons disclose evidenc
   const require = createRequire(import.meta.url);
   const exports = {};
   new Function('require', 'exports', outputText)((module) => modules[module] ?? require(module), exports);
+  return {
+    render(flow) {
+      index = 0;
+      endpoints.length = 0;
+      actions.clear();
+      return renderToStaticMarkup(createElement(exports.ReportCashFlow, { flow, currency: 'USD' }));
+    },
+    measure: (width) => layout({ nativeEvent: { layout: { width } } }),
+    fontScale: (next) => { fontScale = next; },
+    graphic: () => graphic,
+    actions, endpoints,
+  };
+}
+
+test('cash-flow rows disclose inline evidence and chart ribbons disclose evidence beside the diagram', () => {
+  const { render, measure, actions, graphic } = cashFlowPresentation(1.6);
   const flow = { grossInCents: 0, grossOutCents: 3050, volumeCents: 3050, netCents: -3050,
     inflows: [{ id: 'deficit', kind: 'deficit', label: 'Cash flow deficit', amountCents: 3050, transactions: [] }],
     outflows: [{ id: 'expense', kind: 'expense', label: 'Groceries', amountCents: 3050, transactions: [{ id: 'grocery-receipt' }] }],
   };
-  const render = () => {
-    index = 0;
-    actions.clear();
-    return renderToStaticMarkup(createElement(exports.ReportCashFlow, { flow, currency: 'USD' }));
-  };
-  const closed = render();
+  const closed = render(flow);
   assert.match(closed, /Gross money in.*\$0\.00/);
-  assert.match(closed, /Outflows exceed inflows by.*\$30\.50/);
+  assert.match(closed, /Cash flow shortfall.*Outflows above posted inflows.*\$30\.50/);
   assert.match(closed, /No posted inflows/);
-  assert.doesNotMatch(closed, /aria-label="Cash flow deficit/);
+  assert.doesNotMatch(closed, /aria-label="Cash flow shortfall/);
   actions.get('Groceries, $30.50 out, 1 posted entry')();
-  assert.match(render(), /Posted outflows.*aria-expanded="true" aria-controls="flow-evidence".*id="flow-evidence">grocery-receipt in USD/);
+  assert.match(render(flow), /Posted outflows.*aria-expanded="true" aria-controls="flow-evidence".*id="flow-evidence">grocery-receipt in USD/);
 
-  layout({ nativeEvent: { layout: { width: 380 } } });
-  render();
+  measure(322);
+  render(flow);
+  const { ribbons } = graphic();
   assert.equal(ribbons[0].props.onClick, undefined);
   ribbons[1].props.onClick();
-  const chartEvidence = render();
+  const chartEvidence = render(flow);
   assert.match(chartEvidence, /id="flow-evidence".*Groceries.*Money out.*grocery-receipt in USD.*Posted inflows/);
   assert.equal(chartEvidence.match(/grocery-receipt/g).length, 1);
   actions.get('Groceries, $30.50 out, 1 posted entry')();
-  assert.doesNotMatch(render(), /grocery-receipt/);
+  assert.doesNotMatch(render(flow), /grocery-receipt/);
+});
+
+test('phone-width cash flow matches every band to an exact, wrapping breakdown row', () => {
+  const chart = cashFlowPresentation(1.6);
+  const label = 'A merchant with a long descriptive name';
+  function lanes(side, kind, amounts) {
+    return amounts.map((amountCents, i) => ({
+      id: `${side}-${i}`, kind, label: i === 0 ? `${label} ${side}` : `${side} item ${i}`,
+      amountCents, transactions: [{ id: `${side}-txn-${i}` }],
+    }));
+  }
+  const inflows = lanes('in', 'income', [9800, 100, 99, 1]);
+  const outflows = [
+    ...lanes('out', 'expense', [8900, 95, 4, 1]),
+    { id: 'surplus', kind: 'surplus', label: 'Cash flow surplus', amountCents: 1000, transactions: [] },
+  ];
+  const flow = { grossInCents: 10_000, grossOutCents: 9_000, volumeCents: 10_000, netCents: 1000, inflows, outflows };
+  chart.render(flow);
+  for (const width of [252, 322]) {
+    chart.measure(width);
+    const phone = chart.render(flow);
+    assert.equal(chart.graphic().width, width);
+    assert.equal(chart.graphic().ribbons.length, 9);
+    assert.equal(chart.endpoints.length, 9);
+    assert.match(phone, /Match the numbers to the breakdown below/);
+    assert.doesNotMatch(phone, /data-direct-label/);
+    assert.doesNotMatch(phone, /class="gap-4 flex-row items-start"/);
+    assert.match(phone, /aria-label="A merchant with a long descriptive name out, \$89\.00 out, 1 posted entry"/);
+    assert.match(phone, /aria-label="out item 3, \$0\.01 out, 1 posted entry"/);
+    assert.match(phone, /Cash flow surplus.*Money left after posted outflows.*\$10\.00.*Posted inflows/);
+    assert.doesNotMatch(phone, /aria-label="Cash flow surplus/);
+    const numbers = [...phone.matchAll(/aria-hidden="true"><span>(\d+)<\/span>/g)].map(([, number]) => Number(number));
+    assert.deepEqual(numbers.slice(0, 9), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(numbers.slice(9), [9, 1, 2, 3, 4, 5, 6, 7, 8]);
+    for (const side of ['left', 'right']) {
+      const markers = chart.endpoints.filter((position) => side in position);
+      assert.ok(markers.every(({ top, height }, i) => i === 0 || markers[i - 1].top + height <= top));
+      assert.ok(markers.every(({ top, height }) => top >= 0 && top + height <= chart.graphic().height));
+    }
+  }
+
+  chart.measure(710);
+  chart.fontScale(1);
+  const wide = chart.render(flow);
+  assert.match(wide, /data-direct-label="1">A merchant with a long descriptive name in/);
+  assert.match(wide, /class="gap-4 flex-row items-start"/);
+  chart.fontScale(1.6);
+  assert.doesNotMatch(chart.render(flow), /data-direct-label|class="gap-4 flex-row items-start"/);
 });
 
 function reportComponent(file, exportName, provided = {}, options = {}) {
