@@ -121,7 +121,9 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       return stdout([{ revision }]);
     }
     if (capture && args.at(-1).includes('mintea_release_version() as contract')) {
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : release, released: fail !== 'held' }]);
+      assert.match(args.at(-1), /recurring_bill_account_guard/);
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : release,
+        released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard' }]);
     }
     if (capture) return stdout([{ populated, upgraded, compatible, protected: upgraded && hook }]);
     let command = args.slice(0, 2).join(' ');
@@ -202,7 +204,7 @@ test('failures and unclear remote state stop before the next deployment step', a
     assert.equal(rehearsal.order.includes('confirm-revision'), false);
     assert.equal(rehearsal.clean(), true);
   }
-  for (const fail of ['incomplete', 'held']) {
+  for (const fail of ['incomplete', 'held', 'missing-bill-guard']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /expected Mintea schema/);
     assert.equal(interrupted.order.at(-1), 'db push');
@@ -249,6 +251,16 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     await applyRemaining(async (path) => {
       const step = path.slice(0, 14);
       if (step < '20261221045000' || step === release) return;
+      if (step === '20261222142500') {
+        // This lock-only patch preserves the API and invalidates prior builds.
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'),
+          [{ version: '20261222142000' }]);
+        assert.deepEqual(await rows(db, `select tgname from pg_catalog.pg_trigger
+          where tgrelid = 'public.recurring_bill_plans'::regclass and tgenabled in ('O', 'A')
+            and tgfoid = to_regprocedure('public.lock_recurring_bill_evidence_account()')`),
+        [{ tgname: 'recurring_bill_account_guard' }]);
+        return;
+      }
       assert.ok(step < release, 'update the release contract for new migrations');
       if (step >= '20261221047000') {
         // Legacy writes can resume at the compatibility cutover. Later

@@ -159,9 +159,17 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   // The deployment table exists at an intermediate compatibility milestone.
   const schema = linkedQueryRows(run, `
     select public.mintea_release_version() as contract,
-      to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released
+      to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
+      exists (
+        select 1 from pg_catalog.pg_trigger
+        where tgrelid = 'public.recurring_bill_plans'::regclass
+          and tgname = 'recurring_bill_account_guard'
+          and tgfoid = to_regprocedure('public.lock_recurring_bill_evidence_account()')
+          and tgenabled in ('O', 'A')
+      ) as bill_guard
   `);
-  if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true) {
+  if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
+      || schema[0]?.bill_guard !== true) {
     throw new Error('The expected Mintea schema was not released. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);

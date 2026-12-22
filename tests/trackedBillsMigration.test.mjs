@@ -115,6 +115,33 @@ test('payment links obey account visibility and cannot attach other ledger evide
   assert.deepEqual((await db.query('select * from recurring_bill_plans')).rows, []);
 }));
 
+test('a bill locks its account before taking payment locks and rechecks changed evidence', () => fixture(async (db) => {
+  const triggers = await db.query(`
+    select tgname, tgenabled, tgtype::int as kind, has_function_privilege('authenticated', tgfoid, 'execute') as direct
+    from pg_trigger where tgrelid = 'public.recurring_bill_plans'::regclass
+      and tgname in ('recurring_bill_account_guard', 'recurring_bill_plan_evidence') order by tgname
+  `);
+  // BEFORE ROW on INSERT and UPDATE, in execution order.
+  assert.deepEqual(triggers.rows, [
+    { tgname: 'recurring_bill_account_guard', tgenabled: 'O', kind: 23, direct: false },
+    { tgname: 'recurring_bill_plan_evidence', tgenabled: 'O', kind: 23, direct: false },
+  ]);
+  await asUser(db, b);
+  const manual = await insertPlan(db, { userId: b });
+  const attach = (account, payment) => db.query(`
+    update recurring_bill_plans set account_id=$2, source_payment_id=$3, evidence_ids=array[$3::uuid]
+    where id=$1 returning id`, [manual, account, payment]);
+  await assert.rejects(attach(privateAccount, privatePayment), { code: '23514' });
+  assert.deepEqual((await attach(shared, posted)).rows, [{ id: manual }]);
+  await db.exec('reset role');
+  await db.query('update transactions set deleted_at=now() where id=$1', [posted]);
+  await asUser(db, b);
+  // Keeping a historical anchor on a rename remains valid.
+  assert.equal((await db.query(`update recurring_bill_plans set name='Renamed', evidence_ids=evidence_ids
+    where id=$1 returning id`, [manual])).rows[0].id, manual);
+  await assert.rejects(attach(shared, privatePayment), { code: '23514' });
+}));
+
 test('exact duplicates are rejected and stopping tracking removes only its planning marks', () => fixture(async (db) => {
   await asUser(db, a);
   await insertPlan(db);

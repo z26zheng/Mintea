@@ -115,9 +115,11 @@ integration can start a production build before GitHub Actions finishes.
    keeps the original review available for installed apps. Its
    [release check](../supabase/migrations/20261222142000_recent_manual_removal_release.sql)
    verifies that the updated function is available to authenticated readers
-   and inaccessible to anonymous callers. Apply the complete sequence before
-   deploying the workers.
-5. The job verifies that the exact schema is present and the guard is gone.
+   and inaccessible to anonymous callers. The [bill evidence guard](../supabase/migrations/20261222142500_lock_bill_account_before_evidence.sql)
+   locks the selected account before its payments. This retains the public
+   API version and clears the prior deployment revision. The deployment
+   job requires the guard to be enabled before replacing workers.
+5. The job verifies the schema and confirms that the temporary write hold is gone.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
    integrations for email feedback and native dispatch require their own
@@ -148,6 +150,13 @@ rejected another household’s requests and
 an unrelated removal ID. Two simultaneous sends and two Undo requests
 restored one original private entry. The release tests also check that a
 previous service version with a matching Git SHA cannot promote the client.
+
+In an isolated PostgreSQL 17 upgrade from 199 to 200 migrations, the bill
+guard preserved both accounts and the payment and cleared the earlier build
+revision. Two signed-in sessions competed for that payment. A bill that
+finished first blocked the reviewed move, and a move that finished first
+prevented the bill from attaching the payment to the old account. Both
+operations finished without a deadlock.
 
 The initial compatibility rehearsal used PostgreSQL 17 and Supabase CLI 2.111.0. A
 two-person fixture with six accounts and 11 transactions moved from the
