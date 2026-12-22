@@ -59,6 +59,8 @@ import { BudgetCapEditor } from '../../components/budget/BudgetCapEditor';
 import { BudgetCopyPreview } from '../../components/budget/BudgetCopyPreview';
 import { BudgetHistoryReset } from '../../components/budget/BudgetHistoryReset';
 import { BudgetDialog } from '../../components/budget/BudgetDialog';
+import { movePickerRadioFocus } from '../../lib/choiceKeyboard';
+import { BudgetPlanToolbar } from '../../components/budget/BudgetPlanToolbar';
 import { BudgetMonthNavigation, budgetMonthLabel } from '../../components/budget/BudgetMonthNavigation';
 import { BudgetSummary } from '../../components/budget/BudgetSummary';
 import { BudgetTools } from '../../components/budget/BudgetTools';
@@ -71,7 +73,7 @@ import { useBudgetDialogHandoff } from '../../components/budget/useBudgetDialogH
 import { BudgetWeeklyTarget } from '../../components/budget/BudgetWeeklyTarget';
 import { BudgetTagPlans } from '../../components/budget/BudgetTagPlans';
 import { BudgetSavingsPreview, type BudgetSavingsRoom } from '../../components/budget/BudgetSavingsPreview';
-import { Button, Card, EmptyState, ErrorNotice, Field, IconButton, Money, SegmentedControl, Skeleton } from '../../components/ui';
+import { Button, Card, EmptyState, ErrorNotice, Field, Money, SegmentedControl, Skeleton } from '../../components/ui';
 
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-400';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -122,9 +124,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const reminderLink = useMemo(() => fromBudgetAlert === '1'
     ? parseBudgetReminderTarget({ targetId, categoryId, dueOn }) : null, [fromBudgetAlert, targetId, categoryId, dueOn]);
   const { colors } = useTheme();
-  const { isCompact, isLarge, width } = useBreakpoint();
-  const compactActions = width < 520;
-  const narrow = width < 370;
+  const { isLarge } = useBreakpoint();
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const [editor, setEditor] = useState<PlanEditor | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -575,30 +575,11 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
 
               <View onLayout={({ nativeEvent }) => { planOffset.current = nativeEvent.layout.y; }} className="gap-3 lg:flex-row lg:items-start lg:gap-4">
                 <Card key="plan" className="min-w-0 overflow-hidden rounded-[22px] lg:flex-[1.8]">
-                  <View className={`flex-row flex-wrap items-center justify-between gap-x-2 gap-y-2 py-2 ${narrow ? 'px-2' : 'px-3 sm:px-4'}`}>
-                    <View role="group" className="max-w-full flex-row flex-wrap gap-1 rounded-xl bg-ink-100 p-0.5 dark:bg-ink-800" accessibilityLabel="Budget plan views">
-                      {([
-                        ['categories', 'Categories'], ['targets', 'Irregular targets'], ['tags', 'Tag plans'],
-                      ] as const).map(([value, label]) => (
-                        <Pressable key={value} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: panel === value }}
-                          aria-pressed={panel === value} onPress={() => { setPanel(value); setSelectedTargetId(undefined); }}
-                          className={`min-h-11 justify-center rounded-lg px-2 sm:px-3 ${focus} ${panel === value ? 'bg-white shadow-sm dark:bg-ink-700' : 'hover:bg-white/60 dark:hover:bg-ink-700/60'}`}>
-                          <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">{compactActions && value === 'targets' ? 'Targets' : narrow && value === 'categories' ? 'Limits' : label}</Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                    <View className="flex-row flex-wrap items-center gap-1">
-                      {panel === 'categories' && groupedRows.length > 0 ? (
-                        <Pressable accessibilityRole="button" accessibilityLabel={`Filter categories, ${CATEGORY_FILTERS.find(({ value }) => filter === value)?.label}`}
-                          onPress={() => setMenu('filter')}
-                          className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1 rounded-xl px-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus} ${filter === 'all' ? '' : 'bg-mint-50 dark:bg-mint-950'}`}>
-                          <Ionicons name="options-outline" size={17} color={filter === 'all' ? colors.textMuted : colors.accent} accessible={false} />
-                          {filter !== 'all' ? <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">{CATEGORY_FILTERS.find(({ value }) => filter === value)?.label}</Text> : null}
-                        </Pressable>
-                      ) : null}
-                      <IconButton name="ellipsis-horizontal" label="More plan options" onPress={() => setMenu('options')} disabled={changing} />
-                    </View>
-                  </View>
+                  <BudgetPlanToolbar panel={panel} changing={changing}
+                    onPanel={(value) => { setPanel(value); setSelectedTargetId(undefined); }}
+                    filter={CATEGORY_FILTERS.find(({ value }) => filter === value)?.label ?? 'All'}
+                    onFilter={groupedRows.length ? () => setMenu('filter') : undefined}
+                    onOptions={() => setMenu('options')} />
 
                   {panel === 'tags' && profile.data ? (
                     <BudgetTagPlans key={`${profile.data.id}:${householdId}:${month}`} client={client}
@@ -733,7 +714,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       ) : null}
       {menu === 'filter' ? (
         <BudgetDialog title="Filter categories" headingLevel={2} close={() => setMenu(null)}>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Category type" className="gap-2">
+          <View accessibilityRole="radiogroup" accessibilityLabel="Category type" className="gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: movePickerRadioFocus } : {})}>
             {CATEGORY_FILTERS.map(({ value, label }) => (
               <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: filter === value }} aria-checked={filter === value}
                 onPress={() => { setFilter(value); setExpandedId(null); setMenu(null); }}

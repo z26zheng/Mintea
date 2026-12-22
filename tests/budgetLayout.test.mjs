@@ -18,6 +18,7 @@ import { isManualAccountCurrency, manualAccountAmountInput } from '../packages/c
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFunding.ts';
 import { decimalKeyboardAmount } from '../apps/mintea/lib/formKeyboard.ts';
+import { movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { budgetFundingLabel } from '../apps/mintea/components/budget/budgetFundingLabel.ts';
 import { compareCompletedPayoffs } from '../apps/mintea/components/planning/debtComparison.ts';
 
@@ -1251,6 +1252,51 @@ test('Budget labels net credits and incomplete or future activity with no unsupp
     cap: budgetProgress(null, 0), unplannedCents: 0 });
   assert.match(future, /Posted activity.*Upcoming/);
   assert.doesNotMatch(future, /Net credit|Net posted/);
+});
+
+test('Budget plan controls keep their visible actions on compact screens and adapt to the measured column and text size', () => {
+  let fontScale = 1;
+  let measured;
+  let group;
+  const selected = [];
+  const buttons = new Map();
+  const view = budgetView('BudgetPlanToolbar', {
+    '../../lib/choiceKeyboard': { movePickerFocus },
+    'react-native': {
+      Platform: { OS: 'web' }, useWindowDimensions: () => ({ width: 320, fontScale }),
+      View: ({ onLayout, children, ...rest }) => {
+        if (onLayout) measured = onLayout;
+        if (rest.role === 'group') group = rest;
+        return children;
+      },
+      Text: pass,
+      Pressable: ({ children, ...props }) => {
+        buttons.set(props.accessibilityLabel, props);
+        return children;
+      },
+    },
+  });
+  const props = {
+    panel: 'categories', onPanel: (value) => selected.push(value), filter: 'All', changing: false,
+    onOptions: () => selected.push('options'), onFilter: () => selected.push('filter'),
+  };
+  assert.match(view.render(props), /CategoriesTargetsTag plansAll categoriesOptions/);
+  assert.equal(group.onKeyDown, movePickerFocus);
+  assert.equal(buttons.get('Categories')['aria-pressed'], true);
+  assert.equal(buttons.get('Tag plans')['aria-pressed'], false);
+  buttons.get('Filter categories, All categories').onPress();
+  buttons.get('More plan options').onPress();
+  buttons.get('Irregular targets').onPress();
+  assert.deepEqual(selected, ['filter', 'options', 'targets']);
+  measured({ nativeEvent: { layout: { width: 680 } } });
+  assert.match(view.render({ ...props, filter: 'Flexible' }), /CategoriesIrregular targetsTag plansFlexibleOptions/);
+  assert.match(group.className, /flex-row/);
+  fontScale = 2;
+  measured({ nativeEvent: { layout: { width: 390 } } });
+  assert.doesNotMatch(view.render({ ...props, panel: 'tags', changing: true }), /All categories/);
+  assert.doesNotMatch(group.className, /flex-row/);
+  assert.equal(buttons.get('More plan options').disabled, true);
+  assert.equal(buttons.get('Tag plans')['aria-pressed'], true);
 });
 
 test('Budget gives whole amounts a row on narrow or scaled screens and keeps the full headline', () => {

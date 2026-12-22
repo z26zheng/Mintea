@@ -95,6 +95,7 @@ function screen(name) {
     },
     '../../components/budget/BudgetMonthNavigation': { BudgetMonthNavigation: ({ month }) => `Budget month ${month}` },
     '../../components/budget/BudgetSummary': { BudgetSummary: empty },
+    '../../components/budget/BudgetPlanToolbar': { BudgetPlanToolbar: empty },
     '../../components/budget/BudgetTools': {
       BudgetTools: (props) => { purchasePreviews.push(props); return null; },
     },
