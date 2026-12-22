@@ -15,8 +15,8 @@ implementation. The [review and verification log](PRODUCT_REVIEW.md) separates
 observed results from planned tests. The local rehearsal upgraded a populated
 PostgreSQL 17 database from 19 migrations to 179, including stops on both sides of
 the compatibility cutover and a failed worker rollout with a simulated deployment.
-All 60 local API scenarios passed, including transfer removals, duplicate
-subscriptions, concurrent category imports and cross-household access checks.
+All 61 local API scenarios passed, including transfer removals, duplicate
+subscriptions, split bill payments, concurrent category imports and cross-household access checks.
 Hosted rollout, independent review and physical device checks remain open.
 
 | Area | Implemented locally | Remaining work |
@@ -74,6 +74,7 @@ distribution requirements.
 |---|---|
 | Partly upgraded database | Stop at `20261221046000` and again after `20261221046400`. Confirm the guards still reject representative old writes. Only `20261221047000` should release the guards. Repeat at each intermediate contract through `20261221056000`. Publication must wait for `20261221057000` and the deployed revision. |
 | Matched bank transfers | With [transfer removal review](../supabase/migrations/20261221057000_review_removed_bank_transfers.sql), remove one side of a matched $12 transfer. Confirm that only the owner can approve, withdraw and retry. An unchanged repost should restore the match and zero both totals. A $13 repost should remain separate for review. |
+| Split payments | Divide a posted $140 payment into $85 and $55. Check that Weekly review, the calendar and Before payday still count it as paid. Reject and restore the match, then remove the split. |
 | Overlapping bank balances | With the [reviewed merge](../supabase/migrations/20261221055000_review_verified_merge_balances.sql), verify that only approved matching dates gain a missing currency. Change a date before submitting. A fresh preview must require a new choice and leave the conflict unchanged. |
 | Corrected bank splits | After the [budget alert update](../supabase/migrations/20261221056000_reconcile_budget_split_adjustments.sql), reduce a $10 split purchase to $9. Confirm that spending falls by $1 and no income alert appears. Reduce a deposit and verify that forecast spending stays unchanged. |
 | Removing a kept account | With the [updated removal review](../supabase/migrations/20261221054000_review_balance_currency_before_removal.sql), preview removal in one tab. In a second tab, correct only the currency of a saved balance. The first tab must require a new review. Repeating the same correction must keep the new review valid. |

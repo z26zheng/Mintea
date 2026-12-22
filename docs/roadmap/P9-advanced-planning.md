@@ -92,6 +92,9 @@ household and rechecks balances, bills, and posted activity.
   next dates, with no subtotal for repeated charges.
 - **Choose everyday spending.** The optional estimate uses 60 days of
   eligible posted debits outside modeled bills and starts tomorrow.
+  When a split payment settles a tracked bill, the estimate also excludes
+  its individual allocations. Rejecting the match restores the due date
+  and makes eligible allocations count toward everyday spending again.
   For each cash account, Mintea looks for a posted record at or before
   the start of the window or a manual ledger that already existed then.
   At least three of the four 15-day periods need activity, with at least

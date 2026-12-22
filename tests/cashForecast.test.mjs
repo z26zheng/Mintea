@@ -65,6 +65,45 @@ test('everyday spending excludes an income correction on a bank split', () => {
   assert.equal(correction.paycheck, false);
 });
 
+test('a paid bill allocated across categories stays out of the payday forecast and the everyday average', () => {
+  const today = '2026-12-22';
+  const end = '2027-01-20';
+  const currency = 'USD';
+  const accounts = [{ id: 'cash', name: 'Checking' }];
+  const cashIds = new Set(['cash']);
+  const reference = { accounts, categories: [], groups: [], merchants: [] };
+  const plan = { id: 'utility', name: 'Fiber & Energy', account_id: 'cash', currency, amount_cents: 14000,
+    cadence: 'monthly', anchor_date: '2026-12-23', state: 'tracked', evidence_ids: [] };
+  const debit = { id: 'paid', description: plan.name, date: '2026-12-21', account_id: 'cash', household_id: 'home',
+    currency, amount_cents: -14000, category_id: null, parent_id: null, has_splits: true, transfer_pair_id: null,
+    is_hidden: false, is_pending: false, deleted_at: null };
+  const transactions = [
+    debit, { ...debit, id: 'utilities', parent_id: debit.id, has_splits: false, amount_cents: -8500 },
+    { ...debit, id: 'internet', parent_id: debit.id, has_splits: false, amount_cents: -5500 },
+    ...['2026-10-23', '2026-11-16', '2026-12-16'].map((date) => ({
+      ...debit, id: date, date, has_splits: false, description: 'Books', amount_cents: -6000,
+    })),
+  ];
+  const ledger = collectBillPayments(transactions, reference, today);
+  const activity = observedCashActivity({ ...reference, transactions, truncated: false },
+    { householdId: 'home', accountIds: cashIds, currency });
+  const paycheck = forecastPaychecksWithEntry([], { date: '2026-12-28', amountCents: 120000 },
+    { today, end, currency, accountIds: cashIds, activity });
+  for (const reject of [false, true]) {
+    const overrides = reject ? [{ bill_id: plan.id, nominal_date: plan.anchor_date,
+      status: 'expected', ignored_payment_ids: [debit.id] }] : [];
+    const workspace = buildRecurringWorkspace({ accounts, detected: [], ledger, plans: [plan], overrides, today });
+    const scheduled = collectForecastBills({ ...workspace, detected: [], currency, today, end, cashIds,
+      detectedCashIds: cashIds, includeDetected: true });
+    const projection = projectDailyCash({ today, horizon: 30, startingCents: 10000, everydayCents: 0,
+      events: [...scheduled.events, ...paycheck] });
+    const before = summarizeBeforePayday(projection.days);
+    assert.equal(before.lowest.balanceCents, reject ? -4000 : 10000);
+    assert.equal(before.firstShortfall?.date ?? null, reject ? plan.anchor_date : null);
+    assert.equal(estimateEverydayOutflow(activity, scheduled.coveredPayments, today), reject ? 533 : 300);
+  }
+});
+
 test('a categorized CAD refund cannot replace a paycheck in Cash Flow', () => {
   const scope = { today: '2026-12-30', end: '2027-01-30', householdId: 'home', accountIds: new Set(['cash']), currency: 'CAD' };
   const group = { id: 'expenses', type: 'expense' };

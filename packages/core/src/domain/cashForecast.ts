@@ -11,6 +11,8 @@ const DAY_MS = 86_400_000;
 
 export type CashActivity = {
   id: string;
+  /** Allocations have distinct IDs but belong to one posted payment. */
+  parentId?: string;
   accountId: string;
   currency: string;
   date: string;
@@ -434,7 +436,7 @@ export function estimateEverydayOutflow(
     if (row.date <= start) uncovered.delete(row.accountId);
     if (row.date < start) continue;
     buckets.add(Math.floor(forecastDaysBetween(start, row.date) / 15));
-    if (row.amountCents < 0 && !row.income && !coveredPayments.has(row.id)) {
+    if (row.amountCents < 0 && !row.income && !coveredPayments.has(row.parentId ?? row.id)) {
       observedDebit = true;
       total -= BigInt(row.amountCents);
     }

@@ -117,6 +117,7 @@ export function observedCashActivity(
     const income = isReportIncome(row, groupTypes, false);
     return [{
       id: row.id,
+      ...(row.parent_id ? { parentId: row.parent_id } : {}),
       accountId: row.account_id,
       currency: scope.currency,
       date: row.date,

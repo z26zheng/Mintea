@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
+import { collectBillPayments } from '../packages/core/src/domain/recurring.ts';
 
 const modelUrl = new URL('../apps/mintea/components/review/reviewData.ts', import.meta.url).href;
 const purchaseUrl = new URL('../apps/mintea/components/review/purchaseReview.ts', import.meta.url).href;
@@ -167,6 +168,22 @@ test('an oversized prior week never withholds a complete current week or shows a
   assert.deepEqual(weeklyActivity({ ...common, report: { ...report, truncated: true }, previousReport }), { kind: 'partial' });
 });
 
+test('splitting a posted charge does not turn it back into an upcoming bill in Weekly review', () => {
+  const plan = { id: 'utility', name: 'Fiber & Energy', account_id: account.id, currency, amount_cents: 14000,
+    user_id: userId, household_id: householdId, cadence: 'monthly', anchor_date: '2026-12-23', state: 'tracked', evidence_ids: [] };
+  const transactions = [
+    movement('paid', -14000, null, { description: plan.name, has_splits: true }),
+    movement('share-a', -8500, rent, { parent_id: 'paid' }),
+    movement('share-b', -5500, food, { parent_id: 'paid' }),
+  ];
+  assert.equal(activity(transactions).current.outflowCents, 14000);
+  const ledger = collectBillPayments(transactions, { accounts: [account], categories, groups: categoryGroups, merchants: [] }, date);
+  const bills = weeklyBills({ accounts: [account], detected: [], ledger, plans: [plan], overrides: [],
+    dates, userId, householdId, currency });
+  assert.equal(bills.trackedCents, 0);
+  assert.deepEqual(bills.events, []);
+});
+
 test('loss of account access in the earlier week withholds the whole review', () => {
   const model = activity([
     movement('current', -500),
@@ -208,6 +225,7 @@ test('purchase comparisons use the preceding 90 dates, an exact merchant and cur
     { ...priorPurchases[0], id: 'other-currency', currency: 'CAD', amountCents: 9000 },
     { ...priorPurchases[0], id: 'other-account', accountId: 'different', amountCents: 9000 },
     { ...priorPurchases[0], id: 'credit', amountCents: -9000 },
+    { ...priorPurchases[0], id: 'split-original', date: '2026-11-12', amountCents: 14000, splitParent: true },
   ];
   assert.deepEqual(comparePurchases({ history: [...priorPurchases, ...incomparable] }),
     [{ entry: purchase, high: priorPurchases[0], earlierDates: 4 }]);

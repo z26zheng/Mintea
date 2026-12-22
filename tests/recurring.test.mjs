@@ -604,6 +604,84 @@ function recurringPages(pages) {
   return { client, reads, cursors, batches };
 }
 
+test('recurring and calendar reads retain a split debit once for exact settlement without inferring a schedule', async () => {
+  const today = '2026-12-22';
+  const rows = series(['2026-12-21', '2026-11-21', '2026-10-21'], {
+    merchant_id: null, category_id: null, has_splits: true, household_id: 'home',
+  });
+  const plan = { id: 'manual', name: 'Hearth', account_id: 'checking', amount_cents: 1299, currency: 'USD',
+    cadence: 'monthly', anchor_date: '2026-12-23', state: 'tracked', evidence_ids: [] };
+  const db = recurringDatabase();
+  const scope = { householdId: 'home', today };
+  for (const read of [
+    (client) => db.fetchRecurringHistory(client, scope),
+    (client) => db.fetchCalendarBillHistory(client, scope, [REFERENCE.accounts[0]], new AbortController().signal),
+  ]) {
+    const pages = [rows, []];
+    const fixture = recurringPages(pages);
+    const client = { from(table) {
+      const query = fixture.client.from(table);
+      query.eq = function (key, value) {
+        pages[0] = pages[0].filter((row) => row[key] === value);
+        return this;
+      };
+      return query;
+    } };
+    const { bills, payments } = await read(client);
+    assert.deepEqual(bills, []);
+    assert.deepEqual(payments.map(({ id }) => id), rows.map(({ id }) => id));
+    const { events } = buildRecurringWorkspace({ today, plans: [plan], accounts: REFERENCE.accounts,
+      detected: bills, ledger: payments, overrides: [] });
+    const payment = events.find(({ nominalDate }) => nominalDate === plan.anchor_date);
+    assert.equal(payment.status, 'posted');
+    assert.equal(payment.paymentId, rows[0].id);
+    assert.equal(payment.date, rows[0].date);
+  }
+});
+
+test('a split uses its current total only for an unambiguous, exact, tracked payment', () => {
+  const today = '2026-12-22';
+  const debit = transaction('2026-12-21', { id: 'original', has_splits: true });
+  const plan = { id: 'manual', name: 'Hearth', account_id: 'checking', amount_cents: 1299, currency: 'USD',
+    cadence: 'monthly', anchor_date: '2026-12-23', state: 'tracked', evidence_ids: [], classification: 'subscription' };
+  const allocations = [
+    transaction(debit.date, { id: 'a', parent_id: debit.id }),
+    transaction(debit.date, { id: 'b', parent_id: debit.id, amount_cents: -100 }),
+    transaction(debit.date, { id: 'correction', parent_id: debit.id, amount_cents: 100, plaid_split_adjustment: true }),
+  ];
+  function find(rows, changes = {}, more = []) {
+    const ledger = collectBillPayments([...rows, ...allocations], REFERENCE, today);
+    const { events } = buildRecurringWorkspace({ today, accounts: REFERENCE.accounts, ledger, detected: [],
+      overrides: [], plans: [{ ...plan, ...changes }, ...more] });
+    return events.find(({ bill, nominalDate }) => bill.id === plan.id && nominalDate === plan.anchor_date);
+  }
+  const settled = find([debit]);
+  assert.equal(settled.status, 'posted');
+  assert.equal(settled.paymentId, debit.id);
+  assert.equal(settled.bill.payments.length, 1);
+  for (const change of [
+    { amount_cents: -1399 }, { amount_cents: 1299 }, { is_hidden: true }, { is_pending: true },
+    { category_id: 'salary' }, { category_id: 'card-payment' }, { transfer_pair_id: 'paired' },
+    { deleted_at: today }, { currency: 'CAD' }, { account_id: 'credit' }, { date: '2026-12-15' },
+    { merchant_id: null, original_description: 'Another business' },
+  ]) {
+    const result = find([{ ...debit, ...change }]);
+    assert.equal(result.status, 'expected', JSON.stringify(change));
+    assert.equal(result.bill.possiblePriceChange, undefined);
+    assert.equal(result.bill.payments.length, 0);
+  }
+  const competing = find([debit], {}, [{ ...plan, id: 'second' }]);
+  assert.equal(competing.status, 'expected');
+  assert.equal(competing.hasPossibleMatch, true);
+  const duplicate = find([debit, transaction(debit.date)]);
+  assert.equal(duplicate.status, 'expected');
+  assert.equal(duplicate.possiblePayments.length, 2);
+  const earlier = find([debit], { amount_cents: 1699, subscription_price_history: [{ before: '2027-01-01', amount_cents: 1299 }] });
+  assert.equal(earlier.status, 'posted');
+  assert.equal(find([debit], { card_account_id: 'credit' }).status, 'expected');
+  assert.deepEqual(collectBillPayments([{ ...debit, is_pending: true }], REFERENCE, today, { includePending: true }), []);
+});
+
 test('a payment moved behind the history cursor rejects the read and a fresh retry matches it once', async () => {
   const today = '2026-12-22';
   const db = recurringDatabase();
@@ -652,6 +730,7 @@ test('Bills marks same-currency expense credits and keeps uncategorized deposits
   const fixture = recurringPages([[
     { ...row, id: 'unsupported-currency', currency: 'J1' },
     { ...row, id: 'uncategorized', category_id: 'unknown', is_pending: true },
+    { ...row, id: 'split-credit', has_splits: true },
     { ...row, id: 'refund', category_id: 'tv' },
     { ...row, id: 'other-currency', currency: 'EUR' },
   ], []]);

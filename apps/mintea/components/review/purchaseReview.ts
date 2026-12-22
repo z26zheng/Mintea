@@ -86,7 +86,7 @@ export function purchasesAboveEarlierHigh({
   const historyByMerchant = new Map<string, LedgerBillPayment[]>();
   for (const payment of history) {
     const recent = rowsById.get(payment.id);
-    if (!accountIds.has(payment.accountId) || reportCurrencyCode(payment.currency) !== code ||
+    if (payment.splitParent || !accountIds.has(payment.accountId) || reportCurrencyCode(payment.currency) !== code ||
       !isValidIsoDate(payment.date) || payment.date < start || payment.date >= range.start ||
       !Number.isSafeInteger(payment.amountCents) || payment.amountCents <= 0 ||
       (recent && (recent.date !== payment.date || recent.is_pending || recent.is_hidden || recent.deleted_at ||

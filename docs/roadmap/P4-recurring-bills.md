@@ -176,7 +176,11 @@ and flags history beyond 12,000 candidate payments as incomplete. An
 estimate retains at most 60 pieces of payment evidence.
 
 A manual bill with an account needs an exact normalized payee and amount
-near its due date, along with the same account and currency. Multiple
+near its due date, along with the same account and currency. If the
+payment is split across categories, the original posted debit can match
+an existing bill once. Its current amount must equal the amount for
+that date, including any bank correction. The allocations cannot settle
+other bills or suggest a new price. Multiple
 payments or dates can leave an occurrence open. The calendar shows and
 links the possible payments. Rejecting a posted match reopens that date
 and ignores that transaction for the occurrence. A plausible changed charge

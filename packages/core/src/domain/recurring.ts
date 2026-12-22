@@ -649,6 +649,8 @@ export type LedgerBillPayment = BillPayment & {
   currency: string;
   payee: string;
   normalizedName: string;
+  /** The posted original may settle an exact bill, never set a new price or pattern. */
+  splitParent?: boolean;
 };
 
 function isInBillCurrency(payment: LedgerBillPayment, currency: string) {
@@ -667,7 +669,7 @@ export function collectBillPayments(
   const categories = new Map(reference.categories.map((category) => [category.id, categoryKinds.get(category.group_id)]));
   return rows.flatMap((row) => {
     if (!accounts.has(row.account_id) || row.date > today || row.deleted_at || row.is_hidden ||
-        (!includePending && row.is_pending) || row.has_splits || row.parent_id || row.transfer_pair_id ||
+        (row.is_pending && (!includePending || row.has_splits)) || row.parent_id || row.transfer_pair_id ||
         !Number.isSafeInteger(row.amount_cents) || row.amount_cents >= 0 ||
         (row.category_id && categories.get(row.category_id) !== 'expense')) return [];
     const merchant = row.merchant_id ? merchants.get(row.merchant_id) : undefined;
@@ -681,6 +683,7 @@ export function collectBillPayments(
       currency: row.currency,
       payee: row.merchant_id || name,
       normalizedName: name,
+      ...(row.has_splits ? { splitParent: true } : {}),
     }];
   });
 }
@@ -763,6 +766,7 @@ export function reviewOverdueBills(
       (bill.cadence === 'once' || date >= addBillDays(today, -30)) &&
       (!bill.accountId || (earliestMatch >= historyStart && !nearbyPayments.some((payment) =>
         payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
+        (!payment.splitParent || payment.amountCents === expectedAmount) &&
         !override?.ignored_payment_ids?.includes(payment.id) &&
         payment.date >= earliestMatch && payment.date <= latestMatch &&
         (bill.plan?.classification === 'subscription' ? plausibleSubscriptionCharge(payment.amountCents, expectedAmount)
@@ -887,7 +891,7 @@ export function buildRecurringWorkspace({
   const plans = availablePlans.filter((plan) => (!plan.account_id || accountNames.has(plan.account_id)) &&
     (!plan.card_account_id || (Boolean(plan.account_id) && accountNames.has(plan.card_account_id))));
   const ledger = availableLedger.filter(({ accountId }) => accountNames.has(accountId));
-  const historyById = new Map(ledger.map((payment) => [payment.id, payment]));
+  const historyById = new Map(ledger.filter((payment) => !payment.splitParent).map((payment) => [payment.id, payment]));
   const detected = [...availableEstimates, ...expiredEstimates].filter(({ accountId }) => accountNames.has(accountId));
   const postedStatements = new Map(statementPayments.map((payment) => [payment.bill_id, payment]));
   const range = { start: addBillMonths(today, -12), end: addBillMonths(today, 12) };
@@ -1033,6 +1037,9 @@ export function buildRecurringWorkspace({
       }
       const matches = relatedPayments.filter((payment) =>
         !override?.ignored_payment_ids?.includes(payment.id) &&
+        // Only the bank total, including any corrections, can settle the
+        // occurrence. Do not infer a subscription price from split records.
+        (!payment.splitParent || payment.amountCents === expectedAmount) &&
         Math.abs(dayNumber(payment.date) - dayNumber(date)) <= paymentTolerance(plan.cadence),
       );
       if (cancellationDate && date >= cancellationDate && event.status === 'expected') {
@@ -1159,7 +1166,8 @@ export function buildRecurringWorkspace({
     const earliest = addBillDays(bill.nextDate, -paymentTolerance(bill.cadence));
     const latestPayment = bill.payments[0]?.date;
     const payee = bill.payeeKey ?? normalizePayee(bill.name);
-    const matches = ledger.filter((payment) => payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
+    const matches = ledger.filter((payment) => !payment.splitParent &&
+      payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
       payment.date >= earliest && payment.date <= today && (!latestPayment || payment.date > latestPayment) &&
       payment.payee === payee && closeAmount(payment.amountCents, bill.estimatedAmountCents) &&
       !postedIds.has(payment.id) && !claimed.has(payment.id));

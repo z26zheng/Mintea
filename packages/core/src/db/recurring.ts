@@ -99,7 +99,7 @@ export async function fetchBillReviewEvidence(
   const credits: CashActivity[] = rows.flatMap((row) => {
     const account = accountById.get(row.account_id);
     const currency = reportCurrencyCode(row.currency);
-    if (!account?.is_asset || account.type !== 'depository' || !currency || reportCurrencyCode(account.currency) !== currency ||
+    if (row.has_splits || !account?.is_asset || account.type !== 'depository' || !currency || reportCurrencyCode(account.currency) !== currency ||
         !Number.isSafeInteger(row.amount_cents) || row.amount_cents <= 0) return [];
     const category = row.category_id ? categoryById.get(row.category_id) : undefined;
     const group = category && groupTypes.get(category.group_id);
@@ -202,9 +202,10 @@ async function fetchCandidateRows(
       .is('deleted_at', null)
       .is('parent_id', null)
       .is('transfer_pair_id', null)
-      .eq('has_splits', false)
       .eq('is_hidden', false);
 
+    // Keep the original debit for exact bill settlement. Allocations never
+    // represent additional payments, and split credits are not payroll evidence.
     if (!reviewStart) query = query.lt('amount_cents', 0).eq('is_pending', false);
     if (accountIds) query = query.in('account_id', accountIds);
     if (signal) query = query.abortSignal(signal);
