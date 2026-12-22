@@ -164,15 +164,20 @@ test('Manage search finds bills across status counts and keeps hidden schedules 
   ui.render().find('Field', 'Search bills').onChangeText('  PHONE ');
   const tracked = ui.render();
   assert.deepEqual(tracked.find('BillScheduleRows').bills, [bill]);
-  assert.match(tracked.text, /Tracked \(1\).*Estimates \(1\).*Hidden \(1\)/);
-  tracked.all('Pressable').find(({ children }) => children?.props?.children === 'Hidden (1)').onPress();
+  for (const name of ['Tracked (1)', 'Estimates (1)', 'Hidden (1)']) assert.ok(tracked.find('Pressable', name));
+  assert.match(tracked.text, /Tracked 1 Estimates 1 Hidden 1/);
+  tracked.find('Pressable', 'Hidden (1)').onPress();
   const hiddenMatches = ui.render();
   assert.deepEqual(hiddenMatches.find('BillScheduleRows').bills, [hidden]);
   assert.equal(typeof hiddenMatches.find('BillScheduleRows').onRestore, 'function');
   hiddenMatches.find('Field', 'Search bills').onChangeText('internet');
   const noMatches = ui.render();
   assert.match(noMatches.text, /No matching bills in this list/);
-  noMatches.find('Field', 'Search bills').accessory.props.onPress();
+  assert.equal(noMatches.find('Button', 'Show matches in Estimates'), undefined);
+  noMatches.find('Button', 'Show matches in Tracked').onPress();
+  assert.deepEqual(ui.render().find('BillScheduleRows').bills, [unrelated]);
+  ui.render().find('Pressable', 'Hidden (0)').onPress();
+  ui.render().find('Field', 'Search bills').accessory.props.onPress();
   assert.deepEqual(ui.render().find('BillScheduleRows').bills, [hidden]);
   ui.render().find('Field', 'Search bills').onChangeText('phone');
   ui.result.reviewScope = 'other.home';
@@ -297,14 +302,16 @@ test('Upcoming uses its summary status alone and Manage preserves verified sched
   ui.render().find('Pressable', 'Manage').onPress();
   const manage = ui.render();
   assert.match(manage.text, /Tracked/);
-  assert.doesNotMatch(manage.text, /Tracked \(1\)|Estimates \(0\)/);
+  assert.equal(manage.find('Pressable', 'Tracked (1)'), undefined);
+  assert.equal(manage.find('Pressable', 'Estimates (0)'), undefined);
   assert.deepEqual(manage.find('BillScheduleRows').bills, [bill]);
   manage.find('BillScheduleRows').onEdit(bill);
   assert.equal(ui.render().find('BillEditor').visible, true);
   assert.equal(ui.render().find('BillEditor').initial.name, 'Phone');
   ui.render().find('BillEditor').onClose();
   ui.result.historyStatus = 'ready';
-  assert.match(ui.render().text, /Tracked \(1\)|Estimates \(0\)/);
+  assert.ok(ui.render().find('Pressable', 'Tracked (1)'));
+  assert.ok(ui.render().find('Pressable', 'Estimates (0)'));
 });
 
 test('rendered focus starts tracking refreshes and a blur cancels calendar export', async () => {

@@ -129,6 +129,8 @@ export default function Bills() {
   const [contentWidth, setContentWidth] = useState(0);
   const stackHeader = (contentWidth || width) < 400 * fontScale;
   const sideBySide = contentWidth >= 1040 && fontScale <= 1.25;
+  const stackBillGroups = (contentWidth || width) - 64 < 220 * fontScale;
+  const compactBillGroups = !stackBillGroups && (contentWidth || width) - 64 < 340 * fontScale;
   const wrapModes = (contentWidth || width) - 32 < 310 * fontScale;
   const [days, setDays] = useState<BillWindowDays>(30);
   const [mode, setMode] = useState<(typeof MODES)[number]['value']>('upcoming');
@@ -881,27 +883,43 @@ export default function Bills() {
                                   manageSearchInput.current?.focus();
                                 }} />
                               ) : undefined} />
-                            <View className="flex-row flex-wrap gap-1.5">
+                            <View accessibilityRole="toolbar" accessibilityLabel="Bill lists"
+                              className={stackBillGroups ? 'gap-1' : 'flex-row gap-1 sm:self-start'}>
                               {GROUPS.map(({ value, label }) => (
                                 <Pressable
                                   key={value}
                                   accessibilityRole="button"
+                                  accessibilityLabel={completeHistory ? `${label} (${manageResults[value].length})` : label}
                                   accessibilityState={{ selected: group === value }}
                                   aria-pressed={group === value}
                                   onPress={() => setGroup(value)}
-                                  className={`min-h-11 justify-center rounded-lg px-2.5 ${FOCUS} ${group === value
+                                  className={`min-h-11 min-w-0 justify-center rounded-xl py-1.5 ${stackBillGroups ? 'px-3' : 'flex-1 items-center px-1 sm:flex-none sm:px-3'} ${FOCUS} ${group === value
                                     ? 'bg-mint-100 dark:bg-mint-950'
                                     : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
                                 >
-                                  <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
-                                    {completeHistory ? `${label} (${manageResults[value].length})` : label}
+                                  <Text className={`max-w-full text-sm font-semibold ${stackBillGroups ? '' : 'text-center'} ${group === value
+                                    ? 'text-mint-900 dark:text-mint-300' : 'text-ink-700 dark:text-ink-200'}`}>
+                                    {completeHistory && !compactBillGroups ? `${label} (${manageResults[value].length})` : label}
                                   </Text>
+                                  {completeHistory && compactBillGroups ? (
+                                    <Text className="text-center text-xs font-medium tabular-nums text-ink-600 dark:text-ink-300">
+                                      {String(manageResults[value].length)}
+                                    </Text>
+                                  ) : null}
                                 </Pressable>
                               ))}
                             </View>
                           </View>
                           {managedBills.length ? <BillScheduleRows bills={managedBills} completeHistory={completeHistory} {...actions} />
-                            : manageSearchTerm ? <EmptyMessage>No matching bills in this list.</EmptyMessage> : (
+                            : manageSearchTerm ? (
+                              <View className="pb-2">
+                                <EmptyMessage>No matching bills in this list.</EmptyMessage>
+                                {GROUPS.map(({ value, label }) => manageResults[value].length ? (
+                                  <Button key={value} label={`Show matches in ${label}`} variant="ghost"
+                                    className="mx-2 self-start" onPress={() => setGroup(value)} />
+                                ) : null)}
+                              </View>
+                            ) : (
                             <>
                               {completeHistory ? <EmptyMessage>{group === 'tracked' ? 'Add a bill or track an estimate to manage its schedule.'
                                 : group === 'suggestions' ? 'Estimates appear when posted payments form a regular pattern.'
