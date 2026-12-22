@@ -400,7 +400,7 @@ export function InvestmentReturn({ client, viewer, account, today, visible, clos
                   <Text accessibilityRole="header" aria-level={3} className={heading}>External cash flows</Text>
                   {canEdit && !draft ? <Button label="Record cash flow" variant="secondary" disabled={busy} onPress={() => edit()} /> : null}
                 </View>
-                <Text className={muted}>Record money moved into or out of this account. Trades and dividends that stay in the account are part of its return. Combine deposits or withdrawals into one total per direction and date.</Text>
+                <Text className={muted}>Record cash added to or withdrawn from this account. Investment fees charged to the account are part of its return. So are trades and dividends that stay in the account. Enter one total per direction and date.</Text>
                 {notice ? <Text accessibilityLiveRegion="polite" className="text-sm text-mint-800 dark:text-mint-200">{notice}</Text> : null}
                 {draft && canEdit ? (
                   <View className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
@@ -465,7 +465,7 @@ export function InvestmentReturn({ client, viewer, account, today, visible, clos
                     <View className="gap-2 border-t border-mint-200 pt-3 dark:border-mint-800">
                       <ReturnValuations key={`${period.start}:${period.end}`} currency={account.currency} balances={timeWeighted.flowValuations} />
                       <Text className={muted}>Time weighting treats each day’s transfers as occurring after that day’s investment movement.</Text>
-                      <ReturnConfirmation caption="I verified that the opening, closing, and cash-flow-day balances are end-of-day values that include that day’s transfers."
+                      <ReturnConfirmation caption="I verified that the opening, closing, and cash-flow-day balances reflect the end of each day and include its transfers. I confirmed that transfers occurred at day end."
                         checked={timingApproved} disabled={busy || !!draft || !ready} onPress={() => {
                           if (timingApproved) setConfirmed({ key, scope, timing: false });
                           else confirm(true);

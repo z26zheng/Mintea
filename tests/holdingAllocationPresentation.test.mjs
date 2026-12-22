@@ -311,3 +311,20 @@ test('the holdings estimate flags older prices that it still includes', () => {
   assert.match(updated.text, /Estimated holdings value · USD \$25\.00/);
   assert.doesNotMatch(updated.text, /older than 30 days/);
 });
+
+test('unrealized gain identifies the position value included when some basis is unknown', () => {
+  const render = screen('PortfolioInsights', 'PortfolioInsights');
+  const accounts = [{ id: 'brokerage', type: 'investment', currency: 'USD' }];
+  const entered = {
+    account_id: 'brokerage', name: 'Holding', currency: 'USD', asset_class: 'stock', ticker: null,
+    quantity_micros: 1_000_000, price_as_of: '2026-12-21',
+  };
+  const portfolio = core.summarizeInvestmentHoldings(accounts, [
+    { ...entered, id: 'known', unit_price_micros: 10_000_000, cost_basis_cents: 800 },
+    { ...entered, id: 'unknown', unit_price_micros: 90_000_000, cost_basis_cents: null },
+  ], 'USD', entered.price_as_of);
+  const view = render({ portfolio, currency: 'USD', onFilter() {} });
+  assert.match(view.text, /Estimated holdings value · USD \$100\.00/);
+  assert.match(view.text, /Unrealized gain \/ loss \+\$2\.00/);
+  assert.match(view.text, /\$10\.00 estimated value for positions with known basis minus \$8\.00 in entered purchase costs/);
+});

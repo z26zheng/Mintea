@@ -110,7 +110,7 @@ function returnDialog(t, initial = snapshot()) {
 }
 
 const cashReview = 'I confirm every external transfer in this period was a cash deposit or withdrawal and is recorded.';
-const timingReview = 'I verified that the opening, closing, and cash-flow-day balances are end-of-day values that include that day’s transfers.';
+const timingReview = 'I verified that the opening, closing, and cash-flow-day balances reflect the end of each day and include its transfers. I confirmed that transfers occurred at day end.';
 const benchmarkReview = 'I checked that the benchmark matches these dates, currency, and total-return basis.';
 const comparison = 'Compare a benchmark';
 
@@ -192,6 +192,19 @@ test('a Dietz estimate alone never offers a benchmark comparison', async (t) => 
   assert.match(dialog.render().text, /Modified Dietz estimate/);
   assert.match(dialog.render().text, /Time-weighted return needs a recorded balance/);
   assert.equal(dialog.render().find('Pressable', comparison), undefined);
+});
+
+test('the review keeps account fees in the return and asks readers to verify transfer timing', async (t) => {
+  const deposit = { id: 'deposit', direction: 'deposit', amount_cents: 10_000, flow_date: end, currency: 'USD' };
+  const dialog = returnDialog(t, snapshot(109_000, [deposit]));
+  assert.match(dialog.render().text, /Investment fees charged to the account are part of its return/);
+  dialog.render().find('Pressable', cashReview).onPress();
+  await dialog.settled();
+  assert.match(dialog.render().text, /Modified Dietz estimate −1\.00%/);
+  assert.doesNotMatch(dialog.render().text, /Time-weighted return −1\.00%/);
+  dialog.render().find('Pressable', timingReview).onPress();
+  await dialog.settled();
+  assert.match(dialog.render().text, /Time-weighted return −1\.00%/);
 });
 
 test('the return picker omits unusable dates and preserves the chosen period until a replacement is accepted', (t) => {

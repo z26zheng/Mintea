@@ -16,7 +16,7 @@ hooks.deregister();
 const account = { id: 'invest', household_id: 'family', currency: 'USD', owner_user_id: 'owner', visibility: 'family', type: 'investment',
   is_asset: true, is_hidden: false, deleted_at: null, merged_into_account_id: null };
 
-function fixture(revoke = false) {
+function fixture({ revoke = false, truncatedTable } = {}) {
   let accountReads = 0;
   const pages = [];
   const rows = {
@@ -38,8 +38,9 @@ function fixture(revoke = false) {
       const filters = [];
       let cursor;
       let selected;
+      let selectOptions;
       const query = {
-        select: (fields) => { selected = fields; return query; },
+        select: (fields, options) => { selected = fields; selectOptions = options; return query; },
         eq: (column, value) => { filters.push((row) => row[column] === value); return query; },
         lt: (column, value) => { filters.push((row) => row[column] < value); return query; },
         gt: (column, value) => { assert.equal(column, 'id'); cursor = value; return query; },
@@ -49,9 +50,15 @@ function fixture(revoke = false) {
         single: async () => ({ data: ++accountReads === 2 && revoke ? { ...account, visibility: 'private' } : account }),
         overrideTypes: () => query,
         then(resolve) {
+          const scoped = rows[name].filter((row) => filters.every((match) => match(row)));
+          if (selectOptions?.head) {
+            assert.equal(selectOptions.count, 'exact');
+            return Promise.resolve({ data: null, count: scoped.length, error: null }).then(resolve);
+          }
           if (name === 'account_balances') assert.equal(selected, 'id,date,balance_cents::text,balance_currency,investment_currency');
           pages.push([name, cursor]);
-          return Promise.resolve({ data: rows[name].filter((row) => filters.every((match) => match(row)) && (!cursor || row.id > cursor)).slice(0, 1) }).then(resolve);
+          const data = cursor && name === truncatedTable ? [] : scoped.filter((row) => !cursor || row.id > cursor).slice(0, 1);
+          return Promise.resolve({ data }).then(resolve);
         },
       };
       return query;
@@ -70,5 +77,13 @@ test('return observations and the cash-flow journal use scoped keyset paging and
   ]);
   assert.deepEqual(inputs.flows.map(({ id }) => id), ['e', 'd']);
   assert.deepEqual(client.pages.filter(([table]) => table === 'investment_cash_flows').map(([, cursor]) => cursor), [undefined, 'd', 'e']);
-  await assert.rejects(fetchInvestmentReturnInputs(fixture(true), account, '2025-02-21', signal), /access or currency changed/);
+  await assert.rejects(fetchInvestmentReturnInputs(fixture({ revoke: true }), account, '2025-02-21', signal), /access or currency changed/);
+});
+
+test('a partial read cannot make a return period look fully documented', async () => {
+  const signal = new AbortController().signal;
+  for (const truncatedTable of ['account_balances', 'investment_cash_flows']) {
+    const client = fixture({ truncatedTable });
+    await assert.rejects(fetchInvestmentReturnInputs(client, account, '2025-02-21', signal), /balances or cash flows changed/);
+  }
 });

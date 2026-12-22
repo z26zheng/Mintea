@@ -1,5 +1,5 @@
 import type { QueryFunctionContext } from '@tanstack/react-query';
-import { readExportPages } from '../domain/exportPages';
+import { ensurePageReadActive, readExportPages } from '../domain/exportPages';
 import { isInvestmentReturnAccount } from '../domain/investmentReturn';
 import type { AccountRow, InvestmentCashFlowRow } from '../types/database';
 import { unwrap, type MinteaClient } from './client';
@@ -22,14 +22,26 @@ export async function fetchInvestmentReturnInputs(client: MinteaClient, account:
       return unwrap(await query.overrideTypes<{
         id: string; date: string; balance_cents: string; balance_currency: string | null; investment_currency: string | null;
       }[], { merge: false }>());
-    }),
+    }, undefined, { signal }),
     readExportPages(async (cursor, limit) => {
       let query = client.from('investment_cash_flows').select('*').eq('account_id', account.id).order('id').limit(limit).abortSignal(signal);
       if (cursor) query = query.gt('id', cursor);
       return unwrap(await query);
-    }),
+    }, undefined, { signal }),
   ]);
-  await verifyAccount();
+  // An empty page can also mean records changed or stopped being visible.
+  // Confirm both source counts before using an apparently complete journal.
+  const [balanceCount, flowCount] = await Promise.all([
+    client.from('account_balances').select('id', { count: 'exact', head: true })
+      .eq('account_id', account.id).eq('household_id', account.household_id).lt('date', today).abortSignal(signal),
+    client.from('investment_cash_flows').select('id', { count: 'exact', head: true })
+      .eq('account_id', account.id).abortSignal(signal),
+    verifyAccount(),
+  ]);
+  ensurePageReadActive(signal);
+  if (balanceCount.error || flowCount.error || balanceCount.count !== balances.length || flowCount.count !== flows.length) {
+    throw new Error('The recorded balances or cash flows changed or could not be verified. Refresh before comparing returns.');
+  }
   return {
     snapshots: balances.map(({ date, balance_cents, balance_currency, investment_currency }) => {
       const cents = Number(balance_cents);

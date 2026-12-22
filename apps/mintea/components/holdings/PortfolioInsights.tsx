@@ -22,7 +22,7 @@ export function PortfolioInsights({
 }: { portfolio: Portfolio; currency: string; onFilter: (filter: HoldingFilter) => void }) {
   const {
     positions, pricedPositionCount, currentValueCents, staleCount, knownBasisCount, knownGainCents, knownBasisCents,
-    knownValueRatio, knownGainRatio, largestGain, largestLoss,
+    knownValueCents, knownValueRatio, knownGainRatio, largestGain, largestLoss,
   } = portfolio;
   return (
     <>
@@ -59,7 +59,9 @@ export function PortfolioInsights({
                   <Text className={muted}>{ratioLabel(knownGainRatio)} of entered cost</Text>
                 ) : null}
               </View>
-              <Text className={muted}>Estimated value minus {formatHoldingMoney(knownBasisCents!, currency)} in entered purchase costs.</Text>
+              <Text className={muted}>
+                {formatHoldingMoney(knownValueCents, currency)} estimated value for positions with known basis minus {formatHoldingMoney(knownBasisCents!, currency)} in entered purchase costs.
+              </Text>
               <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
                 <Text className={muted}>
                   Cost basis for {knownBasisCount.toLocaleString()} of {pricedPositionCount.toLocaleString()} priced positions
