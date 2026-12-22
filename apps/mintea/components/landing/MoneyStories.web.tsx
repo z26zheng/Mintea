@@ -4,6 +4,7 @@ import {
   createSampleEdits, sampleBills, sampleBillSummary, sampleBudgetGroups, sampleDate, sampleGoal, samplePurchase,
   sampleRows, sampleSpending, sampleStoryLink, toggleSampleBill, type SampleEdits, type SampleStory,
 } from '../../lib/sample';
+import { LandingLink } from './LandingLink.web';
 
 export function Arrow() {
   return (
@@ -178,7 +179,7 @@ export function MoneyStories() {
             <Example edits={edits} onChange={change} />
           </div>
         </div>
-        <a className="mt-story-link" href={sampleStoryLink(story.key, edits)}>{story.action}<Arrow /></a>
+        <LandingLink href={sampleStoryLink(story.key, edits)} className="mt-story-link">{story.action}<Arrow /></LandingLink>
       </div>
     </section>
   );

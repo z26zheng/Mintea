@@ -1,0 +1,13 @@
+import type { ComponentProps } from 'react';
+import { Link, type Href } from 'expo-router';
+
+type AnchorProps = ComponentProps<'a'>;
+
+function Anchor({ onPress: _onPress, ...props }: AnchorProps & { onPress?: unknown }) {
+  // Expo supplies onClick for web. Its React Native onPress has no DOM counterpart.
+  return <a {...props} />;
+}
+
+export function LandingLink({ href, ...props }: Omit<AnchorProps, 'href'> & { href: Href }) {
+  return <Link href={href} push asChild><Anchor {...props} /></Link>;
+}

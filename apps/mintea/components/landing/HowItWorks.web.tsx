@@ -1,6 +1,7 @@
 import { formatMoney } from '@mintea/core';
 import { sampleAccounts, sampleCashFlow, samplePurchase, sampleRows } from '../../lib/sample';
 import { Arrow } from './MoneyStories.web';
+import { LandingLink } from './LandingLink.web';
 
 function AccountArt() {
   const checking = sampleAccounts[0]!;
@@ -82,12 +83,12 @@ export function HowItWorks() {
       <ol>
         {steps.map(({ title, art: Art, path, body, action }) => (
           <li key={path}>
-            <a href={`/preview?section=${path}`} aria-labelledby={`tour-${path} tour-${path}-action`} aria-describedby={`tour-${path}-description`}>
+            <LandingLink href={`/preview?section=${path}`} aria-labelledby={`tour-${path} tour-${path}-action`} aria-describedby={`tour-${path}-description`}>
               <Art />
               <h3 id={`tour-${path}`}>{title}</h3>
               <p id={`tour-${path}-description`}>{body}</p>
               <span className="mt-story-link" id={`tour-${path}-action`}>{action}<Arrow /></span>
-            </a>
+            </LandingLink>
           </li>
         ))}
       </ol>

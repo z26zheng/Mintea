@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import type { Href } from 'expo-router';
 import { sampleGraph, samplePlotWidth } from './sampleGraph';
 import { formatFullDate, formatMoney, formatShortDate, resolveRange } from '@mintea/core';
 
@@ -8,6 +9,7 @@ import { sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
 import { Arrow, MoneyStories } from './MoneyStories.web';
 import { HowItWorks } from './HowItWorks.web';
 import { FinalTeaScene } from './FinalTeaScene.web';
+import { LandingLink } from './LandingLink.web';
 
 function Brand() {
   return (
@@ -202,7 +204,7 @@ const demoQuestions = [
   ['Can I use my own data?', 'This preview only uses sample data. Personal accounts, bank connections and imports are unavailable here.'],
 ] as const;
 
-function ClosingScene({ primary, label }: { primary: string; label: string }) {
+function ClosingScene({ primary, label }: { primary: Href; label: string }) {
   const section = useRef<HTMLElement>(null);
   const getProgress = useCallback(() => {
     const target = section.current;
@@ -216,7 +218,7 @@ function ClosingScene({ primary, label }: { primary: string; label: string }) {
     <section className="landing-final-cta landing-leaf-journey mt-shell" ref={section}>
       <div className="mt-last-copy">
         <h2>Ready for your first check-in?</h2>
-        <a className="mt-pill mt-bright" href={primary}>{label}<Arrow /></a>
+        <LandingLink href={primary} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>
       </div>
       <FinalTeaScene className="landing-final-tea-scene" getProgress={getProgress} />
     </section>
@@ -247,10 +249,10 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
           <a href="#questions">FAQ</a>
         </nav>
         <div className="mt-account">
-          {configured ? (
-            <a className="mt-plain" href={signedIn ? '/preview' : '/sign-in'}>{signedIn ? 'Try demo' : 'Sign in'}</a>
-          ) : <a className="mt-plain" href="/help">Help</a>}
-          <a className="mt-pill" href={primary}>{label}<Arrow /></a>
+          <LandingLink href={!configured ? '/help' : signedIn ? '/preview' : '/sign-in'} className="mt-plain">
+            {!configured ? 'Help' : signedIn ? 'Try demo' : 'Sign in'}
+          </LandingLink>
+          <LandingLink href={primary} className="mt-pill">{label}<Arrow /></LandingLink>
         </div>
       </header>
       <main id="main-content" tabIndex={-1}>
@@ -261,12 +263,14 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
               ? 'See what you own, what you owe, and what’s left to spend. Track it all for free with Mintea.'
               : 'See what’s left to spend, plan for bills, and save for a trip. This preview uses a fictional household.'}</p>
             <div className="mt-actions">
-              <a className="mt-pill mt-green" href={signedIn ? primary : '/preview'}>
+              <LandingLink href={signedIn ? primary : '/preview'} className="mt-pill mt-green">
                 {signedIn ? 'Open app' : 'Try the demo'}<Arrow />
-              </a>
-              <a className="mt-plain" href={!configured ? '#how' : signedIn ? '/preview' : primary}>
-                {!configured ? 'Take a tour' : signedIn ? 'Try the demo' : 'Start free'}<Arrow />
-              </a>
+              </LandingLink>
+              {configured ? (
+                <LandingLink href={signedIn ? '/preview' : primary} className="mt-plain">
+                  {signedIn ? 'Try the demo' : 'Start free'}<Arrow />
+                </LandingLink>
+              ) : <a className="mt-plain" href="#how">Take a tour<Arrow /></a>}
             </div>
           </div>
           <BalanceStory />
@@ -289,10 +293,12 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
       <footer className="mt-shell mt-foot">
         <Brand />
         <nav aria-label="Footer">
-          <a href="/preview">Demo</a>
-          <a href="/help">Help</a>
-          <a href="/privacy">Privacy</a>
-          {configured ? <a href={signedIn ? '/dashboard' : '/sign-in'}>{signedIn ? 'Overview' : 'Sign in'}</a> : null}
+          <LandingLink href="/preview">Demo</LandingLink>
+          <LandingLink href="/help">Help</LandingLink>
+          <LandingLink href="/privacy">Privacy</LandingLink>
+          {configured ? (
+            <LandingLink href={signedIn ? '/dashboard' : '/sign-in'}>{signedIn ? 'Overview' : 'Sign in'}</LandingLink>
+          ) : null}
         </nav>
       </footer>
     </div>

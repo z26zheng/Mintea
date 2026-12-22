@@ -177,6 +177,8 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   const [reviewFrom, setReviewFrom] = useState<Page>('overview');
   const scroll = useRef<ScrollView>(null);
   const heading = useRef<Text>(null);
+  const accountsHeading = useRef<Text>(null);
+  const accountsOffset = useRef(0);
   const [headingUpdate, setHeadingUpdate] = useState({ announcement: '' });
   useEffect(() => {
     if (!heading.current) return;
@@ -260,6 +262,13 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
     setReviewFrom(page);
     select(id);
     go('review');
+  }
+
+  function showAccountBalances() {
+    scroll.current?.scrollTo({ y: accountsOffset.current, animated: false });
+    requestAnimationFrame(() => {
+      if (accountsHeading.current) AccessibilityInfo.sendAccessibilityEvent(accountsHeading.current, 'focus');
+    });
   }
 
   function leaveSample() {
@@ -381,13 +390,16 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
 
             {page === 'accounts' ? <>
               <TrendPanel data={chart} summary={sampleSummary} currency="USD" currencies={['USD']} onCurrency={() => {}}
-                preset={preset} onPreset={setPreset} error={false} retry={reset} openAccounts={() => scroll.current?.scrollToEnd({ animated: true })} />
-              <Card className="gap-4 p-4">
-                {sampleAccounts.map(({ name, group, cents }) => <View key={name} className="flex-row flex-wrap items-center justify-between gap-2">
-                  <View className="min-w-[120px] flex-1"><Text className={title}>{name}</Text><Text className={detail}>{group}</Text></View>
-                  <Money cents={cents} />
-                </View>)}
-              </Card>
+                preset={preset} onPreset={setPreset} error={false} retry={reset} openAccounts={showAccountBalances} />
+              <View onLayout={({ nativeEvent }) => { accountsOffset.current = nativeEvent.layout.y; }}>
+                <Card className="gap-4 p-4">
+                  <Text ref={accountsHeading} accessibilityRole="header" aria-level={2} className={title}>Five sample accounts</Text>
+                  {sampleAccounts.map(({ name, group, cents }) => <View key={name} className="flex-row flex-wrap items-center justify-between gap-2">
+                    <View className="min-w-[120px] flex-1"><Text className={title}>{name}</Text><Text className={detail}>{group}</Text></View>
+                    <Money cents={cents} />
+                  </View>)}
+                </Card>
+              </View>
             </> : null}
             {page === 'activity' ? <Card className="gap-1 p-2">
               {rows.map((row) => <Task key={row.id} label={row.name}

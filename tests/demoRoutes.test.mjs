@@ -291,8 +291,17 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   assert.equal(authTask.peek(), null);
 });
 
+const landingLink = loadRoute('components/landing/LandingLink.web.tsx', {
+  'expo-router': { Link: ({ asChild, push, href, children }) => {
+    assert.equal(asChild, true);
+    assert.equal(push, true);
+    return createElement(children.type, { href, ...children.props, onPress: unexpected });
+  } },
+});
+
 function loadLanding(overrides = {}, globals = {}) {
   return loadRoute('components/landing/LandingPage.web.tsx', {
+    './LandingLink.web': landingLink,
     '../../landing.css': {}, '../BrandMark': { MinteaMark: empty },
     './sampleGraph': graph, '../../lib/sample': sample,
     '@mintea/core': { ...money, ...dates },
@@ -317,15 +326,15 @@ test('release previews show the entire welcome page without offering unavailable
   const offline = renderToStaticMarkup(createElement(Home));
   assert.match(offline, /fictional household/);
   assert.match(offline, /\$76,502\.68.*interactive examples.*tour.*closing scene/s);
-  assert.match(offline, /href="\/preview">Try the demo/);
+  assert.match(offline, /href="\/preview"[^>]*>Try the demo/);
   assert.match(offline, /href="#how">Take a tour/);
   assert.match(offline, /Personal accounts, bank connections and imports are unavailable/);
   assert.doesNotMatch(offline, /sign-in|dashboard|Start free|Developer setup|Supabase/);
   const configured = renderToStaticMarkup(createElement(LandingPage));
-  assert.match(configured, /href="\/sign-in">Sign in/);
-  assert.match(configured, /href="\/sign-in\?mode=sign-up">Start free/);
+  assert.match(configured, /href="\/sign-in"[^>]*>Sign in/);
+  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
   const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
-  assert.match(signedIn, /href="\/dashboard">Open app/);
+  assert.match(signedIn, /href="\/dashboard"[^>]*>Open app/);
   assert.doesNotMatch(signedIn, /href="\/sign-in/);
 });
 
@@ -529,6 +538,7 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
 
 test('landing tour links describe actions visitors can perform in the sample', () => {
   const { HowItWorks } = loadRoute('components/landing/HowItWorks.web.tsx', {
+    './LandingLink.web': landingLink,
     '@mintea/core': money, '../../lib/sample': sample, './MoneyStories.web': { Arrow: empty },
   });
   const markup = renderToStaticMarkup(createElement(HowItWorks));
@@ -543,6 +553,7 @@ test('landing what-if results expose the same cents and goal dates that the samp
   let slot = 0;
   const states = [];
   const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    './LandingLink.web': landingLink,
     react: {
       useState(initial) {
         const index = slot++;

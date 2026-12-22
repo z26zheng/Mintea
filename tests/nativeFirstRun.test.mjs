@@ -36,6 +36,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const focus = [];
   const accessibilityEvents = [];
   const animations = [];
+  const scrolls = [];
   let motionListener;
   let cursor = 0;
   const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityRole, accessibilityState }) => {
@@ -82,13 +83,20 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     },
     'react-native': {
       useWindowDimensions: () => ({ width, height, fontScale }), Platform: { OS: platform }, Image: (props) => { images.push(props); return null; },
-      Pressable: button, KeyboardAvoidingView: pass, ScrollView: pass,
+      Pressable: button, KeyboardAvoidingView: pass, ScrollView: ({ children, ref }) => {
+        if (ref) ref.current = { scrollTo: (position) => scrolls.push(position) };
+        return children;
+      },
       Text: ({ children, className, ref }) => {
         if (ref) ref.current = children;
         classes.push(className);
         return children;
       },
-      View: ({ children, className }) => { classes.push(className); return children; },
+      View: ({ children, className, onLayout }) => {
+        classes.push(className);
+        onLayout?.({ nativeEvent: { layout: { y: 720 } } });
+        return children;
+      },
       AccessibilityInfo: {
         sendAccessibilityEvent: (target) => {
           focus.push(target);
@@ -131,7 +139,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '../../components/auth/useEmailCooldown': { useEmailCooldown: () => ({ seconds: 0, clear: empty, start: empty }) },
     '../../components/ui': { Field: field, Loading: empty },
     '../../assets/welcome-mint.jpg': 1, '../BrandMark': { MinteaLockup: empty, MinteaMark: empty },
-    '../auth/AuthFrame': { AuthTextButton: button }, '../overview/TrendPanel': { TrendPanel: empty },
+    '../auth/AuthFrame': { AuthTextButton: button },
+    '../overview/TrendPanel': { TrendPanel: ({ openAccounts }) => button({ label: 'View account balances', onPress: openAccounts }) },
     '../ui': { Button: button, Card: pass, DecorativeIcon: empty, Field: field,
       IconBadge: empty, Money: ({ cents }) => money.formatMoney(cents) },
   };
@@ -142,7 +151,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS,
     } });
     const exports = {};
-    new Function('require', 'exports', outputText)((name) => dependencies[name] ?? require(name), exports);
+    new Function('require', 'exports', 'requestAnimationFrame', outputText)(
+      (name) => dependencies[name] ?? require(name), exports, (callback) => callback(),
+    );
     return exports;
   }
   if (path === 'app/(auth)/sign-in.tsx') {
@@ -159,7 +170,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   const exports = load(path);
   return {
-    actions, fields, calls, links, classes, images, focus, animations, accessibilityEvents,
+    actions, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls,
     setReduceMotion(reduced) { motionListener(reduced); },
     render() {
       cursor = 0;
@@ -471,6 +482,16 @@ test('native sample interrupts motion when guests undo a bill or enable Reduce M
   bills.actions.get('Mark Radio Wave paid').onPress();
   assert.match(bills.render(), /\$1,920\.99/);
   assert.deepEqual(bills.animations.slice(3), [['stop', 0]]);
+});
+
+test('the native sample chart jumps to the start of the account list without animation and moves accessibility focus', () => {
+  const screen = view('components/sample/NativeSampleHousehold.tsx', {
+    params: { section: 'accounts' }, width: 320, height: 568, fontScale: 1.7,
+  });
+  assert.match(screen.render(), /View account balancesFive sample accounts/);
+  screen.actions.get('View account balances').onPress();
+  assert.deepEqual(screen.scrolls, [{ y: 720, animated: false }]);
+  assert.deepEqual(screen.focus, ['Account balances', 'Five sample accounts']);
 });
 
 test('Android budget editor replaces the old amount, accepts a decimal comma and states the exact overage', () => {
