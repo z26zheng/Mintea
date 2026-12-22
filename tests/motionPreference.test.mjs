@@ -77,3 +77,26 @@ test('unmount, a failed OS read and a disabled chart never enable motion acciden
   assert.equal(mounted.allowed, true);
   mounted.cleanup();
 });
+
+test('a web modal can read the motion preference before its first layout transition', () => {
+  const oldWindow = globalThis.window;
+  let reduced = false;
+  globalThis.window = { matchMedia: (query) => {
+    assert.equal(query, '(prefers-reduced-motion: reduce)');
+    return { matches: reduced };
+  } };
+  try {
+    const { useMotionAllowed } = loadMotionHook({
+      react: { useEffect() {}, useState: (initial) => [initial(), () => {}] },
+      'react-native': { Platform: { OS: 'web' } },
+    });
+    assert.equal(useMotionAllowed(true, true), true);
+    assert.equal(useMotionAllowed(true), false);
+    assert.equal(useMotionAllowed(false, true), false);
+    reduced = true;
+    assert.equal(useMotionAllowed(true, true), false);
+  } finally {
+    if (oldWindow !== undefined) globalThis.window = oldWindow;
+    else delete globalThis.window;
+  }
+});

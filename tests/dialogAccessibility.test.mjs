@@ -87,6 +87,7 @@ test('a hidden scene cannot recreate a portal over recovery, and visibility chan
   let dismissals = 0;
   const { SceneModal } = load('components/SceneModal.tsx', {
     'react-native': { Modal: 'modal' },
+    '../lib/useMotionAllowed': {},
     react: {
       useState(value) { state ??= value; return [state, (next) => { state = next; }]; },
       useLayoutEffect(effect) { connect = effect; },
@@ -106,6 +107,96 @@ test('a hidden scene cannot recreate a portal over recovery, and visibility chan
   closing.props.onDismiss();
   assert.equal(dismissals, 1);
 });
+
+function sceneTransition() {
+  let connected;
+  let connect;
+  let attached = false;
+  let transition;
+  let allowed = true;
+  const { SceneModal } = load('components/SceneModal.tsx', {
+    'react-native': { Modal: 'modal' },
+    '../lib/useMotionAllowed': { useMotionAllowed: (enabled, readOnMount) => {
+      assert.equal(readOnMount, true);
+      return enabled && allowed;
+    } },
+    react: {
+      useState(initial) {
+        if (attached) {
+          transition ??= initial();
+          return [transition, (next) => { transition = next; }];
+        }
+        connected ??= initial;
+        return [connected, (next) => { connected = next; }];
+      },
+      useLayoutEffect(effect) { connect = effect; },
+    },
+  });
+  function render(props) {
+    attached = false;
+    const scene = SceneModal(props);
+    if (!scene) { transition = undefined; return null; }
+    attached = true;
+    const modal = scene.type(scene.props);
+    assert.equal(modal.type, 'modal');
+    return modal.props;
+  }
+  return { mount: () => connect(), render, motion: (value) => { allowed = value; } };
+}
+
+for (const style of ['fade', 'slide']) {
+  test(`${style} dialogs hold a stable mode in flight and apply the live preference at the next visibility edge`, () => {
+    const scene = sceneTransition();
+    const events = [];
+    const callbacks = { onShow: () => events.push('shown'), onDismiss: () => events.push('dismissed'),
+      onRequestClose: () => events.push('requested close') };
+    let lastVisible = false;
+    let awaitEnd;
+    const update = (visible, animationType = style) => {
+      const props = scene.render({ visible, animationType, children: 'Focused dialog controls', ...callbacks });
+      if (props) {
+        assert.equal(props.onRequestClose, callbacks.onRequestClose);
+        assert.equal(props.children, 'Focused dialog controls');
+        if (props.visible !== lastVisible) {
+          // RNW calls its completion handler immediately for a non-animated
+          // visibility edge, or waits for animationend for fade and slide.
+          awaitEnd = visible ? props.onShow : props.onDismiss;
+          if (props.animationType === 'none') finish();
+        }
+        lastVisible = props.visible;
+      }
+      return props;
+    };
+    function finish() { const callback = awaitEnd; awaitEnd = undefined; callback?.(); }
+
+    assert.equal(update(false), null);
+    const suspend = scene.mount();
+    assert.equal(update(true).animationType, style);
+    scene.motion(false);
+    assert.equal(update(true).animationType, style);
+    finish();
+    assert.deepEqual(events, ['shown']);
+    assert.equal(update(false).animationType, 'none');
+    assert.deepEqual(events, ['shown', 'dismissed']);
+
+    assert.equal(update(true).animationType, 'none');
+    scene.motion(true);
+    assert.equal(update(true).animationType, 'none');
+    assert.equal(update(false).animationType, style);
+    scene.motion(false);
+    assert.equal(update(false, style === 'slide' ? 'fade' : 'slide').animationType, style);
+    assert.deepEqual(events, ['shown', 'dismissed', 'shown']);
+    finish();
+    assert.deepEqual(events, ['shown', 'dismissed', 'shown', 'dismissed']);
+
+    const open = update(true, 'none');
+    open.onRequestClose();
+    assert.deepEqual(events.slice(-2), ['shown', 'requested close']);
+    suspend();
+    assert.equal(scene.render({ visible: true, ...callbacks }), null);
+    assert.deepEqual(events.slice(-2), ['shown', 'requested close']);
+  });
+}
 
 test('transaction confirmation exposes its title as the dialog name and a level 2 heading', () => {
   const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {

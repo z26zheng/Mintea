@@ -7,6 +7,12 @@ const listeners = new Set<(allowed: boolean) => void>();
 let allowed = false;
 let stop: (() => void) | undefined;
 
+function webMotionPreference() {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-reduced-motion: reduce)');
+  }
+}
+
 function update(value: boolean) {
   if (value === allowed) return;
   allowed = value;
@@ -15,8 +21,8 @@ function update(value: boolean) {
 
 function observe() {
   if (Platform.OS === 'web') {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const query = webMotionPreference();
+    if (!query) return;
     const sync = () => update(!query.matches);
     query.addEventListener('change', sync);
     sync();
@@ -40,8 +46,11 @@ function observe() {
   };
 }
 
-export function useMotionAllowed(enabled = true) {
-  const [motion, setMotion] = useState(false);
+export function useMotionAllowed(enabled = true, readOnMount = false) {
+  // Modals decide before their opening edge commits. On native, an earlier
+  // observer can supply a known preference; otherwise the first opening is static.
+  const [motion, setMotion] = useState(() => enabled && readOnMount &&
+    (Platform.OS === 'web' ? webMotionPreference()?.matches === false : allowed));
   useEffect(() => {
     if (!enabled) {
       setMotion(false);
