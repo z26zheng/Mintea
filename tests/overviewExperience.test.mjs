@@ -206,10 +206,11 @@ test('compact Overview assigns definite widths to every action and stacks at lar
   assert.ok(buttons.every(({ style }) => style === undefined));
 });
 
-test('Overview and Accounts share first-account choices and remember both editor openers', () => {
+test('Overview and Accounts include file import on first use and remember each opener', () => {
   const actions = new Map();
   const manual = { current: {} };
   const property = { current: {} };
+  const csv = { current: {} };
   const next = { current: {} };
   const routes = [];
   let refIndex = 0;
@@ -219,7 +220,7 @@ test('Overview and Accounts share first-account choices and remember both editor
   let manualStyle;
   let compactBank;
   const { Welcome } = loadOverview('Welcome.tsx', {
-    react: { useRef: () => [manual, property][refIndex++], useState: () => [width, (value) => { width = value; }] },
+    react: { useRef: () => [manual, property, csv][refIndex++], useState: () => [width, (value) => { width = value; }] },
     'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }) },
     'react-native': {
       Platform: { OS: 'web' }, useWindowDimensions: () => ({ fontScale }),
@@ -250,6 +251,7 @@ test('Overview and Accounts share first-account choices and remember both editor
     assert.ok(welcome.startsWith(`<h1>${page}</h1>`));
     assert.match(welcome, /Bank sync status.*<h2>Add your first account<\/h2>.*Add manual account.*Bank option for home.*Add real estate.*Open Budget/);
     assert.equal(welcome.match(/Add manual account/g).length, 1);
+    assert.equal(welcome.match(/Import CSV/g)?.length, 1);
     assert.equal(welcome.includes('Recently removed account'), page === 'Accounts');
   }
 
@@ -265,7 +267,8 @@ test('Overview and Accounts share first-account choices and remember both editor
 
   actions.get('Add manual account')();
   actions.get('Add real estate')();
-  for (const [i, path, control] of [[0, '/account/new', manual], [1, '/account/new-property', property]]) {
+  actions.get('Import CSV')();
+  for (const [i, path, control] of [[0, '/account/new', manual], [1, '/account/new-property', property], [2, '/import', csv]]) {
     const [target, opener, fallback] = routes[i];
     assert.equal(target, path);
     assert.equal(opener, control.current);
@@ -274,7 +277,7 @@ test('Overview and Accounts share first-account choices and remember both editor
     assert.equal(fallback(), next.current);
   }
   actions.get('Open Budget')();
-  assert.deepEqual(routes[2], { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
+  assert.deepEqual(routes[3], { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
 });
 
 test('first-account setup keeps manual and budget actions available while bank access is checked', () => {

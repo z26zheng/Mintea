@@ -277,6 +277,34 @@ test('CSV offers only available two-decimal ledgers, including linked accounts',
   assert.equal(workflow([{ ...account, household_id: 'previous' }]).show().button('Add manual account'), undefined);
 });
 
+test('a first CSV stays open through account setup and requires an explicit destination before preview', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const accounts = [];
+    const view = workflow(accounts, statement, undefined, os);
+    await view.show().button('Choose CSV file').onPress();
+    view.show().control('mdy').onChange('mdy');
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    const empty = view.show();
+    assert.equal(empty.button('Preview import').disabled, true);
+    empty.button('Add manual account').onPress();
+    assert.equal(view.modalOpeners[0].href, '/account/new');
+    accounts.push(account);
+    const back = view.show();
+    assert.equal(back.section('Statement CSV').detail, 'travel.csv');
+    assert.equal(back.button('Preview import').disabled, true);
+    assert.equal(back.control('mdy').value, 'mdy');
+    assert.equal(back.control('positive-inflow').value, 'positive-inflow');
+    assert.equal(view.requests.length, 0);
+    back.button('Choose account').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().accountPicker.onClose();
+    view.show().button('Preview import').onPress();
+    assert.equal(view.requests[0].input.accountId, account.id);
+    assert.equal(view.requests[0].input.rows[0].date, '2026-03-04');
+    assert.equal(view.requests[0].approval, undefined);
+  }
+});
+
 test('CSV can open manual account setup without replacing its destination or posting', async () => {
   for (const os of ['android', 'web']) {
     const later = { ...account, id: 'new', name: 'New savings' };
@@ -753,6 +781,38 @@ test('account pickers own dismissal while import work stays guarded', async () =
   assert.equal(view.show().confirmation, undefined);
   assert.equal(view.guarded, true);
   assert.deepEqual(view.departures, []);
+});
+
+test('choosing another source after posting moves focus from the removed receipt to the new destination', async () => {
+  const multi = ['Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags',
+    '2026-12-13,Bakery,Restaurants,Checking,BAKE,,-18.56,',
+    '2026-12-14,Store,Groceries,Card,STORE,,-42.80,'].join('\n');
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([account], multi, undefined, os);
+    await view.show().button('Choose CSV file').onPress();
+    const { checklist } = view.show();
+    checklist.onSelect(checklist.groups[0]);
+    view.show().accountPicker.onSelect(account);
+    view.show().button('Preview import').onPress();
+    const rows = view.requests[0].input.rows;
+    const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+    await view.complete({ plan, imported: 0, changed: false });
+    view.show().button('Import 1 transaction').onPress();
+    await view.complete({ plan, imported: 1, changed: false });
+    const next = 'Choose another account from this file';
+    const requestsBefore = view.focus.length;
+    view.show().button(next).onPress();
+    view.show().sourcePicker.onClose();
+    assert.equal(view.focus.length, requestsBefore);
+    view.show().button(next).onPress();
+    view.show().sourcePicker.onSelect(checklist.groups[1]);
+    const changed = view.show();
+    assert.equal(changed.button(next), undefined);
+    assert.ok(changed.button('Choose account'));
+    assert.deepEqual(view.focus.slice(requestsBefore), ['destination']);
+    assert.equal(changed.section('Destination account').headingRef, 'destination');
+    assert.equal(view.requests.length, 2);
+  }
 });
 
 test('a posting import blocks removal until its receipt appears, even if cache refresh is pending', async () => {

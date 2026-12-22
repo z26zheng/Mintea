@@ -22,6 +22,7 @@ export function Welcome({ householdId, page, nextFocus, children }: {
   const illustrated = width / Math.max(1, fontScale) >= 720;
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
+  const csv = useRef<View>(null);
   const fallback = (opener: RefObject<View | null>) => opener.current ?? nextFocus?.current ??
     (Platform.OS === 'web' ? document.getElementById('mintea-content') : null);
 
@@ -44,11 +45,15 @@ export function Welcome({ householdId, page, nextFocus, children }: {
                     Add your first account
                   </Text>
                   <Text className="max-w-md text-base text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
-                    Start with a cash, bank, or card balance. You can record or import transactions later.
+                    Enter a balance or bring your transaction history from a bank or another app.
                   </Text>
                 </View>
-                <Button ref={manual} label="Add manual account" className={illustrated ? 'self-start' : undefined}
-                  onPress={() => open('/account/new', manual.current, () => fallback(manual))} />
+                <View className={illustrated ? 'flex-row flex-wrap gap-2' : 'gap-2'}>
+                  <Button ref={manual} label="Add manual account" className={illustrated ? 'self-start' : undefined}
+                    onPress={() => open('/account/new', manual.current, () => fallback(manual))} />
+                  <Button ref={csv} label="Import CSV" variant="secondary"
+                    onPress={() => open('/import', csv.current, () => fallback(csv))} />
+                </View>
                 <FirstBankAction householdId={householdId} fitContent={illustrated} />
               </View>
               {illustrated ? <WelcomeIllustration /> : null}

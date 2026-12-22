@@ -336,7 +336,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     setAmountSign(null);
     setAmountFormat(null);
     resetPreview();
-    if (!pickingSource && multiSource) focus.request('destination');
+    // Changing source removes the picker opener from the receipt or preview.
+    if (multiSource) focus.request('destination');
   }
 
   function changeColumns(mapping: ColumnMapping) {
@@ -510,7 +511,9 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                     <Text className={detailText}>Loading accounts…</Text>
                   ) : destinations.setup ? (
                     <>
-                      <Text className={detailText}>{ACTIVITY_SETUP_HELP[destinations.setup]}</Text>
+                      <Text className={detailText}>{destinations.setup === 'empty'
+                        ? 'You can choose a file first. Add an account here, then select it to preview your transactions.'
+                        : ACTIVITY_SETUP_HELP[destinations.setup]}</Text>
                       <Button ref={manualAccountTrigger} label="Add manual account" variant="secondary"
                         onPress={addManualAccount} disabled={accountEditorBlocked} />
                     </>

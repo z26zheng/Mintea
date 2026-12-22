@@ -354,7 +354,8 @@ export default function Transactions() {
   const entryAccounts = online && householdId && session && accounts.data && accounts.isSuccess && profile.isSuccess &&
     !accounts.isPaused && !profile.isPaused ? manualActivityAccounts(accounts.data, householdId, session.user.id) : null;
   const setup = !accounts.isFetching && !profile.isFetching ? entryAccounts?.setup : null;
-  const canImport = Boolean(entryAccounts?.eligible.length);
+  // A first statement can be chosen before creating its destination in Import.
+  const canImport = Boolean(entryAccounts?.eligible.length) || (setup === 'empty' && accounts.data?.length === 0);
   const addLabel = setup ? 'Add manual account' : 'Add transaction';
   const workspace = session && householdId ? `${session.user.id}:${householdId}` : null;
   const currentWorkspace = useRef(workspace);
@@ -1315,7 +1316,8 @@ export default function Transactions() {
                       : state.scope === 'assigned' ? 'Open a Family transaction that needs review to assign a reviewer.'
                       : state.scope === 'review' ? 'New transactions marked for review will appear here.'
                         : state.scope === 'hidden' ? 'Transactions you hide will appear here and can be restored.'
-                          : setup ? ACTIVITY_SETUP_HELP[setup]
+                          : setup === 'empty' && canImport ? 'Add a cash, checking or card account here or create one while importing a CSV.'
+                            : setup ? ACTIVITY_SETUP_HELP[setup]
                             : canImport ? 'Import a CSV or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
                   </Text>
                   {narrowed || search ? (

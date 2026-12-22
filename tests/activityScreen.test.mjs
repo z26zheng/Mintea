@@ -260,7 +260,10 @@ test('Activity offers account setup only for a verified household without a tran
     [[{ ...bank, is_hidden: true }], /Hidden/], [[{ ...bank, currency: 'JPY' }], /two decimal places/]]) {
     screen.accountCatalog.data = data;
     screen.render();
-    assert.equal(screen.action('Import transactions'), undefined);
+    if (data.length === 0) {
+      screen.action('Import transactions').props.onPress({ currentTarget: {} });
+      assert.equal(screen.opened.at(-1), '/import');
+    } else assert.equal(screen.action('Import transactions'), undefined);
     screen.action('Add manual account').props.onPress({ currentTarget: {} });
     assert.equal(screen.opened.at(-1), '/account/new');
     assert.match(renderedText(screen.list().props.ListEmptyComponent), help);
@@ -312,6 +315,20 @@ test('Transactions offers a named import action and keeps Add one click away on 
   }
 });
 
+test('a first statement can open from a verified empty household on every platform', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = activityScreen({ platform, width: 320, wide: false, fontScale: 2 });
+    screen.accountCatalog.data = [];
+    screen.render();
+    screen.action('Import transactions').props.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened, ['/import']);
+    assert.ok(screen.action('Add manual account'));
+    screen.profile.isFetching = true;
+    screen.render();
+    assert.equal(screen.action('Import transactions'), undefined);
+  }
+});
+
 test('Transactions import uses verified destination accounts and keeps its opener during background refresh', () => {
   const screen = activityScreen();
   const [bank] = screen.accountCatalog.data;
@@ -319,6 +336,7 @@ test('Transactions import uses verified destination accounts and keeps its opene
     { data: [{ ...bank, household_id: 'previous' }] }, { data: [{ ...bank, visibility: 'private', owner_user_id: 'someone else' }] },
     { data: [{ ...bank, deleted_at: day }] }, { data: [{ ...bank, merged_into_account_id: 'survivor' }] },
     { data: [], isSuccess: false }, { data: [bank], isSuccess: false, isError: true }, { data: [bank], isPaused: true },
+    { data: [], isFetching: true }, { data: [], isPaused: true }, { data: [], isSuccess: false, isError: true },
   ]) {
     Object.assign(screen.accountCatalog, { isSuccess: true, isError: false, isPaused: false }, status);
     screen.render();

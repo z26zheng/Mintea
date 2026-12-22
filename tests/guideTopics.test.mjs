@@ -11,6 +11,9 @@ test('help finds common tasks, including privacy questions, using only published
     ['CANCEL sub', 'subscriptions'], ['how do I track NET WÓRTH', 'worth'], ['csv upload', 'import'],
     ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
   ]) assert.equal(guideResults('help', query)[0]?.id, result, query);
+  for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'import', query);
+  }
   assert.equal(guideResults('privacy', 'net worth').length, 0);
   assert.deepEqual(guideResults('help', '☕'), []);
   assert.deepEqual(guideResults('help', 'example@example.test'), []);

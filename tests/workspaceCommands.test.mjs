@@ -7,6 +7,9 @@ import {
 test('search ranks exact destinations before aliases and handles case, spacing, diacritics, and phrases', () => {
   assert.equal(searchWorkspaceCommands('  TRANSACTIONS  ')[0]?.id, 'transactions');
   assert.equal(searchWorkspaceCommands('csv import')[0]?.id, 'import');
+  for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch']) {
+    assert.equal(searchWorkspaceCommands(query)[0]?.id, 'import', query);
+  }
   assert.equal(searchWorkspaceCommands('timé zone')[0]?.id, 'time-zone');
   assert.equal(searchWorkspaceCommands('debt payoff')[0]?.id, 'debt-payoff');
   assert.ok(searchWorkspaceCommands('weekly').some(({ id }) => id === 'budget'));

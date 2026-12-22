@@ -20,10 +20,10 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
-    aliases: 'upload csv excel monarch mint apple card file duplicates',
+    aliases: 'upload csv excel monarch money rocket rocketmoney mint apple card file duplicates switch',
     paragraphs: [
-      'Download a CSV from your bank. In Settings → Tools → Import transactions, choose the file and match its columns. Check dates, currency and the direction of one purchase before importing.',
-      'Choose a destination for each source account. Mintea sets aside possible duplicates and charges that may still be pending. Review those matches before importing again.',
+      'Export a transactions CSV from your bank or finance app. Open Import in Transactions or choose Import CSV on the first account screen. You can create a manual account while your file is open.',
+      'Choose a destination for each source account. Match the columns and check the dates, currency and direction of one purchase. Mintea sets aside possible duplicates and charges that may still be pending. Review those matches before importing again.',
     ], command: 'import',
   },
   {
