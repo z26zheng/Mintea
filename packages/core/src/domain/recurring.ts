@@ -359,6 +359,7 @@ type PostedSubscriptionCharge = BillPayment & { payee: string; nominalDate: IsoD
 export type VisibleBill = RecurringBill & {
   plan: BillPlanRow | null;
   nextTrackedDue?: IsoDate;
+  scheduledStartBeyondWindow?: IsoDate;
   postedSubscriptionCharges?: PostedSubscriptionCharge[];
   possibleChargesAfterCancellation?: { payments: BillPayment[]; count: number };
   possiblePriceChange?: BillPayment & { nominalDate: IsoDate; dueDate: IsoDate };
@@ -932,7 +933,10 @@ export function buildRecurringWorkspace({
     const observed = detectedByPlan.get(plan.id);
     const evidence = historyByPlan.get(plan.id)!;
     const observedPayments = observed?.payments ?? evidence;
-    const ignored = new Set((byPlan.get(plan.id) ?? []).flatMap((item) => item.ignored_payment_ids ?? []));
+    const planOverrides = byPlan.get(plan.id) ?? [];
+    const ignored = new Set(planOverrides.flatMap((item) => item.ignored_payment_ids ?? []));
+    const unmodifiedFutureStart = plan.classification === 'subscription' && range.end >= today && plan.anchor_date > range.end &&
+      !plan.cancellation_effective_date && !planOverrides.length && !plan.source_payment_id && !plan.evidence_ids.length && !observedPayments.length;
     return {
       plan,
       id: plan.id,
@@ -950,6 +954,7 @@ export function buildRecurringWorkspace({
       ).sort((a, b) => b.date.localeCompare(a.date)),
       estimatedAmountCents: plan.amount_cents,
       nextDate: plan.anchor_date,
+      ...(unmodifiedFutureStart ? { scheduledStartBeyondWindow: plan.anchor_date } : {}),
       monthAnchorDay: plan.month_anchor_day ?? undefined,
       amountChange: null,
     };

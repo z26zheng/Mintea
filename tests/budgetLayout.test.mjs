@@ -902,19 +902,21 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
   const initial = { name: 'Stream', currency: 'USD', amount_cents: 999, classification: 'subscription',
     cadence: 'weekly', anchor_date: '2027-01-01', account_id: null, source_payment_id: null, evidence_ids: [], state: 'tracked' };
   const props = { initial, creating: true, accounts: [], today: '2026-12-21', visible: true, onSave: (draft) => saves.push(draft) };
-  assert.match(view.render(props), /free trial.*12-month estimate.*\$529\.47.*53 charges/);
+  assert.match(view.render(props), /free trial.*12 months from the first scheduled charge.*\$529\.47.*53 scheduled charges.*January 1, 2027 – December 31, 2027/);
   assert.equal(view.fields.get(toggle).value, false);
   view.buttons.get('Show charge dates').onPress();
   assert.match(view.render(props), /Jan 2027.*1, 8, 15, 22, 29.*Dec 2027.*3, 10, 17, 24, 31/);
+  view.fields.get('First due date').onChange('2026-12-01');
+  assert.match(view.render(props), /Next 12 months.*December 21, 2026 – December 20, 2027/);
   view.fields.get('First due date').onChange('2027-02-29');
-  assert.doesNotMatch(view.render(props), /12-month estimate/);
+  assert.doesNotMatch(view.render(props), /12 months/);
   view.buttons.get('Save subscription').onPress();
   assert.deepEqual(saves, []);
   view.fields.get('First due date').onChange('2027-02-28');
   view.buttons.get('Monthly').onPress();
-  assert.match(view.render(props), /\$119\.88.*12 charges/);
+  assert.match(view.render(props), /\$119\.88.*12 scheduled charges/);
   view.fields.get(toggle).onValueChange(true);
-  assert.doesNotMatch(view.render({ ...props, stale: true }), /12-month estimate/);
+  assert.doesNotMatch(view.render({ ...props, stale: true }), /12 months/);
   assert.equal(view.fields.get(toggle).disabled, true);
   assert.deepEqual(saves, []);
   view.render(props);
@@ -928,8 +930,17 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
   assert.equal(view.fields.get(toggle).value, false);
   view.buttons.get('Save subscription').onPress();
   assert.equal('review_renewal' in saves[1], false);
-  assert.doesNotMatch(view.render({ ...props, creating: false }), /free trial|12-month estimate/);
+  assert.doesNotMatch(view.render({ ...props, creating: false }), /free trial|12 months/);
   assert.equal(view.fields.has(toggle), false);
+  view.render(props);
+  view.fields.get(toggle).onValueChange(true);
+  view.buttons.get('One time').onPress();
+  assert.doesNotMatch(view.render(props), /free trial|12 months/);
+  assert.equal(view.fields.has(toggle), false);
+  view.buttons.get('Save bill').onPress();
+  assert.equal(saves[2].classification, 'bill');
+  assert.equal(saves[2].cadence, 'once');
+  assert.equal('review_renewal' in saves[2], false);
 });
 
 test('the subscription draft preserves corrections until explicit save or confirmed replacement', () => {

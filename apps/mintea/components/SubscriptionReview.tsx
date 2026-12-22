@@ -166,7 +166,7 @@ export function SubscriptionReview({
         <View className="flex-row flex-wrap items-start gap-x-10 gap-y-5 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 sm:p-6">
           <View className="min-w-0 max-w-full grow basis-[274px] gap-1">
             <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-white">Next 12 months</Text>
-            <Text className="text-sm leading-5 text-mint-100">Through {formatFullDate(addBillDays(agenda.through, -1))}</Text>
+            <Text className="text-sm leading-5 text-mint-100">{formatFullDate(today)} – {formatFullDate(addBillDays(agenda.through, -1))}</Text>
             <View className="mt-2 flex-row flex-wrap items-end gap-x-6 gap-y-3">
               {agenda.totals.length ? agenda.totals.map(({ currency, amountCents, hasOverlap }) => (
                 <View key={currency} className="min-w-0 max-w-full flex-row flex-wrap items-baseline gap-x-2">
@@ -286,6 +286,7 @@ export function SubscriptionReview({
         {visible.map(({ bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed }) => {
           const plan = bill.plan!;
           const effectiveDate = plan.cancellation_effective_date;
+          const futureStart = completeHistory && savingsReady && savingsFocused && !next ? bill.scheduledStartBeyondWindow : undefined;
           const due = reasons.includes('flagged');
           const open = expanded?.id === bill.id;
           const laterCharges = completeHistory ? bill.possibleChargesAfterCancellation : undefined;
@@ -305,6 +306,9 @@ export function SubscriptionReview({
             <View className={compact ? 'mt-1.5 min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'min-w-0 max-w-[47%] items-end'}>
               {!effectiveDate || next ? <Money cents={bill.estimatedAmountCents} currency={bill.currency} size="sm" /> : null}
               {next ? <Text className={`mt-0.5 ${dateStyle}`}>{completeHistory ? 'Due' : 'Scheduled'} {formatShortDate(next.date)}</Text> : null}
+              {futureStart ? <Text className={`mt-0.5 ${dateStyle}`}>
+                Schedule starts {formatFullDate(futureStart)} · Outside the next 12 months
+              </Text> : null}
               {effectiveDate ? <Text className={dateStyle}>
                 {effectiveDate > today ? 'Ends' : 'Ended'} {formatShortDate(effectiveDate)}
               </Text> : null}

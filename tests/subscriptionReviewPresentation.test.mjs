@@ -5,7 +5,7 @@ import ts from 'typescript';
 
 import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
-import { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, subscriptionCalendarMonths, subscriptionPriceChange } from '../packages/core/src/domain/recurring.ts';
+import { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, buildRecurringWorkspace, previewBillSchedule, subscriptionCalendarMonths, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
 import { subscriptionReviewQueue, subscriptionSavingsOptions } from '../apps/mintea/components/subscriptionSavingsComparison.ts';
 
 const TODAY = '2026-12-21';
@@ -77,7 +77,7 @@ function reviewer({ initialExpanded, compact = false } = {}) {
   return {
     log, focusRequests,
     render({ value = bill(), complete = true, ended = false, overlap = false, annual = true, savings = {}, firstVisit = false,
-      duplicates = [], extra = [] } = {}) {
+      duplicates = [], extra = [], savedAgenda } = {}) {
       position = 0;
       const elements = [];
       function visit(element) {
@@ -86,8 +86,9 @@ function reviewer({ initialExpanded, compact = false } = {}) {
         elements.push(element);
         visit(element.props.children);
       }
-      const current = firstVisit ? { rows: [], review: [], upcoming: [], through: '2027-12-21', totals: [] }
-        : agenda(value, { complete, ended, overlap, annual, reviewed });
+      const current = savedAgenda ? { ...savedAgenda } : firstVisit ? {
+        rows: [], review: [], upcoming: [], through: '2027-12-21', totals: [],
+      } : agenda(value, { complete, ended, overlap, annual, reviewed });
       current.possibleDuplicates = duplicates;
       for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed }).rows);
       visit(exports.SubscriptionReview({
@@ -113,6 +114,45 @@ function reviewer({ initialExpanded, compact = false } = {}) {
     },
   };
 }
+
+test('the saved estimate rolls from today and shows a future schedule start beyond the window only with current evidence', () => {
+  const plan = { ...bill().plan, name: 'Music', amount_cents: 999, cadence: 'weekly', anchor_date: '2027-01-01',
+    source_payment_id: null, evidence_ids: [] };
+  const saved = (draft, overrides = []) => {
+    const workspace = buildRecurringWorkspace({ plans: [draft], overrides, ledger: [], accounts: [], detected: [], today: TODAY });
+    return subscriptionReviewAgenda(workspace.bills, workspace.events, TODAY, true);
+  };
+  const preview = previewBillSchedule(plan, TODAY);
+  assert.deepEqual([preview.start, preview.end, preview.amountCents], ['2027-01-01', '2027-12-31', 52_947]);
+  const current = saved(plan);
+  assert.deepEqual(current.totals, [{ currency: 'USD', amountCents: 50_949, hasOverlap: false }]);
+  const ui = reviewer();
+  const savings = { savingsFocused: true, savingsReady: true };
+  assert.match(ui.render({ savedAgenda: current, savings }).text,
+    /Next 12 months.*December 21, 2026 – December 20, 2027.*\$509\.49/);
+
+  const far = { ...plan, cadence: 'monthly', anchor_date: '2028-01-01' };
+  const future = saved(far);
+  assert.equal(future.rows[0].next, undefined);
+  assert.deepEqual(future.totals, []);
+  assert.match(ui.render({ savedAgenda: future, savings }).text,
+    /No scheduled charges.*Schedule starts January 1, 2028.*Outside the next 12 months/);
+  for (const props of [{ complete: false }, { savings: { ...savings, savingsReady: false } },
+    { savings: { ...savings, savingsFocused: false } }]) {
+    assert.doesNotMatch(ui.render({ savedAgenda: future, savings, ...props }).text, /Schedule starts/);
+  }
+
+  const override = { bill_id: far.id, nominal_date: far.anchor_date, status: 'expected', moved_date: null };
+  for (const adjusted of [
+    saved({ ...far, cancellation_effective_date: '2027-12-31' }),
+    saved(far, [{ ...override, status: 'skipped' }]),
+    saved(far, [{ ...override, status: 'paid' }]),
+    saved(far, [{ ...override, moved_date: '2028-01-15' }]),
+  ]) assert.doesNotMatch(ui.render({ savedAgenda: adjusted, savings }).text, /Schedule starts/);
+  const moved = saved(far, [{ ...override, moved_date: '2027-12-01' }]);
+  assert.match(ui.render({ savedAgenda: moved, savings }).text, /Due Dec 1/);
+  assert.doesNotMatch(ui.render({ savedAgenda: moved, savings }).text, /Schedule starts/);
+});
 
 test('a first visit surfaces payment evidence, while tracked subscriptions keep estimates collapsed', () => {
   const first = reviewer();

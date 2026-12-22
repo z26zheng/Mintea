@@ -275,7 +275,7 @@ export function BillEditor({
       ) : null}
 
       {preview ? (
-        <SchedulePreview preview={preview} currency={currency} />
+        <SchedulePreview preview={preview} currency={currency} startsInFuture={preview.start > today} />
       ) : null}
       {creating && subscription ? (
         <View className="flex-row items-center gap-3">
@@ -336,9 +336,10 @@ export function BillEditor({
   );
 }
 
-function SchedulePreview({ preview, currency }: {
+function SchedulePreview({ preview, currency, startsInFuture }: {
   preview: NonNullable<ReturnType<typeof previewBillSchedule>>;
   currency: string;
+  startsInFuture: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const { dates, amountCents, rateCents, start, end } = preview;
@@ -354,14 +355,17 @@ function SchedulePreview({ preview, currency }: {
   }
   return (
     <View className="gap-1 rounded-2xl bg-mint-50 px-4 py-3 dark:bg-mint-950">
-      <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">12-month estimate</Text>
+      <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">
+        {startsInFuture ? '12 months from the first scheduled charge' : 'Next 12 months'}
+      </Text>
       <Text className="text-2xl font-semibold tabular-nums tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]"
         aria-live="polite" accessibilityLiveRegion="polite">
         {formatMoney(amountCents, { currency })}
       </Text>
       <Text className="text-sm leading-5 text-ink-800 dark:text-ink-200">
-        {count} {count === 1 ? 'charge' : 'charges'} at {formatMoney(rateCents, { currency })} · {formatFullDate(start)} – {formatFullDate(end)}
+        {count} scheduled {count === 1 ? 'charge' : 'charges'} at {formatMoney(rateCents, { currency })}
       </Text>
+      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{formatFullDate(start)} – {formatFullDate(end)}</Text>
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Includes all scheduled charges, even if you’ve already paid.</Text>
       {count ? (
         <Pressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}
