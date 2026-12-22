@@ -1478,7 +1478,7 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
     paths.length = 0;
     remembered.length = 0;
     assert.match(renderToStaticMarkup(createElement(More)), /profile shortcut.*Weekly review/);
-    assert.deepEqual(remembered, ['/review', '/holdings', '/family', '/import', '/export']);
+    assert.deepEqual(remembered, ['/review', '/credit', '/holdings', '/family', '/import', '/export']);
     assert.deepEqual(paths.filter((path) => !remembered.includes(path)), [
       '/(tabs)/notifications', '/(tabs)/bills', '/(tabs)/plan', '/(tabs)/reports', '/(tabs)/settings',
     ]);
