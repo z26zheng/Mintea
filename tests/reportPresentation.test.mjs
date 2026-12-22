@@ -645,6 +645,32 @@ test('report chart commits a selected period on clicks and keyboard actions whil
   assert.equal(report().find('Pressable', 'Selected 2026-12-01, $1.00')['aria-pressed'], true);
 });
 
+test('a first-day Overview balance explains how to get a trend and retires a pinned chart after refresh', async () => {
+  const imports = await chartImports();
+  const first = { date: '2026-12-21', valueCents: 247659, coverage: {
+    eligibleAccounts: 1, coveredAccounts: 1, recordedAccounts: 1, lastRecordedDate: '2026-12-21',
+  } };
+  const second = { ...first, date: '2026-12-22', valueCents: 255000,
+    coverage: { ...first.coverage, lastRecordedDate: '2026-12-22' } };
+  const props = { chartType: 'line', featured: true, granularity: 'daily', label: 'Net worth',
+    headlineLabel: 'Latest net worth', headlineCents: first.valueCents, comparison: 'Through Dec 21' };
+  for (const platform of ['web', 'ios', 'android']) {
+    const chart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', imports, { platform });
+    const render = (series) => chart.render({ ...props, series });
+    render([first]).find('View').onLayout({ nativeEvent: { layout: { width: 272 } } });
+    const start = render([first]);
+    assert.match(start.text, /Closing balance.*\$2,476\.59.*Through Dec 21.*One balance date.*two different days/);
+    assert.ok(!start.find('View').children.flat(Infinity).some((node) => node?.props?.accessibilityRole === 'adjustable'));
+    const carried = { ...second, coverage: { ...first.coverage, recordedAccounts: 0 }, valueCents: first.valueCents };
+    assert.match(render([carried]).text, /Balance carried forward/);
+    const control = chartControl(render([first, second]));
+    control.onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } });
+    assert.match(render([first, second]).text, /2026-12-21/);
+    assert.match(render([first]).text, /Closing balance.*Through Dec 21.*One balance date/);
+    assert.match(render([first, second]).text, /Closing balance.*Through Dec 21/);
+  }
+});
+
 test('chart values open at the inspected date and select a row without moving focus', async () => {
   const series = Array.from({ length: 26 }, (_, index) => index + 1).filter((day) => day !== 12).map((day) => ({
     date: `2026-12-${String(day).padStart(2, '0')}`, valueCents: day === 2 ? 100 : day * 100,

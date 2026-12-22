@@ -99,10 +99,13 @@ export function FinancialChart({
   const [selection, setSelection] = useState<{ date: string; scope: string; pinned: boolean } | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const separatePreview = featured && !pointControl;
+  // A first-day balance has no trend to inspect. Drop a previously pinned
+  // date if a refresh removes the other observations and the Clear control.
+  const singleBalance = separatePreview && chartType === 'line' && series.length === 1 && Boolean(series[0]?.coverage);
   const dateIndices = useMemo(() => new Map(series.map(({ date }, index) => [date, index])), [series]);
-  const selectedDate = pointControl?.date ?? (selection?.scope === scope ? selection.date : undefined);
+  const selectedDate = pointControl?.date ?? (!singleBalance && selection?.scope === scope ? selection.date : undefined);
   const selectedIndex = selectedDate === undefined ? null : dateIndices.get(selectedDate) ?? null;
-  const activeIndex = (separatePreview && preview !== null ? dateIndices.get(preview) : undefined) ?? selectedIndex;
+  const activeIndex = (separatePreview && !singleBalance && preview !== null ? dateIndices.get(preview) : undefined) ?? selectedIndex;
   function selectIndex(next: number | null, pinned: boolean) {
     const row = next === null ? null : series[next];
     if (pointControl) {
@@ -125,7 +128,7 @@ export function FinancialChart({
   const firstTouch = useRef<{ x: number; y: number; scrubbing: boolean } | null>(null);
   const pinned = selection?.scope === scope && selection.pinned && selectedIndex !== null;
   if (selection && selectedIndex === null) setSelection(null);
-  if (preview !== null && !dateIndices.has(preview)) setPreview(null);
+  if (preview !== null && (singleBalance || !dateIndices.has(preview))) setPreview(null);
   const expanded = values !== null;
   const [comparisonHeight, setComparisonHeight] = useState(0);
   const compact = featured && width < 500;
@@ -289,7 +292,7 @@ export function FinancialChart({
   const announcedPoint = series[announcedIndex];
   const announcedValue = separatePreview && announcedPoint
     ? `${describePoint(announcedPoint)}, ${formatMoney(announcedPoint.valueCents, { currency })}` : value;
-  const tooShortForLine = chartType === 'line' && !balanceLine && series.length < 2;
+  const tooShortForLine = singleBalance || (chartType === 'line' && !balanceLine && series.length < 2);
   const hasCarry = Boolean(plot?.balancePaths?.carried || hasCarriedValues);
   function clearPreview() {
     if (separatePreview) setPreview(null);
@@ -583,15 +586,21 @@ export function FinancialChart({
       </View>
       {tooShortForLine && cursor ? (
         <View className="mx-4 mb-3 mt-2 justify-center gap-1 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950"
-          style={featured ? { minHeight: height } : undefined}>
+          style={featured && !singleBalance ? { minHeight: height } : undefined}>
           <View className="flex-row items-center gap-3">
-            <View className="h-10 w-10 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900">
-              <Ionicons name="analytics-outline" color={colors.accent} size={21} />
-            </View>
+            {!singleBalance || axisWidth >= 300 ? (
+              <View className="h-10 w-10 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900">
+                <Ionicons name={singleBalance ? 'calendar-outline' : 'analytics-outline'} color={colors.accent} size={21}
+                  aria-hidden accessible={false} />
+              </View>
+            ) : null}
             <View className="min-w-0 flex-1">
-              <Text className="text-sm font-semibold text-ink-900 dark:text-mint-50">One {includeZero ? 'period' : 'balance'} recorded</Text>
+              <Text className="text-sm font-semibold text-ink-900 dark:text-mint-50">
+                {singleBalance ? cursor.coverage?.recordedAccounts ? 'One balance date' : 'Balance carried forward'
+                  : includeZero ? 'One period recorded' : 'One balance recorded'}
+              </Text>
               <Text className="mt-1 text-sm leading-5 text-ink-600 dark:text-mint-100">
-                {includeZero ? 'Choose a longer range to compare periods.' : 'A trend will appear once this range covers two balance dates.'}
+                {includeZero ? 'Choose a longer range to compare periods.' : 'Your trend will appear when this range includes balances recorded on two different days.'}
               </Text>
             </View>
           </View>
