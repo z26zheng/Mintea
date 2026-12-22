@@ -39,18 +39,18 @@ function compileLib(file) {
   }).outputText;
 }
 
-function loadModule(code, dependencies, browser, env) {
+function loadModule(code, dependencies, browser, env, webFetch = fetch) {
   const exports = {};
-  new Function('require', 'exports', 'window', 'process', code)((name) => {
+  new Function('require', 'exports', 'window', 'process', 'globalThis', code)((name) => {
     check(Object.hasOwn(dependencies, name), 'The local provider harness needs an updated module binding.');
     return dependencies[name];
-  }, exports, browser, { env });
+  }, exports, browser, { env }, { crypto: globalThis.crypto, navigator: {}, fetch: webFetch });
   return exports;
 }
 
 // Keep the provider logic real while rendering hooks locally without a DOM,
 // browser automation, Expo runtime, or additional React test dependencies.
-function mountProvider({ client, storage, storageKey, href, makeSdk, env }) {
+function mountProvider({ client, storage, storageKey, href, makeSdk, env, webFetch }) {
   const slots = [];
   let index = 0;
   let effects = [];
@@ -121,7 +121,7 @@ function mountProvider({ client, storage, storageKey, href, makeSdk, env }) {
     './nativeAuth': nativeAuth,
     './homeShortcuts': {},
     './pushEnrollment': { revokeNativePushForSignOut: async () => {} },
-  }, browser, env);
+  }, browser, env, webFetch);
   return {
     location,
     setOffline() { offline = true; },
@@ -230,6 +230,42 @@ async function run() {
     const redirect = loopback(result.headers.get('Location'));
     check(redirect.origin === base, 'GoTrue should return to the isolated origin.');
     return redirect;
+  }
+
+  async function verifyRecoverySwitch(device, original, originalId, replacement, replacementId) {
+    const settings = mountProvider({ ...device, storageKey, href: `${base}/settings`, makeSdk, env });
+    let recovery;
+    try {
+      const start = await untilState(settings, (state) => state.queryViewer === originalId, 'The second fixture should start signed in.');
+      await start.requestPasswordReset(original.email);
+      const callback = await verifyEmail(await captureEmail());
+      settings.dispose();
+      const tab = createDevice(device.shared);
+      let saved;
+      async function switchBeforeSend(url, request) {
+        check(loopback(url).origin === base && request.method === 'PUT', 'Only the local password request may trigger a switch.');
+        const { data, error } = await tab.client.auth.signInWithPassword(replacement);
+        check(!error && data.session?.user.id === replacementId, 'The replacement reader should sign in before the update is sent.');
+        saved = device.shared.get(storageKey);
+        return localFetch(url, request);
+      }
+      recovery = mountProvider({ ...device, storageKey, href: callback.href, makeSdk, env, webFetch: switchBeforeSend });
+      const reset = await untilState(recovery, (state) => state.isRecoveringPassword && state.mfaStatus === 'ready',
+        'The second fixture should enter recovery.');
+      const changed = password();
+      let rejected = false;
+      try { await reset.updatePassword(changed); }
+      catch (error) { rejected = error.message === 'Your session changed. Sign in again.'; }
+      check(rejected && saved && device.shared.get(storageKey) === saved,
+        'A delayed update must preserve the new reader and retire the previous screen.');
+      const updated = await createDevice().client.auth.signInWithPassword({ email: original.email, password: changed });
+      check(!updated.error && updated.data.session?.user.id === originalId, 'The password should change only for the initiating account.');
+      const unchanged = await createDevice().client.auth.signInWithPassword(replacement);
+      check(!unchanged.error && unchanged.data.session?.user.id === replacementId, 'The replacement account should retain its own password.');
+    } finally {
+      settings.dispose();
+      recovery?.dispose();
+    }
   }
 
   async function verifyConfirmationResend() {
@@ -342,7 +378,8 @@ async function run() {
       'Offline sign-out should clear credentials and the PKCE verifier.');
     const otherSession = await independent.client.auth.refreshSession();
     check(!otherSession.error && otherSession.data.session?.user.id === secondId, 'The independent device should still refresh.');
-    process.stdout.write('Passed local GoTrue password sign-in, session isolation, signed-in PKCE recovery, online revocation and offline sign-out.\n');
+    await verifyRecoverySwitch(independent, second, secondId, { email: first.email, password: replacementPassword }, firstId);
+    process.stdout.write('Passed local GoTrue password sign-in, session isolation, signed-in PKCE recovery, a concurrent account switch, online revocation and offline sign-out.\n');
   } finally {
     browser.dispose();
     recovered?.dispose();
