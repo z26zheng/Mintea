@@ -11,6 +11,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { bankConnectionLabels } from '../../lib/bankConnectionLabels';
 import { bankConnectionIntent } from '../../lib/bankConnectionNavigation';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { PlaidConnectOptions, PlaidConnectionFeedback } from '../PlaidConnectOptions';
@@ -21,12 +22,13 @@ import { SettingsDisclosure, SettingsHeading, type SettingsPanelProps } from './
 import { settingsTopics } from './settingsCatalog';
 import { sameSettingsConnection, type BankPhoneDraft, type SettingsDrafts } from './settingsDrafts';
 
-function Bank({ item, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef }: {
+function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef }: {
   expanded: boolean;
   onToggle: () => void;
   busy: boolean;
   pendingMode?: PlaidDisconnectMode;
   item: BankConnection;
+  label: string;
   timeZone?: string;
   onDisconnected: (message: string) => void;
   phoneDraft?: BankPhoneDraft;
@@ -91,7 +93,7 @@ function Bank({ item, timeZone, onDisconnected, expanded, onToggle, busy, pendin
   const refreshedOn = date && timeZone ? tryToIsoDateInTimeZone(date, timeZone) : null;
 
   return (
-    <SettingsDisclosure targetRef={targetRef} label={item.institution_name || 'Bank connection'} icon="business-outline"
+    <SettingsDisclosure targetRef={targetRef} label={label} icon="business-outline"
       detail={pendingMode ? 'Disconnect pending' : draft ? `${health.label} · Unsaved phone draft` : health.label}
       expanded={expanded} disabled={busy} onToggle={() => { close(); onToggle(); }}>
       <View className="gap-1">
@@ -147,7 +149,7 @@ function Bank({ item, timeZone, onDisconnected, expanded, onToggle, busy, pendin
             </View>
           </View>
         ) : action === 'disconnect' ? (
-          <DisconnectBank headingLevel={4} busy={mutation.isPending} submitting={mutation.isPending} onCancel={close}
+          <DisconnectBank connectionLabel={label} headingLevel={4} busy={mutation.isPending} submitting={mutation.isPending} onCancel={close}
             onConfirm={(mode) => mutation.mutate(mode)} />
         ) : (
           <View className="gap-2">
@@ -195,6 +197,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const userId = session?.user.id;
   const householdId = profile.isSuccess && profile.data.id === userId ? profile.data.household_id : undefined;
   const visibleItems = householdId ? items.data?.filter((item) => item.household_id === householdId) : undefined;
+  const connectionLabels = bankConnectionLabels(visibleItems ?? [], userId);
   const unavailableDraftIds = items.isSuccess && visibleItems && userId
     ? Object.entries(phoneDrafts).flatMap(([id, draft]) =>
       draft?.item.owner_user_id === userId && !visibleItems.some((item) => sameSettingsConnection(draft.item, item)) ? [id] : [])
@@ -265,7 +268,8 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
             {visibleItems.map((item, index) => (
               <Fragment key={item.id}>
                 {index ? <Divider /> : null}
-                <Bank item={item} pendingMode={pendingModes.get(item.id)} expanded={(incomingBank ?? expandedBank) === item.id && topic !== 'connect'} busy={busy}
+                <Bank item={item} label={connectionLabels.get(item.id) ?? 'Bank connection'}
+                  pendingMode={pendingModes.get(item.id)} expanded={(incomingBank ?? expandedBank) === item.id && topic !== 'connect'} busy={busy}
                   targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
                   phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft) => onPhoneDraft(item.id, draft)}
                   onToggle={() => {

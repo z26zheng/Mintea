@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { bankConnectionLabels } from '../apps/mintea/lib/bankConnectionLabels.ts';
 import { bankConnectionsHref, createBankConnectionIntent } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 
 const reader = { userId: 'reader', householdId: 'current-home' };
@@ -9,8 +10,11 @@ const source = readFileSync(new URL('../apps/mintea/components/settings/BankSett
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
-const second = { id: 'private-second-bank', owner_user_id: reader.userId, household_id: reader.householdId };
-const first = { ...second, id: 'private-first-bank' };
+const second = {
+  id: 'private-second-bank', owner_user_id: reader.userId, household_id: reader.householdId,
+  institution_name: 'Test Bank', plaid_phone_number: '+12025550102',
+};
+const first = { ...second, id: 'private-first-bank', plaid_phone_number: '+12025550101' };
 
 test('bank routing keeps the destination generic and scopes each in-memory request to its viewer', () => {
   let time = 0;
@@ -27,6 +31,31 @@ test('bank routing keeps the destination generic and scopes each in-memory reque
   transition.remember(reader, second.id);
   transition.clear();
   assert.equal(transition.read(reader.userId), undefined);
+});
+
+test('duplicate bank names show only unique phone suffixes and only for their owner', () => {
+  const shared = { ...first, id: 'private-shared-bank', owner_user_id: 'family-member' };
+  const rows = [first, second, shared];
+  const labels = bankConnectionLabels(rows, reader.userId);
+  assert.equal(labels.get(first.id), 'Test Bank · Phone ending in 0101');
+  assert.equal(labels.get(second.id), 'Test Bank · Phone ending in 0102');
+  assert.equal(labels.get(shared.id), 'Test Bank · Connection 1');
+  assert.deepEqual([...bankConnectionLabels([second], reader.userId).values()], ['Test Bank']);
+  for (const label of bankConnectionLabels(rows).values()) assert.doesNotMatch(label, /Phone|private/);
+});
+
+test('repeated or absent phone endings use consistent labels in either row order', () => {
+  const duplicateSuffix = {
+    ...second, institution_name: 'test  bank', plaid_phone_number: '+442079460101',
+  };
+  const noPhone = { ...first, id: 'private-other-bank', plaid_phone_number: null };
+  const rows = [duplicateSuffix, noPhone, first];
+  const labels = bankConnectionLabels(rows, reader.userId);
+  assert.equal(labels.get(first.id), 'Test Bank · Connection 1');
+  assert.equal(labels.get(noPhone.id), 'Test Bank · Connection 2');
+  assert.equal(labels.get(second.id), 'test bank · Connection 3');
+  assert.deepEqual(bankConnectionLabels([...rows].reverse(), reader.userId), labels);
+  assert.deepEqual(rows.map(({ id }) => id), [second.id, noPhone.id, first.id]);
 });
 
 function bankPanel() {
@@ -54,6 +83,7 @@ function bankPanel() {
       queryKey[0] === 'items' ? data.items : queryKey[0] === 'profile' ? data.profile : {} },
     '@mintea/core': { plaidItemsQuery: () => ({ queryKey: ['items'] }), profileQuery: () => ({ queryKey: ['profile'] }) },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: data.userId } } }) },
+    '../../lib/bankConnectionLabels': { bankConnectionLabels },
     '../../lib/bankConnectionNavigation': { bankConnectionIntent },
     '../ui': { Button: 'Button', Card: 'Card', Divider: 'Divider', ErrorNotice: 'ErrorNotice', Skeleton: 'Skeleton' },
     '../AccountRefresh': { useAccountRefresh: () => ({ refreshing: false }), RefreshFeedback: 'RefreshFeedback' },
@@ -99,6 +129,7 @@ test('a verified bank handoff opens and targets the selected row after a pending
   panel.data.items.isFetching = false;
   const verified = panel.render();
   assert.deepEqual(verified.rows.map(({ expanded, targetRef }) => [expanded, Boolean(targetRef)]), [[false, false], [true, true]]);
+  assert.deepEqual(verified.rows.map(({ label }) => label), ['Test Bank · Phone ending in 0101', 'Test Bank · Phone ending in 0102']);
   assert.equal(verified.headingTarget, false);
   assert.equal(panel.bankConnectionIntent.read(reader.userId), undefined);
   assert.equal(panel.render().rows[1].expanded, true);
@@ -112,6 +143,7 @@ test('an unavailable or unowned bank falls back to Connections without expanding
     const fallback = panel.render();
     assert.equal(fallback.headingTarget, true);
     assert.ok(fallback.rows.every(({ expanded, targetRef }) => !expanded && !targetRef));
+    assert.ok(fallback.rows.every(({ label }) => !label.includes('0102')));
     assert.equal(panel.bankConnectionIntent.read(reader.userId), undefined);
   }
 });

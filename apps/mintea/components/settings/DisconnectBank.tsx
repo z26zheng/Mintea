@@ -21,13 +21,14 @@ const options = [
 ] as const;
 
 export function DisconnectBank({
-  busy, submitting, onCancel, onConfirm, lastAccount, headingLevel = 2,
+  busy, submitting, onCancel, onConfirm, lastAccount, connectionLabel, headingLevel = 2,
 }: {
   busy: boolean;
   submitting: boolean;
   onCancel: () => void;
   onConfirm: (mode: PlaidDisconnectMode) => void;
   lastAccount?: boolean;
+  connectionLabel?: string;
   headingLevel?: 2 | 4;
 }) {
   const [mode, setMode] = useState<PlaidDisconnectMode>('keep');
@@ -37,7 +38,7 @@ export function DisconnectBank({
     <View className="gap-3">
       <View className="gap-1">
         <Text accessibilityRole="header" aria-level={headingLevel} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">
-          Disconnect this bank?
+          {connectionLabel ? `Disconnect ${connectionLabel}?` : 'Disconnect this bank?'}
         </Text>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
           {lastAccount

@@ -14,6 +14,7 @@ import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useAuth } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { bankConnectionLabels } from '../../lib/bankConnectionLabels';
 import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { useRouteModal } from '../../lib/routeModal';
@@ -220,7 +221,13 @@ export default function Accounts() {
   const byBank = canGroup && groupByBank;
   const groups = groupAccountsByCurrency(showing, combined ? currencies : [currency], byBank);
   const matchCount = showing.length + hiddenMatches.length;
-  const connectionHealth = connections.map((item) => ({ item, health: assessConnection(item, new Date()) }));
+  const connectionLabels = bankConnectionLabels(
+    (institutions.data ?? []).filter((item) => item.household_id === householdId), readerId,
+  );
+  const connectionHealth = connections.map((item) => ({
+    item, health: assessConnection(item, new Date()),
+    label: connectionLabels.get(item.id) ?? (item.institution_name || 'Bank connection'),
+  }));
   const retry = () => { void profile.refetch(); void accounts.refetch(); void institutions.refetch(); void properties.refetch(); };
   function openAccount(id: string, opener: unknown, returnTarget?: () => View | null) {
     openModal({ pathname: '/account/[id]', params: { id } }, opener, () =>
@@ -381,7 +388,7 @@ export default function Accounts() {
               {connectionHealth.length ? (
                 <Card className="overflow-hidden py-2">
                   <Text accessibilityRole="header" aria-level={2} className="p-4 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Bank connections</Text>
-                  {connectionHealth.map(({ item, health }) => (
+                  {connectionHealth.map(({ item, health, label }) => (
                     <Row onPress={() => {
                       if (readerId && householdId && item.household_id === householdId && item.owner_user_id === readerId) {
                         bankConnectionIntent.remember({ userId: readerId, householdId }, item.id);
@@ -389,7 +396,7 @@ export default function Accounts() {
                       router.navigate(bankConnectionsHref);
                     }} key={item.id}>
                       <View className="min-w-0 flex-1 gap-1">
-                        <Text numberOfLines={1} className="text-sm font-semibold text-ink-900 dark:text-ink-50">{item.institution_name || 'Bank connection'}</Text>
+                        <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
                         <Text className="text-xs leading-4 text-ink-500 dark:text-ink-400">{health.detail}</Text>
                       </View>
                       <Badge label={health.label} tone={health.severity === 'ok' ? 'accent' : 'warning'} />
