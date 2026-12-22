@@ -363,10 +363,12 @@ function TransferHistory({ pages, events, timezone }: {
               <Text className={TRANSFER_HEADING}>{formatFullDate(entry.date)}</Text>
               <Text className="font-semibold tabular-nums text-ink-900 dark:text-ink-50">{formatMoney(entry.amountCents)}</Text>
             </View>
-            <Text className={TRANSFER_DETAIL}>{MOVE_LABEL[entry.status]} · {SAVINGS_TRANSFER_PROGRAM[entry.provider]}</Text>
+            <Text className={TRANSFER_DETAIL}>{entry.requiresReview ? 'Provider review needed' : MOVE_LABEL[entry.status]} · {SAVINGS_TRANSFER_PROGRAM[entry.provider]}</Text>
             {entry.reason ? <Text className={TRANSFER_DETAIL}>{SKIP_REASON[entry.reason]}</Text> : null}
             {entry.status === 'unknown' ? <Text className="text-sm leading-5 text-amber-800 dark:text-amber-200">
-              Future attempts from this checking account are skipped while the result is uncertain.
+              {entry.requiresReview
+                ? 'The transfer records disagree. Contact support with the date and amount. No more scheduled transfers will leave this checking account until the issue is resolved.'
+                : 'Future transfers from this checking account are skipped until the provider confirms the result.'}
             </Text> : null}
           </View>
         ))}

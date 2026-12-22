@@ -852,6 +852,7 @@ export type AutomatedSavingsOccurrence = {
   amountCents: number;
   provider: AutomatedSavingsProvider;
   status: 'scheduled' | 'submitting' | 'pending' | 'unknown' | 'settled' | 'failed' | 'returned' | 'skipped';
+  requiresReview: boolean;
   reason: 'missed-date' | 'inactive' | 'prerequisites' | 'unverified-balance' | 'reserve' |
     'another-transfer' | 'cap' | 'provider' | null;
 };
