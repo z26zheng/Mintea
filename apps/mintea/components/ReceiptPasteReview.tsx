@@ -6,7 +6,9 @@ import {
 } from '@mintea/core';
 
 import Ionicons from '@expo/vector-icons/Ionicons';
+import type { ReceiptScanPicture } from '../lib/receiptScanData';
 import { useTheme } from '../lib/theme';
+import { ReceiptReviewPicture } from './ReceiptReviewPicture';
 import { formatTransactionAmount } from './transactionPresentation';
 import { Button, ErrorNotice, Field } from './ui';
 
@@ -29,7 +31,7 @@ type Candidate = ReceiptPasteCandidate & { included: boolean };
 export type PastedReceiptItem = Pick<ReceiptPasteCandidate, 'name' | 'price'>;
 
 export function ReceiptPasteReview({ currency, postedCents, existingCount, existingSubtotal, incompleteDraft, disabled, onCancel, onApply,
-  initialScannedText,
+  initialScannedText, sourcePicture,
 }: {
   currency: string;
   postedCents: number;
@@ -40,6 +42,7 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
   onCancel: () => void;
   onApply: (items: PastedReceiptItem[]) => void;
   initialScannedText?: string;
+  sourcePicture?: ReceiptScanPicture;
 }) {
   const { colors } = useTheme();
   const [raw, setRaw] = useState(initialScannedText ?? '');
@@ -97,6 +100,7 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
   if (!reviewing || !parsed) {
     return (
       <View className="gap-3">
+        {sourcePicture ? <ReceiptReviewPicture picture={sourcePicture} /> : null}
         <Field label="Receipt text" value={raw} onChangeText={(text) => { setRaw(text); setError(null); }}
           autoFocus multiline autoComplete="off" autoCorrect={false} spellCheck={false} autoCapitalize="none"
           textAlignVertical="top" numberOfLines={5} maxLength={MAX_RECEIPT_PASTE_CHARS + 1} error={error ?? undefined}
@@ -131,6 +135,7 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
     <View className="gap-3">
       <Text ref={reviewHeading} accessibilityRole="header" aria-level={3} tabIndex={-1} className={heading}>{initialScannedText ? 'Review scanned prices' : 'Review pasted prices'}</Text>
       {initialScannedText ? <Text className={detail}>Check the names and prices against your receipt. You can edit or deselect any item.</Text> : null}
+      {sourcePicture ? <ReceiptReviewPicture picture={sourcePicture} /> : null}
       {hasSymbols ? (
         <Pressable accessibilityRole="checkbox" aria-checked={symbolConfirmed} accessibilityState={{ checked: symbolConfirmed, disabled }} disabled={disabled}
           className={`min-h-12 flex-row items-center gap-2 rounded-lg border border-ink-300 px-3 py-2 dark:border-ink-700 ${focus}`}

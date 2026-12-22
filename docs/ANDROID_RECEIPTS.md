@@ -2,9 +2,11 @@
 
 In an Android build, open an eligible posted purchase in an account you own
 and choose a picture under **Add a receipt**. Tap **Read item prices on this
-device** to start. Check the recognized names and prices and choose which
-items to add to the draft. Assign categories, review the exact allocation and
-save the split. You can skip scanning and enter or paste prices. **Save
+device** to start. Tap **Show source picture** to check names and prices
+against the receipt while you review. Use the zoom controls and scroll the
+picture to inspect details. Hiding the picture keeps your edits and selections.
+Choose which items to add to the draft. Assign categories, review the exact
+allocation and save the split. You can skip scanning and enter or paste prices. **Save
 receipt** uploads the selected file as a separate action.
 
 The scanner uses an English model included in the APK. For best results, use
@@ -26,9 +28,12 @@ The AAR comes from a version-scoped Maven repository inside the receipt module.
 The [official English tessdata_fast 4.1.0 model][model] comes from commit
 `65727574dfcd264acbb0c3e07860e4e9e9b22185`. Mintea bundles it unchanged and
 copies it atomically into the app's private no-backup directory on first use.
-The scan keeps image and text data in memory. The pickers and camera can create
-temporary copies. Mintea attempts to remove its own temporary copies after
-preparing the file. Device or cloud storage providers can retain their originals.
+The scan keeps image and text data in memory. The source picture in Android and
+iOS review uses an upright copy of the pixels read by the OCR engine. Leaving the
+review, backgrounding the app, or losing account access clears the picture and
+the scan review. The pickers and camera can create temporary copies. Mintea
+attempts to remove its own temporary copies after preparing the file. Device or
+cloud storage providers can retain their originals.
 
 Every Android build checks the SHA-256 of both artifacts. If updating either,
 verify and update the corresponding hash in the receipt module's
@@ -112,10 +117,11 @@ cd android
 
 The Android tests generate a fictional receipt, run real OCR against a
 transparent PNG and an EXIF-rotated JPEG, and check the exact printed item
-prices. They also exercise recovery from an interrupted first install with a
-truncated model and stale staging file. The instrumentation host runs
-without the Android Internet permission. The JavaScript receipt gallery and
-parser tests cover explicit reading, review, cancellation and parsing. See the
+prices and the upright source picture. They also exercise recovery from an
+interrupted first install with a truncated model and stale staging file.
+The instrumentation host runs without the Android Internet permission.
+The JavaScript receipt gallery and parser tests cover explicit reading,
+review, cancellation and parsing. See the
 [Android Release build guide](IOS_ANDROID_PLAN.md#check-an-android-release-build)
 for local SDK setup and host compiler flags.
 

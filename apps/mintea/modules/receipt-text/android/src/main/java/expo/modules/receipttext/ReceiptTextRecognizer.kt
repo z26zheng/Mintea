@@ -8,9 +8,11 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.system.Os
+import android.util.Base64
 import com.googlecode.tesseract.android.TessBaseAPI
 import com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -18,6 +20,7 @@ internal object ReceiptTextRecognizer {
   private const val maxBytes = 5 * 1024 * 1024
   private const val maxPixels = 50_000_000L
   private const val targetDimension = 2400
+  private const val maxPictureBytes = 2 * 1024 * 1024
   private const val maxLines = 300
   private const val maxCharacters = 16_000
   private const val modelAsset = "mintea-receipt-ocr/eng.traineddata"
@@ -26,18 +29,54 @@ internal object ReceiptTextRecognizer {
   private const val modelDirectory = "mintea-receipt-ocr-eng-4.1.0"
   private val running = AtomicBoolean(false)
 
-  fun recognize(context: Context, bytes: ByteArray): List<Map<String, Any>> {
+  fun recognize(context: Context, bytes: ByteArray): List<Map<String, Any>> =
+    scan(context, bytes, includePicture = false).lines
+
+  fun recognizeWithPicture(context: Context, bytes: ByteArray): Map<String, Any> {
+    val result = scan(context, bytes, includePicture = true)
+    return buildMap {
+      put("regions", result.lines)
+      result.picture?.let { put("picture", it) }
+    }
+  }
+
+  private data class Scan(val lines: List<Map<String, Any>>, val picture: Map<String, Any>?)
+
+  private fun scan(context: Context, bytes: ByteArray, includePicture: Boolean): Scan {
     check(running.compareAndSet(false, true))
     try {
       val bitmap = decode(bytes)
       try {
-        return readLines(installModel(context), bitmap)
+        val lines = readLines(installModel(context), bitmap)
+        val picture = if (includePicture && lines.isNotEmpty()) encodePicture(bitmap) else null
+        return Scan(lines, picture)
       } finally {
         bitmap.recycle()
       }
     } finally {
       running.set(false)
     }
+  }
+
+  private fun encodePicture(bitmap: Bitmap): Map<String, Any>? {
+    // Serialize the exact upright bitmap read by Tesseract without writing a file.
+    val output = ByteArrayOutputStream()
+    for (quality in listOf(85, 65)) {
+      output.reset()
+      val encoded = try {
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
+      } catch (_: RuntimeException) {
+        return null
+      }
+      if (encoded && output.size() in 1..maxPictureBytes) {
+        return mapOf(
+          "base64" to Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP),
+          "width" to bitmap.width,
+          "height" to bitmap.height,
+        )
+      }
+    }
+    return null
   }
 
   private fun installModel(context: Context): File {

@@ -190,9 +190,33 @@ test('receipt recognition receives only bounded JPEG or PNG bytes on the native 
   }
   await assert.rejects(reader.read({ file: pdf.buffer, contentType: 'image/jpeg' }), /Could not read/);
   assert.deepEqual(calls, []);
-  assert.equal(await reader.read({ file: jpeg.buffer, contentType: 'image/jpeg' }), 'Tea 4.00');
+  assert.deepEqual(await reader.read({ file: jpeg.buffer, contentType: 'image/jpeg' }), { text: 'Tea 4.00' });
   assert.deepEqual(calls, [[...jpeg]]);
   assert.equal(createReceiptTextReader({ available: false }).available, false);
+});
+
+test('receipt OCR accepts a bounded JPEG reference from the native bridge and keeps text if it is invalid', async () => {
+  const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00);
+  const image = { file: png.buffer, contentType: 'image/png' };
+  const validPicture = { base64: '/9j/4A==', width: 900, height: 2400 };
+  let picture = validPicture;
+  const reader = createReceiptTextReader({
+    available: true,
+    async recognize() { assert.fail('the legacy bridge ran'); },
+    async recognizeWithPicture(bytes) {
+      assert.deepEqual(bytes, png);
+      return { regions: [region('Tea 4.00')], picture };
+    },
+  });
+  assert.deepEqual(await reader.read(image), {
+    text: 'Tea 4.00', picture: { uri: 'data:image/jpeg;base64,/9j/4A==', width: 900, height: 2400 },
+  });
+  for (picture of [
+    undefined, { uri: 'https://example.com/source.jpg', width: 900, height: 2400 },
+    { ...validPicture, width: 900.5 }, { ...validPicture, height: 2401 },
+    { ...validPicture, base64: 'iVBORw0KGgo=' }, { ...validPicture, base64: '/9j/A=AA' },
+    { ...validPicture, base64: '/9j/AAA\n' }, { ...validPicture, base64: '/9j/' + 'A'.repeat(2_796_200) },
+  ]) assert.deepEqual(await reader.read(image), { text: 'Tea 4.00' });
 });
 
 function choose(copy, data, mimeType, name) {

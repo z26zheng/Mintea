@@ -19,6 +19,8 @@ function loadComponent(name, modules) {
 
 const node = (type, props) => ({ type, props });
 const jsxRuntime = { jsx: node, jsxs: node, Fragment: 'Fragment' };
+const sourcePicture = { uri: 'data:image/jpeg;base64,/9j/4A==', width: 900, height: 1800 };
+const teaScan = { text: 'Tea 8.00', picture: sourcePicture };
 
 function renderedElements(root) {
   const elements = [];
@@ -40,7 +42,11 @@ function gallery({ initiallyAdding = false, read, prepare = async () => ({}), do
   const chosen = { file: bytes, name: 'fixture.jpg', contentType: 'image/jpeg' };
   const query = { isPending: true, isPaused: true };
   const access = { status: 'ready', revision: 0 };
-  const monitor = { getSnapshot: () => access };
+  const accessListeners = new Set();
+  const monitor = { getSnapshot: () => access, subscribe(listener) {
+    accessListeners.add(listener);
+    return () => accessListeners.delete(listener);
+  } };
   let online = false;
   let index;
   let effects;
@@ -109,6 +115,7 @@ function gallery({ initiallyAdding = false, read, prepare = async () => ({}), do
 
   return {
     mutations, calls, chosen, access,
+    changeAccess(patch) { Object.assign(access, patch); accessListeners.forEach((listener) => listener()); },
     connect() { online = true; Object.assign(query, { isPending: false, isPaused: false, isSuccess: true, data: items }); },
     changeAppState(value) { AppState.currentState = value; listeners.forEach((listener) => listener(value)); },
     suspend() {
@@ -234,7 +241,7 @@ test('reading prices is an explicit offline action and only the reviewed draft i
   const reads = [];
   const applied = [];
   const target = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply: (items) => applied.push(items) };
-  const view = gallery({ initiallyAdding: true, read: async (image) => { reads.push(image); return 'Tea 8.00'; } });
+  const view = gallery({ initiallyAdding: true, read: async (image) => { reads.push(image); return teaScan; } });
   await view.render(target)('Button', 'Choose a photo').onPress();
   assert.deepEqual(reads, []);
   assert.equal(view.render()('Button', 'Read item prices on this device'), undefined);
@@ -242,6 +249,7 @@ test('reading prices is an explicit offline action and only the reviewed draft i
   await Promise.resolve();
   const review = view.render(target)('ReceiptPasteReview');
   assert.equal(review.initialScannedText, 'Tea 8.00');
+  assert.equal(review.sourcePicture, sourcePicture);
   assert.equal(reads[0].file, view.chosen.file);
   assert.deepEqual(applied, []);
   const edits = [{ name: 'Iced tea', price: '7.25' }];
@@ -254,14 +262,14 @@ test('reading prices is an explicit offline action and only the reviewed draft i
 test('finishing a receipt scan during suspension keeps the picked file and allows a new scan', async () => {
   const first = Promise.withResolvers();
   let reads = 0;
-  const view = gallery({ initiallyAdding: true, read: () => reads++ === 0 ? first.promise : Promise.resolve('Tea 8.00') });
+  const view = gallery({ initiallyAdding: true, read: () => reads++ === 0 ? first.promise : Promise.resolve(teaScan) });
   const target = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply: () => {} };
   await view.render(target)('Button', 'Choose a photo').onPress();
   view.render(target)('Button', 'Read item prices on this device').onPress();
 
   view.changeAppState('background');
   view.suspend();
-  first.resolve('Stale scan 8.00');
+  first.resolve({ ...teaScan, text: 'Stale scan 8.00' });
   await first.promise;
   view.changeAppState('active');
 
@@ -270,50 +278,101 @@ test('finishing a receipt scan during suspension keeps the picked file and allow
   assert.equal(resumed('Button', 'Read item prices on this device').loading, false);
   resumed('Button', 'Read item prices on this device').onPress();
   await Promise.resolve();
-  assert.equal(view.render(target)('ReceiptPasteReview').initialScannedText, 'Tea 8.00');
+  assert.equal(view.render(target)('ReceiptPasteReview').sourcePicture, sourcePicture);
 });
 
-test('scanned prices open editable review and Apply returns only the selected names and prices', () => {
-  const state = [];
+test('showing and zooming the source picture preserves edited prices and selections', () => {
+  const screens = { review: [], picture: [], viewport: [] };
+  let state;
   let index = 0;
+  let windowHeight = 800;
   const applied = [];
+  function useState(initial) {
+    const values = state;
+    const slot = index++;
+    if (!(slot in values)) values[slot] = typeof initial === 'function' ? initial() : initial;
+    return [values[slot], (next) => { values[slot] = typeof next === 'function' ? next(values[slot]) : next; }];
+  }
+
+  const ReceiptReviewPicture = loadComponent('ReceiptReviewPicture', {
+    react: { useState },
+    'react/jsx-runtime': jsxRuntime,
+    'react-native': { Image: 'Image', ScrollView: 'ScrollView', View: 'View', useWindowDimensions: () => ({ height: windowHeight }) },
+    './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice' },
+  });
   const ReceiptPasteReview = loadComponent('ReceiptPasteReview', {
-    react: {
-      useEffect: () => {}, useRef: () => ({ current: null }),
-      useState(initial) {
-        const slot = index++;
-        if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
-        return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
-      },
-    },
+    react: { useEffect: () => {}, useRef: () => ({ current: null }), useState },
     'react/jsx-runtime': jsxRuntime,
     'react-native': { Keyboard: { dismiss: () => {} }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': receiptCalculations,
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './ReceiptReviewPicture': { ReceiptReviewPicture },
     './transactionPresentation': { formatTransactionAmount: (cents) => String(cents) },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },
   });
 
   function render() {
     index = 0;
+    state = screens.review;
     const elements = renderedElements(ReceiptPasteReview({
       currency: 'USD', postedCents: -900, initialScannedText: 'Tea 4.00\nCookie 5.00\nTOTAL 9.00',
+      sourcePicture,
       existingCount: 0, existingSubtotal: 0n, incompleteDraft: false, onApply: (items) => applied.push(items),
     }));
-    return (type, label) => elements.find((element) => element.type === type &&
-      [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label))?.props;
+    const picture = elements.find(({ type }) => type === ReceiptReviewPicture);
+    index = 0;
+    state = screens.picture;
+    const pictureElements = renderedElements(picture.type(picture.props));
+    const viewport = pictureElements.find(({ type }) => type.name === 'PictureViewport');
+    if (viewport) {
+      index = 0;
+      state = screens.viewport;
+      pictureElements.push(...renderedElements(viewport.type(viewport.props)));
+    } else screens.viewport.length = 0;
+    elements.push(...pictureElements);
+    const get = (type, label) => elements.find((element) => element.type === type && (label === undefined ||
+      [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label)))?.props;
+    get.measurePicture = (width) => pictureElements.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } });
+    return get;
   }
 
   let get = render();
   assert.ok(get('Text', 'Review scanned prices'));
+  assert.equal(get('Button', 'Show source picture').expanded, false);
+  assert.equal(get('Image'), undefined);
   get('Pressable', 'Edit line 1').onPress();
   get = render();
   get('Field', 'Item name').onChangeText('Iced tea');
   get('Field', 'Price (USD)').onChangeText('4.75');
   get('Pressable', 'Include line 2, Cookie, 500').onPress();
+  get('Button', 'Show source picture').onPress();
+  get = render();
+  assert.equal(get('Button', 'Hide source picture').expanded, true);
+  assert.ok(get('Button', 'Zoom out').disabled);
+  get.measurePicture(280);
+  get = render();
+  assert.equal(get('Image', 'Source receipt picture').source.uri, sourcePicture.uri);
+  assert.deepEqual(get('Image').style, { width: 280, height: 560 });
+  assert.equal(get('Image').fadeDuration, 0);
+  get('Button', 'Zoom in').onPress();
+  get = render();
+  assert.deepEqual(get('Image').style, { width: 560, height: 1120 });
+  windowHeight = 400;
+  get.measurePicture(390);
+  get = render();
+  assert.equal(get('ScrollView').style.height, 152);
+  assert.deepEqual(get('Image').style, { width: 780, height: 1560 });
+  get('Button', 'Fit width').onPress();
+  get = render();
+  assert.deepEqual(get('Image').style, { width: 390, height: 780 });
+  get('Button', 'Hide source picture').onPress();
+  get = render();
+  assert.equal(get('Image'), undefined);
+  assert.equal(get('Field', 'Item name').value, 'Iced tea');
+  assert.equal(get('Field', 'Price (USD)').value, '4.75');
   assert.deepEqual(applied, []);
-  render()('Button', 'Add 1 item to draft').onPress();
+  get('Button', 'Add 1 item to draft').onPress();
   assert.deepEqual(applied, [[{ name: 'Iced tea', price: '4.75' }]]);
 });
 
@@ -326,27 +385,36 @@ test('backgrounding or changing scope discards pending reads and invalidates rev
   for (const invalidate of [() => {
     view.changeAppState('background');
     view.changeAppState('active');
-  }, () => { view.render(latest); view.render(old); }]) {
+  }, () => { view.render(latest); view.render(old); }, () => {
+    view.changeAccess({ status: 'checking' });
+    view.changeAccess({ status: 'ready' });
+  }]) {
     view.render(old)('Button', 'Read item prices on this device').onPress();
     invalidate();
-    finish('Tea 8.00');
+    finish(teaScan);
     await Promise.resolve();
     assert.equal(view.render(old)('ReceiptPasteReview'), undefined);
   }
-  view.render(old)('Button', 'Read item prices on this device').onPress();
-  finish('Tea 8.00');
-  await Promise.resolve();
-  const review = view.render(old)('ReceiptPasteReview');
-  view.changeAppState('background');
-  review.onApply([{ name: 'Tea', price: '8.00' }]);
-  assert.equal(view.render(old)('ReceiptPasteReview'), undefined);
+  for (const invalidate of [() => {
+    view.changeAppState('background');
+    view.changeAppState('active');
+  }, () => { view.changeAccess({ revision: 1 }); }, () => { view.render(latest); }]) {
+    view.render(old)('Button', 'Read item prices on this device').onPress();
+    finish(teaScan);
+    await Promise.resolve();
+    const review = view.render(old)('ReceiptPasteReview');
+    assert.equal(review.sourcePicture, sourcePicture);
+    invalidate();
+    review.onApply([{ name: 'Tea', price: '8.00' }]);
+    assert.equal(view.render(old)('ReceiptPasteReview'), undefined);
+  }
   assert.deepEqual(view.calls, []);
 });
 
 test('receipt handoff can stage a photo offline and only uploads after an explicit connected tap', async () => {
   const reads = [];
   const target = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply: () => {} };
-  const view = gallery({ platform: 'android', initiallyAdding: true, read: async (image) => { reads.push(image); return 'Tea 8.00'; } });
+  const view = gallery({ platform: 'android', initiallyAdding: true, read: async (image) => { reads.push(image); return teaScan; } });
   let get = view.render(target);
   assert.equal(get('LedgerActionDialog').title, 'Add a receipt');
   assert.equal(get('ErrorNotice').message, 'You can choose a receipt now. Reconnect to save it.');

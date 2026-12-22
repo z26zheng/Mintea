@@ -14,6 +14,7 @@ import { useClient } from '../lib/auth';
 import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
 import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
+import type { ReceiptScanResult } from '../lib/receiptScanData';
 import { useTheme } from '../lib/theme';
 import { LedgerActionDialog } from './LedgerActionDialog';
 import { ReceiptPasteReview, type PastedReceiptItem } from './ReceiptPasteReview';
@@ -31,6 +32,13 @@ export type ReceiptScanTarget = {
   postedCents: number;
   onApply: (items: PastedReceiptItem[]) => void;
 };
+type ScanScope = {
+  transactionId: string;
+  targetKey?: string;
+  monitor?: NonNullable<ReturnType<typeof useAccountAccess>>['monitor'];
+  accessRevision?: number;
+};
+type ScanSession = ScanScope & { ticket: number };
 type DetailPanel =
   | { kind: 'description'; receipt: TransactionReceiptRow; description: string }
   | { kind: 'remove'; receipt: TransactionReceiptRow }
@@ -96,24 +104,27 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 }) {
   const client = useClient();
   const navigation = useNavigation();
-  const { monitor, revision: accessRevision } = useAccountAccess() ?? {};
+  const { monitor, revision: accessRevision, status: accessStatus } = useAccountAccess() ?? {};
   const queryClient = useQueryClient();
   const { colors } = useTheme();
   const selecting = useRef(false);
   const mounted = useRef(false);
   const fileRequestRevision = useRef(0);
   const scanTicket = useRef(0);
-  const latestScanTarget = useRef(scanTarget);
-  latestScanTarget.current = scanTarget;
+  const targetKey = canAttach ? scanTarget?.key : undefined;
+  const scanScope: ScanScope = { transactionId, targetKey, monitor, accessRevision };
+  const latestScanScope = useRef(scanScope);
+  latestScanScope.current = scanScope;
   const [choosing, setChoosing] = useState(false);
   const [wantsToAdd, setAdding] = useState(initiallyAdding);
   const adding = canAttach && wantsToAdd;
   const [picked, setPicked] = useState<StagedReceipt | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [scanReview, setScanReview] = useState<{ key: string; ticket: number; text: string } | null>(null);
+  const [scanReview, setScanReview] = useState<(ScanSession & ReceiptScanResult) | null>(null);
   const [panel, setPanel] = useState<DetailPanel | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const reviewIsCurrent = Boolean(scanReview && scanIsCurrent(scanReview));
   useEffect(() => {
     mounted.current = true;
     const subscription = Platform.OS !== 'web' ? AppState.addEventListener('change', (state) => {
@@ -129,13 +140,24 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       subscription?.remove();
     };
   }, []);
-  useEffect(() => { scanTicket.current++; }, [scanTarget?.key]);
   useEffect(() => {
-    if (scanReview && scanReview.key !== scanTarget?.key) {
+    return monitor?.subscribe(() => {
+      const access = monitor.getSnapshot();
+      if (access.status === 'ready' && access.revision === accessRevision) return;
+      scanTicket.current++;
       setScanReview(null);
+    });
+  }, [monitor, accessRevision]);
+  useEffect(() => {
+    scanTicket.current++;
+  }, [transactionId, targetKey, monitor, accessRevision, accessStatus]);
+  useEffect(() => {
+    if (!scanReview || reviewIsCurrent) return;
+    setScanReview(null);
+    if (scanReview.transactionId !== transactionId || scanReview.targetKey !== targetKey) {
       setFileError('The transaction changed. Reopen it before reading item prices again.');
     }
-  }, [scanReview, scanTarget?.key]);
+  }, [scanReview, reviewIsCurrent, transactionId, targetKey]);
 
   const key = ['transactions', 'receipts', transactionId] as const;
   const receipts = useQuery({
@@ -241,20 +263,31 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     }
   }
 
+  function scanIsCurrent(scan: ScanSession) {
+    const latest = latestScanScope.current;
+    const access = scan.monitor?.getSnapshot();
+    return mounted.current && AppState.currentState === 'active' && scan.ticket === scanTicket.current &&
+      scan.transactionId === latest.transactionId && scan.targetKey === latest.targetKey && scan.monitor === latest.monitor &&
+      (!access || (access.status === 'ready' && access.revision === scan.accessRevision && access.revision === latest.accessRevision));
+  }
+
+  function discardScanReview() {
+    scanTicket.current++;
+    setScanReview(null);
+  }
+
   async function readSelectedImage() {
-    if (!picked || !scanTarget || busy || selecting.current || AppState.currentState !== 'active' || !canReadReceiptImage(picked)) return;
+    if (!picked || !targetKey || busy || selecting.current || !canReadReceiptImage(picked)) return;
+    const session = { ...scanScope, ticket: ++scanTicket.current };
+    if (!scanIsCurrent(session)) return;
     selecting.current = true;
-    const ticket = ++scanTicket.current;
-    const key = scanTarget.key;
     clearActionErrors();
     setScanning(true);
     try {
-      const text = await receiptTextReader.read(picked);
-      if (mounted.current && ticket === scanTicket.current && latestScanTarget.current?.key === key) {
-        setScanReview({ key, ticket, text });
-      }
+      const result = await receiptTextReader.read(picked);
+      if (scanIsCurrent(session)) setScanReview({ ...session, ...result });
     } catch (caught) {
-      if (mounted.current && ticket === scanTicket.current && latestScanTarget.current?.key === key) {
+      if (scanIsCurrent(session)) {
         setFileError(caught instanceof Error ? caught.message : 'Could not read item prices.');
       }
     } finally {
@@ -265,19 +298,24 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     }
   }
 
-  const reviewTarget = scanReview && scanTarget?.key === scanReview.key ? scanTarget : undefined;
+  const reviewTarget = reviewIsCurrent ? scanTarget : undefined;
 
   return (
     <LedgerActionDialog title={reviewTarget ? 'Review receipt items' : adding ? 'Add a receipt' : 'Receipts'}
-      onClose={() => { if (reviewTarget) setScanReview(null); else if (!busy || choosing || scanning) onClose(); }}>
+      onClose={() => {
+        if (reviewTarget) discardScanReview();
+        else if (!busy || choosing || scanning) {
+          discardScanReview();
+          onClose();
+        }
+      }}>
       {offline && !reviewTarget ? <ErrorNotice message={adding ? 'You can choose a receipt now. Reconnect to save it.' : 'Reconnect to check your receipts.'} /> : null}
       {reviewTarget && scanReview ? (
         <ReceiptPasteReview currency={reviewTarget.currency} postedCents={reviewTarget.postedCents}
-          initialScannedText={scanReview.text} existingCount={0} existingSubtotal={0n} incompleteDraft={false}
-          disabled={busy} onCancel={() => setScanReview(null)} onApply={(items) => {
-            if (scanTicket.current !== scanReview.ticket || latestScanTarget.current?.key !== scanReview.key ||
-              AppState.currentState !== 'active') return;
-            setScanReview(null);
+          initialScannedText={scanReview.text} sourcePicture={scanReview.picture} existingCount={0} existingSubtotal={0n} incompleteDraft={false}
+          disabled={busy} onCancel={discardScanReview} onApply={(items) => {
+            if (!scanIsCurrent(scanReview)) return;
+            discardScanReview();
             reviewTarget.onApply(items);
           }} />
       ) : !adding && offline ? (canAttach ? <Button label="Choose a receipt" variant="secondary" onPress={() => setAdding(true)} /> : null) :

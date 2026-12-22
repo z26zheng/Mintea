@@ -3,12 +3,14 @@ package expo.modules.receipttext
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.media.ExifInterface
+import android.util.Base64
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -30,7 +32,7 @@ class ReceiptTextRecognizerTest {
         assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
         it.toByteArray()
       }
-      assertPrices(bytes)
+      assertPricesAndPicture(bytes, bitmap.width, bitmap.height)
     } finally {
       bitmap.recycle()
     }
@@ -48,7 +50,7 @@ class ReceiptTextRecognizerTest {
         setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
         saveAttributes()
       }
-      assertPrices(file.readBytes())
+      assertPricesAndPicture(file.readBytes(), bitmap.width, bitmap.height)
     } finally {
       file.delete()
       rotated.recycle()
@@ -81,18 +83,33 @@ class ReceiptTextRecognizerTest {
     readsPricesFromPngWithoutInternetPermission()
   }
 
-  private fun assertPrices(bytes: ByteArray) {
-    val lines = ReceiptTextRecognizer.recognize(context, bytes)
+  private fun assertPricesAndPicture(bytes: ByteArray, width: Int, height: Int) {
+    val result = ReceiptTextRecognizer.recognizeWithPicture(context, bytes)
+    val picture = result.getValue("picture") as Map<*, *>
+    assertEquals(width, picture["width"])
+    assertEquals(height, picture["height"])
+    val jpeg = Base64.decode(picture["base64"] as String, Base64.NO_WRAP)
+    val preview = requireNotNull(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size))
+    try {
+      assertEquals(width, preview.width)
+      assertEquals(height, preview.height)
+      assertEquals(Color.WHITE, preview.getPixel(0, 0))
+    } finally {
+      preview.recycle()
+    }
+
+    val lines = result.getValue("regions") as List<*>
     assertTrue(lines.isNotEmpty())
     var previousY = 0.0
-    val rows = lines.map { line ->
-      val y = line.getValue("y") as Double
+    val rows = lines.map { region ->
+      val line = region as Map<*, *>
+      val y = line["y"] as Double
       assertTrue(y >= previousY)
       previousY = y
-      assertTrue((line.getValue("x") as Double) in 0.0..1.0)
-      assertTrue((line.getValue("width") as Double) in 0.0..1.0)
-      assertTrue((line.getValue("height") as Double) in 0.0..1.0)
-      (line.getValue("text") as String).replace(Regex("\\s+"), " ")
+      assertTrue((line["x"] as Double) in 0.0..1.0)
+      assertTrue((line["width"] as Double) in 0.0..1.0)
+      assertTrue((line["height"] as Double) in 0.0..1.0)
+      (line["text"] as String).replace(Regex("\\s+"), " ")
     }
     assertTrue(rows.toString(), "APPLES 3.49" in rows)
     assertTrue(rows.toString(), "OAT MILK 4.75" in rows)

@@ -2,14 +2,19 @@ import { MAX_RECEIPT_PASTE_CHARS, MAX_RECEIPT_PASTE_LINES, receiptFileSizeLimit 
 import { receiptFormat } from './filePolicy';
 
 export type ReceiptScanImage = { file: Blob | ArrayBuffer; contentType: string };
+export type ReceiptScanPicture = { uri: string; width: number; height: number };
+export type ReceiptScanResult = { text: string; picture?: ReceiptScanPicture };
 export type NativeReceiptText = {
   available: boolean;
   recognize(bytes: Uint8Array): Promise<unknown>;
+  recognizeWithPicture?(bytes: Uint8Array): Promise<unknown>;
 };
 
 type Line = { text: string; x: number; y: number; width: number; height: number };
 
 const maxRegions = 300;
+const maxPictureEdge = 2400;
+const maxPictureBytes = 2 * 1024 * 1024;
 const unavailable = 'On-device picture reading is unavailable in this build.';
 const scanFailed = 'Could not read item prices. Try a clearer picture or enter the prices yourself.';
 
@@ -55,10 +60,25 @@ export function canReadReceiptImage(image: ReceiptScanImage): boolean {
     (image.contentType === 'image/jpeg' || image.contentType === 'image/png');
 }
 
+function pictureDimension(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= maxPictureEdge;
+}
+
+function readPicture(input: unknown): ReceiptScanPicture | undefined {
+  if (!input || typeof input !== 'object') return;
+  const { base64, width, height } = input as Record<string, unknown>;
+  if (!pictureDimension(width) || !pictureDimension(height) || typeof base64 !== 'string' ||
+    base64.length < 8 || base64.length > Math.ceil(maxPictureBytes / 3) * 4 || base64.length % 4 ||
+    !base64.startsWith('/9j/')) return;
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  if (base64.length / 4 * 3 - padding > maxPictureBytes || /[^A-Za-z0-9+/]/.test(base64.slice(0, base64.length - padding))) return;
+  return { uri: `data:image/jpeg;base64,${base64}`, width, height };
+}
+
 export function createReceiptTextReader(native: NativeReceiptText | null) {
   const available = native?.available === true;
 
-  async function read(image: ReceiptScanImage): Promise<string> {
+  async function read(image: ReceiptScanImage): Promise<ReceiptScanResult> {
     if (!available || !native) throw new Error(unavailable);
     if (!canReadReceiptImage(image) || !(image.file instanceof ArrayBuffer)) {
       throw new Error('Choose a JPEG or PNG receipt up to 5 MB.');
@@ -67,7 +87,13 @@ export function createReceiptTextReader(native: NativeReceiptText | null) {
       const bytes = new Uint8Array(image.file);
       if (receiptFormat(bytes, image.contentType) !== image.contentType) throw new Error(scanFailed);
       // The local module accepts bytes, never a URI, and never uses an upload client.
-      return receiptTextFromRegions(await native.recognize(bytes));
+      if (!native.recognizeWithPicture) return { text: receiptTextFromRegions(await native.recognize(bytes)) };
+      const response = await native.recognizeWithPicture(bytes);
+      if (!response || typeof response !== 'object') throw new Error(scanFailed);
+      const { regions, picture } = response as Record<string, unknown>;
+      const text = receiptTextFromRegions(regions);
+      const source = readPicture(picture);
+      return source ? { text, picture: source } : { text };
     } catch {
       throw new Error(scanFailed);
     }
