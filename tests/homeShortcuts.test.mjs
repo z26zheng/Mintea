@@ -298,8 +298,11 @@ test('a shortcut respects the latest lock and passes tab changes through any foc
   inbox.receive(link('bills'));
 
   const routes = [];
-  const dismissals = [];
   let segments = ['(tabs)', 'dashboard'];
+  const navigator = () => ({ key: 'root', routes: [{ key: 'screen', name: segments[0] === '(tabs)' ? '(tabs)' : segments.join('/') }] });
+  const router = { navigate: (route) => routes.push(route), dismissTo: () => assert.fail('unexpected dismissal') };
+  const handoff = nativeTabIntent.createNativeTabHandoff();
+  const monitor = { getSnapshot: () => ({ status: 'ready', revision: 0 }) };
   const effects = [];
   const unlocked = { userId: 'reader', preference: 'on', locked: false, privacyReady: true, appState: 'active' };
   let currentLock = unlocked;
@@ -312,42 +315,43 @@ test('a shortcut respects the latest lock and passes tab changes through any foc
       useState: (initial) => [initial, () => {}],
       useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     },
-    'react-native': { AppState: { currentState: 'active' }, Platform: { OS: 'ios' } },
+    'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' } },
     'expo-router': {
       usePathname: () => '/' + segments.filter((segment) => segment !== '(tabs)').join('/'),
-      useRootNavigationState: () => ({ key: 'root' }),
-      useRouter: () => ({ navigate: (route) => routes.push(route), dismissTo: (route) => dismissals.push(route) }),
+      useRootNavigationState: navigator,
+      useNavigationContainerRef: () => ({ isReady: () => true, getRootState: navigator }),
+      useRouter: () => router,
       useSegments: () => segments,
     },
-    'expo-linking': {},
+    'expo-linking': { getLinkingURL: () => null },
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready', queryViewer: 'reader' }) },
     './accountAccessBoundary': {
       useAccountAccess: () => ({
-        monitor: { getSnapshot: () => ({ status: 'ready', revision: 0 }) },
+        monitor,
         status: 'ready', revision: 0, managed: true,
       }),
     },
     './deviceLock': { useDeviceLock: () => ({ ...unlocked, getSnapshot: () => currentLock }) },
     './deviceLockState': deviceLockState,
-    './nativeTabIntent': nativeTabIntent,
+    './nativeTabIntent': { nativeTabHandoff: handoff },
     './homeShortcuts': { homeShortcutInbox: inbox, homeShortcutDestination, homeShortcutStep },
   };
   const exports = {};
-  new Function('require', 'exports', outputText)((id) => modules[id], exports);
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)((id) => modules[id], exports, () => 0, () => {});
 
   exports.useHomeShortcuts();
   const tap = inbox.getSnapshot();
   // The app has returned from a new background transition before React runs
   // the routing effect from the prior, unlocked render.
   currentLock = { ...unlocked, locked: true };
-  effects.at(-1)();
+  effects.splice(0).forEach((effect) => effect());
   assert.equal(inbox.getSnapshot(), tap);
   assert.deepEqual(routes, []);
 
   currentLock = unlocked;
   effects.length = 0;
   exports.useHomeShortcuts();
-  effects.at(-1)();
+  effects.splice(0).forEach((effect) => effect());
   assert.deepEqual(routes, [homeShortcutDestination('bills')]);
   assert.equal(inbox.getSnapshot(), null);
 
@@ -355,7 +359,7 @@ test('a shortcut respects the latest lock and passes tab changes through any foc
     effects.length = 0;
     inbox.receive(link(action));
     exports.useHomeShortcuts();
-    effects.at(-1)();
+    effects.splice(0).forEach((effect) => effect());
     assert.equal(inbox.getSnapshot(), null);
   };
   for (const editor of ['transaction/new', 'transaction/[id]', 'account/[id]', 'account/history', 'account/new',
@@ -363,7 +367,8 @@ test('a shortcut respects the latest lock and passes tab changes through any foc
     segments = editor.split('/');
     for (const action of ['activity', 'bills']) {
       launch(action);
-      assert.deepEqual(dismissals.pop(), homeShortcutDestination(action));
+      assert.deepEqual(handoff.getSnapshot()?.destination, homeShortcutDestination(action));
+      handoff.advance(navigator(), null, false, router, () => assert.fail('unexpected dismissal'));
     }
   }
   segments = ['transaction', 'new'];
@@ -372,5 +377,5 @@ test('a shortcut respects the latest lock and passes tab changes through any foc
   segments = ['(tabs)', 'bills'];
   launch('add-transaction');
   assert.deepEqual(routes.at(-1), '/transaction/new');
-  assert.deepEqual(dismissals, []);
+  assert.equal(handoff.getSnapshot(), null);
 });

@@ -5,6 +5,7 @@ import ts from 'typescript';
 
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
+import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 
@@ -84,6 +85,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     useIsFocused: () => focused,
     useLocalSearchParams: () => ({ accountId: link }),
     useNavigation: () => navigation,
+    useRoute: () => ({ key: 'new-transaction' }),
     useRouter: () => ({ replace: (target) => { assert.equal(removeGuard, null); commands.push(['replace', target]); },
       push: (target) => commands.push(['push', target]) }),
     useFocusEffect: (effect) => useEffect(() => focused ? effect() : undefined, [effect, focused]),
@@ -107,6 +109,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     },
     '../lib/transactionEditorExit': { ...exitHistory,
       editorBrowserEntry: () => ({ href: browser.location.href, index: browser.navigation.currentEntry.index }) },
+    '../lib/nativeTabIntent': nativeTabIntent,
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './ui': { Button: 'Button' },
   }, browser, '', timers);

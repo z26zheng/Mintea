@@ -4,7 +4,7 @@ import {
 } from 'react';
 import { onlineManager } from '@tanstack/react-query';
 import * as Notifications from 'expo-notifications';
-import { usePathname, useRootNavigationState, useRouter, useSegments } from 'expo-router';
+import { useNavigationContainerRef, usePathname, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { AppState } from 'react-native';
 
 import type { PushSettings } from './nativePush';
@@ -16,7 +16,7 @@ import {
   PUSH_ID, PUSH_TAP_TTL_MS, pushDeliveryId, samePushReader, waitForPushPermissionReturn, type PushReader,
 } from './nativePushState';
 import { nativePushPermission, pushEnrollment, pushProjectId, withPushTimeout } from './pushEnrollment.native';
-import { openNativeTab } from './nativeTabIntent';
+import { nativeTabHandoff } from './nativeTabIntent';
 
 const PushContext = createContext<PushSettings | null>(null);
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
@@ -36,6 +36,7 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   const router = useRouter();
   const pathname = usePathname();
   const navigation = useRootNavigationState();
+  const navigationRef = useNavigationContainerRef();
   const segments = useSegments();
   const [appState, setAppState] = useState(AppState.currentState);
   const [identity, setIdentity] = useState<{ token: string; reader: PushReader } | null>(null);
@@ -60,10 +61,10 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   const revision = access?.revision;
   const mayRoute = Boolean(navigation?.key && authenticated && unlocked && foreground && pathname !== '/' &&
     segments[0] !== '(auth)' && pathname !== '/family/accept' && !pathname.startsWith('/security/'));
-  const live = useRef({ userId, reader, authenticated, unlocked, mayRoute, monitor, revision, segments });
+  const live = useRef({ userId, reader, authenticated, unlocked, mayRoute, monitor, revision });
   const permissionWaiters = useRef(new Set<() => void>());
   useLayoutEffect(() => {
-    live.current = { userId, reader, authenticated, unlocked, mayRoute, monitor, revision, segments };
+    live.current = { userId, reader, authenticated, unlocked, mayRoute, monitor, revision };
     permissionWaiters.current.forEach((update) => update());
   });
 
@@ -178,13 +179,16 @@ export function NativePushProvider({ children }: PropsWithChildren) {
       setTap(null);
       if (error) return;
       if (data === 'review') router.navigate('/review');
-      if (data === 'alerts') openNativeTab(router, live.current.segments, '/(tabs)/notifications');
+      if (data === 'alerts' && revision !== undefined && navigationRef.isReady()) {
+        nativeTabHandoff.open(router, navigationRef.getRootState(), '/(tabs)/notifications',
+          { userId: reader.userId, monitor, revision }, tap.expiresAt);
+      }
     })().catch(retryLookup);
     return () => {
       canceled = true;
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
-  }, [binding, client, deviceId, getLockSnapshot, mayRoute, monitor, online, reader, retriedTap, revision, router, tap]);
+  }, [binding, client, deviceId, getLockSnapshot, mayRoute, monitor, navigationRef, online, reader, retriedTap, revision, router, tap]);
 
   const canEnable = authenticated && unlocked && foreground && Boolean(pushProjectId);
   function enable() {

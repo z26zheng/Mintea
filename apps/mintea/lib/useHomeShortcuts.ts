@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
-import { usePathname, useRootNavigationState, useRouter, useSegments } from 'expo-router';
+import { useNavigationContainerRef, usePathname, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { getLinkingURL } from 'expo-linking';
 
 import { useAuth } from './auth';
@@ -8,7 +8,7 @@ import { useAccountAccess } from './accountAccessBoundary';
 import { useDeviceLock } from './deviceLock';
 import { deviceLockCoversSession } from './deviceLockState';
 import { homeShortcutDestination, homeShortcutInbox, homeShortcutStep, isCachedLauncherAction } from './homeShortcuts';
-import { openNativeTab } from './nativeTabIntent';
+import { nativeTabHandoff } from './nativeTabIntent';
 
 const store = homeShortcutInbox;
 
@@ -16,11 +16,13 @@ export function useHomeShortcuts() {
   const { session, isLoading, isRecoveringPassword, mfaStatus, retainingSession, queryViewer } = useAuth();
   const router = useRouter();
   const navigation = useRootNavigationState();
+  const navigationRef = useNavigationContainerRef();
   const pathname = usePathname();
   const segments = useSegments();
   const lock = useDeviceLock();
   const access = useAccountAccess();
   const intent = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const handoff = useSyncExternalStore(nativeTabHandoff.subscribe, nativeTabHandoff.getSnapshot);
   const [appState, setAppState] = useState(AppState.currentState);
   const prompted = useRef<typeof intent>(null);
   const userId = session?.user.id ?? null;
@@ -83,12 +85,31 @@ export function useHomeShortcuts() {
       if (!action) return;
       const destination = homeShortcutDestination(action);
       // The destination still uses RequireAuth, AccountAccessScene, and DeviceLockScene.
-      if (action === 'add-transaction') {
+      if (typeof destination === 'string') {
         if (pathname !== '/transaction/new') router.navigate(destination);
-      } else {
-        openNativeTab(router, segments, destination);
+      } else if (monitor && revision !== undefined) {
+        nativeTabHandoff.open(router, navigation, destination, { userId, monitor, revision }, intent.expiresAt);
       }
     }
-  }, [accountFlow, appState, intent, isLoading, lock, mfaStatus, monitor, navigation?.key,
-    pathname, queryViewer, retainingSession, revision, router, segments, userId, verifiedWorkspace]);
+  }, [accountFlow, appState, intent, isLoading, lock, mfaStatus, monitor, navigation,
+    pathname, queryViewer, retainingSession, revision, router, userId, verifiedWorkspace]);
+
+  useEffect(() => {
+    if (!handoff) return;
+    const timer = setTimeout(() => nativeTabHandoff.expire(handoff), Math.max(0, handoff.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [handoff]);
+
+  useEffect(() => {
+    if (!handoff || !navigation?.key || !navigationRef.isReady()) return;
+    const scope = userId && monitor && revision !== undefined ? { userId, monitor, revision } : null;
+    const currentLock = lock?.getSnapshot();
+    const currentAccess = monitor?.getSnapshot();
+    const ready = !!scope && !!currentLock && !deviceLockCoversSession(currentLock, userId) &&
+      !isLoading && !retainingSession && !accountFlow && pathname !== '/' &&
+      queryViewer === userId && mfaStatus === 'ready' && currentAccess?.status === 'ready' &&
+      currentAccess.revision === revision && appState === 'active' && AppState.currentState === 'active';
+    nativeTabHandoff.advance(navigationRef.getRootState(), scope, ready, router, navigationRef.dispatch);
+  }, [accountFlow, appState, handoff, isLoading, lock, mfaStatus, monitor, navigation, navigationRef,
+    pathname, queryViewer, retainingSession, revision, router, userId, verifiedWorkspace]);
 }

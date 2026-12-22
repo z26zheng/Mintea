@@ -21,6 +21,9 @@ function loadProvider(t) {
   const routes = [];
   const dismissals = [];
   let segments = ['(tabs)', 'dashboard'];
+  const navigator = () => ({ key: 'root', routes: [{ key: 'screen', name: segments[0] === '(tabs)' ? '(tabs)' : segments.join('/') }] });
+  const navigationRef = { isReady: () => true, getRootState: navigator };
+  const handoff = nativeTabIntent.createNativeTabHandoff();
   const requests = [];
   const hooks = [];
   const effects = [];
@@ -72,7 +75,8 @@ function loadProvider(t) {
     'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
     'expo-router': {
       usePathname: () => '/' + segments.at(-1), useSegments: () => segments,
-      useRootNavigationState: () => ({ key: 'root' }), useRouter: () => router,
+      useRootNavigationState: navigator, useRouter: () => router,
+      useNavigationContainerRef: () => navigationRef,
     },
     'expo-notifications': {
       DEFAULT_ACTION_IDENTIFIER: 'default',
@@ -91,7 +95,7 @@ function loadProvider(t) {
     './deviceLock': { useDeviceLock: () => ({ ...lock, getSnapshot: getLockSnapshot }) },
     './deviceLockState': deviceLockState,
     './nativePushState': nativePushState,
-    './nativeTabIntent': nativeTabIntent,
+    './nativeTabIntent': { nativeTabHandoff: handoff },
     './pushEnrollment.native': {
       pushProjectId: 'test', withPushTimeout: (work) => work(),
       pushEnrollment: { getSnapshot: () => enrollment, reconcile: async () => {} },
@@ -102,7 +106,7 @@ function loadProvider(t) {
     (run, delay) => { timers.set(run, delay); return run; }, (run) => timers.delete(run));
   t.after(() => hooks.forEach((hook) => hook?.cleanup?.()));
   return {
-    routes, requests, dismissals,
+    routes, requests, dismissals, handoff,
     openEditor() { segments = ['transaction', 'new']; },
     render() {
       cursor = 0;
@@ -142,7 +146,8 @@ test('a push lookup finishing after an editor opens respects its discard guard',
   provider.requests[0].finish('alerts');
   await Promise.resolve();
   assert.deepEqual(provider.routes, []);
-  assert.deepEqual(provider.dismissals, ['/(tabs)/notifications']);
+  assert.deepEqual(provider.dismissals, []);
+  assert.equal(provider.handoff.getSnapshot()?.destination, '/(tabs)/notifications');
 });
 
 test('a newer notification tap supersedes an in-flight lookup before React renders it', async (t) => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
@@ -109,6 +110,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     'expo-router': {
       useRouter: () => ({ replace: (target) => { depart(['replace', target]); destinations.push(target); } }),
       useNavigation: () => navigation,
+      useRoute: () => ({ key: 'import' }),
       useIsFocused: () => true,
       useFocusEffect: (effect) => react.useEffect(effect, [effect]),
     },
@@ -119,6 +121,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       usePreventRemove: (blocked, callback) => react.useEffect(() => { removeGuard = blocked ? callback : null; }, [blocked, callback]),
     },
     '../lib/transactionEditorExit': { ...exitHistory, editorBrowserEntry: () => ({ href: '/import', index: 2 }) },
+    '../lib/nativeTabIntent': nativeTabIntent,
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './ui': { Button: 'Button' },
   }, browser);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
@@ -42,7 +43,7 @@ function transactionScreen() {
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'ios' }, Keyboard: { dismiss() {} } },
     'expo-router': { useRouter: () => ({}), useNavigation: () => ({ isFocused: () => true, dispatch: (action) => dispatched.push(action) }),
-      useIsFocused: () => true, useFocusEffect: (effect) => useEffect(effect, [effect]) },
+      useIsFocused: () => true, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
     'expo-router/react-navigation': { usePreventRemove: (guarded, callback) => useEffect(() => {
       removeGuard = guarded ? callback : undefined;
       return () => { removeGuard = undefined; };
@@ -62,6 +63,7 @@ function transactionScreen() {
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
     '../../lib/transactionEditorExit': exit,
+    '../../lib/nativeTabIntent': nativeTabIntent,
     '../../lib/formKeyboard': formKeyboard,
     '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },
   };

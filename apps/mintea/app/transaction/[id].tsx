@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Switch } from '../../components/Switch';
-import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
 import { usePreventRemove, type NavigationAction, type NavigationProp } from 'expo-router/react-navigation';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,6 +23,7 @@ import { Button, Card, Divider, ErrorNotice, Field, Loading, ModalHeader, Screen
 import { BillDateInput } from '../../components/BillDateInput';
 import { RequireAuth } from '../../components/RequireAuth';
 import { useDismiss } from '../../lib/useDismiss';
+import { isNativeTabRemoval, nativeTabHandoff, type NativeTabRemoval } from '../../lib/nativeTabIntent';
 import { editorBrowserEntry, guardEditorHistory, transactionEditorExit } from '../../lib/transactionEditorExit';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
@@ -156,6 +157,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const router = useRouter();
   const navigation = useNavigation<NavigationProp<{ 'transaction/[id]': { focus?: string } }>>();
   const focused = useIsFocused();
+  const route = useRoute();
   const queryClient = useQueryClient();
   const { colors } = useTheme();
   const { isLarge } = useBreakpoint();
@@ -168,6 +170,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const reloadingRef = useRef(false);
   const removedExit = useRef(false);
   const blockedAction = useRef<NavigationAction | null>(null);
+  const deferredRemoval = useRef<NativeTabRemoval | null>(null);
   const blockedTraversal = useRef<number | null>(null);
   const confirmedTraversal = useRef<number | null>(null);
   const tagSerial = useRef(0);
@@ -460,13 +463,37 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     return () => back.remove();
   }, [dismiss, exit, guarded, navigation]));
 
-  usePreventRemove(guarded, ({ data }) => {
-    if (exit !== 'confirm' || pendingOperation.current || reloadingRef.current) return;
-    if (blockedAction.current || blockedTraversal.current !== null) return;
-    blockedAction.current = data.action;
+  const offerDiscard = useCallback((action: NavigationAction) => {
+    blockedAction.current = action;
     if (Platform.OS !== 'web') Keyboard.dismiss();
     setDialog('discard');
+  }, []);
+
+  usePreventRemove(guarded, ({ data }) => {
+    const action = data.action;
+    const hasDecision = blockedAction.current !== null || blockedTraversal.current !== null;
+    const canDiscard = exit === 'confirm' && !pendingOperation.current && !reloadingRef.current;
+    if (!isNativeTabRemoval(action)) {
+      if (canDiscard && !hasDecision) offerDiscard(action);
+    } else if (nativeTabHandoff.isCurrent(action)) {
+      if (hasDecision) nativeTabHandoff.resolve(action, false);
+      else if (canDiscard) offerDiscard(action);
+      else deferredRemoval.current = action;
+    }
   });
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' && focused) return nativeTabHandoff.connectGuard(route.key);
+  }, [focused, route.key]);
+
+  useEffect(() => {
+    const action = deferredRemoval.current;
+    if (!focused || exit === 'stay' || !action || pendingOperation.current || reloadingRef.current) return;
+    deferredRemoval.current = null;
+    if (!nativeTabHandoff.isCurrent(action)) return;
+    if (exit === 'confirm') offerDiscard(action);
+    else nativeTabHandoff.resolve(action, true);
+  }, [exit, focused, offerDiscard]);
 
   useEffect(() => {
     if (!removeSucceeded || !focused || removedExit.current) return;
@@ -476,6 +503,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
 
   function keepEditing() {
     if (reloadingRef.current || leaving) return;
+    const intended = blockedAction.current;
+    if (intended && isNativeTabRemoval(intended)) nativeTabHandoff.resolve(intended, false);
     blockedAction.current = null;
     blockedTraversal.current = null;
     setDialog(null);
@@ -488,7 +517,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     setDialog(null);
     // Replay the original action, which React Navigation marks as already
     // checked for this route. Other routes still receive their own guards.
-    navigation.dispatch(intended);
+    if (isNativeTabRemoval(intended)) nativeTabHandoff.resolve(intended, true);
+    else navigation.dispatch(intended);
   }
 
   function discardChanges() {

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Platform, Text, type View } from 'react-native';
-import { useFocusEffect, useIsFocused, useNavigation } from 'expo-router';
+import { useFocusEffect, useIsFocused, useNavigation, useRoute } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
 
+import { isNativeTabRemoval, nativeTabHandoff, type NativeTabRemoval } from '../lib/nativeTabIntent';
 import { editorBrowserEntry, guardEditorHistory } from '../lib/transactionEditorExit';
 import { LedgerActionDialog } from './LedgerActionDialog';
 import { Button } from './ui';
@@ -12,6 +13,7 @@ type Intent = {
   attempt: number;
   // In-place actions like reloading a newer version leave the route mounted.
   local: boolean;
+  nativeRemoval?: NativeTabRemoval;
   phase: 'review' | 'closing' | 'proceed';
 };
 
@@ -31,16 +33,18 @@ type DraftOptions = {
  */
 export function useDraftExit({ dirty, busy = false, dismiss, message, onEscape, onSave }: DraftOptions) {
   const navigation = useNavigation();
+  const route = useRoute();
   const focused = useIsFocused();
   const [intent, setIntent] = useState<Intent | null>(null);
   const pending = useRef(false);
+  const deferredRemoval = useRef<NativeTabRemoval | null>(null);
   const keepEditing = useRef<View>(null);
   useEffect(() => {
     if (Platform.OS !== 'web' || intent?.phase !== 'review') return;
     const frame = requestAnimationFrame(() => keepEditing.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [intent?.phase]);
-  const guarded = (dirty || busy) && !(intent?.phase === 'proceed' && !intent.local);
+  const guarded = (dirty || busy) && !(intent?.phase === 'proceed' && !intent.local && !intent.nativeRemoval);
 
   useEffect(() => {
     if (intent?.phase !== 'closing') return;
@@ -54,12 +58,12 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, onEscape, 
     return () => clearTimeout(recovery);
   }, [intent]);
 
-  const request = useCallback((action: () => void, local = false) => {
+  const request = useCallback((action: () => void, local = false, nativeRemoval?: NativeTabRemoval) => {
     if (busy || pending.current) return;
     if (!dirty) { action(); return; }
     pending.current = true;
     if (Platform.OS !== 'web') Keyboard.dismiss();
-    setIntent({ action, attempt: 0, local, phase: 'review' });
+    setIntent({ action, attempt: 0, local, nativeRemoval, phase: 'review' });
   }, [busy, dirty]);
 
   const close = useCallback(() => request(dismiss), [dismiss, request]);
@@ -111,17 +115,38 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, onEscape, 
     };
   }, [close, guarded, navigation, request]));
 
-  usePreventRemove(guarded, ({ data }) => request(() => navigation.dispatch(data.action)));
+  usePreventRemove(guarded, ({ data }) => {
+    const action = data.action;
+    if (!isNativeTabRemoval(action)) {
+      request(() => navigation.dispatch(action));
+    } else if (nativeTabHandoff.isCurrent(action)) {
+      if (pending.current) nativeTabHandoff.resolve(action, false);
+      else if (busy) deferredRemoval.current = action;
+      else request(() => nativeTabHandoff.resolve(action, true), false, action);
+    }
+  });
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' && focused) return nativeTabHandoff.connectGuard(route.key);
+  }, [focused, route.key]);
+
+  useEffect(() => {
+    const action = deferredRemoval.current;
+    if (!focused || busy || !action || pending.current) return;
+    deferredRemoval.current = null;
+    if (nativeTabHandoff.isCurrent(action)) request(() => nativeTabHandoff.resolve(action, true), false, action);
+  }, [busy, focused, intent, request]);
 
   useEffect(() => {
     if (!focused || busy || intent?.phase !== 'proceed' || !pending.current) return;
     pending.current = false;
     intent.action();
-    if (intent.local) setIntent(null);
+    if (intent.local || intent.nativeRemoval) setIntent(null);
   }, [busy, focused, intent]);
 
   function cancel() {
     if (intent?.phase !== 'review') return;
+    if (intent.nativeRemoval) nativeTabHandoff.resolve(intent.nativeRemoval, false);
     pending.current = false;
     setIntent(null);
   }
