@@ -96,7 +96,8 @@ test('landing decisions carry into the fictional household and the visible categ
 });
 
 test('demo holds edits in memory and contains no database, storage or bank action', async () => {
-  for (const file of ['lib/sample.ts', 'lib/samplePreviewNavigation.ts', 'app/preview.tsx', 'app/preview.native.tsx', 'components/sample/NativeSampleHousehold.tsx',
+  for (const file of ['lib/sample.ts', 'lib/samplePreviewNavigation.ts', 'app/preview.tsx', 'app/preview.native.tsx',
+    'components/sample/NativeSampleHousehold.tsx', 'components/sample/SampleBillCalendar.tsx', 'components/BillCalendar.tsx',
     'components/landing/LandingPage.tsx',
     'components/landing/LandingPage.web.tsx', 'components/landing/MoneyStories.web.tsx', 'components/landing/HowItWorks.web.tsx']) {
     const text = await readFile(new URL('../apps/mintea/' + file, import.meta.url), 'utf-8');

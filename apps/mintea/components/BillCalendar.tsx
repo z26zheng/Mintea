@@ -8,14 +8,16 @@ import { DecorativeIcon } from './ui';
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const MARKERS = [
-  { key: 'due', label: 'Tracked due', active: 'bg-[#B4FADA]', color: 'bg-mint-600 dark:bg-mint-400' },
-  { key: 'estimated', label: 'Estimate', active: 'bg-[#C8D1FF]', color: 'bg-[#7A89DE] dark:bg-[#A0AFFF]' },
-  { key: 'paid', label: 'Paid or posted', active: 'border-white', color: 'border-ink-500 dark:border-ink-300' },
-  { key: 'skipped', label: 'Skipped', active: 'bg-white', color: 'bg-ink-500 dark:bg-ink-300' },
+  { key: 'due', active: 'bg-[#B4FADA]', color: 'bg-mint-600 dark:bg-mint-400' },
+  { key: 'estimated', active: 'bg-[#C8D1FF]', color: 'bg-[#7A89DE] dark:bg-[#A0AFFF]' },
+  { key: 'paid', active: 'border-white', color: 'border-ink-500 dark:border-ink-300' },
+  { key: 'skipped', active: 'bg-white', color: 'bg-ink-500 dark:bg-ink-300' },
 ] as const;
 
 type Marker = Record<(typeof MARKERS)[number]['key'], number>;
+type MarkerLabels = Partial<Record<keyof Marker, string>>;
 type CalendarKeyEvent = Pick<KeyboardEvent, 'key' | 'preventDefault' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>;
+type CalendarEvent = Pick<BillEvent, 'date' | 'status'> & { tracked: boolean };
 
 function CalendarMarker({ item, selected = false }: { item: (typeof MARKERS)[number]; selected?: boolean }) {
   return <View className={`${item.key === 'paid' ? 'h-1.5 w-1.5 rounded-sm border'
@@ -26,14 +28,19 @@ function monthStart(date: IsoDate): IsoDate {
   return `${date.slice(0, 7)}-01`;
 }
 
-export function BillCalendar({ today, month, earliestMonth, latestMonth, selected, events, completeHistory, onMonth, onSelect, onToday }: {
+export function BillCalendar({
+  today, month, earliestMonth, latestMonth, selected, events, completeHistory,
+  markerLabels, referenceDateLabel, onMonth, onSelect, onToday,
+}: {
   today: IsoDate;
   month: IsoDate;
   earliestMonth: IsoDate;
   latestMonth: IsoDate;
   selected: IsoDate | null;
-  events: BillEvent[];
+  events: readonly CalendarEvent[];
   completeHistory: boolean;
+  markerLabels?: MarkerLabels;
+  referenceDateLabel?: string;
   onMonth: (month: IsoDate) => void;
   onSelect: (day: IsoDate) => void;
   onToday: () => void;
@@ -49,12 +56,22 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
   const weeks = Math.ceil((firstWeekday + count) / 7);
   const focusDay = billCalendarFocusDay(month, today, selected, keyboardDay);
   const markers = new Map<IsoDate, Marker>();
-  const markerLabel = (item: (typeof MARKERS)[number]) => item.key === 'due' && !completeHistory ? 'Scheduled' : item.label;
+  const labels: MarkerLabels = markerLabels ?? {
+    due: completeHistory ? 'Tracked due' : 'Scheduled',
+    estimated: 'Estimate',
+    paid: 'Paid or posted',
+    skipped: 'Skipped',
+  };
+  const legend = MARKERS.flatMap((item) => {
+    const label = labels[item.key];
+    return label ? [{ item, label }] : [];
+  });
+  const todayLabel = referenceDateLabel ?? 'Today';
   for (const event of events) {
     const marker = markers.get(event.date) ?? { due: 0, estimated: 0, paid: 0, skipped: 0 };
     if (event.status === 'posted' || event.status === 'paid') marker.paid += 1;
     else if (event.status === 'skipped') marker.skipped += 1;
-    else if (event.bill.plan) marker.due += 1;
+    else if (event.tracked) marker.due += 1;
     else marker.estimated += 1;
     markers.set(event.date, marker);
   }
@@ -92,9 +109,9 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
           {formatMonthLabel(month)}
         </Text>
         <View className="max-w-full flex-row flex-wrap items-center gap-1">
-          <Pressable accessibilityRole="button" accessibilityLabel="Go to today" onPress={() => { setKeyboardDay(null); onToday(); }}
+          <Pressable accessibilityRole="button" accessibilityLabel={`Go to ${todayLabel.toLowerCase()}`} onPress={() => { setKeyboardDay(null); onToday(); }}
             className={`min-h-11 shrink justify-center rounded-xl px-2.5 hover:bg-mint-50 dark:hover:bg-mint-950 ${FOCUS}`}>
-            <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Today</Text>
+            <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">{todayLabel}</Text>
           </Pressable>
           <View className="flex-row gap-1">
             <Pressable accessibilityRole="button" accessibilityLabel="Previous month" disabled={month <= earliestMonth}
@@ -128,13 +145,13 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
                 tabIndex: (focusDay === day ? 0 : -1) as 0 | -1,
                 onFocus: () => setKeyboardDay(day),
                 onKeyDown: (event: CalendarKeyEvent) => moveFocus(event, day),
-                'aria-current': isToday ? 'date' as const : undefined,
+                'aria-current': isToday && !referenceDateLabel ? 'date' as const : undefined,
               } : {};
               return (
                 <Pressable key={day} nativeID={`${gridId}-${day}`} {...web}
                   accessibilityRole="button" accessibilityState={{ selected: isSelected }} aria-pressed={isSelected}
-                  accessibilityLabel={[formatFullDate(day), isToday ? 'Today' : null,
-                    ...MARKERS.flatMap((item) => marker?.[item.key] ? [`${marker[item.key]} ${markerLabel(item).toLowerCase()}`] : [])]
+                  accessibilityLabel={[formatFullDate(day), isToday ? todayLabel : null,
+                    ...legend.flatMap(({ item, label }) => marker?.[item.key] ? [`${marker[item.key]} ${label.toLowerCase()}`] : [])]
                     .filter(Boolean).join(', ')}
                   onPress={() => onSelect(day)}
                   className={`min-h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-[10px] ${FOCUS} ${isSelected
@@ -146,7 +163,7 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
                     {Number(day.slice(8))}
                   </Text>
                   <View className="h-1.5 flex-row items-center gap-0.5" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                    {MARKERS.map((item) => marker?.[item.key] ? <CalendarMarker key={item.key} item={item} selected={isSelected} /> : null)}
+                    {legend.map(({ item }) => marker?.[item.key] ? <CalendarMarker key={item.key} item={item} selected={isSelected} /> : null)}
                   </View>
                 </Pressable>
               );
@@ -155,10 +172,10 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
         ))}
       </View>
       <View className="flex-row flex-wrap justify-center gap-x-4 gap-y-1 px-1">
-        {MARKERS.map((item) => (
+        {legend.map(({ item, label }) => (
           <View key={item.key} className="flex-row items-center gap-1.5">
             <CalendarMarker item={item} />
-            <Text className="text-xs text-ink-600 dark:text-ink-400">{markerLabel(item)}</Text>
+            <Text className="text-xs text-ink-600 dark:text-ink-400">{label}</Text>
           </View>
         ))}
       </View>

@@ -25,6 +25,7 @@ import { ActivityGlyph } from '../components/ActivityGlyph';
 import { Activity, ComingUp } from '../components/overview/Activity';
 import { BudgetSnapshot, CashSnapshot } from '../components/overview/MonthlyCards';
 import { TrendPanel } from '../components/overview/TrendPanel';
+import { SampleBillCalendar } from '../components/sample/SampleBillCalendar';
 import { Button, Card, Field, IconBadge, IconButton, Loading, Money } from '../components/ui';
 import '../sample-preview.css';
 
@@ -87,7 +88,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   const router = useRouter();
   const navigation = useNavigation();
   const route = useRoute();
-  const { width } = useBreakpoint();
+  const { width, fontScale } = useBreakpoint();
   const { colors } = useTheme();
   const params = useLocalSearchParams<{ section?: string; entry?: string; limit?: string; monthly?: string; basket?: string; paid?: string }>();
   const isWeb = Platform.OS === 'web';
@@ -454,39 +455,43 @@ function Preview({ signedIn }: { signedIn: boolean }) {
             </>
           ) : null}
           {page === 'bills' ? (
-            <Card className="gap-5 p-5 sm:p-7">
-              <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className="gap-1 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
-                <Text className="text-sm text-ink-700 dark:text-ink-300">Still expected in the next 30 days</Text>
-                <View key={dueCents} {...sampleMotion.result}><Money cents={dueCents} size="xl" /></View>
-              </View>
-              <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">Marking a bill paid updates the calendar only. No money moves.</Text>
-              {sampleBills.map(({ bill, date, amountCents }) => {
-                const complete = paid.includes(bill.id);
-                return (
-                  <View key={bill.id} className="flex-row flex-wrap items-center gap-3 border-t border-ink-100 pt-4 dark:border-ink-800">
-                    <View className="min-w-[116px] flex-1 gap-1">
-                      <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">{bill.name}</Text>
-                      <Text className="text-sm text-ink-500 dark:text-ink-400">{formatFullDate(date)}</Text>
+            <>
+              <Card className="gap-3 p-4 sm:p-5">
+                <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className="gap-1 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
+                  <Text className="text-sm text-ink-700 dark:text-ink-300">Still expected in the next 30 days</Text>
+                  <View key={dueCents} {...sampleMotion.result}><Money cents={dueCents} size="xl" /></View>
+                </View>
+                <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">Mark a bill paid to update the sample calendar and total. No money moves.</Text>
+              </Card>
+              <SampleBillCalendar key={revision} paid={paid}
+                sideBySide={Math.min(width - 64, 756) / Math.max(1, fontScale) >= 690}
+                renderBills={(bills) => bills.map(({ bill, date, amountCents }) => {
+                  const complete = paid.includes(bill.id);
+                  return (
+                    <View key={bill.id} className="flex-row flex-wrap items-center gap-3 border-t border-ink-100 pt-4 dark:border-ink-800">
+                      <View className="min-w-[116px] flex-1 gap-1">
+                        <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">{bill.name}</Text>
+                        <Text className="text-sm text-ink-500 dark:text-ink-400">{formatFullDate(date)}</Text>
+                      </View>
+                      <Money size="sm" cents={amountCents} />
+                      <Pressable accessibilityRole="checkbox" accessibilityLabel={`Paid, ${bill.name}`}
+                        accessibilityState={{ checked: complete }} aria-checked={complete}
+                        {...sampleMotion.control}
+                        className={`min-h-11 flex-row items-center gap-1.5 rounded-xl border px-3 py-2 ${focus} ${complete
+                          ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950'
+                          : 'border-ink-300 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}
+                        onPress={() => updateSample((current) => ({
+                          ...current,
+                          paid: toggleSampleBill(current.paid, bill.id),
+                        }))}>
+                        <Ionicons name={complete ? 'checkmark-circle' : 'ellipse-outline'} color={complete ? colors.accent : colors.textMuted}
+                          size={17} accessible={false} aria-hidden />
+                        <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Paid</Text>
+                      </Pressable>
                     </View>
-                    <Money size="sm" cents={amountCents} />
-                    <Pressable accessibilityRole="checkbox" accessibilityLabel={`Paid, ${bill.name}`}
-                      accessibilityState={{ checked: complete }} aria-checked={complete}
-                      {...sampleMotion.control}
-                      className={`min-h-11 flex-row items-center gap-1.5 rounded-xl border px-3 py-2 ${focus} ${complete
-                        ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950'
-                        : 'border-ink-300 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}
-                      onPress={() => updateSample((current) => ({
-                        ...current,
-                        paid: toggleSampleBill(current.paid, bill.id),
-                      }))}>
-                      <Ionicons name={complete ? 'checkmark-circle' : 'ellipse-outline'} color={complete ? colors.accent : colors.textMuted}
-                        size={17} accessible={false} aria-hidden />
-                      <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Paid</Text>
-                    </Pressable>
-                  </View>
-                );
-              })}
-            </Card>
+                  );
+                })} />
+            </>
           ) : null}
           {page === 'goal' ? (
             <Card className="gap-5 p-5 sm:p-7">

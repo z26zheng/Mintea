@@ -185,7 +185,7 @@ test('Calendar with unverified history shows one accessible status and keeps dat
   const scheduled = { date: '2026-12-23', nominalDate: '2026-12-23', status: 'expected', bill, amountCents: plan.amount_cents };
   ui.data.events = [scheduled];
   const knownSchedule = ui.render();
-  assert.deepEqual(knownSchedule.find('BillCalendar').events, [scheduled]);
+  assert.deepEqual(knownSchedule.find('BillCalendar').events, [{ date: scheduled.date, status: 'expected', tracked: true }]);
   assert.deepEqual(knownSchedule.find('BillEvents').events, [scheduled]);
   assert.equal(knownSchedule.find('BillEvents').completeHistory, false);
 });
@@ -199,7 +199,7 @@ test('Calendar recovers verified December payments and only shows an empty state
   ui.data.events = postedEvents;
   const month = ui.render();
   assert.match(month.text, /Payments this month/);
-  assert.deepEqual(month.find('BillCalendar').events, postedEvents);
+  assert.deepEqual(month.find('BillCalendar').events, postedEvents.map(({ date }) => ({ date, status: 'posted', tracked: true })));
   assert.deepEqual(month.find('BillEvents').events, postedEvents);
   assert.doesNotMatch(month.text, /No payments shown|Checking linked accounts/);
   month.find('BillCalendar').onSelect('2026-12-23');

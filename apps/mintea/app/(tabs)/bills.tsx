@@ -808,7 +808,9 @@ export default function Bills() {
                           <View className={sideBySide && mode === 'calendar' ? 'w-[44%] min-w-0' : 'w-full'}>
                             <BillCalendar today={data.today} month={month}
                               earliestMonth={earliestMonth} latestMonth={latestMonth}
-                              selected={activeDay} events={calendarEvents} completeHistory={completeHistory}
+                              selected={activeDay}
+                              events={calendarEvents.map(({ date, status, bill }) => ({ date, status, tracked: Boolean(bill.plan) }))}
+                              completeHistory={completeHistory}
                               onMonth={(next) => { setMonthChoice(next); setSelectedDay(null); }}
                               onSelect={(day) => setSelectedDay(day === activeDay ? null : day)}
                               onToday={() => { setMonthChoice(null); setSelectedDay('today'); }} />

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { Children, createElement, isValidElement } from 'react';
+import { Children, createElement, isValidElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
@@ -12,12 +12,14 @@ import * as sample from '../apps/mintea/lib/sample.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
+import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
+import { addBillDays, addBillMonths } from '../packages/core/src/domain/recurring.ts';
 
 const require = createRequire(import.meta.url);
 const pass = ({ children }) => children;
@@ -342,6 +344,7 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
     '../components/overview/Activity': {},
     '../components/overview/MonthlyCards': { BudgetSnapshot: empty, CashSnapshot: empty },
     '../components/overview/TrendPanel': {},
+    '../components/sample/SampleBillCalendar': { SampleBillCalendar: unexpected },
     '../components/ui': { Button: empty, Card: pass, IconBadge: empty, IconButton: empty, Money: empty },
   });
   const preview = renderToStaticMarkup(createElement(Preview));
@@ -427,6 +430,7 @@ function webPreview(section, width = 320) {
       return current().slots[index] ??= { current: initial };
     },
     useEffect: empty, useCallback: (callback) => callback, useMemo: (callback) => callback(), useSyncExternalStore: (_subscribe, read) => read(),
+    useId,
   };
   const platform = { OS: 'web' };
   const Button = (props) => {
@@ -437,27 +441,39 @@ function webPreview(section, width = 320) {
     return props.children ?? props.label;
   };
   const inline = loadRoute('lib/useInlineFocus.ts', { react, 'react-native': { Platform: platform } });
+  const native = {
+    Platform: platform, Pressable: Button, ScrollView: pass, useWindowDimensions: () => ({ width, fontScale: 1 }),
+    View: ({ children, onKeyUp, role, 'aria-live': live }) => {
+      if (onKeyUp) keyboard = onKeyUp;
+      return createElement(role === 'main' ? 'main' : 'div', { 'aria-live': live }, children);
+    },
+    Text: ({ children, ref, 'aria-level': level }) => {
+      if (ref) ref.current = control(children);
+      return level ? createElement(`h${level}`, null, children) : children;
+    },
+  };
+  const core = { ...budget, ...dates, ...money, ...planning, addBillDays, addBillMonths };
+  const ui = { Button, Card: pass, DecorativeIcon: empty,
+    Field: (props) => { fields.set(props.label, props); return null; },
+    IconBadge: empty, IconButton: Button, Money: ({ cents }) => money.formatMoney(cents) };
+  const shared = { react, 'react-native': native, '@mintea/core': core, '../ui': ui };
+  const billCalendar = loadRoute('components/BillCalendar.tsx', {
+    ...shared, './ui': ui, '../lib/theme': theme, './billCalendarView': billCalendarView,
+  }, { document });
+  const sampleBillCalendar = loadRoute('components/sample/SampleBillCalendar.tsx', {
+    ...shared, '../../lib/sample': sample, '../BillCalendar': billCalendar,
+  }, { requestAnimationFrame: (callback) => frames.push(callback) });
   const { default: Preview } = loadRoute('app/preview.tsx', {
     '../sample-preview.css': {},
     react, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty }, 'react-native-safe-area-context': { SafeAreaView: pass },
-    'react-native': {
-      Platform: platform, Pressable: Button, ScrollView: pass,
-      View: ({ children, onKeyUp, role, 'aria-live': live }) => {
-        if (onKeyUp) keyboard = onKeyUp;
-        return createElement(role === 'main' ? 'main' : 'div', { 'aria-live': live }, children);
-      },
-      Text: ({ children, ref, 'aria-level': level }) => {
-        if (ref) ref.current = control(children);
-        return level ? createElement(`h${level}`, null, children) : children;
-      },
-    },
+    'react-native': native,
     'expo-router': {
       Link: ({ href, children }) => createElement('a', { href }, children), useFocusEffect: (effect) => onFocus.push(effect),
       useLocalSearchParams: () => current().params, useRouter: () => router, useRoute: current,
       useNavigation: () => ({ getState: () => ({ routes: entries.slice(0, index + 1) }), setParams }),
     },
-    '@mintea/core': { ...budget, ...dates, ...money, ...planning },
-    '../lib/auth': { useAuth: () => ({ session: null }) }, '../lib/breakpoints': { useBreakpoint: () => ({ width }) },
+    '@mintea/core': core,
+    '../lib/auth': { useAuth: () => ({ session: null }) }, '../lib/breakpoints': { useBreakpoint: native.useWindowDimensions },
     '../lib/supabase': { isSupabaseConfigured: true }, '../lib/sample': sample, '../lib/useInlineFocus': inline,
     '../lib/formKeyboard': formKeyboard,
     '../lib/modalRouteFocus': modalRouteFocus,
@@ -468,8 +484,8 @@ function webPreview(section, width = 320) {
       BudgetSnapshot: (props) => { summaries.set('budget', props); return null; },
       CashSnapshot: (props) => { summaries.set('report', props); return null; },
     },
-    '../components/ui': { Button, Card: pass, Field: (props) => { fields.set(props.label, props); return null; },
-      IconBadge: empty, IconButton: Button, Money: ({ cents }) => money.formatMoney(cents) },
+    '../components/sample/SampleBillCalendar': sampleBillCalendar,
+    '../components/ui': ui,
   }, { document, HTMLElement: Control, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
   return {
     actions, fields, focused, summaries, control,
@@ -647,17 +663,43 @@ test('a new demo visit seeds independently and reset clears the existing visit a
   assert.deepEqual(seeded.read().edits, sample.createSampleEdits());
 });
 
-test('web sample bill controls identify each bill and announce the new total at narrow and wide widths', () => {
+test('web sample calendar filters the agenda and synchronizes bill markers and totals', () => {
   for (const width of [320, 1440]) {
     const screen = webPreview('bills', width);
-    assert.match(screen.render(), /aria-live="polite">Still expected in the next 30 days<div>\$1,935\.98<\/div>/);
+    const june = screen.render();
+    assert.match(june, /aria-live="polite">Still expected in the next 30 days<div>\$1,935\.98<\/div>/);
+    assert.match(june, /<h2>Jun 2026<\/h2>/);
+    assert.doesNotMatch(june, /Apartment rent|Paid or posted|Skipped/);
+    assert.equal(screen.actions.get('June 20, 2026, Demo date').tabIndex, 0);
+    assert.equal(screen.actions.get('Previous month').disabled, true);
+    screen.press('June 21, 2026');
+    assert.match(screen.render(), /No sample bills on this date/);
+    assert.equal(screen.actions.get('June 21, 2026')['aria-pressed'], true);
+    assert.equal(screen.actions.has('Paid, Radio Wave'), false);
+    screen.press('Show full month');
+    screen.render();
+    assert.equal(screen.active(), screen.control('Bills this month'));
+    screen.press('June 22, 2026, 1 scheduled');
+    screen.render();
+    assert.equal(screen.actions.has('Paid, Beacon Internet'), false);
     const bill = screen.actions.get('Paid, Radio Wave');
     assert.equal(bill.accessibilityRole, 'checkbox');
     assert.equal(bill.accessibilityState.checked, false);
     bill.onPress();
     assert.match(screen.render(), /aria-live="polite">Still expected in the next 30 days<div>\$1,920\.99<\/div>/);
     assert.equal(screen.actions.get('Paid, Radio Wave').accessibilityState.checked, true);
+    assert.equal(screen.actions.get('June 22, 2026, 1 paid')['aria-pressed'], true);
+    screen.press('Next month');
+    assert.match(screen.render(), /<h2>Jul 2026<\/h2>.*Apartment rent/);
+    assert.equal(screen.actions.get('Next month').disabled, true);
+    assert.equal(screen.actions.has('Paid, Radio Wave'), false);
+    screen.press('Go to demo date');
+    assert.match(screen.render(), /<h2>Jun 2026<\/h2>/);
     assert.equal(screen.actions.get('Paid, Beacon Internet').accessibilityState.checked, false);
+    assert.equal(screen.actions.get('Paid, Radio Wave').accessibilityState.checked, true);
+    screen.actions.get('Paid, Radio Wave').onPress();
+    assert.match(screen.render(), /\$1,935\.98/);
+    assert.ok(screen.actions.has('June 22, 2026, 1 scheduled'));
   }
 });
 
@@ -704,10 +746,14 @@ test('signed-in navigation keeps its labels at large text sizes and the brand op
 test('More keeps Expo web navigation on Link and attaches focus tracking to its child', () => {
   const paths = [];
   const remembered = [];
+  let unread = 0;
   const Link = ({ href, children, ...props }) => {
     // Expo Router sets onClick on web, but RN Web Pressable dispatches its
     // own onPress. Overriding Link.onPress loses in-app history on Enter.
     assert.equal(Object.hasOwn(props, 'onPress'), false, href);
+    if (href === '/(tabs)/notifications') {
+      assert.equal(children.props.accessibilityLabel, unread ? `Alerts, ${unread} unread` : 'Alerts');
+    }
     paths.push(href);
     children.props.onPress?.({ currentTarget: href });
     return children;
@@ -717,7 +763,7 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
   const { default: More } = loadRoute('app/(tabs)/more.tsx', {
     'expo-router': { Link },
     'react-native': { Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ width, fontScale }) },
-    '../../components/AppNavigation': { AppearancePicker: empty, useUnreadCount: () => 1 },
+    '../../components/AppNavigation': { AppearancePicker: empty, useUnreadCount: () => unread },
     '../../components/ui': { Card: pass, PageHeader: ({ action }) => action, DecorativeIcon: empty, Divider: empty, Screen: pass },
     '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: empty },
     '../../lib/appDestinations': appDestinations,
@@ -727,7 +773,7 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
     } },
     '../../lib/theme': theme,
   });
-  for ([width, fontScale] of [[320, 1], [1024, 1], [1024, 2]]) {
+  for ([width, fontScale, unread] of [[320, 1, 0], [1024, 1, 1], [1024, 2, 105]]) {
     paths.length = 0;
     remembered.length = 0;
     renderToStaticMarkup(createElement(More));

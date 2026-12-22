@@ -133,6 +133,19 @@ test('web and wide navigation do not subscribe to native keyboard events', () =>
   }
 });
 
+test('compact More represents its own page and keeps the visual highlight on child pages', () => {
+  const nav = keyboardNavigation('web');
+  const moreLink = (route) => nav.render(route).props.children
+    .find(({ props }) => props.href === '/(tabs)/more').props.children.props;
+  const more = moreLink('more');
+  assert.equal(more['aria-current'], 'page');
+  assert.equal(more.accessibilityState.selected, true);
+  const bills = moreLink('bills');
+  assert.equal(bills['aria-current'], undefined);
+  assert.equal(bills.accessibilityState.selected, false);
+  assert.equal(bills.children[1].props.className, more.children[1].props.className);
+});
+
 test('only the focused web tab owns the keyboard target', () => {
   let focused = false;
   const { TabScene } = load('TabScene.web.tsx', {

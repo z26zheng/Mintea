@@ -112,7 +112,8 @@ export function AppNavigation({ current }: { current?: string }) {
     : `flex-row gap-3 px-3.5 ${compactHeight ? 'min-h-11 py-2' : 'min-h-12 py-3'}`;
   function item(dest: Destination) {
     const href = destinationHref(dest);
-    const active = current === dest.route || (dest === more && secondary.some((s) => s.route === current));
+    const isCurrentPage = current === dest.route;
+    const active = isCurrentPage || (dest === more && secondary.some((s) => s.route === current));
     const badge = count > 0 && (dest === inbox || dest === more);
     const label = rail ? dest.short ?? dest.label : dest.label;
     const color = active ? (isDark ? '#A3EFC7' : '#006342') : colors.textMuted;
@@ -135,8 +136,8 @@ export function AppNavigation({ current }: { current?: string }) {
           onPress={dest.modal ? (event) => remember(href, event.currentTarget, () => document.getElementById('workspace-search-launcher')) : undefined}
           accessibilityRole="link"
           accessibilityLabel={badge ? `${label}, ${count} unread ${count === 1 ? 'notification' : 'notifications'}` : label}
-          accessibilityState={{ selected: active }}
-          aria-current={active ? 'page' : undefined}
+          accessibilityState={{ selected: isCurrentPage }}
+          aria-current={isCurrentPage ? 'page' : undefined}
           className={`items-center rounded-2xl ${focus} ${isCompact
             ? 'min-h-[54px] min-w-0 flex-1 justify-center gap-1 active:bg-ink-100 dark:active:bg-ink-800'
             : `${surface} ${sideItem}`}`}

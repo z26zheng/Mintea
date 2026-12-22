@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { createElement } from 'react';
+import { createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
@@ -11,10 +11,12 @@ import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
+import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
+import { addBillDays, addBillMonths } from '../packages/core/src/domain/recurring.ts';
 
 const require = createRequire(import.meta.url);
 const pass = ({ children }) => children;
@@ -22,8 +24,6 @@ const empty = () => null;
 
 function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
   fontScale = 1, insets = {}, canGoBack = false, auth = {} } = {}) {
-  const source = readFileSync(new URL(`../apps/mintea/${path}`, import.meta.url), 'utf8');
-  const { outputText } = ts.transpileModule(source, { fileName: path, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
   const actions = new Map();
   const fields = new Map();
   const calls = [];
@@ -52,7 +52,6 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     }
     state[index] = deps;
   };
-  const exports = {};
   const module = {
     react: {
       useState(initial) {
@@ -66,7 +65,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         return state[slot];
       },
       useCallback: (callback) => callback, useMemo: (callback) => callback(),
-      useEffect: trackEffect, useLayoutEffect: trackEffect,
+      useEffect: trackEffect, useLayoutEffect: trackEffect, useId,
     },
     'expo-router': {
       useFocusEffect: empty, useLocalSearchParams: () => params,
@@ -106,7 +105,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     'react-native-safe-area-context': { SafeAreaView: pass, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0, ...insets }) },
     './sampleGraph': graph,
     'react-native-svg': { __esModule: true, default: pass, Circle: empty, Defs: pass, LinearGradient: pass, Path: empty, Stop: empty },
-    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty }, '@mintea/core': { ...budget, ...dates, ...money, ...planning },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { ...budget, ...dates, ...money, ...planning, addBillDays, addBillMonths },
     '../../lib/formKeyboard': keyboard, '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../../lib/sample': sample,
     '../../lib/auth': { useAuth: () => ({ authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth }) },
     '../../lib/authFlow': authFlow,
@@ -121,11 +121,28 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '../../components/ui': { Field: field, Loading: empty },
     '../../assets/welcome-mint.jpg': 1, '../BrandMark': { MinteaLockup: empty, MinteaMark: empty },
     '../auth/AuthFrame': { AuthTextButton: button }, '../overview/TrendPanel': { TrendPanel: empty },
-    '../ui': { Button: button, Card: pass, Field: field,
+    '../ui': { Button: button, Card: pass, DecorativeIcon: empty, Field: field,
       IconBadge: empty, Money: ({ cents }) => money.formatMoney(cents) },
   };
   module['../../lib/useMotionAllowed'] = loadMotionHook(module);
-  new Function('require', 'exports', outputText)((name) => module[name] ?? require(name), exports);
+  function load(file, dependencies = module) {
+    const source = readFileSync(new URL(`../apps/mintea/${file}`, import.meta.url), 'utf8');
+    const { outputText } = ts.transpileModule(source, { fileName: file, compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS,
+    } });
+    const exports = {};
+    new Function('require', 'exports', outputText)((name) => dependencies[name] ?? require(name), exports);
+    return exports;
+  }
+  if (path === 'components/sample/NativeSampleHousehold.tsx') {
+    const billCalendar = load('components/BillCalendar.tsx', {
+      ...module, './billCalendarView': billCalendarView, './ui': module['../ui'], '../lib/theme': module['../../lib/theme'],
+    });
+    module['./SampleBillCalendar'] = load('components/sample/SampleBillCalendar.tsx', {
+      ...module, '../BillCalendar': billCalendar,
+    });
+  }
+  const exports = load(path);
   return {
     actions, fields, calls, classes, images, focus, animations,
     setReduceMotion(reduced) { motionListener(reduced); },
@@ -335,8 +352,11 @@ test('native sample budget, bill, and savings controls recompute their fictional
   const bills = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'bills' } });
   const initialBills = bills.render();
   assert.match(initialBills, /\$1,935\.98/);
+  assert.match(initialBills, /Jun 2026/);
+  assert.ok(bills.actions.has('June 22, 2026, 1 scheduled'));
   bills.actions.get('Mark Radio Wave paid').onPress();
   assert.match(bills.render(), /\$1,920\.99/);
+  assert.ok(bills.actions.has('June 22, 2026, 1 paid'));
   bills.actions.get('Undo Radio Wave payment').onPress();
   assert.match(bills.render(), /\$1,935\.98/);
 

@@ -31,7 +31,7 @@ export default function More() {
     <Screen scroll>
       <PageHeader title="More" titleRef={heading} action={
         <Link href={destinationHref(inbox)} asChild>
-          <Pressable accessibilityRole="link" accessibilityLabel={count ? `Notifications, ${count} unread` : 'Notifications'}
+          <Pressable accessibilityRole="link" accessibilityLabel={count ? `Alerts, ${count} unread` : 'Alerts'}
             className={`min-h-11 flex-row items-center gap-2 rounded-full bg-white px-3.5 dark:bg-ink-900 ${hover} ${focus}`}>
             <DecorativeIcon name={count ? 'notifications' : 'notifications-outline'} size={18} color={colors.accent} />
             <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">Alerts</Text>

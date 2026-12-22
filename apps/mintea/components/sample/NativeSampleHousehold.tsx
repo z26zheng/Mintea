@@ -17,6 +17,7 @@ import {
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
+import { SampleBillCalendar } from './SampleBillCalendar';
 import { MinteaMark } from '../BrandMark';
 import { AuthTextButton } from '../auth/AuthFrame';
 import { TrendPanel } from '../overview/TrendPanel';
@@ -488,9 +489,9 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
                 <Progress ratio={(allBillTotal - activeBillTotal) / allBillTotal} dark tone="pale" motion={motion} />
                 <Text className="text-sm leading-5 text-mint-100">{formatMoney(allBillTotal - activeBillTotal)} marked paid · {paid.length} of {sampleBills.length} bills</Text>
               </View>
-              <Text className={detail}>Marking a bill paid changes the sample schedule only.</Text>
-              <Card className="gap-3 rounded-[22px] px-4 pb-4">
-                {sampleBills.map(({ bill, date, amountCents }, index) => {
+              <Text className={detail}>Mark a bill paid to update the sample calendar and total. No money moves.</Text>
+              <SampleBillCalendar paid={paid} sideBySide={readableWidth >= 760}
+                renderBills={(bills) => bills.map(({ bill, date, amountCents }, index) => {
                   const complete = paid.includes(bill.id);
                   return <View key={bill.id} className={`gap-2 pt-3 ${index ? 'border-t border-ink-100 dark:border-ink-800' : ''}`}>
                     <View className="flex-row flex-wrap items-center justify-between gap-2">
@@ -504,8 +505,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
                         setNotice(complete ? `${bill.name} restored to upcoming bills.` : `${bill.name} marked paid in the sample.`);
                       }} />
                   </View>;
-                })}
-              </Card>
+                })} />
               {feedback}
             </> : null}
 
