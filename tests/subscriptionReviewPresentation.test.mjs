@@ -5,7 +5,7 @@ import ts from 'typescript';
 
 import { formatCompactDate, formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
-import { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, buildRecurringWorkspace, previewBillSchedule, subscriptionCalendarMonths, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
+import { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, buildRecurringWorkspace, canRecordBillCancellation, previewBillSchedule, subscriptionCalendarMonths, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
 import { subscriptionReviewQueue, subscriptionSavingsOptions } from '../apps/mintea/components/subscriptionSavingsComparison.ts';
 
 const TODAY = '2026-12-21';
@@ -56,7 +56,7 @@ function reviewer({ initialExpanded, compact = false } = {}) {
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatCompactDate, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths },
+    '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, canRecordBillCancellation, formatCompactDate, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/useInlineFocus': { useInlineFocus: () => ({ target() {}, request: (key) => focusRequests.push(key) }) },
     './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual', monthly: 'Monthly' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,

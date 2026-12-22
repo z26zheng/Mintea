@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import {
   ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatCompactDate, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths,
-  type AccountRow, type BillEvent, type SubscriptionReviewReason, type VisibleBill, type subscriptionReviewAgenda,
+  canRecordBillCancellation, type AccountRow, type BillEvent, type SubscriptionReviewReason, type VisibleBill, type subscriptionReviewAgenda,
 } from '@mintea/core';
 
 import { useTheme } from '../lib/theme';
@@ -427,11 +427,9 @@ export function SubscriptionReview({
                         {next ? <Button label={next.hasPossibleMatch ? 'Check due date and matches' : 'View due date on calendar'} variant="ghost"
                           disabled={busy} onPress={() => onShowRenewalDate(bill, next.date)} /> : null}
                         {canOpenBillSavings(bill) ? <Button label="Compare prices" variant="secondary" disabled={busy} onPress={() => actions.onComparePrices(bill)} /> : null}
-                        {!effectiveDate ? (
-                          <>
-                            <Button label="Edit schedule" variant="ghost" disabled={busy} onPress={() => actions.onEdit(bill)} />
-                            <Button label="Cancellation options" variant="ghost" disabled={busy} onPress={() => actions.onRecordCancellation(bill)} />
-                          </>
+                        {!effectiveDate ? <Button label="Edit schedule" variant="ghost" disabled={busy} onPress={() => actions.onEdit(bill)} /> : null}
+                        {canRecordBillCancellation(bill) ? (
+                          <Button label="Cancellation options" variant="ghost" disabled={busy} onPress={() => actions.onRecordCancellation(bill)} />
                         ) : null}
                       </View>
                     </>

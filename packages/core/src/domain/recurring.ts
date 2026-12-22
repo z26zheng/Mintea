@@ -365,6 +365,11 @@ export type VisibleBill = RecurringBill & {
   possiblePriceChange?: BillPayment & { nominalDate: IsoDate; dueDate: IsoDate };
 };
 
+export function canRecordBillCancellation({ plan, accountName }: Pick<VisibleBill, 'plan' | 'accountName'>) {
+  return Boolean(plan?.classification === 'subscription' && plan.state === 'tracked' && !plan.card_account_id
+    && !plan.cancellation_effective_date && (!plan.account_id || accountName));
+}
+
 export const SUBSCRIPTION_REVIEW_DAYS = 14;
 const CANCELLATION_REVIEW_LIMIT = 12;
 const ANNUAL_PAYMENTS: Record<BillCadence, number> = {

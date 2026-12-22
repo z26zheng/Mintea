@@ -1,8 +1,9 @@
-import { type Ref, useState } from 'react';
+import { type Ref, type RefObject, useRef, useState } from 'react';
 import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   canCompareBill,
+  canRecordBillCancellation,
   formatFullDate,
   formatMoney,
   formatShortDate,
@@ -20,11 +21,14 @@ import { LeafContours } from './overview/MonthlyCards';
 import { billScheduleStatus, type BillHistoryStatus } from './billCalendarView';
 import { Button, Money } from './ui';
 
+export type BillCancellationFocus = { action: RefObject<View | null>; row: RefObject<View | null> };
+
 export type BillActions = {
   isSaving: boolean;
   onTrackSubscription?: (bill: VisibleBill) => void;
   onEdit: (bill: VisibleBill) => void;
   onComparePrices: (bill: VisibleBill) => void;
+  onRecordCancellation: (bill: VisibleBill, focus?: BillCancellationFocus) => void;
   onHide: (bill: VisibleBill) => void;
   onRestore: (bill: VisibleBill) => void;
   onRemove: (bill: VisibleBill) => void;
@@ -153,6 +157,7 @@ function BillDetails({
   onTrackSubscription,
   onEdit,
   onComparePrices,
+  onRecordCancellation,
   onHide,
   onRestore,
   onRemove,
@@ -163,7 +168,9 @@ function BillDetails({
   onStatus,
   onOpenTransaction,
   onDismiss,
-}: { bill: VisibleBill; event?: BillEvent; priceReview?: SubscriptionPriceChange; onDismiss?: (event: BillEvent) => void } & BillActions) {
+  rowTrigger,
+}: { bill: VisibleBill; event?: BillEvent; priceReview?: SubscriptionPriceChange; onDismiss?: (event: BillEvent) => void;
+  rowTrigger: RefObject<View | null> } & BillActions) {
   const { colors } = useTheme();
   const change = bill.plan?.classification === 'subscription' ? null : bill.amountChange;
   const hidden = Boolean(bill.plan && bill.plan.state !== 'tracked');
@@ -173,6 +180,11 @@ function BillDetails({
   const eventPayment = event?.paymentId ? bill.payments.find(({ id }) => id === event.paymentId) : undefined;
   const possiblePayments = event?.status === 'expected' ? event.possiblePayments ?? [] : [];
   const pastPayments = bill.payments.filter(({ id }) => id !== eventPayment?.id && !possiblePayments.some((payment) => payment.id === id));
+  const cancellationTrigger = useRef<View>(null);
+  const cancellation = canRecordBillCancellation(bill) ? (
+    <BillActionButton ref={cancellationTrigger} label="Cancellation options" disabled={isSaving}
+      onPress={() => onRecordCancellation(bill, { action: cancellationTrigger, row: rowTrigger })} />
+  ) : null;
   const paymentLists = [
     { heading: '', payments: eventPayment ? [eventPayment, ...pastPayments] : pastPayments },
     { heading: 'Possible matches', payments: possiblePayments },
@@ -264,6 +276,7 @@ function BillDetails({
         <View className="flex-row flex-wrap gap-2">
           {statement ? <BillActionButton label="Edit statement" onPress={() => onEdit(bill)} disabled={isSaving} /> : null}
           <BillActionButton label="Dismiss for now" onPress={() => onDismiss(event)} disabled={isSaving} />
+          {cancellation}
         </View>
       ) : !bill.plan && onTrackSubscription ? (
         <View className="items-start">
@@ -283,6 +296,7 @@ function BillDetails({
         {canOpenBillSavings(bill) ? (
           <BillActionButton label="Compare prices" onPress={() => onComparePrices(bill)} disabled={isSaving} />
         ) : null}
+        {cancellation}
         {!hidden && !canceled ? (
           <BillActionButton label={tracked ? 'Hide bill' : 'Hide estimate'} onPress={() => onHide(bill)} disabled={isSaving} />
         ) : null}
@@ -294,16 +308,19 @@ function BillDetails({
   );
 }
 
-export function BillActionButton({ label, onPress, disabled = false }: { label: string; onPress: () => void; disabled?: boolean }) {
+export function BillActionButton({ label, onPress, disabled = false, ref }: {
+  label: string; onPress: () => void; disabled?: boolean; ref?: Ref<View>;
+}) {
   return (
     <Pressable
+      ref={ref}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       onPress={onPress}
       className={`min-h-11 max-w-full justify-center rounded-xl border border-ink-300 bg-white px-3 py-2 hover:border-mint-400 disabled:opacity-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-600 ${BUTTON_FOCUS}`}
     >
-      <Text className="text-xs font-semibold text-ink-800 dark:text-ink-100 sm:text-sm">{label}</Text>
+      <Text className="min-w-0 text-xs font-semibold text-ink-800 dark:text-ink-100 sm:text-sm web:[overflow-wrap:anywhere]">{label}</Text>
     </Pressable>
   );
 }
@@ -331,6 +348,7 @@ function BillRow({
   onDismiss?: (event: BillEvent) => void;
 } & BillActions) {
   const { colors } = useTheme();
+  const rowTrigger = useRef<View>(null);
   const amount = event?.amountCents ?? bill.estimatedAmountCents;
   const candidate = actions.priceReviewFor(bill);
   const isChangedPayment = event?.status === 'posted' && event.paymentId === candidate?.payment.id;
@@ -363,6 +381,7 @@ function BillRow({
   return (
     <View>
       <Pressable
+        ref={rowTrigger}
         onPress={onExpand}
         accessibilityRole="button"
         aria-expanded={expanded}
@@ -405,7 +424,7 @@ function BillRow({
         {compact ? null : amountDetails}
         <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
       </Pressable>
-      {expanded ? <BillDetails bill={bill} event={event} priceReview={priceReview} onDismiss={onDismiss} {...actions} /> : null}
+      {expanded ? <BillDetails bill={bill} event={event} priceReview={priceReview} onDismiss={onDismiss} rowTrigger={rowTrigger} {...actions} /> : null}
     </View>
   );
 }

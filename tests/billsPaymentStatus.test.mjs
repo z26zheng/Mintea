@@ -5,6 +5,7 @@ import ts from 'typescript';
 
 import * as dates from '../packages/core/src/domain/dates.ts';
 import * as recurringBills from '../packages/core/src/domain/recurring.ts';
+import * as dialogStack from '../apps/mintea/lib/billDialogStack.ts';
 import * as calendar from '../apps/mintea/components/billCalendarView.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as subscriptions from '../apps/mintea/components/subscriptionSavingsComparison.ts';
@@ -30,8 +31,12 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   let focused = initialFocus;
   let retries = 0;
   const trackingRefreshes = [];
+  const focusEvents = [];
+  const frames = new Map();
+  let frameId = 0;
   const result = {
     data, historyStatus, reviewScope: 'reader.home', hasScope: true, savingsCheck: {},
+    subscriptionSavingsScope: { userId: 'reader', householdId: 'home' },
     resetSave() {}, refetch() { retries++; },
     refetchTracking(options) { trackingRefreshes.push(options); },
   };
@@ -58,6 +63,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     react,
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { ...elements('Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View'),
+      AccessibilityInfo: { sendAccessibilityEvent: (...args) => focusEvents.push(args) },
       Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }) },
     '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
     'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => ({}), useRouter: () => ({}) },
@@ -66,6 +72,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../lib/breakpoints': { useBreakpoint: () => ({ width }) },
     '../../lib/segmentStyles': segmentStyles,
     '../../lib/billEstimateReview': {},
+    '../../lib/billDialogStack': dialogStack,
     '../../lib/recurringBills': { useRecurringBills: () => result },
     '../../lib/saveFile': { canSaveFiles },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -75,6 +82,9 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/FamilyBillSchedules': elements('FamilyBillSchedules'),
     '../../components/BillCalendar': elements('BillCalendar'),
     '../../components/BillCancellationDialog': elements('BillCancellationDialog'),
+    '../../components/AssistedBillIntake': elements('AssistedBillIntake'),
+    '../../components/AssistedBillHistory': elements('AssistedBillHistory'),
+    '../../components/BillPrivateRequest': elements('BillPrivateRequest'),
     '../../components/DialogFocusReturn': elements('DialogFocusReturn'),
     '../../components/BillSavingsDialog': elements('BillSavingsDialog'),
     '../../components/billCalendarView': calendar,
@@ -84,14 +94,16 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/ui': elements('Button', 'Card', 'DecorativeIcon', 'ErrorNotice', 'Loading'),
   };
   const exports = {};
-  new Function('require', 'exports', outputText)((name) => {
+  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports);
+  }, exports, (callback) => { frames.set(++frameId, callback); return frameId; }, (id) => frames.delete(id));
   return {
     data,
     result,
     trackingRefreshes,
+    focusEvents,
+    flushFrames() { for (const callback of frames.values()) callback(); frames.clear(); },
     focus(value) { focused = value; },
     get retries() { return retries; },
     render() {
@@ -299,4 +311,63 @@ test('rendered focus starts tracking refreshes and a blur cancels calendar expor
   assert.deepEqual(ui.trackingRefreshes, [{ cancelRefetch: false }, { cancelRefetch: false }]);
   assert.equal(returning.find('Button', 'Cancel calendar preparation'), undefined);
   assert.doesNotMatch(returning.text, /There are no eligible unpaid reminders/);
+});
+
+test('direct cancellation from bill rows requires the current owned subscription and restores the keyboard opener on close', () => {
+  const subscription = { ...bill, name: 'Music', cadence: 'monthly', payments: [], plan: {
+    ...plan, classification: 'subscription', user_id: 'reader', household_id: 'home', cadence: 'monthly',
+  } };
+  const due = { bill: subscription, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: 3200 };
+  const ui = workspace({ platform: 'web', width: 360, historyStatus: 'ready', bills: [subscription], events: [due] });
+  const action = { kind: 'cancellation button' };
+  const row = { kind: 'subscription row' };
+  const focus = { action: { current: action }, row: { current: row } };
+
+  function open(control) {
+    control.onRecordCancellation(subscription, focus);
+    const page = ui.render();
+    assert.equal(page.find('BillCancellationDialog').bill, subscription);
+    assert.equal(page.find('BillCancellationDialog').visible, true);
+    const returnTarget = page.find('DialogFocusReturn').fallback;
+    assert.equal(returnTarget.current, action);
+    focus.action.current = null;
+    assert.equal(returnTarget.current, row);
+    focus.action.current = action;
+    page.find('BillCancellationDialog').onClose();
+    assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+  }
+
+  open(ui.render().find('BillEvents'));
+  ui.render().find('Pressable', 'Calendar').onPress();
+  open(ui.render().find('BillEvents'));
+  ui.render().find('Pressable', 'Manage').onPress();
+  open(ui.render().find('BillScheduleRows'));
+
+  const controls = ui.render().find('BillScheduleRows');
+  ui.data.tracked = [{ ...subscription, plan: { ...subscription.plan, updated_at: 'new revision' } }];
+  controls.onRecordCancellation(subscription, focus);
+  assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+  ui.data.tracked = [{ ...subscription, plan: { ...subscription.plan, user_id: 'other member' } }];
+  controls.onRecordCancellation(subscription, focus);
+  assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+
+  const linked = { ...subscription, accountId: 'hidden-account', accountName: 'Old account name',
+    plan: { ...subscription.plan, account_id: 'hidden-account' } };
+  ui.data.tracked = [linked];
+  controls.onRecordCancellation(linked, focus);
+  assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+});
+
+test('native cancellation dismissal sends accessibility focus to the surviving row action', () => {
+  const subscription = { ...bill, cadence: 'monthly', payments: [], plan: {
+    ...plan, classification: 'subscription', user_id: 'reader', household_id: 'home', cadence: 'monthly',
+  } };
+  const event = { bill: subscription, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: 3200 };
+  const ui = workspace({ platform: 'ios', width: 360, historyStatus: 'ready', bills: [subscription], events: [event] });
+  const target = {};
+  ui.render().find('BillEvents').onRecordCancellation(subscription, { action: { current: target }, row: { current: {} } });
+  ui.render().find('BillCancellationDialog').onClose();
+  ui.render();
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents, [[target, 'focus']]);
 });

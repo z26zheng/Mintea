@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { canRecordBillCancellation } from '../packages/core/src/domain/recurring.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { billScheduleStatus } from '../apps/mintea/components/billCalendarView.ts';
 
@@ -13,12 +14,13 @@ const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
 });
 const node = (type, props) => ({ type, props });
 let dimensions;
+let expandedAt;
 const modules = {
   'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
   'react-native': { Text: 'Text', View: 'View', Pressable: 'Pressable', useWindowDimensions: () => dimensions },
-  '@mintea/core': { formatFullDate, formatShortDate, formatMoney },
+  '@mintea/core': { formatFullDate, formatShortDate, formatMoney, canRecordBillCancellation, isCardStatementPlan: () => false, canCompareBill: () => false },
   './overview/MonthlyCards': { LeafContours: 'LeafContours' },
-  react: { useState: (initial) => [initial, () => {}] },
+  react: { useState: (initial) => [expandedAt ?? initial, () => {}], useRef: (current) => ({ current }) },
   '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
   '../lib/theme': { useTheme: () => ({ colors: {} }) }, './billCalendarView': { billScheduleStatus }, './ui': { Button: 'Button', Money: 'Money' },
 };
@@ -120,4 +122,60 @@ test('bill rows keep full names and wrap the amount and status beneath them on n
       assert.equal(row.accessibilityState.expanded, false);
     }
   }
+});
+
+test('expanded Upcoming, Calendar, and Manage rows expose one wrapping cancellation action after payment controls', () => {
+  const date = '2026-12-21';
+  const tracked = {
+    id: 'music', name: 'A long example subscription', currency: 'USD', cadence: 'monthly', payments: [],
+    estimatedAmountCents: 1000, plan: { classification: 'subscription', state: 'tracked', account_id: 'checking', card_account_id: null },
+    accountName: 'Checking', nextDate: date,
+  };
+  const eventFor = (bill) => ({ date, nominalDate: date, bill, status: 'expected', amountCents: bill.estimatedAmountCents });
+  const calls = [];
+  const actions = { priceReviewFor: () => undefined, onRecordCancellation: (...args) => calls.push(args) };
+  dimensions = { width: 360, fontScale: 1.6 };
+  const domains = [
+    { render: (bill) => components.BillEvents({ events: [eventFor(bill)], today: date, agenda: true, ...actions }), expanded: `music-${date}-` },
+    { render: (bill) => components.BillEvents({ events: [eventFor(bill)], today: date, hideDateHeading: true, ...actions }), expanded: `music-${date}-` },
+    { render: (bill) => components.BillScheduleRows({ bills: [bill], ...actions }), expanded: 'music' },
+    { render: (bill) => components.BillEvents({ events: [eventFor(bill)], today: date, onDismiss() {}, ...actions }), expanded: `music-${date}-` },
+  ];
+  function controls(view) {
+    const result = [];
+    function visit(value, parent) {
+      if (Array.isArray(value)) return value.forEach((child) => visit(child, parent));
+      if (!value?.props) return;
+      if (typeof value.type === 'function') return visit(value.type(value.props), parent);
+      if (value.type === 'Pressable') result.push({ props: value.props, parent });
+      visit(value.props.children, value);
+    }
+    visit(view);
+    return result;
+  }
+  const label = (control) => control?.props.children?.props?.children;
+  for (const { render, expanded } of domains) {
+    expandedAt = undefined;
+    assert.equal(controls(render(tracked)).some((control) => label(control) === 'Cancellation options'), false);
+    expandedAt = expanded;
+    const detail = controls(render(tracked));
+    const cancel = detail.find((control) => label(control) === 'Cancellation options');
+    assert.equal(detail.filter((control) => label(control) === 'Cancellation options').length, 1);
+    assert.match(cancel.parent.props.className, /flex-wrap/);
+    assert.match(cancel.props.className, /max-w-full/);
+    assert.equal(cancel.props.accessibilityRole, 'button');
+    if (expanded !== 'music') assert.ok(detail.findIndex((control) => label(control) === 'Mark paid') < detail.indexOf(cancel));
+    cancel.props.onPress();
+    const [bill, focus] = calls.at(-1);
+    assert.equal(bill, tracked);
+    assert.equal(focus.action, cancel.props.ref);
+    assert.equal(focus.row, detail[0].props.ref);
+    for (const unavailable of [
+      { ...tracked, plan: null },
+      { ...tracked, accountName: undefined },
+      ...[{ state: 'hidden' }, { classification: 'bill' }, { card_account_id: 'card' },
+        { cancellation_effective_date: date }].map((patch) => ({ ...tracked, plan: { ...tracked.plan, ...patch } })),
+    ]) assert.equal(controls(render(unavailable)).some((control) => label(control) === 'Cancellation options'), false);
+  }
+  expandedAt = undefined;
 });
