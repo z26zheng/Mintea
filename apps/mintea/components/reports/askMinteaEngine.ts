@@ -92,6 +92,7 @@ export type AskAnswer =
       comparison?: ComparisonDates; changes?: RankedChange[]; breakdown?: AnswerFigure[];
       spendingDrivers?: { dimension: Dimension; increases: SpendingDriverGroup; decreases: SpendingDriverGroup };
       purchasePatterns?: PurchasePatternResult;
+      longestGap?: { range: DateRange; occurrences: number };
       figures: AnswerFigure[]; evidence: AnswerEvidence[] }
   | { status: 'unsupported'; title: string; note: string; choices?: AnswerChoice[] };
 
@@ -801,20 +802,18 @@ function purchaseDaysAnswer(main: AskPeriod, view: PurchaseDayView, partialDay: 
   const primary: AnswerFigure = gap ? { label: 'Consecutive days', unit: 'count', value: gap.length }
     : view === 'with-purchases' ? withPurchases : withoutPurchases;
   const title = gap ? 'Longest stretch without recorded purchases' : primary.label;
-  const breakdown = gap ? [withPurchases, withoutPurchases, totalDays]
-    : [view === 'with-purchases' ? withoutPurchases : withPurchases, totalDays];
-  let dates = '';
-  if (gap) {
-    if (gap.length) {
-      const first = new Date(gap.start).toISOString().slice(0, 10);
-      const last = new Date(gap.end).toISOString().slice(0, 10);
-      const stretch = gap.ties > 1 ? 'The earliest of the tied stretches' : 'The longest stretch';
-      dates = `${stretch} ${first === last ? `was on ${first}` : `ran from ${rangeLabel({ start: first, end: last })}`}. `;
-    } else dates = 'Every completed day had a recorded purchase. ';
-  }
+  const active = { ...withPurchases, label: 'Days with purchases' };
+  const quiet = { ...withoutPurchases, label: 'Days without purchases' };
+  const breakdown = gap ? [active, quiet, totalDays] : [view === 'with-purchases' ? quiet : active, totalDays];
+  const longestGap = gap?.length ? {
+    range: { start: new Date(gap.start).toISOString().slice(0, 10), end: new Date(gap.end).toISOString().slice(0, 10) },
+    occurrences: gap.ties,
+  } : undefined;
+  const explanation = gap?.length === 0 ? 'Every completed day had a recorded purchase.'
+    : 'Each day with a posted purchase counts once, even after a refund.';
   return {
-    status: 'answer', title, requestedRange: main.range, figures: [primary], breakdown,
-    note: `${dates}A completed day with any posted expense debit in the filtered report counts as one purchase day. Refunds leave purchase days in place. The report may miss cash or other purchases.${partialDay}`,
+    status: 'answer', title, requestedRange: main.range, figures: [primary], breakdown, longestGap,
+    note: `${explanation} Cash spending may be missing.${partialDay ? ' Today and future dates are excluded.' : ''}`,
     evidence: [{ label: 'Posted expense debits', range: main.range, transactions }],
   };
 }
@@ -1203,6 +1202,7 @@ export function suggestAskQuestions(context: AskContext, draft = ''): AnswerChoi
       question: canCompare ? `Explain the change in spending on "${category.label}"` : `How much did I spend on "${category.label}"?`,
     });
   }
+  const asked = normalize(draft).replace(/[?.!]+$/, '');
   const completed = completedAskRange(current.range, today);
   if (completed && completed.start <= completed.end) {
     const days = calendarCounts(completed);
@@ -1212,8 +1212,11 @@ export function suggestAskQuestions(context: AskContext, draft = ''): AnswerChoi
     const hasActivity = hasUsablePostedActivity(current, completed) && !current.expenses.some(({ date, amount_cents }) =>
       completed.start <= date && date <= completed.end && !Number.isSafeInteger(amount_cents));
     choices.splice(2, 0, ...(hasActivity ? [purchaseDays] : []), rate, ...(!days.weekend || !days.weekday ? [] : [split]));
+    const daysRequest = purchaseDaysRequest(asked);
+    if (hasActivity && daysRequest && daysRequest !== 'longest-gap') {
+      choices.unshift({ label: 'Longest stretch without purchases', question: 'What was my longest no-spend streak?' });
+    }
   }
-  const asked = normalize(draft).replace(/[?.!]+$/, '');
   return choices.filter(({ question }) => question.length <= MAX_MINTEA_QUESTION_LENGTH && normalize(question).replace(/[?.!]+$/, '') !== asked);
 }
 

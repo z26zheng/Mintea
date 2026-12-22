@@ -535,6 +535,15 @@ test('Ask discovers purchase comparisons and opens scoped evidence for both peri
   assert.equal(expanded.find('Pressable', 'Corner Market')['aria-expanded'], true);
   assert.match(expanded.text, /First period · 2026-12-01 to 2026-12-15 recent-a, recent-b Earlier period · 2026-11-01 to 2026-11-15 earlier-a/);
   assert.doesNotMatch(expanded.text, /hidden|other-account/);
+
+  prompt.onChangeText('How many no-spend days did I have?');
+  render(props).find('Field', 'Your question').accessory.props.onPress();
+  const count = render(props);
+  assert.match(count.text, /Days with no recorded purchases.*12.*Days with purchases.*2.*Completed days.*14/);
+  count.find('Pressable', 'Longest stretch without purchases').onPress();
+  const streak = render(props);
+  assert.match(streak.text, /Longest stretch without recorded purchases.*12\s+days.*2026-12-01 to 2026-12-12.*Days with purchases/);
+  assert.doesNotMatch(streak.text, /First of|hidden|other-account/);
 });
 
 test('calendar cross-month navigation moves focus while retaining evidence until the focused date is activated', async () => {

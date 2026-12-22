@@ -203,6 +203,8 @@ function Answer({ result, currency, scope, openEvidence, onChoose }: {
   const announcementDates = comparisonDates ? `${comparisonDates[0]} compared with ${comparisonDates[1]} in ${currency}` : requestedDates;
   const drivers = result.status === 'answer' ? result.spendingDrivers : undefined;
   const patterns = result.status === 'answer' ? result.purchasePatterns : undefined;
+  const gap = result.status === 'answer' ? result.longestGap : undefined;
+  const gapDates = gap && reportRangeLabel(gap.range) + (gap.occurrences > 1 ? ` · First of ${gap.occurrences} ties` : '');
   const figures = result.status === 'answer' ? result.figures : [];
   const singleAmount = result.status === 'answer' && !comparison && !result.changes &&
     (figures.length === 1 || figures[1]?.label === 'Expense credits included');
@@ -211,8 +213,8 @@ function Answer({ result, currency, scope, openEvidence, onChoose }: {
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
     const figures = result.status === 'answer' ? result.figures.map((figure) => `${figure.label} ${figureText(figure, currency)}`) : [];
-    AccessibilityInfo.announceForAccessibilityWithOptions([result.title, announcementDates, ...figures, result.note].filter(Boolean).join('. '), { queue: true });
-  }, [result, currency, announcementDates]);
+    AccessibilityInfo.announceForAccessibilityWithOptions([result.title, announcementDates, ...figures, gapDates, result.note].filter(Boolean).join('. '), { queue: true });
+  }, [result, currency, announcementDates, gapDates]);
   return (
     <View className="gap-3">
       <View accessibilityLiveRegion="polite" aria-live="polite" className={`gap-3 rounded-[18px] border p-4 ${result.status === 'answer'
@@ -231,9 +233,10 @@ function Answer({ result, currency, scope, openEvidence, onChoose }: {
         {primary ? (
           <View className="gap-0.5">
             <Text className="text-[32px] font-semibold tracking-tight tabular-nums text-mint-900 dark:text-mint-100 web:[overflow-wrap:anywhere]">
-              {figureText(primary, currency)}
+              {figureText(primary, currency)}{gapDates ? (primary.value === 1 ? ' day' : ' days') : ''}
             </Text>
-            {primary.label !== result.title && !['Requested dates', 'Selected period', 'Previous period'].includes(primary.label) ?
+            {gapDates ? <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">{gapDates}</Text> :
+              !result.title.startsWith(`${primary.label} · `) && primary.label !== result.title && !['Requested dates', 'Selected period', 'Previous period'].includes(primary.label) ?
               <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">{primary.label}</Text> : null}
           </View>
         ) : null}
@@ -264,8 +267,8 @@ function Answer({ result, currency, scope, openEvidence, onChoose }: {
         {result.status === 'answer' && result.breakdown?.length ? (
           <View className="gap-1 border-t border-mint-200 pt-2 dark:border-mint-800">
             {result.breakdown.map((figure) => (
-              <View key={figure.label} className="flex-row flex-wrap justify-between gap-x-3">
-                <Text className={muted}>{figure.label}</Text>
+              <View key={figure.label} className="flex-row flex-wrap items-baseline justify-between gap-x-3">
+                <Text className={`min-w-0 shrink ${muted}`}>{figure.label}</Text>
                 <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">{figureText(figure, currency)}</Text>
               </View>
             ))}
@@ -308,7 +311,7 @@ function Answer({ result, currency, scope, openEvidence, onChoose }: {
                         {reportRangeLabel(range)} · {count.toLocaleString()} {count === 1 ? 'entry' : 'entries'}
                       </Text>
                     </View>
-                    <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
+                    <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} accessible={false} aria-hidden />
                   </Pressable>
                   {isOpen ? count ? <SpendingTransactions transactions={transactions} openTransaction={openEvidence} showContext currency={currency} />
                     : <Text className={`px-3 pb-3 ${muted}`}>No posted entries in this group.</Text> : null}

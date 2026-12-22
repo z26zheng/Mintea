@@ -1066,10 +1066,9 @@ test('purchase days count each completed household date once and preserve posted
   assert.deepEqual(noSpend.requestedRange, { start: '2026-12-01', end: '2026-12-08' });
   const debitIds = ['purchase', 'split-first', 'split-second', 'uncategorized', 'second-purchase'];
   assert.deepEqual(ids(noSpend.evidence[0]), debitIds);
-  assert.match(noSpend.note, /posted expense debit in the filtered report counts as one purchase day/);
-  assert.match(noSpend.note, /Refunds leave purchase days in place/);
-  assert.match(noSpend.note, /partial day/);
-  assert.match(noSpend.note, /may miss cash or other purchases/);
+  assert.match(noSpend.note, /posted purchase counts once, even after a refund/);
+  assert.match(noSpend.note, /Today and future dates are excluded/);
+  assert.match(noSpend.note, /Cash spending may be missing/);
 
   const spend = answerMinteaQuestion('How many days did I spend money?', context);
   assert.equal(spend.title, 'Days with recorded purchases');
@@ -1080,11 +1079,15 @@ test('purchase days count each completed household date once and preserve posted
   const streak = answerMinteaQuestion('What was my longest no-spend streak?', context);
   assert.equal(streak.title, 'Longest stretch without recorded purchases');
   assert.equal(streak.figures[0].value, 2);
-  assert.match(streak.note, /earliest of the tied stretches ran from 2026-12-04 through 2026-12-05/);
+  assert.deepEqual(streak.longestGap, { range: { start: '2026-12-04', end: '2026-12-05' }, occurrences: 2 });
+  assert.doesNotMatch(streak.note, /2026-12-/);
   assert.deepEqual(ids(streak.evidence[0]), debitIds);
   const suggestion = suggestAskQuestions(context).find(({ label }) => label === 'Days without recorded purchases');
   assert.equal(answerMinteaQuestion(suggestion.question, context).figures[0].value, 5);
-  assert.ok(!suggestAskQuestions(context, suggestion.question).some(({ question }) => question === suggestion.question));
+  const next = suggestAskQuestions(context, suggestion.question);
+  assert.ok(!next.some(({ question }) => question === suggestion.question));
+  assert.equal(answerMinteaQuestion(next[0].question, context).longestGap.occurrences, 2);
+  assert.ok(!suggestAskQuestions(context, next[0].question).some(({ question }) => question === next[0].question));
 });
 
 test('purchase days preserve explicit dates, account, currency, and inherited split tag filters', () => {
@@ -1135,17 +1138,18 @@ test('purchase gaps include the period boundaries and withhold results without c
   const context = spendingDaysView(entries, range, '2024-03-03');
   const longest = answerMinteaQuestion('How long was my longest no-spend streak?', context);
   assert.equal(longest.figures[0].value, 2);
-  assert.match(longest.note, /2024-02-28 through 2024-02-29/);
+  assert.deepEqual(longest.longestGap, { range: { start: '2024-02-28', end: '2024-02-29' }, occurrences: 1 });
   const purchaseDay = answerMinteaQuestion('What was my longest stretch without spending on 2024-03-01?', context);
   assert.equal(purchaseDay.figures[0].value, 0);
   assert.match(purchaseDay.note, /Every completed day had a recorded purchase/);
   const incomeDay = answerMinteaQuestion('What was the longest I went without spending money on 2024-02-28?', context);
   assert.equal(incomeDay.figures[0].value, 1);
-  assert.match(incomeDay.note, /was on 2024-02-28/);
+  assert.deepEqual(incomeDay.longestGap.range, { start: '2024-02-28', end: '2024-02-28' });
   assert.deepEqual(ids(incomeDay.evidence[0]), []);
   const trailing = answerMinteaQuestion('Longest no-spend streak from 2024-03-01 to 2024-03-02', context);
   assert.equal(trailing.figures[0].value, 1);
-  assert.match(trailing.note, /was on 2024-03-02/);
+  assert.deepEqual(trailing.longestGap.range, { start: '2024-03-02', end: '2024-03-02' });
+  assert.equal(purchaseDay.longestGap, undefined);
 
   assert.equal(answerMinteaQuestion('How many no-spend days did I have on 2024-03-02?', context).title, 'No posted activity in these dates');
   assert.equal(answerMinteaQuestion('How many days did I spend money today?', context).title, 'No completed days in these dates');
