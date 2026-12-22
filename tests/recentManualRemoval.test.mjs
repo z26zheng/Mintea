@@ -31,9 +31,12 @@ const first = { transaction_id: 'first', request_id: 'first-request', deadline: 
 
 function screen() {
   const calls = [];
-  const slots = [];
   const timers = new Set();
+  let slots = [];
   let slot;
+  let mountKey;
+  let unmount;
+  let viewerId = 'owner';
   let now = 1000;
   let focused = true;
   let status = 'ready';
@@ -44,24 +47,33 @@ function screen() {
   let query;
   let refetches = 0;
   let invalidations = 0;
+  let accessChecks = 0;
+  let revision = 0;
+  let verify = async () => {};
   const queries = {
     cancelQueries: async () => {},
     setQueryData(_key, apply) { preview = apply(preview); },
     invalidateQueries: async () => { invalidations++; },
   };
+  const monitor = {
+    getSnapshot: () => ({ status, revision, cache: queries }),
+    verifyAfterReturn: async () => { accessChecks++; await verify(); },
+  };
   const { RecentManualRemoval } = load('components/RecentManualRemoval.tsx', {
     react: {
       useState(initial) {
         const index = slot++;
-        if (!(index in slots)) slots[index] = initial;
-        return [slots[index], (value) => { slots[index] = value; }];
+        const state = slots;
+        if (!(index in state)) state[index] = initial;
+        return [state[index], (value) => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
       },
       useRef(value) { return slots[slot++] ??= { current: value }; },
       useMemo: (factory) => factory(),
       useEffect(effect) { effect(); },
+      useLayoutEffect(effect) { unmount ??= effect(); },
     },
     'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
-    'expo-router': { useIsFocused: () => focused },
+    'expo-router': { useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }) },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online }, useQueryClient: () => queries,
       useQuery(options) {
@@ -84,7 +96,7 @@ function screen() {
       calls.push([id, requestId]);
       if (error) throw error;
     } },
-    '../lib/accountAccessBoundary': { useAccountAccess: () => ({ status }) },
+    '../lib/accountAccessBoundary': { useAccountAccess: () => ({ status, monitor }) },
     '../lib/recentManualRemoval': { fetchRecentManualRemoval() {} },
     './DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
@@ -95,7 +107,13 @@ function screen() {
   });
   function render() {
     slot = 0;
-    const result = RecentManualRemoval({ viewerId: 'owner', householdId: 'home', online, heading: { current: null } });
+    const result = RecentManualRemoval({ viewerId, householdId: 'home', online, heading: { current: null } });
+    if (result?.key !== mountKey) {
+      unmount?.();
+      unmount = undefined;
+      mountKey = result?.key;
+      slots = [];
+    }
     return result && [...nodes(result.type(result.props))];
   }
   return {
@@ -103,7 +121,10 @@ function screen() {
     text: () => (render() ?? []).filter((node) => typeof node === 'string').join(' '),
     render, calls, query: () => query, refetches: () => refetches, invalidations: () => invalidations,
     setPreview: (value) => { preview = value; }, setError: (value) => { error = value; }, saved: () => mutation,
+    accessChecks: () => accessChecks, beforeRetry: (check) => { verify = check; },
     focus: (value) => { focused = value; }, access: (value) => { status = value; },
+    changeRevision: () => { revision++; },
+    switchViewer(value) { viewerId = value; preview = null; render(); },
     setOnline: (value) => { online = value; },
     expire() { now = 1501; for (const action of timers) action(); timers.clear(); },
   };
@@ -168,13 +189,76 @@ test('uncertain restores can be checked again and protected screens and offline 
   ui.button('Restore transaction').onPress();
   await ui.saved();
   assert.match(ui.text(), /Couldn’t confirm the restore/);
-  ui.button('Check again').onPress();
+  await ui.button('Check again').onPress();
+  await ui.saved();
   assert.equal(ui.invalidations(), 2);
   ui.access('checking');
   assert.equal(ui.render(), null);
   ui.access('ready');
   ui.focus(false);
   assert.equal(ui.render(), null);
+});
+
+test('a lost restore response is confirmed through the original request after the preview disappears', async () => {
+  const ui = screen();
+  ui.setPreview(first);
+  ui.button('Recently removed').onPress();
+  ui.setError(new Error('Response lost'));
+  ui.button('Restore transaction').onPress();
+  await ui.saved();
+  ui.setPreview(null);
+  ui.setError(undefined);
+  assert.equal(ui.button('Restore transaction'), undefined);
+  await ui.button('Check again').onPress();
+  await ui.saved();
+  assert.deepEqual(ui.calls, [['first', 'first-request'], ['first', 'first-request']]);
+  assert.equal(ui.accessChecks(), 1);
+  assert.match(ui.text(), /Transaction restored/);
+});
+
+test('checking an uncertain restore never uses a newer receipt', async () => {
+  const ui = screen();
+  ui.setPreview(first);
+  ui.button('Recently removed').onPress();
+  ui.setError(new Error('Response lost'));
+  ui.button('Restore transaction').onPress();
+  await ui.saved();
+  const later = { ...first, transaction_id: 'later', request_id: 'later-request', deadline: 5000 };
+  ui.setPreview(later);
+  ui.setError(Object.assign(new Error('Replaced'), { code: '40001' }));
+  await ui.button('Check again').onPress();
+  await ui.saved();
+  assert.deepEqual(ui.calls, [['first', 'first-request'], ['first', 'first-request']]);
+  assert.match(ui.text(), /can no longer be undone/);
+  ui.button('Review latest removal').onPress();
+  assert.ok(ui.button('Restore transaction'));
+});
+
+test('retry stops if the activity changes, the reader switches, access rotates, connectivity drops or the original window expires', async () => {
+  for (const breakScope of ['focus', 'switch', 'revision', 'offline', 'expiry']) {
+    const ui = screen();
+    ui.setPreview(first);
+    ui.button('Recently removed').onPress();
+    ui.setError(new Error('Response lost'));
+    ui.button('Restore transaction').onPress();
+    await ui.saved();
+    // Refreshing the preview must not extend the deadline of the actual request.
+    ui.setPreview({ ...first, deadline: 5000 });
+    const deferred = Promise.withResolvers();
+    ui.beforeRetry(() => deferred.promise);
+    const retry = ui.button('Check again').onPress();
+    if (breakScope === 'focus') ui.focus(false);
+    if (breakScope === 'switch') ui.switchViewer('another-reader');
+    if (breakScope === 'revision') ui.changeRevision();
+    if (breakScope === 'offline') ui.setOnline(false);
+    if (breakScope === 'expiry') ui.expire();
+    deferred.resolve();
+    await retry;
+    assert.deepEqual(ui.calls, [['first', 'first-request']], breakScope);
+    if (breakScope === 'switch') assert.equal(ui.button('Check again'), undefined);
+    if (breakScope === 'expiry') assert.match(ui.text(), /before Undo expired/);
+    if (breakScope === 'offline') assert.equal(ui.button('Check again').disabled, true);
+  }
 });
 
 test('the preview uses remaining server time discounted by the request duration', async () => {

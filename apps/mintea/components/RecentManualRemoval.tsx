@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, Text, View } from 'react-native';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused, useNavigation } from 'expo-router';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatFullDate, formatMoney, undoManualTransactionRemoval, type MinteaClient } from '@mintea/core';
 
@@ -11,23 +11,26 @@ import { LedgerActionDialog } from './LedgerActionDialog';
 import { Button } from './ui';
 
 type Props = { client: MinteaClient; viewerId: string; householdId: string; online: boolean; heading: RefObject<Text | null> };
-type RestoreRequest = { id: string; requestId: string };
-type Outcome = 'restored' | 'unavailable' | 'unconfirmed';
+type Monitor = NonNullable<ReturnType<typeof useAccountAccess>>['monitor'];
+type RestoreRequest = { id: string; requestId: string; deadline: number };
+type Outcome = { kind: 'restored' | 'unavailable' | 'expired' } | { kind: 'unconfirmed'; request: RestoreRequest };
 const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]';
-const outcomeText: Record<Outcome, string> = {
+const outcomeText: Record<Outcome['kind'], string> = {
   restored: 'Transaction restored.',
   unavailable: 'This removal can no longer be undone. Check Activity for the latest state.',
-  unconfirmed: 'Couldn’t confirm the restore. Check Activity for the transaction or try again if Undo is still available.',
+  expired: 'Couldn’t confirm the restore before Undo expired. Check Activity for the transaction.',
+  unconfirmed: 'Couldn’t confirm the restore. Check again to retry the same transaction.',
 };
 
 export function RecentManualRemoval(props: Props) {
   const focused = useIsFocused();
   const access = useAccountAccess();
   return focused && access?.status === 'ready'
-    ? <RemovalReview key={props.viewerId + ':' + props.householdId} {...props} /> : null;
+    ? <RemovalReview key={props.viewerId + ':' + props.householdId} monitor={access.monitor} {...props} /> : null;
 }
 
-function RemovalReview({ client, viewerId, householdId, online, heading }: Props) {
+function RemovalReview({ client, viewerId, householdId, online, heading, monitor }: Props & { monitor: Monitor }) {
+  const navigation = useNavigation();
   const queries = useQueryClient();
   const key = useMemo(() => ['transactions', 'recent-manual-removal', viewerId, householdId] as const, [viewerId, householdId]);
   const read = useQuery({
@@ -37,8 +40,14 @@ function RemovalReview({ client, viewerId, householdId, online, heading }: Props
   });
   const [review, setReview] = useState<{ requestId: string | null } | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [checking, setChecking] = useState(false);
   const dialogHeading = useRef<Text>(null);
   const saving = useRef(false);
+  const attachment = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    attachment.current = {};
+    return () => { attachment.current = null; };
+  }, []);
   const receipt = read.data;
   const current = online && read.isSuccess && !read.isPaused && receipt && receipt.deadline > performance.now() ? receipt : null;
   const selected = !read.isFetching && current && current.request_id === review?.requestId ? current : null;
@@ -52,6 +61,14 @@ function RemovalReview({ client, viewerId, householdId, online, heading }: Props
     return () => clearTimeout(timer);
   }, [key, queries, receipt]);
 
+  useEffect(() => {
+    if (outcome?.kind !== 'unconfirmed') return;
+    const timer = setTimeout(() => {
+      setOutcome((active) => active === outcome ? { kind: 'expired' } : active);
+    }, Math.ceil(Math.max(0, outcome.request.deadline - performance.now())));
+    return () => clearTimeout(timer);
+  }, [outcome]);
+
   async function refreshAfterRestore(request: RestoreRequest) {
     await queries.cancelQueries({ queryKey: key, exact: true });
     queries.setQueryData<typeof receipt>(key, (value) => value?.request_id === request.requestId ? null : value);
@@ -63,16 +80,18 @@ function RemovalReview({ client, viewerId, householdId, online, heading }: Props
     gcTime: 0,
     mutationFn: ({ id, requestId }: RestoreRequest) => undoManualTransactionRemoval(client, id, requestId),
     onSuccess: async (_, request) => {
-      setOutcome('restored');
+      setOutcome({ kind: 'restored' });
       await refreshAfterRestore(request);
     },
     onError: async (error, request) => {
       const code = (error as Error & { code?: string }).code;
       if (code === '40001' || code === '42501') {
-        setOutcome('unavailable');
+        setOutcome({ kind: 'unavailable' });
         await refreshAfterRestore(request);
       } else {
-        setOutcome('unconfirmed');
+        // The preview disappears after a committed restore. Keep only the
+        // original request and its deadline so a lost response can be checked.
+        setOutcome(request.deadline > performance.now() ? { kind: 'unconfirmed', request } : { kind: 'expired' });
         await queries.invalidateQueries();
       }
     },
@@ -80,6 +99,7 @@ function RemovalReview({ client, viewerId, householdId, online, heading }: Props
   });
 
   function beginReview(requestId: string | null) {
+    if (saving.current) return;
     setOutcome(null);
     setReview({ requestId });
     void read.refetch({ cancelRefetch: false });
@@ -89,19 +109,58 @@ function RemovalReview({ client, viewerId, householdId, online, heading }: Props
     if (!selected || selected.deadline <= performance.now() || saving.current || !onlineManager.isOnline()) return;
     saving.current = true;
     setOutcome(null);
-    restore.mutate({ id: selected.transaction_id, requestId: selected.request_id });
+    restore.mutate({ id: selected.transaction_id, requestId: selected.request_id, deadline: selected.deadline });
+  }
+
+  async function checkAgain() {
+    if (outcome?.kind !== 'unconfirmed') {
+      void queries.invalidateQueries();
+      return;
+    }
+    const request = outcome.request;
+    const scene = attachment.current;
+    const access = monitor.getSnapshot();
+    if (saving.current || !scene || !navigation.isFocused() || access.status !== 'ready' || !onlineManager.isOnline()) return;
+    if (request.deadline <= performance.now()) {
+      setOutcome({ kind: 'expired' });
+      return;
+    }
+    saving.current = true;
+    setChecking(true);
+    let started = false;
+    try {
+      await monitor.verifyAfterReturn();
+      if (attachment.current !== scene || !navigation.isFocused() || !onlineManager.isOnline()) return;
+      const verified = monitor.getSnapshot();
+      if (verified.status !== 'ready') return;
+      if (verified.revision !== access.revision || verified.cache !== access.cache) {
+        setOutcome({ kind: 'unavailable' });
+        return;
+      }
+      if (request.deadline <= performance.now()) {
+        setOutcome({ kind: 'expired' });
+        return;
+      }
+      restore.mutate(request);
+      started = true;
+    } finally {
+      if (!started) saving.current = false;
+      setChecking(false);
+    }
   }
 
   const done = () => { if (!saving.current) setReview(null); };
-  const canRestore = selected && outcome !== 'restored' && outcome !== 'unavailable';
+  const busy = checking || restore.isPending;
+  const canRestore = selected && !outcome;
   const hasNewerRemoval = current && !read.isFetching && current.request_id !== review?.requestId;
-  const status = outcome ? outcomeText[outcome]
-    : restore.isPending || canRestore ? null
-      : !online ? 'Reconnect to check this removal.'
-        : read.isFetching ? 'Checking the latest removal…'
-          : read.isError ? 'Couldn’t check recent removals.'
-            : hasNewerRemoval ? 'Another removal is available to review.'
-              : review?.requestId ? 'This removal can no longer be undone.' : 'There are no recent removals to undo.';
+  const status = checking ? 'Checking account access…'
+    : outcome ? (outcome.kind === 'unconfirmed' && !online ? 'Reconnect to check the restore.' : outcomeText[outcome.kind])
+      : restore.isPending || canRestore ? null
+        : !online ? 'Reconnect to check this removal.'
+          : read.isFetching ? 'Checking the latest removal…'
+            : read.isError ? 'Couldn’t check recent removals.'
+              : hasNewerRemoval ? 'Another removal is available to review.'
+                : review?.requestId ? 'This removal can no longer be undone.' : 'There are no recent removals to undo.';
 
   return (
     <>
@@ -128,15 +187,18 @@ function RemovalReview({ client, viewerId, householdId, online, heading }: Props
             ) : null}
             {status ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>{status}</Text> : null}
             <View className="flex-row flex-wrap justify-end gap-2">
-              {!restore.isPending && outcome !== 'restored' && hasNewerRemoval ? (
+              {!busy && outcome?.kind !== 'restored' && hasNewerRemoval ? (
                 <Button label="Review latest removal" variant="secondary" onPress={() => beginReview(current.request_id)} />
               ) : null}
-              {(read.isError || outcome === 'unconfirmed') && online && !read.isFetching && !restore.isPending ? (
-                <Button label="Check again" variant="secondary" onPress={() => { void queries.invalidateQueries(); }} />
+              {outcome?.kind === 'unconfirmed' ? (
+                <Button label="Check again" loading={busy} disabled={!online || outcome.request.deadline <= performance.now()}
+                  onPress={checkAgain} />
+              ) : read.isError && online && !read.isFetching && !busy ? (
+                <Button label="Check again" variant="secondary" onPress={checkAgain} />
               ) : null}
-              {canRestore || restore.isPending ? <Button label="Restore transaction" loading={restore.isPending}
+              {canRestore || (restore.isPending && !outcome) ? <Button label="Restore transaction" loading={restore.isPending}
                 disabled={!canRestore} onPress={confirm} /> : null}
-              <Button label="Done" variant="secondary" disabled={restore.isPending} onPress={done} />
+              <Button label="Done" variant="secondary" disabled={busy} onPress={done} />
             </View>
           </LedgerActionDialog>
         </>
