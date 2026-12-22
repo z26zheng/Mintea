@@ -531,6 +531,8 @@ export type TransactionRow = {
   parent_id: string | null;
   has_splits: boolean;
   split_position?: number | null;
+  /** Bank-generated reconciliation entry for a changed split total. */
+  plaid_split_adjustment: boolean;
   transfer_pair_id: string | null;
   plaid_category: Json | null;
   created_at: string;
@@ -1233,6 +1235,7 @@ export type Database = {
         | 'deleted_at'
         | 'parent_id'
         | 'has_splits'
+        | 'plaid_split_adjustment'
         | 'transfer_pair_id'
         | 'plaid_category'
         | Timestamps

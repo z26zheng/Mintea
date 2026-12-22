@@ -3,9 +3,12 @@ import test from 'node:test';
 
 import {
   EMPTY_REPORT_FILTERS,
+  breakdownByCategory,
   buildGroupTypeByCategoryId,
   buildReportCashFlow,
   filterReportTransactions,
+  reportActivityTrend,
+  reportSpendingByDay,
   summarizePeriod,
   summarizeReportActivity,
 } from '../packages/core/src/domain/reports.ts';
@@ -53,6 +56,76 @@ function assertConserved(flow) {
     assert.equal(lanes.reduce((sum, lane) => sum + lane.amountCents, 0), flow.volumeCents);
   }
 }
+
+test('a bank reduction of a split purchase lowers spending without creating income', () => {
+  const rows = [
+    entry('purchase', -900, null, { has_splits: true }),
+    entry('groceries', -700, groceries, { parent_id: 'purchase' }),
+    entry('other-part', -300, null, { parent_id: 'purchase' }),
+    entry('bank-adjustment', 100, null, { parent_id: 'purchase', plaid_split_adjustment: true }),
+  ];
+  const matches = filterReportTransactions(rows, types, EMPTY_REPORT_FILTERS, 'USD', new Set(['checking']));
+  const expectedActivity = ['groceries', 'other-part', 'bank-adjustment'];
+  const { summary, activity } = summarizeReportActivity(matches, types);
+  assert.equal(summary.incomeCents, 0);
+  assert.equal(summary.spendingCents, 900);
+  assert.equal(summary.netCents, -900);
+  assert.equal(summary.savingsRate, null);
+  assert.deepEqual(activity.income, []);
+  assert.deepEqual(activity.spending.map(({ id }) => id), expectedActivity);
+
+  const breakdown = breakdownByCategory(matches, types);
+  assert.equal(breakdown.totalCents, 900);
+  assert.equal(breakdown.rows.find(({ id }) => id === 'uncategorized').amountCents, 200);
+
+  const date = rows[0].date;
+  const range = { start: date, end: date };
+  assert.equal(reportActivityTrend(matches, types, range).points[0].spendingCents, 900);
+  const day = reportSpendingByDay(matches, types, range).get(date);
+  assert.deepEqual([day.chargesCents, day.creditsCents, day.netCents], [1000, 100, 900]);
+  assert.deepEqual(day.transactions.map(({ id }) => id), expectedActivity);
+
+  const flow = buildReportCashFlow(matches, categories, groups, 'category');
+  assert.deepEqual(laneAmounts(flow.inflows), [['expense-credit', 100], ['deficit', 900]]);
+  assert.deepEqual([flow.incomeCents, flow.spendingCents, flow.netCents], [0, 900, -900]);
+  assertConserved(flow);
+});
+
+test('a bank reduction of split income is an income reversal and explicit allocation categories still apply', () => {
+  const rows = [
+    entry('deposit', 900, salary, { has_splits: true }),
+    entry('salary', 700, salary, { parent_id: 'deposit' }),
+    entry('other-part', 300, null, { parent_id: 'deposit' }),
+    entry('bank-adjustment', -100, null, { parent_id: 'deposit', plaid_split_adjustment: true }),
+  ];
+  const { summary, activity } = summarizeReportActivity(rows, types);
+  assert.deepEqual([summary.incomeCents, summary.spendingCents, summary.netCents], [900, 0, 900]);
+  assert.deepEqual(activity.income.map(({ id }) => id), ['salary', 'other-part', 'bank-adjustment']);
+  const flow = buildReportCashFlow(rows, categories, groups, 'category');
+  assert.deepEqual(laneAmounts(flow.outflows), [['income-reversal', 100], ['surplus', 900]]);
+  assertConserved(flow);
+
+  const adjustment = rows.at(-1);
+  const categorized = [...rows.slice(0, -1), { ...adjustment, category: groceries, category_id: groceries.id }];
+  const categorizedSummary = summarizePeriod(categorized, types);
+  assert.deepEqual([categorizedSummary.incomeCents, categorizedSummary.spendingCents, categorizedSummary.netCents],
+    [1000, 100, 900]);
+});
+
+test('a full correction of an uncategorized split offsets the original direction', () => {
+  for (const amount of [1000, -1000]) {
+    const rows = [
+      entry('original', 0, null, { has_splits: true }),
+      entry('first-part', amount / 2, null, { parent_id: 'original' }),
+      entry('second-part', amount / 2, null, { parent_id: 'original' }),
+      entry('bank-adjustment', -amount, null, { parent_id: 'original', plaid_split_adjustment: true }),
+    ];
+    const { summary, activity } = summarizeReportActivity(rows, types);
+    assert.deepEqual([summary.incomeCents, summary.spendingCents, summary.netCents], [0, 0, 0]);
+    const adjusted = amount > 0 ? activity.income : activity.spending;
+    assert.deepEqual(adjusted.map(({ id }) => id), ['first-part', 'second-part', 'bank-adjustment']);
+  }
+});
 
 test('gross flow and adjustment lanes reconcile with net income, spending, and cash flow', () => {
   const rows = [

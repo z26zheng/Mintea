@@ -77,6 +77,8 @@ function isPosted(transaction: TransactionView): boolean {
   return !transaction.is_hidden && !transaction.is_pending && !transaction.deleted_at;
 }
 
+type ReportableTransaction = TransactionView & { splitAdjustmentIsIncome?: boolean };
+
 /**
  * Pass the complete loaded period, including hidden and pending parents. A
  * split is represented by its eligible children, each gated by parent status.
@@ -85,7 +87,7 @@ function isPosted(transaction: TransactionView): boolean {
 export function reportableTransactions(
   transactions: TransactionView[],
   groupTypeByCategoryId: ReadonlyMap<string, string>,
-): TransactionView[] {
+): ReportableTransaction[] {
   const byId = new Map(transactions.map((transaction) => [transaction.id, transaction]));
   function matchingParent(child: TransactionView) {
     const parent = child.parent_id ? byId.get(child.parent_id) : undefined;
@@ -100,13 +102,22 @@ export function reportableTransactions(
   const eligible = (transaction: TransactionView) =>
     isPosted(transaction) && !isTransfer(transaction, groupTypeByCategoryId);
 
-  return transactions.filter((transaction) => {
+  return transactions.flatMap((transaction) => {
     if (transaction.has_splits || splitParents.has(transaction.id) || !eligible(transaction)) {
-      return false;
+      return [];
     }
-    if (!transaction.parent_id) return true;
+    if (!transaction.parent_id) return [transaction];
     const parent = matchingParent(transaction);
-    return parent !== undefined && eligible(parent);
+    if (!parent || !eligible(parent)) return [];
+    if (transaction.plaid_split_adjustment &&
+        (!transaction.category_id || transaction.category?.system_key === 'uncategorized')) {
+      // The sign of the bank correction is relative to the original entry.
+      // Keep the adjustment uncategorized and apply it to the original side of the report.
+      const originalWasInflow = parent.amount_cents > transaction.amount_cents;
+      const splitAdjustmentIsIncome = isReportIncome(parent, groupTypeByCategoryId, originalWasInflow);
+      return [{ ...transaction, splitAdjustmentIsIncome }];
+    }
+    return [transaction];
   });
 }
 
@@ -126,14 +137,16 @@ function isUncategorized(transaction: TransactionView): boolean {
 }
 
 export function isReportIncome(
-  transaction: TransactionView,
+  transaction: ReportableTransaction,
   groupTypeByCategoryId: ReadonlyMap<string, string>,
+  uncategorizedInflow = transaction.amount_cents > 0,
 ): boolean {
+  if (transaction.splitAdjustmentIsIncome !== undefined) return transaction.splitAdjustmentIsIncome;
   const category = transaction.category;
-  if (category?.system_key === 'uncategorized') return transaction.amount_cents > 0;
+  if (category?.system_key === 'uncategorized') return uncategorizedInflow;
   const categoryId = category?.id ?? transaction.category_id;
   const categoryType = categoryId ? groupTypeByCategoryId.get(categoryId) : undefined;
-  return categoryType ? categoryType === 'income' : !category && transaction.amount_cents > 0;
+  return categoryType ? categoryType === 'income' : !category && uncategorizedInflow;
 }
 
 type ExactAmount = bigint | null;
@@ -153,7 +166,7 @@ function emptyPeriod(): { income: ExactAmount; spending: ExactAmount; countedTra
 
 function addActivity(
   total: ReturnType<typeof emptyPeriod>,
-  transaction: TransactionView,
+  transaction: ReportableTransaction,
   groupTypeByCategoryId: ReadonlyMap<string, string>,
 ): 'income' | 'spending' {
   const income = isReportIncome(transaction, groupTypeByCategoryId);

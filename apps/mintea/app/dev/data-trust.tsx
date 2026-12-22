@@ -122,6 +122,7 @@ const baseTransaction: TransactionRow = {
   deleted_at: null,
   parent_id: null,
   has_splits: false,
+  plaid_split_adjustment: false,
   transfer_pair_id: null,
   plaid_category: null,
   created_at: '2026-07-26T18:00:00.000Z',
