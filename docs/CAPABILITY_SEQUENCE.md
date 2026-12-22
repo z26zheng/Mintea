@@ -55,7 +55,7 @@ These features need regression coverage whenever the definition of posted activi
 
 | # | Capability | Status |
 |---|---|---|
-| 17 | Guided duplicate-account merge | Implemented — exact ledger and settings review, pending and investment checks, retryable final disconnect |
+| 17 | Guided duplicate-account merge | Implemented — exact ledger and settings review, optional verified currency for matching dates, pending and investment checks, retryable final disconnect |
 | 18 | Transfer detection and pairing | Implemented — recheck both reviewed entries before pairing or unlinking |
 | 19 | Tags | Shipped |
 | 20 | Automatic property valuation | Implemented — manual US values and explicit RentCast consent |

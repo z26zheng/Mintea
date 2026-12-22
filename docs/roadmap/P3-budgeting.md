@@ -23,6 +23,10 @@ the household and its reporting time zone when you return.
   reduce spending. Transfers, hidden or pending entries, deleted entries, and
   ineligible splits stay outside the total. Budget shows uncategorized and
   unplanned spending separately from expenses in excluded categories.
+- A generated credit for a corrected purchase reduces net spending. A
+  correction to a deposit reduces income. Follow the [budget alert
+  checks](P11-notifications.md#budget-corrections) with each reader’s own
+  account access and the same household date.
 - Suggestions use average net USD spending from three completed months with
   posted Family account activity. View a suggestion, apply it to the draft,
   and save when ready. Private spending can affect your own progress without

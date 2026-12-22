@@ -32,14 +32,14 @@ update the database or publish a client.
 
 On PostgreSQL 17, Supabase CLI 2.111.0 found an extra `supabase/` in two
 notification template paths. With the paths corrected, the CLI installed
-the original 19 migrations and upgraded to 176 through `20261221054000`.
+the original 19 migrations and upgraded to 178 through `20261221056000`.
 A synthetic household retained six accounts, 11 transactions and both
 members. The rehearsal counted 22 guarded tables and checked representative
 signed-in and service writes. A partial upgrade kept the guards in place.
 The compatibility migration released the guards. The job still refused to
 deploy workers at every incomplete version, including the calendar, credit
-limit, removed account, category review, active household and balance
-history migrations. A second push with the full set preserved the records.
+limit, removed account, category review, active household, balance
+history, removal and duplicate account migrations. A second push with the full set preserved the records.
 
 The rehearsal used simulated Edge rollouts. A failed rollout cleared the
 published revision and a retry published the expected SHA. The preflight
@@ -61,6 +61,11 @@ They do not establish bank availability, email delivery or production readiness.
 
 | Workflow | Finding and verification |
 |---|---|
+| Duplicate accounts | A 390px web review offered four matching balances. Changing one before confirmation invalidated the review. Focus returned to Preview. The new review showed three matches, one conflict and an unchecked choice. After opting in, PostgreSQL showed three verified dates. December 3 remained unverified at $1,011.55 and the current balance stayed $1,042. |
+| Corrected bank splits | A $9 purchase had $7 and $3 allocations and a $1 bank correction. Overview, Reports and Budget each moved from $81.73 to $90.73 spent, with no income. Reports showed $6.78 in credits including a $5.78 refund. Removing the fixture restored $81.73. A separate SQL regression reproduced and then prevented a false $1 unallocated income alert. |
+| Chart inspection | Keyboard selection in Overview showed $2,558.32 on December 12 and $2,476.59 on December 21. Selecting a date in Values kept the chosen point visible. Clear returned focus to the chart. Updates and canceled touch gestures no longer overwrite a newer selection. |
+| Web navigation | Family and Investments each exposed one active main landmark. Focus followed the destination after loading. Closing a saved editor whose opening button vanished returned focus to the active page. |
+| Native reports and deletion | A currency code in a Business & rental filename stopped the native CSV export. Tests now allow the generated filename and cancel a pending share when leaving Reports. Separate tests delayed a secure storage migration or a multi-part save during account deletion. The final cleanup ran after the earlier writes. Native file sharing and storage used test substitutes. |
 | Removing a manual account | A change to a historical balance’s currency could leave a removal confirmation valid. Tests now cover an unknown currency confirmed as CAD and a CAD balance corrected to USD without changing the cents. Both removal APIs reject an outdated review. Retrying an identical correction leaves the new review valid. |
 | Moving from another app | A synthetic Monarch statement had $87.51 out and a $5.78 refund. The user approved Restaurants on a purchase and refund. Only those two rows received it. All three entries needed review. No notes or tags were copied. A repeat preview found three exact matches and zero new rows. Simultaneous confirmations posted once. The API rejected a stale category and a destination in a previous household. |
 | Import drafts | A Mint statement showed $7.18 out, $5 in and a $2.18 decrease. Close, Escape and browser Back prompted about the draft. Keep editing preserved the destination, choices and signs. Discard left the ledger unchanged. A Rocket Money file with several accounts required selecting the intended source. At 320 pixels, Add and Import remained visible on Transactions. |

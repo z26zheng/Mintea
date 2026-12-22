@@ -17,6 +17,14 @@ Email checks use log-only delivery. Native push is implemented locally
 and disabled by default. Hosted scheduling, provider bounce and complaint
 handling, physical-device delivery and retention rules require separate work.
 
+### Budget corrections
+
+The [budget evaluator](../../supabase/migrations/20261221056000_reconcile_budget_split_adjustments.sql)
+uses posted USD activity visible to the recipient. When the bank lowers a
+split purchase from $10 to $9, the $1 correction reduces spending. It cannot
+trigger an unallocated income alert. A downward correction to a deposit
+reduces income. The original split allocations stay available for review.
+
 ### Weekly review reminders
 
 After `20261221012100`, a member can opt into a weekly alert and email.

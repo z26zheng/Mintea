@@ -88,7 +88,11 @@ integration can start a production build before GitHub Actions finishes.
    unverified amount after keeping a bank account. An older client cannot
    certify that amount. The [account removal review](../supabase/migrations/20261221054000_review_balance_currency_before_removal.sql)
    now expires when a saved currency changes, even if the amount stays the
-   same. Apply the full sequence before deploying the new workers.
+   same. The [duplicate account review](../supabase/migrations/20261221055000_review_verified_merge_balances.sql)
+   lets the owner retain a verified currency for identical dates and amounts.
+   The [budget notification update](../supabase/migrations/20261221056000_reconcile_budget_split_adjustments.sql)
+   reconciles bank corrections with the original income or expense. Apply the
+   full sequence before deploying the new workers.
 5. The job verifies that the exact schema is present and the guard is gone.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
@@ -100,7 +104,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261221054000@<full commit SHA>` for the exact build.
+   result must equal `20261221056000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -112,14 +116,14 @@ integration can start a production build before GitHub Actions finishes.
 
 The local rehearsal used PostgreSQL 17 and Supabase CLI 2.111.0. A
 two-person fixture with six accounts and 11 transactions moved from the
-19 original migrations to 176. The rehearsal counted 22 guarded tables and
+19 original migrations to 178. The rehearsal counted 22 guarded tables and
 verified `PT503` on representative signed-in and service writes. The guard
 survived an interruption before the compatibility cutover. The deployment
 stopped before updating workers both with the guard active and at each
 incomplete contract after its removal (`20261221047000`, `20261221048000`,
-`20261221049000`, `20261221050000`, `20261221051000`, `20261221052000` and
-`20261221053000`). Applying the
-remaining migrations and retrying preserved the records.
+`20261221049000`, `20261221050000`, `20261221051000`, `20261221052000`,
+`20261221053000`, `20261221054000` and `20261221055000`). Applying the
+last migration and retrying preserved the records.
 The rehearsal used simulated worker deployment and regional checks. It also
 verified that a failed subsequent rollout cleared the prior SHA and that a
 retry published the new SHA.

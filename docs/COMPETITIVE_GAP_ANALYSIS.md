@@ -41,7 +41,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Plain-language connection errors | Shipped | Core | Free |
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
-| Guided duplicate-account merge | Implemented — owner review tied to records and settings, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
+| Guided duplicate-account merge | Implemented — owner review tied to records and settings, optional currency recovery on matching dates, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
 | CSV import | Implemented — per-source checklist, optional matching categories, currency and debit checks, protected reviews, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
 | CSV export | Implemented — scoped downloads or native sharing, signed ledger and split columns, transfer hints and import consistency checks | Core | Premium |
 

@@ -8,6 +8,10 @@ results are recorded by build. Hosted rollout and current physical-device
 verification remain open. [Product review](../PRODUCT_REVIEW.md) ·
 [Mobile verification](../IOS_ANDROID_PLAN.md)
 
+The everyday spending estimate excludes downward corrections to a split
+deposit. A test case with $180 in purchases over 60 days and a $120 payroll
+correction previously projected $5 a day. The corrected estimate uses $3.
+
 ## First visit and weekly review
 
 - **Try the sample.** The web homepage lets you categorize a purchase,

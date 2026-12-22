@@ -17,6 +17,14 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   what adding an earlier balance enables. Once a range is available,
   show one main amount with its source date, selection and change. Keep
   the chart, account breakdown and transaction evidence in agreement.
+- **Inspecting a chart.** Keep the date and amount together. Arrow keys
+  and the Values list should reach the same observations. Preserve the
+  selection during refresh, cancel a touch when the reader starts scrolling
+  and return focus after clearing a selection.
+- **Page changes.** Expose one active main landmark. If a slow page finishes
+  loading after navigation, focus the destination only while the reader is
+  still waiting for it. After a dialog closes, prefer its opening control.
+  If saving removed that control, use the active page.
 - **Moving a ledger.** Put Import next to Add in Transactions. Keep the
   source, destination, signs, optional categories and exact posting total
   visible during review. Distinguish a duplicate-only file from an

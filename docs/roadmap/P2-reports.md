@@ -24,6 +24,11 @@ entries behind it. Expand **Compare periods** to see the exact amounts and
 loaded dates for both periods. A change uses currency amounts, with a
 percentage when the baseline makes it meaningful.
 
+For a split corrected by the bank, check the posted total against the
+allocations and the adjustment. A $1 credit on $10 of purchases leaves $9
+spent. A $1 reduction on a $10 deposit leaves $9 of income. Gross inflow
+and outflow still show the directions of the individual movements.
+
 In Trends, tap or click the chart, step between buckets, or choose a date.
 The highlight and supporting transactions follow the same selection.
 The spending breakdown shows its reconciled total and can isolate net-credit

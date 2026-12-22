@@ -332,6 +332,21 @@ includes ledger data and settings. Save receipt files separately in Activity.
 Migration `20261221038000` adds the bank review and removed-hold checks to
 both preview and confirmation.
 
+### Keeping verified balance history
+
+The [merge review](../../supabase/migrations/20261221055000_review_verified_merge_balances.sql)
+shows matches and conflicts separately. If the kept account has a balance
+with an unknown currency, its owner can opt in to filling that gap. The two
+accounts must share a currency and visibility setting. A verified balance
+on the retiring account must match the date and amount exactly. A conflicting
+investment currency disqualifies that date. The preview shows counts and
+up to three recent dates of each kind.
+
+The choice starts unchecked. Leaving it unchecked keeps existing overlaps
+untouched. A change during review requires another preview and clears the
+choice. Opting in fills only missing currencies, preserving the amounts and
+the current balance. This is separate from copying missing dates.
+
 ### Merge history and recovery
 
 Open **Show merge history** in Duplicate accounts. A history entry shows the

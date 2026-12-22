@@ -28,6 +28,16 @@ host before Mintea launched. The earlier walkthrough does not verify the
 latest foreground lock cover, bill summary or VoiceOver playback. Check
 those transitions on an iPhone before distributing the app.
 
+### File sharing and private storage
+
+A Business & rental CSV can include an uppercase currency code in its
+generated filename. The native filename check now accepts that format.
+Leaving Reports before the file is ready cancels the pending share.
+Per-user planning storage queues removal after earlier migrations and
+multi-part saves so a delayed write cannot restore a deleted plan.
+Automated tests used substitute native modules. Repeat with the system
+share sheet, Keychain and Android Keystore on devices before distribution.
+
 ### Verify which backend the app uses
 
 A cached client once pointed a normal release export at the local test
