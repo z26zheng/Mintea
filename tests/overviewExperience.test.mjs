@@ -45,6 +45,7 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
     const slots = [{ key: overviewLayout.overviewStorageKey('reader'), layout: overviewLayout.DEFAULT_OVERVIEW }];
     let slot = 0;
     let attached;
+    let scroll;
     let fallback;
     let frame;
     const focus = [];
@@ -59,7 +60,9 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
         },
       },
       'react-native': {
-        Platform: { OS: os }, View: pass, Pressable: pass, ScrollView: pass,
+        Platform: { OS: os }, View: pass,
+        Pressable: ({ accessibilityLabel, children }) => createElement('button', { 'aria-label': accessibilityLabel }, children),
+        ScrollView: (props) => { scroll = props; return props.children; },
         AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focus.push([target, event]) },
         Text: ({ children, nativeID, ref, tabIndex }) => {
           if (!nativeID) return children;
@@ -85,6 +88,10 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
     assert.equal(fallback, trigger);
     assert.equal(attached['aria-labelledby'], os === 'web' ? 'overview-editor-heading' : undefined);
     assert.match(html, /<h2 id="overview-editor-heading"(?: tabindex="-1")?>Edit overview<\/h2>/i);
+    assert.notEqual(scroll.showsVerticalScrollIndicator, false);
+    assert.match(html, /Find hidden cards at the end of the list/);
+    assert.match(html, /<button aria-label="Hide Balance chart">Hide<\/button>/);
+    assert.match(html, /Hidden cards.*<button aria-label="Show Account balances">Show<\/button>/);
     attached.onShow();
     frame();
     assert.deepEqual(focus, os === 'web' ? ['web heading'] : [[title, 'focus']]);
@@ -93,13 +100,14 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
   }
 });
 
-test('reordering follows the enabled action on the same card, including either edge and visibility changes', () => {
+test('the Overview editor retains focus during reordering and saves hiding and restoring cards', async () => {
   for (const motion of [true, false]) {
     const slots = [];
     const effectQueue = [];
     const layouts = [];
     let cursor, top;
     const buttons = new Map();
+    const saved = [];
     const animations = [];
     const document = { visibilityState: 'visible', body: {}, activeElement: null };
     const react = {
@@ -147,14 +155,14 @@ test('reordering follows the enabled action on the same card, including either e
     const inline = loadOverview('../../lib/useInlineFocus.ts', { react, 'react-native': native }, { document });
     const { useOverviewLayout } = loadOverview('OverviewLayoutEditor.tsx', {
       react, 'react-native': native,
-      '@react-native-async-storage/async-storage': { getItem: async () => null },
+      '@react-native-async-storage/async-storage': { getItem: async () => null, setItem: async (key, data) => saved.push([key, JSON.parse(data)]) },
       '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
       '../DialogFocusReturn': { DialogFocusReturn: empty },
       '../PickerModal': { PickerBackdrop: empty, PickerModal: pass },
       '../../lib/theme': { useTheme: () => ({ colors: {} }) },
       '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
       '../../lib/useMotionAllowed': { useMotionAllowed: (web) => web && motion },
-      '../ui': { Button: empty, IconButton: empty },
+      '../ui': { Button: ({ label, onPress }) => { buttons.set(label, { onPress }); return null; }, IconButton: empty },
     });
     function render() {
       cursor = top = 0;
@@ -185,7 +193,19 @@ test('reordering follows the enabled action on the same card, including either e
     assert.ok(animations.slice(0, 2).every(({ canceled }) => canceled));
     press('Move Savings goal down', 'Move Savings goal up');
     press('Hide Savings goal', 'Show Savings goal');
+    await buttons.get('Save layout').onPress();
+    const hidden = render();
+    assert.equal(hidden.editor, null);
+    assert.deepEqual(hidden.layout.hidden, ['balances', 'goal']);
+    hidden.edit();
+    slots.splice(3); // Unmount the closed editor and keep the Overview layout hook.
+    render();
     press('Show Savings goal', 'Hide Savings goal');
+    await buttons.get('Save layout').onPress();
+    assert.deepEqual(saved.map(([key, draft]) => [key, draft.hidden]), [
+      [overviewLayout.overviewStorageKey('reader'), ['balances', 'goal']],
+      [overviewLayout.overviewStorageKey('reader'), ['balances']],
+    ]);
     assert.ok(animations.every(({ canceled }) => canceled));
   }
 });

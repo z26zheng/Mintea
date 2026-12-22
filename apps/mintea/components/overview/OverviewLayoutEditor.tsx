@@ -141,10 +141,10 @@ function LayoutEditor({ layout, close, save }: {
             </View>
             <IconButton label="Close overview editor" name="close" onPress={close} disabled={busy} />
           </View>
-          <ScrollView showsVerticalScrollIndicator={false} className="min-h-0 shrink"
-            contentContainerClassName="px-3 sm:px-4">
+          <ScrollView className="min-h-0 shrink" contentContainerClassName="px-3 sm:px-4">
             <Text className="px-2 pb-4 text-sm leading-5 text-ink-600 dark:text-ink-300">
-              Move or hide cards for this account on this device.
+              Layout changes apply to this account on this device.
+              {draft.hidden.length ? ' Find hidden cards at the end of the list.' : ''}
             </Text>
             {rows.map((id, index) => {
               const hidden = draft.hidden.includes(id);
@@ -156,7 +156,7 @@ function LayoutEditor({ layout, close, save }: {
                   else elements.current.delete(id);
                 } : undefined}>
                   {index === visible.length ? (
-                    <Text accessibilityRole="header" aria-level={3} className="px-2 pb-2 pt-4 text-sm font-semibold text-ink-500 dark:text-ink-400">Hidden</Text>
+                    <Text accessibilityRole="header" aria-level={3} className="px-2 pb-2 pt-4 text-sm font-semibold text-ink-700 dark:text-ink-200">Hidden cards</Text>
                   ) : null}
                   <View className="min-h-[60px] flex-row items-center border-t border-ink-100 pl-2 dark:border-ink-800">
                     <Ionicons aria-hidden accessible={false} name={icon} color={hidden ? colors.textMuted : colors.accent} size={18} />
@@ -174,8 +174,10 @@ function LayoutEditor({ layout, close, save }: {
                     }) : null}
                     <Pressable ref={control.target<View>(id)} accessibilityRole="button" accessibilityLabel={`${hidden ? 'Show' : 'Hide'} ${title}`}
                       disabled={busy || last} accessibilityState={{ disabled: busy || last }} onPress={() => toggle(id)}
-                      className={`h-11 w-11 items-center justify-center rounded-full hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 dark:hover:bg-ink-800 ${last ? 'opacity-30' : ''}`}>
-                      <Ionicons aria-hidden accessible={false} name={hidden ? 'add-circle-outline' : 'eye-off-outline'} size={20} color={hidden ? colors.accent : colors.textMuted} />
+                      className={`min-h-11 min-w-11 items-center justify-center rounded-xl px-2 hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 dark:hover:bg-ink-800 ${last ? 'opacity-30' : ''}`}>
+                      <Text className={`text-sm font-semibold ${hidden ? 'text-mint-700 dark:text-mint-300' : 'text-ink-700 dark:text-ink-200'}`}>
+                        {hidden ? 'Show' : 'Hide'}
+                      </Text>
                     </Pressable>
                   </View>
                 </View>
