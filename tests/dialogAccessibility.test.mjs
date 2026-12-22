@@ -52,7 +52,8 @@ test('entry and authentication titles are level 1 and the transaction and accoun
   assert.match(read('components/ui.tsx'), /function ModalHeader\(\{[\s\S]*?headingLevel = 1/);
   for (const [file, count] of [
     ['app/transaction/[id].tsx', 2], ['app/transaction/new.tsx', 2],
-    ['app/account/[id].tsx', 2], ['app/account/history.tsx', 3], ['app/account/new-property.tsx', 3],
+    ['app/account/[id].tsx', 2], ['app/account/history.tsx', 2], ['components/accounts/BalanceHistorySummary.tsx', 1],
+    ['app/account/new-property.tsx', 3],
     ['app/account/duplicates.tsx', 1], ['app/account/reconcile.tsx', 2], ['app/account/statement.tsx', 2],
   ]) {
     assert.deepEqual(headingLevels(file), Array(count).fill('{2}'), file);

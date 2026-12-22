@@ -1,5 +1,5 @@
 import { useReportingDate } from '../../lib/useReportingDate';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,20 +18,19 @@ import {
   prepareBalanceHistoryChanges,
   profileQuery,
   readBalanceHistoryCsv,
-  recordedBalanceChartSeries,
   saveManualBalanceHistory,
   type AccountRow,
   type BalanceHistoryChange,
   type BalanceSnapshot,
 } from '@mintea/core';
 
+import { BalanceHistorySummary } from '../../components/accounts/BalanceHistorySummary';
 import { BalanceImportReview, type CsvPreview } from '../../components/accounts/BalanceImportReview';
 import { BalanceDateComparison } from '../../components/accounts/BalanceDateComparison';
 import { BalanceSnapshotValue } from '../../components/accounts/BalanceSnapshotValue';
 import { BillDateInput } from '../../components/BillDateInput';
-import { FinancialChart } from '../../components/FinancialChart';
 import { RequireAuth } from '../../components/RequireAuth';
-import { Button, Card, EmptyState, ErrorNotice, Field, IconBadge, Loading, ModalHeader, Money, Screen } from '../../components/ui';
+import { Button, Card, EmptyState, ErrorNotice, Field, Loading, ModalHeader, Money, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { focusReturnedControl, type FocusTargets } from '../../lib/modalRouteFocus';
@@ -101,11 +100,8 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   const [fileError, setFileError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
-  const chart = useMemo(() => recordedBalanceChartSeries(history.data ?? [], account.currency, account.is_asset),
-    [history.data, account.currency, account.is_asset]);
   const snapshots = history.data ?? [];
   const { from, to } = useLocalSearchParams<{ from?: string; to?: string }>();
-  const current = account.current_balance_cents * direction;
   const entered = editor ? parseManualAccountAmount(normalizeOpeningBalance(editor.amount)) : null;
   const unchanged = !!editor?.original && entered === editor.original.balanceCents * direction;
   const sameDate = editor && !editor.original ? snapshots.find((row) => row.date === editor.date) : undefined;
@@ -270,12 +266,6 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
       }
     }} /></>;
 
-  const latest = chart.at(-1);
-  const latestSnapshot = snapshots[0];
-  const currentVerified = account.is_manual || (latestSnapshot?.currency === account.currency.toUpperCase() &&
-    Number.isSafeInteger(latestSnapshot.balanceCents) && latestSnapshot.balanceCents === account.current_balance_cents);
-  const excludedCurrencies = snapshots.some(({ currency }) => currency !== account.currency.toUpperCase());
-  const unsafeChart = chart.some(({ valueCents }) => !Number.isSafeInteger(valueCents));
   return (
     <>
       {header}
@@ -288,33 +278,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
         ) : null}
         <View className={isLarge ? 'flex-row items-start gap-4' : 'gap-4'}>
           <Card className={'gap-4 p-4 ' + (isLarge ? 'min-w-0 flex-[1.4]' : '')}>
-            <View className="flex-row flex-wrap items-center gap-3">
-              <IconBadge name="analytics-outline" size={42} />
-              <View className="min-w-[110px] flex-1 gap-1">
-                <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Current {balanceLabel.toLowerCase()}</Text>
-                <Text className="text-sm text-ink-600 dark:text-ink-400">{currentVerified ? account.currency : 'Currency unverified'}</Text>
-              </View>
-              {currentVerified ? <Money cents={current} currency={account.currency} size="xl" /> : null}
-            </View>
-            {unsafeChart ? (
-              <Text className="text-sm text-ink-600 dark:text-ink-300">A recorded balance is too large to chart accurately. Check the dated snapshots.</Text>
-            ) : latest ? (
-              <FinancialChart
-                series={chart}
-                chartType="line"
-                granularity="daily"
-                label={balanceLabel + ' by snapshot'}
-                headlineLabel={'Recorded ' + formatFullDate(latest.date)}
-                headlineCents={latest.valueCents}
-                currency={account.currency}
-                height={chart.length === 1 ? 84 : 162}
-                valuesHeadingLevel={3}
-              />
-            ) : <Text className="text-sm text-ink-600 dark:text-ink-400">{excludedCurrencies
-              ? `No verified ${account.currency} balances are available for this chart.` : 'No balances have been recorded yet.'}</Text>}
-            {latest && excludedCurrencies ? <Text className="text-sm text-ink-600 dark:text-ink-300">
-              The chart shows verified {account.currency} balances. Other readings are listed below with their original dates.
-            </Text> : null}
+            <BalanceHistorySummary account={account} snapshots={snapshots} />
           </Card>
 
           {canManage ? (
