@@ -197,3 +197,33 @@ test('staff can reclaim expired work, while provider edits and user deletion wit
   assert.deepEqual(await rows(db, 'select * from bill_concierge.cases where id=$1', [id]), []);
   assert.deepEqual(await rows(db, 'select * from bill_concierge.events where case_id=$1', [id]), []);
 }));
+
+test('Settings can check staff access without loading cases and contact preflight binds the current lease and reference', () => scenario(async (db) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled=true');
+  await startShift(db);
+  assert.equal(await call(db, owner, 'assisted_bill_staff_access()'), false);
+  assert.equal(await call(db, outsider, 'assisted_bill_staff_access()'), true);
+  const bill = await plan(db);
+  const [provider] = await options(db, owner, bill, 'cancel');
+  const id = await submit(db, owner, bill, 'cancel', provider);
+  const [queued] = (await queue(db)).queue;
+  const preflight = (actor, revision, reference) => call(db, actor, 'assisted_bill_staff_prepare_contact($1,$2,$3)', [id, revision, reference]);
+  await assert.rejects(preflight(outsider, 1, queued.reference), { code: '42501' });
+  await staff(db, queued, 'claim');
+  const [claimed] = (await queue(db)).assigned;
+  await assert.rejects(preflight(owner, claimed.revision, claimed.reference), { code: '42501' });
+  await assert.rejects(preflight(outsider, 1, claimed.reference), { code: '40001' });
+  await assert.rejects(preflight(outsider, claimed.revision, 'MT-wrong'), { code: '40001' });
+  const verified = await preflight(outsider, claimed.revision, claimed.reference);
+  assert.deepEqual(Object.keys(verified).sort(), ['case_id','checked_until','kind','provider','reference','revision']);
+  assert.equal(verified.provider.url, provider.url);
+  assert.equal(verified.reference, claimed.reference);
+  const [{ remaining }] = await rows(db, "select extract(epoch from ($1::timestamptz - now()))::integer as remaining", [verified.checked_until]);
+  assert.ok(remaining > 0 && remaining <= 300);
+  await resolve(db, { id, revision: 1 }, 'withdrawn');
+  await assert.rejects(preflight(outsider, claimed.revision, claimed.reference), { code: '42501' });
+  await call(db, outsider, 'assisted_bill_staff_shift(false)');
+  assert.equal(await call(db, outsider, 'assisted_bill_staff_access()'), true);
+  assert.deepEqual((await queue(db)).assigned, []);
+}));

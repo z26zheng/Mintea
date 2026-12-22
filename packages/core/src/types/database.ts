@@ -1344,6 +1344,14 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      assisted_bill_staff_access: {
+        Args: Record<string, never>;
+        Returns: boolean;
+      };
+      assisted_bill_staff_prepare_contact: {
+        Args: { p_case_id: string; p_revision: number; p_reference: string };
+        Returns: Json;
+      };
       assisted_bill_staff_shift: {
         Args: { p_on_duty: boolean };
         Returns: string | null;

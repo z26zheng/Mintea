@@ -25,6 +25,7 @@ const titles = new Map<string, string>([
   ['transaction/[id]', 'Transaction details'],
   ['transaction/new', 'Add activity'],
   ['review', 'Weekly review'],
+  ['service-desk', 'Service desk'],
   ['categories', 'Categories'],
   ['tags', 'Tags'],
   ['rules', 'Transaction rules'],

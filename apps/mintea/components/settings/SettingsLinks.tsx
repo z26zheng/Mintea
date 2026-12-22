@@ -1,9 +1,12 @@
-import { Fragment, useId, useImperativeHandle, useRef, type ComponentProps, type ReactNode, type Ref } from 'react';
+import { Fragment, useCallback, useId, useImperativeHandle, useRef, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
-import { Link } from 'expo-router';
+import { Link, useIsFocused } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
 
+import { useAuth } from '../../lib/auth';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
+import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { Card, DecorativeIcon, Divider } from '../ui';
 import { dataLinks, organizeLinks, type SettingsDestination, type SettingsTopic } from './settingsCatalog';
 
@@ -105,6 +108,24 @@ export function SettingsHeading({ children, ref }: { children: string; ref?: Ref
 }
 
 export function OrganizeSettings() {
+  const focused = useIsFocused();
+  const { client, queryViewer } = useAuth();
+  const rememberRoute = useRememberRouteModal();
+  const trigger = useRef<View>(null);
+  const toolsHeading = useRef<Text>(null);
+  const nativeTarget = useCallback((key: string) => key === 'service-desk' ? trigger.current ?? undefined : undefined, []);
+  const staffAccess = useQuery({
+    queryKey: ['assisted-bill-staff-access', queryViewer],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await client.rpc('assisted_bill_staff_access').abortSignal(signal);
+      return !error && data === true;
+    },
+    enabled: Boolean(focused && queryViewer),
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+  const nativeFocus = useEvidenceFocus(queryViewer ?? '', staffAccess.isFetched, toolsHeading, nativeTarget);
   return (
     <View className="gap-5">
       <View className="gap-2">
@@ -112,9 +133,23 @@ export function OrganizeSettings() {
         <SettingsLinks items={organizeLinks} />
       </View>
       <View className="gap-2">
-        <SettingsHeading>Accounts and data</SettingsHeading>
+        <SettingsHeading ref={toolsHeading}>Accounts and data</SettingsHeading>
         <SettingsLinks items={dataLinks} />
       </View>
+      {staffAccess.data && !staffAccess.isError ? (
+        <View className="gap-2">
+          <SettingsHeading>Concierge</SettingsHeading>
+          <Card className="overflow-hidden">
+            <Link href="/service-desk" push asChild>
+              <SettingsRow ref={trigger} kind="link" label="Service desk" icon="headset-outline"
+                detail="Manage assigned cancellation and negotiation requests." onPress={(event) => {
+                  if (Platform.OS === 'web') rememberRoute('/service-desk', event.currentTarget, () => toolsHeading.current);
+                  else nativeFocus.remember('service-desk');
+                }} />
+            </Link>
+          </Card>
+        </View>
+      ) : null}
     </View>
   );
 }
