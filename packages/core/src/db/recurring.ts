@@ -1,0 +1,404 @@
+import { queryOptions } from '@tanstack/react-query';
+import { fetchAccounts, fetchPlaidItems } from './accounts';
+import { fetchCategories, fetchCategoryGroups, fetchMerchants } from './categories';
+import { unwrap, type MinteaClient } from './client';
+import type { IsoDate } from '../domain/dates';
+import { readExportPages } from '../domain/exportPages';
+import type { AccountRow, BillOccurrenceRow, BillPlanRow, CardStatementPayment } from '../types/database';
+import type { CardStatementPlan } from '../domain/cardStatements';
+import { CASH_HISTORY_DAYS, isPaycheckCategory, type CashActivity } from '../domain/cashForecast';
+import { toIsoDateInTimeZone } from '../domain/dates';
+import {
+  addBillDays,
+  addBillMonths,
+  collectBillPayments,
+  detectRecurringBills,
+  isActiveBillAccount,
+  type BillPayment,
+  type RecurringHistoryRow,
+} from '../domain/recurring';
+
+const PAGE_SIZE = 1000;
+const HISTORY_LIMIT = 12_000;
+// Three annual charges must remain visible until the next renewal, including
+// the matching tolerance on the oldest and newest dates.
+const HISTORY_MONTHS = 37;
+// Use the SDK's signal type without bringing DOM globals into the core package.
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+
+export function recurringBillsQuery(
+  client: MinteaClient,
+  scope: { householdId: string; userId: string; today: IsoDate },
+) {
+  return queryOptions({
+    queryKey: ['transactions', 'recurring-bills', scope.userId, scope.householdId, scope.today],
+    queryFn: ({ signal }) => fetchRecurringHistory(client, scope, undefined, signal),
+    staleTime: 60_000,
+  });
+}
+
+export async function fetchRecurringHistory(
+  client: MinteaClient,
+  scope: { householdId: string; today: IsoDate },
+  accountIds?: string[],
+  signal?: RequestSignal,
+) {
+  const [{ rows, truncated }, visibleAccounts, categories, groups, merchants] = await Promise.all([
+    fetchCandidateRows(client, scope.householdId, scope.today, accountIds, signal),
+    fetchAccounts(client, signal),
+    fetchCategories(client),
+    fetchCategoryGroups(client),
+    fetchMerchants(client),
+  ]);
+  const accounts = visibleAccounts.filter((account) => account.household_id === scope.householdId && isActiveBillAccount(account));
+  const reference = { accounts, categories, groups, merchants };
+  return {
+    bills: detectRecurringBills(rows, reference, scope.today),
+    payments: collectBillPayments(rows, reference, scope.today),
+    accounts,
+    truncated,
+  };
+}
+
+/** Recent credits and pending payments for a private Bills review. */
+export async function fetchBillReviewEvidence(
+  client: MinteaClient,
+  scope: { householdId: string; today: IsoDate; timezone: string },
+  signal?: RequestSignal,
+) {
+  const allAccounts = await fetchAccounts(client);
+  const accounts = allAccounts.filter((account) => account.household_id === scope.householdId && isActiveBillAccount(account));
+  const connections = accounts.some(({ plaid_item_id }) => plaid_item_id) ? await fetchPlaidItems(client) : [];
+  const bankItems = new Map(connections.filter(({ household_id }) => household_id === scope.householdId)
+    .map((connection) => [connection.id, connection]));
+  const readyAccounts = accounts.filter((account) => {
+    if (!account.plaid_item_id) return true;
+    const item = bankItems.get(account.plaid_item_id);
+    return item?.status === 'good' && item.last_synced_at &&
+      toIsoDateInTimeZone(new Date(item.last_synced_at), scope.timezone) >= addBillDays(scope.today, -2);
+  });
+  const historyStart = addBillDays(scope.today, -CASH_HISTORY_DAYS);
+  const rows: RecurringHistoryRow[] = [];
+  for (let start = 0; start < readyAccounts.length; start += 50) {
+    const ids = readyAccounts.slice(start, start + 50).map(({ id }) => id);
+    const result = await fetchCandidateRows(client, scope.householdId, scope.today, ids, signal, historyStart);
+    if (result.truncated || rows.length + result.rows.length > HISTORY_LIMIT) throw new Error('Bill review history is incomplete.');
+    rows.push(...result.rows);
+  }
+
+  const { categories, groups, merchants } = await fetchPaymentReferences(client, scope.householdId, rows, signal);
+  const accountById = new Map(readyAccounts.map((account) => [account.id, account]));
+  const groupTypes = new Map(groups.map(({ id, type }) => [id, type]));
+  const categoryById = new Map(categories.map((category) => [category.id, category]));
+  const merchantNames = new Map(merchants.map(({ id, name }) => [id, name]));
+  const credits: CashActivity[] = rows.flatMap((row) => {
+    const account = accountById.get(row.account_id);
+    if (!account?.is_asset || account.type !== 'depository' || account.currency !== row.currency ||
+        !Number.isSafeInteger(row.amount_cents) || row.amount_cents <= 0) return [];
+    const category = row.category_id ? categoryById.get(row.category_id) : undefined;
+    const income = Boolean(category && groupTypes.get(category.group_id) === 'income');
+    return [{
+      id: row.id, date: row.date, accountId: row.account_id, currency: row.currency, amountCents: row.amount_cents,
+      payee: (row.merchant_id && merchantNames.get(row.merchant_id)) || row.original_description || row.description,
+      income, paycheck: Boolean(income && category && isPaycheckCategory(category.name)), pending: row.is_pending,
+    }];
+  });
+  return {
+    accounts: readyAccounts,
+    historyStart,
+    credits,
+    nearbyPayments: collectBillPayments(rows, { accounts: readyAccounts, categories, groups, merchants }, scope.today, { includePending: true }),
+  };
+}
+
+/** Complete, account-scoped references for matching posted payments in a calendar export. */
+export async function fetchCalendarBillHistory(
+  client: MinteaClient,
+  scope: { householdId: string; today: IsoDate },
+  accounts: AccountRow[],
+  signal: RequestSignal,
+) {
+  const rows: RecurringHistoryRow[] = [];
+  for (let start = 0; start < accounts.length; start += 50) {
+    const ids = accounts.slice(start, start + 50).map(({ id }) => id);
+    const result = await fetchCandidateRows(client, scope.householdId, scope.today, ids, signal);
+    if (result.truncated || rows.length + result.rows.length > HISTORY_LIMIT) {
+      throw new Error('Payment history is too large to verify every calendar reminder.');
+    }
+    rows.push(...result.rows);
+  }
+
+  if (new Set(rows.map(({ id }) => id)).size !== rows.length) {
+    throw new Error('Payment history changed while preparing the calendar.');
+  }
+  const reference = { accounts, ...await fetchPaymentReferences(client, scope.householdId, rows, signal) };
+  return {
+    bills: detectRecurringBills(rows, reference, scope.today),
+    payments: collectBillPayments(rows, reference, scope.today),
+  };
+}
+
+async function fetchPaymentReferences(
+  client: MinteaClient, householdId: string, rows: RecurringHistoryRow[], signal?: RequestSignal,
+) {
+  const [categories, merchants] = await Promise.all([
+    fetchReferencedRows(rows.map(({ category_id }) => category_id), (ids) => {
+      const query = client.from('categories').select('id,name,icon,group_id').eq('household_id', householdId).in('id', ids);
+      return signal ? query.abortSignal(signal) : query;
+    }),
+    fetchReferencedRows(rows.map(({ merchant_id }) => merchant_id), (ids) => {
+      const query = client.from('merchants').select('id,name').eq('household_id', householdId).in('id', ids);
+      return signal ? query.abortSignal(signal) : query;
+    }),
+  ]);
+  const groups = await fetchReferencedRows(categories.map(({ group_id }) => group_id), (ids) => {
+    const query = client.from('category_groups').select('id,type').eq('household_id', householdId).in('id', ids);
+    return signal ? query.abortSignal(signal) : query;
+  });
+  return { categories, merchants, groups };
+}
+
+async function fetchReferencedRows<Row extends { id: string }>(
+  references: (string | null)[],
+  load: (ids: string[]) => PromiseLike<{ data: Row[] | null; error: { message: string } | null }>,
+): Promise<Row[]> {
+  const ids = [...new Set(references.filter((id): id is string => id !== null))];
+  const rows: Row[] = [];
+  for (let start = 0; start < ids.length; start += 50) {
+    const batch = ids.slice(start, start + 50);
+    const found = new Map(unwrap(await load(batch)).map((row) => [row.id, row]));
+    for (const id of batch) {
+      const row = found.get(id);
+      if (!row) throw new Error('Could not verify all payment details. Refresh and try again.');
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+/** Read only the caller's posted ledger through the existing account-visibility policies. */
+async function fetchCandidateRows(
+  client: MinteaClient, householdId: string, today: IsoDate, accountIds?: string[], signal?: RequestSignal,
+  reviewStart?: IsoDate,
+) {
+  const rows: RecurringHistoryRow[] = [];
+  const start = reviewStart ?? addBillMonths(today, -HISTORY_MONTHS);
+  let cursor: RecurringHistoryRow | undefined;
+  for (;;) {
+    let query = client
+      .from('transactions')
+      .select('id,date,account_id,merchant_id,category_id,description,original_description,amount_cents,currency,is_hidden,is_pending,deleted_at,parent_id,has_splits,transfer_pair_id')
+      .eq('household_id', householdId)
+      .gte('date', start)
+      .lte('date', today)
+      .is('deleted_at', null)
+      .is('parent_id', null)
+      .is('transfer_pair_id', null)
+      .eq('has_splits', false)
+      .eq('is_hidden', false);
+
+    if (!reviewStart) query = query.lt('amount_cents', 0).eq('is_pending', false);
+    if (accountIds) query = query.in('account_id', accountIds);
+    if (signal) query = query.abortSignal(signal);
+    if (cursor) {
+      query = query.or(`date.lt.${cursor.date},and(date.eq.${cursor.date},id.lt.${cursor.id})`);
+    }
+
+    const limit = Math.min(PAGE_SIZE, HISTORY_LIMIT - rows.length + 1);
+    const page = unwrap(await query
+      .order('date', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(limit));
+    if (!page.length) return { rows, truncated: false };
+    for (const row of page) {
+      if (cursor && (row.date > cursor.date || row.date === cursor.date && row.id >= cursor.id)) {
+        throw new Error('Could not read a complete payment history.');
+      }
+      rows.push(row);
+      cursor = row;
+    }
+    if (rows.length > HISTORY_LIMIT) return { rows: rows.slice(0, HISTORY_LIMIT), truncated: true };
+  }
+}
+
+export * from '../domain/recurring';
+
+type PlanScope = { userId: string; householdId: string };
+export type BillPlanInput = Pick<BillPlanRow,
+  | 'name' | 'amount_cents' | 'currency' | 'cadence' | 'anchor_date'
+  | 'state' | 'account_id' | 'source_payment_id' | 'evidence_ids'
+> & Partial<Pick<BillPlanRow, 'classification' | 'month_anchor_day'>>;
+
+type SubscriptionReviewFields = Pick<BillPlanRow,
+  'review_renewal' | 'reviewed_renewal_date' | 'cancellation_effective_date' | 'cancellation_payee_key'
+>;
+export type SubscriptionReviewPatch =
+  | (Partial<SubscriptionReviewFields> & { amount_cents?: never })
+  | ({ amount_cents: number } & Partial<Record<keyof SubscriptionReviewFields, never>>);
+
+export function billPlansQuery(client: MinteaClient, scope: PlanScope) {
+  return queryOptions({
+    queryKey: ['recurring-bill-plans', scope.userId, scope.householdId],
+    queryFn: () => fetchBillTracking(client, scope),
+  });
+}
+
+export async function fetchBillTracking(client: MinteaClient, scope: PlanScope, signal?: RequestSignal) {
+  const plans = await readExportPages(async (cursor, size) => {
+    let query = client.from('recurring_bill_plans').select('*')
+      .eq('household_id', scope.householdId).eq('user_id', scope.userId).order('id').limit(size);
+    if (cursor) query = query.gt('id', cursor);
+    if (signal) query = query.abortSignal(signal);
+    return unwrap(await query);
+  });
+  plans.sort((first, second) => first.name.localeCompare(second.name) || first.id.localeCompare(second.id));
+  const overrides: BillOccurrenceRow[] = [];
+  const liveIds = plans.filter(({ state, card_account_id }) => state === 'tracked' || card_account_id).map(({ id }) => id);
+  for (let offset = 0; offset < liveIds.length; offset += 50) {
+    const ids = liveIds.slice(offset, offset + 50);
+    let cursor: BillOccurrenceRow | undefined;
+    for (;;) {
+      let query = client.from('recurring_bill_occurrences').select('*').in('bill_id', ids)
+        .order('bill_id').order('nominal_date').limit(PAGE_SIZE);
+      if (cursor) query = query.or(
+        `bill_id.gt.${cursor.bill_id},and(bill_id.eq.${cursor.bill_id},nominal_date.gt.${cursor.nominal_date})`,
+      );
+      if (signal) query = query.abortSignal(signal);
+      const page = unwrap(await query);
+      if (!page.length) break;
+      for (const row of page) {
+        if (cursor && (row.bill_id < cursor.bill_id || row.bill_id === cursor.bill_id && row.nominal_date <= cursor.nominal_date)) {
+          throw new Error('Could not read a complete bill schedule.');
+        }
+        overrides.push(row);
+        cursor = row;
+      }
+    }
+  }
+  const statementPayments: CardStatementPayment[] = plans.some((plan) => plan.card_account_id)
+    ? await readExportPages(async (cursor, size) => {
+      let request = client.rpc('read_card_statement_payment_matches', { p_household_id: scope.householdId }).order('bill_id').limit(size);
+      if (cursor) request = request.gt('bill_id', cursor);
+      if (signal) request = request.abortSignal(signal);
+      return unwrap(await request).map((item) => ({ ...item, id: item.bill_id }));
+    }) : [];
+  return { plans, overrides, statementPayments };
+}
+
+export type CardStatementInput = {
+  cardId: string;
+  paymentAccountId: string;
+  currency: string;
+  statementDate: string;
+  dueDate: string;
+  statementCents: number;
+  minimumCents: number;
+  plannedCents: number | null;
+};
+
+export async function saveCardStatement(client: MinteaClient, householdId: string, input: CardStatementInput,
+  previous?: Pick<CardStatementPlan, 'id' | 'updated_at'>,
+) {
+  return unwrap(await client.rpc('save_reviewed_card_statement', {
+    p_household_id: householdId, p_card_id: input.cardId, p_payment_id: input.paymentAccountId, p_currency: input.currency,
+    p_statement_date: input.statementDate, p_due_date: input.dueDate, p_statement_cents: input.statementCents,
+    p_minimum_cents: input.minimumCents, p_planned_cents: input.plannedCents,
+    p_plan_id: previous?.id ?? null, p_plan_revision: previous?.updated_at ?? null,
+  }));
+}
+
+export async function saveBillPlan(
+  client: MinteaClient,
+  scope: PlanScope,
+  input: BillPlanInput,
+  id?: string,
+  editedAt?: string,
+): Promise<void> {
+  const table = client.from('recurring_bill_plans');
+  if (id) {
+    const patch = input.classification === 'bill'
+      ? { ...input, review_renewal: false, reviewed_renewal_date: null }
+      : input;
+    if (!editedAt) throw new Error('Reopen the bill to review the latest schedule.');
+    const edit = table.update(patch).eq('id', id).eq('updated_at', editedAt)
+      .eq('household_id', scope.householdId).eq('user_id', scope.userId);
+    const { data, error } = await edit.select('id').maybeSingle();
+    if (!error && !data) throw new Error('This bill changed. Close the editor and refresh before editing again.');
+    if (error) throw new Error('Could not save the bill. Refresh and try again.');
+    return;
+  }
+  const { error } = await table.insert({ ...input, user_id: scope.userId, household_id: scope.householdId });
+  if (error?.code === '23505') throw new Error('This bill is already tracked. Open its existing schedule to edit it.');
+  if (error) throw new Error('Could not save the bill. Refresh and try again.');
+}
+
+export async function updateBillPlan(
+  client: MinteaClient,
+  plan: Pick<BillPlanRow, 'id' | 'updated_at'>,
+  patch: Partial<Pick<BillPlanRow, 'state' | 'amount_cents'>>,
+) {
+  const { data, error } = await client.from('recurring_bill_plans').update(patch)
+    .eq('id', plan.id).eq('updated_at', plan.updated_at).select('id').maybeSingle();
+  if (error) throw new Error('Could not update the bill. Refresh and try again.');
+  if (!data) throw new Error('This bill changed. Review the latest schedule before updating it.');
+}
+
+export async function updateSubscriptionReview(
+  client: MinteaClient,
+  scope: PlanScope,
+  id: string,
+  revision: string,
+  patch: SubscriptionReviewPatch,
+) {
+  const { data, error } = await client.from('recurring_bill_plans').update(patch)
+    .eq('id', id).eq('user_id', scope.userId).eq('household_id', scope.householdId)
+    .eq('classification', 'subscription').eq('state', 'tracked').eq('updated_at', revision)
+    .select('id').maybeSingle();
+  if (error) throw new Error('Could not save the subscription update. Try again.');
+  if (!data) throw new Error('This subscription changed. Refresh and review the latest schedule.');
+}
+
+export async function adoptManualSubscriptionPrice(
+  client: MinteaClient,
+  scope: PlanScope,
+  id: string,
+  revision: string,
+  evidence: BillPayment & { nominalDate: IsoDate; dueDate: IsoDate },
+  today: IsoDate,
+) {
+  const { data, error } = await client.rpc('adopt_manual_subscription_price', {
+    p_household_id: scope.householdId, p_bill_id: id, p_plan_revision: revision,
+    p_nominal_date: evidence.nominalDate, p_due_date: evidence.dueDate, p_reporting_date: today,
+    p_payment_id: evidence.id, p_payment_date: evidence.date, p_amount_cents: evidence.amountCents,
+  });
+  if (error) throw new Error('Could not save the subscription update. Try again.');
+  if (!data) throw new Error('The charge or subscription changed. Refresh and review the current amount before applying it.');
+}
+
+export async function removeBillPlan(client: MinteaClient, plan: Pick<BillPlanRow, 'id' | 'updated_at'>) {
+  const { data, error } = await client.from('recurring_bill_plans').delete()
+    .eq('id', plan.id).eq('updated_at', plan.updated_at).select('id').maybeSingle();
+  if (error) throw new Error('Could not stop tracking this bill. Refresh and try again.');
+  if (!data) throw new Error('This bill changed. Close this message and review the latest schedule.');
+}
+
+export async function saveBillOccurrence(
+  client: MinteaClient,
+  occurrence: Omit<BillOccurrenceRow, 'updated_at'>,
+  revision: string | null,
+  planRevision: string,
+) {
+  const { data, error } = await client.rpc('save_reviewed_bill_occurrence', {
+    p_bill_id: occurrence.bill_id,
+    p_plan_revision: planRevision,
+    p_nominal_date: occurrence.nominal_date,
+    p_occurrence_revision: revision,
+    p_status: occurrence.status,
+    p_moved_date: occurrence.moved_date,
+    p_ignored_payment_ids: occurrence.ignored_payment_ids,
+  });
+  if (error) throw new Error('Could not update the due date. Refresh and try again.');
+  if (!data) throw new Error('This bill or due date changed. Review the latest schedule.');
+}
+
+export * from '../domain/billCalendar';

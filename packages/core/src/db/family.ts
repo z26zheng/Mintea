@@ -1,7 +1,11 @@
+import type { QueryFunctionContext } from '@tanstack/react-query';
 import type { MinteaClient } from './client';
 import { unwrap } from './client';
 import type {
+  AccountVisibility,
+  FamilyAccountImpactRow,
   FamilyInvitationResult,
+  FamilyInvitationReview,
   FamilyInvitationRow,
   FamilyMemberRow,
   HouseholdRow,
@@ -109,4 +113,110 @@ export async function acceptFamilyInvitation(
     : undefined;
   if (!result) throw new Error('Could not accept the family invitation');
   return result;
+}
+
+export async function previewFamilyInvitation(client: MinteaClient, token: string): Promise<FamilyInvitationReview> {
+  return unwrap(await client.rpc('preview_family_invitation', { p_token: token }).single());
+}
+
+export async function acceptReviewedFamilyInvitation(client: MinteaClient, token: string, revision: string) {
+  return unwrap(await client.rpc('accept_reviewed_family_invitation', { p_token: token, p_revision: revision }).single());
+}
+
+export type FamilyVisibilityChoice = { accountId: string; visibility: AccountVisibility; expectedUpdatedAt?: string };
+export type FamilyVisibilityUpdate = Pick<FamilyAccountImpactRow, 'account_id' | 'visibility' | 'updated_at'>;
+export type FamilyVisibilityReview = {
+  householdId: string;
+  audienceKey: string;
+  otherMembers: number;
+  accounts: Array<FamilyAccountImpactRow & { nextVisibility: AccountVisibility }>;
+};
+
+export async function previewFamilyVisibility(
+  client: MinteaClient,
+  householdId: string,
+  choices: FamilyVisibilityChoice[],
+): Promise<FamilyVisibilityReview> {
+  const byId = new Map(choices.map((choice) => [choice.accountId, choice]));
+  const ids = [...byId.keys()];
+  const rows: FamilyAccountImpactRow[] = [];
+  const batchSize = 100;
+  for (let offset = 0; offset < ids.length; offset += batchSize) {
+    const batch = unwrap(await client.rpc('preview_family_account_visibility', {
+      p_household_id: householdId,
+      p_account_ids: ids.slice(offset, offset + batchSize),
+    }));
+    rows.push(...batch);
+  }
+  const first = rows[0];
+  if (!first || rows.length !== choices.length || new Set(rows.map((row) => row.account_id)).size !== ids.length || rows.some((row) =>
+    !byId.has(row.account_id) || byId.get(row.account_id)?.visibility === row.visibility || row.audience_key !== first.audience_key)) {
+    throw new Error('An account or your family access changed. Choose the accounts again.');
+  }
+  if (rows.some((row) => {
+    const expected = byId.get(row.account_id)?.expectedUpdatedAt;
+    return expected !== undefined && expected !== row.updated_at;
+  })) {
+    throw new Error('This account changed while you were editing. Reload it before reviewing visibility.');
+  }
+  return {
+    householdId, audienceKey: first.audience_key, otherMembers: first.other_members,
+    accounts: rows.map((row) => ({ ...row, nextVisibility: byId.get(row.account_id)!.visibility })),
+  };
+}
+
+export async function applyFamilyVisibility(client: MinteaClient, review: FamilyVisibilityReview): Promise<FamilyVisibilityUpdate[]> {
+  return unwrap(await client.rpc('apply_family_account_visibility', {
+    p_household_id: review.householdId,
+    p_audience_key: review.audienceKey,
+    p_changes: review.accounts.map((account) => ({
+      account_id: account.account_id, expected_visibility: account.visibility, expected_updated_at: account.updated_at,
+      visibility: account.nextVisibility,
+    })),
+  }));
+}
+
+export type FamilySharingHistoryCursor = { at: string; id: string };
+
+export async function fetchFamilySeparationReview(client: MinteaClient, householdId: string, signal: QueryFunctionContext['signal']) {
+  const { data, error } = await client.rpc('read_family_separation_review', { p_household_id: householdId })
+    .abortSignal(signal).single();
+  if (error || !data) throw new Error('Could not load the Family separation review.');
+  return data;
+}
+
+export async function previewFamilyExit(client: MinteaClient, householdId: string, signal: QueryFunctionContext['signal']) {
+  const { data, error } = await client.rpc('preview_family_exit', { p_household_id: householdId }).abortSignal(signal).single();
+  if (error || !data) throw new Error('Could not verify whether you can leave this Family.');
+  return data;
+}
+
+export async function commitFamilyExit(client: MinteaClient, householdId: string, revision: string) {
+  const { data, error } = await client.rpc('commit_family_exit', { p_household_id: householdId, p_revision: revision }).single();
+  if (!error && data) return data.household_id;
+  if (error?.code === '40001' || error?.code === '42501' || error?.code === '22023') {
+    throw new Error(error.message);
+  }
+  throw new Error('Could not confirm whether you left Family. Check your connection and retry the same confirmation.');
+}
+
+export async function fetchMyFamilySharingHistory(
+  client: MinteaClient,
+  householdId: string,
+  cursor: FamilySharingHistoryCursor | null,
+  signal?: QueryFunctionContext['signal'],
+) {
+  const request = client.rpc('read_my_family_sharing_history', {
+    p_household_id: householdId,
+    ...(cursor ? { p_before_at: cursor.at, p_before_id: cursor.id } : {}),
+  });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request).single();
+  if (error || !data) throw new Error('Could not load your sharing history.');
+  return {
+    startedAt: data.recording_started_at,
+    events: data.events,
+    next: data.next_before_id && data.next_before_at
+      ? { at: data.next_before_at, id: data.next_before_id }
+      : null,
+  };
 }

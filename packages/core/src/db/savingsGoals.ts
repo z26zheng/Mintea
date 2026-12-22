@@ -1,0 +1,338 @@
+import { isCashFlowDate, type SavingsGoal } from '../domain/planning';
+import type { SavingsAccountFunding, SavingsFundingChoice } from '../domain/savingsFunding';
+import type { SavingsContributionCadence, SavingsContributionRow, SavingsGoalRow, SavingsTransferCandidateRow } from '../types/database';
+import type { MinteaClient } from './client';
+import { unwrap } from './client';
+
+export type SyncedSavingsGoal = SavingsGoal & { revision: number; funding?: SavingsAccountFunding };
+export type EditableSavingsGoal = SavingsGoal & { revision?: number; funding?: SavingsAccountFunding };
+
+const PAGE_SIZE = 1000;
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+
+/** Account updates also invalidate live funding on synced goals. */
+export const syncedSavingsGoalsKey = (userId?: string, householdId?: string) =>
+  ['accounts', 'synced-savings-goals', userId, householdId] as const;
+
+export function isSavingsSyncUnavailable(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('code' in error)) return false;
+  return ['PGRST202', 'PGRST205', '42883', '42P01'].includes(String(error.code));
+}
+
+function syncedGoal(row: SavingsGoalRow): SyncedSavingsGoal {
+  return {
+    id: row.id,
+    name: row.name,
+    targetCents: row.target_cents,
+    savedCents: row.saved_cents,
+    monthlyCents: row.monthly_cents,
+    targetDate: row.target_date,
+    revision: row.revision,
+  };
+}
+
+export async function fetchSyncedSavingsGoals(
+  client: MinteaClient,
+  householdId: string,
+  signal?: RequestSignal,
+): Promise<SyncedSavingsGoal[]> {
+  const goals: SyncedSavingsGoal[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const query = client.from('savings_goals').select('*').eq('household_id', householdId)
+      .order('created_at').order('id').range(offset, offset + PAGE_SIZE - 1);
+    const page = unwrap(await (signal ? query.abortSignal(signal) : query));
+    goals.push(...page.map(syncedGoal));
+    if (page.length < PAGE_SIZE) break;
+  }
+  if (!goals.length) return goals;
+  const funding = await fetchSavingsGoalFunding(client, signal);
+
+  // The funding RPC uses the goal's current target and account link. Reject a
+  // split snapshot after an edit, link change, removal, or workspace change.
+  const outstanding = new Map(goals.map(({ id, revision }) => [id, revision]));
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const query = client.from('savings_goals').select('id,revision').eq('household_id', householdId)
+      .order('created_at').order('id').range(offset, offset + PAGE_SIZE - 1);
+    const page = unwrap(await (signal ? query.abortSignal(signal) : query));
+    for (const { id, revision } of page) {
+      if (outstanding.get(id) !== revision) throw new Error('Savings goals changed while checking their balances.');
+      outstanding.delete(id);
+    }
+    if (page.length < PAGE_SIZE) break;
+  }
+  if (outstanding.size) throw new Error('Savings goals changed while checking their balances.');
+
+  return goals.map((goal) => {
+    const link = funding.get(goal.id);
+    return link ? { ...goal, funding: link } : goal;
+  });
+}
+
+export async function fetchSavingsGoalFunding(client: MinteaClient, signal?: RequestSignal): Promise<Map<string, SavingsAccountFunding>> {
+  const funding = new Map<string, SavingsAccountFunding>();
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const query = client.rpc('get_savings_goal_funding', {}).order('goal_id').range(offset, offset + PAGE_SIZE - 1);
+    const page = unwrap(await (signal ? query.abortSignal(signal) : query));
+    for (const row of page) {
+      funding.set(row.goal_id, {
+        accountId: row.account_id,
+        accountName: row.account_name,
+        status: row.funding_status,
+        allocatedCents: row.allocated_cents,
+        observedOn: row.observed_on,
+        basis: row.balance_basis,
+      });
+    }
+    if (page.length < PAGE_SIZE) return funding;
+  }
+}
+
+export async function listSavingsFundingAccounts(client: MinteaClient): Promise<SavingsFundingChoice[]> {
+  const accounts: SavingsFundingChoice[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const page = unwrap(await client.rpc('list_savings_funding_accounts', {})
+      .order('account_id').range(offset, offset + PAGE_SIZE - 1));
+    accounts.push(...page.map((row) => ({
+      id: row.account_id, name: row.account_name, shared: row.is_shared, assignedGoalId: row.assigned_goal_id,
+    })));
+    if (page.length < PAGE_SIZE) return accounts.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  }
+}
+
+export async function setSavingsGoalFunding(
+  client: MinteaClient,
+  goal: Pick<SyncedSavingsGoal, 'id' | 'revision'>,
+  accountId: string | null,
+): Promise<void> {
+  const { error } = await client.rpc('set_savings_goal_funding', {
+    p_goal_id: goal.id, p_revision: goal.revision, p_account_id: accountId,
+  });
+  if (error) unwrap({ data: null, error });
+}
+
+export async function saveSyncedSavingsGoal(
+  client: MinteaClient,
+  goal: EditableSavingsGoal,
+): Promise<SyncedSavingsGoal> {
+  const row = unwrap(await client.rpc('save_savings_goal', {
+    p_goal_id: goal.revision === undefined ? null : goal.id,
+    p_revision: goal.revision ?? null,
+    p_request_id: goal.id,
+    p_name: goal.name,
+    p_target_cents: goal.targetCents,
+    p_saved_cents: goal.savedCents,
+    p_monthly_cents: goal.monthlyCents,
+    p_target_date: goal.targetDate,
+  }).single());
+  return syncedGoal(row);
+}
+
+export async function recordSyncedSavingsContribution(
+  client: MinteaClient,
+  goalId: string,
+  amountCents: number,
+  requestId: string,
+): Promise<SyncedSavingsGoal> {
+  const row = unwrap(await client.rpc('record_savings_goal_contribution', {
+    p_goal_id: goalId,
+    p_amount_cents: amountCents,
+    p_request_id: requestId,
+  }).single());
+  return syncedGoal(row);
+}
+
+export async function deleteSyncedSavingsGoal(
+  client: MinteaClient,
+  goalId: string,
+  revision: number,
+): Promise<void> {
+  const { error } = await client.rpc('delete_savings_goal', {
+    p_goal_id: goalId,
+    p_revision: revision,
+  });
+  if (error) unwrap({ data: null, error });
+}
+
+/** Initial balances and manual corrections are separate from these journaled additions. */
+export async function fetchSavingsContributions(
+  client: MinteaClient, householdId: string, goalId: string, signal: RequestSignal,
+): Promise<SavingsContributionRow[]> {
+  const rows: SavingsContributionRow[] = [];
+  let after: string | null = null;
+  for (;;) {
+    const page: SavingsContributionRow[] = unwrap(await client.rpc('list_savings_contributions', {
+      p_household_id: householdId, p_goal_id: goalId, p_after_id: after, p_limit: 500,
+    }).abortSignal(signal));
+    if (!page.length) break;
+    for (const row of page) {
+      if (row.goal_id !== goalId || (after && row.id <= after) ||
+        !Number.isSafeInteger(row.amount_cents) || row.amount_cents <= 0 || !Number.isFinite(Date.parse(row.created_at))) {
+        throw new Error('Incomplete contribution history.');
+      }
+      rows.push(row);
+      after = row.id;
+    }
+  }
+  return rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id));
+}
+
+/** The goal and its independently paged journal must describe the same revision. */
+export async function fetchReviewedSavingsContributions(
+  client: MinteaClient,
+  scope: { userId: string; householdId: string },
+  goal: Pick<SyncedSavingsGoal, 'id' | 'revision'>,
+  signal: RequestSignal,
+): Promise<SavingsContributionRow[]> {
+  const rows = await fetchSavingsContributions(client, scope.householdId, goal.id, signal);
+  await verifyContributionGoal(client, scope, goal, signal);
+  return rows;
+}
+
+async function verifyContributionGoal(
+  client: MinteaClient,
+  scope: { userId: string; householdId: string },
+  goal: Pick<SyncedSavingsGoal, 'id' | 'revision'>,
+  signal: RequestSignal,
+) {
+  const current = unwrap(await client.from('savings_goals').select('revision').eq('id', goal.id)
+    .eq('household_id', scope.householdId).eq('owner_user_id', scope.userId).abortSignal(signal));
+  if (current.length !== 1 || current[0]?.revision !== goal.revision) {
+    throw new Error('The goal changed while loading its contributions. Review the latest goal.');
+  }
+}
+
+/** Attach the reviewed schedule date to recurring additions without redating the journal. */
+export async function fetchReviewedSavingsContributionActivity(
+  client: MinteaClient,
+  scope: { userId: string; householdId: string },
+  goal: Pick<SyncedSavingsGoal, 'id' | 'revision'>,
+  signal: RequestSignal,
+) {
+  const rows = await fetchSavingsContributions(client, scope.householdId, goal.id, signal);
+  const dueDates = new Map<string, string>();
+  for (let start = 0; start < rows.length; start += 50) {
+    const ids = rows.slice(start, start + 50).map(({ id }) => id);
+    const result = await client.from('savings_contribution_plan_entries').select('contribution_id,due_on')
+      .eq('goal_id', goal.id).in('contribution_id', ids).abortSignal(signal);
+    if (isSavingsSyncUnavailable(result.error)) {
+      dueDates.clear();
+      break;
+    }
+    for (const { contribution_id: id, due_on: date } of unwrap(result)) {
+      if (!id || !ids.includes(id) || dueDates.has(id) || !isCashFlowDate(date)) {
+        throw new Error('Could not verify this goal’s contribution dates.');
+      }
+      dueDates.set(id, date);
+    }
+  }
+  await verifyContributionGoal(client, scope, goal, signal);
+  return rows.map((row) => ({ ...row, dueOn: dueDates.get(row.id) ?? null }));
+}
+
+type SavingsPlanScope = { householdId: string; id: string; revision: number };
+export type SavingsContributionPlanInput = {
+  cadence: SavingsContributionCadence;
+  amountCents: number;
+  firstDueOn: string;
+};
+
+export type SavingsContributionOccurrence = {
+  planId: string;
+  dueOn: string;
+  amountCents: number;
+  record: boolean;
+};
+
+function savingsPlanScope({ householdId, id, revision }: SavingsPlanScope) {
+  return { p_household_id: householdId, p_goal_id: id, p_revision: revision };
+}
+
+export async function readSavingsContributionPlan(client: MinteaClient, scope: SavingsPlanScope, signal: RequestSignal) {
+  const row = unwrap(await client.rpc('read_savings_contribution_plan', savingsPlanScope(scope)).abortSignal(signal).single());
+  const plan = row.id && row.cadence && row.amount_cents !== null && row.first_due_on ? {
+    id: row.id, cadence: row.cadence, amountCents: row.amount_cents, firstDueOn: row.first_due_on,
+    nextDueOn: row.next_due_on, dueCount: row.due_count, recordedCount: row.recorded_count,
+  } : null;
+  return { plan, reportingDate: row.reporting_date, lastResolvedOn: row.last_resolved_on, linked: row.linked };
+}
+
+export async function saveSavingsContributionPlan(
+  client: MinteaClient, scope: SavingsPlanScope, plan: SavingsContributionPlanInput | null,
+) {
+  const { error } = await client.rpc('save_savings_contribution_plan', {
+    ...savingsPlanScope(scope), p_cadence: plan?.cadence ?? null, p_amount_cents: plan?.amountCents ?? null,
+    p_first_due_on: plan?.firstDueOn ?? null,
+  });
+  if (error) unwrap({ data: null, error });
+}
+
+export async function resolveSavingsContributionOccurrence(
+  client: MinteaClient, scope: SavingsPlanScope, occurrence: SavingsContributionOccurrence,
+) {
+  return unwrap(await client.rpc('resolve_savings_contribution_plan_occurrence', {
+    ...savingsPlanScope(scope), p_plan_id: occurrence.planId, p_due_on: occurrence.dueOn,
+    p_amount_cents: occurrence.amountCents, p_record: occurrence.record,
+  }));
+}
+
+export const savingsTransferEvidenceKey = (userId?: string, householdId?: string, goalId?: string) =>
+  ['transactions', 'savings-transfer-evidence', userId, householdId, goalId] as const;
+
+type SavingsTransferScope = { householdId: string; id: string; revision: number };
+type SavingsTransferCursor = { date: string; id: string };
+export const SAVINGS_TRANSFER_PAGE_SIZE = 12;
+
+function transferScope({ householdId, id, revision }: SavingsTransferScope) {
+  return { p_household_id: householdId, p_goal_id: id, p_revision: revision };
+}
+
+export async function fetchSavingsTransferCandidates(
+  client: MinteaClient, scope: SavingsTransferScope, before: SavingsTransferCursor | null, signal: RequestSignal,
+) {
+  return unwrap(await client.rpc('list_savings_transfer_candidates', {
+    ...transferScope(scope), p_before_date: before?.date ?? null, p_before_id: before?.id ?? null,
+    p_limit: SAVINGS_TRANSFER_PAGE_SIZE,
+  }).abortSignal(signal));
+}
+
+export async function fetchSavingsTransferReceipts(
+  client: MinteaClient, scope: SavingsTransferScope, before: SavingsTransferCursor | null, signal: RequestSignal,
+) {
+  return unwrap(await client.rpc('list_savings_transfer_receipts', {
+    ...transferScope(scope), p_before_date: before?.date ?? null, p_before_id: before?.id ?? null,
+    p_limit: SAVINGS_TRANSFER_PAGE_SIZE,
+  }).abortSignal(signal));
+}
+
+export async function recordSavingsTransferReceipt(client: MinteaClient, scope: SavingsTransferScope, candidate: SavingsTransferCandidateRow) {
+  return unwrap(await client.rpc('record_savings_transfer_receipt', {
+    ...transferScope(scope), p_incoming_id: candidate.incoming_id, p_outgoing_id: candidate.outgoing_id,
+    p_incoming_updated_at: candidate.incoming_updated_at, p_outgoing_updated_at: candidate.outgoing_updated_at,
+    p_posted_on: candidate.posted_on, p_amount_cents: candidate.amount_cents,
+  }));
+}
+
+export async function removeSavingsTransferReceipt(client: MinteaClient, scope: SavingsTransferScope, receiptId: string) {
+  const { error } = await client.rpc('remove_savings_transfer_receipt', { ...transferScope(scope), p_receipt_id: receiptId });
+  if (error) unwrap({ data: null, error });
+}
+
+export async function fetchVerifiedSavingsTransferTotal(
+  client: MinteaClient, scope: SavingsTransferScope, start: string, end: string, signal: RequestSignal,
+) {
+  const limit = 100;
+  const rows = unwrap(await client.rpc('list_savings_transfer_receipts', {
+    ...transferScope(scope), p_start: start, p_end: end, p_before_date: null, p_before_id: null, p_limit: limit,
+  }).abortSignal(signal));
+  // Avoid showing a subtotal when this single verified snapshot reached its limit.
+  if (rows.length >= limit) throw new Error('Too many receipts to verify this month’s transfer total.');
+  let total = 0;
+  for (const row of rows) {
+    if (row.status !== 'verified') continue;
+    if (!Number.isSafeInteger(row.amount_cents) || row.amount_cents <= 0 || !Number.isSafeInteger(total + row.amount_cents)) {
+      throw new Error('Could not verify this month’s transfer total.');
+    }
+    total += row.amount_cents;
+  }
+  return total;
+}

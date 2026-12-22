@@ -6,24 +6,37 @@ export type DeleteAccountResult = {
   deleted: true;
   /**
    * `household-deleted` when the caller was the only member and everything went
-   * with them; `left-household` when other members remain and only the caller's
-   * own membership and identity were removed.
+   * with them; `left-household` when the caller's private records and membership
+   * were removed from a surviving household.
    */
   outcome: 'household-deleted' | 'left-household';
   connectionsRemoved: number;
 };
 
+export type DeleteAccountPreview = {
+  outcome: DeleteAccountResult['outcome'] | null;
+  blockedReason: 'last-owner' | 'shared-owned-history' | 'another-deletion' | 'inconsistent-ownership' | null;
+  ownedAccounts: number;
+  connections: number;
+  inProgress: boolean;
+};
+
+export const previewAccountDeletion = (client: MinteaClient, accessToken: string) =>
+  invokeFunction<DeleteAccountPreview>(client, 'delete-account', { preview: true }, {
+    Authorization: `Bearer ${accessToken}`,
+  });
+
 /**
- * Deletes the signed-in user's account, for real and immediately.
+ * Deletes the signed-in user's account after explicit confirmation.
  *
  * Every Plaid connection is revoked at Plaid before anything local is removed,
  * so no bank access outlives the account. The work happens in an Edge Function
  * because deleting the Auth user needs the service role, which never exists on
  * a client.
  */
-export const deleteAccount = (client: MinteaClient) =>
-  invokeFunction<DeleteAccountResult>(client, 'delete-account', {
-    confirm: true,
+export const deleteAccount = (client: MinteaClient, accessToken: string) =>
+  invokeFunction<DeleteAccountResult>(client, 'delete-account', { confirm: true }, {
+    Authorization: `Bearer ${accessToken}`,
   });
 
 /**
@@ -56,47 +69,46 @@ export async function fetchProfile(client: MinteaClient): Promise<ProfileRow> {
   return { ...profile, timezone: household.timezone };
 }
 
-/** Updates the household's reporting calendar and all member profiles. */
+/** A changed profile must be reviewed before the next edit can overwrite it. */
+export async function updateDisplayName(
+  client: MinteaClient,
+  profile: Pick<ProfileRow, 'id' | 'household_id' | 'updated_at'>,
+  displayName: string,
+): Promise<boolean> {
+  const value = displayName.trim();
+  if (!value || value.length > 60 || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new Error('Enter a name of 1 to 60 characters.');
+  }
+  const { data, error } = await client.from('profiles')
+    .update({ display_name: value }).eq('id', profile.id)
+    .eq('household_id', profile.household_id).eq('updated_at', profile.updated_at)
+    .select('id').maybeSingle();
+  if (error) throw new Error('Your name couldn’t be saved. Please try again.');
+  return data !== null;
+}
+
+/** Updates the household's reporting calendar and all member profiles if the reviewed settings still match. */
 export async function setReportingTimezone(
   client: MinteaClient,
+  reviewed: Pick<ProfileRow, 'id' | 'household_id' | 'timezone'>,
   timeZone: string,
-): Promise<void> {
-  const { error } = await client.rpc('set_reporting_timezone', {
+): Promise<boolean> {
+  const { data, error } = await client.rpc('set_reviewed_reporting_timezone', {
+    p_user_id: reviewed.id,
+    p_household_id: reviewed.household_id,
+    p_expected_timezone: reviewed.timezone,
     p_timezone: timeZone,
   });
 
   if (error) throw new Error(error.message);
+  return data === true;
 }
 
-/**
- * Gives a brand-new household the device's time zone.
- *
- * Email signup passes the zone as signup metadata, but an OAuth signup cannot
- * carry metadata, so the signup trigger falls back to UTC. Left alone, every
- * date in the app — balances, charts, report periods — would be keyed to a zone
- * the user never chose.
- *
- * Only applies to a household with no accounts. A household that has been used
- * may sit on UTC deliberately, and overwriting that would be its own bug.
- * Returns whether it changed anything.
- */
+/** Only the database can distinguish an OAuth fallback from an intentional UTC setting. */
 export async function adoptDeviceTimezoneForNewHousehold(
   client: MinteaClient,
   deviceTimeZone: string,
 ): Promise<boolean> {
-  if (!deviceTimeZone || deviceTimeZone === 'UTC') return false;
-
-  const profile = await fetchProfile(client);
-  if (profile.timezone !== 'UTC') return false;
-
-  const { count, error } = await client
-    .from('accounts')
-    .select('id', { count: 'exact', head: true })
-    .is('deleted_at', null);
-
-  if (error) throw new Error(error.message);
-  if ((count ?? 0) > 0) return false;
-
-  await setReportingTimezone(client, deviceTimeZone);
-  return true;
+  if (!deviceTimeZone) return false;
+  return unwrap(await client.rpc('initialize_reporting_timezone', { p_timezone: deviceTimeZone }));
 }

@@ -1,0 +1,97 @@
+import { queryOptions } from '@tanstack/react-query';
+import { unwrap, type MinteaClient } from './client';
+import type { AccountRow } from '../types/database';
+import { ensurePageReadActive } from '../domain/exportPages';
+import { isValidIsoDate } from '../domain/dates';
+import type { BalanceHistoryChange, BalanceSnapshot } from '../domain/balanceHistory';
+
+export const accountBalanceHistoryKey = ['account-balance-history'] as const;
+
+export function accountBalanceHistoryQuery(
+  client: MinteaClient,
+  viewerId: string,
+  account: Pick<AccountRow, 'id' | 'household_id' | 'updated_at'> & Partial<Pick<AccountRow, 'type'>>,
+  investmentCurrency?: string,
+) {
+  return queryOptions({
+    queryKey: [...accountBalanceHistoryKey, viewerId, account.household_id, account.id, account.updated_at,
+      ...(investmentCurrency ? ['investment', investmentCurrency] : [])],
+    refetchOnMount: 'always',
+    gcTime: 0, retry: false,
+    queryFn: async ({ signal }): Promise<BalanceSnapshot[]> => {
+      const snapshots: BalanceSnapshot[] = [];
+      const investment = Boolean(investmentCurrency) || account.type === 'investment';
+      const pageSize = 500;
+      let before: string | undefined;
+      let rowsRead = 0;
+      for (;;) {
+        ensurePageReadActive(signal);
+        let query = client.from('account_balances').select(investment
+          ? 'date, balance_cents::text, balance_currency, investment_currency' : 'date, balance_cents::text, balance_currency')
+          .eq('account_id', account.id).eq('household_id', account.household_id)
+          .order('date', { ascending: false }).limit(pageSize);
+        if (before) query = query.lt('date', before);
+        const response = await query.abortSignal(signal)
+          .overrideTypes<{ date: string; balance_cents: string; investment_currency?: string | null; balance_currency?: string | null }[], { merge: false }>();
+        ensurePageReadActive(signal);
+        const page = unwrap(response);
+        // A gateway may cap the response below pageSize. Only an empty
+        // page establishes that an earlier comparison really is missing.
+        if (!page.length) break;
+        for (const row of page) {
+          if (!isValidIsoDate(row.date) || (before && row.date >= before)) throw new Error('Could not verify the order of your balance history.');
+          before = row.date;
+          rowsRead++;
+          if (typeof row.balance_cents !== 'string' || !/^-?\d+$/.test(row.balance_cents)) {
+            throw new Error('Could not verify a recorded balance.');
+          }
+          const balanceCents = Number(row.balance_cents);
+          const observedCurrency = row.balance_currency;
+          if (observedCurrency !== null && (typeof observedCurrency !== 'string' || !/^[A-Z]{3}$/.test(observedCurrency))) {
+            throw new Error('Could not verify the currency of a recorded balance.');
+          }
+          const currency = observedCurrency ?? (investment ? row.investment_currency ?? null : null);
+          if (currency === investmentCurrency && !Number.isSafeInteger(balanceCents)) {
+            throw new Error('A recorded investment balance exceeds the exact chart range.');
+          }
+          snapshots.push({ date: row.date, balanceCents, exactBalanceCents: row.balance_cents, currency });
+        }
+      }
+
+      // RLS returns an empty page if sharing ends while pages are in flight.
+      // Require a current account and an independently counted history before
+      // accepting that response as the end of the reader’s timeline.
+      let accountCheck = client.from('accounts')
+        .select('id,account_balances!account_balances_account_id_fkey(count)')
+        .eq('id', account.id).eq('household_id', account.household_id).eq('updated_at', account.updated_at)
+        .is('deleted_at', null).is('merged_into_account_id', null);
+      if (investmentCurrency) accountCheck = accountCheck.eq('type', 'investment').eq('is_asset', true)
+        .eq('currency', investmentCurrency).eq('is_hidden', false);
+      const check = await accountCheck.abortSignal(signal)
+        .maybeSingle()
+        .overrideTypes<{ id: string; account_balances: { count: number }[] } | null, { merge: false }>();
+      ensurePageReadActive(signal);
+      if (check.error || check.data?.id !== account.id ||
+          check.data.account_balances[0]?.count !== rowsRead) {
+        throw new Error('This account or its history changed. Refresh before comparing balances.');
+      }
+      return snapshots;
+    },
+  });
+}
+
+export async function saveManualBalanceHistory(
+  client: MinteaClient,
+  account: Pick<AccountRow, 'id' | 'currency'>,
+  changes: readonly BalanceHistoryChange[],
+) {
+  return unwrap(await client.rpc('save_manual_balance_history', {
+    p_account_id: account.id,
+    p_currency: account.currency,
+    p_entries: changes.map((change) => ({
+      date: change.date,
+      balance_cents: change.balanceCents,
+      expected_balance_cents: change.expectedBalanceCents,
+    })),
+  }).single());
+}

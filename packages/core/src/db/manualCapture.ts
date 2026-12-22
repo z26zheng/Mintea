@@ -1,0 +1,37 @@
+import { unwrap, type MinteaClient } from './client';
+import type { IsoDate } from '../domain/dates';
+
+export type ManualCaptureKind = 'expense' | 'income' | 'transfer';
+
+export type ManualCaptureInput = {
+  householdId: string;
+  requestId: string;
+  kind: ManualCaptureKind;
+  accountId: string;
+  destinationAccountId?: string;
+  currency: string;
+  date: IsoDate;
+  amountCents: number;
+  description: string;
+  notes?: string;
+  categoryId?: string;
+  tagIds?: string[];
+};
+
+/** Records the entry, optional second leg, tags, and retry receipt together. */
+export async function captureManualTransaction(client: MinteaClient, input: ManualCaptureInput) {
+  return unwrap(await client.rpc('capture_manual_transaction', {
+    p_household_id: input.householdId,
+    p_request_id: input.requestId,
+    p_kind: input.kind,
+    p_account_id: input.accountId,
+    p_currency: input.currency,
+    p_date: input.date,
+    p_amount_cents: input.amountCents,
+    p_description: input.description,
+    p_notes: input.notes,
+    p_category_id: input.categoryId,
+    p_tag_ids: input.tagIds,
+    p_transfer_account_id: input.destinationAccountId,
+  }).single());
+}

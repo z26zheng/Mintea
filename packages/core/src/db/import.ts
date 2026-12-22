@@ -1,78 +1,126 @@
 import type { MinteaClient } from './client';
-import { unwrap } from './client';
-import type { MatchCandidate, ParsedRow } from '../domain/csvImport';
+import type { ImportPlan, ParsedRow } from '../domain/csvImport';
+import type { DateRange } from '../domain/dates';
+import type { Json } from '../types/database';
 
-/**
- * Existing transactions in the window a file covers, for duplicate matching.
- *
- * Only date and amount are fetched: those are what the match is on, and
- * pulling whole rows for a multi-year import would be wasteful.
- */
-export async function fetchImportMatchCandidates(
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+
+export type CsvImportInput = {
+  accountId: string;
+  currency: string;
+  rows: ParsedRow[];
+};
+
+export type CsvImportApproval = {
+  approved: number[];
+  reviewedPossible: number[];
+  reviewedPending: number[];
+  overrides: number[];
+};
+
+/** Preview and commit both use the account-scoped, atomic database matcher. */
+export async function prepareCsvImport(
   client: MinteaClient,
-  accountId: string,
-  range: { start: string; end: string },
-): Promise<MatchCandidate[]> {
-  const rows: MatchCandidate[] = [];
-  const PAGE = 1000;
-
-  for (let offset = 0; ; offset += PAGE) {
-    const chunk = unwrap(
-      await client
-        .from('transactions')
-        .select('date,amount_cents')
-        .eq('account_id', accountId)
-        .is('deleted_at', null)
-        .gte('date', range.start)
-        .lte('date', range.end)
-        .range(offset, offset + PAGE - 1),
-    );
-
-    rows.push(
-      ...chunk.map((row) => ({ date: row.date, amountCents: row.amount_cents })),
-    );
-
-    if (chunk.length < PAGE) return rows;
-  }
+  input: CsvImportInput,
+  approval?: CsvImportApproval,
+): Promise<{ plan: ImportPlan; imported: number; changed: boolean }> {
+  const { data, error } = await client.rpc('import_reviewed_csv_transactions_v3', {
+    p_account_id: input.accountId,
+    p_currency: input.currency,
+    p_rows: input.rows.map((row) => ({
+      line: row.line,
+      date: row.date,
+      description: row.description,
+      amount_cents: row.amountCents,
+      hidden: row.hidden ?? false,
+      ...(row.originalDescription ? { original_description: row.originalDescription } : {}),
+    })),
+    ...(approval ? {
+      p_approved_lines: approval.approved,
+      p_reviewed_possible_lines: approval.reviewedPossible,
+      p_reviewed_pending_lines: approval.reviewedPending,
+      p_override_lines: approval.overrides,
+    } : {}),
+  }).single();
+  if (error) throw new Error(error.message);
+  const newLines = new Set(data.new_lines);
+  const exactLines = new Set(data.exact_match_lines);
+  const possibleLines = new Set(data.possible_match_lines);
+  const pendingLines = new Set(data.pending_match_lines);
+  const deadlines = data.pending_match_deadlines;
+  const pendingMatches = input.rows.filter(({ line }) => pendingLines.has(line)).map((row) => {
+    const retryAfter = deadlines && typeof deadlines === 'object' && !Array.isArray(deadlines)
+      ? deadlines[String(row.line)] : undefined;
+    return typeof retryAfter === 'string' ? { ...row, retryAfter } : row;
+  });
+  const rows = input.rows.map((row) => ({ ...row, duplicate: exactLines.has(row.line) }));
+  return {
+    plan: {
+      rows,
+      toImport: rows.filter((row) => newLines.has(row.line)),
+      duplicates: rows.filter((row) => exactLines.has(row.line)),
+      possibleMatches: rows.filter((row) => possibleLines.has(row.line)),
+      pendingMatches,
+    },
+    imported: data.inserted_count,
+    changed: data.preview_changed,
+  };
 }
 
-/**
- * Writes imported rows.
- *
- * Marked `needs_review` so an import lands in the same triage queue as a fresh
- * Plaid sync rather than quietly joining the reviewed history, and left
- * uncategorised so existing rules and the user decide rather than the file.
- */
-export async function importTransactions(
-  client: MinteaClient,
-  input: {
-    householdId: string;
-    accountId: string;
-    currency: string;
-    rows: ParsedRow[];
-  },
-): Promise<number> {
-  if (input.rows.length === 0) return 0;
+export type CsvOverlapEntry = {
+  id: string;
+  updated_at: string;
+  created_at: string;
+  date: string;
+  authorized_date: string | null;
+  description: string;
+  original_description: string | null;
+  category: string | null;
+  source: 'bank' | 'manual' | 'other';
+  amount_cents: number;
+  currency: string;
+  has_note: boolean;
+  tag_count: number;
+};
 
-  const payload = input.rows.map((row) => ({
-    household_id: input.householdId,
-    account_id: input.accountId,
-    date: row.date,
-    description: row.description,
-    original_description: row.description,
-    amount_cents: row.amountCents,
-    currency: input.currency,
-    needs_review: true,
-  }));
+export type CsvPurchaseOverlap = {
+  evidence: 'same-date' | 'authorization-date' | 'nearby-bank-posting';
+  entries: [CsvOverlapEntry, CsvOverlapEntry];
+};
 
-  for (let i = 0; i < payload.length; i += 500) {
-    unwrap(
-      await client
-        .from('transactions')
-        .insert(payload.slice(i, i + 500))
-        .select('id'),
-    );
-  }
+function isOverlapEntry(value: Json | undefined): value is CsvOverlapEntry {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return typeof value.id === 'string' && typeof value.updated_at === 'string' && typeof value.created_at === 'string'
+    && typeof value.date === 'string' && typeof value.description === 'string' && typeof value.currency === 'string'
+    && (value.authorized_date === null || typeof value.authorized_date === 'string')
+    && (value.original_description === null || typeof value.original_description === 'string')
+    && (value.category === null || typeof value.category === 'string')
+    && (value.source === 'bank' || value.source === 'manual' || value.source === 'other')
+    && typeof value.amount_cents === 'number' && Number.isSafeInteger(value.amount_cents)
+    && typeof value.has_note === 'boolean' && typeof value.tag_count === 'number' && Number.isSafeInteger(value.tag_count);
+}
 
-  return payload.length;
+export async function fetchCsvPurchaseOverlaps(client: MinteaClient, accountId: string, range: DateRange, signal?: RequestSignal) {
+  const request = client.rpc('read_csv_purchase_overlaps', { p_account_id: accountId, p_start: range.start, p_end: range.end });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  if (error) throw error;
+  const pairs = data.map(({ evidence, entries }): CsvPurchaseOverlap => {
+    if ((evidence !== 'same-date' && evidence !== 'authorization-date' && evidence !== 'nearby-bank-posting') ||
+      !Array.isArray(entries) || entries.length !== 2 || !isOverlapEntry(entries[0]) || !isOverlapEntry(entries[1])) {
+      throw new Error('Could not verify the overlap evidence.');
+    }
+    return { evidence, entries: [entries[0], entries[1]] };
+  });
+  return { pairs: pairs.slice(0, 50), limited: pairs.length > 50 };
+}
+
+export async function hideCsvPurchaseOverlap(
+  client: MinteaClient, accountId: string, range: DateRange, keep: CsvOverlapEntry, extra: CsvOverlapEntry,
+) {
+  const { data, error } = await client.rpc('hide_reviewed_csv_purchase_overlap', {
+    p_account_id: accountId, p_start: range.start, p_end: range.end,
+    p_keep_id: keep.id, p_keep_updated_at: keep.updated_at, p_extra_id: extra.id, p_extra_updated_at: extra.updated_at,
+  });
+  if (error) throw error;
+  return data;
 }

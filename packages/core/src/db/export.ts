@@ -1,118 +1,108 @@
 import type { MinteaClient } from './client';
-import { fetchAccounts, fetchPlaidItems, attachInstitutions } from './accounts';
-import { fetchCategories, fetchMerchants } from './categories';
-import { fetchTagsForTransactions, fetchTags } from './tags';
-import {
-  fetchTransactionsPage,
-  hydrateTransactions,
-  type TransactionFilters,
-  type TransactionView,
-} from './transactions';
-import type { TransactionRow } from '../types/database';
+import { unwrap } from './client';
+import { attachInstitutions, fetchPlaidItems } from './accounts';
+import { completeEmbeddedTransactionTags } from './tags';
+import { hydrateTransactions, type TransactionView } from './transactions';
+import { ensurePageReadActive, readExportPages } from '../domain/exportPages';
 import type { AccountWithInstitution } from '../domain/accounts';
+import type { DateRange } from '../domain/dates';
+import type { TransactionRow } from '../types/database';
 
-/**
- * A ceiling on one export, so a runaway loop can't page forever and a browser
- * isn't asked to hold an unbounded string in memory. Well above a decade of
- * ordinary activity; the UI says so when it bites.
- */
-export const EXPORT_ROW_LIMIT = 50_000;
-
-/** PostgREST caps a response at 1000 rows regardless of what we ask for. */
-const EXPORT_PAGE_SIZE = 1000;
-
+export { EXPORT_ROW_LIMIT } from '../domain/exportPages';
 export type ExportProgress = { loaded: number; done: boolean };
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
-/**
- * Every transaction matching the filters, not just the page on screen.
- *
- * The list view pages as you scroll, but an export that silently stopped at
- * the first page would be worse than no export at all — it would look
- * complete. This walks the whole result set and reports progress so a long
- * pull can show something.
- *
- * Row selection matches the list exactly, split handling included: parents
- * carry the amount and are what gets exported, except when filtering by
- * category, where the children hold the categorisation the user asked for.
- */
+/** All visible active records, including pending, hidden, and split allocations. */
 export async function fetchTransactionsForExport(
   client: MinteaClient,
   options: {
-    filters?: TransactionFilters;
+    accountId?: string | undefined; range?: DateRange | undefined; signal?: RequestSignal;
     onProgress?: (progress: ExportProgress) => void;
   } = {},
 ): Promise<TransactionView[]> {
-  const rows: TransactionRow[] = [];
+  const { signal } = options;
+  const entries = await readExportPages(async (cursor, size) => {
+    let query = client.from('transactions')
+      .select('*, transaction_tags(tag_id)')
+      .is('deleted_at', null)
+      .order('id')
+      .limit(size);
+    if (cursor) query = query.gt('id', cursor);
+    if (options.accountId) query = query.eq('account_id', options.accountId);
+    if (options.range) query = query.gte('date', options.range.start).lte('date', options.range.end);
+    if (signal) query = query.abortSignal(signal);
+    return unwrap(await query.overrideTypes<Array<TransactionRow & { transaction_tags: { tag_id: string }[] }>, { merge: false }>());
+  }, (loaded) => options.onProgress?.({ loaded, done: false }), { signal });
 
-  for (let page = 0; ; page += 1) {
-    const result = await fetchTransactionsPage(client, {
-      filters: options.filters,
-      page,
-      pageSize: EXPORT_PAGE_SIZE,
-    });
+  const embeddedTags = new Map<string, string[]>();
+  const rows = entries.map(({ transaction_tags, ...row }) => {
+    embeddedTags.set(row.id, transaction_tags.map(({ tag_id }) => tag_id));
+    return row;
+  }).sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
 
-    rows.push(...result.transactions);
-    options.onProgress?.({ loaded: rows.length, done: false });
-
-    if (result.nextPage === null || rows.length >= EXPORT_ROW_LIMIT) break;
-  }
-
-  const capped = rows.slice(0, EXPORT_ROW_LIMIT);
-
-  // Reference data is small and shared across every row; fetch it once rather
-  // than joining it onto each page.
-  const [categories, merchants, accounts, tags] = await Promise.all([
-    fetchCategories(client),
-    fetchMerchants(client),
-    fetchAccounts(client),
-    fetchTags(client),
+  // These lookups can also exceed PostgREST's per-response cap. Read them all
+  // before handing out a file, so a failed lookup never erases labels or tags.
+  const [categories, merchants, accounts, tags, tagIdsByTransaction] = await Promise.all([
+    readExportPages(async (cursor, size) => {
+      let query = client.from('categories').select('*').order('id').limit(size);
+      if (cursor) query = query.gt('id', cursor);
+      if (signal) query = query.abortSignal(signal);
+      return unwrap(await query);
+    }, undefined, { signal }),
+    readExportPages(async (cursor, size) => {
+      let query = client.from('merchants').select('*').order('id').limit(size);
+      if (cursor) query = query.gt('id', cursor);
+      if (signal) query = query.abortSignal(signal);
+      return unwrap(await query);
+    }, undefined, { signal }),
+    fetchActiveAccountsForExport(client, options.accountId, signal),
+    readExportPages(async (cursor, size) => {
+      let query = client.from('tags').select('*').order('id').limit(size);
+      if (cursor) query = query.gt('id', cursor);
+      if (signal) query = query.abortSignal(signal);
+      return unwrap(await query);
+    }, undefined, { signal }),
+    completeEmbeddedTransactionTags(client, embeddedTags, signal),
   ]);
-
-  const tagIdsByTransaction = await fetchTagsForTransactionsInChunks(
-    client,
-    capped.map((row) => row.id),
-  );
-
-  options.onProgress?.({ loaded: capped.length, done: true });
-
-  return hydrateTransactions(capped, {
-    categories,
-    merchants,
-    accounts,
-    tags,
-    tagIdsByTransaction,
-  });
+  ensurePageReadActive(signal);
+  const visibleAccounts = new Set(accounts.map(({ id }) => id));
+  const visibleTags = new Set(tags.map(({ id }) => id));
+  if (rows.some((row) => !visibleAccounts.has(row.account_id) ||
+    tagIdsByTransaction.get(row.id)?.some((tagId) => !visibleTags.has(tagId)))) {
+    throw new Error('Account or tag access changed while preparing the export. Try again.');
+  }
+  const hydrated = hydrateTransactions(rows, { categories, merchants, accounts, tags, tagIdsByTransaction });
+  options.onProgress?.({ loaded: rows.length, done: true });
+  return hydrated;
 }
 
-/**
- * Tag lookups go through an `id=in.(…)` list, which has to stay inside the
- * request-line limit — so chunk it rather than asking for 50,000 ids at once.
- */
-async function fetchTagsForTransactionsInChunks(
-  client: MinteaClient,
-  ids: string[],
-): Promise<Map<string, string[]>> {
-  const CHUNK = 200;
-  const combined = new Map<string, string[]>();
-
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const chunk = await fetchTagsForTransactions(client, ids.slice(i, i + CHUNK));
-    for (const [transactionId, tagIds] of chunk) {
-      combined.set(transactionId, tagIds);
-    }
+/** Export includes active accessible accounts, including accounts hidden from app lists. */
+export async function fetchActiveAccountsForExport(client: MinteaClient, accountId?: string, signal?: RequestSignal) {
+  ensurePageReadActive(signal);
+  if (accountId) {
+    let query = client.from('accounts').select('*').is('deleted_at', null).eq('id', accountId);
+    if (signal) query = query.abortSignal(signal);
+    const { data, error } = await query.maybeSingle();
+    ensurePageReadActive(signal);
+    if (error) throw new Error(error.message);
+    if (!data) throw new Error('This account is no longer available. Choose another account.');
+    return [data];
   }
-
-  return combined;
+  const accounts = await readExportPages(async (cursor, size) => {
+    let query = client.from('accounts').select('*').is('deleted_at', null).order('id').limit(size);
+    if (cursor) query = query.gt('id', cursor);
+    if (signal) query = query.abortSignal(signal);
+    return unwrap(await query);
+  }, undefined, { signal });
+  return accounts.sort((a, b) => a.display_order - b.display_order || a.name.localeCompare(b.name));
 }
 
 /** Accounts with their institutions, including hidden ones. */
-export async function fetchAccountsForExport(
-  client: MinteaClient,
-): Promise<AccountWithInstitution[]> {
+export async function fetchAccountsForExport(client: MinteaClient, accountId?: string, signal?: RequestSignal): Promise<AccountWithInstitution[]> {
   const [accounts, items] = await Promise.all([
-    fetchAccounts(client),
-    fetchPlaidItems(client),
+    fetchActiveAccountsForExport(client, accountId, signal),
+    fetchPlaidItems(client, signal),
   ]);
-
+  ensurePageReadActive(signal);
   return attachInstitutions(accounts, items);
 }

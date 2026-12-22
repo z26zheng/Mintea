@@ -19,6 +19,40 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[];
 
+export type FamilyTransactionAttributionRow = {
+  transaction_id: string;
+  account_id: string;
+  household_id: string;
+  member_user_id: string | null;
+  revision: string;
+};
+
+export type FamilyTransactionAttribution = Omit<FamilyTransactionAttributionRow, 'household_id' | 'revision'> & {
+  revision: string | null;
+  transaction_updated_at: string;
+  account_updated_at: string;
+  roster: string;
+  members: { user_id: string; label: string; email: string | null }[];
+  can_edit: boolean;
+};
+
+export type FamilyTransactionReviewRow = {
+  transaction_id: string;
+  account_id: string;
+  household_id: string;
+  reviewer_user_id: string | null;
+  revision: string;
+};
+
+export type FamilyTransactionReviewAssignment = Omit<FamilyTransactionReviewRow, 'household_id' | 'revision'> & {
+  revision: string | null;
+  transaction_updated_at: string;
+  account_updated_at: string;
+  roster: string;
+  members: { user_id: string; label: string }[];
+  can_edit: boolean;
+};
+
 /**
  * Builds the Row/Insert/Update triple Supabase's client expects.
  *
@@ -58,10 +92,97 @@ export type HouseholdRole = 'owner' | 'member' | 'viewer';
 
 export type AccountVisibility = 'family' | 'private';
 
+export type FamilySharingEvent = {
+  id: string;
+  account_id: string;
+  recorded_at: string;
+  visibility: AccountVisibility;
+  other_members: number;
+  current_visibility: AccountVisibility;
+};
+
+export type FamilySharingHistoryRow = {
+  recording_started_at: string;
+  events: FamilySharingEvent[];
+  next_before_at: string | null;
+  next_before_id: string | null;
+};
+
+export type FamilyExitBlocker = 'owner' | 'continuity' | 'accounts' | 'banks' | 'unverified' |
+  'personal_records' | 'activity_records' | 'shared_work' | 'account_alerts' | 'delivery' | 'membership_change';
+
+export type FamilyExitReview = {
+  status: 'ready' | 'blocked';
+  revision: string | null;
+  blockers: FamilyExitBlocker[];
+  currency: string;
+  timezone: string;
+  pending_alerts: number;
+  device_registrations: number;
+};
+
+export type FamilySeparationReview = {
+  active_accounts: number;
+  hidden_accounts: number;
+  removed_accounts: number;
+  merged_accounts: number;
+  family_accounts: number;
+  bank_connections: number;
+  unfinished_bank_work: number;
+  private_goals: number;
+  saved_reports: number;
+  saved_searches: number | null;
+  bill_schedules: number;
+  tag_plans: number;
+  receipt_records: number;
+  unfinished_receipts: number;
+  transfer_evidence: number;
+  manual_activity_records: number;
+  owned_transfer_entries: number;
+  family_goals: number;
+  published_reports: number;
+  reports_shared_with_me: number;
+  attributed_entries: number;
+  assigned_reviews: number;
+  pending_ledger_work: number;
+  alerts_in_delivery: number;
+  contribution_plans: number;
+  reviewed_contribution_dates: number;
+  investment_sales: number;
+  irregular_funding_checks: number | null;
+};
+
+export type FamilyAccountImpactRow = {
+  account_id: string;
+  name: string;
+  institution_name: string | null;
+  mask: string | null;
+  account_type: AccountType;
+  subtype: string | null;
+  currency: string;
+  balance_cents: number;
+  is_asset: boolean;
+  is_hidden: boolean;
+  visibility: AccountVisibility;
+  updated_at: string;
+  other_members: number;
+  audience_key: string;
+  posted_count: number;
+  pending_count: number;
+  hidden_count: number;
+  split_count: number;
+  balance_count: number;
+  rule_count: number;
+  holding_count: number;
+  has_property: boolean;
+};
+
 // ---------------------------------------------------------------- row shapes
 
 export type HouseholdRow = {
   id: string;
+  initial_timezone_pending: boolean;
+  default_currency: string;
   name: string;
   timezone: string;
   created_at: string;
@@ -72,6 +193,7 @@ export type HouseholdMemberRow = {
   user_id: string;
   role: HouseholdRole;
   created_at: string;
+  membership_token: string;
 };
 
 export type FamilyMemberRow = {
@@ -80,6 +202,27 @@ export type FamilyMemberRow = {
   display_name: string | null;
   role: HouseholdRole;
   joined_at: string;
+};
+
+export type FamilyJoinBlocker =
+  | 'financial_activity' | 'bank_connections' | 'transaction_settings' | 'budget_plans'
+  | 'tag_plans' | 'orphan_tag_plans' | 'family_goals' | 'bill_plans' | 'retained_records'
+  | 'open_invitations' | 'renamed_household' | 'custom_categories' | 'already_member'
+  | 'different_environment' | 'current_membership' | 'membership_change';
+
+export type FamilyInvitationReview = {
+  source_household_id: string;
+  target_name: string;
+  invitation_role: 'member' | 'owner';
+  status: 'ready' | 'blocked' | 'joined';
+  blockers: FamilyJoinBlocker[];
+  private_goal_count: number;
+  private_report_count: number;
+  private_savings_plan_count: number;
+  private_search_count: number;
+  searches_with_family_filters: number;
+  orphan_tag_months: string[];
+  revision: string | null;
 };
 
 export type FamilyInvitationRow = {
@@ -114,6 +257,25 @@ export type ProfileRow = {
   updated_at: string;
 };
 
+export type PlaidActivityReview = {
+  id: string;
+  item_id: string | null;
+  account_name: string;
+  description: string;
+  kind: 'split_currency' | 'transfer_change';
+  revision: string;
+  state: 'pending' | 'approved' | 'applied' | 'restored';
+  old_amount: number;
+  old_currency: string;
+  old_date: string;
+  bank_amount: number;
+  bank_currency: string;
+  bank_date: string;
+  allocations: { description: string; amount_cents: number; currency: string }[];
+  applied_transaction_id: string | null;
+  can_restore: boolean;
+};
+
 export type PlaidItemRow = {
   id: string;
   household_id: string;
@@ -132,6 +294,60 @@ export type PlaidItemRow = {
   consent_expires_at: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type BankConnection = Omit<PlaidItemRow,
+  'plaid_item_id' | 'transactions_cursor' | 'created_at' | 'updated_at'
+>;
+
+export type ManualAccountRemovalReview = {
+  revision: string;
+  account_updated_at: string;
+  posted_count: number;
+  pending_count: number;
+  hidden_count: number;
+  linked_transfer_count: number;
+  balance_point_count: number;
+  holding_count: number;
+  own_goal_count: number;
+  own_bill_count: number;
+  available_receipts: number;
+  unfinished_receipts: number;
+  receipt_transactions: { transaction_id: string; posted_on: string; description: string; receipt_count: number }[];
+  retained_sales: number;
+  affected_transfer_receipts: number;
+  recovery_window_days?: number | null;
+};
+
+export type RecentManualAccountRemoval = {
+  id: string;
+  name: string;
+  currency: string;
+  removed_at: string;
+  expires_at: string;
+};
+
+export type AccountMergeHistoryEntry = {
+  source_id: string;
+  source_name: string;
+  currency: string;
+  merged_at: string;
+  retained_archived_entries: number;
+  retained_balance_dates: number;
+  kept_account_id: string | null;
+  kept_account_name: string | null;
+  kept_account_status: 'active' | 'hidden' | 'archived' | 'unavailable';
+};
+
+export type ManualAccountRecoveryReview = RecentManualAccountRemoval & {
+  account_revision: string;
+  posted_count: number;
+  pending_count: number;
+  hidden_count: number;
+  split_count: number;
+  balance_point_count: number;
+  account_was_hidden: boolean;
+  included_in_net_worth: boolean;
 };
 
 export type AccountRow = {
@@ -165,6 +381,66 @@ export type AccountRow = {
   updated_at: string;
 };
 
+export type HoldingAssetClass = 'stock' | 'fund' | 'bond' | 'cash' | 'crypto' | 'other';
+
+export type InvestmentHoldingRow = {
+  id: string;
+  account_id: string;
+  create_request_id: string;
+  name: string;
+  ticker: string | null;
+  asset_class: HoldingAssetClass;
+  currency: string;
+  quantity_micros: number;
+  unit_price_micros: number;
+  price_as_of: string;
+  cost_basis_cents: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type InvestmentHoldingPriceRow = {
+  id: string;
+  holding_id: string;
+  price_as_of: string;
+  currency: string;
+  unit_price_micros: number;
+  quantity_micros: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type InvestmentOpenLot = {
+  id: string;
+  purchased_on: string;
+  quantity_micros: number;
+  purchase_cost_cents: number;
+  fees_cents: number;
+};
+
+export type InvestmentOpenLotPosition = Pick<InvestmentHoldingRow,
+  'name' | 'ticker' | 'asset_class' | 'currency' | 'quantity_micros' | 'cost_basis_cents'>;
+
+export type InvestmentOpenLotJournalRow = {
+  holding_id: string;
+  owner_user_id: string;
+  revision: number;
+  reviewed_position: InvestmentOpenLotPosition | null;
+  lots: InvestmentOpenLot[];
+};
+
+export type InvestmentCashFlowRow = {
+  id: string;
+  account_id: string;
+  create_request_id: string;
+  flow_date: string;
+  direction: 'deposit' | 'withdrawal';
+  currency: string;
+  amount_cents: number;
+  created_at: string;
+  updated_at: string;
+};
+
 export type AccountBalanceRow = {
   id: string;
   household_id: string;
@@ -172,6 +448,8 @@ export type AccountBalanceRow = {
   /** ISO date, `YYYY-MM-DD`. */
   date: string;
   balance_cents: number;
+  investment_currency: string | null;
+  balance_currency: string | null;
   created_at: string;
 };
 
@@ -204,6 +482,7 @@ export type CategoryRow = {
 export type MerchantRow = {
   id: string;
   household_id: string;
+  account_id: string | null;
   name: string;
   logo_url: string | null;
   default_category_id: string | null;
@@ -241,12 +520,17 @@ export type TransactionRow = {
   date_overridden: boolean;
   /** True when the user changed Plaid's amount in Mintea. */
   amount_overridden: boolean;
+  /** True when the user chose or cleared a category. */
+  category_overridden: boolean;
+  /** True when the user explicitly marked the transaction reviewed or needing review. */
+  review_overridden: boolean;
   /** True when a user or rule chose the canonical merchant. */
   merchant_overridden: boolean;
   /** Soft-removal tombstone; prevents Plaid sync from resurrecting the row. */
   deleted_at: string | null;
   parent_id: string | null;
   has_splits: boolean;
+  split_position?: number | null;
   transfer_pair_id: string | null;
   plaid_category: Json | null;
   created_at: string;
@@ -259,14 +543,35 @@ export type TransactionTagRow = {
   tag_id: string;
 };
 
+export type ReceiptContentType = 'image/jpeg' | 'image/png' | 'application/pdf';
+
+export type TransactionReceiptRow = {
+  id: string;
+  transaction_id: string;
+  household_id: string;
+  owner_user_id: string;
+  content_type: ReceiptContentType;
+  size_bytes: number;
+  state: 'uploading' | 'available' | 'deleting';
+  created_at: string;
+  description: string | null;
+};
+
 export type TransactionRuleRow = {
   id: string;
   household_id: string;
+  account_id: string | null;
   name: string;
   match_description: string;
   match_description_normalized: string;
+  match_direction: 'any' | 'outflow' | 'inflow';
+  match_min_cents: number | null;
+  match_max_cents: number | null;
+  match_currency: string | null;
   merchant_id: string | null;
   category_id: string | null;
+  tag_id: string | null;
+  flag_for_review: boolean;
   enabled: boolean;
   historical_application_count: number;
   last_applied_at: string | null;
@@ -274,11 +579,46 @@ export type TransactionRuleRow = {
   updated_at: string;
 };
 
+export type TransactionRuleTagSource = {
+  source_revision: string;
+  household_id: string;
+  account_name: string;
+  bank_description: string;
+  rule_id: string | null;
+};
+
 export type TransactionRulePreviewRow = {
   match_description: string;
   matched_transaction_count: number;
   existing_rule_id: string | null;
   existing_rule_enabled: boolean | null;
+};
+
+export type TransactionRuleHistoryPreviewRow = {
+  account_name: string;
+  updated_at: string;
+  matched_transaction_count: number;
+};
+
+export type TransactionRuleHistoryReviewRow = {
+  review_id: string | null;
+  account_name: string;
+  matched_transaction_count: number;
+  over_limit: boolean;
+  expires_at: string | null;
+  samples: {
+    id: string; date: string; description: string; amount_cents: number; currency: string;
+    merchant_name: string | null; category_name: string | null; tag_to_add: string | null;
+    merchant_to_set: string | null; category_to_set: string | null; flag_for_review: boolean;
+  }[];
+};
+
+export type TransactionRuleSuggestion = {
+  account_name: string;
+  transaction_id: string;
+  bank_description: string;
+  observed_count: number;
+  merchant_name: string;
 };
 
 export type TransactionRuleApplyResultRow = {
@@ -304,6 +644,7 @@ export type PropertyDetailsRow = {
   purchase_price_cents: number | null;
   purchase_date: string | null;
   valuation_source: ValuationSource;
+  rentcast_consent_at: string | null;
   last_valuation_cents: number | null;
   last_valuation_low_cents: number | null;
   last_valuation_high_cents: number | null;
@@ -315,9 +656,9 @@ export type PropertyDetailsRow = {
 
 export type NetWorthPointRow = {
   day: string;
-  assets_cents: number;
-  liabilities_cents: number;
-  net_cents: number;
+  assets_cents: number | null;
+  liabilities_cents: number | null;
+  net_cents: number | null;
 };
 
 export type FinancialChartPointRow = {
@@ -329,6 +670,14 @@ export type FinancialChartPointRow = {
   cash_flow_cents: number;
 };
 
+export type BalanceChartCoverage = {
+  eligibleAccounts: number;
+  coveredAccounts: number;
+  recordedAccounts: number;
+  lastRecordedDate: string | null;
+  unverifiedAccounts?: number;
+};
+
 export type AccountMergePreviewRow = {
   source_transaction_count: number;
   overlapping_transaction_count: number;
@@ -336,6 +685,16 @@ export type AccountMergePreviewRow = {
   source_balance_count: number;
   balance_dates_to_copy: number;
   source_item_will_be_empty: boolean;
+};
+
+export type AccountMergeReview = AccountMergePreviewRow & {
+  revision: string;
+  receipts_to_move: number;
+  transfers_to_unlink: number;
+  source_rules: number;
+  source_bills: number;
+  source_savings_links: number;
+  source_alerts: number;
 };
 
 export type TransferCandidateRow = {
@@ -349,6 +708,277 @@ export type TransferCandidateRow = {
   days_apart: number;
 };
 
+export type ReviewedTransferCandidateRow = TransferCandidateRow & {
+  updated_at: string;
+  source_updated_at: string;
+};
+
+export type SavedReportRow = {
+  id: string;
+  owner_user_id: string;
+  household_id: string;
+  name: string;
+  settings: Json;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SavingsContributionRow = {
+  id: string;
+  goal_id: string;
+  amount_cents: number;
+  created_at: string;
+};
+
+export type InvestmentSaleLotAllocation = {
+  lot_id: string;
+  quantity_micros: number;
+  purchase_cost_cents: number;
+  fees_cents: number;
+};
+
+export type InvestmentSaleLotReceipt = {
+  holding_id: string;
+  holding_name: string;
+  holding_ticker: string | null;
+  trade_date: string;
+  security_name: string;
+  ticker: string | null;
+  currency: string;
+  quantity_micros: string;
+  statement_basis_cents: string | null;
+  selected_basis_cents: string;
+  open_quantity_before_micros: string;
+  open_quantity_after_micros: string;
+  open_basis_before_cents: string;
+  open_basis_after_cents: string;
+  status: 'applied' | 'undone' | 'released';
+  applied_at: string;
+  closed_at: string | null;
+  allocations: {
+    lot_id: string;
+    purchased_on: string;
+    original_quantity_micros: string;
+    original_purchase_cost_cents: string;
+    original_fees_cents: string;
+    sold_quantity_micros: string;
+    sold_purchase_cost_cents: string;
+    sold_fees_cents: string;
+  }[];
+  request: {
+    holding_updated_at: string;
+    journal_revision: number;
+    account_updated_at: string;
+    selection: InvestmentSaleLotAllocation[];
+  };
+  applied_journal_revision: number;
+};
+
+export type InvestmentDisposalRow = {
+  id: string;
+  account_id: string;
+  owner_user_id: string;
+  account_name: string;
+  currency: string;
+  trade_date: string;
+  security_name: string;
+  ticker: string | null;
+  quantity_micros: number;
+  gross_proceeds_cents: number;
+  selling_fees_cents: number;
+  cost_basis_cents: number | null;
+  revision: number;
+  voided_at: string | null;
+  created_at: string;
+  updated_at: string;
+  lot_reconciliation: InvestmentSaleLotReceipt | null;
+};
+
+export type SavingsContributionCadence = 'weekly' | 'biweekly' | 'monthly';
+
+export type SavingsContributionPlanRow = {
+  goal_id: string;
+  id: string;
+  cadence: SavingsContributionCadence;
+  amount_cents: number;
+  first_due_on: string;
+  next_due_on: string | null;
+};
+
+export type SavingsContributionPlanEntryRow = {
+  goal_id: string;
+  plan_id: string;
+  due_on: string;
+  amount_cents: number;
+  contribution_id: string | null;
+  resolved_at: string;
+};
+
+type SavingsContributionPlanStatusRow = {
+  id: string | null;
+  cadence: SavingsContributionCadence | null;
+  amount_cents: number | null;
+  first_due_on: string | null;
+  next_due_on: string | null;
+  reporting_date: string;
+  last_resolved_on: string | null;
+  due_count: number;
+  recorded_count: number;
+  linked: boolean;
+};
+
+export type SavingsTransferCandidateRow = {
+  incoming_id: string;
+  outgoing_id: string;
+  source_name: string;
+  incoming_updated_at: string;
+  outgoing_updated_at: string;
+  posted_on: string;
+  amount_cents: number;
+};
+
+export type SavingsTransferReceiptRow = {
+  id: string;
+  posted_on: string;
+  amount_cents: number;
+  status: 'verified' | 'unlinked' | 'account-unavailable' | 'transfer-changed';
+};
+
+export type FamilySavingsGoalSummary = {
+  id: string;
+  name: string;
+  target_cents: number;
+  saved_cents: number;
+  mine: boolean;
+  participants: string[];
+  revision: string;
+};
+
+export type FamilySavingsActivityRow = {
+  id: string;
+  amount_cents: number;
+  recorded_on: string;
+  contributor: string;
+  mine: boolean;
+};
+
+export type SavingsGoalRow = {
+  id: string;
+  owner_user_id: string;
+  household_id: string;
+  create_request_id: string;
+  name: string;
+  target_cents: number;
+  saved_cents: number;
+  monthly_cents: number;
+  target_date: string | null;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SavingsGoalFundingRow = {
+  goal_id: string;
+  account_id: string | null;
+  account_name: string | null;
+  funding_status: 'available' | 'account-unavailable' | 'balance-unavailable';
+  allocated_cents: number | null;
+  observed_on: string | null;
+  balance_basis: 'recorded' | 'cash-available' | null;
+};
+
+export type SavingsFundingAccountRow = {
+  account_id: string;
+  account_name: string;
+  is_shared: boolean;
+  assigned_goal_id: string | null;
+};
+
+export type BudgetMonthCapRow = {
+  household_id: string;
+  month: string;
+  cap_cents: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BudgetTagPlanRow = {
+  id: string;
+  household_id: string;
+  owner_user_id: string;
+  tag_id: string | null;
+  month: string;
+  cap_cents: number;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BillPlanRow = {
+  id: string;
+  household_id: string;
+  user_id: string;
+  account_id: string | null;
+  name: string;
+  amount_cents: number;
+  currency: string;
+  cadence: 'once' | 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'annual';
+  anchor_date: string;
+  month_anchor_day: number | null;
+  state: 'tracked' | 'hidden' | 'dismissed';
+  classification: 'bill' | 'subscription';
+  review_renewal: boolean;
+  reviewed_renewal_date: string | null;
+  cancellation_effective_date: string | null;
+  cancellation_payee_key: string | null;
+  subscription_price_history: { before: string; amount_cents: number }[];
+  source_payment_id: string | null;
+  evidence_ids: string[];
+  card_account_id: string | null;
+  statement_date: string | null;
+  statement_amount_cents: number | null;
+  statement_minimum_cents: number | null;
+  statement_planned_cents: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CardStatementPayment = {
+  bill_id: string;
+  plan_revision: string;
+  occurrence_revision: string | null;
+  payment_id: string;
+  payment_date: string;
+};
+
+export type BillOccurrenceRow = {
+  bill_id: string;
+  nominal_date: string;
+  moved_date: string | null;
+  status: 'expected' | 'paid' | 'skipped';
+  ignored_payment_ids: string[];
+  updated_at: string;
+};
+
+export type FamilyBillSchedule = {
+  name: string;
+  amount_cents: number;
+  currency: string;
+  cadence: BillPlanRow['cadence'];
+};
+
+export type FamilyBillShareOption = FamilyBillSchedule & { id: string; next_due_on: string };
+export type FamilyBillShare = FamilyBillSchedule & {
+  id: string;
+  mine: boolean;
+  plan_id: string | null;
+  next_due_on: string | null;
+  owner_name: string | null;
+  recipient_count: number | null;
+  status: 'shared' | 'needs-review' | 'no-recipients';
+};
+export type FamilyBillSharePreviewRow = Omit<FamilyBillShareOption, 'id'> & { revision: string; recipients: Json };
+
 export type BudgetCategoryPlanRow = {
   id: string;
   household_id: string;
@@ -356,8 +986,48 @@ export type BudgetCategoryPlanRow = {
   /** ISO first day of the month, YYYY-MM-01. */
   month: string;
   planned_cents: number;
+  carry_forward_cents: number;
+  bucket_type: 'fixed' | 'flexible';
   created_at: string;
   updated_at: string;
+};
+
+export type BudgetIrregularCadence = 'quarterly' | 'half-yearly' | 'annual';
+
+export type BudgetIrregularTargetRow = {
+  id: string;
+  household_id: string;
+  category_id: string;
+  start_month: string;
+  due_month: string;
+  due_date: string | null;
+  target_cents: number;
+  opening_cents: number;
+  series_id: string | null;
+  repeat_cadence: BudgetIrregularCadence | null;
+  cycle_number: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BudgetIrregularFundingKind = 'check' | 'correction';
+
+export type BudgetIrregularFundingRow = {
+  id: string;
+  owner_user_id: string;
+  household_id: string;
+  target_id: string;
+  target_label: string;
+  target_cents: number;
+  target_due_on: string;
+  target_revision: string;
+  position: number;
+  previous_entry_id: string | null;
+  request_id: string;
+  recorded_on: string;
+  balance_cents: number;
+  kind: BudgetIrregularFundingKind;
+  created_at: string;
 };
 
 export type NotificationStateRow = {
@@ -368,6 +1038,7 @@ export type NotificationStateRow = {
   notification_id: string | null;
   read_at: string | null;
   dismissed_until: string | null;
+  dismissed_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -386,6 +1057,7 @@ export type NotificationRow = {
   action_label: string;
   href: string;
   payload: Json;
+  weekly_review_week: string | null;
   version: number;
   occurred_at: string;
   resolved_at: string | null;
@@ -405,15 +1077,38 @@ export type NotificationDeliveryRow = {
   attempts: number;
   available_at: string;
   sent_at: string | null;
+  weekly_first_handoff_at: string | null;
   last_error: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type AccountAlertRuleRow = {
+  account_id: string;
+  user_id: string;
+  currency: string;
+  low_balance_cents: number | null;
+  large_transaction_cents: number | null;
+};
+
+export type CurrentAccountAlert = {
+  kind: 'low-balance' | 'large-transaction';
+  source_id: string;
+};
+
+export type CurrentAccountAlertDetail = CurrentAccountAlert & {
+  account_name: string;
+  amount_cents: number;
+  threshold_cents: number;
+  currency: string;
+  observed_on: string | null;
 };
 
 export type NotificationPreferenceRow = {
   user_id: string;
   notification_kind: string;
   email_enabled: boolean;
+  in_app_enabled: boolean;
   quiet_hours_start: string | null;
   quiet_hours_end: string | null;
   timezone: string;
@@ -428,9 +1123,9 @@ export type Database = {
     Tables: {
       households: TableDef<
         HouseholdRow,
-        'id' | 'name' | 'timezone' | 'created_at'
+        'id' | 'name' | 'timezone' | 'default_currency' | 'created_at' | 'initial_timezone_pending'
       >;
-      household_members: TableDef<HouseholdMemberRow, 'role' | 'created_at'>;
+      household_members: TableDef<HouseholdMemberRow, 'role' | 'created_at' | 'membership_token'>;
       family_invitations: TableDef<
         FamilyInvitationRow,
         | 'id'
@@ -487,7 +1182,11 @@ export type Database = {
         | 'merged_by_user_id'
         | Timestamps
       >;
-      account_balances: TableDef<AccountBalanceRow, 'id' | 'created_at'>;
+      investment_holdings: TableDef<InvestmentHoldingRow, 'id' | 'currency' | Timestamps>;
+      investment_holding_prices: TableDef<InvestmentHoldingPriceRow, 'id' | 'quantity_micros' | Timestamps>;
+      investment_open_lot_journals: TableDef<InvestmentOpenLotJournalRow, never>;
+      investment_cash_flows: TableDef<InvestmentCashFlowRow, 'id' | Timestamps>;
+      account_balances: TableDef<AccountBalanceRow, 'id' | 'created_at' | 'investment_currency' | 'balance_currency'>;
       category_groups: TableDef<
         CategoryGroupRow,
         'id' | 'type' | 'display_order' | 'is_system' | 'created_at'
@@ -506,7 +1205,7 @@ export type Database = {
       >;
       merchants: TableDef<
         MerchantRow,
-        'id' | 'logo_url' | 'default_category_id' | 'created_at'
+        'id' | 'account_id' | 'logo_url' | 'default_category_id' | 'created_at'
       >;
       tags: TableDef<TagRow, 'id' | 'color' | 'created_at'>;
       transactions: TableDef<
@@ -524,6 +1223,8 @@ export type Database = {
         | 'needs_review'
         | 'date_overridden'
         | 'amount_overridden'
+        | 'category_overridden'
+        | 'review_overridden'
         | 'merchant_overridden'
         | 'deleted_at'
         | 'parent_id'
@@ -533,25 +1234,53 @@ export type Database = {
         | Timestamps
       >;
       transaction_tags: TableDef<TransactionTagRow>;
+      family_transaction_attributions: TableDef<FamilyTransactionAttributionRow, 'member_user_id' | 'revision'>;
+      family_transaction_review_assignments: TableDef<FamilyTransactionReviewRow, 'reviewer_user_id' | 'revision'>;
+      transaction_receipts: TableDef<TransactionReceiptRow & {
+        legacy_primary: boolean; upload_request_id: string | null;
+      }, 'id' | 'state' | 'created_at' | 'description' | 'legacy_primary' | 'upload_request_id'>;
       transaction_rules: TableDef<
         TransactionRuleRow,
         | 'id'
         | 'enabled'
+        | 'match_direction'
+        | 'match_min_cents'
+        | 'match_max_cents'
+        | 'match_currency'
+        | 'tag_id'
+        | 'flag_for_review'
         | 'historical_application_count'
         | 'last_applied_at'
         | Timestamps
       >;
+      saved_reports: TableDef<SavedReportRow, 'id' | Timestamps>;
+      savings_goals: TableDef<SavingsGoalRow, 'id' | 'revision' | Timestamps>;
+      investment_disposals: TableDef<InvestmentDisposalRow, 'revision' | 'voided_at' | 'lot_reconciliation' | Timestamps>;
+      savings_contribution_plans: TableDef<SavingsContributionPlanRow, 'id' | 'next_due_on'>;
+      savings_contribution_plan_entries: TableDef<SavingsContributionPlanEntryRow, 'contribution_id' | 'resolved_at'>;
+      recurring_bill_plans: TableDef<
+        BillPlanRow,
+        'id' | 'state' | 'account_id' | 'source_payment_id' | 'evidence_ids' | 'month_anchor_day'
+        | 'classification' | 'review_renewal' | 'reviewed_renewal_date' | 'cancellation_effective_date' | 'cancellation_payee_key'
+        | 'subscription_price_history'
+        | 'card_account_id' | 'statement_date' | 'statement_amount_cents' | 'statement_minimum_cents' | 'statement_planned_cents' | Timestamps
+      >;
+      recurring_bill_occurrences: TableDef<BillOccurrenceRow, 'moved_date' | 'updated_at' | 'status' | 'ignored_payment_ids'>;
       budget_category_plans: TableDef<
         BudgetCategoryPlanRow,
-        'id' | 'created_at' | 'updated_at'
+        'id' | 'carry_forward_cents' | 'bucket_type' | 'created_at' | 'updated_at'
       >;
+      budget_irregular_targets: TableDef<BudgetIrregularTargetRow, 'id' | 'opening_cents' | 'due_date' | 'series_id' | 'repeat_cadence' | 'cycle_number' | Timestamps>;
+      budget_irregular_funding_checks: TableDef<BudgetIrregularFundingRow, 'id' | 'created_at'>;
+      budget_month_caps: TableDef<BudgetMonthCapRow, Timestamps>;
+      budget_tag_plans: TableDef<BudgetTagPlanRow, 'id' | 'tag_id' | 'revision' | Timestamps>;
       notification_states: TableDef<
         NotificationStateRow,
-        'id' | 'notification_id' | 'created_at' | 'updated_at'
+        'id' | 'notification_id' | 'dismissed_at' | 'created_at' | 'updated_at'
       >;
       notifications: TableDef<
         NotificationRow,
-        'id' | 'version' | 'payload' | 'occurred_at' | 'resolved_at' | 'created_at' | 'updated_at'
+        'id' | 'version' | 'payload' | 'weekly_review_week' | 'occurred_at' | 'resolved_at' | 'created_at' | 'updated_at'
       >;
       notification_deliveries: TableDef<
         NotificationDeliveryRow,
@@ -562,6 +1291,7 @@ export type Database = {
         | 'attempts'
         | 'available_at'
         | 'sent_at'
+        | 'weekly_first_handoff_at'
         | 'last_error'
         | 'created_at'
         | 'updated_at'
@@ -571,10 +1301,12 @@ export type Database = {
         | 'created_at'
         | 'updated_at'
         | 'email_enabled'
+        | 'in_app_enabled'
         | 'quiet_hours_start'
         | 'quiet_hours_end'
         | 'timezone'
       >;
+      account_alert_rules: TableDef<AccountAlertRuleRow, 'low_balance_cents' | 'large_transaction_cents'>;
       notification_email_suppressions: TableDef<
         { email: string; reason: string; source: string; created_at: string },
         'source' | 'created_at'
@@ -593,6 +1325,7 @@ export type Database = {
         | 'square_footage'
         | 'purchase_price_cents'
         | 'purchase_date'
+        | 'rentcast_consent_at'
         | 'valuation_source'
         | 'last_valuation_cents'
         | 'last_valuation_low_cents'
@@ -604,13 +1337,192 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      read_reference_rates: {
+        Args: { p_as_of: string };
+        Returns: { published_on: string; source: string; base_currency: string; rates: Json }[];
+      };
+      read_historical_currency_balances: {
+        Args: { p_viewer_id: string; p_household_id: string; p_start: string; p_end: string };
+        Returns: Json;
+      };
+      save_budget_tag_plan: {
+        Args: { p_household_id: string; p_tag_id: string; p_month: string; p_cap_cents: number;
+          p_expected_id: string | null; p_expected_revision: number | null };
+        Returns: BudgetTagPlanRow;
+      };
+      remove_budget_tag_plan: {
+        Args: { p_household_id: string; p_id: string; p_expected_revision: number };
+        Returns: undefined;
+      };
+      save_investment_holding_price: {
+        Args: {
+          p_holding_id: string;
+          p_price_as_of: string;
+          p_unit_price_micros: number;
+          p_quantity_micros?: number;
+          p_expected_updated_at?: string;
+        };
+        Returns: InvestmentHoldingPriceRow[];
+      };
+      import_investment_holdings: {
+        Args: { p_account_id: string; p_currency: string; p_rows: Json; p_revision?: string; p_request_id?: string };
+        Returns: Json;
+      };
+      save_investment_open_lots: {
+        Args: { p_household_id: string; p_holding_id: string; p_expected_holding_updated_at: string; p_expected_revision: number; p_lots: Json };
+        Returns: InvestmentOpenLotJournalRow[];
+      };
+      read_plaid_activity_reviews: {
+        Args: Record<string, never>;
+        Returns: PlaidActivityReview[];
+      };
+      read_plaid_activity_review_page: {
+        Args: { p_after_id: string | null; p_limit: number };
+        Returns: (PlaidActivityReview & { created_at: string })[];
+      };
+      read_archive_receipt_metadata: {
+        Args: { p_household_id: string; p_after_id: string | null; p_limit: number };
+        Returns: Pick<TransactionReceiptRow, 'id' | 'transaction_id' | 'content_type' | 'size_bytes' | 'description' | 'created_at'>[];
+      };
+      set_plaid_activity_review_approval: {
+        Args: { p_review_id: string; p_expected_revision: string; p_approve: boolean };
+        Returns: undefined;
+      };
+      restore_plaid_activity_allocations: {
+        Args: { p_review_id: string; p_expected_revision: string };
+        Returns: undefined;
+      };
+      get_plaid_disconnect_progress: {
+        Args: Record<string, never>;
+        Returns: { item_id: string; mode: 'keep' | 'remove' }[];
+      };
+      get_visible_bank_connections: {
+        Args: Record<string, never>;
+        Returns: BankConnection[];
+      };
+      read_my_family_sharing_history: {
+        Args: { p_household_id: string; p_before_at?: string; p_before_id?: string };
+        Returns: FamilySharingHistoryRow[];
+      };
+      preview_family_exit: {
+        Args: { p_household_id: string };
+        Returns: FamilyExitReview[];
+      };
+      commit_family_exit: {
+        Args: { p_household_id: string; p_revision: string };
+        Returns: { household_id: string }[];
+      };
+      read_family_separation_review: {
+        Args: { p_household_id: string };
+        Returns: FamilySeparationReview[];
+      };
+      preview_family_account_visibility: {
+        Args: { p_household_id: string; p_account_ids: string[] };
+        Returns: FamilyAccountImpactRow[];
+      };
+      apply_family_account_visibility: {
+        Args: { p_household_id: string; p_audience_key: string; p_changes: Json };
+        Returns: { account_id: string; visibility: AccountVisibility; updated_at: string }[];
+      };
+      current_account_alerts: { Args: Record<string, never>; Returns: CurrentAccountAlert[] };
+      current_account_alert_details: { Args: Record<string, never>; Returns: CurrentAccountAlertDetail[] };
+      reserve_native_push_device: {
+        Args: { p_id: string; p_installation_id: string; p_project_id: string; p_proof: string };
+        Returns: boolean;
+      };
+      activate_native_push_device: { Args: { p_id: string; p_token: string }; Returns: boolean };
+      renew_native_push_device: { Args: { p_id: string }; Returns: boolean };
+      open_native_push_delivery: {
+        Args: { p_id: string; p_device_id: string };
+        Returns: 'alerts' | 'review' | null;
+      };
+      set_weekly_review_preference: {
+        Args: { p_in_app_enabled: boolean | null; p_email_enabled: boolean | null };
+        Returns: undefined;
+      };
+      refresh_my_weekly_review_notification: {
+        Args: Record<string, never>;
+        Returns: undefined;
+      };
+      confirm_bill_reminder_candidates: {
+        Args: { p_candidates: Json };
+        Returns: { plan_id: string; nominal_date: string; due_date: string }[];
+      };
       delete_category_group: {
         Args: { p_group_id: string; p_move_to_group_id?: string | null };
+        Returns: number;
+      };
+      delete_category_with_reassignment: {
+        Args: { p_category_id: string; p_expected_updated_at: string; p_reassign_to: string | null };
+        Returns: undefined;
+      };
+      delete_reviewed_category_group: {
+        Args: { p_group_id: string; p_move_to_group_id: string | null; p_expected_name: string; p_expected_type: CategoryType; p_expected_count: number };
         Returns: number;
       };
       reorder_category_groups: {
         Args: { p_group_ids: string[] };
         Returns: number;
+      };
+      save_reviewed_bill_occurrence: {
+        Args: {
+          p_bill_id: string;
+          p_plan_revision: string;
+          p_nominal_date: string;
+          p_occurrence_revision: string | null;
+          p_status: BillOccurrenceRow['status'];
+          p_moved_date: string | null;
+          p_ignored_payment_ids: string[];
+        };
+        Returns: boolean;
+      };
+      adopt_manual_subscription_price: {
+        Args: {
+          p_household_id: string;
+          p_bill_id: string;
+          p_plan_revision: string;
+          p_nominal_date: string;
+          p_due_date: string;
+          p_reporting_date: string;
+          p_payment_id: string;
+          p_payment_date: string;
+          p_amount_cents: number;
+        };
+        Returns: boolean;
+      };
+      list_family_bill_share_options: {
+        Args: { p_household_id: string };
+        Returns: FamilyBillShareOption[];
+      };
+      preview_family_bill_share: {
+        Args: { p_household_id: string; p_plan_id: string };
+        Returns: FamilyBillSharePreviewRow[];
+      };
+      publish_family_bill_share: {
+        Args: { p_household_id: string; p_plan_id: string; p_revision: string; p_recipients: Json };
+        Returns: string;
+      };
+      list_family_bill_shares: {
+        Args: { p_household_id: string };
+        Returns: FamilyBillShare[];
+      };
+      withdraw_family_bill_share: {
+        Args: { p_household_id: string; p_share_id: string };
+        Returns: boolean;
+      };
+      dismiss_family_bill_share: {
+        Args: { p_household_id: string; p_share_id: string };
+        Returns: boolean;
+      };
+      save_reviewed_card_statement: {
+        Args: { p_household_id: string; p_card_id: string; p_payment_id: string; p_currency: string;
+          p_statement_date: string; p_due_date: string; p_statement_cents: number; p_minimum_cents: number;
+          p_planned_cents: number | null; p_plan_id: string | null; p_plan_revision: string | null };
+        Returns: string;
+      };
+      read_card_statement_payment_matches: {
+        Args: { p_household_id: string };
+        Returns: CardStatementPayment[];
       };
       tag_usage_counts: {
         Args: Record<string, never>;
@@ -619,6 +1531,139 @@ export type Database = {
       set_transaction_tags: {
         Args: { p_transaction_id: string; p_tag_ids: string[] };
         Returns: void;
+      };
+      apply_ledger_bulk_action: {
+        Args: {
+          p_action: string;
+          p_rows: Json;
+          p_expected_hidden: boolean;
+          p_reference_id?: string;
+        };
+        Returns: import('../domain/transactionList').LedgerBulkResult;
+      };
+      list_activity_saved_searches: {
+        Args: { p_household_id: string; p_include_query?: boolean };
+        Returns: Json;
+      };
+      open_activity_saved_search: {
+        Args: { p_household_id: string; p_id: string; p_revision: string };
+        Returns: Json;
+      };
+      save_activity_saved_search: {
+        Args: { p_household_id: string; p_name: string; p_settings: Json; p_id?: string; p_revision?: string };
+        Returns: string;
+      };
+      remove_activity_saved_search: {
+        Args: { p_household_id: string; p_id: string; p_revision: string };
+        Returns: void;
+      };
+      read_saved_activity_transaction_page: {
+        Args: { p_household_id: string; p_id: string; p_revision: string; p_limit: number; p_before_date?: string; p_before_id?: string };
+        Returns: TransactionRow[];
+      };
+      apply_reversible_ledger_bulk_action: Database['public']['Functions']['apply_ledger_bulk_action'];
+      undo_ledger_bulk_change: {
+        Args: { p_undo_id: string };
+        Returns: import('../domain/transactionList').LedgerBulkResult;
+      };
+      apply_ledger_merchant_change: {
+        Args: { p_account_id: string; p_rows: Json; p_clear: boolean; p_merchant_id?: string; p_merchant_name?: string };
+        Returns: { changed: number; unchanged: number; undo_id?: string | null };
+      };
+      create_budget_irregular_repeat: {
+        Args: {
+          p_household_id: string; p_category_id: string; p_request_id: string; p_cadence: BudgetIrregularCadence;
+          p_cycle_count: number; p_start: string; p_due: string; p_target_cents: number; p_opening_cents: number;
+        };
+        Returns: string;
+      };
+      apply_budget_irregular_repeat_change: {
+        Args: { p_household_id: string; p_series_id: string; p_expected_cycles: Json; p_target_cents: number | null };
+        Returns: number;
+      };
+      set_budget_irregular_due_date: {
+        Args: { p_household_id: string; p_target_id: string; p_expected_target_updated_at: string; p_due_date: string | null };
+        Returns: string;
+      };
+      current_irregular_budget_reminders: {
+        Args: { p_household_id: string; p_viewer_id: string };
+        Returns: { target_id: string; category_id: string; category_name: string; due_on: string; exact_day: boolean; kind: string }[];
+      };
+      record_budget_irregular_funding: {
+        Args: { p_household_id: string; p_target_id: string; p_expected_target_updated_at: string; p_previous_entry_id: string | null;
+          p_request_id: string; p_recorded_on: string; p_balance_cents: number; p_kind: BudgetIrregularFundingKind };
+        Returns: string;
+      };
+      apply_budget_history_reset: {
+        Args: { p_household_id: string; p_month: string; p_family_accounts: string[]; p_rows: Json; p_source_revision: string };
+        Returns: number;
+      };
+      read_budget_source_revision: {
+        Args: { p_household_id: string; p_start: string; p_end: string };
+        Returns: string;
+      };
+      read_weekly_budget_review_revision: {
+        Args: { p_household_id: string; p_month: string };
+        Returns: { revision: string | null; reporting_day: string; viewer_id: string }[];
+      };
+      apply_reviewed_weekly_budget_cap: {
+        Args: { p_household_id: string; p_month: string; p_cap_cents: number; p_review_revision: string;
+          p_expected_cap_cents: number | null; p_expected_cap_updated_at: string | null };
+        Returns: undefined;
+      };
+      apply_reviewed_budget_copy: {
+        Args: { p_household_id: string; p_month: string; p_rows: Json; p_source_revision: string | null };
+        Returns: number;
+      };
+      publish_family_report_view: {
+        Args: { p_household_id: string; p_name: string; p_period: Json; p_grouping: string; p_currency: string;
+          p_accounts: string[]; p_categories: string[]; p_tags: string[]; p_recipients: Json };
+        Returns: string;
+      };
+      list_family_savings_goals: {
+        Args: { p_household_id: string };
+        Returns: FamilySavingsGoalSummary[];
+      };
+      create_family_savings_goal: {
+        Args: { p_household_id: string; p_request_id: string; p_name: string; p_target_cents: number; p_recipients: Json };
+        Returns: string;
+      };
+      update_family_savings_goal: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: string;
+          p_name: string | null; p_target_cents: number | null; p_stop_sharing: boolean };
+        Returns: boolean;
+      };
+      leave_family_savings_goal: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: string };
+        Returns: boolean;
+      };
+      record_family_savings_contribution: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: string; p_request_id: string; p_amount_cents: number };
+        Returns: string;
+      };
+      remove_family_savings_contribution: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: string; p_entry_id: string };
+        Returns: boolean;
+      };
+      list_family_savings_activity: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: string; p_before_id: string | null };
+        Returns: FamilySavingsActivityRow[];
+      };
+      list_family_report_recipients: {
+        Args: { p_household_id: string };
+        Returns: { user_id: string; membership_token: string; display_name: string | null; email: string | null }[];
+      };
+      list_family_report_views: {
+        Args: { p_household_id: string; p_report_id?: string };
+        Returns: { id: string; name: string; mine: boolean; settings: Json }[];
+      };
+      withdraw_family_report_view: {
+        Args: { p_household_id: string; p_report_id: string };
+        Returns: boolean;
+      };
+      undo_ledger_merchant_change: {
+        Args: { p_undo_id: string };
+        Returns: number;
       };
       bulk_tag_transactions: {
         Args: {
@@ -629,13 +1674,126 @@ export type Database = {
         /** Number of transactions actually changed. */
         Returns: number;
       };
+      save_savings_goal: {
+        Args: {
+          p_goal_id: string | null;
+          p_revision: number | null;
+          p_request_id: string;
+          p_name: string;
+          p_target_cents: number;
+          p_saved_cents: number;
+          p_monthly_cents: number;
+          p_target_date: string | null;
+        };
+        Returns: SavingsGoalRow[];
+      };
+      list_savings_contributions: {
+        Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
+        Returns: SavingsContributionRow[];
+      };
+      list_investment_disposals: {
+        Args: { p_household_id: string; p_account_id: string | null; p_after_id: string | null; p_limit: number };
+        Returns: InvestmentDisposalRow[];
+      };
+      save_investment_disposal: {
+        Args: {
+          p_household_id: string; p_account_id: string; p_account_updated_at: string; p_id: string; p_revision: number;
+          p_currency: string; p_trade_date: string; p_security_name: string; p_ticker: string | null;
+          p_quantity_micros: number; p_gross_proceeds_cents: number; p_selling_fees_cents: number;
+          p_cost_basis_cents: number | null; p_void: boolean;
+        };
+        Returns: InvestmentDisposalRow[];
+      };
+      reconcile_investment_sale_lots: {
+        Args: {
+          p_household_id: string; p_account_id: string; p_account_updated_at: string;
+          p_sale_id: string; p_sale_revision: number; p_action: 'apply' | 'undo' | 'release';
+          p_holding_id: string | null; p_holding_updated_at: string | null;
+          p_journal_revision: number | null; p_allocations: Json | null;
+        };
+        Returns: InvestmentDisposalRow[];
+      };
+      read_savings_contribution_plan: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: number };
+        Returns: SavingsContributionPlanStatusRow[];
+      };
+      save_savings_contribution_plan: {
+        Args: {
+          p_household_id: string; p_goal_id: string; p_revision: number;
+          p_cadence: SavingsContributionCadence | null; p_amount_cents: number | null; p_first_due_on: string | null;
+        };
+        Returns: undefined;
+      };
+      resolve_savings_contribution_plan_occurrence: {
+        Args: {
+          p_household_id: string; p_goal_id: string; p_revision: number;
+          p_plan_id: string; p_due_on: string; p_amount_cents: number; p_record: boolean;
+        };
+        Returns: boolean;
+      };
+      list_savings_transfer_candidates: {
+        Args: {
+          p_household_id: string; p_goal_id: string; p_revision: number; p_before_date: string | null; p_before_id: string | null; p_limit: number;
+        };
+        Returns: SavingsTransferCandidateRow[];
+      };
+      list_savings_transfer_receipts: {
+        Args: {
+          p_household_id: string; p_goal_id: string; p_revision: number; p_before_date: string | null; p_before_id: string | null; p_limit: number;
+          p_start?: string; p_end?: string;
+        };
+        Returns: SavingsTransferReceiptRow[];
+      };
+      record_savings_transfer_receipt: {
+        Args: {
+          p_household_id: string; p_goal_id: string; p_revision: number; p_incoming_id: string; p_outgoing_id: string;
+          p_incoming_updated_at: string; p_outgoing_updated_at: string; p_posted_on: string; p_amount_cents: number;
+        };
+        Returns: string;
+      };
+      remove_savings_transfer_receipt: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: number; p_receipt_id: string };
+        Returns: void;
+      };
+      record_savings_goal_contribution: {
+        Args: { p_goal_id: string; p_amount_cents: number; p_request_id: string };
+        Returns: SavingsGoalRow[];
+      };
+      delete_savings_goal: {
+        Args: { p_goal_id: string; p_revision: number };
+        Returns: void;
+      };
+      list_savings_funding_accounts: { Args: Record<string, never>; Returns: SavingsFundingAccountRow[] };
+      get_savings_goal_funding: { Args: Record<string, never>; Returns: SavingsGoalFundingRow[] };
+      set_savings_goal_funding: {
+        Args: { p_goal_id: string; p_revision: number; p_account_id: string | null };
+        Returns: void;
+      };
       financial_chart_series: {
-        Args: { p_start: string; p_end: string };
+        Args: { p_start: string; p_end: string; p_currency?: string };
         Returns: FinancialChartPointRow[];
       };
+      read_balance_change_evidence: {
+        Args: { p_viewer_id: string; p_household_id: string; p_currency: string; p_metric: string; p_start: string; p_end: string };
+        Returns: Json;
+      };
+      financial_chart_series_with_coverage: {
+        Args: { p_start: string; p_end: string; p_currency: string };
+        Returns: (FinancialChartPointRow & {
+          balance_coverage: Record<'netWorth' | 'assets' | 'cash' | 'liabilities', BalanceChartCoverage> | null;
+        })[];
+      };
       net_worth_series: {
-        Args: { p_start: string; p_end: string };
+        Args: { p_start: string; p_end: string; p_currency?: string };
         Returns: NetWorthPointRow[];
+      };
+      list_transaction_receipts: {
+        Args: { p_transaction_id: string };
+        Returns: TransactionReceiptRow[];
+      };
+      set_transaction_receipt_description: {
+        Args: { p_receipt_id: string; p_description: string | null; p_expected_description: string | null };
+        Returns: undefined;
       };
       account_merge_preview: {
         Args: {
@@ -644,16 +1802,38 @@ export type Database = {
         };
         Returns: AccountMergePreviewRow[];
       };
+      review_duplicate_account_merge: {
+        Args: { p_source_account_id: string; p_destination_account_id: string };
+        Returns: AccountMergeReview;
+      };
+      read_owned_merge_history: {
+        Args: { p_household_id: string; p_before_at?: string; p_before_id?: string };
+        Returns: AccountMergeHistoryEntry[];
+      };
+      pending_merge_disconnects: {
+        Args: Record<string, never>;
+        Returns: { item_id: string; institution_name: string | null }[];
+      };
       merge_duplicate_accounts: {
         Args: {
           p_source_account_id: string;
           p_destination_account_id: string;
+          p_review?: AccountMergeReview;
+          p_disconnect_item_id?: string;
         };
         Returns: AccountMergePreviewRow[];
       };
       transfer_candidates: {
         Args: { p_transaction_id: string };
         Returns: TransferCandidateRow[];
+      };
+      reviewed_transfer_candidates: {
+        Args: { p_transaction_id: string };
+        Returns: ReviewedTransferCandidateRow[];
+      };
+      apply_reviewed_transaction_action: {
+        Args: { p_action: 'remove' | 'match' | 'unlink'; p_transaction_id: string; p_expected_rows: Json; p_counterpart_id?: string };
+        Returns: undefined;
       };
       link_transfer_pair: {
         Args: { p_transaction_id: string; p_counterpart_id: string };
@@ -662,6 +1842,72 @@ export type Database = {
       unlink_transfer_pair: {
         Args: { p_transaction_id: string };
         Returns: undefined;
+      };
+      transaction_merchant_options: {
+        Args: { p_transaction_id: string };
+        Returns: MerchantRow[];
+      };
+      merchant_for_transaction: {
+        Args: { p_transaction_id: string; p_name: string; p_shared_merchant_id?: string };
+        Returns: MerchantRow[];
+      };
+      transaction_rule_history_preview: {
+        Args: { p_rule_id: string };
+        Returns: TransactionRuleHistoryPreviewRow[];
+      };
+      transaction_rule_tag_source: {
+        Args: { p_transaction_id: string };
+        Returns: TransactionRuleTagSource[];
+      };
+      create_transaction_rule_tag: {
+        Args: { p_transaction_id: string; p_source_revision: string; p_tag_id: string };
+        Returns: string;
+      };
+      create_transaction_rule_from_source: {
+        Args: { p_transaction_id: string; p_source_revision: string; p_tag_id: string | null; p_flag_for_review: boolean };
+        Returns: string;
+      };
+      update_transaction_rule_tag: {
+        Args: { p_rule_id: string; p_expected_updated_at: string; p_tag_id: string | null };
+        Returns: TransactionRuleRow[];
+      };
+      update_transaction_rule_conditions: {
+        Args: {
+          p_rule_id: string; p_expected_updated_at: string; p_direction: TransactionRuleRow['match_direction'];
+          p_min_cents: number | null; p_max_cents: number | null; p_currency: string | null;
+        };
+        Returns: TransactionRuleRow[];
+      };
+      update_transaction_rule_settings: {
+        Args: {
+          p_rule_id: string; p_expected_updated_at: string; p_direction: TransactionRuleRow['match_direction'];
+          p_min_cents: number | null; p_max_cents: number | null; p_currency: string | null; p_flag_for_review: boolean;
+        };
+        Returns: TransactionRuleRow[];
+      };
+      apply_reviewed_transaction_rule_action: {
+        Args: { p_rule_id: string; p_expected_updated_at: string; p_action: 'enable' | 'disable' | 'delete' };
+        Returns: TransactionRuleRow[];
+      };
+      review_transaction_rule_history: {
+        Args: { p_rule_id: string; p_from?: string; p_through?: string };
+        Returns: TransactionRuleHistoryReviewRow[];
+      };
+      review_transaction_rule_history_v2: {
+        Args: { p_rule_id: string; p_expected_updated_at: string; p_from?: string; p_through?: string };
+        Returns: TransactionRuleHistoryReviewRow[];
+      };
+      apply_reviewed_transaction_rule_history: {
+        Args: { p_rule_id: string; p_review_id: string };
+        Returns: number;
+      };
+      transaction_rule_suggestions: {
+        Args: Record<PropertyKey, never>;
+        Returns: TransactionRuleSuggestion[];
+      };
+      apply_transaction_rule_history: {
+        Args: { p_rule_id: string; p_expected_updated_at: string; p_expected_count: number };
+        Returns: number;
       };
       transaction_rule_preview: {
         Args: { p_transaction_id: string };
@@ -676,17 +1922,286 @@ export type Database = {
         };
         Returns: TransactionRuleApplyResultRow[];
       };
+      create_manual_account: {
+        Args: {
+          p_household_id: string;
+          p_request_id: string;
+          p_name: string;
+          p_type: AccountType;
+          p_is_asset: boolean;
+          p_balance_cents: number;
+          p_currency: string;
+          p_visibility: AccountVisibility;
+          p_subtype?: string;
+        };
+        Returns: AccountRow[];
+      };
+      create_manual_account_in_currency: {
+        Args: Database['public']['Functions']['create_manual_account']['Args'] & {
+          p_expected_default_currency: string; p_expected_readers?: string[];
+        };
+        Returns: AccountRow[];
+      };
+      save_manual_account: {
+        Args: { p_account_id: string; p_expected_updated_at: string; p_name?: string; p_balance_cents?: number };
+        Returns: AccountRow[];
+      };
+      create_property_account: {
+        Args: { p_household_id: string; p_request_id: string; p_details: Json; p_expected_readers?: string[] };
+        Returns: { account: AccountRow; property: PropertyDetailsRow }[];
+      };
+      save_manual_property_value: {
+        Args: { p_household_id: string; p_account_id: string; p_value_cents: number; p_expected_updated_at?: string };
+        Returns: undefined;
+      };
+      disable_property_auto_valuation: {
+        Args: { p_household_id: string; p_account_id: string };
+        Returns: undefined;
+      };
+      capture_manual_transaction: {
+        Args: {
+          p_household_id: string;
+          p_request_id: string;
+          p_kind: 'expense' | 'income' | 'transfer';
+          p_account_id: string;
+          p_currency: string;
+          p_date: string;
+          p_amount_cents: number;
+          p_description: string;
+          p_notes?: string;
+          p_category_id?: string;
+          p_tag_ids?: string[];
+          p_transfer_account_id?: string;
+        };
+        Returns: { transaction_id: string; counterpart_id: string | null }[];
+      };
+      save_manual_balance_history: {
+        Args: { p_account_id: string; p_currency: string; p_entries: Json };
+        Returns: { added: number; corrected: number }[];
+      };
       soft_delete_account: {
         Args: { p_account_id: string };
         Returns: undefined;
+      };
+      preview_manual_account_removal: {
+        Args: { p_account_id: string };
+        Returns: ManualAccountRemovalReview[];
+      };
+      remove_reviewed_manual_account: {
+        Args: { p_account_id: string; p_revision: string };
+        Returns: undefined;
+      };
+      preview_manual_account_removal_v2: {
+        Args: { p_account_id: string };
+        Returns: ManualAccountRemovalReview[];
+      };
+      remove_reviewed_manual_account_v2: {
+        Args: { p_account_id: string; p_revision: string };
+        Returns: undefined;
+      };
+      recent_manual_account_removals: {
+        Args: { p_before_at?: string; p_before_id?: string };
+        Returns: RecentManualAccountRemoval[];
+      };
+      preview_manual_account_recovery: {
+        Args: { p_id: string };
+        Returns: ManualAccountRecoveryReview[];
+      };
+      restore_reviewed_manual_account: {
+        Args: { p_id: string; p_account_revision: string };
+        Returns: string;
+      };
+      remove_plaid_account: {
+        Args: { p_account_id: string; p_expected_item_id: string };
+        Returns: 'removed' | 'requires-disconnect';
+      };
+      replace_transaction_splits: {
+        Args: { p_transaction_id: string; p_parts: Json };
+        Returns: TransactionRow[];
+      };
+      import_csv_transactions: {
+        Args: { p_account_id: string; p_currency: string; p_rows: Json; p_approved_lines?: number[] };
+        Returns: { new_lines: number[]; inserted_count: number; preview_changed: boolean }[];
+      };
+      import_reviewed_csv_transactions: {
+        Args: {
+          p_account_id: string;
+          p_currency: string;
+          p_rows: Json;
+          p_approved_lines?: number[];
+          p_reviewed_possible_lines?: number[];
+          p_override_lines?: number[];
+        };
+        Returns: {
+          new_lines: number[];
+          exact_match_lines: number[];
+          possible_match_lines: number[];
+          inserted_count: number;
+          preview_changed: boolean;
+        }[];
+      };
+      import_reviewed_csv_transactions_v2: {
+        Args: {
+          p_account_id: string;
+          p_currency: string;
+          p_rows: Json;
+          p_approved_lines?: number[];
+          p_reviewed_possible_lines?: number[];
+          p_reviewed_pending_lines?: number[];
+          p_override_lines?: number[];
+        };
+        Returns: {
+          new_lines: number[];
+          exact_match_lines: number[];
+          possible_match_lines: number[];
+          pending_match_lines: number[];
+          inserted_count: number;
+          preview_changed: boolean;
+        }[];
+      };
+      import_reviewed_csv_transactions_v3: {
+        Args: {
+          p_account_id: string;
+          p_currency: string;
+          p_rows: Json;
+          p_approved_lines?: number[];
+          p_reviewed_possible_lines?: number[];
+          p_reviewed_pending_lines?: number[];
+          p_override_lines?: number[];
+        };
+        Returns: {
+          new_lines: number[];
+          exact_match_lines: number[];
+          possible_match_lines: number[];
+          pending_match_lines: number[];
+          pending_match_deadlines: Json;
+          inserted_count: number;
+          preview_changed: boolean;
+        }[];
+      };
+      read_csv_purchase_overlaps: {
+        Args: { p_account_id: string; p_start: string; p_end: string };
+        Returns: { evidence: string; entries: Json }[];
+      };
+      hide_reviewed_csv_purchase_overlap: {
+        Args: {
+          p_account_id: string; p_start: string; p_end: string;
+          p_keep_id: string; p_keep_updated_at: string; p_extra_id: string; p_extra_updated_at: string;
+        };
+        Returns: string;
       };
       soft_delete_transaction: {
         Args: { p_transaction_id: string };
         Returns: undefined;
       };
+      get_family_transaction_attribution: {
+        Args: { p_transaction_id: string };
+        Returns: FamilyTransactionAttribution[];
+      };
+      set_family_transaction_attribution: {
+        Args: {
+          p_transaction_id: string;
+          p_account_id: string;
+          p_transaction_updated_at: string;
+          p_account_updated_at: string;
+          p_expected_revision: string | null;
+          p_roster: string;
+          p_member_user_id: string | null;
+        };
+        Returns: void;
+      };
+      get_family_transaction_review_assignment: {
+        Args: { p_transaction_id: string };
+        Returns: FamilyTransactionReviewAssignment[];
+      };
+      set_family_transaction_review_assignment: {
+        Args: {
+          p_transaction_id: string;
+          p_account_id: string;
+          p_transaction_updated_at: string;
+          p_account_updated_at: string;
+          p_expected_revision: string | null;
+          p_roster: string;
+          p_reviewer_user_id: string | null;
+        };
+        Returns: void;
+      };
+      transaction_editor_context: {
+        Args: { p_transaction_id: string };
+        Returns: {
+          tag_ids: string[];
+          rule_id: string | null;
+          rule_updated_at: string | null;
+          rule_enabled: boolean;
+          counterpart_updated_at: string | null;
+          manually_recorded_pair: boolean;
+        }[];
+      };
+      read_transaction_edit_snapshot: {
+        Args: { p_transaction_id: string };
+        Returns: { transaction: TransactionRow; context: Database['public']['Functions']['transaction_editor_context']['Returns'][number] }[];
+      };
+      read_report_currencies: {
+        Args: { p_household_id: string; p_account_ids: string[]; p_start: string; p_end: string };
+        Returns: string[];
+      };
+      read_ledger_transaction_page: {
+        Args: {
+          p_limit: number;
+          p_offset?: number;
+          p_before_date?: string;
+          p_before_id?: string;
+          p_search?: string;
+          p_account_ids?: string[];
+          p_category_ids?: string[];
+          p_merchant_ids?: string[];
+          p_tag_ids?: string[];
+          p_family_member_id?: string;
+          p_assigned_review?: boolean;
+          p_start_date?: string;
+          p_end_date?: string;
+          p_min_cents?: number;
+          p_max_cents?: number;
+          p_needs_review?: boolean;
+          p_visibility?: 'visible' | 'hidden' | 'all';
+          p_direction?: 'income' | 'expense';
+        };
+        Returns: TransactionRow[];
+      };
+      transaction_category_suggestion: {
+        Args: { p_transaction_id: string; p_expected_updated_at: string };
+        Returns: { category_id: string; correction_count: number }[];
+      };
+      save_transaction_edit: {
+        Args: {
+          p_transaction_id: string;
+          p_expected_updated_at: string;
+          p_patch: Json;
+          p_expected_tag_ids?: string[];
+          p_expected_counterpart_updated_at?: string;
+          p_allow_unlink?: boolean;
+        };
+        Returns: { transaction: TransactionRow; context: Database['public']['Functions']['transaction_editor_context']['Returns'][number] }[];
+      };
+      save_transaction_split_edit: {
+        Args: { p_transaction_id: string; p_expected_updated_at: string; p_expected_children: Json; p_parts: Json };
+        Returns: TransactionRow[];
+      };
+      initialize_reporting_timezone: {
+        Args: { p_timezone: string };
+        Returns: boolean;
+      };
       set_reporting_timezone: {
         Args: { p_timezone: string };
         Returns: undefined;
+      };
+      set_reviewed_reporting_timezone: {
+        Args: { p_user_id: string; p_household_id: string; p_expected_timezone: string; p_timezone: string };
+        Returns: boolean;
+      };
+      set_reviewed_plaid_phone: {
+        Args: { p_item_id: string; p_household_id: string; p_owner_id: string; p_expected_phone: string | null; p_phone: string | null };
+        Returns: boolean;
       };
       get_family_members: {
         Args: Record<string, never>;
@@ -712,6 +2227,14 @@ export type Database = {
         Args: { p_token: string };
         Returns: Array<{ household_id: string; role: HouseholdRole }>;
       };
+      preview_family_invitation: {
+        Args: { p_token: string };
+        Returns: FamilyInvitationReview[];
+      };
+      accept_reviewed_family_invitation: {
+        Args: { p_token: string; p_revision: string };
+        Returns: { household_id: string; role: 'owner' | 'member' }[];
+      };
     };
     Enums: {
       account_type: AccountType;
@@ -719,6 +2242,6 @@ export type Database = {
       category_type: CategoryType;
       plaid_item_status: PlaidItemStatus;
     };
-    CompositeTypes: Record<string, never>;
+    CompositeTypes: { family_savings_goal_summary: FamilySavingsGoalSummary };
   };
 };

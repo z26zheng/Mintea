@@ -41,6 +41,9 @@ export function createMinteaClient({
   }
 
   return createClient<Database>(url, anonKey, {
+    // Identify the version of the editors during a rolling upgrade.
+    // Authorization always comes from Supabase.
+    global: { headers: { 'X-Client-Info': 'mintea/ledger-v2' } },
     auth: {
       storage,
       persistSession: true,
@@ -65,10 +68,12 @@ export function createMinteaClient({
 export async function invokeFunction<T>(
   client: MinteaClient,
   name: string,
-  body?: Record<string, unknown>,
+  body?: Record<string, unknown> | Blob | ArrayBuffer,
+  headers?: Record<string, string>,
 ): Promise<T> {
   const { data, error } = await client.functions.invoke<T>(name, {
     body: body ?? {},
+    headers,
   });
 
   if (error) {
