@@ -68,6 +68,14 @@ const help: readonly GuideTopic[] = [
     ], command: 'reports',
   },
   {
+    id: 'receipt-prices', group: 'Accounts and activity', title: 'How do I split a purchase using a receipt?',
+    aliases: 'ocr scan item prices photo camera image jpeg png attachment category split',
+    paragraphs: [
+      'On Android or iPhone, open an eligible posted purchase in your own account. Choose a photo or JPEG or PNG file under Add a receipt, then choose Read item prices on this device. Compare each suggested price with your receipt, edit or deselect items, then assign categories and review the split before saving.',
+      'Android reads English receipts. You can skip reading and enter prices by hand or paste receipt text in the split calculator. If you also want to attach the image, open Add a receipt and choose Save receipt.',
+    ], command: 'transactions',
+  },
+  {
     id: 'restore', group: 'Accounts and activity', title: 'Where did my manual account go?',
     aliases: 'recently removed hidden private recover deleted missing',
     paragraphs: [
@@ -179,7 +187,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'ask mintea ai ocr images search receipt camera photos csv',
     paragraphs: [
       'Ask Mintea works with the activity the app loads for you. Its supported questions are answered on this device. Help searches also run here.',
-      'When available, receipt text recognition runs on the device. Applying reviewed items saves the transaction split. Choosing Save receipt separately uploads the file. Opening the system picker lets you choose which file to use.',
+      'Receipt scanning on Android and iPhone is optional. When you choose Read item prices on this device, Mintea processes the selected picture and recognized text locally. Add reviewed prices to a draft, then save the split to store the category totals. Choose Save receipt separately to upload the file to Mintea’s private receipt storage.',
     ], command: 'reports',
   },
   {

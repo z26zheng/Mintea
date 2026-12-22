@@ -327,8 +327,11 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                 {picked.thumbnail ? <Image accessible accessibilityLabel="Selected receipt preview" source={{ uri: picked.thumbnail }}
                   resizeMode="contain" style={{ height: 172, width: '100%' }} /> : null}
                 {receiptTextReader.available && scanTarget && canReadReceiptImage(picked) ? (
-                  <Button label="Read item prices on this device" variant="secondary" disabled={busy} loading={scanning}
-                    onPress={() => { void readSelectedImage(); }} />
+                  <View className="gap-2">
+                    <Text className={detail}>Reading prices is optional. Mintea reads the picture offline and shows you the results to review. To upload the file, choose Save receipt.</Text>
+                    <Button label="Read item prices on this device" variant="secondary" disabled={busy} loading={scanning}
+                      onPress={() => { void readSelectedImage(); }} />
+                  </View>
                 ) : null}
                 {!offline && receipts.isError ? <ErrorNotice message="Could not verify receipt access." onRetry={() => { void receipts.refetch(); }} /> : null}
                 <Button label="Save receipt" loading={upload.isPending} disabled={busy || !canUpload}

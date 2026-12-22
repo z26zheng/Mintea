@@ -324,19 +324,23 @@ test('backgrounding or changing scope discards pending reads and invalidates rev
 });
 
 test('receipt handoff can stage a photo offline and only uploads after an explicit connected tap', async () => {
-  const view = gallery({ initiallyAdding: true });
-  let get = view.render();
+  const reads = [];
+  const target = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply: () => {} };
+  const view = gallery({ platform: 'android', initiallyAdding: true, read: async (image) => { reads.push(image); return 'Tea 8.00'; } });
+  let get = view.render(target);
   assert.equal(get('LedgerActionDialog').title, 'Add a receipt');
   assert.equal(get('ErrorNotice').message, 'You can choose a receipt now. Reconnect to save it.');
   await get('Button', 'Choose a photo').onPress();
-  get = view.render();
+  get = view.render(target);
+  assert.ok(get('Button', 'Read item prices on this device'));
   assert.equal(get('Button', 'Save receipt').disabled, true);
   get('Button', 'Save receipt').onPress();
   assert.deepEqual(view.calls, []);
   view.connect();
-  get = view.render();
+  get = view.render(target);
   assert.equal(get('Button', 'Save receipt').disabled, false);
   assert.ok(view.mutations.every(({ networkMode }) => networkMode === 'always'));
   get('Button', 'Save receipt').onPress();
   assert.deepEqual(view.calls[1], ['fixture', 'synthetic-request', view.chosen.file, 'image/jpeg']);
+  assert.deepEqual(reads, []);
 });

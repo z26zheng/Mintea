@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
   id 'com.android.library'
   id 'expo-module-gradle-plugin'
@@ -6,8 +8,8 @@ plugins {
 group = 'expo.modules.receipttext'
 version = new groovy.json.JsonSlurper().parse(file('../package.json')).version
 
-// Ordinary builds ship a stub and do not resolve or package ML Kit.
-def enableMlKit = providers.gradleProperty('minteaEnableReceiptMlKit').map { it == 'true' }.orElse(false).get()
+def receiptOcrVersion = '4.9.0'
+def receiptOcrDependency = "cz.adaptech.tesseract4android:tesseract4android:${receiptOcrVersion}"
 
 android {
   namespace 'expo.modules.receipttext'
@@ -16,15 +18,51 @@ android {
   defaultConfig {
     versionCode 1
     versionName project.version.toString()
+    testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    consumerProguardFiles 'consumer-rules.pro'
   }
+}
 
-  sourceSets {
-    main.java.srcDir(enableMlKit ? 'src/mlkit/java' : 'src/disabled/java')
+configurations {
+  receiptOcrArtifact {
+    canBeConsumed = false
+    transitive = false
   }
 }
 
 dependencies {
-  if (enableMlKit) {
-    implementation 'com.google.mlkit:text-recognition:16.0.1'
+  // Expo's Android template already defines JitPack.
+  implementation(receiptOcrDependency) {
+    version { strictly receiptOcrVersion }
+    transitive = false
+  }
+  receiptOcrArtifact "${receiptOcrDependency}@aar"
+  androidTestImplementation 'androidx.test:runner:1.7.0'
+}
+
+def receiptOcrModel = layout.projectDirectory.file('src/main/assets/mintea-receipt-ocr/eng.traineddata')
+def receiptOcrAar = configurations.named('receiptOcrArtifact').map { it.singleFile }
+def verifyReceiptOcr = tasks.register('verifyReceiptOcr') {
+  inputs.files(receiptOcrAar, receiptOcrModel)
+  doLast {
+    // Pin the native code and model used in every Android build. See docs/ANDROID_RECEIPTS.md.
+    def expectedHashes = [
+      (receiptOcrAar.get()): 'bce5d6413a1a5ae3d7240033fbbc851ba3217d0a08d9769400e17a077f42cb2a',
+      (receiptOcrModel.asFile): '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2',
+    ]
+    expectedHashes.each { artifact, expected ->
+      def digest = MessageDigest.getInstance('SHA-256')
+      artifact.withInputStream { input ->
+        byte[] buffer = new byte[8192]
+        int count
+        while ((count = input.read(buffer)) != -1) {
+          digest.update(buffer, 0, count)
+        }
+      }
+      if (digest.digest().encodeHex().toString() != expected) {
+        throw new GradleException("Unexpected receipt OCR artifact: ${artifact.name}")
+      }
+    }
   }
 }
+tasks.named('preBuild') { dependsOn verifyReceiptOcr }

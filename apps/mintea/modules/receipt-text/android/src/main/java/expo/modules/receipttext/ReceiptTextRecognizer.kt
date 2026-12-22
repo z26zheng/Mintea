@@ -1,0 +1,148 @@
+package expo.modules.receipttext
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.util.AtomicFile
+import com.googlecode.tesseract.android.TessBaseAPI
+import com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal object ReceiptTextRecognizer {
+  private const val maxBytes = 5 * 1024 * 1024
+  private const val maxPixels = 50_000_000L
+  private const val targetDimension = 2400
+  private const val maxLines = 300
+  private const val maxCharacters = 16_000
+  private const val modelAsset = "mintea-receipt-ocr/eng.traineddata"
+  // Use a different directory whenever the bundled model changes.
+  private const val modelDirectory = "mintea-receipt-ocr-eng-4.1.0"
+  private val running = AtomicBoolean(false)
+
+  fun recognize(context: Context, bytes: ByteArray): List<Map<String, Any>> {
+    check(running.compareAndSet(false, true))
+    try {
+      val bitmap = decode(bytes)
+      try {
+        return readLines(installModel(context), bitmap)
+      } finally {
+        bitmap.recycle()
+      }
+    } finally {
+      running.set(false)
+    }
+  }
+
+  private fun installModel(context: Context): File {
+    val root = File(context.noBackupFilesDir, modelDirectory)
+    val directory = File(root, "tessdata")
+    check(directory.isDirectory || directory.mkdirs())
+    val model = AtomicFile(File(directory, "eng.traineddata"))
+    if (!model.baseFile.isFile) {
+      val output = model.startWrite()
+      try {
+        context.assets.open(modelAsset).use { it.copyTo(output) }
+        model.finishWrite(output)
+      } catch (error: Exception) {
+        model.failWrite(output)
+        throw error
+      }
+    }
+    return root
+  }
+
+  private fun readLines(modelRoot: File, bitmap: Bitmap): List<Map<String, Any>> {
+    val tess = TessBaseAPI()
+    try {
+      check(tess.init(modelRoot.absolutePath, "eng", TessBaseAPI.OEM_LSTM_ONLY))
+      tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_COLUMN
+      tess.setImage(bitmap)
+      if (tess.getUTF8Text().isNullOrBlank()) return emptyList()
+
+      val iterator = tess.resultIterator ?: return emptyList()
+      try {
+        val lines = mutableListOf<Map<String, Any>>()
+        var characters = 0
+        iterator.begin()
+        do {
+          val text = iterator.getUTF8Text(RIL_TEXTLINE)?.trim() ?: continue
+          val bounds = iterator.getBoundingRect(RIL_TEXTLINE) ?: continue
+          if (text.isEmpty() || bounds.isEmpty) continue
+          characters += text.length
+          check(lines.size < maxLines && characters <= maxCharacters)
+          lines.add(mapOf(
+            "text" to text,
+            "x" to bounds.left.toDouble() / bitmap.width,
+            "y" to bounds.top.toDouble() / bitmap.height,
+            "width" to bounds.width().toDouble() / bitmap.width,
+            "height" to bounds.height().toDouble() / bitmap.height,
+          ))
+        } while (iterator.next(RIL_TEXTLINE))
+        return lines
+      } finally {
+        iterator.delete()
+      }
+    } finally {
+      tess.recycle()
+    }
+  }
+
+  private fun decode(bytes: ByteArray): Bitmap {
+    require(bytes.isNotEmpty() && bytes.size <= maxBytes)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    require(bounds.outMimeType == "image/jpeg" || bounds.outMimeType == "image/png")
+    require(bounds.outWidth in 1..12_000 && bounds.outHeight in 1..12_000 &&
+      bounds.outWidth.toLong() * bounds.outHeight <= maxPixels)
+    val orientation = if (bounds.outMimeType == "image/jpeg") {
+      ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+        ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL,
+      )
+    } else ExifInterface.ORIENTATION_NORMAL
+    val edge = maxOf(bounds.outWidth, bounds.outHeight)
+    val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+    while ((edge + options.inSampleSize.coerceAtLeast(1) - 1) / options.inSampleSize.coerceAtLeast(1) > targetDimension) {
+      options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
+    }
+    val decoded = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
+    val original = if (decoded.hasAlpha()) {
+      try {
+        Bitmap.createBitmap(decoded.width, decoded.height, Bitmap.Config.ARGB_8888).apply {
+          setHasAlpha(false)
+          Canvas(this).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(decoded, 0f, 0f, null)
+          }
+        }
+      } finally {
+        decoded.recycle()
+      }
+    } else decoded
+    val transform = Matrix().apply {
+      when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> setScale(-1f, 1f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> setRotate(180f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> setScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> { setRotate(90f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_90 -> setRotate(90f)
+        ExifInterface.ORIENTATION_TRANSVERSE -> { setRotate(-90f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_270 -> setRotate(-90f)
+      }
+    }
+    if (transform.isIdentity) return original
+    val oriented = try {
+      Bitmap.createBitmap(original, 0, 0, original.width, original.height, transform, true)
+    } catch (error: Exception) {
+      original.recycle()
+      throw error
+    }
+    if (oriented !== original) original.recycle()
+    return oriented
+  }
+}
