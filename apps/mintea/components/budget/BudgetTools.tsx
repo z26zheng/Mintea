@@ -72,6 +72,8 @@ export function BudgetTools({
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const stacked = width < 320 || fontScale > (width < 900 ? 1.25 : 1.65);
+  const compact = width / fontScale < 440;
+  const dailyLabel = (cents: number) => compact ? formatMoney(cents) : `${formatMoney(cents)} per day`;
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState<string>();
   const [choosing, setChoosing] = useState(false);
@@ -206,10 +208,11 @@ export function BudgetTools({
                       after={formatMoney(result.after.category.spentCents)} />
                     {result.before.roomCents !== null && result.after.roomCents !== null && result.before.daily && result.after.daily ? (
                       <>
-                        <Comparison label="Flexible room" before={roomLabel(result.before.roomCents)}
+                        <Comparison label="Flexible room" before={compact && result.before.roomCents >= 0
+                          ? formatMoney(result.before.roomCents) : roomLabel(result.before.roomCents)}
                           after={roomLabel(result.after.roomCents)} over={result.after.roomCents < 0} />
-                        <Comparison label="Daily room" before={`${formatMoney(result.before.daily.dailyCents)} per day`}
-                          after={`${formatMoney(result.after.daily.dailyCents)} per day`} />
+                        <Comparison label="Daily room" before={dailyLabel(result.before.daily.dailyCents)}
+                          after={dailyLabel(result.after.daily.dailyCents)} />
                       </>
                     ) : null}
                   </View>

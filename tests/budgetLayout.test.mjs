@@ -45,6 +45,7 @@ function loadView(fileName, directory, resolve, requestFrame, cancelFrame) {
 // Exercise the view branches and button callbacks without mounting a device.
 function budgetView(name, overrides = {}, exportName = name, directory = budgetComponents) {
   const fileName = name.endsWith('.ts') ? name : name + '.tsx';
+  const dimensions = { width: 1280, fontScale: 1 };
   const state = [];
   const layouts = new Map();
   const scheduled = [];
@@ -86,7 +87,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
       },
     },
     'react-native': { Text: pass, View: pass, Pressable: button, Platform: { OS: 'web' }, Keyboard: { dismiss() {} },
-      useWindowDimensions: () => ({ width: 1280, fontScale: 1 }) },
+      useWindowDimensions: () => dimensions },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { formatMoney, parseBudgetAmount },
     '../../lib/formKeyboard': { decimalFormAmount },
@@ -128,6 +129,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   }
   const exports = loadView(fileName, directory, resolve, requestFrame, cancelFrame);
   return {
+    dimensions,
     buttons,
     fields,
     getDialog: () => dialog,
@@ -2296,6 +2298,14 @@ test('the inline purchase preview compares draft amounts and hides them until th
   assert.match(comparison, /Budget impact for Groceries/);
   assert.match(comparison, /\$15\.00 per day/);
   assert.match(comparison, /\$7\.75 per day/);
+  view.dimensions.width = 320;
+  const compact = view.render(props);
+  assert.match(compact, /Flexible room\$7\.75 leftWas \$15\.00Daily room\$7\.75Was \$15\.00/);
+  assert.doesNotMatch(compact, /per day/);
+  const over = view.render({ ...props, budget: { ...props.budget, activity: [{ id: 'food', amountCents: 2100 }] } });
+  assert.match(over, /Flexible room\$8\.25 overWas \$1\.00 over/);
+  view.dimensions.width = 1280;
+  view.render(props);
   view.buttons.get('Check cash in Plan').onPress();
   assert.deepEqual(handoffs, [725]);
 
