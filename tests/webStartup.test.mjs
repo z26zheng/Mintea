@@ -10,6 +10,7 @@ import test from 'node:test';
 import { createElement, Suspense } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { workspacePages } from '../apps/mintea/lib/appDestinations.ts';
 
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const require = createRequire(import.meta.url);
@@ -191,7 +192,8 @@ function detailScene() {
   const focusedTargets = [];
   const body = {};
   const doc = { body, activeElement: body, visibilityState: 'visible' };
-  const scene = { isConnected: true, ownerDocument: doc, focus: (opts) => focusedTargets.push(opts) };
+  const scene = { isConnected: true, ownerDocument: doc, focus: (opts) => focusedTargets.push(opts),
+    querySelector: (selector) => selector === 'main#mintea-content' ? doc.content : null };
   let cursor;
   let focused = true;
   let effect;
@@ -201,6 +203,7 @@ function detailScene() {
       useLayoutEffect: (fn) => { effect = fn; },
     };
     if (name === 'expo-router') return { useIsFocused: () => focused };
+    if (name === '../lib/appDestinations') return { workspacePages };
     if (name === './WebDestinationTitle') return { webDestinationTitle: (route) => route === 'account/new' ? 'Add manual account' : undefined };
     if (name === './webDetailScene.css') return {};
     return require(name);
@@ -214,7 +217,7 @@ function detailScene() {
     render(children = cold, route = 'account/new') {
       cursor = 0;
       const view = ui.WebDetailScene({ route, children });
-      view.props.ref.current = scene;
+      view.props.ref(scene);
       return renderToStaticMarkup(view);
     },
     setFocused: (value) => { focused = value; },
@@ -238,6 +241,25 @@ test('a standalone web detail paints a themed canvas and named status before its
   setFocused(false);
   assert.match(render(), /inert="" aria-hidden="true"/);
   assert.doesNotMatch(render(), /role="status"/);
+});
+
+test('a workspace route keeps the loading canvas and focuses its own main when available', () => {
+  for (const name of Object.keys(workspacePages)) {
+    const cold = detailScene();
+    assert.match(cold.render(undefined, name + '/index'), /^<div class="mintea-detail-scene".*role="status"/);
+    cold.mount();
+    cold.frames.get(1)();
+    assert.deepEqual(cold.focusedTargets, [{ preventScroll: true }]);
+
+    const ready = detailScene();
+    const calls = [];
+    ready.doc.content = { focus: (options) => calls.push(options) };
+    ready.render(createElement('main', { id: 'mintea-content' }), name + '/index');
+    ready.mount();
+    ready.frames.get(1)();
+    assert.deepEqual(calls, [{ preventScroll: true }]);
+    assert.deepEqual(ready.focusedTargets, []);
+  }
 });
 
 test('detail entry focus never displaces a focused control or overrides focus on Back', () => {

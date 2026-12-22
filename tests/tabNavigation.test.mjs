@@ -229,6 +229,12 @@ test('root title follows direct links and the active destination through nested 
 test('Family and Investments keep search, a single main target and the selected desktop destination', () => {
   let wide = true;
   let focused = true;
+  const { WebDetailScene } = load('WebDetailScene.web.tsx', {
+    'expo-router': { useIsFocused: () => focused },
+    '../lib/appDestinations': appDestinations,
+    './WebDestinationTitle': { webDestinationTitle: (name) => workspacePages[name.replace(/\/index$/, '')]?.label },
+    './webDetailScene.css': {},
+  });
   const { WorkspacePage } = load('WorkspacePage.web.tsx', {
     'expo-router': { useIsFocused: () => focused },
     'react-native': { View: ({ children }) => children },
@@ -241,19 +247,23 @@ test('Family and Investments keep search, a single main target and the selected 
   });
   for (const [route, { label }] of Object.entries(workspacePages)) {
     wide = focused = true;
-    const render = () => renderToStaticMarkup(createElement(WorkspacePage, { route }, createElement('p', null, 'page content')));
+    const render = (name = route + '/index') => renderToStaticMarkup(createElement(WebDetailScene, { route: name },
+      createElement(WorkspacePage, { route }, createElement('p', null, 'page content'))));
     const desktop = render();
+    assert.equal(desktop.match(/<main\b/g)?.length, 1);
     assert.match(desktop, new RegExp(`<nav>${route}</nav><main .*aria-label="${label}"`));
     assert.match(desktop, /aria-label="Search"/);
     assert.equal(desktop.match(/id="mintea-content"/g)?.length, 1);
     wide = false;
     assert.doesNotMatch(render(), /<nav>/);
     assert.match(render(), /id="mintea-content"/);
+    assert.equal(render(route).match(/<main\b/g)?.length, 1);
     wide = true;
     focused = false;
     assert.doesNotMatch(render(), /<nav>|id="mintea-content"/);
     assert.match(render(), /inert=""/);
   }
+  assert.match(renderToStaticMarkup(createElement(WebDetailScene, { route: 'family/accept' })), /^<main\b/);
 });
 
 test('the native root pages keep their own sheet navigation', () => {

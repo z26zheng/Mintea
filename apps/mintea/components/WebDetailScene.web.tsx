@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type PropsWithChildren } from 'react';
 import { useIsFocused } from 'expo-router';
 
+import { workspacePages } from '../lib/appDestinations';
 import { webDestinationTitle } from './WebDestinationTitle';
 import './webDetailScene.css';
 
@@ -9,6 +10,10 @@ export function WebDetailScene({ children, route }: PropsWithChildren<{ route: s
   const scene = useRef<HTMLElement>(null);
   const entered = useRef(false);
   const title = webDestinationTitle(route) ?? 'Mintea';
+  // WorkspacePage renders navigation alongside its own main and skip target.
+  // The stack still owns loading, focus and visibility while the page mounts.
+  const workspace = Object.hasOwn(workspacePages, route.replace(/\/index$/, ''));
+  const Scene = workspace ? 'div' : 'main';
 
   useLayoutEffect(() => {
     if (!focused || entered.current) return;
@@ -22,16 +27,19 @@ export function WebDetailScene({ children, route }: PropsWithChildren<{ route: s
       // restores the opener through RouteFocusProvider.
       if (doc.visibilityState === 'visible' &&
           (active === doc.body || active?.closest('[hidden],[inert],[aria-hidden="true"]'))) {
-        node.focus({ preventScroll: true });
+        const content = workspace ? node.querySelector<HTMLElement>('main#mintea-content') : null;
+        (content ?? node).focus({ preventScroll: true });
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [focused]);
+  }, [focused, workspace]);
 
   // Expo Router renders null from its Suspense boundary while a production
   // route chunk loads. The scene keeps its canvas and focus when content replaces it.
   return (
-    <main ref={scene} className="mintea-detail-scene" aria-label={title} inert={!focused} aria-hidden={!focused} tabIndex={-1}>
+    <Scene ref={(node: HTMLElement | null) => { scene.current = node; }}
+      className="mintea-detail-scene" aria-label={workspace ? undefined : title}
+      inert={!focused} aria-hidden={!focused} tabIndex={-1}>
       {children}
       {focused ? (
         <div className="mintea-detail-loading" role="status">
@@ -41,6 +49,6 @@ export function WebDetailScene({ children, route }: PropsWithChildren<{ route: s
           </div>
         </div>
       ) : null}
-    </main>
+    </Scene>
   );
 }
