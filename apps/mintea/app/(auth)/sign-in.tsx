@@ -47,6 +47,8 @@ export default function SignIn() {
   const mode = normalizeAuthMode(params.mode);
   const isSignUp = mode === 'sign-up';
   const statusKey = normalizeSignInStatus(params.status);
+  const iosStatus = Platform.OS === 'ios' && !isSignUp ? statusKey : null;
+  const iosSignedIn = Platform.OS === 'ios' && Boolean(session);
   const status = isSignUp ? null : signInStatusCopy(statusKey, providers.includes('google'), providers.includes('apple'));
   const emailInput = useRef<TextInput>(null);
   const passwordInput = useRef<TextInput>(null);
@@ -70,6 +72,7 @@ export default function SignIn() {
   useClearOnLeave(clearPassword);
 
   useLayoutEffect(() => {
+    if (iosSignedIn || iosStatus) setEmail('');
     setPassword('');
     setPasswordTouched(false);
     setConfirmation(null);
@@ -77,7 +80,7 @@ export default function SignIn() {
     setError(null);
     setProviderError(null);
     setNotice(status?.notice ?? null);
-  }, [mode, status?.notice]);
+  }, [mode, iosSignedIn, iosStatus, status?.notice]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -227,6 +230,9 @@ export default function SignIn() {
     );
   }
 
+  // A new iOS route status mounts a fresh frame and focuses its heading.
+  // Read the banner with that heading because iOS ignores live regions.
+  const headingNotice = iosStatus && notice === status?.notice ? notice : null;
   const providersFirst = statusKey === 'switch-account' && !isSignUp;
   const providerButtons = providers.length ? (
     <View className="gap-2">
@@ -242,13 +248,15 @@ export default function SignIn() {
 
   return (
     <AuthFrame
+      key={iosStatus ?? undefined}
       title={isSignUp ? 'Create your account' : 'Sign in to Mintea'}
+      headingNotice={headingNotice}
       nativeHome={nativeHome}
       description={invite ? 'Use the email address your family invitation was sent to.'
         : status?.subtitle ?? (isSignUp ? undefined : signInDestinationHint(authTask.peek()))}
     >
       {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
-      {notice ? <AuthNotice>{notice}</AuthNotice> : null}
+      {notice ? <AuthNotice readWithHeading={Boolean(headingNotice)}>{notice}</AuthNotice> : null}
       {providersFirst && providerButtons ? <>{providerButtons}<AuthDivider /></> : null}
       <Field
         ref={emailInput}

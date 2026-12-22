@@ -36,9 +36,12 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const cleanups = [];
   const focus = [];
   const accessibilityEvents = [];
+  const headingLabels = [];
+  const hiddenNotices = [];
   const animations = [];
   const scrolls = [];
   let motionListener;
+  let onRouteFocus;
   let cursor = 0;
   const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityRole, accessibilityState }) => {
     actions.set(label ?? accessibilityLabel ?? children?.props?.children, { onPress, disabled, accessibilityRole, accessibilityState });
@@ -76,7 +79,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       useEffect: trackEffect, useLayoutEffect: trackEffect, useId,
     },
     'expo-router': {
-      useFocusEffect: empty, useLocalSearchParams: () => params,
+      useFocusEffect: (effect) => { onRouteFocus = effect; }, useLocalSearchParams: () => params,
       useRoute: () => ({ params }),
       Link: ({ href, dismissTo, asChild, children }) => {
         links.push({ href, dismissTo, asChild });
@@ -93,13 +96,19 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         if (ref) ref.current = { scrollTo: (position) => scrolls.push(position) };
         return children;
       },
-      Text: ({ children, className, ref }) => {
-        if (ref) ref.current = children;
+      Text: ({ children, className, ref, accessibilityRole, accessibilityLabel }) => {
+        if (ref) ref.current = accessibilityLabel ?? children;
+        if (accessibilityRole === 'header') headingLabels.push(accessibilityLabel ?? children);
         classes.push(className);
         return children;
       },
-      View: ({ children, className, onLayout }) => {
+      View: ({ children, className, onLayout, accessibilityElementsHidden }) => {
         classes.push(className);
+        if (accessibilityElementsHidden) {
+          for (const child of Array.isArray(children) ? children : [children]) {
+            if (typeof child?.props?.children === 'string') hiddenNotices.push(child.props.children);
+          }
+        }
         onLayout?.({ nativeEvent: { layout: { y: 720 } } });
         return children;
       },
@@ -169,7 +178,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     return exports;
   }
   if (path.startsWith('app/(auth)/')) {
-    module['../../components/auth/AuthFrame'].AuthFrame = load('components/auth/AuthFrame.tsx').AuthFrame;
+    const { AuthFrame, AuthNotice } = load('components/auth/AuthFrame.tsx');
+    Object.assign(module['../../components/auth/AuthFrame'], { AuthFrame, AuthNotice });
   }
   if (['app/(auth)/forgot-password.tsx', 'app/(auth)/reset-password.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
     module['../../components/auth/SignedInAccountHelp'] = load('components/auth/SignedInAccountHelp.tsx', {
@@ -200,8 +210,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   const exports = load(path);
   return {
-    actions, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls,
+    actions, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices,
     receiveLink(next) { params = next; this.render(); return this.render(); },
+    focusCurrentRoute() { onRouteFocus?.(); },
     setReduceMotion(reduced) { motionListener(reduced); },
     render() {
       cursor = 0;
@@ -210,6 +221,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       links.length = 0;
       classes.length = 0;
       images.length = 0;
+      headingLabels.length = 0;
+      hiddenNotices.length = 0;
       const Component = exports.LandingPage ?? exports.NativeSampleHousehold ?? exports.default;
       const markup = renderToStaticMarkup(createElement(Component, { configured, signedIn }));
       const testBrowser = platform === 'web' && typeof window === 'undefined';
@@ -460,6 +473,39 @@ test('native sign-in and signup offer an accessible link back to welcome', () =>
   }
 });
 
+test('iOS reads the account-switch and local logout notice with the sign-in heading only', () => {
+  const notice = 'You’re signed out of Mintea on this device.';
+  for (const status of ['switch-account', 'signed-out']) {
+    for (const platform of ['ios', 'android', 'web']) {
+      const screen = view('app/(auth)/sign-in.tsx', { params: { status }, platform });
+      const markup = screen.render();
+      assert.equal(markup.split(notice).length - 1, 1);
+      assert.deepEqual(screen.headingLabels, [platform === 'ios' ? `Sign in to Mintea. ${notice}` : 'Sign in to Mintea']);
+      assert.deepEqual(screen.hiddenNotices, platform === 'ios' ? [notice] : []);
+      if (platform === 'ios') {
+        screen.focusCurrentRoute();
+        assert.deepEqual(screen.accessibilityEvents, [['focus', `Sign in to Mintea. ${notice}`]]);
+      }
+    }
+  }
+});
+
+test('iOS clears a retained email and password when the sign-in route receives an account switch', () => {
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'ios' });
+  screen.render();
+  screen.fields.get('Email address').onChangeText('previous@example.test');
+  screen.fields.get('Password').onChangeText('fixture-password');
+  screen.render();
+  assert.equal(screen.fields.get('Email address').value, 'previous@example.test');
+  screen.receiveLink({ status: 'switch-account' });
+  assert.equal(screen.fields.get('Email address').value, '');
+  assert.equal(screen.fields.get('Password').value, '');
+  assert.deepEqual(screen.headingLabels, ['Sign in to Mintea. You’re signed out of Mintea on this device.']);
+  screen.receiveLink({});
+  assert.deepEqual(screen.headingLabels, ['Sign in to Mintea']);
+  assert.deepEqual(screen.hiddenNotices, []);
+});
+
 test('the account switch form releases provider and password actions after browser cancellation', async () => {
   const browser = Promise.withResolvers();
   const starts = [];
@@ -475,6 +521,7 @@ test('the account switch form releases provider and password actions after brows
   screen.render();
   assert.equal(screen.actions.get('Sign in with Apple').disabled, true);
   assert.equal(screen.actions.get('Sign in').disabled, true);
+  assert.deepEqual(screen.headingLabels, ['Sign in to Mintea']);
   browser.resolve();
   await pending;
   screen.render();

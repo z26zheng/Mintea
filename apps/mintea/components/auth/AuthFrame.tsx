@@ -22,8 +22,9 @@ export function dismissNativeAuthKeyboard() {
   if (Platform.OS !== 'web') Keyboard.dismiss();
 }
 
-export function AuthFrame({ title, description, glyph, nativeHome, children }: {
+export function AuthFrame({ title, headingNotice, description, glyph, nativeHome, children }: {
   title: string;
+  headingNotice?: string | null;
   description?: string | undefined;
   glyph?: Icon;
   nativeHome?: { disabled: boolean } | undefined;
@@ -87,6 +88,7 @@ export function AuthFrame({ title, description, glyph, nativeHome, children }: {
                 <View className={`gap-3 ${isShort ? 'flex-row items-center' : ''}`}>
                   {glyph ? <AuthGlyph name={glyph} compact={isShort} /> : null}
                   <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1}
+                    accessibilityLabel={Platform.OS === 'ios' && headingNotice ? `${title}. ${headingNotice}` : undefined}
                     className={`min-w-0 shrink font-semibold tracking-tight text-ink-950 dark:text-ink-50 ${
                       isDesktop && !isShort ? 'text-5xl leading-[1.08]' : 'text-[32px] leading-[37px]'
                     }`}>
@@ -255,14 +257,19 @@ export function AuthTextButton({ label, onPress, disabled = false }: {
   );
 }
 
-export function AuthNotice({ children, error = false }: { children: ReactNode; error?: boolean }) {
+export function AuthNotice({ children, error = false, readWithHeading = false }: {
+  children: ReactNode;
+  error?: boolean;
+  readWithHeading?: boolean;
+}) {
   const { colors } = useTheme();
   return (
-    <View className={`flex-row items-start gap-2.5 rounded-xl border p-3 ${
-      error
-        ? 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40'
-        : 'border-mint-200 bg-mint-50 dark:border-mint-900 dark:bg-mint-950'
-    }`}>
+    <View accessibilityElementsHidden={Platform.OS === 'ios' && readWithHeading}
+      className={`flex-row items-start gap-2.5 rounded-xl border p-3 ${
+        error
+          ? 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40'
+          : 'border-mint-200 bg-mint-50 dark:border-mint-900 dark:bg-mint-950'
+      }`}>
       <DecorativeIcon
         name={error ? 'alert-circle-outline' : 'information-circle-outline'}
         size={18}
