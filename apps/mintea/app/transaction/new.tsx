@@ -22,6 +22,7 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { useTransferAccountSetup } from '../../lib/accountAccessBoundary';
+import { refreshRecordedActivity } from '../../lib/refreshRecordedActivity';
 import { manualRecordingScope, manualRecordingStore } from '../../lib/manualRecording';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
@@ -248,11 +249,7 @@ function NewTransaction() {
     onSuccess: (_, request) => {
       if (request.localScope) void manualRecordingStore.forget(request.localScope, request.input.requestId).catch(() => {});
       setRecordingIssue(null);
-      // The recording RPC has committed. A background list refresh must not
-      // delay dismissal or the handoff to the receipt editor.
-      for (const queryKey of [
-        ['transactions'], ['budget', 'spending'], ['budget', 'history'], ['reports'], ['financial-chart'], ['tags'], ['notifications'],
-      ]) void queryClient.invalidateQueries({ queryKey });
+      refreshRecordedActivity(queryClient);
     },
     onError: (error, request) => {
       const code = (error as Error & { code?: string }).code;
@@ -261,9 +258,11 @@ function NewTransaction() {
       } else if (!request.checking && DEFINITIVE_REJECTIONS.has(code ?? '')) {
         if (request.localScope) void manualRecordingStore.forget(request.localScope, request.input.requestId).catch(() => {});
         pendingRequest.current = null;
+        return;
       } else {
         setRecordingIssue('unconfirmed');
       }
+      refreshRecordedActivity(queryClient);
     },
     onSettled: () => { saving.current = false; },
   });

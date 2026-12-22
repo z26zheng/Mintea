@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
+import * as refresh from '../apps/mintea/lib/refreshRecordedActivity.ts';
 import { createManualRecordingStore } from '../apps/mintea/lib/manualRecordingStore.ts';
 
 const scope = 'reader:household:session';
@@ -99,7 +100,7 @@ function screen(store, forEntry = false) {
   let revision = 0;
   let status = 'ready';
   let response = async () => null;
-  let invalidations = 0;
+  const invalidations = [];
   const monitor = { getSnapshot: () => ({ status, revision }) };
   const node = (type, props, childKey) => ({ type, props, key: childKey });
   function useEffect(effect, deps) {
@@ -142,7 +143,7 @@ function screen(store, forEntry = false) {
     'react-native': { Text: 'Text', View: 'View' },
     'expo-router': { useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }) },
     '@tanstack/react-query': {
-      onlineManager: { isOnline: () => online }, useQueryClient: () => ({ invalidateQueries: async () => { invalidations++; } }),
+      onlineManager: { isOnline: () => online }, useQueryClient: () => ({ invalidateQueries: async ({ queryKey }) => { invalidations.push(queryKey); } }),
     },
     '@mintea/core': { checkManualRecording: async (_client, householdId, requestId, signal) => {
       reads.push({ householdId, requestId, signal });
@@ -151,6 +152,7 @@ function screen(store, forEntry = false) {
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ status, revision, monitor }) },
     '../lib/auth': { useAuth: () => ({ session: {}, queryViewer: 'reader' }) },
     '../lib/manualRecording': { manualRecordingScope: () => workspace, manualRecordingStore: store },
+    '../lib/refreshRecordedActivity': refresh,
     '../lib/routeModal': { useRouteModal: () => (route) => opened.push(route) },
     './ui': { Button: 'Button' },
   };
@@ -217,7 +219,11 @@ test('opening a confirmed transaction keeps its marker until Done clears only th
   await ui.render().button('Check recording').onPress();
   assert.deepEqual(ui.reads.map(({ householdId, requestId }) => ({ householdId, requestId })), [{ householdId: 'household', requestId: next }]);
   assert.equal((await reader.latest(scope)).requestId, next);
-  assert.equal(ui.invalidations(), 1);
+  assert.deepEqual(ui.invalidations(), [
+    ['transactions'], ['budget', 'spending'], ['budget', 'history'], ['reports'],
+    ['financial-chart'], ['tags'], ['notifications'], ['family', 'shared-activity'],
+    ['transaction-rules', 'preview'],
+  ]);
   assert.match(ui.render().text, /Transaction was recorded/);
   ui.render().button('View transaction').onPress();
   assert.deepEqual(ui.opened, [{ pathname: '/transaction/[id]', params: { id: 'confirmed-transaction' } }]);
@@ -315,7 +321,7 @@ test('missing, failed and late results never confirm a recording or discard anot
   await passEvent();
   assert.doesNotMatch(ui.render().text, /was recorded/);
   assert.equal(ui.render().button('View transaction'), undefined);
-  assert.equal(ui.invalidations(), 0);
+  assert.deepEqual(ui.invalidations(), []);
   assert.equal((await store.latest(scope)).requestId, first);
   assert.equal((await store.latest(other)).requestId, next);
 
@@ -342,7 +348,7 @@ test('losing focus or account access cancels the status read and ignores a late 
     delayed.resolve('now-inaccessible');
     await checking;
     assert.equal(ui.render().text, '');
-    assert.equal(ui.invalidations(), 0);
+    assert.deepEqual(ui.invalidations(), []);
     assert.equal((await store.latest(scope)).requestId, first);
   }
 });

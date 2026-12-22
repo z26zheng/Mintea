@@ -7,6 +7,7 @@ import { checkManualRecording } from '@mintea/core';
 import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { useAuth } from '../lib/auth';
 import { manualRecordingScope, manualRecordingStore } from '../lib/manualRecording';
+import { refreshRecordedActivity } from '../lib/refreshRecordedActivity';
 import { useRouteModal } from '../lib/routeModal';
 import { Button } from './ui';
 
@@ -104,7 +105,7 @@ export function useManualRecordingCheck(householdId: string | undefined) {
       const transactionId = await checkManualRecording(client, scene.householdId, marker.requestId, controller.signal);
       if (!stillReviewing()) return;
       setChecked({ marker, result: transactionId ? { kind: 'recorded', transactionId } : { kind: 'unconfirmed' } });
-      if (transactionId) void queries.invalidateQueries({ queryKey: ['transactions'] });
+      if (transactionId) refreshRecordedActivity(queries);
     } catch {
       if (stillReviewing()) setChecked({ marker, result: { kind: 'unconfirmed' } });
     } finally {

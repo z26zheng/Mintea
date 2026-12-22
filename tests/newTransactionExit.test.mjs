@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
+import * as activityRefresh from '../apps/mintea/lib/refreshRecordedActivity.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { accountAccessFingerprint, createTransferAccountSetup } from '../apps/mintea/lib/accountAccess.ts';
@@ -50,6 +51,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
   let backAvailable = true;
   let mutationOptions;
   let refresh = Promise.resolve();
+  const refreshed = [];
   let reportingDay = '2026-12-21';
   let motionAllowed = false;
   let online = true;
@@ -145,7 +147,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
       useQuery: (query) => query.key === 'profile' ? profile : query.key === 'accounts' ? catalog : { data: [] },
-      useQueryClient: () => ({ invalidateQueries: () => refresh }),
+      useQueryClient: () => ({ invalidateQueries: ({ queryKey }) => { refreshed.push(queryKey); return refresh; } }),
       useMutation: (next) => {
         mutationOptions = next;
         return {
@@ -162,6 +164,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader', sessionScope }) },
     '../../lib/accountAccessBoundary': { useTransferAccountSetup: () => ({ handoff, scene, monitor, revision: accessRevision }) },
+    '../../lib/refreshRecordedActivity': activityRefresh,
     '../../lib/manualRecording': { manualRecordingScope: () => 'reader:household:session', manualRecordingStore: {
       remember(scope, requestId) { persisted.push([scope, requestId]); return stage; },
       async forget(scope, requestId) { cleared.push([scope, requestId]); },
@@ -259,6 +262,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
         destination: { index: 1, sameDocument: true }, navigationType: 'traverse',
       }));
     },
+    refreshed,
     pauseRefresh(promise) { refresh = promise; },
     failed(error) {
       mutationOptions.onError(error, result.variables);
@@ -750,6 +754,10 @@ test('the capture retains only its request key before dispatch and clears it on 
 
   screen.failed(new Error('Connection lost'));
   assert.deepEqual(screen.cleared, []);
+  const uncertainRefresh = screen.refreshed.splice(0);
+  assert.ok(uncertainRefresh.some(([resource]) => resource === 'reports'));
+  assert.ok(uncertainRefresh.some(([resource, type]) => resource === 'budget' && type === 'spending'));
+  assert.ok(uncertainRefresh.some(([resource]) => resource === 'transactions'));
   assert.ok(screen.render()('Button', 'Retry recording'));
   screen.render()('Button', 'Retry recording').onPress();
   assert.equal(screen.requests[1].input.requestId, request.input.requestId);
@@ -757,12 +765,14 @@ test('the capture retains only its request key before dispatch and clears it on 
   assert.equal(screen.persisted.length, 1, 'an in-editor retry keeps the original lookup window');
   await screen.saved();
   assert.deepEqual(screen.cleared, screen.persisted);
+  assert.deepEqual(screen.refreshed, uncertainRefresh);
 
   const rejected = draftScreen('web', { link: 'checking' });
   fillRecording(rejected)('Header').onSave();
   await rejected.dispatchCapture();
   rejected.failed(Object.assign(new Error('Account unavailable'), { code: 'P0002' }));
   assert.deepEqual(rejected.cleared, rejected.persisted);
+  assert.deepEqual(rejected.refreshed, []);
 });
 
 test('an earlier recording blocks both add actions until the user explicitly continues', () => {
