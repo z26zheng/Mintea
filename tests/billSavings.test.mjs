@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+
+const library = new URL('../packages/core/src/domain/billSavings.ts', import.meta.url).href;
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  return nextResolve(context.parentURL === library && specifier.startsWith('.') ? specifier + '.ts' : specifier, context);
+} });
+const { billIntroductionEnd, billOfferPriceTarget, canCompareBill, compareBillCosts, isRecentBillComparisonCharge,
+  MAX_BILL_SAVINGS_CENTS } = await import(library);
+hooks.deregister();
+
+function costs(overrides = {}) {
+  return compareBillCosts({
+    start: '2027-01-31', current: { cents: 2_000, cadence: 'monthly' },
+    offer: { cents: 1_500, cadence: 'monthly' }, feeCents: 0, ...overrides,
+  });
+}
+
+test('the first year includes introductory and regular charges plus the fee, measured in exact cents', () => {
+  const result = costs({
+    offer: { cents: 2_501, cadence: 'monthly' },
+    introduction: { cents: 999, months: 3 },
+    feeCents: 500,
+  });
+  assert.deepEqual(result, {
+    start: '2027-01-31', end: '2028-01-30',
+    currentCents: 24_000, currentCharges: 12,
+    offerCents: 26_006, introductoryCharges: 3, regularCharges: 9, introductionEnd: '2027-04-30',
+    savingsCents: -2_006, breakEven: { kind: 'outside-window' },
+  });
+});
+
+test('break-even includes the fee paid with the first invoice and the precise month-end catch-up date', () => {
+  const result = costs({
+    current: { cents: 8_000, cadence: 'monthly' }, offer: { cents: 6_000, cadence: 'monthly' }, feeCents: 7_000,
+  });
+  assert.equal(result.currentCents, 96_000);
+  assert.equal(result.offerCents, 79_000);
+  assert.deepEqual(result.breakEven, { kind: 'reached', date: '2027-04-30' });
+});
+
+test('a clipped first charge keeps the current plan’s saved month-end timing in the comparison', () => {
+  const result = compareBillCosts({
+    start: '2027-02-28', current: { cents: 1000, cadence: 'monthly', monthAnchorDay: 31 },
+    offer: { cents: 900, cadence: 'monthly' }, feeCents: 100,
+  });
+  assert.equal(result.currentCharges, 12);
+  assert.deepEqual(result.breakEven, { kind: 'reached', date: '2027-11-30' });
+});
+
+test('break-even reflects the first lasting catch-up across mixed cadences', () => {
+  const result = costs({
+    start: '2027-01-01', current: { cents: 10_000, cadence: 'monthly' }, offer: { cents: 25_000, cadence: 'quarterly' },
+  });
+  assert.equal(result.savingsCents, 20_000);
+  assert.deepEqual(result.breakEven, { kind: 'reached', date: '2027-08-01' });
+  assert.equal(result.regularCharges, 4);
+});
+
+test('an explicit cutoff is exclusive and free introductory charges are supported', () => {
+  const result = costs({ introduction: { cents: 0, endsBefore: '2027-02-28' } });
+  assert.equal(result.introductoryCharges, 1);
+  assert.equal(result.regularCharges, 11);
+  assert.equal(result.offerCents, 16_500);
+  assert.deepEqual(result.breakEven, { kind: 'never-behind' });
+  assert.equal(billIntroductionEnd('2028-01-31', { cents: 0, months: 1 }), '2028-02-29');
+  assert.equal(billIntroductionEnd('2028-02-29', { cents: 0, months: 1 }), '2028-03-29');
+});
+
+test('weekly, biweekly and annual prices use actual charge counts in the shared date window', () => {
+  const weekly = costs({ start: '2027-01-01', current: { cents: 399, cadence: 'weekly' }, offer: { cents: 500, cadence: 'biweekly' } });
+  assert.equal(weekly.currentCharges, 53);
+  assert.equal(weekly.regularCharges, 27);
+  assert.equal(weekly.savingsCents, 53 * 399 - 27 * 500);
+  const annual = costs({
+    start: '2028-02-29', offer: { cents: 30_000, cadence: 'annual' }, introduction: { cents: 20_000, months: 18 },
+  });
+  assert.equal(annual.end, '2029-02-27');
+  assert.equal(annual.introductoryCharges, 1);
+  assert.equal(annual.regularCharges, 0);
+  assert.equal(annual.savingsCents, 4_000);
+});
+
+test('comparison rejects unsupported dates, amounts, frequencies and promotions', () => {
+  for (const overrides of [
+    { start: '2027-02-29' }, { start: '9999-01-01' }, { start: '1899-12-31' },
+    { feeCents: -1 }, { feeCents: 1.5 }, { feeCents: Infinity }, { feeCents: MAX_BILL_SAVINGS_CENTS + 1 },
+    { current: { cents: -1, cadence: 'monthly' } }, { offer: { cents: 25, cadence: 'once' } },
+    { introduction: { cents: 0, months: 0 } }, { introduction: { cents: 0, months: 1.5 } },
+    { introduction: { cents: 0, months: Number.MAX_SAFE_INTEGER } },
+    { introduction: { cents: 0, endsBefore: '2027-01-31' } }, { introduction: { cents: 0, endsBefore: '2027-04-31' } },
+  ]) {
+    assert.equal(costs(overrides), null);
+  }
+  const large = costs({
+    current: { cents: MAX_BILL_SAVINGS_CENTS, cadence: 'weekly' },
+    offer: { cents: MAX_BILL_SAVINGS_CENTS, cadence: 'weekly' }, feeCents: MAX_BILL_SAVINGS_CENTS,
+  });
+  assert.equal(large.savingsCents, -MAX_BILL_SAVINGS_CENTS);
+  assert.ok(Number.isSafeInteger(large.offerCents));
+  const endOfCalendar = costs({ start: '9998-12-31', offer: { cents: 399, cadence: 'weekly' } });
+  assert.equal(endOfCalendar.end, '9999-12-30');
+  assert.equal(endOfCalendar.regularCharges, 53);
+});
+
+test('only active charged recurring schedules can open a comparison', () => {
+  const tracked = { state: 'tracked', card_account_id: null, cancellation_effective_date: null, amount_cents: 1_221,
+    cadence: 'monthly', currency: 'USD' };
+  assert.equal(canCompareBill(tracked), true);
+  assert.equal(canCompareBill({ ...tracked, currency: 'CAD' }), true);
+  for (const overrides of [
+    { state: 'hidden' }, { state: 'dismissed' }, { cancellation_effective_date: '2028-01-01' },
+    { card_account_id: 'card' }, { cadence: 'once' }, { currency: 'invalid' }, { amount_cents: -1 },
+  ]) {
+    assert.equal(canCompareBill({ ...tracked, ...overrides }), false);
+  }
+  assert.equal(canCompareBill(null), false);
+});
+
+test('the first-year maximum uses offer cadence, introductory charges and fees, rounded down to a cent', () => {
+  const terms = {
+    start: '2027-01-31', current: { cents: 3_001, cadence: 'monthly' },
+    offer: { cadence: 'quarterly' }, introduction: { cents: 1_000, endsBefore: '2027-07-30' }, feeCents: 1_001,
+  };
+  const target = billOfferPriceTarget(terms);
+  assert.deepEqual(target, {
+    kind: 'price', currentCents: 36_012, fixedCosts: 3_001, regularCharges: 2,
+    start: '2027-01-31', end: '2028-01-30', maximumCents: 16_505, matchesExactly: false,
+  });
+  assert.equal(compareBillCosts({ ...terms, offer: { ...terms.offer, cents: target.maximumCents } }).savingsCents, 1);
+  assert.equal(compareBillCosts({ ...terms, offer: { ...terms.offer, cents: target.maximumCents + 1 } }).savingsCents, -1);
+  const exact = billOfferPriceTarget({ ...terms, feeCents: 1_002 });
+  assert.equal(exact.maximumCents, 16_505);
+  assert.equal(exact.matchesExactly, true);
+});
+
+test('the first-year target handles promotions covering all charges and costs exceeding the current plan', () => {
+  const annual = { start: '2027-01-01', current: { cents: 2_500, cadence: 'annual' }, offer: { cadence: 'annual' },
+    introduction: { cents: 2_000, endsBefore: '2027-01-02' }, feeCents: 100 };
+  assert.equal(billOfferPriceTarget(annual).kind, 'no-regular-charges');
+  const expensive = billOfferPriceTarget({ ...annual, feeCents: 501 });
+  assert.equal(expensive.kind, 'fixed-costs-too-high');
+  assert.equal(expensive.excessCents, 1);
+  const zero = billOfferPriceTarget({ ...annual, introduction: undefined, feeCents: 2_500 });
+  assert.equal(zero.maximumCents, 0);
+  assert.equal(zero.matchesExactly, true);
+  assert.equal(billOfferPriceTarget({ ...annual, offer: { cadence: 'once' } }), null);
+  assert.equal(billOfferPriceTarget({ ...annual, introduction: { cents: 1, endsBefore: annual.start } }), null);
+});
+
+test('only recent settled dates within the tracked cadence can seed the current price', () => {
+  const recent = (date, cadence, amountCents = 600) => isRecentBillComparisonCharge({ date, amountCents }, cadence, '2028-03-31');
+  assert.equal(recent('2028-02-29', 'monthly'), true);
+  assert.equal(recent('2028-02-28', 'monthly'), false);
+  assert.equal(recent('2028-03-17', 'biweekly'), true);
+  assert.equal(recent('2028-03-17', 'weekly'), false);
+  assert.equal(recent('2027-03-31', 'annual'), true);
+  assert.equal(recent('2028-04-01', 'annual'), false);
+  assert.equal(recent('2028-02-30', 'annual'), false);
+  assert.equal(recent('2028-03-31', 'monthly', 2.5), false);
+});

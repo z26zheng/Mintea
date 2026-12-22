@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+
+import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { formatBudgetAmount, parseBudgetAmount } from '../packages/core/src/domain/budget.ts';
+import { forecastLimitations } from '../apps/mintea/components/planning/forecastScope.ts';
+import { decimalKeyboardAmount } from '../apps/mintea/lib/formKeyboard.ts';
+import { formatMoney } from '../packages/core/src/domain/money.ts';
+import * as planning from '../packages/core/src/domain/planning.ts';
+import { buildGroupTypeByCategoryId, monthlyTrend } from '../packages/core/src/domain/reports.ts';
+import { scopedPlanEntries } from '../apps/mintea/components/planning/planDataScope.ts';
+
+const require = createRequire(import.meta.url);
+const components = new URL('../apps/mintea/components/planning/', import.meta.url);
+const forecastModel = new URL('../packages/core/src/domain/cashForecast.ts', import.meta.url).href;
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  return nextResolve(context.parentURL === forecastModel && specifier.startsWith('.') ? `${specifier}.ts` : specifier, context);
+} });
+const { projectDailyCash, summarizeForecastShortfall } = await import(forecastModel);
+hooks.deregister();
+const defaults = {
+  '../../lib/formKeyboard': { decimalKeyboardAmount },
+  '../../lib/useInlineFocus': { inlineEscape: () => ({}), useInlineFocus: () => ({ request() {}, target() {} }) },
+};
+
+function load(file, modules) {
+  const source = readFileSync(new URL(file, components), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName: file, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => modules[name] ?? defaults[name] ?? require(name), exports);
+  return exports;
+}
+
+test('before payday levels its headings and opens the right details for estimated and entered pay', () => {
+  const buttons = new Map();
+  const opened = [];
+  const focused = [];
+  const modules = {
+    '@mintea/core': { formatFullDate, formatShortDate, formatMoney },
+    'react-native': {
+      View: ({ children }) => createElement('div', {}, children),
+      Text: ({ accessibilityRole, 'aria-level': level, children }) =>
+        createElement(accessibilityRole === 'header' ? `h${level ?? 1}` : 'span', {}, children),
+    },
+    '../ui': {
+      Button: ({ label, onPress }) => {
+        buttons.set(label, onPress);
+        return createElement('button', {}, label);
+      },
+      Money: ({ cents, currency }) => formatMoney(cents, { currency }),
+    },
+  };
+  let openDate = null;
+  const { ForecastBeforePayday } = load('ForecastBeforePayday.tsx', {
+    ...modules,
+    './ForecastDayReview': load('ForecastDayReview.tsx', modules),
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ request: (key) => focused.push(key), target: () => undefined }) },
+    react: { useState: () => [openDate, (next) => { openDate = next; }] },
+  });
+
+  const day = (date, balanceCents, events = []) => ({ date, openingCents: 400, balanceCents, everydayCents: 0, scenarioCents: 0, events });
+  const evidence = { id: 'payroll-record', date: '2026-12-11', amountCents: 36_000 };
+  const paycheck = { id: 'expected-pay', kind: 'paycheck', date: '2026-12-25', name: 'Payroll', amountCents: 36_000,
+    paycheckEvidence: [evidence] };
+  const summary = {
+    payday: day(paycheck.date, 33_900, [paycheck]), deposits: [paycheck], depositCents: 36_000, hasPaydayOutflow: true,
+    lowest: day('2026-12-24', -2100), firstShortfall: day('2026-12-22', -1500),
+  };
+  const render = (current = summary) => {
+    buttons.clear();
+    return renderToStaticMarkup(createElement(ForecastBeforePayday, {
+      summary: current, currency: 'USD', assumptions: 'Everyday spending is off.',
+      actions: { openPaycheck: (id) => opened.push(id) },
+    }));
+  };
+
+  const initial = render();
+  assert.match(initial, /<h3>Before payday<\/h3>.*Estimated paycheck.*December 25, 2026.*Lowest projected closing cash.*December 24, 2026/);
+  assert.match(initial, /First possible shortfall .*December 22, 2026/);
+  assert.match(initial, /Payments on payday may clear before the deposit/);
+  assert.doesNotMatch(initial, />Opening cash</);
+
+  buttons.get('Review Dec 24')();
+  assert.match(render(), /<h4>December 24, 2026<\/h4>.*Opening cash/);
+  buttons.get('Review first shortfall')();
+  assert.match(render(), /<h4>December 22, 2026<\/h4>.*Closing cash/);
+  buttons.get('Review pay evidence')();
+  assert.match(render(), /<h4>December 25, 2026<\/h4>.*Hide observed deposits/);
+  buttons.get(`${formatFullDate(evidence.date)} · ${formatMoney(evidence.amountCents, { currency: 'USD' })}`)();
+  assert.deepEqual(opened, [evidence.id]);
+  assert.deepEqual(focused, ['day', 'day', 'day']);
+  buttons.get('Hide pay evidence')();
+  assert.doesNotMatch(render(), />Opening cash</);
+
+  const entered = { ...paycheck, paycheckSource: 'entered', paycheckEvidence: undefined, name: 'Paycheck' };
+  const enteredSummary = { ...summary, payday: day(entered.date, 33_900, [entered]), deposits: [entered] };
+  assert.match(render(enteredSummary), /Entered paycheck.*Review payday details/);
+  buttons.get('Review payday details')();
+  assert.match(render(enteredSummary), /<h4>December 25, 2026<\/h4>.*entered for this forecast/);
+  assert.equal(buttons.has('Show observed deposits'), false);
+});
+
+test('the cash shortfall alert does not add a page heading', () => {
+  const { ForecastShortfallReview } = load('ForecastDayReview.tsx', {
+    '@mintea/core': { formatMoney, formatShortDate, summarizeForecastShortfall: () => ({
+      date: '2026-12-22', firstGapCents: 700, recoveryDate: null, cushionCents: 700,
+    }) },
+    'react-native': {
+      View: ({ children }) => createElement('div', {}, children),
+      Text: ({ accessibilityRole, 'aria-level': level, children }) =>
+        createElement(accessibilityRole === 'header' ? `h${level ?? 1}` : 'span', {}, children),
+    },
+    '../ui': { Button: () => null, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
+  });
+  const first = { date: '2026-12-22', balanceCents: -700 };
+  const forecast = { firstShortfall: first, lowest: first, days: [first], openingOverdraftCents: 0 };
+  const html = renderToStaticMarkup(createElement(ForecastShortfallReview, { result: forecast, beforeCushion: forecast, currency: 'USD' }));
+  assert.match(html, /<h3>Possible shortfall/);
+  assert.doesNotMatch(html, /<h1/);
+});
+
+test('each reason for withholding the purchase or payday comparison explains what to review', () => {
+  const ok = {
+    unavailable: false, balanceReview: null, unverifiedAccounts: 0, unassignedBills: 0, excludedBills: 0,
+    overdue: 0, possiblePayments: false, possibleOverlaps: false, lateEstimates: false,
+    missingSpending: false, incompleteDebt: false,
+  };
+  assert.deepEqual(forecastLimitations(ok), []);
+  const cases = {
+    unavailable: /Refresh/, unverifiedAccounts: /recent balance/,
+    unassignedBills: /no payment account/, excludedBills: /outside the available cash balances/,
+    overdue: /overdue payment/, possiblePayments: /already be paid/, possibleOverlaps: /overlap/,
+    lateEstimates: /past estimated bill/, missingSpending: /too little history/, incompleteDebt: /debt plan/,
+  };
+  for (const [key, explanation] of Object.entries(cases)) {
+    const reasons = forecastLimitations({ ...ok, [key]: typeof ok[key] === 'number' ? 1 : true });
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0], explanation);
+  }
+  assert.match(forecastLimitations({ ...ok, balanceReview: 'later-date' })[0], /dated after the latest balance/);
+  assert.match(forecastLimitations({ ...ok, balanceReview: 'same-day-uncertain' })[0],
+    /Check whether the balance includes posted activity from that day.*even if the amount matches/);
+  assert.match(forecastLimitations({ ...ok, unassignedBills: 2, overdue: 3 }).join(' '), /2 bills.*3 overdue payments/);
+});
+
+test('monthly scenarios explain a net expense credit without treating it as missing history', () => {
+  const group = { id: 'expenses', type: 'expense' };
+  const category = { id: 'shopping', group_id: group.id };
+  const transactions = [
+    ['2026-09-12', -1000], ['2026-10-15', 10000], ['2026-11-19', -1000],
+  ].map(([date, amount_cents]) => ({
+    id: date, date, amount_cents, account_id: 'checking', household_id: 'home', currency: 'USD',
+    category_id: category.id, category, is_pending: false, is_hidden: false, has_splits: false,
+  }));
+  const renderChildren = ({ children }) => createElement('div', {}, children);
+  const { CashFlowPlan } = load('CashFlowPlan.tsx', {
+    '@mintea/core': { ...planning, buildGroupTypeByCategoryId, monthlyTrend, formatBudgetAmount, formatMoney },
+    'expo-crypto': {},
+    'react-native': { Text: renderChildren, View: renderChildren },
+    '@tanstack/react-query': { useQuery: () => ({ data: { transactions, categories: [category], groups: [group] } }) },
+    './usePlanAccounts': { usePlanAccounts: () => ({ householdId: 'home', userId: 'reader', accounts: [{ id: 'checking' }] }) },
+    './planDataScope': { scopedPlanEntries },
+    './CashFlowComparison': {},
+    '../ui': { Button: () => null, Card: renderChildren, Field: () => null, SegmentedControl: () => null },
+    './fields': {
+      PlanHeading: ({ title }) => title,
+      MoneyField: ({ label, value }) => createElement('input', { 'aria-label': label, defaultValue: value }),
+      readPlanMoney: (value) => value === '' ? null : parseBudgetAmount(value),
+    },
+  });
+  const html = renderToStaticMarkup(createElement(CashFlowPlan, { active: true, today: '2026-12-21', scenarios: [], canKeep: true }));
+  assert.match(html, /Expense credits exceeded spending over the last three completed months/);
+  assert.match(html, /aria-label="Usual monthly spending"/);
+  assert.doesNotMatch(html, /recent average needs posted activity/);
+});
+
+test('partial cash never promises a safe closing balance and preserves the projected amount', () => {
+  const { ForecastShortfallReview } = load('ForecastDayReview.tsx', {
+    '@mintea/core': { formatMoney, formatShortDate, summarizeForecastShortfall: () => null },
+    'react-native': {
+      View: ({ children }) => createElement('div', {}, children),
+      Text: ({ children }) => createElement('span', {}, children),
+    },
+    '../ui': {
+      Button: ({ label }) => label,
+      Money: ({ cents, currency }) => formatMoney(cents, { currency }),
+    },
+  });
+  const low = { date: '2026-12-22', balanceCents: 8375 };
+  const result = { firstShortfall: null, lowest: low, days: [low], openingOverdraftCents: 0 };
+  const render = (limitations) => renderToStaticMarkup(createElement(ForecastShortfallReview, {
+    result, beforeCushion: result, currency: 'USD', limitations,
+  }));
+  const partial = render(['Bills need a payment account.', 'Update the balance.']);
+  assert.match(partial, /Partial cash forecast.*Dec 22.*\$83.75.*Bills need a payment account.*Review balance and 2 issues/);
+  assert.doesNotMatch(partial, /stays at or above zero/);
+  assert.match(render([]), /Projected closing cash stays at or above zero/);
+});
+
+test('a CAD cushion can be applied, edited, canceled and removed without changing the original forecast', () => {
+  let slot = 0;
+  const states = [];
+  const buttons = new Map();
+  const fields = new Map();
+  const focus = [];
+  let escape;
+  const { ForecastShortfallReview } = load('ForecastDayReview.tsx', {
+    '@mintea/core': { formatMoney, formatShortDate, formatFullDate, formatBudgetAmount, parseBudgetAmount, summarizeForecastShortfall },
+    'react-native': {
+      Keyboard: { dismiss() {} }, Platform: { OS: 'ios' },
+      View: ({ children, onEscape }) => { if (onEscape) escape = onEscape; return createElement('div', {}, children); },
+      Text: ({ children }) => createElement('span', {}, children),
+    },
+    '../../lib/formKeyboard': { decimalKeyboardAmount: (value, platform) => decimalKeyboardAmount(value, platform, 'fr-FR') },
+    '../../lib/useInlineFocus': {
+      inlineEscape: (close) => ({ onEscape: close }),
+      useInlineFocus: () => ({ request: (key) => focus.push(key), target: () => undefined }),
+    },
+    react: {
+      useRef: () => ({ current: null }),
+      useState(initial) {
+        const index = slot++;
+        if (!(index in states)) states[index] = initial;
+        return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+      },
+    },
+    '../ui': {
+      Button: ({ label, onPress }) => { buttons.set(label, onPress); return createElement('button', {}, label); },
+      Money: ({ cents, currency }) => formatMoney(cents, { currency }),
+      Field: (props) => { fields.set(props.label, props); return createElement('span', {}, props.error); },
+      ErrorNotice: ({ message }) => message,
+    },
+  });
+  const today = '2026-12-21';
+  const due = '2026-12-22';
+  const input = { today, horizon: 30, startingCents: 8000, everydayCents: 0, events: [
+    { id: 'bill', date: due, name: 'Power', amountCents: -10_000, kind: 'tracked-bill' },
+    { id: 'pay', date: '2026-12-24', name: 'Pay', amountCents: 10_000, kind: 'paycheck' },
+    { id: 'rent', date: '2026-12-27', name: 'Rent', amountCents: -17_000, kind: 'tracked-bill' },
+  ] };
+  let cushion = null;
+  let beforeCushion = projectDailyCash(input);
+  const field = 'Cash cushion amount (CAD)';
+  function render() {
+    slot = 0;
+    buttons.clear();
+    fields.clear();
+    const result = cushion && projectDailyCash({ ...input, cushion });
+    return renderToStaticMarkup(createElement(ForecastShortfallReview, {
+      result: result ?? beforeCushion, beforeCushion, cushion, cushionApplied: !!result, currency: 'CAD',
+      onCushion(next) {
+        if (next && !projectDailyCash({ ...input, cushion: next })) return false;
+        cushion = next;
+        return true;
+      },
+    }));
+  }
+
+  assert.match(render(), /Possible shortfall of CA\$20\.00 on Dec 22.*Try CA\$90\.00 cash cushion/);
+  buttons.get('Enter custom cushion')();
+  assert.match(render(), /Preview a one-time deposit on December 22, 2026/);
+  assert.equal(fields.get(field).value, '90.00');
+  assert.equal(focus.at(-1), 'amount');
+  fields.get(field).onChangeText('12,345');
+  render();
+  buttons.get('Apply cushion')();
+  assert.match(render(), /Enter an amount above zero/);
+  assert.equal(cushion, null);
+  fields.get(field).onChangeText('12,34');
+  render();
+  fields.get(field).onSubmitEditing();
+  assert.deepEqual(cushion, { date: due, amountCents: 1234 });
+  assert.match(render(), /Possible shortfall of CA\$7\.66 on Dec 22.*returns to zero or above on Dec 24.*Previewing CA\$12\.34.*Lowest without cushion · Dec 27.*-CA\$90\.00/);
+  assert.equal(focus.at(-1), 'cushion');
+
+  buttons.get('Edit cash cushion')();
+  render();
+  assert.equal(fields.get(field).value, '12.34');
+  fields.get(field).onChangeText('90071992547409.91');
+  assert.match(render(), /Previewing CA\$12\.34/);
+  buttons.get('Apply cushion')();
+  assert.match(render(), /This amount exceeds the supported forecast balance/);
+  assert.equal(cushion.amountCents, 1234);
+  buttons.get('Cancel')();
+  assert.match(render(), /Previewing CA\$12\.34/);
+  assert.equal(fields.has(field), false);
+  buttons.get('Edit cash cushion')();
+  render();
+  fields.get(field).onChangeText('250.01');
+  render();
+  buttons.get('Apply cushion')();
+  assert.match(render(), /The cushion covers the projected shortfalls.*Previewing CA\$250\.01/);
+  buttons.get('Remove cash cushion')();
+  assert.match(render(), /Possible shortfall of CA\$20\.00 on Dec 22/);
+  assert.equal(cushion, null);
+  buttons.get('Enter custom cushion')();
+  render();
+  escape();
+  assert.match(render(), /Try CA\$90\.00 cash cushion/);
+  assert.equal(fields.has(field), false);
+
+  buttons.get('Try CA$90.00 cash cushion')();
+  assert.match(render(), /Previewing CA\$90\.00/);
+  input.startingCents = 30_000;
+  beforeCushion = projectDailyCash(input);
+  assert.match(render(), /Projected closing cash stays at or above zero.*Previewing CA\$90\.00/);
+  assert.doesNotMatch(render(), /The cushion covers the projected shortfalls/);
+});
+
+test('excluded plans show their next occurrence, distinguish unassigned accounts and open the right day', () => {
+  const actions = new Map();
+  let expanded = false;
+  const { ForecastExcludedBills } = load('ForecastExcludedBills.tsx', {
+    '@mintea/core': { formatMoney, formatShortDate, formatFullDate },
+    'react-native': {
+      View: ({ children }) => createElement('div', {}, children),
+      Text: ({ children }) => createElement('span', {}, children),
+      Pressable: ({ children, onPress, accessibilityLabel }) => {
+        actions.set(accessibilityLabel, onPress);
+        return createElement('button', {}, children);
+      },
+    },
+    '../ui': { Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
+    '../../lib/useInlineFocus': { inlineEscape: () => ({}), useInlineFocus: () => ({ target: () => undefined }) },
+    react: { useState: () => [expanded, (next) => { expanded = next; }] },
+  });
+  const dates = [];
+  const plans = [
+    { id: 'manual', name: 'Cell plan', date: '2026-12-24', amountCents: 9900, reason: 'unassigned' },
+    { id: 'card', name: 'Music', date: '2027-01-04', amountCents: 1200, reason: 'outside-cash', accountName: 'Travel card' },
+  ];
+  const render = (bills) => {
+    actions.clear();
+    return renderToStaticMarkup(createElement(ForecastExcludedBills, {
+      bills, currency: 'CAD', onReview: (date) => dates.push(date),
+    }));
+  };
+  assert.equal(render([]), '');
+  const compact = render(plans);
+  assert.match(compact, /2 bills outside this forecast.*Cell plan.*CA\$99.00 on Dec 24/);
+  assert.doesNotMatch(compact, /Music|111.00/);
+  actions.values().next().value();
+  const details = render(plans);
+  assert.match(details, /No payment account.*Review Dec 24 in Bills.*Music.*Scheduled on Travel card.*Review Jan 4 in Bills/);
+  for (const [label, open] of actions) if (label.startsWith('Review ')) open();
+  assert.deepEqual(dates, plans.map(({ date }) => date));
+  actions.get('2 bills outside this forecast')();
+  assert.match(render([plans[1]]), /1 bill outside this forecast.*CA\$12.00 on Jan 4/);
+});

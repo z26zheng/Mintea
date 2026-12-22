@@ -1,0 +1,2058 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
+import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+
+import * as budget from '../packages/core/src/domain/budget.ts';
+import { formatFullDate, formatMonthLabel, isValidIsoDate, reportingTimestampFormatter, toIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
+import * as notificationInbox from '../packages/core/src/domain/notificationInbox.ts';
+import { countUnreadNotifications, isBudgetReminderKind } from '../packages/core/src/domain/notifications.ts';
+import { formatMoney, parseMoney } from '../packages/core/src/domain/money.ts';
+import { addBillMonths, isCalendarBillCadence, subscriptionPriceChange } from '../packages/core/src/domain/recurring.ts';
+import { cardStatementFundingAccounts, isCardStatementPlan } from '../packages/core/src/domain/cardStatements.ts';
+import { isManualAccountCurrency, manualAccountAmountInput } from '../packages/core/src/domain/manualAccounts.ts';
+import * as planning from '../packages/core/src/domain/planning.ts';
+import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFunding.ts';
+import { decimalKeyboardAmount } from '../apps/mintea/lib/formKeyboard.ts';
+import { budgetFundingLabel } from '../apps/mintea/components/budget/budgetFundingLabel.ts';
+import { compareCompletedPayoffs } from '../apps/mintea/components/planning/debtComparison.ts';
+
+const { budgetProgress, parseBudgetAmount, weeklyBudgetPace } = budget;
+const { isPlanningAmount, MAX_PLAN_CENTS } = planning;
+const require = createRequire(import.meta.url);
+const pass = ({ children }) => children;
+const empty = () => null;
+
+const budgetComponents = '../apps/mintea/components/budget/';
+const planningComponents = '../apps/mintea/components/planning/';
+const frenchKeyboard = { decimalKeyboardAmount: (value, platform) => decimalKeyboardAmount(value, platform, 'fr-FR') };
+
+function loadView(fileName, directory, resolve, requestFrame, cancelFrame) {
+  const source = readFileSync(new URL(directory + fileName, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)(resolve, exports, requestFrame, cancelFrame);
+  return exports;
+}
+
+// Exercise the view branches and button callbacks without mounting a device.
+function budgetView(name, overrides = {}, exportName = name, directory = budgetComponents) {
+  const fileName = name.endsWith('.ts') ? name : name + '.tsx';
+  const state = [];
+  const layouts = new Map();
+  const scheduled = [];
+  const frames = new Map();
+  let frameId = 0;
+  const requestFrame = (callback) => { frames.set(++frameId, callback); return frameId; };
+  const cancelFrame = (id) => frames.delete(id);
+  const buttons = new Map();
+  const fields = new Map();
+  let dialog;
+  let index;
+  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint }) => {
+    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint });
+    return children ?? label;
+  };
+  const modules = {
+    react: {
+      useId: () => `id-${index++}`,
+      useCallback: (callback) => callback,
+      useMemo: (calculate) => calculate(),
+      useEffect() {},
+      useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+      useLayoutEffect(effect, deps) {
+        const slot = index++;
+        const previous = layouts.get(slot)?.deps;
+        if (!previous || !deps || deps.length !== previous.length || deps.some((value, index) => !Object.is(value, previous[index]))) {
+          scheduled.push({ slot, effect, deps });
+        }
+      },
+      useRef(initial) {
+        const slot = index++;
+        if (!(slot in state)) state[slot] = { current: initial };
+        return state[slot];
+      },
+      useState(initial) {
+        const slot = index++;
+        if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+        return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
+      },
+    },
+    'react-native': { Text: pass, View: pass, Pressable: button, Platform: { OS: 'web' }, Keyboard: { dismiss() {} },
+      useWindowDimensions: () => ({ width: 1280, fontScale: 1 }) },
+    '@expo/vector-icons': { Ionicons: empty },
+    '@mintea/core': { formatMoney, parseBudgetAmount },
+    '../../lib/formKeyboard': { decimalKeyboardAmount },
+    '../../lib/useInlineFocus': {
+      useInlineFocus: () => ({ target: (_, input) => input, request() {} }), inlineEscape: () => ({}),
+    },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../overview/MonthlyCards': { LeafContours: empty },
+    '../SpendingTransactions': { SpendingTransactions: empty },
+    '../DialogFocusReturn': { DialogFocusReturn: empty },
+    '../ui': {
+      ErrorNotice: ({ message }) => message, Button: button, Card: pass, DecorativeIcon: empty, IconButton: button, Money: ({ cents }) => formatMoney(cents),
+      Field: (props) => { fields.set(props.label, props); return null; },
+    },
+    './BudgetDialog': { BudgetDialog: (props) => { dialog = props; return props.children; } },
+    './BudgetMonthNavigation': { budgetMonthLabel: (month) => month },
+    './weeklyBudgetReview': { budgetWeekLabel: (start, end) => `${start} – ${end}` },
+    ...overrides,
+  };
+  const local = new Map();
+  function resolve(module) {
+    if (Object.hasOwn(modules, module)) return modules[module];
+    const budgetFile = module === './useBudgetDialogHandoff' ? 'useBudgetDialogHandoff.ts'
+      : module === './BudgetRefillCalculator' ? 'BudgetRefillCalculator.tsx' : null;
+    if (budgetFile) {
+      if (!local.has(module)) local.set(module, loadView(budgetFile, budgetComponents, resolve, requestFrame, cancelFrame));
+      return local.get(module);
+    }
+    if (module === './SavingsGoalAction') {
+      if (!local.has(module)) local.set(module, loadView('SavingsGoalAction.tsx', planningComponents, resolve, requestFrame, cancelFrame));
+      return local.get(module);
+    }
+    return require(module);
+  }
+  const exports = loadView(fileName, directory, resolve, requestFrame, cancelFrame);
+  return {
+    buttons,
+    fields,
+    getDialog: () => dialog,
+    render(props) {
+      index = 0;
+      buttons.clear();
+      fields.clear();
+      const markup = renderToStaticMarkup(createElement(exports[exportName], props));
+      for (const { slot } of scheduled) layouts.get(slot)?.cleanup?.();
+      for (const { slot, effect, deps } of scheduled.splice(0)) layouts.set(slot, { cleanup: effect(), deps });
+      return markup;
+    },
+    paint() {
+      for (const [id, callback] of [...frames]) { frames.delete(id); callback(); }
+    },
+    unmount() {
+      for (const { cleanup } of layouts.values()) cleanup?.();
+      layouts.clear();
+    },
+  };
+}
+
+const semanticText = ({ children, accessibilityRole, 'aria-level': level }) =>
+  accessibilityRole === 'header' ? createElement(`h${level ?? 1}`, null, children) : children;
+
+function privateSavingsView(queryClient) {
+  let view;
+  view = budgetView('SavingsGoals', {
+    'react-native': {
+      Text: semanticText, View: pass, Platform: { OS: 'web' },
+      Pressable: ({ children, onPress, accessibilityLabel, disabled }) => {
+        view.buttons.set(accessibilityLabel, { onPress, disabled });
+        return children;
+      },
+    },
+    '@mintea/core': { ...planning, formatMoney, formatFullDate, formatMonthLabel, formatBudgetAmount: budget.formatBudgetAmount, savingsGoalForProjection },
+    '@tanstack/react-query': {
+      skipToken: Symbol(),
+      useQuery: ({ queryKey }) => ({ data: queryClient.getQueryData(queryKey) }),
+      useQueryClient: () => queryClient,
+    },
+    'expo-router': { useRouter: () => ({ push() {} }) },
+    '../budget/BudgetDialog': { BudgetDialog: pass },
+    '../DateInput': { DateInput: empty },
+    '../FinancialChart': { FinancialChart: empty },
+    '../ui': {
+      Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
+      Card: pass, DecorativeIcon: empty, ErrorNotice: ({ message }) => message, Field: empty, IconBadge: empty,
+    },
+    './ContributionHistory': { ContributionHistory: empty },
+    './GoalProgress': { GoalProgress: empty },
+    './fields': {
+      MoneyField: (props) => { view.fields.set(props.label, props); return null; },
+      PlanHeading: empty,
+      readPlanMoney: parseBudgetAmount,
+    },
+    './SavingsContributionPlan': { SavingsContributionPlan: ({ renderActions }) => renderActions(false) },
+    './SavingsDeadlineDialog': { SavingsDeadlineDialog: empty, SAVINGS_DEADLINE_LABELS: {} },
+    './SavingsTransferEvidence': { SavingsTransferEvidence: empty },
+  }, 'SavingsGoals', planningComponents);
+  return view;
+}
+
+const privateGoal = {
+  id: 'goal', name: 'Emergency savings', revision: 1, savedCents: MAX_PLAN_CENTS - 500,
+  targetCents: MAX_PLAN_CENTS, monthlyCents: 0, targetDate: null,
+};
+
+const privateSavingsProps = {
+  goals: [privateGoal], today: '2026-12-21', active: true, saving: false, synced: true, contributionScope: 'owner:household',
+};
+
+test('a reopened private goal retries the original contribution once even when savings reached the limit', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const queryClient = new QueryClient();
+  const journal = new Map();
+  const attempts = [];
+  let savedCents = privateGoal.savedCents;
+  const props = {
+    ...privateSavingsProps,
+    async onContribution(goalId, cents, request) {
+      attempts.push({ goalId, cents, request });
+      if (journal.has(request)) {
+        assert.deepEqual(journal.get(request), { goalId, cents });
+      } else {
+        journal.set(request, { goalId, cents });
+        savedCents += cents;
+        throw new Error('Response lost after recording');
+      }
+    },
+  };
+  const first = privateSavingsView(queryClient);
+  first.render(props);
+  first.buttons.get('Add contribution for Emergency savings').onPress();
+  first.render(props);
+  first.fields.get('Amount added to savings').onChange('5.00');
+  first.render(props);
+  first.buttons.get('Save contribution').onPress();
+  await setImmediate();
+  assert.match(first.render(props), /Couldn’t confirm whether this contribution was recorded/);
+  first.buttons.get('Close').onPress();
+  first.unmount();
+
+  const updated = { ...props, goals: [{ ...privateGoal, savedCents, revision: 2 }] };
+  const otherWorkspace = privateSavingsView(queryClient);
+  otherWorkspace.render({ ...updated, contributionScope: 'other:household' });
+  assert.equal(otherWorkspace.buttons.has('Review pending contribution for Emergency savings'), false);
+
+  const reopened = privateSavingsView(queryClient);
+  reopened.render(updated);
+  reopened.buttons.get('Review pending contribution for Emergency savings').onPress();
+  reopened.render(updated);
+  assert.equal(reopened.fields.get('Amount added to savings').value, '5.00');
+  assert.equal(reopened.fields.get('Amount added to savings').editable, false);
+  reopened.buttons.get('Retry same contribution').onPress();
+  await setImmediate();
+  assert.match(reopened.render(updated), /\$5\.00 contribution recorded/);
+  assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  assert.equal(attempts[0].cents, 500);
+  assert.equal(journal.size, 1);
+  assert.equal(savedCents, MAX_PLAN_CENTS);
+  assert.equal(reopened.buttons.has('Review pending contribution for Emergency savings'), false);
+});
+
+test('a definitive private contribution rejection leaves the submitted amount editable', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const attempts = [];
+  const view = privateSavingsView(new QueryClient());
+  const props = {
+    ...privateSavingsProps,
+    async onContribution(_goal, cents, request) {
+      attempts.push({ cents, request });
+      if (cents === 500) throw Object.assign(new Error('The contribution exceeds the supported savings amount.'), { code: '22023' });
+    },
+  };
+  view.render(props);
+  view.buttons.get('Add contribution for Emergency savings').onPress();
+  view.render(props);
+  view.fields.get('Amount added to savings').onChange('5.00');
+  view.render(props);
+  view.buttons.get('Save contribution').onPress();
+  await setImmediate();
+  assert.match(view.render(props), /contribution exceeds the supported savings amount/);
+  const rejected = view.fields.get('Amount added to savings');
+  assert.equal(rejected.value, '5.00');
+  assert.equal(rejected.editable, true);
+  rejected.onChange('4.00');
+  view.render(props);
+  view.buttons.get('Save contribution').onPress();
+  await setImmediate();
+  assert.match(view.render(props), /\$4\.00 contribution recorded/);
+  assert.deepEqual(attempts.map(({ cents }) => cents), [500, 400]);
+});
+
+test('private contribution activity shows both dates for a recurring addition while requiring MFA', () => {
+  const profile = { id: 'owner', household_id: 'household', timezone: 'UTC' };
+  const entries = [
+    { id: 'recurring', created_at: '2026-12-20T14:45:00Z', amount_cents: 1250, dueOn: '2026-12-15' },
+    { id: 'manual', created_at: '2026-12-18T16:45:00Z', amount_cents: 200, dueOn: null },
+  ];
+  let mfaStatus = 'required';
+  const view = budgetView('ContributionHistory', {
+    '@mintea/core': { formatFullDate, reportingTimestampFormatter, profileQuery: () => ({ queryKey: ['profile'] }) },
+    '@tanstack/react-query': {
+      useQuery: ({ queryKey, enabled }) => queryKey[0] === 'profile' ? { data: profile, isSuccess: true }
+        : { data: enabled ? entries : undefined, isPending: !enabled },
+    },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'owner' } }, mfaStatus }) },
+    './SavingsTransferEvidence': { SavingsTransferEvidence: empty },
+  }, 'ContributionHistory', planningComponents);
+  const props = { id: 'goal', name: 'Emergency savings', revision: 4, linked: false, active: true };
+  view.render(props);
+  view.buttons.get('Goal activity for Emergency savings').onPress();
+  assert.doesNotMatch(view.render(props), /Planned for|Recorded Dec/);
+  mfaStatus = 'ready';
+  const markup = view.render(props).replaceAll('<!-- -->', '');
+  assert.match(markup, /Recorded Dec 20, 2026.*Planned for December 15, 2026.*\$12\.50.*Recorded Dec 18, 2026.*\$2\.00/);
+  assert.equal(markup.match(/Planned for/g).length, 1);
+});
+
+function savingsDeadlineView() {
+  let view;
+  const focus = [];
+  const field = (props) => { view.fields.set(props.label, props); return props.error ?? null; };
+  view = budgetView('SavingsDeadlineDialog', {
+    'react-native': { Text: semanticText, View: pass, Platform: { OS: 'web' } },
+    '@mintea/core': {
+      ...planning, formatFullDate, formatMoney, savingsGoalForProjection, formatBudgetAmount: budget.formatBudgetAmount,
+    },
+    '../budget/BudgetDialog': {
+      BudgetDialog: ({ children, title, headingLevel }) => createElement('section', null, createElement(`h${headingLevel ?? 1}`, null, title), children),
+    },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: () => undefined, request: (key) => focus.push(key) }) },
+    '../DateInput': { DateInput: field },
+    './fields': { MoneyField: field, readPlanMoney: parseBudgetAmount },
+  }, 'SavingsDeadlineDialog', planningComponents);
+  return { ...view, focus };
+}
+
+test('Plan by date previews a monthly estimate and saves the chosen cent-rounded amount with the date', async () => {
+  const goal = {
+    ...privateGoal, targetCents: 100_001, savedCents: 10_000, monthlyCents: 30_000, targetDate: null,
+  };
+  const writes = [];
+  const view = savingsDeadlineView();
+  const props = {
+    goal, today: '2027-12-29', onSave: async (...args) => { writes.push(args); }, onClose() {},
+  };
+  const render = () => view.render(props).replaceAll('<!-- -->', '');
+  render();
+  view.fields.get('Monthly amount for estimate (USD)').onChange('450.01');
+  assert.match(render(), /Estimated completion February 29, 2028/);
+  view.fields.get('Monthly amount for estimate (USD)').onChange('300.00');
+  render();
+  view.fields.get('Target date').onChange('2028-02-28');
+  assert.match(render(), /\$900\.01per month until funded/);
+  view.fields.get('Target date').onChange('2028-02-29');
+  assert.match(render(), /\$450\.01per month until funded/);
+  view.fields.get('Monthly amount for estimate (USD)').onChange('400.00');
+  assert.match(render(), /\$900\.00 estimated by February 29, 2028/);
+  assert.deepEqual(writes, []);
+  view.buttons.get('Use this monthly amount').onPress();
+  const reviewed = render();
+  assert.match(reviewed, /<h2>Plan by date.*<h3>On track at the current rate<\/h3>.*<h4>Monthly estimate<\/h4>/);
+  assert.doesNotMatch(reviewed, /<h1>/);
+  assert.deepEqual(view.focus, ['estimate']);
+  assert.equal(view.fields.get('Monthly amount for estimate (USD)').value, '450.01');
+  assert.deepEqual(writes, []);
+  view.buttons.get('Save date and monthly estimate').onPress();
+  await setImmediate();
+  assert.deepEqual(writes, [[goal, { targetDate: '2028-02-29', monthlyCents: 45_001 }]]);
+});
+
+test('Plan by date withholds a suggested pace when the reporting month or linked funding changes', async () => {
+  const goal = {
+    ...privateGoal, revision: 3, targetCents: 100_001, targetDate: '2028-02-29', savedCents: 1111, monthlyCents: 30_000,
+    funding: { status: 'available', accountId: 'cash', allocatedCents: 10_000 },
+  };
+  const writes = [];
+  const view = savingsDeadlineView();
+  const props = { goal, today: '2027-12-31', onSave: async (...args) => { writes.push(args); }, onClose() {} };
+  view.render(props);
+  view.buttons.get('Use this monthly amount').onPress();
+  view.render(props);
+  assert.equal(view.fields.get('Monthly amount for estimate (USD)').value, '450.01');
+  const nextMonth = { ...props, today: '2028-01-01' };
+  assert.match(view.render(nextMonth), /reporting month changed/);
+  assert.equal(view.buttons.get('Save monthly estimate').disabled, true);
+  assert.equal(view.buttons.has('Use this monthly amount'), false);
+  view.buttons.get('Review updated goal').onPress();
+  view.render(nextMonth);
+  view.buttons.get('Use this monthly amount').onPress();
+  view.render(nextMonth);
+  assert.equal(view.fields.get('Monthly amount for estimate (USD)').value, '900.01');
+  view.buttons.get('Save monthly estimate').onPress();
+  await setImmediate();
+  assert.deepEqual(writes, [[goal, { targetDate: '2028-02-29', monthlyCents: 90_001 }]], 'saving keeps the linked goal’s original manual balance');
+
+  const lost = { ...nextMonth, goal: { ...goal, funding: { status: 'account-unavailable', accountId: null } } };
+  assert.match(view.render(lost), /Verify the linked account balance/);
+  assert.equal(view.buttons.get('Save monthly estimate').disabled, true);
+  view.buttons.get('Review updated goal').onPress();
+  view.render(lost);
+  assert.equal(view.fields.get('Monthly amount for estimate (USD)').value, '300.00');
+  assert.equal(view.buttons.has('Use this monthly amount'), false);
+  view.fields.get('Target date').onChange('2028-03-31');
+  view.render(lost);
+  view.buttons.get('Save target date').onPress();
+  await setImmediate();
+  assert.deepEqual(writes.at(-1), [lost.goal, { targetDate: '2028-03-31', monthlyCents: 30_000 }]);
+});
+
+test('private goal cards show the remaining amount, deadline pace, and the source of linked progress', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const goal = {
+    ...privateGoal, name: 'A long name for next year’s savings', savedCents: 50_000,
+    targetCents: 100_000, monthlyCents: 5_000, targetDate: '2027-02-28',
+  };
+  const view = privateSavingsView(new QueryClient());
+  const dated = view.render({ ...privateSavingsProps, goals: [goal] }).replaceAll('<!-- -->', '');
+  assert.match(dated, /<h2>Private savings goals<\/h2>.*<h3>A long name.*<\/h3>.*Saved\$500\.00Target savings\$1,000\.00.*\$500\.00 still needed.*Target February 28, 2027.*\$250\.00 per month needed/s);
+  assert.doesNotMatch(dated, /<h1>/);
+  assert.match(dated, /Estimated Oct 2027 at \$50\.00 per month/);
+  assert.ok(view.buttons.has(`Review pace for ${goal.name}`));
+  const local = view.render({ ...privateSavingsProps, synced: false, goals: [{ ...goal, targetDate: null, revision: undefined }] });
+  assert.match(local, /\$500\.00 still needed.*Estimated Oct 2027/s);
+  assert.ok(view.buttons.has(`Add contribution for ${goal.name}`));
+
+  const linked = view.render({ ...privateSavingsProps, goals: [{
+    ...goal,
+    funding: {
+      status: 'available', accountName: 'Household savings', basis: 'recorded', allocatedCents: 20_000, observedOn: '2026-12-20',
+    },
+  }] }).replaceAll('<!-- -->', '');
+  assert.match(linked, /Household savings · Recorded account balance as of December 20, 2026.*Counted toward goal\$200\.00Target savings\$1,000\.00.*\$800\.00 still needed/s);
+  assert.equal(view.buttons.has(`Add contribution for ${goal.name}`), false);
+  const paused = view.render({ ...privateSavingsProps, goals: [{
+    ...goal, funding: { status: 'account-unavailable', accountName: null, accountId: null },
+  }] });
+  assert.match(paused, /Tracking paused · Linked account unavailable/);
+  assert.doesNotMatch(paused, /\$500\.00|Household savings|still needed/);
+});
+
+test('recurring savings offers one setup action and keeps due, upcoming, and linked plans actionable', () => {
+  const today = privateSavingsProps.today;
+  let status = { plan: null, reportingDate: today, lastResolvedOn: null, linked: false };
+  const view = budgetView('SavingsContributionPlan', {
+    '@mintea/core': {
+      ...planning, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney,
+      isSavingsSyncUnavailable: () => false, profileQuery: () => ({ queryKey: ['profile'] }), syncedSavingsGoalsKey: () => ['goals'],
+    },
+    '@tanstack/react-query': {
+      onlineManager: { isOnline: () => true },
+      useQuery: ({ queryKey }) => ({
+        isSuccess: true, data: queryKey[0] === 'profile' ? { id: 'owner', household_id: 'household' } : status,
+      }),
+      useMutation: () => ({ isPending: false }),
+      useQueryClient: () => ({}),
+    },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'owner' } }, mfaStatus: 'ready' }) },
+    '../budget/BudgetDialog': { BudgetDialog: pass },
+    '../DateInput': { DateInput: empty },
+    './fields': { MoneyField: empty, readPlanMoney: parseBudgetAmount },
+  }, 'SavingsContributionPlan', planningComponents);
+  const props = {
+    goal: { ...privateGoal, savedCents: 5000 },
+    revision: privateGoal.revision, today, active: true, disabled: false,
+    renderActions: (separate, setup) => createElement('section', null, separate ? 'Separate manual entry' : 'Goal actions', setup),
+  };
+  const unconfigured = view.render(props);
+  assert.match(unconfigured, /Goal actions.*Set up recurring contributions/);
+  assert.equal(unconfigured.match(/Set up recurring contributions/g).length, 1);
+  assert.doesNotMatch(unconfigured, /Contribution plan|due date/);
+  view.buttons.get('Set up recurring contributions for Emergency savings').onPress();
+  view.render(props);
+  assert.ok(view.buttons.has('Save contribution plan'));
+  view.buttons.get('Close').onPress();
+
+  const plan = { id: 'plan', cadence: 'weekly', amountCents: 500, recordedCount: 1, firstDueOn: '2026-12-15' };
+  status = { ...status, plan: { ...plan, nextDueOn: '2026-12-29', dueCount: 0 } };
+  assert.match(view.render(props), /Separate manual entry.*\$5\.00 · Weekly · 1 recorded.*Next due December 29, 2026/);
+  assert.ok(view.buttons.has('Manage plan for Emergency savings'));
+  assert.equal(view.buttons.has('Set up recurring contributions for Emergency savings'), false);
+
+  status = { ...status, plan: { ...plan, nextDueOn: '2026-12-15', dueCount: 2 } };
+  assert.match(view.render(props), /Contribution due.*Oldest due December 15, 2026.*2 due/);
+  view.buttons.get('Review due contribution for Emergency savings').onPress();
+  assert.match(view.render(props), /Tracked savings after recording \$55\.00/);
+  assert.ok(view.buttons.has('Skip this due date'));
+  view.buttons.get('Close').onPress();
+
+  status = { ...status, linked: true };
+  assert.match(view.render(props), /Contribution plan paused.*Due dates stay open while you track a linked balance/);
+  assert.equal(view.buttons.has('Review due contribution for Emergency savings'), false);
+  assert.ok(view.buttons.has('Manage plan for Emergency savings'));
+  status = { ...status, plan: null };
+  assert.equal(view.render(props), '<section>Goal actions</section>');
+});
+
+test('retrying a removed Family contribution shows the removal and keeps the goal review open', async () => {
+  let mutationError;
+  let closed = false;
+  let view;
+  const attempts = [];
+  const goal = { id: 'family-goal', name: 'Family trip', saved_cents: 200, revision: 'original', participants: ['Avery', 'Casey'] };
+  view = budgetView('FamilySavingsEditor', {
+    '@mintea/core': { formatBudgetAmount: budget.formatBudgetAmount, formatMoney, isPlanningAmount },
+    '@tanstack/react-query': {
+      useQuery: () => ({}),
+      useMutation: ({ mutationFn, onSuccess }) => ({
+        error: mutationError,
+        reset: () => { mutationError = undefined; },
+        async mutate(change) {
+          try {
+            await mutationFn(change);
+            onSuccess();
+          } catch (error) {
+            mutationError = error;
+          }
+        },
+      }),
+    },
+    'expo-crypto': { randomUUID: () => 'contribution-request' },
+    '../../lib/auth': { useAuth: () => ({}) },
+    '../budget/BudgetDialog': { BudgetDialog: pass },
+    './fields': {
+      MoneyField: (props) => { view.fields.set(props.label, props); return null; },
+      readPlanMoney: parseBudgetAmount,
+    },
+  }, 'FamilySavingsEditor', planningComponents);
+  const props = {
+    mode: { kind: 'contribute', goal }, householdId: 'household', latestGoal: goal, visible: true,
+    close: () => { closed = true; },
+    async commit(change) {
+      attempts.push(change);
+      if (attempts.length === 1) throw new Error('Response lost');
+      throw Object.assign(new Error('This contribution was already removed from the Family goal.'), { code: '22023' });
+    },
+  };
+  view.render(props);
+  view.fields.get('Contribution (USD)').onChange('5.00');
+  view.render(props);
+  view.buttons.get('Review').onPress();
+  view.render(props);
+  await view.buttons.get('Record contribution').onPress();
+
+  const refreshed = { ...props, latestGoal: { ...goal, revision: 'after-removal' } };
+  view.render(refreshed);
+  assert.equal(view.buttons.get('Record contribution').disabled, false);
+  await view.buttons.get('Record contribution').onPress();
+  assert.match(view.render(refreshed), /This contribution was already removed from the Family goal\./);
+  assert.deepEqual(attempts, [
+    { kind: 'contribute', goal, requestId: 'contribution-request', amountCents: 500 },
+    { kind: 'contribute', goal, requestId: 'contribution-request', amountCents: 500 },
+  ]);
+  assert.equal(view.buttons.get('Record contribution').disabled, true);
+  assert.equal(closed, false);
+});
+
+test('native bill amount entry preserves a comma draft and rejects extra precision before saving', () => {
+  const saves = [];
+  function viewFor(platform) {
+    let view;
+    view = budgetView('BillEditor', {
+      'react-native': { Text: pass, View: pass, Pressable: pass, Platform: { OS: platform } },
+      '@mintea/core': { isCalendarBillCadence, isValidIsoDate, parseMoney },
+      '../lib/formKeyboard': frenchKeyboard,
+      './AccountPicker': { AccountPicker: empty },
+      './budget/BudgetDialog': { BudgetDialog: pass },
+      './BillDateInput': { BillDateInput: empty },
+      './RecurringBills': { BILL_CADENCE_LABELS: { monthly: 'Monthly' } },
+      './ui': {
+        Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
+        Field: (props) => { view.fields.set(props.label, props); return null; },
+        ErrorNotice: empty,
+      },
+    }, 'BillEditor', '../apps/mintea/components/');
+    return view;
+  }
+  const props = {
+    initial: { name: 'Internet', currency: 'USD', amount_cents: 2000, cadence: 'monthly', anchor_date: '2026-12-24' },
+    accounts: [], visible: true, today: '2026-12-21', onSave: (bill) => saves.push(bill.amount_cents),
+  };
+  const native = viewFor('ios');
+  const change = (view, value) => {
+    view.render(props);
+    view.fields.get('Expected amount').onChangeText(value);
+    view.render(props);
+    view.buttons.get('Save bill').onPress();
+    view.render(props);
+  };
+  change(native, '1,234');
+  assert.deepEqual(saves, []);
+  assert.equal(native.fields.get('Expected amount').value, '1,234');
+  assert.match(native.fields.get('Expected amount').error, /up to two decimals/);
+  change(native, '12,34');
+  assert.deepEqual(saves, [1234]);
+
+  const web = viewFor('web');
+  change(web, '1,234');
+  change(web, '12,34');
+  assert.deepEqual(saves, [1234, 123400]);
+});
+
+test('native monthly cap rejects ambiguous precision and saves the corrected cents', () => {
+  const writes = [];
+  const view = budgetView('BudgetCapEditor', {
+    'react-native': { Text: pass, View: pass, Platform: { OS: 'ios' } },
+    '../../lib/formKeyboard': frenchKeyboard,
+    '@mintea/core': { ...budget, formatMonthLabel: (value) => value, saveBudgetMonthCap: (_, input) => writes.push(input.capCents) },
+    '@tanstack/react-query': { useQueryClient: () => ({}), useMutation: ({ mutationFn }) => ({ mutate: mutationFn, reset() {} }) },
+  });
+  const props = { month: '2026-12-01', householdId: 'home', cap: { cap_cents: 3000, updated_at: 'reviewed' } };
+  view.render(props);
+  view.fields.get('Overall cap (USD)').onChangeText('1,234');
+  view.render(props);
+  view.buttons.get('Save cap').onPress();
+  view.render(props);
+  assert.deepEqual(writes, []);
+  assert.equal(view.fields.get('Overall cap (USD)').value, '1,234');
+  assert.match(view.fields.get('Overall cap (USD)').error, /up to two decimal places/);
+  view.fields.get('Overall cap (USD)').onChangeText('12,34');
+  view.render(props);
+  view.buttons.get('Save cap').onPress();
+  assert.deepEqual(writes, [1234]);
+});
+
+test('native planning entry accepts signed and unsigned comma decimals without misreading three places', () => {
+  function parser(platform) {
+    const stubs = {
+      'react-native': { Platform: { OS: platform } },
+      '@mintea/core': { isPlanningAmount, parseBudgetAmount },
+      '../../lib/formKeyboard': frenchKeyboard,
+      '../ui': {},
+    };
+    return loadView('fields.tsx', '../apps/mintea/components/planning/', (name) => stubs[name] ?? require(name)).readPlanMoney;
+  }
+  for (const platform of ['ios', 'android']) {
+    const read = parser(platform);
+    assert.equal(read('12,34'), 1234);
+    assert.equal(read('− ,5', true), -50);
+    assert.equal(read('− ,5'), null);
+    assert.equal(read('1,234'), null);
+    assert.equal(read('-1,234', true), null);
+    assert.equal(read(''), null);
+  }
+  assert.equal(parser('web')('1,234'), 123400);
+  assert.equal(parser('web')('12,34'), null);
+});
+
+test('native statement review never turns an invalid planned payment into a blank full-balance plan', async () => {
+  const statementModule = new URL('../packages/core/src/domain/cardStatementDraft.ts', import.meta.url).href;
+  const loader = registerHooks({ resolve(specifier, context, nextResolve) {
+    return nextResolve(context.parentURL === statementModule && specifier.startsWith('.') ? specifier + '.ts' : specifier, context);
+  } });
+  const { reviewCardStatement } = await import(statementModule).finally(() => loader.deregister());
+  const writes = [];
+  const card = { id: 'card', household_id: 'home', currency: 'USD', type: 'credit', is_asset: false, name: 'Credit card' };
+  const cash = { ...card, id: 'cash', type: 'depository', is_asset: true, name: 'Checking' };
+  const data = { profile: { id: 'viewer', household_id: 'home' }, accounts: [card, cash], plans: { plans: [] } };
+  let view;
+  view = budgetView('statement', {
+    'react-native': { Text: pass, View: pass, ScrollView: pass, Platform: { OS: 'ios' }, Pressable: ({ children, onPress, accessibilityLabel }) => {
+      view.buttons.set(accessibilityLabel, { onPress });
+      return children;
+    } },
+    'expo-router': { useLocalSearchParams: () => ({ id: 'card' }), useRouter: () => ({}) },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({}), useQuery: ({ queryKey: [key] }) => ({ data: data[key], isFetchedAfterMount: true }),
+      useMutation: ({ mutationFn }) => ({ mutate: mutationFn, reset() {} }),
+    },
+    '@mintea/core': {
+      accountsQuery: () => ({ queryKey: ['accounts'] }), profileQuery: () => ({ queryKey: ['profile'] }),
+      billPlansQuery: () => ({ queryKey: ['plans'] }), addBillMonths, cardStatementFundingAccounts, formatFullDate,
+      isCardStatementPlan, isManualAccountCurrency, isValidIsoDate, manualAccountAmountInput, reviewCardStatement,
+      saveCardStatement: (_, id, input) => writes.push([id, input]),
+    },
+    '../../lib/auth': { useClient: () => ({}), useAuth: () => ({ session: { user: { id: 'viewer' } } }) },
+    '../../lib/formKeyboard': frenchKeyboard,
+    '../../lib/useDismiss': { useDismiss: () => empty },
+    '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
+    '../../components/BillDateInput': { BillDateInput: (props) => { view.fields.set(props.label, props); return null; } },
+    '../../components/RequireAuth': { RequireAuth: pass },
+    '../../components/ui': {
+      Screen: pass, Card: pass, ModalHeader: empty, DecorativeIcon: empty, ErrorNotice: empty, Loading: empty,
+      Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
+      Field: (props) => { view.fields.set(props.label, props); return null; },
+      Money: ({ cents }) => formatMoney(cents),
+    },
+  }, 'default', '../apps/mintea/app/account/');
+  view.render({});
+  view.buttons.get('Plan a statement').onPress();
+  view.render({});
+  view.fields.get('Payment due date').onChange('2027-01-07');
+  view.fields.get('Statement balance (USD)').onChangeText('250,00');
+  view.fields.get('Minimum due (USD)').onChangeText('20,00');
+  view.fields.get('Planned payment (USD)').onChangeText('1,234');
+  view.buttons.get('Checking').onPress();
+  view.render({});
+  view.buttons.get('Review payment').onPress();
+  assert.doesNotMatch(view.render({}), /Review planned payment/);
+  assert.equal(view.fields.get('Planned payment (USD)').value, '1,234');
+  assert.match(view.fields.get('Planned payment (USD)').error, /up to two decimal places/);
+  assert.deepEqual(writes, []);
+
+  view.fields.get('Planned payment (USD)').onChangeText('40,82');
+  view.render({});
+  view.buttons.get('Review payment').onPress();
+  assert.match(view.render({}), /Review planned payment.*\$40\.82/);
+  view.buttons.get('Save statement plan').onPress();
+  assert.deepEqual(writes, [['home', { cardId: 'card', currency: 'USD', paymentAccountId: 'cash', statementDate: '2026-12-21',
+    dueDate: '2027-01-07', statementCents: 25000, minimumCents: 2000, plannedCents: 4082 }]]);
+});
+
+test('upcoming, posted and managed subscription amount changes open review without writing a new amount', () => {
+  const plan = { state: 'tracked', classification: 'subscription', updated_at: 'current', source_payment_id: 'linked-origin' };
+  const payment = { id: 'charge', date: '2026-12-20', amountCents: 1750 };
+  const bill = { id: 'music', name: 'Music', currency: 'USD', cadence: 'monthly', accountName: 'Checking', accountId: 'cash', plan,
+    payments: [payment], estimatedAmountCents: 1200, amountChange: { previousCents: 1200, latestCents: 1750 } };
+  const actions = [];
+  const props = {
+    isSaving: false, priceReviewFor: subscriptionPriceChange, onShowSubscription: ({ id }) => actions.push(['review', id]),
+    onUseAmount: () => actions.push(['write']),
+  };
+  const stubs = {
+    '@mintea/core': { canCompareBill: () => false, formatMoney, formatFullDate, formatShortDate: formatFullDate, isCardStatementPlan },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './overview/MonthlyCards': { LeafContours: empty },
+    './billCalendarView': { billScheduleStatus: () => 'Tracked' },
+    './ui': { Money: ({ cents }) => formatMoney(cents) },
+  };
+  // A matched payment can establish a linked subscription price change.
+  // A manual schedule needs explicit potential-match evidence instead.
+  const manual = { ...bill, plan: { ...plan, source_payment_id: null } };
+  const rows = budgetView('RecurringBills', stubs, 'BillScheduleRows', '../apps/mintea/components/');
+  assert.doesNotMatch(rows.render({ bills: [manual], ...props }), /Higher charge posted|Possible price increase/);
+  const possiblePriceChange = { ...payment, nominalDate: payment.date, dueDate: payment.date };
+  assert.match(rows.render({ bills: [{ ...manual, possiblePriceChange }], ...props }), /Possible price increase/);
+  const agendas = [
+    ['BillEvents', { events: [{ bill, nominalDate: '2027-01-20', date: '2027-01-20', amountCents: 1200, status: 'expected' }], today: '2026-12-21' }],
+    ['BillEvents', { events: [{ bill, nominalDate: '2026-12-20', date: '2026-12-20', amountCents: 1750, status: 'posted', paymentId: 'charge' }], today: '2026-12-21' }],
+    ['BillScheduleRows', { bills: [bill] }],
+  ];
+  for (const [component, data] of agendas) {
+    const view = budgetView('RecurringBills', stubs, component, '../apps/mintea/components/');
+    assert.match(view.render({ ...data, ...props }), /Higher charge posted/);
+    [...view.buttons.entries()].find(([label]) => label?.startsWith('Music,'))[1].onPress();
+    const details = view.render({ ...data, ...props });
+    assert.match(details, /A matched charge.*\$17\.50.*Scheduled amount \$12\.00/);
+    assert.equal(view.buttons.has('Use latest amount'), false);
+    view.buttons.get('Review subscription amount').onPress();
+    assert.doesNotMatch(view.render({ ...data, ...props, priceReviewFor: () => undefined }), /Review subscription amount|Amount changed/);
+  }
+  assert.deepEqual(actions, [['review', 'music'], ['review', 'music'], ['review', 'music']]);
+});
+
+test('opening repeating payments allows transaction inspection and a subscription draft without changing other bills', () => {
+  const bill = { id: 'first', name: 'Books', accountName: 'Checking', currency: 'USD', cadence: 'monthly',
+    estimatedAmountCents: 1499, nextDate: '2027-01-12', plan: null, payments: ['2026-12-12', '2026-11-12', '2026-10-12']
+      .map((date, index) => ({ id: index ? String(index) : 'latest', date, amountCents: 1499 })) };
+  const actions = [];
+  const props = {
+    bills: [bill], isSaving: false, priceReviewFor: () => undefined, onTrackSubscription: (value) => actions.push(['draft', value]),
+    onOpenTransaction: (id) => actions.push(['evidence', id]), onHide: () => actions.push(['hide']), onEdit: () => actions.push(['edit']),
+  };
+  const view = budgetView('RecurringBills', {
+    '@mintea/core': { canCompareBill: () => false, formatMoney, formatFullDate, formatShortDate: formatFullDate, isCardStatementPlan },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './overview/MonthlyCards': { LeafContours: empty },
+    './billCalendarView': { billScheduleStatus: () => 'Estimate' },
+    './ui': { Money: ({ cents }) => formatMoney(cents) },
+  }, 'BillScheduleRows', '../apps/mintea/components/');
+  assert.match(view.render(props), /Est\. .*Jan.*12/);
+  [...view.buttons].find(([label]) => label?.startsWith('Books,'))[1].onPress();
+  assert.match(view.render(props), /Monthly pattern from 3 posted payments/);
+  assert.equal(view.buttons.has('Hide estimate'), false);
+  assert.equal(view.buttons.has('Track bill'), false);
+  assert.deepEqual(actions, []);
+  [...view.buttons].find(([label]) => label?.startsWith('Open payment'))[1].onPress();
+  view.buttons.get('Track as subscription').onPress();
+  assert.deepEqual(actions, [['evidence', 'latest'], ['draft', bill]]);
+  view.render({ ...props, isSaving: true });
+  assert.equal(view.buttons.get('Track as subscription').disabled, true);
+  view.render({ ...props, onTrackSubscription: undefined });
+  assert.ok(view.buttons.has('Hide estimate'));
+  assert.ok(view.buttons.has('Track bill'));
+});
+
+test('the subscription draft preserves corrections until explicit save or confirmed replacement', () => {
+  const writes = [];
+  let view;
+  view = budgetView('BillEditor', {
+    '@mintea/core': { isCalendarBillCadence, isValidIsoDate, parseMoney },
+    '../lib/formKeyboard': frenchKeyboard,
+    './AccountPicker': { AccountPicker: empty }, './budget/BudgetDialog': { BudgetDialog: pass },
+    './BillDateInput': { BillDateInput: empty }, './RecurringBills': { BILL_CADENCE_LABELS: { monthly: 'Monthly' } },
+    './ui': { Button: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
+      Field: (props) => { view.fields.set(props.label, props); return null; }, ErrorNotice: ({ message }) => message },
+  }, 'BillEditor', '../apps/mintea/components/');
+  const initial = { name: 'Books', currency: 'USD', amount_cents: 1499, cadence: 'monthly', anchor_date: '2027-01-12',
+    account_id: 'cash', source_payment_id: 'oldest', classification: 'subscription', evidence_ids: ['newest', 'middle', 'oldest'] };
+  const props = { initial, reviewingEstimate: true, accounts: [{ id: 'cash', name: 'Checking' }], visible: true, today: '2026-12-21',
+    onSave: (draft) => writes.push(draft), onReload: () => writes.push('reload') };
+  assert.match(view.render(props), /Checking.*USD.*3 posted payments/);
+  assert.equal(view.fields.get('Currency code').editable, false);
+  assert.equal(view.buttons.has('Choose an account'), false);
+  view.fields.get('Subscription name').onChangeText('Book club');
+  view.fields.get('Expected amount').onChangeText('15.01');
+  const stale = { ...props, stale: true };
+  assert.match(view.render(stale), /estimate changed.*draft is still here/);
+  assert.equal(view.buttons.get('Save subscription').disabled, true);
+  view.buttons.get('Save subscription').onPress();
+  view.buttons.get('Load latest estimate').onPress();
+  view.render(stale);
+  view.buttons.get('Keep draft').onPress();
+  view.render(stale);
+  assert.equal(view.fields.get('Subscription name').value, 'Book club');
+  assert.equal(view.fields.get('Expected amount').value, '15.01');
+  assert.deepEqual(writes, []);
+  view.render(props);
+  view.buttons.get('Save subscription').onPress();
+  assert.deepEqual(writes, [{ ...initial, amount_cents: 1501, name: 'Book club', month_anchor_day: null }]);
+});
+
+test('portfolio results update payoff savings when the budget changes and keep the minimum-only baseline', () => {
+  const debts = [
+    { id: 'small', balanceCents: 10_000, aprBasisPoints: 0, minimumCents: 10_000 },
+    { id: 'larger', balanceCents: 50_000, aprBasisPoints: 1_200, minimumCents: 10_000 },
+  ];
+  const names = new Map([['small', 'Small loan'], ['larger', 'Credit card']]);
+  const view = budgetView('DebtPortfolioResults', {
+    '@mintea/core': { formatMoney, formatMonthLabel, planningMonth: planning.planningMonth },
+    './debtComparison': { compareCompletedPayoffs },
+    './fields': { PlanFigure: ({ label, cents }) => `${label}: ${formatMoney(cents)}` },
+  }, 'DebtPortfolioResults', planningComponents);
+  const props = { today: '2026-12-21', names, minimumOnly: planning.estimateMinimumDebtPayoff(debts) };
+  const render = (more) => view.render({ ...props, estimate: planning.compareDebtPayoffs(debts, more) }).replaceAll('<!-- -->', '');
+  const original = render(20_000);
+  assert.match(original, /Apr 2027.*2 months sooner · \$4\.30 less interest/);
+  assert.match(original, /Minimum payments only.*6 months to payoff · \$15\.55 estimated interest/);
+  const updated = render(25_000);
+  assert.match(updated, /Mar 2027.*3 months sooner · \$5\.91 less interest/);
+  assert.match(updated, /Minimum payments only.*6 months to payoff · \$15\.55 estimated interest/);
+  assert.doesNotMatch(render(19_999), /months sooner/);
+
+  const unableToPayDown = [{ ...debts[0] }, { ...debts[1], minimumCents: 500 }];
+  const stalled = view.render({
+    ...props, estimate: planning.compareDebtPayoffs(unableToPayDown, 25_000), minimumOnly: planning.estimateMinimumDebtPayoff(unableToPayDown),
+  });
+  assert.match(stalled, /Minimum payments only.*At least one balance stays flat or grows/);
+  assert.doesNotMatch(stalled, /Compared with minimums/);
+});
+
+test('entered paycheck edits validate native cents and a future date, then change or remove the forecast assumption', async () => {
+  const forecastUrl = new URL('../packages/core/src/domain/cashForecast.ts', import.meta.url).href;
+  const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+    return nextResolve(context.parentURL === forecastUrl && specifier === './planning' ? './planning.ts' : specifier, context);
+  } });
+  const { enteredPaycheckIssue, shiftForecastDate } = await import(forecastUrl).finally(() => hooks.deregister());
+  let view;
+  const requested = [];
+  const field = (props) => { view.fields.set(props.label, props); return props.error ?? null; };
+  const { readPlanMoney } = loadView('fields.tsx', planningComponents, (name) => ({
+    'react-native': { Platform: { OS: 'ios' } }, '@mintea/core': { isPlanningAmount, parseBudgetAmount },
+    '../../lib/formKeyboard': frenchKeyboard, '../ui': {},
+  }[name] ?? require(name)));
+  view = budgetView('ForecastPaycheckEntry', {
+    '@mintea/core': { enteredPaycheckIssue, shiftForecastDate, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: () => undefined, request: (key) => requested.push(key) }), inlineEscape: () => ({}) },
+    '../DateInput': { DateInput: field }, './fields': { MoneyField: field, readPlanMoney },
+  }, 'ForecastPaycheckEntry', planningComponents);
+  let value = null;
+  const changes = [];
+  const scope = { today: '2026-12-21', end: '2027-01-19', currency: 'CAD', accountIds: new Set(['checking']), activity: [] };
+  const render = (props) => view.render({ scope, value, canEdit: true, showValue: true, accountName: 'Checking',
+    onChange: (entry) => { changes.push(entry); value = entry; }, ...props });
+  render({ canEdit: false });
+  assert.equal(view.buttons.has('Enter expected paycheck'), false);
+  render();
+  view.buttons.get('Enter expected paycheck').onPress();
+  assert.match(render(), /Checking.*clears on the deposit date/);
+  view.fields.get('Paycheck amount (CAD)').onChange('1234,56');
+  view.fields.get('Expected deposit date').onChange(scope.today);
+  render();
+  view.buttons.get('Use in forecast').onPress();
+  assert.deepEqual(changes, []);
+  assert.match(render(), /Choose a date from December 22, 2026/);
+  view.fields.get('Expected deposit date').onChange('2026-12-23');
+  render();
+  view.buttons.get('Use in forecast').onPress();
+  assert.deepEqual(changes, [{ date: '2026-12-23', amountCents: 123456 }]);
+
+  render();
+  view.buttons.get('Edit paycheck').onPress();
+  render();
+  assert.equal(view.fields.get('Paycheck amount (CAD)').value, '1234.56');
+  view.fields.get('Paycheck amount (CAD)').onChange('1200,01');
+  render();
+  view.buttons.get('Use in forecast').onPress();
+  assert.deepEqual(value, { date: '2026-12-23', amountCents: 120001 });
+  render();
+  view.buttons.get('Remove entered paycheck').onPress();
+  assert.equal(value, null);
+  assert.equal(requested.at(-1), 'trigger');
+});
+
+test('purchase check reviews one dated native amount, withholds stale results, and resets the draft', async () => {
+  const forecastUrl = new URL('../packages/core/src/domain/cashForecast.ts', import.meta.url).href;
+  const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+    return nextResolve(context.parentURL === forecastUrl && specifier === './planning' ? './planning.ts' : specifier, context);
+  } });
+  const { compareForecastPurchase, forecastDaysBetween, projectDailyCash } = await import(forecastUrl).finally(() => hooks.deregister());
+  const today = '2026-12-21';
+  const purchase = '2026-12-22';
+  const projection = projectDailyCash({ today, horizon: 30, startingCents: 10_000, everydayCents: 0, events: [
+    { id: 'rent', name: 'Rent', kind: 'tracked-bill', date: purchase, amountCents: -3000 },
+    { id: 'pay', name: 'Paycheck', kind: 'paycheck', date: '2026-12-26', amountCents: 4000 },
+  ] });
+  let view;
+  const focus = [];
+  const field = (props) => {
+    view.fields.set(props.label, props);
+    if (props.ref) props.ref.current = { focus: () => focus.push(props.label) };
+    return props.error ?? null;
+  };
+  const fieldStubs = {
+    'react-native': { Platform: { OS: 'ios' }, Text: pass, View: pass },
+    '@mintea/core': { isPlanningAmount, parseBudgetAmount },
+    '../../lib/formKeyboard': frenchKeyboard,
+    '../ui': { Field: field, Money: empty },
+  };
+  const { readPlanMoney } = loadView('fields.tsx', '../apps/mintea/components/planning/', (name) => fieldStubs[name] ?? require(name));
+  view = budgetView('ForecastPurchaseCheck', {
+    'react-native': { Platform: { OS: 'ios' }, Text: pass, View: pass, Keyboard: { dismiss() {} },
+      Pressable: ({ onPress, children }) => { view.buttons.set('expand', { onPress }); return children; } },
+    '@mintea/core': { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: (_, ref) => ref, request: key => focus.push(key) }), inlineEscape: () => ({}) },
+    '../DateInput': { DateInput: field },
+    '../ui': {
+      DecorativeIcon: empty, ErrorNotice: ({ message }) => message, Money: ({ cents }) => formatMoney(cents),
+      Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
+    },
+    './fields': { MoneyField: field, readPlanMoney },
+    './ForecastDayReview': { ForecastDayReview: ({ day }) => day.events.map(({ name }) => name).join(', ') },
+  }, 'ForecastPurchaseCheck', '../apps/mintea/components/planning/');
+  const props = {
+    scope: 'checking:USD', days: projection.days, today, through: projection.days.at(-1).date,
+    currency: 'USD', unavailable: 'Checking forecast inputs.', assumptions: 'End-of-day estimate.',
+  };
+  view.render(props);
+  assert.equal(view.fields.size, 0);
+  view.buttons.get('expand').onPress();
+  view.render(props);
+  view.fields.get('Purchase amount (USD)').onSubmitEditing();
+  view.fields.get('Minimum closing cash (USD)').onSubmitEditing();
+  assert.deepEqual(focus, ['Minimum closing cash (USD)', 'Purchase date']);
+  view.fields.get('Purchase amount (USD)').onChange('1,234');
+  view.render(props);
+  view.buttons.get('Check purchase').onPress();
+  assert.match(view.render(props), /above zero with up to two decimal places/);
+  assert.equal(view.fields.get('Purchase amount (USD)').value, '1,234');
+  assert.doesNotMatch(view.render(props), /Without purchase/);
+  assert.equal(focus.at(-1), 'amount');
+  view.fields.get('Purchase amount (USD)').onChange('20,00');
+  view.render(props);
+  view.fields.get('Purchase date').onChange('2027-01-20');
+  view.render(props);
+  view.fields.get('Minimum closing cash (USD)').onChange('-1,234');
+  view.render(props);
+  view.buttons.get('Check purchase').onPress();
+  assert.match(view.render(props), /Enter a minimum balance/);
+  assert.equal(focus.at(-1), 'minimum');
+  view.fields.get('Minimum closing cash (USD)').onChange('60');
+  view.render(props);
+  view.buttons.get('Check purchase').onPress();
+  assert.match(view.render(props), /Choose a date/);
+  assert.equal(focus.at(-1), 'date');
+  view.fields.get('Purchase date').onChange(purchase);
+  view.render(props);
+  view.buttons.get('Check purchase').onPress();
+  const options = view.render(props);
+  assert.match(options, /Up to \$10\.00 on December 22.*full amount first fits on December 26/);
+  assert.match(options, /A paycheck is expected on that date\. Check when the deposit will be available/);
+  assert.doesNotMatch(options, /A paycheck is expected on the purchase date/);
+  assert.equal(focus.at(-1), 'result');
+  view.buttons.get('Try December 26, 2026').onPress();
+  assert.match(view.render(props), /Cash stays at or above your minimum.*A paycheck is expected on the purchase date/);
+  assert.equal(view.fields.get('Purchase date').value, '2026-12-26');
+  assert.equal(view.fields.get('Purchase amount (USD)').value, '20,00');
+  view.fields.get('Purchase date').onChange(purchase);
+  assert.doesNotMatch(view.render(props), /Without purchase/);
+  view.buttons.get('Check purchase').onPress();
+  view.render(props);
+  view.buttons.get('Try $10.00').onPress();
+  assert.match(view.render(props), /Cash stays at or above your minimum.*With purchase.*At your minimum/);
+  assert.equal(view.fields.get('Purchase amount (USD)').value, '10.00');
+  view.fields.get('Purchase amount (USD)').onChange('20,00');
+  view.render(props);
+  view.buttons.get('Check purchase').onPress();
+  const result = view.render(props);
+  assert.match(result, /Without purchase.*\$70\.00.*\$10\.00 above.*No modeled day below minimum/);
+  assert.match(result, /With purchase.*\$50\.00.*\$10\.00 below.*First below minimum.*December 22/);
+  view.buttons.get('Review purchase day').onPress();
+  assert.match(view.render(props), /Original forecast.*Rent.*minus \$20\.00.*Closing cash with purchase \$50\.00/);
+  assert.match(view.render({ ...props, days: projection.days.slice(0, 1), through: today }), /Choose a date from/);
+  assert.doesNotMatch(view.render({ ...props, days: undefined }), /Without purchase|No modeled day|full amount first fits/);
+  let enteredCash = false;
+  assert.match(view.render({
+    ...props, days: undefined, unavailable: 'Some posted activity is newer than your starting cash.',
+    onEnterCash: () => { enteredCash = true; },
+  }), /Some posted activity is newer than your starting cash\..*Enter current starting cash/);
+  view.buttons.get('Enter current starting cash').onPress();
+  assert.equal(enteredCash, true);
+  assert.match(view.render({ ...props, days: undefined, scope: undefined }), /Checking forecast inputs/);
+  assert.doesNotMatch(view.render({ ...props, scope: 'other-account:USD' }), /Without purchase/);
+  assert.equal(view.fields.get('Purchase amount (USD)').value, '');
+  view.render(props);
+  view.buttons.get('Reset purchase').onPress();
+  assert.doesNotMatch(view.render(props), /Without purchase/);
+  assert.equal(focus.at(-1), 'amount');
+  assert.equal(view.fields.get('Purchase amount (USD)').value, '');
+  assert.equal(view.fields.get('Minimum closing cash (USD)').value, '0.00');
+});
+
+test('compact weekly pace starts closed and opens the original target for the selected week', () => {
+  const view = budgetView('BudgetWeeklyPace');
+  const today = '2026-12-21';
+  const opened = [];
+  const props = {
+    today, compact: true, canPlan: true, openTarget: ({ start, end }) => opened.push([start, end]),
+    monthlyRemainingCents: null,
+    weeks: weeklyBudgetPace('2026-12-01', today, 4025, [{ date: today, amount_cents: -2024 }]),
+  };
+  const brief = view.render(props);
+  assert.match(brief, /\$11\.15 over/);
+  assert.doesNotMatch(brief, /Week allowance/);
+  assert.equal(view.buttons.has('Previous week'), false);
+  view.buttons.get('Plan from a weekly target').onPress();
+  assert.deepEqual(opened, [['2026-12-21', '2026-12-27']]);
+
+  const disclosure = [...view.buttons].find(([label]) => label.startsWith('Weekly pace, '))[1];
+  assert.equal(disclosure.accessibilityState.expanded, false);
+  disclosure.onPress();
+  const full = view.render(props);
+  assert.match(full, /Week allowance/);
+  assert.match(full, /\$9\.09/);
+  assert.match(full, /\$20\.24/);
+  view.buttons.get('Previous week').onPress();
+  view.render(props);
+  view.buttons.get('Plan from a weekly target').onPress();
+  assert.deepEqual(opened.at(-1), ['2026-12-14', '2026-12-20']);
+
+  const desktop = budgetView('BudgetWeeklyPace');
+  assert.match(desktop.render({ ...props, compact: false }), /Week allowance/);
+  assert.equal(desktop.buttons.has('Previous week'), true);
+});
+
+test('the Budget starter explains cash and spending only for current, settled budgets with no limits', async () => {
+  const { showBudgetStarter } = await import('../apps/mintea/components/budget/budgetStarter.ts');
+  const view = budgetView('BudgetSummary');
+  const complete = { isSuccess: true, isPaused: false, isFetching: false };
+  const situation = { verified: true, currentMonth: true, partialActivity: false, hasLimits: false };
+  const actions = [];
+  const props = { summary: null, room: { remainingCents: null }, cap: budgetProgress(null, -650),
+    limits: budgetProgress(null, -650), unplannedCents: -650, overCount: 0, transactions: [], canAdd: true,
+    onCap: () => actions.push('cap'), onAdd: () => actions.push('category') };
+
+  const starter = view.render({ ...props, starter: showBudgetStarter([complete, complete], situation) });
+  assert.match(starter, /Start with one limit.*If you have balances or expenses recorded, use Accounts and Reports as a guide.*Net credit.*\$6\.50/);
+  assert.deepEqual(actions, []);
+  view.buttons.get('Set monthly cap').onPress();
+  view.buttons.get('Add a category limit').onPress();
+  assert.deepEqual(actions, ['cap', 'category']);
+  for (const read of [{ isSuccess: false }, { isPaused: true }, { isFetching: true }]) {
+    assert.equal(showBudgetStarter([complete, { ...complete, ...read }], situation), false);
+  }
+  for (const changed of [{ verified: false }, { currentMonth: false }, { partialActivity: true }, { hasLimits: true }]) {
+    const starter = showBudgetStarter([complete], { ...situation, ...changed });
+    assert.doesNotMatch(view.render({ ...props, starter }), /Start with one limit/);
+  }
+});
+
+test('Budget exposes posted transactions and edit controls separately from its cap calculation', () => {
+  const view = budgetView('BudgetSummary', { '../SpendingTransactions': {
+    SpendingTransactions: ({ transactions, currency, showContext }) => `${transactions[0].id} ${currency} ${showContext ? 'with context' : ''}`,
+  } });
+  const actions = [];
+  const props = {
+    summary: { basis: 'cap', remainingCents: 3176 }, room: {
+      capRemainingCents: 3176, fixedReserveCents: 1000, irregularReserveCents: 0, planRemainingCents: null,
+    },
+    cap: budgetProgress(6200, 2024), limits: budgetProgress(4025, 2024),
+    unplannedCents: 0, overCount: 0, canAdd: true, transactions: [{ id: 'receipt-transaction' }], postedThrough: 'Dec 21',
+    onCap: () => actions.push('cap'), onAdd: () => actions.push('category'),
+  };
+  const brief = view.render(props);
+  for (const label of [/\$31\.76/, /Net posted/, /Monthly cap/, /Category limits/, /Through Dec 21/]) assert.match(brief, label);
+  assert.doesNotMatch(brief, /Cap room before reserves|receipt-transaction/);
+  view.buttons.get('Edit monthly cap').onPress();
+  view.buttons.get('Add a category limit').onPress();
+  assert.deepEqual(actions, ['cap', 'category']);
+
+  view.buttons.get('View transactions (1)').onPress();
+  const evidence = view.render(props);
+  assert.match(evidence, /receipt-transaction USD with context/);
+  assert.equal(view.buttons.get('Hide transactions').accessibilityState.expanded, true);
+  view.buttons.get('Budget calculation').onPress();
+  const details = view.render(props);
+  assert.match(details, /Cap room before reserves.*\$41\.76 left/);
+  assert.match(details, /Cap room after reserves.*\$31\.76 left/);
+  assert.doesNotMatch(details, /receipt-transaction/);
+  assert.equal(view.buttons.get('Budget calculation').accessibilityState.expanded, true);
+
+  const noCap = view.render({ ...props, cap: budgetProgress(null, 2024), summary: null, room: null });
+  assert.match(noCap, /Not set/);
+  assert.ok(view.buttons.has('Set monthly cap'));
+});
+
+test('Budget labels net credits and incomplete or future activity with no unsupported remaining amounts', () => {
+  const view = budgetView('BudgetSummary');
+  const props = { summary: null, room: null, cap: budgetProgress(0, -799), limits: budgetProgress(null, -799),
+    unplannedCents: -799, overCount: 0, incomplete: true, partialActivity: true, transactions: [] };
+  const partial = view.render(props);
+  assert.match(partial, /Room unavailable.*Partial net credit.*\$7\.99.*Monthly cap.*\$0\.00/);
+  view.buttons.get('Budget calculation').onPress();
+  const partialDetails = view.render(props);
+  assert.match(partialDetails, /Partial net credit outside category limits/);
+  assert.doesNotMatch(partialDetails, /Cap room before reserves|short|\$7\.99 left/);
+  const cached = view.render({ ...props, partialActivity: false, cachedActivity: true });
+  assert.match(cached, /Reconnect.*Last loaded net credit/);
+  assert.doesNotMatch(cached, /Cap room before reserves|\$7\.99 left/);
+  const future = view.render({ ...props, future: true, partialActivity: false, incomplete: false,
+    cap: budgetProgress(null, 0), unplannedCents: 0 });
+  assert.match(future, /Posted activity.*Upcoming/);
+  assert.doesNotMatch(future, /Net credit|Net posted/);
+});
+
+test('Budget gives whole amounts a row on narrow or scaled screens and keeps the full headline', () => {
+  let width = 320;
+  let fontScale = 1;
+  let measured;
+  let amount;
+  const view = budgetView('BudgetSummary', {
+    'react-native': {
+      useWindowDimensions: () => ({ width, fontScale }), Pressable: pass,
+      View: ({ children, className, onLayout }) => {
+        if (onLayout && className.includes('overflow-hidden')) measured = onLayout;
+        return createElement('div', { className }, children);
+      },
+      Text: ({ children, style, numberOfLines }) => {
+        if (style?.fontSize) amount = { children, size: style.fontSize, numberOfLines };
+        return children;
+      },
+    },
+  });
+  const props = {
+    summary: { basis: 'flexible', remainingCents: 119828 }, room: { remainingCents: 119828 },
+    cap: budgetProgress(null, 282172), limits: budgetProgress(402000, 282172),
+    unplannedCents: 0, overCount: 0, transactions: [], postedThrough: 'Dec 21',
+  };
+  const narrow = view.render(props);
+  assert.match(narrow, /Net posted.*Through Dec 21.*\$2,821\.72.*Category limits.*\$4,020\.00/);
+  assert.equal(amount.numberOfLines, undefined);
+  assert.equal(amount.children, '$1,198.28');
+  width = 1280;
+  measured({ nativeEvent: { layout: { width: 610 } } });
+  assert.match(view.render(props), /Net posted.*\$2,821\.72.*Through Dec 21/);
+  fontScale = 2;
+  assert.match(view.render(props), /Net posted.*Through Dec 21.*\$2,821\.72/);
+  measured({ nativeEvent: { layout: { width: 288 } } });
+  view.render({ ...props, summary: { basis: 'cap', remainingCents: 1234567890123 } });
+  assert.equal(amount.children, '$12,345,678,901.23');
+  assert.equal(amount.size, 16);
+  assert.equal(amount.numberOfLines, undefined);
+});
+
+test('Budget’s daily room shows the current pace and compares it with the full-month plan', () => {
+  const view = budgetView('BudgetSummary');
+  const props = {
+    summary: { basis: 'cap', remainingCents: 2500 }, room: { remainingCents: 2500 },
+    allowance: { daysLeft: 10, dailyCents: 250, plannedDailyCents: 300 },
+    cap: budgetProgress(9300, 6800), limits: budgetProgress(null, 6800),
+    unplannedCents: 0, overCount: 0, transactions: [], postedThrough: 'Dec 22',
+  };
+  const brief = view.render(props).replaceAll('<!-- -->', '');
+  assert.match(brief, /\$25\.00left.*Daily room through month end.*\$2\.50 per day.*10 days including today.*\$0\.50 a day below full-month pace/);
+  view.buttons.get('Budget calculation').onPress();
+  const details = view.render(props);
+  assert.match(details, /Full-month pace before posted activity.*\$3\.00 per day/);
+  assert.match(details, /Pending activity counts once it posts and qualifies/);
+
+  const finalDay = view.render({ ...props, allowance: { daysLeft: 1, dailyCents: 2500, plannedDailyCents: 300 } });
+  assert.match(finalDay, /\$25\.00 per day.*Today.*\$22\.00 a day above full-month pace/);
+  const atLimit = view.render({
+    ...props, summary: { basis: 'cap', remainingCents: 0 }, room: { remainingCents: 0 },
+    allowance: { daysLeft: 1, dailyCents: 0, plannedDailyCents: 300 },
+  });
+  assert.match(atLimit, /\$0\.00 per day/);
+
+  for (const unavailable of [
+    { cachedActivity: true }, { partialActivity: true }, { future: true }, { loadingRoom: true },
+    { room: { remainingCents: null } }, { allowance: null },
+  ]) {
+    assert.doesNotMatch(view.render({ ...props, ...unavailable }), /Daily room through month end|Full-month pace before posted activity/);
+  }
+});
+
+test('weekly allowance shows a binding monthly deficit beside remaining room in the week', () => {
+  const today = '2026-12-21';
+  const props = { today, compact: true, canPlan: true, monthlyRemainingCents: -700,
+    weeks: weeklyBudgetPace('2026-12-01', today, 6200, [{ date: today, amount_cents: -100 }]) };
+  const view = budgetView('BudgetWeeklyPace');
+  const closed = view.render(props);
+  assert.match(closed, /\$13\.00 left this week.*\$7\.00 short for the month/);
+  const disclosure = [...view.buttons].find(([label]) => label.startsWith('Weekly pace, '))[1];
+  assert.equal(disclosure.accessibilityState.expanded, false);
+  disclosure.onPress();
+  assert.match(view.render(props), /Week allowance.*\$7\.00 short for the month/);
+  const desktop = budgetView('BudgetWeeklyPace');
+  assert.match(desktop.render({ ...props, compact: false, monthlyRemainingCents: 200 }), /\$2\.00 left for the month/);
+});
+
+test('category activity explains a net credit and carry and hides the remaining figure for partial entries', () => {
+  const view = budgetView('BudgetSpendingRow', { '../SpendingTransactions': {
+    SpendingTransactions: ({ transactions }) => transactions[0].id,
+  } });
+  const props = { label: 'Groceries', entry: { amountCents: -755, transactions: [{ id: 'refund-evidence' }] },
+    progress: budgetProgress(4000, -755), carryForwardCents: -125, planningHint: 'Flexible', partial: false, expanded: true };
+  const full = view.render(props);
+  assert.match(full, /Limit \$40\.00.*Carry -\$1\.25/);
+  assert.match(full, /\$7\.55.*net credit.*\$47\.55 left.*refund-evidence/);
+  const disclosure = [...view.buttons].find(([label]) => label?.startsWith('1 transaction for Groceries'))[1];
+  assert.equal(disclosure.accessibilityState.expanded, true);
+  const partial = view.render({ ...props, partial: true });
+  assert.match(partial, /Partial net credit/);
+  assert.doesNotMatch(partial, /\$47\.55 left/);
+  const cached = view.render({ ...props, cachedActivity: true });
+  assert.match(cached, /Last loaded net credit/);
+  assert.doesNotMatch(cached, /\$47\.55 left/);
+});
+
+test('weekly review targets the review content and editing returns to the same amount field', async () => {
+  const preview = {
+    capCents: null, limiter: 'cap', weeklyCents: 10000, flexibleLimitCents: 44000,
+    week: { start: '2026-12-07', end: '2026-12-13', allowanceCents: 10000, days: 7 },
+    proposal: { capCents: 44000, monthDays: 31, flexibleCents: 44000, fixedCents: 0, irregularCents: 0 },
+  };
+  const view = budgetView('BudgetWeeklyTarget', {
+    '@tanstack/react-query': {
+      useQueryClient: () => ({}),
+      useMutation: (options) => ({
+        isPending: false, reset() {},
+        async mutate(value) {
+          try { options.onSuccess?.(await options.mutationFn(value)); }
+          finally { options.onSettled?.(); }
+        },
+      }),
+    },
+    './weeklyBudgetReview': {
+      budgetWeekLabel: (start, end) => `${start} – ${end}`,
+      fetchReviewedWeeklyTarget: async () => ({ preview }),
+    },
+  });
+  const props = { month: '2026-12-01', weekStart: '2026-12-07', weekEnd: '2026-12-13', canApply: true };
+  view.render(props);
+  const amount = view.fields.get('Weekly target (USD)');
+  assert.equal(view.getDialog().focusTarget, amount.ref);
+  assert.equal(view.getDialog().focusTargetId, amount.nativeID);
+  amount.onChangeText('350.75');
+  view.render(props);
+  view.fields.get('Weekly target (USD)').onSubmitEditing();
+  await Promise.resolve();
+  assert.match(view.render(props), /New shared monthly cap/);
+  assert.equal(view.getDialog().title, 'Review monthly cap');
+  assert.equal(view.getDialog().headingLevel, 2);
+  assert.notEqual(view.getDialog().focusTarget, amount.ref);
+  assert.notEqual(view.getDialog().focusTargetId, amount.nativeID);
+  view.buttons.get('Edit target').onPress();
+  view.render(props);
+  assert.equal(view.getDialog().focusTarget, amount.ref);
+  assert.equal(view.getDialog().focusTargetId, amount.nativeID);
+  assert.equal(view.fields.get('Weekly target (USD)').value, '350.75');
+});
+
+test('returning from a narrow irregular repeat review restores the expense field with its draft', () => {
+  const view = budgetView('BudgetIrregularEditor', {
+    'expo-crypto': { randomUUID: () => 'request-id' },
+    '@tanstack/react-query': { useQueryClient: () => ({}), useMutation: () => ({ reset() {} }) },
+    '@mintea/core': { ...budget, formatMoney, formatMonthLabel: (month) => month },
+    './BudgetRepeatCycles': { BudgetRepeatCycles: ({ cycles }) => `${cycles.length} cycles` },
+    './budgetFundingLabel': { budgetFundingLabel: () => 'Monthly funding' },
+  });
+  const props = { month: '2026-10-01', newScheduleMonth: '2026-12-01', currentMonth: '2026-12-01', eligible: true, category: { name: 'Property Tax' } };
+  view.render(props);
+  assert.equal(view.fields.get('Start month').value, '2026-12');
+  const expense = view.fields.get('Expense total (USD)');
+  expense.onChangeText('101.01');
+  view.fields.get('Already set aside').onChangeText('20');
+  view.buttons.get('Quarterly').onPress();
+  view.render(props);
+  view.buttons.get('Review repeat').onPress();
+  assert.match(view.render(props), /3 scheduled cycles/);
+  assert.notEqual(view.getDialog().focusTargetId, expense.nativeID);
+  view.buttons.get('Back').onPress();
+  const result = view.render(props);
+  assert.doesNotMatch(result, /3 scheduled cycles/);
+  assert.equal(view.getDialog().focusTarget, expense.ref);
+  assert.equal(view.getDialog().focusTargetId, expense.nativeID);
+  assert.equal(view.fields.get('Expense total (USD)').value, '101.01');
+  assert.equal(view.fields.get('Already set aside').value, '20');
+  assert.equal(view.fields.get('Due month').value, '2027-02');
+});
+
+test('irregular detail opens from its labeled disclosure or from a timeline selection', () => {
+  const makeView = () => budgetView('BudgetIrregularTargets', {
+    '@tanstack/react-query': { useQuery: () => ({ isSuccess: true, data: [] }) },
+    '@mintea/core': { ...budget, formatMoney, queryKeys: { budgetIrregularFunding: (user, home) => [user, home] },
+      formatMonthLabel: (month) => month, irregularBudgetTarget: (row) => ({
+      startMonth: row.start_month, dueMonth: row.due_month, targetCents: row.target_cents, openingCents: row.opening_cents,
+    }) },
+    './BudgetIrregularFunding': { BudgetIrregularDueDate: empty, BudgetIrregularFunding: ({ today, history }) => history ? 'Check funding as of ' + today : null },
+    './budgetFundingLabel': { budgetFundingLabel },
+  });
+  const view = makeView();
+  const first = {
+    id: 'first', category_id: 'tax', start_month: '2026-11-01', due_month: '2027-02-01', target_cents: 1001, opening_cents: 100,
+  };
+  const second = {
+    id: 'second', category_id: 'insurance', start_month: '2027-01-01', due_month: '2027-02-01', target_cents: 5040, opening_cents: 0,
+  };
+  const edited = [];
+  const props = {
+    month: '2026-12-01', today: '2026-12-15', targets: [first, second], accessReady: true, householdId: 'home', userId: 'reader',
+    categoryById: new Map([['tax', { name: 'Property tax' }], ['insurance', { name: 'Car insurance' }]]),
+    eligibleIds: new Set(['tax', 'insurance']), onEdit: (target) => edited.push(target.id),
+  };
+  const closed = view.render(props);
+  assert.match(closed, /\$2\.25 scheduled/);
+  assert.doesNotMatch(closed, /Check funding|Car insurance/);
+  const disclosure = [...view.buttons].find(([label]) => label?.startsWith('Property tax, '))[0];
+  assert.equal(view.buttons.get(disclosure).accessibilityState.expanded, false);
+  view.buttons.get(disclosure).onPress();
+  const open = view.render(props);
+  assert.equal(view.buttons.get(disclosure).accessibilityState.expanded, true);
+  assert.match(open, /Check funding/);
+  assert.match(open, /\$5\.51 planned/);
+  view.buttons.get('Edit Property tax target').onPress();
+  assert.deepEqual(edited, ['first']);
+  const linked = makeView();
+  assert.match(linked.render({ ...props, month: '2027-01-01', selectedTargetId: 'second' }), /Car insurance.*Check funding/);
+  assert.equal([...linked.buttons].find(([label]) => label?.startsWith('Car insurance, '))[1].accessibilityState.expanded, true);
+  const past = view.render({ ...props, month: '2026-11-01' });
+  assert.match(past, /Scheduled set-asides/);
+  assert.match(past, /Check funding as of 2026-12-15/);
+  assert.doesNotMatch(view.render({ ...props, accessReady: false }), /Check funding/);
+});
+
+test('upcoming target rows distinguish expense deadlines and set-asides and open the row’s month', () => {
+  const view = budgetView('BudgetTargetTimeline', {
+    '@mintea/core': { ...budget, formatMoney, formatFullDate: (date) => date, formatMonthLabel: (month) => month,
+      irregularBudgetTarget: (row) => ({ startMonth: row.start_month, dueMonth: row.due_month,
+        dueDate: row.due_date, targetCents: row.target_cents, openingCents: row.opening_cents }) },
+  });
+  const tax = {
+    id: 'tax', category_id: 'tax', start_month: '2026-12-01', due_month: '2027-01-01', due_date: '2027-01-14',
+    target_cents: 10001, opening_cents: 0, cycle_number: 2, repeat_cadence: 'annual',
+  };
+  const insurance = { ...tax, id: 'insurance', category_id: 'insurance', start_month: '2027-02-01', due_month: '2027-05-01',
+    due_date: null, repeat_cadence: null, cycle_number: null };
+  const excluded = { ...tax, id: 'excluded', category_id: 'excluded' };
+  const opened = [];
+  const props = {
+    today: '2026-12-15', targets: [tax, insurance, excluded],
+    categoryById: new Map([['tax', { name: 'Property tax' }], ['insurance', { name: 'Insurance' }], ['excluded', { name: 'Excluded cost' }]]),
+    eligibleIds: new Set(['tax', 'insurance']), onOpenMonth: (month, target) => opened.push([month, target.id]),
+  };
+  const brief = view.render(props);
+  assert.match(brief, /Set-asides for later months.*\$50\.01/);
+  assert.match(brief, /Expected expense · due 2027-01-14/);
+  assert.match(brief, /Includes \$50\.00 in final planned funding/);
+  assert.match(brief, /Annual · Cycle 2/);
+  assert.doesNotMatch(brief, /Excluded cost|2027-05-01/);
+  const [reserve, expense] = [...view.buttons].filter(([label]) => label?.startsWith('Property tax, '));
+  assert.match(reserve[1].accessibilityHint, /2026-12-01 budget/);
+  reserve[1].onPress();
+  expense[1].onPress();
+  assert.deepEqual(opened, [['2026-12-01', 'tax'], ['2027-01-01', 'tax']]);
+  view.buttons.get('Show more months').onPress();
+  assert.match(view.render(props), /2027-05-01.*Expected expense · due by month end, 2027-05-31/);
+});
+
+const fundingProps = {
+  client: {}, userId: 'reader', today: '2026-12-15', canSave: true, history: [],
+  target: {
+    id: 'target', household_id: 'home', start_month: '2026-11-01', due_month: '2027-02-01', due_date: '2027-02-08',
+    target_cents: 1001, opening_cents: 100, updated_at: 'revision',
+  },
+};
+
+function fundingView(name = 'BudgetIrregularFunding') {
+  const writes = [];
+  const view = budgetView('BudgetIrregularFunding', {
+    'expo-crypto': { randomUUID: () => 'request' },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useMutation: (options) => ({ error: null, isPending: false, reset() {}, mutate: options.mutationFn }),
+    },
+    '@mintea/core': {
+      ...budget, formatMoney, isValidIsoDate, formatFullDate: (value) => value, formatMonthLabel: (value) => value,
+      irregularBudgetTarget: (row) => ({
+        startMonth: row.start_month, dueMonth: row.due_month, dueDate: row.due_date,
+        targetCents: row.target_cents, openingCents: row.opening_cents,
+      }),
+      setIrregularBudgetDueDate: (_, row, date) => writes.push([row.updated_at, date]),
+      recordIrregularBudgetFunding: (_, input) => writes.push(input),
+    },
+    '../DateInput': { DateInput: (props) => { view.fields.set(props.label, props); return null; } },
+    './budgetFundingLabel': { budgetFundingLabel },
+  }, name);
+  return { ...view, writes };
+}
+
+test('an exact due date validates on keyboard submit and cannot overwrite a changed household schedule', () => {
+  const view = fundingView('BudgetIrregularDueDate');
+  view.render(fundingProps);
+  view.buttons.get('Edit exact due date').onPress();
+  view.render(fundingProps);
+  const date = () => view.fields.get('Exact due date');
+  assert.equal(date().min, '2027-02-01');
+  assert.equal(date().max, '2027-02-28');
+  assert.equal(view.buttons.get('Save due date').disabled, true);
+  date().onSubmitEditing();
+  assert.deepEqual(view.writes, []);
+  date().onChange('2027-01-31');
+  view.render(fundingProps);
+  date().onSubmitEditing();
+  view.render(fundingProps);
+  assert.match(date().error, /Choose a date in 2027-02-01/);
+  date().onChange('2027-02-07');
+  view.render(fundingProps);
+  date().onSubmitEditing();
+  assert.deepEqual(view.writes, [['revision', '2027-02-07']]);
+  const changed = view.render({ ...fundingProps, target: { ...fundingProps.target, updated_at: 'new' } });
+  assert.match(changed, /target changed/);
+  assert.equal(view.buttons.get('Save due date').disabled, true);
+  date().onSubmitEditing();
+  assert.equal(view.writes.length, 1);
+});
+
+test('funding estimates use the exact day and keyboard edits require a new review before saving', () => {
+  const view = fundingView();
+  const render = () => view.render(fundingProps);
+  const amount = () => view.fields.get('Total set aside (USD)');
+  assert.match(render(), /No private funding checks yet/);
+  view.buttons.get('Record funding check').onPress();
+  render();
+  assert.equal(amount().value, '1.00');
+  assert.equal(amount().selectTextOnFocus, true);
+  amount().onChangeText('');
+  render();
+  amount().onSubmitEditing();
+  render();
+  assert.match(amount().error, /Use 0/);
+  amount().onChangeText('5.00');
+  render();
+  amount().onSubmitEditing();
+  const result = render();
+  assert.match(result, /\$5\.01 still to set aside/);
+  assert.match(result, /\$0\.51 short/);
+  assert.match(result, /\$1\.67 each month\. Finish by 2027-02-08/);
+  view.buttons.get('Back').onPress();
+  assert.doesNotMatch(render(), /still to set aside/);
+  amount().onChangeText('5.51');
+  render();
+  assert.equal(view.buttons.has('Save funding check'), false);
+  view.buttons.get('Review balance').onPress();
+  assert.match(render(), /scheduled amounts after this month can cover/);
+  assert.deepEqual(view.writes, []);
+  view.buttons.get('Save funding check').onPress();
+  assert.deepEqual(view.writes, [{
+    targetId: 'target', householdId: 'home', targetRevision: 'revision', previousEntryId: null,
+    requestId: 'request', recordedOn: '2026-12-15', balanceCents: 551, kind: 'check',
+  }]);
+});
+
+test('a correction follows the balance that was opened, including changes before Review and after midnight', () => {
+  const view = fundingView();
+  const props = { ...fundingProps, history: [{ id: 'old', balance_cents: 500, recorded_on: '2026-12-11' }] };
+  view.render(props);
+  view.buttons.get('Correct last check').onPress();
+  view.render(props);
+  view.buttons.get('Review balance').onPress();
+  view.render(props);
+  const amount = () => view.fields.get('Total set aside (USD)');
+  assert.match(amount().error, /different balance/);
+  amount().onChangeText('4.90');
+  const next = { ...props, history: [{ ...props.history[0], id: 'new', balance_cents: 510 }] };
+  assert.match(view.render(next), /Start again/);
+  assert.equal(view.buttons.get('Review balance').disabled, true);
+  amount().onSubmitEditing();
+  assert.doesNotMatch(view.render(next), /Review balance correction/);
+  view.buttons.get('Return to latest balance').onPress();
+  view.render(next);
+  view.buttons.get('Correct last check').onPress();
+  view.render(next);
+  assert.equal(amount().value, '5.10');
+  amount().onChangeText('5.11');
+  view.render(next);
+  view.buttons.get('Review balance').onPress();
+  assert.match(view.render(next), /Review balance correction/);
+  assert.match(view.render({ ...next, today: '2026-12-16' }), /reporting date changed/);
+  assert.equal(view.buttons.get('Save correction').disabled, true);
+  assert.deepEqual(view.writes, []);
+});
+
+test('funding and deadline edits can be resumed or discarded without submitting a write', () => {
+  const due = fundingView('BudgetIrregularDueDate');
+  const balance = fundingView();
+  for (const [view, opener, label, change, value, key] of [
+    [due, 'Edit exact due date', 'Exact due date', 'onChange', '2027-02-10', 'due-date:target'],
+    [balance, 'Record funding check', 'Total set aside (USD)', 'onChangeText', '9.80', 'funding:target'],
+  ]) {
+    const drafts = [];
+    const props = { ...fundingProps, onDraftChange: (...change) => drafts.push(change) };
+    const render = () => view.render(props);
+    render();
+    view.buttons.get(opener).onPress();
+    render();
+    view.fields.get(label)[change](value);
+    render();
+    view.buttons.get('Cancel').onPress();
+    assert.match(render(), /Discard this change/);
+    assert.equal(view.fields.get(label).editable, false);
+    view.fields.get(label).onSubmitEditing();
+    view.buttons.get('Keep editing').onPress();
+    render();
+    assert.equal(view.fields.get(label).value, value);
+    assert.deepEqual(drafts, [[key, true]]);
+    view.buttons.get('Cancel').onPress();
+    render();
+    view.buttons.get('Discard changes').onPress();
+    render();
+    assert.ok(view.buttons.has(opener));
+    assert.deepEqual(drafts, [[key, true], [key, false]]);
+    assert.deepEqual(view.writes, []);
+  }
+});
+
+test('a tag plan opens on tag search, focuses the cap after selection and preserves the same tag draft on return', async () => {
+  const sent = [];
+  const tags = [{ id: 'vacation', name: 'Vacation', household_id: 'home' }, { id: 'rental', name: 'Rental', household_id: 'home' }];
+  const client = {};
+  const drafts = [];
+  const view = budgetView('BudgetTagPlans', {
+    'expo-router': { useFocusEffect() {}, useIsFocused: () => true, useRouter: () => ({}) },
+    'react-native': { Text: pass, View: pass, Pressable: ({ accessibilityLabel, children, onPress }) => (
+      createElement('button', { 'aria-label': accessibilityLabel, onClick: onPress }, children)
+    ), Platform: { OS: 'ios' } },
+    '../ui': {
+      Button: (props) => {
+        view.buttons.set(props.label, props);
+        return props.label;
+      },
+      ErrorNotice: ({ message }) => message, Money: ({ cents }) => formatMoney(cents), Skeleton: empty,
+      Field: (props) => { view.fields.set(props.label, props); return null; },
+    },
+    '@tanstack/react-query': {
+      useQuery: ({ queryKey }) => ({ isSuccess: true, data: queryKey[0] === 'tags' ? tags : [], refetch() {} }),
+      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useMutation: (options) => ({
+        isPending: false, reset() {},
+        async mutate(value) { await options.mutationFn(value); await options.onSuccess(undefined, value); options.onSettled(); },
+      }),
+    },
+    '@mintea/core': {
+      ...budget, formatMoney, formatShortDate: (date) => date,
+      queryKeys: { tags: ['tags'], budgetSpending: () => ['budget', 'spending'] },
+      saveBudgetTagPlan: async (_, input) => { sent.push(input); },
+    },
+    '../../lib/modalRouteFocus': { focusReturnedControl() {} },
+  });
+  const props = { client, householdId: 'home', userId: 'reader', month: '2026-12-01', today: '2026-12-21',
+    onDraftChange: (...change) => drafts.push(change) };
+  assert.match(view.render(props), /No plans this month/);
+  view.buttons.get('Add tag plan').onPress();
+  view.render(props);
+  assert.equal(view.getDialog().focusTargetId, view.fields.get('Find a tag').nativeID);
+  assert.equal(view.fields.has('Monthly cap (USD)'), false);
+
+  // Invoke the selection controls through the same view harness as the other dialogs.
+  const choices = view.getDialog().children.props.children;
+  const tag = choices.flat(Infinity).find((child) => child?.props?.accessibilityLabel === 'Set a cap for Vacation');
+  tag.props.onPress();
+  view.render(props);
+  const amount = view.fields.get('Monthly cap (USD)');
+  assert.equal(view.getDialog().focusTargetId, amount.nativeID);
+  amount.onChangeText('350.75');
+  view.render(props);
+  view.buttons.get('Change tag').onPress();
+  view.render(props);
+  const reselect = view.getDialog().children.props.children.flat(Infinity).find((child) => child?.props?.accessibilityLabel === 'Set a cap for Vacation');
+  reselect.props.onPress();
+  view.render(props);
+  assert.equal(view.fields.get('Monthly cap (USD)').value, '350.75');
+  view.buttons.get('Save cap').onPress();
+  await setImmediate();
+  assert.deepEqual(sent.map(({ tagId, capCents }) => [tagId, capCents]), [['vacation', 35_075]]);
+  assert.match(view.render(props), /Vacation cap saved for 2026-12-01/);
+  assert.deepEqual(drafts, [['tag-plan', true], ['tag-plan', false]]);
+});
+
+test('Budget category search keeps group context and skips decorative emoji', () => {
+  const view = budgetView('BudgetCategoryPicker');
+  const selected = [];
+  const props = {
+    title: 'Choose a limit category', showLimits: true, select: (category) => selected.push(category.id),
+    groups: [{ id: 'food', name: 'Food', choices: [
+      { category: { id: 'groceries', name: 'Groceries', icon: '🥑' }, limit: 2500 },
+    ] }, { id: 'housing', name: 'Home', choices: [
+      { category: { id: 'tax', name: 'Property tax', icon: '🏠' }, suggestion: 3000 },
+    ] }],
+  };
+  assert.doesNotMatch(view.render(props), /🥑|🏠/);
+  view.fields.get('Find a category').onChangeText('home');
+  assert.doesNotMatch(view.render(props), /Groceries/);
+  view.buttons.get('Property tax, Home, $30.00 family average').onPress();
+  assert.deepEqual(selected, ['tax']);
+});
+
+test('a covered private draft remains registered, hides its balance, and resumes with the same input', () => {
+  const view = fundingView();
+  const changes = [];
+  const props = { ...fundingProps, onDraftChange: (...change) => changes.push(change) };
+  view.render(props);
+  view.buttons.get('Record funding check').onPress();
+  view.render(props);
+  view.fields.get('Total set aside (USD)').onChangeText('8.91');
+  view.render(props);
+  assert.deepEqual(changes, [['funding:target', true]]);
+
+  const covered = view.render({ ...props, history: undefined, canSave: false });
+  assert.doesNotMatch(covered, /Private funding|8.91/);
+  assert.equal(view.fields.has('Total set aside (USD)'), false);
+  assert.deepEqual(changes, [['funding:target', true]]);
+  assert.deepEqual(view.writes, []);
+
+  view.render(props);
+  assert.equal(view.fields.get('Total set aside (USD)').value, '8.91');
+  view.buttons.get('Cancel').onPress();
+  assert.match(view.render(props), /Discard this change/);
+  assert.deepEqual(changes, [['funding:target', true]]);
+  view.buttons.get('Discard changes').onPress();
+  view.render(props);
+  assert.deepEqual(changes, [['funding:target', true], ['funding:target', false]]);
+  assert.deepEqual(view.writes, []);
+});
+
+const link = {
+  targetId: '10000000-0000-4000-8000-000000000001',
+  categoryId: '10000000-0000-4000-8000-000000000002',
+  dueOn: '2027-01-14',
+};
+const linkedTarget = {
+  id: link.targetId, category_id: link.categoryId, household_id: 'home', due_month: '2027-01-01', due_date: link.dueOn,
+};
+const linkedCategory = { id: link.categoryId, household_id: 'home', exclude_from_budget: false, system_key: null };
+const linkedGroups = [{ household_id: 'home', type: 'expense', categories: [linkedCategory] }];
+const fresh = (data) => ({ data, isSuccess: true, isPaused: false });
+const settle = () => setImmediate();
+
+function reminderView() {
+  const view = budgetView('useBudgetReminderHandoff.ts', { '@mintea/core': budget }, 'useBudgetReminderHandoff');
+  const actions = [];
+  const reads = [];
+  let draft = false;
+  const props = {
+    requested: true, link, focused: true, accessReady: true, profileError: false, blocked: false, viewerId: 'reader', householdId: 'home',
+    hasChildDraft: () => draft,
+    readProfile: async () => { reads.push('profile'); return fresh({ id: 'reader', household_id: 'home' }); },
+    readCategories: async () => { reads.push('category'); return fresh(linkedGroups); },
+    readTargets: async () => { reads.push('target'); return fresh([linkedTarget]); },
+    open: (target) => actions.push(['open', target.id, target.due_month]),
+    clear: () => actions.push(['clear']),
+    report: (message) => { if (message) actions.push(['error', message]); },
+  };
+  return {
+    actions, reads, setDraft: (value) => { draft = value; },
+    render: (override) => view.render({ ...props, ...override }), unmount: view.unmount,
+  };
+}
+
+test('a reminder waits for a draft, and a draft opened during a pending read keeps the link pending', async () => {
+  const view = reminderView();
+  view.setDraft(true);
+  view.render({ blocked: true });
+  assert.deepEqual(view.reads, []);
+
+  view.setDraft(false);
+  const pending = Promise.withResolvers();
+  view.render({ readTargets: () => pending.promise });
+  view.setDraft(true);
+  pending.resolve(fresh([linkedTarget]));
+  await settle();
+  assert.deepEqual(view.actions, []);
+
+  view.render({ blocked: true });
+  view.setDraft(false);
+  view.render({});
+  await settle();
+  assert.deepEqual(view.actions, [['open', link.targetId, '2027-01-01'], ['clear']]);
+});
+
+test('a newer reminder and loss of focus retire earlier reads before any selection or parameter clear', async () => {
+  const view = reminderView();
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const next = { ...link, targetId: '10000000-0000-4000-8000-000000000003' };
+  const nextTarget = { ...linkedTarget, id: next.targetId };
+  view.render({ readTargets: () => first.promise });
+  view.render({ link: next, readTargets: () => second.promise });
+  first.resolve(fresh([linkedTarget]));
+  await settle();
+  assert.deepEqual(view.actions, []);
+  view.render({ focused: false, link: next });
+  second.resolve(fresh([nextTarget]));
+  await settle();
+  assert.deepEqual(view.actions, []);
+  view.render({ link: next, readTargets: async () => fresh([nextTarget]) });
+  await settle();
+  assert.deepEqual(view.actions, [['open', next.targetId, '2027-01-01'], ['clear']]);
+
+  const unmounted = reminderView();
+  const pending = Promise.withResolvers();
+  unmounted.render({ readTargets: () => pending.promise });
+  unmounted.unmount();
+  pending.resolve(fresh([linkedTarget]));
+  await settle();
+  assert.deepEqual(unmounted.actions, []);
+});
+
+test('reminder handoff rejects malformed parameters, updated targets and unverifiable workspaces', async () => {
+  const scenarios = [
+    { link: budget.parseBudgetReminderTarget({ ...link, categoryId: [link.categoryId] }) },
+    { readTargets: async () => fresh([]) },
+    { readTargets: async () => fresh([{ ...linkedTarget, due_date: '2027-01-15' }]) },
+    { readCategories: async () => fresh([{ ...linkedGroups[0], categories: [{ ...linkedCategory, exclude_from_budget: true }] }]) },
+    { readProfile: async () => fresh({ id: 'another-reader', household_id: 'home' }) },
+    { readProfile: async () => fresh({ id: 'reader', household_id: 'other-home' }) },
+    { readTargets: async () => ({ ...fresh([linkedTarget]), isPaused: true }) },
+  ];
+  for (const props of scenarios) {
+    const view = reminderView();
+    view.render(props);
+    await settle();
+    assert.deepEqual(view.actions.map(([action]) => action), ['error', 'clear']);
+  }
+  const pending = reminderView();
+  pending.render({ accessReady: false });
+  assert.deepEqual(pending.reads, []);
+  assert.deepEqual(pending.actions, []);
+});
+
+test('Alerts opens only the newest verified action, remembers its return focus and uses structured Budget params', async () => {
+  const first = { key: 'first', class: 'condition', severity: 'info', kind: 'budget-funding-due',
+    href: '/account/wrong', isUnread: true, budgetTarget: link };
+  const second = { ...first, key: 'second', kind: 'budget-expense-due',
+    budgetTarget: { ...link, dueOn: '2027-01-15' } };
+  const malformed = { ...first, key: 'broken', severity: 'warning', budgetTarget: { ...link, dueOn: ['2027-01-15'] } };
+  const alerts = [first, second, malformed];
+  const requests = new Map(alerts.map(({ key }) => [key, Promise.withResolvers()]));
+  const actions = new Map();
+  const pushed = [];
+  const remembered = [];
+  const reads = [];
+  const navigation = { isFocused: () => true };
+  const reader = { id: 'reader', household_id: 'home' };
+  let focusEffect;
+  const view = budgetView('notifications', {
+    'react-native': { Text: pass, View: pass, AppState: { addEventListener: () => ({ remove() {} }) } },
+    'expo-router': {
+      useFocusEffect: (effect) => { focusEffect = effect; },
+      useNavigation: () => navigation, useRouter: () => ({ push: (destination) => pushed.push(destination) }),
+    },
+    '@tanstack/react-query': {
+      useQuery: (key) => key === 'profile' ? { isSuccess: true, data: reader } : { isSuccess: true, data: alerts },
+      useQueryClient: () => ({ invalidateQueries: async () => {}, getQueryData: () => alerts }),
+      useMutation: ({ mutationFn }) => ({ mutateAsync: mutationFn }),
+    },
+    '@mintea/core': {
+      ...notificationInbox, countUnreadNotifications, isBudgetReminderKind, parseBudgetReminderTarget: budget.parseBudgetReminderTarget,
+      notificationsQuery: () => 'notifications', profileQuery: () => 'profile', queryKeys: { notifications: ['notifications'] },
+      markNotificationRead: (_, key) => { reads.push(key); return requests.get(key).promise; },
+    },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: reader } }) },
+    '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({
+      idFor: (key) => key, remember: (key) => remembered.push(key), restoreAfterUpdate() {},
+    }) },
+    '../../components/AlertPreferences': { AlertPreferences: empty },
+    '../../components/ui': { Screen: pass, Title: pass, EmptyState: empty, ErrorNotice: ({ message }) => message,
+      IconButton: empty, Loading: empty, SegmentedControl: empty },
+    '../../components/Notifications': { NotificationCard: ({ notification, onOpen }) => {
+      actions.set(notification.key, () => onOpen(notification));
+      return notification.key;
+    } },
+  }, 'default', '../apps/mintea/app/(tabs)/');
+  view.render({});
+  const blur = focusEffect();
+  await settle();
+  view.render({});
+  actions.get('broken')();
+  assert.match(view.render({}), /Budget reminder is unavailable/);
+  assert.deepEqual(reads, []);
+
+  actions.get('first')();
+  actions.get('second')();
+  requests.get('first').resolve();
+  await settle();
+  assert.deepEqual(pushed, []);
+  requests.get('second').resolve();
+  await settle();
+  assert.deepEqual(reads, ['first', 'second']);
+  assert.deepEqual(remembered, ['second']);
+  assert.deepEqual(pushed, [{ pathname: '/(tabs)/budget', params: { fromBudgetAlert: '1', ...second.budgetTarget } }]);
+  const afterBlur = Promise.withResolvers();
+  requests.set('first', afterBlur);
+  actions.get('first')();
+  blur();
+  afterBlur.resolve();
+  await settle();
+  assert.equal(pushed.length, 1);
+  assert.deepEqual(remembered, ['second']);
+});
+
+test('Alerts expands recurring reminders and keeps critical notices, per-bill actions, and updated counts visible', async () => {
+  const notificationCore = { ...notificationInbox, countUnreadNotifications, isBudgetReminderKind,
+    formatFullDate, formatMoney, toIsoDateInTimeZone,
+    notificationsQuery: () => 'notifications', profileQuery: () => 'profile', queryKeys: { notifications: ['notifications'] },
+  };
+  const actions = new Map();
+  const { NotificationGroupCard } = loadView('Notifications.tsx', '../apps/mintea/components/', (module) => {
+    if (module === '@mintea/core') return notificationCore;
+    if (module === 'react-native') return { Text: pass, View: pass, Pressable: ({ children, ...props }) => {
+      actions.set(props.nativeID, props);
+      return children;
+    } };
+    if (module === '../lib/theme') return { useTheme: () => ({ colors: {} }) };
+    if (module === './ui') return { Card: pass, DecorativeIcon: empty, IconBadge: empty };
+    return require(module);
+  });
+  const bill = (key, date, isUnread) => ({
+    key, title: key, class: 'condition', severity: 'info', kind: 'bill-due', isUnread, href: '/(tabs)/bills',
+    details: { label: key, date, amountCents: 123, currency: 'USD' },
+  });
+  let alerts = [
+    bill('Later', '2026-12-24', true), bill('Sooner', '2026-12-22', true), bill('Earlier', '2026-12-23', false),
+    { key: 'Reconnect', title: 'Reconnect', class: 'condition', kind: 'connection-health', severity: 'critical', isUnread: false },
+  ];
+  const reader = { id: 'reader', household_id: 'home' };
+  const pushes = [];
+  const focus = [];
+  let focusEffect;
+  const view = budgetView('notifications', {
+    'react-native': { Text: pass, View: pass, AppState: { addEventListener: () => ({ remove() {} }) } },
+    'expo-router': {
+      useFocusEffect: (effect) => { focusEffect = effect; },
+      useNavigation: () => ({ isFocused: () => true }), useRouter: () => ({ push: (destination) => pushes.push(destination) }),
+    },
+    '@tanstack/react-query': {
+      useQuery: (key) => key === 'profile' ? { isSuccess: true, data: reader } : { isSuccess: true, data: alerts },
+      useQueryClient: () => ({ invalidateQueries: async () => {}, getQueryData: () => alerts }),
+      useMutation: ({ mutationFn, onMutate, onSuccess }) => ({ async mutateAsync(input) {
+        onMutate?.();
+        await mutationFn(input);
+        await onSuccess?.();
+      } }),
+    },
+    '@mintea/core': { ...notificationCore, markNotificationRead: async (_, key, _now, scope) => {
+      assert.deepEqual(scope, { userId: 'reader', householdId: 'home' });
+      alerts = alerts.map((alert) => alert.key === key ? { ...alert, isUnread: false } : alert);
+    } },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: reader } }) },
+    '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({
+      idFor: (key) => key, remember: (key, fallback) => focus.push([key, fallback]),
+    }) },
+    '../../components/AlertPreferences': { AlertPreferences: empty },
+    '../../components/ui': { Screen: pass, Title: pass, EmptyState: empty, ErrorNotice: empty,
+      IconButton: empty, Loading: empty, SegmentedControl: empty },
+    '../../components/Notifications': { NotificationGroupCard, NotificationCard: ({ notification, onOpen }) => {
+      actions.set(notification.key, { onPress: () => onOpen(notification) });
+      return `[${notification.title}]`;
+    } },
+  }, 'default', '../apps/mintea/app/(tabs)/');
+  const render = () => { actions.clear(); return view.render({}); };
+  render();
+  focusEffect();
+  await settle();
+
+  const collapsed = render();
+  assert.match(collapsed, /2 unread alerts/);
+  assert.match(collapsed, /Critical alerts · 1\[Reconnect\]Unread · 2Bill reminders2 alertsDue /);
+  assert.doesNotMatch(collapsed, /\[Sooner\]|\[Later\]/);
+  const disclosure = 'group:unread:bill-due:info';
+  assert.equal(actions.get(disclosure).accessibilityState.expanded, false);
+  actions.get(disclosure).onPress();
+  assert.match(render(), /\[Sooner\]\[Later\]/);
+  assert.equal(actions.get(disclosure).accessibilityState.expanded, true);
+  actions.get(disclosure).onPress();
+  assert.doesNotMatch(render(), /\[Sooner\]|\[Later\]/);
+  actions.get(disclosure).onPress();
+  render();
+  actions.get('Sooner').onPress();
+  await settle();
+  assert.deepEqual(pushes, [{ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billDay: '2026-12-22' } }]);
+  assert.deepEqual(focus, [['Sooner', 'group:read:bill-due:info']]);
+  const updated = render();
+  assert.match(updated, /1 unread alert/);
+  assert.match(updated, /Unread · 1\[Later\]Read · 2Bill reminders2 alerts/);
+  assert.doesNotMatch(updated, /\[Sooner\]|\[Earlier\]/);
+});
+
+test('a selected target focuses only after access is verified and does not steal focus on later visits', () => {
+  const focused = [];
+  const view = budgetView('BudgetIrregularTargets', {
+    'react-native': {
+      Text: pass, View: pass, Platform: { OS: 'web' },
+      Pressable: ({ ref, children, accessibilityLabel }) => {
+        if (ref) ref.current = { focus: () => focused.push(accessibilityLabel) };
+        return children;
+      },
+    },
+    '@tanstack/react-query': { useQuery: () => ({ isSuccess: true, data: [] }) },
+    '@mintea/core': { ...budget, formatMoney, formatFullDate: (value) => value, formatMonthLabel: (value) => value,
+      queryKeys: { budgetIrregularFunding: (reader, home) => [reader, home] },
+      irregularBudgetTarget: (row) => ({
+        startMonth: row.start_month, dueMonth: row.due_month, dueDate: row.due_date,
+        targetCents: row.target_cents, openingCents: row.opening_cents,
+      }),
+    },
+    './BudgetIrregularFunding': { BudgetIrregularDueDate: empty, BudgetIrregularFunding: empty },
+    './budgetFundingLabel': { budgetFundingLabel },
+  });
+  const expense = { ...linkedTarget, start_month: '2026-12-01', target_cents: 1001, opening_cents: 100 };
+  const other = { ...expense, id: 'other', category_id: 'other-category' };
+  const props = {
+    month: expense.due_month, today: '2026-12-21', targets: [other, expense], accessReady: true, householdId: 'home', userId: 'reader',
+    categoryById: new Map([[expense.category_id, { name: 'Insurance' }], [other.category_id, { name: 'Other' }]]),
+    eligibleIds: new Set([expense.category_id, other.category_id]), selectedTargetId: expense.id,
+  };
+  view.render(props);
+  view.render({ ...props, accessReady: false });
+  view.paint();
+  assert.deepEqual(focused, []);
+  view.render(props);
+  view.paint();
+  assert.equal(focused.length, 1);
+  assert.match(focused[0], /^Insurance,/);
+  view.render({ ...props, accessReady: false });
+  view.render(props);
+  view.paint();
+  assert.equal(focused.length, 1);
+});
+
+const refillCheck = {
+  id: 'check-one', target_cents: 1001, target_due_on: '2027-02-08', recorded_on: '2026-12-15', balance_cents: 400,
+};
+
+test('the private refill calculator applies entered cash, reviews dated set-asides, and closes without writes', () => {
+  const view = fundingView();
+  const drafts = [];
+  const props = { ...fundingProps, history: [refillCheck], onDraftChange: (...change) => drafts.push(change) };
+  const render = () => view.render(props);
+  render();
+  view.buttons.get('Plan a refill').onPress();
+  render();
+  const held = () => view.fields.get('Total currently set aside (USD)');
+  assert.equal(held().value, '4.00');
+  assert.equal(view.getDialog().focusTargetId, held().nativeID);
+  held().onChangeText('3.50');
+  view.fields.get('Additional cash available today (optional)').onChangeText('2.00');
+  view.fields.get('Later monthly limit (optional)').onChangeText('2.00');
+  render();
+
+  view.buttons.get('Review refill').onPress();
+  const review = render();
+  assert.notEqual(view.getDialog().focusTargetId, undefined);
+  assert.match(review, /Refill review.*\$6\.51 left/);
+  assert.match(review, /Suggested today · 2026-12-15.*Set aside \$2\.00\./);
+  assert.match(review, /Later set-asides.*2027-01-31.*\$2\.00.*2027-02-08.*\$2\.00/);
+  assert.match(review, /\$0\.51 still needed by 2027-02-08/);
+  assert.deepEqual(drafts, [['refill:target', true]]);
+  assert.deepEqual(view.writes, []);
+
+  view.buttons.get('Edit amounts').onPress();
+  render();
+  assert.equal(view.getDialog().focusTargetId, held().nativeID);
+  assert.equal(held().value, '3.50');
+  view.buttons.get('Review refill').onPress();
+  render();
+  view.buttons.get('Done').onPress();
+  assert.doesNotMatch(render(), /Refill review/);
+  assert.deepEqual(drafts, [['refill:target', true], ['refill:target', false]]);
+  assert.deepEqual(view.writes, []);
+});
+
+test('refill reviews fail closed after a new check, edited target, day change or unavailable access', () => {
+  const props = { ...fundingProps, history: [refillCheck] };
+  const scenarios = [
+    { history: [{ ...refillCheck, id: 'correction', balance_cents: 300 }] },
+    { target: { ...props.target, due_date: '2027-02-10' } },
+    { today: '2026-12-16' },
+    { history: undefined, canSave: false },
+    { canSave: false },
+  ];
+  for (const change of scenarios) {
+    const view = fundingView();
+    view.render(props);
+    view.buttons.get('Plan a refill').onPress();
+    view.render(props);
+    view.buttons.get('Review refill').onPress();
+    assert.match(view.render(props), /Refill review/);
+    const result = view.render({ ...props, ...change });
+    assert.doesNotMatch(result, /Refill review|Suggested today|Later set-asides/);
+    if (change.history === undefined && 'history' in change) assert.equal(view.getDialog().visible, false);
+    if (change.canSave === false) assert.equal(view.fields.has('Total currently set aside (USD)'), false);
+    else {
+      view.buttons.get('Start again').onPress();
+      view.render({ ...props, ...change });
+      const held = view.fields.get('Total currently set aside (USD)');
+      assert.equal(held.value, change.history ? '3.00' : '');
+    }
+    assert.deepEqual(view.writes, []);
+  }
+});
+
+test('a stale or missing check requires a current amount before reviewing a refill', () => {
+  for (const history of [[], [{ ...refillCheck, recorded_on: '2026-12-14' }]]) {
+    const view = fundingView();
+    const props = { ...fundingProps, history };
+    view.render(props);
+    view.buttons.get('Plan a refill').onPress();
+    view.render(props);
+    const held = () => view.fields.get('Total currently set aside (USD)');
+    assert.equal(held().value, '');
+    view.buttons.get('Review refill').onPress();
+    assert.doesNotMatch(view.render(props), /Refill review/);
+    assert.match(held().error, /Enter a USD amount/);
+    held().onChangeText('0');
+    view.render(props);
+    view.buttons.get('Review refill').onPress();
+    assert.match(view.render(props), /Refill review/);
+    assert.deepEqual(view.writes, []);
+  }
+});
+
+test('a due-today calculator shows the immediate cash and shortfall without a later monthly option', () => {
+  const view = fundingView();
+  const today = fundingProps.target.due_date;
+  const props = { ...fundingProps, today, history: [{ ...refillCheck, recorded_on: today, balance_cents: 900 }] };
+  view.render(props);
+  view.buttons.get('Plan a refill').onPress();
+  view.render(props);
+  assert.equal(view.fields.has('Later monthly limit (optional)'), false);
+  view.fields.get('Additional cash available today (optional)').onChangeText('0.70');
+  view.render(props);
+  view.buttons.get('Review refill').onPress();
+  const output = view.render(props);
+  assert.match(output, /Suggested today · 2027-02-08.*Set aside \$0\.70\./);
+  assert.match(output, /\$0\.31 still needed by 2027-02-08/);
+  assert.doesNotMatch(output, /Later set-asides/);
+  const expired = view.render({ ...props, today: '2027-02-09' });
+  assert.match(expired, /deadline has passed/);
+  assert.doesNotMatch(expired, /Suggested today|Later set-asides/);
+  assert.deepEqual(view.writes, []);
+});

@@ -1,0 +1,385 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import * as estimateReview from '../apps/mintea/lib/billEstimateReview.ts';
+import * as calendarView from '../apps/mintea/components/billCalendarView.ts';
+import * as recurring from '../packages/core/src/domain/recurring.ts';
+import {
+  addBillDays,
+  addBillMonths,
+  billScheduleDates,
+  buildRecurringWorkspace,
+  detectRecurringBills,
+  isCalendarBillCadence,
+  recurringOccurrences,
+  recurringTotals,
+  upcomingBillWindow,
+} from '../packages/core/src/domain/recurring.ts';
+
+const REFERENCE = {
+  accounts: [
+    { id: 'checking', name: 'Joint checking', is_hidden: false, deleted_at: null },
+    { id: 'credit', name: 'Credit card', is_hidden: false, deleted_at: null },
+    { id: 'hidden', name: 'Hidden account', is_hidden: true, deleted_at: null },
+  ],
+  merchants: [{ id: 'merchant', name: 'Hearth' }],
+  categories: [
+    { id: 'tv', name: 'Streaming', icon: '📺', group_id: 'expense' },
+    { id: 'card-payment', name: 'Card payment', icon: '🔄', group_id: 'transfer' },
+    { id: 'salary', name: 'Salary', icon: '💰', group_id: 'income' },
+  ],
+  groups: [
+    { id: 'expense', type: 'expense' },
+    { id: 'transfer', type: 'transfer' },
+    { id: 'income', type: 'income' },
+  ],
+};
+
+function transaction(date, fields = {}) {
+  return {
+    id: date,
+    date,
+    account_id: 'checking',
+    merchant_id: 'merchant',
+    category_id: 'tv',
+    description: 'Hearth charge',
+    original_description: 'HEARTH',
+    amount_cents: -1299,
+    currency: 'USD',
+    is_hidden: false,
+    is_pending: false,
+    deleted_at: null,
+    parent_id: null,
+    has_splits: false,
+    transfer_pair_id: null,
+    ...fields,
+  };
+}
+
+function series(dates, fields = {}) {
+  return dates.map((date) =>
+    transaction(date, { ...fields, id: `${date}-${fields.account_id ?? ''}-${fields.currency ?? ''}-${fields.merchant_id ?? ''}` }),
+  );
+}
+
+function detect(rows, today) {
+  return detectRecurringBills(rows, REFERENCE, today);
+}
+
+test('a month-end schedule reaches February and keeps its March anchor', () => {
+  const bills = detect(series(['2026-11-30', '2026-12-31', '2027-01-31']), '2027-02-01');
+  assert.equal(bills.length, 1);
+  const [bill] = bills;
+  assert.equal(bill.name, 'Hearth');
+  assert.equal(bill.accountName, 'Joint checking');
+  assert.equal(bill.categoryName, 'Streaming');
+  assert.equal(bill.nextDate, '2027-02-28');
+  assert.equal(bill.cadence, 'monthly');
+  assert.equal(bill.amountChange, null);
+  assert.equal(bill.estimatedAmountCents, 1299);
+  assert.deepEqual(
+    recurringOccurrences(bills, { start: '2027-01-01', end: '2027-03-31' }, true)
+      .map(({ date, paymentId }) => [date, Boolean(paymentId)]),
+    [['2027-01-31', true], ['2027-02-28', false], ['2027-03-31', false]],
+  );
+});
+
+test('tracking a clipped month-end estimate keeps its detected day when the first due date is corrected', () => {
+  const module = new URL('../apps/mintea/lib/recurringBills.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(module, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const bridge = {};
+  new Function('require', 'exports', outputText)((specifier) =>
+    specifier === '@mintea/core' ? { isCalendarBillCadence } : {}, bridge);
+  const [estimate] = detect(series(['2026-11-30', '2026-12-31', '2027-01-31']), '2027-02-01');
+  const plan = bridge.billInputFromEstimate(estimate);
+  assert.equal(plan.anchor_date, '2027-02-28');
+  assert.equal(plan.month_anchor_day, 31);
+  assert.deepEqual(billScheduleDates({ ...plan, anchor_date: '2027-02-27' }, { start: '2027-02-01', end: '2027-04-30' }), [
+    '2027-02-27', '2027-03-31', '2027-04-30',
+  ]);
+});
+
+test('supports weekly, biweekly and quarterly spacing without duplicates', () => {
+  const weekly = detect(
+    series(['2026-05-02', '2026-05-09', '2026-05-16', '2026-05-23', '2026-05-30']),
+    '2026-06-01',
+  );
+  const biweekly = detect(
+    series(['2026-04-10', '2026-04-24', '2026-05-08', '2026-05-22']),
+    '2026-06-01',
+  );
+  const quarterly = detect(series(['2025-12-18', '2026-03-18', '2026-06-18']), '2026-06-19');
+  assert.deepEqual(weekly.map(({ cadence }) => cadence), ['weekly']);
+  assert.deepEqual(biweekly.map(({ cadence }) => cadence), ['biweekly']);
+  assert.deepEqual(quarterly.map(({ cadence, nextDate }) => [cadence, nextDate]), [['quarterly', '2026-09-18']]);
+  assert.deepEqual(
+    recurringOccurrences(weekly, { start: '2026-06-01', end: '2026-06-30' }).map(({ date }) => date),
+    ['2026-06-06', '2026-06-13', '2026-06-20', '2026-06-27'],
+  );
+});
+
+test('a reviewed estimate keeps the account and all dated charges even if the oldest payment ID stays the same', () => {
+  const [recording] = detect(series(['2026-10-31', '2026-11-30', '2026-12-31']), '2027-01-01');
+  const reviewed = { ...recording, plan: null };
+  assert.ok(estimateReview.sameBillEstimate(reviewed, structuredClone(reviewed)));
+  assert.equal(estimateReview.sameBillEstimate(reviewed, undefined), false);
+  for (const patch of [
+    { plan: { id: 'claimed' } }, { id: 'other' }, { payeeKey: 'other' }, { name: 'Other store' },
+    { currency: 'CAD' }, { accountId: 'other' }, { accountName: 'Renamed' }, { cadence: 'quarterly' },
+    { monthAnchorDay: 30 }, { nextDate: '2027-01-30' }, { estimatedAmountCents: 1200 },
+    { payments: reviewed.payments.slice(1) },
+    ...[{ id: 'correction' }, { date: '2026-11-29' }, { amountCents: 1298 }].map((change) =>
+      ({ payments: reviewed.payments.map((payment, index) => index === 1 ? { ...payment, ...change } : payment) })),
+  ]) assert.equal(estimateReview.sameBillEstimate(reviewed, { ...reviewed, ...patch }), false, JSON.stringify(patch));
+});
+
+test('tracking a subscription checks current scope and payments before every save and never writes a changed source', async () => {
+  const today = '2027-01-01';
+  const profile = { id: 'reader', household_id: 'family', timezone: 'America/Los_Angeles' };
+  const detected = detect(series(['2026-10-31', '2026-11-30', '2026-12-31']), today);
+  const initial = { accounts: REFERENCE.accounts, bills: detected, payments: [], truncated: false };
+  let currentProfile = profile;
+  let currentHistory = initial;
+  let currentDay = today;
+  let plans = [];
+  const saved = [];
+  const refreshed = [];
+  const source = new URL('../apps/mintea/lib/recurringBills.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const hooks = {};
+  const dependencies = {
+    react: { useCallback: (fn) => fn, useMemo: (fn) => fn(), useState: () => [null, () => {}] },
+    'expo-router': { useFocusEffect() {} },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({ getQueryState: () => ({ isInvalidated: false }),
+        invalidateQueries: ({ queryKey }) => refreshed.push(queryKey[0]) }),
+      useQuery: (query) => ({ isSuccess: true, error: null, fetchStatus: 'idle', data: query.initial }),
+      useMutation: ({ mutationFn, onError }) => ({ mutateAsync: async (input) => {
+        try { return await mutationFn(input); } catch (error) { await onError(error, input); throw error; }
+      } }),
+    },
+    '@mintea/core': {
+      profileQuery: () => ({ initial: profile }), queryKeys: { notifications: ['notifications'] },
+      recurringBillsQuery: () => ({ initial, queryKey: ['history'] }),
+      billPlansQuery: () => ({ initial: { plans: [], overrides: [] }, queryKey: ['tracking'] }),
+      isCalendarBillCadence, buildRecurringWorkspace,
+      fetchProfile: async () => currentProfile, toIsoDateInTimeZone: () => currentDay,
+      fetchRecurringHistory: async () => currentHistory, fetchBillTracking: async () => ({ plans, overrides: [] }),
+      saveBillPlan: (_client, scope, input) => saved.push([scope, input]),
+    },
+    './useReportingDate': { useReportingDate: () => today },
+    './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
+    '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
+  };
+  new Function('require', 'exports', outputText)((key) => {
+    assert.ok(Object.hasOwn(dependencies, key), key);
+    return dependencies[key];
+  }, hooks);
+  const { change, data } = hooks.useRecurringBills();
+  const estimate = data.suggestions[0];
+  const input = { ...hooks.billInputFromEstimate(estimate), classification: 'subscription', name: 'TV', amount_cents: 1300,
+    anchor_date: '2027-01-30' };
+  const save = (patch = {}) => change({ change: 'save', input, estimate, ...patch });
+  for (const patch of [{ id: 'other' }, { household_id: 'other' }, { timezone: 'UTC' }]) {
+    currentProfile = { ...profile, ...patch };
+    await assert.rejects(save, /changed/);
+  }
+  currentProfile = profile;
+  currentDay = '2027-01-02';
+  await assert.rejects(save, /changed/);
+  currentDay = today;
+  for (const patch of [{ truncated: true }, { accounts: [] }, { bills: [] },
+    { bills: [{ ...detected[0], payments: detected[0].payments.slice(1) }] }]) {
+    currentHistory = { ...initial, ...patch };
+    await assert.rejects(save, /changed|Complete payment history/);
+  }
+  currentHistory = initial;
+  plans = [{ ...input, id: 'tracked-elsewhere', state: 'hidden' }];
+  await assert.rejects(save, /changed/);
+  plans = [];
+  for (const patch of [{ source_payment_id: 'other' }, { currency: 'CAD' }, { account_id: 'other' },
+    { evidence_ids: input.evidence_ids.slice(1) }]) await assert.rejects(save({ input: { ...input, ...patch } }), /changed/);
+  assert.equal(saved.length, 0);
+  assert.equal(refreshed.filter((key) => key === 'history').length, 13);
+  assert.equal(refreshed.filter((key) => key === 'tracking').length, 13);
+  await save();
+  assert.deepEqual(saved, [[{ userId: 'reader', householdId: 'family' }, input]]);
+});
+
+test('a newer payment can change the amount of an established pattern', () => {
+  const bills = detect([
+    ...series(['2026-01-05', '2026-02-05', '2026-03-05']),
+    transaction('2026-04-06', { amount_cents: -1899 }),
+  ], '2026-04-19');
+
+  assert.equal(bills.length, 1);
+  assert.deepEqual(bills[0].amountChange, { previousCents: 1299, latestCents: 1899 });
+  assert.equal(bills[0].nextDate, '2026-05-05');
+  assert.deepEqual(bills[0].payments.map(({ amountCents }) => amountCents), [1899, 1299, 1299, 1299]);
+});
+
+test('estimates follow distinct streams at the same merchant, across accounts and currencies', () => {
+  const dates = ['2026-01-05', '2026-02-05', '2026-03-05'];
+  const bills = detect([
+    ...series(dates),
+    ...series(dates, { account_id: 'credit' }),
+    ...series(dates, { currency: 'CAD', amount_cents: -1500 }),
+    ...series(['2026-01-18', '2026-02-18', '2026-03-18'], { amount_cents: -599 }),
+  ], '2026-03-26');
+  assert.equal(bills.length, 4);
+  assert.deepEqual(recurringTotals(recurringOccurrences(bills, { start: '2026-04-01', end: '2026-04-30' })), [
+    { currency: 'CAD', amountCents: 1500 },
+    { currency: 'USD', amountCents: 3197 },
+  ]);
+});
+
+test('a separate established pattern is not mistaken for a price change', () => {
+  const bills = detect([
+    ...series(['2025-12-05', '2026-01-05', '2026-02-05', '2026-03-05']),
+    ...series(['2026-02-08', '2026-03-08', '2026-04-08'], { amount_cents: -1799 }),
+  ], '2026-04-08');
+  assert.deepEqual(bills.map(({ nextDate, amountChange, payments }) =>
+    [nextDate, amountChange, payments.length],
+  ), [
+    ['2026-04-05', null, 4],
+    ['2026-05-08', null, 3],
+  ]);
+});
+
+test('equally likely charges cannot supply the deciding evidence for a detected bill', () => {
+  const payments = series(['2026-01-05', '2026-02-05', '2026-03-05']);
+  for (const disputed of [payments[1], payments[2]]) {
+    assert.deepEqual(detect([...payments, { ...disputed, id: `other-${disputed.id}` }], '2026-03-08'), []);
+  }
+});
+
+test('ignores credits, pending or deleted activity, transfer signals, and split families', () => {
+  for (const fields of [
+    { amount_cents: 1000 },
+    { is_hidden: true },
+    { is_pending: true },
+    { deleted_at: '2026-03-22T15:00:00Z' },
+    { parent_id: 'parent' },
+    { has_splits: true },
+    { transfer_pair_id: 'pair' },
+    { category_id: 'card-payment' },
+    { category_id: 'salary' },
+    { account_id: 'hidden' },
+    { account_id: 'private-and-not-visible' },
+  ]) {
+    assert.deepEqual(detect(series(['2026-01-05', '2026-02-05', '2026-03-05'], fields), '2026-03-22'), [], JSON.stringify(fields));
+  }
+});
+
+test('fallback matching only normalizes the original description and refuses generic labels', () => {
+  const rows = [
+    transaction('2026-01-04', { merchant_id: null, original_description: '  Local  Gym  ' }),
+    transaction('2026-02-04', { merchant_id: null, original_description: 'local gym' }),
+    transaction('2026-03-04', { merchant_id: null, original_description: 'LOCAL Gym' }),
+  ];
+  assert.equal(detect(rows, '2026-03-15').length, 1);
+  assert.equal(detect(rows.map((row) => ({ ...row, original_description: 'ACH PAYMENT 4321' })), '2026-03-15').length, 0);
+  assert.equal(detect([
+    rows[0],
+    rows[1],
+    { ...rows[2], original_description: 'Local Gym 592' },
+  ], '2026-03-15').length, 0);
+});
+
+test('sporadic, stale and high-frequency purchases do not make a reliable schedule', () => {
+  assert.deepEqual(detect(series(['2026-01-01', '2026-01-24', '2026-03-17']), '2026-03-22'), []);
+  assert.deepEqual(detect(series(['2026-01-01', '2026-02-01', '2026-03-01']), '2026-05-15'), []);
+  const frequent = Array.from({ length: 42 }, (_, day) => addBillDays('2026-05-01', day));
+  assert.deepEqual(detect(series(frequent), '2026-06-12'), []);
+});
+
+test('calendar arithmetic is stable across a leap day and DST boundary', () => {
+  assert.equal(addBillMonths('2028-01-31', 1), '2028-02-29');
+  assert.equal(addBillDays('2026-03-07', 2), '2026-03-09');
+});
+
+test('three consecutive annual payments produce a separate annual estimate', () => {
+  const bills = detect(series(['2024-12-05', '2025-12-06', '2026-12-05']), '2026-12-21');
+  assert.deepEqual(bills.map(({ cadence, nextDate }) => [cadence, nextDate]), [['annual', '2027-12-05']]);
+});
+
+test('a repriced weekly stream keeps its 60 newest charges and fits the saved evidence limit', () => {
+  const latest = '2026-12-19';
+  const earlier = Array.from({ length: 60 }, (_, index) => addBillDays(latest, -7 * (index + 1)));
+  const estimates = detect([...series(earlier), transaction(latest, { amount_cents: -1799 })], '2026-12-21');
+  assert.equal(estimates.length, 1);
+  const [estimate] = estimates;
+  assert.equal(estimate.payments.length, 60);
+  assert.equal(estimate.payments[0].amountCents, 1799);
+  assert.equal(estimate.payments.at(-1).date, earlier[58]);
+  assert.equal(estimate.id, estimate.payments.at(-1).id);
+  assert.equal(estimate.nextDate, '2026-12-26');
+});
+
+test('the actual history query retains three annual charges throughout the next renewal window', async () => {
+  const source = new URL('../packages/core/src/db/recurring.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const db = {};
+  const dependencies = {
+    './client': { unwrap: (response) => response.data },
+    './accounts': { fetchAccounts: async () => REFERENCE.accounts.map((a) => ({ ...a, household_id: 'home' })) },
+    './categories': { fetchCategories: async () => REFERENCE.categories, fetchCategoryGroups: async () => REFERENCE.groups,
+      fetchMerchants: async () => REFERENCE.merchants },
+    '../domain/recurring': recurring,
+  };
+  new Function('require', 'exports', outputText)((key) => dependencies[key] ?? {}, db);
+  const charges = series(['2025-01-04', '2024-01-04', '2022-12-30']);
+  const client = { from(table) {
+    assert.equal(table, 'transactions');
+    let rows = charges;
+    return {
+      select() { return this; }, eq() { return this; }, is() { return this; }, lt() { return this; },
+      order() { return this; }, or() { rows = []; return this; },
+      gte(field, start) { assert.equal(field, 'date'); rows = rows.filter((row) => row.date >= start); return this; },
+      lte(field, end) { assert.equal(field, 'date'); rows = rows.filter((row) => row.date <= end); return this; },
+      limit(max) { return { data: rows.slice(0, max) }; },
+    };
+  } };
+  for (const today of ['2025-01-05', '2025-07-04', '2025-12-28', '2026-01-04']) {
+    const { bills, truncated } = await db.fetchRecurringHistory(client, { householdId: 'home', today });
+    assert.equal(truncated, false);
+    assert.deepEqual(bills.map(({ cadence, nextDate }) => [cadence, nextDate]), [['annual', '2026-01-04']], today);
+  }
+});
+
+test('bill windows keep effective dates, cards, and estimates together without counting settled rows', () => {
+  const scheduled = (date, amountCents, overrides = {}) => ({
+    date, nominalDate: date, status: 'expected', amountCents,
+    bill: { currency: 'USD', plan: { id: 'tracked' } }, ...overrides,
+  });
+  const rows = [
+    scheduled('2026-12-20', 5),
+    scheduled('2026-12-21', 150, { nominalDate: '2026-12-08' }),
+    scheduled('2026-12-21', 15, { bill: { currency: 'USD', plan: null } }),
+    scheduled('2026-12-21', 1200, { status: 'paid' }),
+    scheduled('2026-12-22', 1400, { status: 'posted' }),
+    scheduled('2026-12-26', 1600, { status: 'skipped' }),
+    scheduled('2026-12-27', 349, { bill: { currency: 'CAD', plan: { card_account_id: 'card' } } }),
+    scheduled('2026-12-28', 220, { nominalDate: '2026-12-26' }),
+    scheduled('2027-01-03', 5),
+    scheduled('2027-01-04', 10),
+    scheduled('2027-01-19', 20),
+    scheduled('2027-01-20', 40),
+  ];
+  const week = upcomingBillWindow(rows, '2026-12-21', 7);
+  assert.equal(week.end, '2026-12-27');
+  assert.equal(week.trackedCount, 2);
+  assert.deepEqual(week.upcoming, [rows[1], rows[2], rows[6]]);
+  assert.deepEqual(week.totals, [{ currency: 'CAD', amountCents: 349 }, { currency: 'USD', amountCents: 165 }]);
+  const fortnight = upcomingBillWindow(rows, '2026-12-21', 14);
+  assert.equal(fortnight.end, '2027-01-03');
+  assert.equal(fortnight.totals[1].amountCents, 390);
+  const month = upcomingBillWindow(rows, '2026-12-21');
+  assert.equal(month.end, '2027-01-19');
+  assert.equal(month.totals[1].amountCents, 420);
+  assert.equal(month.upcoming.length, 7);
+  assert.deepEqual(upcomingBillWindow(rows, '2028-02-23', 7), {
+    end: '2028-02-29', totals: [], trackedCount: 0, upcoming: [],
+  });
+});

@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
+import test from 'node:test';
+import { createElement, useId } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+
+import * as budget from '../packages/core/src/domain/budget.ts';
+import * as dates from '../packages/core/src/domain/dates.ts';
+import * as money from '../packages/core/src/domain/money.ts';
+import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
+
+const require = createRequire(import.meta.url);
+const library = new URL('../packages/core/src/domain/billSavings.ts', import.meta.url).href;
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  return nextResolve(context.parentURL === library && specifier.startsWith('.') ? specifier + '.ts' : specifier, context);
+} });
+const savings = await import(library);
+hooks.deregister();
+
+const source = readFileSync(new URL('../apps/mintea/components/BillSavingsDialog.tsx', import.meta.url), 'utf8');
+const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
+const pass = ({ children }) => children;
+const empty = () => null;
+
+function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }) {
+  const state = [];
+  const actions = new Map();
+  const inputs = new Map();
+  const props = {
+    bill: { plan: { name: 'Fixture account 12345', cadence: 'monthly', classification: 'subscription',
+      currency: 'USD', amount_cents: 2_400, month_anchor_day: 31 }, nextTrackedDue: '2027-03-31', latestPayment },
+    today: '2027-03-20', onDraft: (draft) => { props.draft = draft; }, onClose: empty, onRetry: empty,
+  };
+  let cursor = 0;
+  const modules = {
+    react: {
+      useId, useRef: (current) => ({ current }),
+      useState(initial) {
+        const slot = cursor++;
+        if (!(slot in state)) state[slot] = initial;
+        return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
+      },
+    },
+    'react-native': {
+      Keyboard: { dismiss: empty }, Platform: { OS: 'web' }, View: pass,
+      Text: ({ children, selectable }) => createElement(selectable ? 'blockquote' : 'span', null, children),
+      Pressable: ({ accessibilityLabel, children, onPress }) => {
+        actions.set(accessibilityLabel ?? children?.props?.children, onPress);
+        return children;
+      },
+    },
+    '@expo/vector-icons': { Ionicons: empty },
+    '@mintea/core': { ...budget, ...dates, ...money, ...savings },
+    '../lib/formKeyboard': keyboard,
+    './budget/BudgetDialog': { BudgetDialog: ({ children, title }) => createElement('section', { 'aria-label': title }, children) },
+    './BillCancellationDialog': { BILL_CANCELLATION_CHANNELS: [{ label: 'Provider', steps: 'Check your billing settings.' }] },
+    './RecurringBills': { BILL_CADENCE_LABELS: { weekly: 'Weekly', biweekly: 'Every two weeks', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' } },
+    './BillDateInput': { BillDateInput: ({ label, onChange }) => { inputs.set(label, onChange); return null; } },
+    './ui': {
+      Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
+      ErrorNotice: ({ message }) => message,
+      Field: ({ label, onChangeText }) => { inputs.set(label, onChangeText); return null; },
+      Loading: ({ label }) => label,
+      Money: ({ currency, cents }) => money.formatMoney(cents, { currency }),
+    },
+  };
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => Object.hasOwn(modules, name) ? modules[name] : require(name), exports);
+  return {
+    props, actions,
+    render() {
+      cursor = 0;
+      actions.clear();
+      inputs.clear();
+      return renderToStaticMarkup(createElement(exports.BillSavingsDialog, props));
+    },
+    press(label) { actions.get(label)(); },
+    enter(label, value) { inputs.get(label)(value); this.render(); },
+  };
+}
+
+test('negotiation notes work before a quote, reflect edited offer terms, and reset to scheduled terms', () => {
+  const screen = dialog();
+  screen.render();
+  screen.press('Prepare to negotiate');
+  let guide = screen.render();
+  assert.match(guide, /\$24\.00 monthly or less/);
+  const notes = guide.match(/<blockquote>(.*?)<\/blockquote>/s)[1];
+  assert.doesNotMatch(notes, /12345/);
+  assert.equal(notes.split('\n\n').length, 4);
+
+  screen.press('Edit terms');
+  screen.render();
+  screen.press('Number of months');
+  screen.render();
+  screen.enter('Introductory price per charge', '10.00');
+  screen.enter('Months at the introductory price', '3');
+  screen.enter('Price per charge after promotion', '25.00');
+  screen.enter('One-time fees (optional)', '15.00');
+  screen.press('Review comparison');
+  assert.match(screen.render(), /\$18\.00 less with the offer/);
+  screen.press('Prepare to negotiate');
+  guide = screen.render();
+  assert.match(guide, /\$27\.00 monthly or less/);
+  assert.match(guide, /\$10\.00 monthly for charges before June 30, 2027, and \$25\.00 monthly for charges on or after that date/);
+  assert.match(guide, /\$15\.00 in one-time fees/);
+  screen.press('Back to comparison');
+  screen.render();
+
+  screen.press('Edit prices');
+  screen.render();
+  screen.press('Reset prices');
+  screen.render();
+  screen.press('Prepare to negotiate');
+  guide = screen.render();
+  assert.match(guide, /\$24\.00 monthly or less/);
+  assert.doesNotMatch(guide, /June 30|\$25\.00|\$15\.00/);
+});
+
+test('uncertain offers, stale payments, and invalidated schedules cannot inform the target', () => {
+  const screen = dialog({ date: '2026-12-20', amountCents: 2_550 });
+  screen.render();
+  assert.equal([...screen.actions.keys()].some((label) => label?.startsWith('Use recent matched charge')), false);
+  screen.press('Offer type, Fixed charges in USD');
+  screen.render();
+  screen.press('Other or unsure');
+  screen.render();
+  assert.equal(screen.actions.has('Review comparison'), false);
+  screen.press('Prepare to negotiate');
+  const guide = screen.render();
+  assert.match(guide, /Ask for a quote in the bill’s currency/);
+  assert.doesNotMatch(guide, /Price to ask for|or less/);
+  assert.match(guide, /Could you quote a fixed price and billing frequency/);
+  screen.props.issue = 'changed';
+  assert.match(screen.render(), /Close this comparison and open it from the current schedule/);
+  assert.equal(screen.actions.has('Prepare to negotiate'), false);
+});

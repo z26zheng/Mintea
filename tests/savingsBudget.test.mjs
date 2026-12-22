@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+
+const source = new URL('../packages/core/src/domain/savingsBudget.ts', import.meta.url).href;
+const savingsDb = new URL('../packages/core/src/db/savingsGoals.ts', import.meta.url).href;
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  const local = context.parentURL === source || context.parentURL === savingsDb;
+  return nextResolve(local && specifier.startsWith('.') ? specifier + '.ts' : specifier, context);
+} });
+const { recordedSavingsForBudget, savingsBudgetAllocation, savingsBudgetMonthOffset, savingsBudgetTotals } = await import(source);
+const { fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals } = await import(savingsDb);
+hooks.deregister();
+
+const goal = { targetCents: 100_000, savedCents: 40_000, monthlyCents: 10_000 };
+const month = '2028-02-01';
+const today = '2028-02-10';
+const timezone = 'America/Los_Angeles';
+
+function receipt(id, created_at, amount_cents = 2_000, goal_id = 'goal') {
+  return { id, created_at, amount_cents, goal_id };
+}
+
+test('only eligible dated goal entries on the household calendar through today count', () => {
+  const entries = [
+    receipt('last-month', '2028-02-01T07:59:59.000Z', 500),
+    receipt('first', '2028-02-01T08:00:00.000Z', 1_111),
+    receipt('tonight', '2028-02-11T07:59:59.000Z', 2_223),
+    receipt('tomorrow', '2028-02-11T08:00:00.000Z', 999),
+  ];
+  assert.equal(recordedSavingsForBudget(entries, 'goal', month, today, timezone), 3_334);
+  assert.equal(recordedSavingsForBudget(entries, 'goal', month, today, 'UTC'), 1_611);
+  assert.equal(recordedSavingsForBudget(entries, 'goal', '2028-03-01', today, timezone), null);
+  assert.equal(recordedSavingsForBudget(entries, 'goal', '2028-01-01', today, timezone), null);
+  assert.equal(recordedSavingsForBudget(entries, 'goal', month, today, 'invalid-zone'), null);
+});
+
+test('duplicate, mismatched or invalid journal evidence is not treated as zero progress', () => {
+  for (const entries of [
+    [receipt('one', '2028-02-01T12:00:00.000Z'), receipt('one', '2028-02-01T12:00:00.000Z')],
+    [receipt('one', '2028-02-01T12:00:00.000Z', 500, 'someone-else')],
+    [receipt('one', '2028-02-01T12:00:00.000Z', -500)],
+    [receipt('one', '2028-02-01T12:00:00.000Z', 500.5)],
+    [receipt('one', 'invalid')],
+  ]) {
+    assert.equal(recordedSavingsForBudget(entries, 'goal', month, today, timezone), null);
+  }
+  assert.equal(recordedSavingsForBudget([], 'goal', month, today, timezone), 0);
+});
+
+test('subtract remaining savings once from the budget and from cash that already excludes prior contributions', () => {
+  const existing = savingsBudgetAllocation(goal, 0, 4_000);
+  const another = savingsBudgetAllocation({ ...goal, monthlyCents: 6_000 }, 0, 0);
+  assert.deepEqual(existing, { plannedCents: 10_000, creditedCents: 4_000, remainingCents: 6_000 });
+  assert.deepEqual(savingsBudgetTotals([existing, another], 30_000, 20_000), {
+    plannedCents: 16_000, creditedCents: 4_000, remainingCents: 12_000, roomAfterCents: 18_000, cashAfterCents: 8_000,
+  });
+  assert.equal(savingsBudgetTotals([existing], null, null).roomAfterCents, null);
+  assert.equal(savingsBudgetTotals([existing], null, null).cashAfterCents, null);
+  assert.equal(savingsBudgetTotals([existing], -4_000, 5_000).cashAfterCents, -1_000);
+  assert.equal(savingsBudgetTotals([existing], -4_000, 5_000).roomAfterCents, -10_000);
+});
+
+test('an opening balance, an account balance, or a correction cannot automatically supply current-month credit', () => {
+  assert.equal(savingsBudgetAllocation(goal, 0, null), null);
+  assert.deepEqual(savingsBudgetAllocation(goal, 0, 0), { plannedCents: 10_000, creditedCents: 0, remainingCents: 10_000 });
+  const corrected = { ...goal, savedCents: 2_000 };
+  assert.equal(savingsBudgetAllocation(corrected, 0, 4_000), null);
+  assert.deepEqual(savingsBudgetAllocation(corrected, 0, 1_250), {
+    plannedCents: 10_000, creditedCents: 1_250, remainingCents: 8_750,
+  });
+});
+
+test('withdrawal adjustments can only reduce verified additions, while device and linked goals use the confirmed balance', () => {
+  const synced = { ...goal, savedCents: 24_000 };
+  assert.equal(savingsBudgetAllocation(synced, 0, 8_500, 4_000), null);
+  assert.equal(savingsBudgetAllocation(synced, 0, 4_001, 4_000), null);
+  assert.equal(savingsBudgetAllocation(synced, 0, 1, 0), null);
+  assert.equal(savingsBudgetAllocation(synced, 0, 0, NaN), null);
+  assert.equal(savingsBudgetAllocation(synced, 0, 0, -1), null);
+  assert.equal(savingsBudgetAllocation(synced, 1, null, 0), null);
+  assert.equal(savingsBudgetAllocation(synced, 0, 4_000, 4_000).remainingCents, 6_000);
+  assert.equal(savingsBudgetAllocation(synced, 0, 1_525, 4_000).remainingCents, 8_475);
+  assert.equal(savingsBudgetAllocation(synced, 0, 0, 4_000).remainingCents, 10_000);
+  assert.equal(savingsBudgetAllocation(synced, 0, 8_500, null).remainingCents, 1_500);
+  assert.equal(savingsBudgetAllocation(synced, 0, 24_001, null), null);
+});
+
+test('current-month savings are capped by the goal gap before contributions, including a smaller final deposit', () => {
+  assert.deepEqual(savingsBudgetAllocation({ ...goal, savedCents: 98_000 }, 0, 3_000), {
+    plannedCents: 5_000, creditedCents: 3_000, remainingCents: 2_000,
+  });
+  assert.deepEqual(savingsBudgetAllocation({ ...goal, savedCents: 101_000 }, 0, 3_000), {
+    plannedCents: 2_000, creditedCents: 2_000, remainingCents: 0,
+  });
+  assert.deepEqual(savingsBudgetAllocation(goal, 0, 15_000), {
+    plannedCents: 10_000, creditedCents: 10_000, remainingCents: 0,
+  });
+  assert.deepEqual(savingsBudgetAllocation({ ...goal, savedCents: goal.targetCents }, 0, 0), {
+    plannedCents: 0, creditedCents: 0, remainingCents: 0,
+  });
+});
+
+test('futures start next month, cap the final plan, and do not apply current or future journal entries', () => {
+  const nearlyDone = { ...goal, savedCents: 85_000 };
+  assert.equal(savingsBudgetMonthOffset('2028-01-01', today), null);
+  assert.equal(savingsBudgetMonthOffset('2028-02-02', today), null);
+  assert.equal(savingsBudgetMonthOffset('2029-01-01', today), 11);
+  assert.deepEqual([1, 2, 3].map((offset) => savingsBudgetAllocation(nearlyDone, offset, null).remainingCents), [10_000, 5_000, 0]);
+  assert.equal(savingsBudgetAllocation(nearlyDone, 1, 0), null);
+  assert.equal(savingsBudgetAllocation(nearlyDone, -1, 0), null);
+  assert.equal(savingsBudgetAllocation(nearlyDone, 0.5, null), null);
+});
+
+test('unverified or out-of-range totals are withheld', () => {
+  const allocation = savingsBudgetAllocation(goal, 0, 0);
+  assert.equal(savingsBudgetTotals([], 0, 0), null);
+  assert.equal(savingsBudgetTotals([allocation], Number.MIN_SAFE_INTEGER, 0), null);
+  assert.equal(savingsBudgetTotals([allocation], 0, NaN), null);
+  assert.equal(savingsBudgetTotals([{ ...allocation, remainingCents: 6_000 }], 0, 0), null);
+});
+
+test('the read-only preview verifies the owner and revision after reading every contribution page', async () => {
+  const scope = { userId: 'me', householdId: 'my-household' };
+  const selected = { id: 'goal', revision: 4 };
+  const contribution = receipt('one', '2028-02-01T12:00:00.000Z');
+  const controller = new AbortController();
+
+  function clientFor({ revision, duplicate = false }) {
+    let readCount = 0;
+    return {
+      rpc(name, input) {
+        assert.equal(name, 'list_savings_contributions');
+        assert.deepEqual(input, { p_household_id: 'my-household', p_goal_id: 'goal', p_after_id: readCount ? 'one' : null, p_limit: 500 });
+        const data = !readCount || duplicate ? [contribution] : [];
+        readCount += 1;
+        return { abortSignal: (signal) => { assert.equal(signal, controller.signal); return { data, error: null }; } };
+      },
+      from(table) {
+        assert.equal(table, 'savings_goals');
+        assert.equal(readCount, 2);
+        const filters = [];
+        return {
+          select(columns) { assert.equal(columns, 'revision'); return this; },
+          eq(...filter) { filters.push(filter); return this; },
+          abortSignal(signal) {
+            assert.equal(signal, controller.signal);
+            assert.deepEqual(filters, [['id', 'goal'], ['household_id', 'my-household'], ['owner_user_id', 'me']]);
+            return { data: revision === null ? [] : [{ revision }], error: null };
+          },
+        };
+      },
+    };
+  }
+
+  assert.deepEqual(await fetchReviewedSavingsContributions(clientFor({ revision: 4 }), scope, selected, controller.signal), [contribution]);
+  for (const revision of [5, null]) {
+    await assert.rejects(fetchReviewedSavingsContributions(clientFor({ revision }), scope, selected, controller.signal), /goal changed/);
+  }
+  await assert.rejects(fetchReviewedSavingsContributions(clientFor({ revision: 4, duplicate: true }), scope, selected, controller.signal),
+    /Incomplete contribution history/);
+});
+
+test('contribution activity uses each journal entry’s own recorded timestamp and matches its original due date by ID', async () => {
+  const scope = { userId: 'me', householdId: 'my-household' };
+  const selected = { id: 'goal', revision: 4 };
+  const recurring = receipt('one', '2028-02-09T12:00:00.000Z');
+  const manual = receipt('two', '2028-02-01T12:00:00.000Z');
+  const signal = new AbortController().signal;
+
+  function clientFor({ decisions, error = null, revision = 4 }) {
+    let datesRead = false;
+    return {
+      rpc(name, { p_after_id }) {
+        assert.equal(name, 'list_savings_contributions');
+        return { abortSignal: () => ({ data: p_after_id ? [] : [recurring, manual], error: null }) };
+      },
+      from(table) {
+        const filters = [];
+        const activity = table === 'savings_contribution_plan_entries';
+        return {
+          select(columns) { assert.equal(columns, activity ? 'contribution_id,due_on' : 'revision'); return this; },
+          eq(...filter) { filters.push(filter); return this; },
+          in(column, ids) { assert.deepEqual([column, ids], ['contribution_id', ['one', 'two']]); return this; },
+          abortSignal(actual) {
+            assert.equal(actual, signal);
+            if (activity) {
+              assert.deepEqual(filters, [['goal_id', 'goal']]);
+              datesRead = true;
+              return { data: decisions, error };
+            }
+            assert.equal(table, 'savings_goals');
+            assert.deepEqual(filters, [['id', 'goal'], ['household_id', 'my-household'], ['owner_user_id', 'me']]);
+            assert.equal(datesRead, true);
+            return { data: [{ revision }], error: null };
+          },
+        };
+      },
+    };
+  }
+
+  const decisions = [{ contribution_id: 'one', due_on: '2028-01-31' }];
+  assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ decisions }), scope, selected, signal),
+    [{ ...recurring, dueOn: '2028-01-31' }, { ...manual, dueOn: null }]);
+  assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ error: { code: 'PGRST205' } }), scope, selected, signal),
+    [{ ...recurring, dueOn: null }, { ...manual, dueOn: null }]);
+  await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ decisions, revision: 5 }), scope, selected, signal),
+    /goal changed/);
+  await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ decisions: [{ contribution_id: 'unrelated', due_on: '2028-01-31' }] }),
+    scope, selected, signal), /verify this goal’s contribution dates/);
+});
+
+test('synced goals reject a funding snapshot from a different goal revision or household view', async () => {
+  const goal = {
+    id: 'goal', revision: 2, name: 'Repairs', target_cents: 10_000,
+    saved_cents: 1_500, monthly_cents: 2_000, target_date: null,
+  };
+  const funding = {
+    goal_id: 'goal', account_id: 'account', account_name: 'Savings', funding_status: 'available',
+    allocated_cents: 3_000, observed_on: '2028-02-01', balance_basis: 'cash-available',
+  };
+  const controller = new AbortController();
+  const scope = 'home';
+
+  function clientFor(verified) {
+    const steps = [];
+    function page(result) {
+      return {
+        eq(column, value) {
+          assert.deepEqual([column, value], ['household_id', scope]);
+          return this;
+        },
+        order() { return this; },
+        range(start, end) {
+          assert.deepEqual([start, end], [0, 999]);
+          return this;
+        },
+        abortSignal(signal) {
+          assert.equal(signal, controller.signal);
+          return { data: result, error: null };
+        },
+      };
+    }
+    return {
+      from(name) {
+        assert.equal(name, 'savings_goals');
+        return { select(columns) {
+          steps.push(columns);
+          if (columns === '*') return page([goal]);
+          assert.deepEqual(steps, ['*', 'funding', 'id,revision']);
+          return page(verified);
+        } };
+      },
+      rpc(name) {
+        assert.equal(name, 'get_savings_goal_funding');
+        steps.push('funding');
+        return page([funding]);
+      },
+    };
+  }
+
+  const [verified] = await fetchSyncedSavingsGoals(clientFor([{ id: goal.id, revision: goal.revision }]), scope, controller.signal);
+  assert.equal(verified.funding.allocatedCents, 3_000);
+  assert.equal(verified.savedCents, 1_500);
+  for (const latest of [[], [{ id: goal.id, revision: 3 }], [{ id: 'other-goal', revision: 2 }]]) {
+    await assert.rejects(fetchSyncedSavingsGoals(clientFor(latest), scope, controller.signal), /Savings goals changed/);
+  }
+});

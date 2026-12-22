@@ -1,0 +1,747 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { addBillDays, annualSubscriptionReviewKey, billScheduleDates, buildRecurringWorkspace, reviewOverdueBills, subscriptionAmountEvidence, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
+import { billCalendarFile, calendarReminders } from '../packages/core/src/domain/billCalendar.ts';
+import { buildBillDueAlerts } from '../packages/core/src/domain/notifications.ts';
+import { toIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
+
+const TODAY = '2026-12-21';
+
+function plan(overrides = {}) {
+  return {
+    id: 'private-plan', household_id: 'family', user_id: 'member', account_id: 'checking',
+    name: 'Hearth', currency: 'USD', amount_cents: 1500, cadence: 'monthly', anchor_date: '2026-12-23',
+    state: 'tracked', source_payment_id: null, evidence_ids: [], ...overrides,
+  };
+}
+function payment(overrides = {}) {
+  return {
+    id: 'posted-payment', date: '2026-12-21', amountCents: 1500, accountId: 'checking',
+    currency: 'USD', payee: 'preferred-merchant', normalizedName: 'hearth', ...overrides,
+  };
+}
+function suggested(overrides = {}) {
+  return {
+    id: 'suggested-pattern', name: 'Hearth', accountId: 'checking', accountName: 'Checking',
+    categoryName: 'Streaming', categoryIcon: null, currency: 'USD', cadence: 'monthly',
+    payments: [payment({ id: 'known-history', date: '2026-11-23' })],
+    estimatedAmountCents: 1500, nextDate: '2026-12-23', amountChange: null, ...overrides,
+  };
+}
+function workspace(overrides = {}) {
+  return buildRecurringWorkspace({
+    detected: [], plans: [plan()], overrides: [], ledger: [],
+    accounts: [{ id: 'checking', name: 'Checking' }], today: TODAY, ...overrides,
+  });
+}
+
+test('a manual schedule supports one-time and annual dates, including leap-day anchors', () => {
+  assert.deepEqual(billScheduleDates(plan({ cadence: 'once' }), { start: '2026-12-21', end: '2028-01-01' }), ['2026-12-23']);
+  const annual = plan({ cadence: 'annual', anchor_date: '2028-02-29' });
+  assert.deepEqual(billScheduleDates(annual, { start: '2029-01-01', end: '2032-12-31' }), [
+    '2029-02-28', '2030-02-28', '2031-02-28', '2032-02-29',
+  ]);
+});
+
+test('explicit month anchors retain the first date, clip shorter months, and recover in leap years', () => {
+  const feb = plan({ anchor_date: '2027-02-28', month_anchor_day: 31 });
+  const range = { start: '2027-02-01', end: '2027-05-31' };
+  assert.deepEqual(billScheduleDates(feb, range), ['2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31']);
+  assert.deepEqual(billScheduleDates({ ...feb, month_anchor_day: null }, range), [
+    '2027-02-28', '2027-03-28', '2027-04-28', '2027-05-28',
+  ]);
+  assert.deepEqual(billScheduleDates({ ...feb, cadence: 'annual' }, { start: '2028-01-01', end: '2029-03-01' }), [
+    '2028-02-29', '2029-02-28',
+  ]);
+  assert.deepEqual(billScheduleDates({ ...feb, cadence: 'quarterly', anchor_date: '2026-11-29', month_anchor_day: 30 }, {
+    start: '2026-11-01', end: '2027-06-01',
+  }), ['2026-11-29', '2027-02-28', '2027-05-30']);
+});
+
+test('moving and skipping one due date leaves later dates on the original schedule', () => {
+  const current = workspace({
+    overrides: [
+      { bill_id: 'private-plan', nominal_date: '2026-12-23', moved_date: '2026-12-30', status: 'expected' },
+      { bill_id: 'private-plan', nominal_date: '2027-01-23', moved_date: null, status: 'skipped' },
+    ],
+  });
+  assert.deepEqual(current.upcoming.map(({ date, nominalDate }) => [date, nominalDate]), [['2026-12-30', '2026-12-23']]);
+  assert.equal(current.events.find(({ nominalDate }) => nominalDate === '2027-01-23').status, 'skipped');
+  assert.equal(current.events.find(({ nominalDate }) => nominalDate === '2027-02-23').status, 'expected');
+});
+
+test('a unique unlinked occurrence replaces the estimate without taking its account or posted evidence', () => {
+  const tracked = plan({ account_id: null, cadence: 'once' });
+  const estimate = suggested();
+  const model = workspace({ plans: [tracked], detected: [estimate] });
+  assert.deepEqual(model.upcoming.map(({ bill, date, paymentId }) => [bill.id, date, paymentId]), [
+    [tracked.id, tracked.anchor_date, undefined],
+  ]);
+  assert.deepEqual(model.totals, [{ currency: 'USD', amountCents: 1500 }]);
+  assert.equal(model.tracked[0].accountId, '');
+  assert.deepEqual(model.tracked[0].payments, []);
+  assert.equal(model.suggestions[0].id, estimate.id, 'the estimate can still be managed explicitly');
+  assert.equal(model.events.find(({ paymentId }) => paymentId === 'known-history').bill.id, estimate.id);
+  assert.equal(model.events.find(({ date }) => date === '2027-01-23').bill.id, estimate.id);
+});
+
+test('marks, moves and cancellations govern the same occurrence instead of revealing its estimate', () => {
+  const tracked = plan({ account_id: null, classification: 'subscription' });
+  const inputs = { plans: [tracked], detected: [suggested()] };
+  const mark = { bill_id: tracked.id, nominal_date: tracked.anchor_date };
+  for (const status of ['paid', 'skipped']) {
+    const marked = workspace({ ...inputs, overrides: [{ ...mark, status }] });
+    assert.deepEqual(marked.upcoming, []);
+    assert.equal(marked.events.find(({ bill, date }) => bill.id === tracked.id && date === tracked.anchor_date).status, status);
+  }
+
+  const canceled = workspace({ ...inputs, plans: [{ ...tracked, cancellation_effective_date: tracked.anchor_date }] });
+  assert.deepEqual(canceled.upcoming, []);
+  assert.ok(!canceled.events.some(({ date, status }) => date >= tracked.anchor_date && status === 'expected'));
+  assert.equal(workspace(inputs).upcoming[0].bill.id, tracked.id);
+
+  const movedDate = '2026-12-31';
+  const moved = workspace({
+    ...inputs,
+    detected: [suggested({ nextDate: movedDate })],
+    overrides: [{ ...mark, status: 'expected', moved_date: movedDate }],
+  });
+  assert.deepEqual(moved.upcoming.map(({ bill, nominalDate, date }) => [bill.id, nominalDate, date]), [
+    [tracked.id, tracked.anchor_date, movedDate],
+  ]);
+});
+
+test('an ambiguous estimate stays visible and cannot take priority over a second saved schedule', () => {
+  const tracked = plan({ account_id: null });
+  const estimate = suggested();
+  const second = suggested({ id: 'another-estimate', accountId: 'second', nextDate: '2026-12-24' });
+  const accounts = [{ id: 'checking', name: 'Checking' }, { id: 'second', name: 'Second' }];
+  const bothEstimates = workspace({ plans: [tracked], detected: [estimate, second], accounts });
+  assert.deepEqual(bothEstimates.upcoming.filter(({ hasPossibleScheduleOverlap }) => hasPossibleScheduleOverlap)
+    .map(({ bill }) => bill.id), [estimate.id, second.id]);
+  assert.equal(bothEstimates.replacedEstimates.size, 0);
+
+  const another = { ...tracked, id: 'another-plan', anchor_date: '2026-12-24' };
+  const bothPlans = workspace({ plans: [tracked, another], detected: [estimate] });
+  assert.equal(bothPlans.upcoming.length, 3);
+  assert.equal(bothPlans.upcoming.find(({ bill }) => bill.id === estimate.id).hasPossibleScheduleOverlap, true);
+
+  const deliberatelyTracked = plan({
+    id: 'linked-choice', source_payment_id: 'known-history', evidence_ids: ['known-history'],
+  });
+  const explicit = workspace({ plans: [tracked, deliberatelyTracked], detected: [estimate] });
+  assert.deepEqual(explicit.upcoming.map(({ bill }) => bill.id).sort(), [deliberatelyTracked.id, tracked.id].sort());
+});
+
+test('one unambiguous posted outflow settles a matching manual due date without doubling the estimate', () => {
+  const current = workspace({ detected: [suggested()], ledger: [payment()] });
+  assert.equal(current.suggestions.length, 0);
+  assert.deepEqual(current.upcoming, []);
+  const due = current.events.find(({ nominalDate }) => nominalDate === '2026-12-23');
+  assert.deepEqual([due.status, due.date, due.paymentId], ['posted', '2026-12-21', 'posted-payment']);
+
+  const unrelated = workspace({ ledger: [
+    payment({ accountId: 'another-account' }),
+    payment({ currency: 'CAD' }),
+    payment({ amountCents: 1600 }),
+  ] });
+  assert.equal(unrelated.upcoming.length, 1);
+});
+
+test('two plausible payments or two matching schedules leave the due dates unresolved', () => {
+  const duplicatePayments = workspace({ ledger: [payment(), payment({ id: 'other-charge' })] });
+  assert.equal(duplicatePayments.upcoming.length, 1);
+  assert.deepEqual(duplicatePayments.upcoming[0].possiblePayments.map(({ id }) => id), ['posted-payment', 'other-charge']);
+  const duplicatePlans = workspace({
+    plans: [plan(), plan({ id: 'second-bill', anchor_date: '2026-12-22' })],
+    ledger: [payment()],
+  });
+  assert.equal(duplicatePlans.upcoming.length, 2);
+  assert.ok(duplicatePlans.upcoming.every((event) => !event.paymentId && event.possiblePayments[0].id === 'posted-payment'));
+});
+
+test('unavailable accounts remove linked schedules and cached evidence while keeping unlinked plans', () => {
+  const hidden = { id: 'hidden', name: 'Hidden', is_hidden: true };
+  const merged = { id: 'merged', name: 'Merged', merged_into_account_id: 'checking' };
+  const deleted = { id: 'deleted', name: 'Deleted', deleted_at: '2026-12-20T00:00:00Z' };
+  const unavailable = ['revoked', hidden.id, merged.id, deleted.id];
+  const stale = unavailable.map((accountId) => suggested({ id: `guess-${accountId}`, accountId }));
+  const current = workspace({
+    accounts: [{ id: 'checking', name: 'Checking' }, hidden, merged, deleted],
+    plans: [plan(), plan({ id: 'unlinked', account_id: null }), ...unavailable.map((accountId) =>
+      plan({ id: `plan-${accountId}`, account_id: accountId }))],
+    detected: stale,
+    ledger: unavailable.map((accountId) => payment({ id: `charge-${accountId}`, accountId })),
+  });
+  assert.deepEqual(current.bills.map(({ id }) => id), ['private-plan', 'unlinked']);
+  assert.deepEqual(current.upcoming.map(({ bill, status }) => [bill.id, status]), [
+    ['private-plan', 'expected'], ['unlinked', 'expected'],
+  ]);
+  assert.deepEqual(current.totals, [{ currency: 'USD', amountCents: 3000 }]);
+});
+
+test('past-due review waits for the match window and verifies eligible account history', () => {
+  const endOfMonth = plan({ anchor_date: '2027-01-31', currency: 'CAD' });
+  const today = '2027-03-05';
+  const current = workspace({ plans: [endOfMonth], today });
+  const scope = new Set(['checking']);
+  const start = '2026-11-05';
+  assert.deepEqual(reviewOverdueBills(current.events, '2027-03-03', scope, start), []);
+  assert.deepEqual(reviewOverdueBills(current.events, today, new Set(), start), []);
+  assert.deepEqual(reviewOverdueBills(current.events, today, scope, null), []);
+  assert.deepEqual(reviewOverdueBills(current.events, today, scope, '2027-02-27'), []);
+  const nearDue = payment({ date: '2027-03-03', amountCents: 1550 });
+  assert.deepEqual(reviewOverdueBills(current.events, today, scope, start, [nearDue])
+    .map(({ date, bill }) => [date, bill.currency]), [['2027-02-28', 'CAD']]);
+  assert.deepEqual(reviewOverdueBills(current.events, today, scope, start, [{ ...nearDue, currency: 'CAD' }]), []);
+  assert.equal(reviewOverdueBills(current.events, today, scope, start, [{ ...nearDue, currency: 'CAD', amountCents: 200 }]).length, 1);
+  assert.deepEqual(current.events.filter(({ date }) => date === '2027-03-31').map(({ date }) => date), ['2027-03-31']);
+});
+
+test('review leaves canceled, moved, handled and ambiguously matched schedules out', () => {
+  const today = '2026-12-21';
+  const date = '2026-12-15';
+  const plans = [
+    plan({ id: 'ambiguous', anchor_date: date }),
+    plan({ id: 'moved', anchor_date: date }),
+    plan({ id: 'skipped', anchor_date: date }),
+    plan({ id: 'paid', anchor_date: date }),
+    plan({ id: 'canceled', anchor_date: date, cancellation_effective_date: date }),
+    plan({ id: 'unlinked', anchor_date: date, account_id: null, currency: 'EUR' }),
+  ];
+  const overrides = [
+    { bill_id: 'moved', nominal_date: date, status: 'expected', moved_date: '2026-12-22' },
+    { bill_id: 'skipped', nominal_date: date, status: 'skipped', moved_date: null },
+    { bill_id: 'paid', nominal_date: date, status: 'paid', moved_date: null },
+  ];
+  const ledger = [payment({ date }), payment({ id: 'another', date })];
+  const current = workspace({ plans, today, overrides, ledger });
+  assert.deepEqual(reviewOverdueBills(current.events, today, new Set(['checking']), '2026-09-01')
+    .map(({ bill }) => [bill.id, bill.currency]), [['unlinked', 'EUR']]);
+});
+
+test('review grace ends at midnight on the household calendar', () => {
+  const instant = new Date('2027-01-04T05:00:00Z');
+  const current = workspace({ plans: [plan({ cadence: 'once', anchor_date: '2026-12-31' })], today: '2027-01-04' });
+  const review = (timezone) => reviewOverdueBills(
+    current.events, toIsoDateInTimeZone(instant, timezone), new Set(['checking']), '2026-09-01',
+  );
+  assert.equal(review('America/Los_Angeles').length, 0);
+  assert.equal(review('America/New_York').length, 1);
+});
+
+test('a skipped bill date does not claim another tracked bill’s payment', () => {
+  const current = workspace({
+    plans: [plan(), plan({ id: 'active-plan', anchor_date: '2026-12-22' })],
+    ledger: [payment()],
+    overrides: [{ bill_id: 'private-plan', nominal_date: '2026-12-23', moved_date: null, status: 'skipped' }],
+  });
+  const posted = current.events.find((event) => event.paymentId === 'posted-payment');
+  assert.equal(posted.bill.id, 'active-plan');
+  assert.equal(posted.status, 'posted');
+  assert.deepEqual(current.upcoming, []);
+});
+
+test('unresolved one-time bills remain overdue beyond the calendar history window', () => {
+  const oldBill = plan({ cadence: 'once', anchor_date: '2024-12-31' });
+  const current = workspace({ plans: [oldBill] });
+  assert.deepEqual(current.overdue.map(({ date }) => date), ['2024-12-31']);
+  assert.deepEqual(current.upcoming, []);
+  const paid = workspace({ plans: [oldBill], overrides: [
+    { bill_id: oldBill.id, nominal_date: oldBill.anchor_date, moved_date: null, status: 'paid' },
+  ] });
+  assert.deepEqual(paid.overdue, []);
+  const moved = workspace({ plans: [{ ...oldBill, anchor_date: '2028-03-01' }], overrides: [
+    { bill_id: oldBill.id, nominal_date: '2028-03-01', moved_date: '2024-12-31', status: 'expected' },
+  ] });
+  assert.deepEqual(moved.overdue.map(({ date }) => date), ['2024-12-31']);
+});
+
+test('rejecting a posted match reopens only that due date', () => {
+  const current = workspace({
+    ledger: [payment()],
+    overrides: [{
+      bill_id: 'private-plan', nominal_date: '2026-12-23', moved_date: null,
+      status: 'expected', ignored_payment_ids: ['posted-payment'],
+    }],
+  });
+  assert.deepEqual(current.upcoming.map(({ date, paymentId }) => [date, paymentId]), [
+    ['2026-12-23', undefined],
+  ]);
+  assert.equal(current.events.find(({ nominalDate }) => nominalDate === '2027-01-23').status, 'expected');
+});
+
+test('tracking a detected bill keeps evidence, applies corrections, and finds a new observed price', () => {
+  const history = payment({ id: 'known-history', date: '2026-11-23' });
+  const newest = payment({ amountCents: 1900 });
+  const current = workspace({
+    plans: [plan({ name: 'Streaming plan', source_payment_id: history.id, evidence_ids: [history.id], cadence: 'biweekly' })],
+    detected: [suggested({ payments: [newest, history] })],
+    ledger: [newest, history],
+  });
+  assert.equal(current.suggestions.length, 0);
+  const tracked = current.tracked[0];
+  assert.deepEqual(tracked.amountChange, { previousCents: 1500, latestCents: 1900 });
+  assert.equal(current.events.find(({ paymentId }) => paymentId === 'posted-payment').status, 'posted');
+  assert.deepEqual(current.upcoming.map(({ date, amountCents }) => [date, amountCents]), [
+    ['2027-01-06', 1500],
+  ]);
+
+  const accepted = workspace({
+    plans: [plan({ amount_cents: 1900, source_payment_id: history.id, evidence_ids: [history.id], cadence: 'biweekly' })],
+    detected: [suggested({ payments: [newest, history], amountChange: { previousCents: 1500, latestCents: 1900 } })],
+    ledger: [newest, history],
+  });
+  assert.equal(accepted.tracked[0].amountChange, null);
+  assert.equal(accepted.upcoming[0].amountCents, 1900);
+});
+
+test('dismissed evidence suppresses the estimate and paid or skipped dates do not add to the forecast', () => {
+  const source = [suggested()];
+  assert.equal(workspace({
+    detected: source,
+    plans: [plan({ state: 'dismissed', source_payment_id: 'known-history', evidence_ids: ['known-history'] })],
+  }).upcoming.length, 0);
+  assert.equal(workspace({ detected: source, plans: [] }).upcoming.length, 1);
+  const paid = workspace({ overrides: [
+    { bill_id: 'private-plan', nominal_date: '2026-12-23', moved_date: null, status: 'paid' },
+  ] });
+  assert.deepEqual(paid.totals, []);
+  assert.equal(paid.events[0].status, 'paid');
+});
+
+test('the reminder file includes only unpaid tracked dates and safely escapes and folds names', () => {
+  const current = workspace({
+    detected: [suggested({ id: 'another-merchant', name: 'Untracked', accountId: 'card' })],
+    plans: [plan({ name: 'Café, Club; \\' + 'é'.repeat(40) + '\nBEGIN:VEVENT' })],
+    overrides: [
+      { bill_id: 'private-plan', nominal_date: '2026-12-23', moved_date: '2026-12-24', status: 'expected' },
+      { bill_id: 'private-plan', nominal_date: '2027-01-23', moved_date: null, status: 'paid' },
+    ],
+  });
+  const calendar = billCalendarFile(current.events.filter(({ date }) => date <= '2027-01-31'), new Date('2026-12-21T12:00:00Z'));
+  assert.match(calendar, /UID:private-plan-20261223@mintea.app/);
+  assert.match(calendar, /DTSTART;VALUE=DATE:20261224/);
+  assert.match(calendar, /DTSTAMP:20261221T120000Z/);
+  assert.match(calendar, /TRIGGER:-P1D/);
+  assert.doesNotMatch(calendar, /Untracked|20270123/);
+  assert.equal(calendar.split('\r\n').filter((line) => line === 'BEGIN:VEVENT').length, 1);
+  assert.ok(calendar.split('\r\n').every((line) => Buffer.byteLength(line, 'utf8') <= 75));
+  assert.ok(calendar.replace(/\r\n /g, '').includes('Café\\, Club\\; \\\\'));
+});
+
+test('confirmed cancellation retains earlier dates and drops later predictions and reminders', () => {
+  const subscribed = plan({
+    classification: 'subscription', source_payment_id: 'known-history', evidence_ids: ['known-history'],
+    cancellation_effective_date: '2027-01-23',
+  });
+  const current = workspace({
+    plans: [subscribed],
+    detected: [suggested()],
+    overrides: [
+      { bill_id: subscribed.id, nominal_date: '2026-11-23', moved_date: null, status: 'paid' },
+      { bill_id: subscribed.id, nominal_date: '2027-01-23', moved_date: '2027-02-01', status: 'expected' },
+    ],
+  });
+  assert.equal(current.suggestions.length, 0);
+  assert.equal(current.events.find(({ nominalDate }) => nominalDate === '2026-11-23').status, 'paid');
+  assert.deepEqual(current.events.filter(({ date, status }) => date >= TODAY && status === 'expected')
+    .map(({ date }) => date), ['2026-12-23']);
+  assert.doesNotMatch(billCalendarFile(current.events, new Date('2026-12-21T12:00:00Z')), /DTSTART;VALUE=DATE:20270/);
+
+  const restored = workspace({ plans: [{ ...subscribed, cancellation_effective_date: null }], detected: [suggested()] });
+  assert.equal(restored.events.find(({ nominalDate }) => nominalDate === '2027-01-23').status, 'expected');
+});
+
+test('a cancelled subscription does not resurface as an estimate after its original evidence ages out', () => {
+  const current = workspace({
+    plans: [plan({
+      name: 'Family streaming', classification: 'subscription', anchor_date: '2026-11-23',
+      source_payment_id: 'old-payment', evidence_ids: ['old-payment'],
+      cancellation_effective_date: '2026-11-23', cancellation_payee_key: 'preferred-merchant',
+    })],
+    detected: [suggested({ payeeKey: 'preferred-merchant', estimatedAmountCents: 1699 })],
+    ledger: [payment({ date: '2026-11-23', amountCents: 1699 })],
+  });
+  assert.deepEqual(current.suggestions, []);
+  assert.deepEqual(current.upcoming, []);
+  assert.equal(current.tracked[0].possibleChargesAfterCancellation?.payments[0].amountCents, 1699);
+});
+
+test('a charge matched to an active bill does not also flag a canceled subscription', () => {
+  const current = workspace({
+    plans: [plan({
+      id: 'ended', classification: 'subscription', amount_cents: 1800,
+      cancellation_effective_date: TODAY, cancellation_payee_key: 'preferred-merchant',
+    }), plan()],
+    ledger: [payment()],
+  });
+  assert.equal(current.tracked.find(({ id }) => id === 'ended').possibleChargesAfterCancellation, undefined);
+  assert.equal(current.events.find(({ paymentId }) => paymentId === 'posted-payment').bill.id, 'private-plan');
+});
+
+test('a subscription cannot reuse evidence from a different payment account or currency', () => {
+  const history = payment({ id: 'former-source', date: '2026-11-23' });
+  const candidate = payment({ id: 'merchant-charge', currency: 'CAD', normalizedName: 'different merchant label' });
+  const subscription = plan({
+    name: 'Renamed subscription', classification: 'subscription', currency: 'CAD',
+    source_payment_id: history.id, evidence_ids: [history.id],
+  });
+  const current = workspace({ plans: [subscription], ledger: [history, candidate] });
+  assert.deepEqual(current.tracked[0].payments, []);
+  assert.equal(current.tracked[0].payeeKey, undefined);
+  assert.equal(current.upcoming[0].paymentId, undefined);
+
+  const changedAccount = workspace({
+    plans: [{ ...subscription, currency: history.currency, account_id: 'credit' }], ledger: [history],
+    accounts: [{ id: 'checking', name: 'Checking' }, { id: 'credit', name: 'Credit card' }],
+  });
+  assert.deepEqual(changedAccount.tracked[0].payments, []);
+
+  const canceled = workspace({
+    plans: [{ ...subscription, cancellation_effective_date: TODAY }], ledger: [history, candidate],
+  });
+  assert.equal(canceled.tracked[0].possibleChargesAfterCancellation, undefined);
+});
+
+test('a later charge does not flag either canceled subscription when both could explain it', () => {
+  const first = plan({
+    id: 'first', classification: 'subscription', cancellation_effective_date: TODAY,
+    cancellation_payee_key: 'preferred-merchant',
+  });
+  const second = { ...first, id: 'second', amount_cents: 1800, anchor_date: '2026-12-25' };
+  const charge = payment();
+  const ambiguous = workspace({ plans: [first, second], ledger: [charge] });
+  assert.deepEqual(ambiguous.tracked.map(({ possibleChargesAfterCancellation }) => possibleChargesAfterCancellation), [undefined, undefined]);
+  const distinct = workspace({ plans: [first, { ...second, anchor_date: '2026-12-30' }], ledger: [charge] });
+  assert.equal(distinct.tracked[0].possibleChargesAfterCancellation?.payments[0].id, charge.id);
+  assert.equal(distinct.tracked[1].possibleChargesAfterCancellation, undefined);
+});
+
+test('separate post-cancellation charges stay reviewable with a bounded newest-first list', () => {
+  const canceled = plan({ classification: 'subscription', cadence: 'weekly', anchor_date: '2026-08-21',
+    cancellation_effective_date: '2026-09-04', cancellation_payee_key: 'preferred-merchant' });
+  const posted = Array.from({ length: 13 }, (_, index) => payment({
+    id: `charge-${index}`, date: addBillDays('2026-09-04', index * 7),
+  }));
+  const recurring = workspace({ plans: [canceled], ledger: posted });
+  const result = subscriptionReviewAgenda(recurring.bills, recurring.events, TODAY, true);
+  assert.deepEqual(result.review[0].reasons, ['later-charge']);
+  const later = result.review[0].bill.possibleChargesAfterCancellation;
+  assert.equal(later.count, posted.length);
+  assert.deepEqual(later.payments.map(({ id }) => id), posted.slice(1).reverse().map(({ id }) => id));
+  assert.deepEqual(result.upcoming, []);
+});
+
+test('subscription review flags a nearby renewal, highlights a changed charge, and totals active schedules by currency', async () => {
+  const { annualSubscriptionTotals, renewalReviewDue } = await import('../packages/core/src/domain/recurring.ts');
+  const first = plan({ classification: 'subscription', review_renewal: true, anchor_date: '2026-11-23' });
+  const current = workspace({
+    plans: [first, plan({ id: 'cad', currency: 'CAD', cadence: 'annual', classification: 'subscription' }),
+      plan({ id: 'ended', classification: 'subscription', cancellation_effective_date: '2026-12-21' })],
+    ledger: [payment({ date: '2026-11-23', amountCents: 1525 })],
+  });
+  const bill = current.tracked.find(({ id }) => id === first.id);
+  assert.equal(renewalReviewDue(bill, TODAY), true);
+  assert.equal(bill.amountChange, null);
+  assert.equal(bill.possiblePriceChange?.amountCents, 1525);
+  assert.deepEqual(annualSubscriptionTotals(current.bills), [
+    { currency: 'CAD', amountCents: 1500 }, { currency: 'USD', amountCents: 18000 },
+  ]);
+  assert.equal(renewalReviewDue({
+    ...bill, plan: { ...first, reviewed_renewal_date: '2026-12-23' },
+  }, TODAY), false);
+});
+
+test('a manual subscription with a changed charge stays due until its scheduled amount is updated', () => {
+  const subscription = plan({ classification: 'subscription', review_renewal: true });
+  const charge = payment({ amountCents: 2999 });
+  const input = { detected: [suggested({ estimatedAmountCents: 2999, payments: [charge] })], ledger: [charge] };
+  const review = workspace({ ...input, plans: [subscription] });
+  const [event] = review.upcoming;
+  assert.equal(event.nominalDate, '2026-12-23');
+  assert.equal(event.amountCents, 1500);
+  assert.equal(event.paymentId, undefined);
+  assert.equal(event.possiblePayments[0].id, charge.id);
+  assert.equal(event.bill.possiblePriceChange?.amountCents, 2999);
+  assert.equal(event.bill.amountChange, null);
+  assert.deepEqual(review.tracked[0].payments, []);
+  assert.deepEqual(review.suggestions, []);
+  const accepted = workspace({ ...input, plans: [{ ...subscription, amount_cents: charge.amountCents }] });
+  assert.deepEqual(accepted.upcoming, []);
+  assert.equal(accepted.events[0].paymentId, charge.id);
+});
+
+test('an exact charge settles its own subscription before another can claim it as a price change', () => {
+  const first = plan({ classification: 'subscription' });
+  const second = { ...first, id: 'second', amount_cents: 2999 };
+  const charge = payment({ amountCents: second.amount_cents });
+  const current = workspace({ plans: [first, second], ledger: [charge] });
+  assert.equal(current.events.find(({ paymentId }) => paymentId === charge.id)?.bill.id, second.id);
+  assert.equal(current.upcoming[0]?.bill.id, first.id);
+  assert.equal(current.upcoming[0]?.hasPossibleMatch, undefined);
+  const ambiguous = workspace({ plans: [first, { ...first, id: 'competing', amount_cents: 1799 }], ledger: [charge] });
+  assert.ok(ambiguous.upcoming.every(({ hasPossibleMatch, bill }) => hasPossibleMatch && !bill.possiblePriceChange));
+});
+
+test('adopting a manual subscription price preserves previous posted matches and current forecasts', () => {
+  const subscription = plan({ classification: 'subscription', anchor_date: '2026-03-19' });
+  const march = payment({ id: 'march', date: '2026-03-19' });
+  const april = payment({ id: 'april', date: '2026-04-19' });
+  const may = payment({ id: 'may', date: '2026-05-17', amountCents: 2000 });
+  const input = { today: '2026-05-18', ledger: [march, april, may] };
+  const before = workspace({ ...input, plans: [subscription] });
+  assert.deepEqual(subscriptionAmountEvidence(before.tracked[0], 2000), {
+    id: may.id, date: may.date, amountCents: may.amountCents, nominalDate: '2026-05-19', dueDate: '2026-05-19',
+  });
+  assert.deepEqual(before.events.slice(0, 3).map(({ status }) => status), ['posted', 'posted', 'expected']);
+  assert.equal(before.upcoming[0].nominalDate, '2026-05-19');
+
+  const adopted = { ...subscription, amount_cents: 2000,
+    subscription_price_history: [{ before: '2026-05-19', amount_cents: 1500 }] };
+  const after = workspace({ ...input, plans: [adopted] });
+  assert.deepEqual(after.events.slice(0, 4).map(({ nominalDate, status, amountCents, paymentId }) =>
+    [nominalDate, status, amountCents, paymentId]), [
+    ['2026-03-19', 'posted', 1500, 'march'],
+    ['2026-04-19', 'posted', 1500, 'april'],
+    ['2026-05-19', 'posted', 2000, 'may'],
+    ['2026-06-19', 'expected', 2000, undefined],
+  ]);
+  assert.deepEqual(after.upcoming, []);
+  assert.deepEqual(buildBillDueAlerts(after.events, input.today, '2026-05-21'), []);
+  assert.deepEqual(calendarReminders(after.events, input.today, '2026-06-20').map(({ date, amountCents }) =>
+    [date, amountCents]), [['2026-06-19', 2000]]);
+
+  const lost = workspace({ ...input, plans: [adopted], ledger: [march, april] });
+  assert.equal(subscriptionPriceChange(lost.tracked[0]), undefined);
+  assert.equal(lost.upcoming[0].amountCents, 2000);
+  assert.equal(lost.upcoming[0].nominalDate, '2026-05-19');
+  assert.equal(buildBillDueAlerts(lost.events, input.today, '2026-05-21')[0].details.amountCents, 2000);
+
+  const largerEdit = workspace({
+    ...input, plans: [{ ...adopted, amount_cents: 5000 }], ledger: [march, april],
+    detected: [suggested({ nextDate: '2026-05-19', estimatedAmountCents: 1500, payments: [april, march] })],
+  });
+  assert.deepEqual(largerEdit.suggestions, []);
+  assert.deepEqual(largerEdit.upcoming.map(({ amountCents }) => amountCents), [5000]);
+});
+
+test('historical prices still require eligible, unique current evidence at the effective date', () => {
+  const subscription = plan({
+    classification: 'subscription', anchor_date: '2026-03-19', amount_cents: 5000,
+    subscription_price_history: [
+      { before: '2026-04-19', amount_cents: 1500 },
+      { before: '2026-05-19', amount_cents: 2000 },
+    ],
+  });
+  const old = payment({ id: 'march-before-move', date: '2026-03-19' });
+  const corrected = payment({ id: 'march-correction', date: '2026-04-20' });
+  const april = payment({ id: 'april', date: '2026-04-19', amountCents: 2000 });
+  const mark = { bill_id: subscription.id, nominal_date: '2026-03-19', moved_date: '2026-04-19', status: 'expected' };
+  const input = { plans: [subscription], today: '2026-05-20', ledger: [old, corrected, april], overrides: [mark] };
+  const event = (options) => workspace({ ...input, ...options }).events.find(({ bill, nominalDate }) =>
+    bill.id === subscription.id && nominalDate === mark.nominal_date);
+
+  assert.equal(event().paymentId, corrected.id);
+  assert.equal(workspace(input).events.find(({ nominalDate }) => nominalDate === april.date).paymentId, april.id);
+  assert.equal(event({ overrides: [{ ...mark, ignored_payment_ids: [corrected.id] }] }).paymentId, undefined);
+  assert.equal(event({ ledger: [old, april] }).paymentId, undefined);
+  for (const wrong of [{ normalizedName: 'another payee' }, { currency: 'CAD' }, { accountId: 'other' }, { amountCents: 5000 }]) {
+    assert.equal(event({ ledger: [{ ...corrected, ...wrong }] }).paymentId, undefined);
+  }
+
+  const duplicate = event({ ledger: [corrected, { ...corrected, id: 'second-charge' }] });
+  assert.equal(duplicate.paymentId, undefined);
+  assert.equal(duplicate.hasPossibleMatch, true);
+  const competitor = plan({ id: 'competing-plan', classification: 'subscription', anchor_date: '2026-04-19' });
+  assert.equal(event({ plans: [subscription, competitor] }).paymentId, undefined);
+  assert.equal(event({ overrides: [{ ...mark, status: 'skipped' }] }).status, 'skipped');
+  assert.equal(event({ plans: [{ ...subscription, cancellation_effective_date: '2026-04-20' }] }).paymentId, corrected.id);
+  assert.equal(event({ plans: [{ ...subscription, cancellation_effective_date: '2026-04-19' }] }), undefined);
+});
+
+test('renewal reminders include unpaid dates strictly before a future cancellation', async () => {
+  const { annualSubscriptionTotals, renewalReviewDue } = await import('../packages/core/src/domain/recurring.ts');
+  const today = '2027-01-01';
+  const subscription = plan({
+    classification: 'subscription', review_renewal: true, anchor_date: '2027-01-07',
+    cancellation_effective_date: '2027-02-08',
+  });
+  const current = workspace({ today, plans: [subscription] });
+  const [bill] = current.tracked;
+  assert.equal(bill.nextTrackedDue, '2027-01-07');
+  assert.equal(renewalReviewDue(bill, today), true);
+  assert.deepEqual(annualSubscriptionTotals([bill]), []);
+  assert.equal(renewalReviewDue({ ...bill, plan: { ...subscription, reviewed_renewal_date: '2027-01-07' } }, today), false);
+  assert.deepEqual(current.events.filter(event => event.date >= today).map(event => event.date), ['2027-01-07', '2027-02-07']);
+  for (const cutoff of ['2027-01-07', '2027-01-05']) {
+    const ended = { ...subscription, cancellation_effective_date: cutoff };
+    assert.equal(renewalReviewDue({ ...bill, plan: ended }, today), false);
+    assert.equal(workspace({ today, plans: [ended] }).tracked[0].nextTrackedDue, undefined);
+  }
+});
+
+test('an annual renewal and changed charge stay reviewable while a subscription still has a due date before cancellation', () => {
+  const changed = payment({ amountCents: 2000 });
+  const ending = plan({ classification: 'subscription', cancellation_effective_date: '2027-02-23' });
+  const monthly = workspace({ plans: [ending], ledger: [changed] });
+  const review = subscriptionReviewAgenda(monthly.bills, monthly.events, TODAY, true);
+  assert.deepEqual(review.review[0].reasons, ['price-change']);
+  assert.equal(subscriptionAmountEvidence(monthly.tracked[0], 2000)?.id, changed.id);
+  assert.deepEqual(review.upcoming.map(({ date }) => date), ['2026-12-23', '2027-01-23']);
+  const annual = plan({ classification: 'subscription', cadence: 'annual', anchor_date: '2027-02-10',
+    cancellation_effective_date: '2027-04-01' });
+  const fees = workspace({ plans: [annual] });
+  assert.deepEqual(subscriptionReviewAgenda(fees.bills, fees.events, TODAY, true).review[0].reasons, ['annual-renewal']);
+  const noRenewal = workspace({ plans: [{ ...annual, cancellation_effective_date: annual.anchor_date }] });
+  assert.deepEqual(subscriptionReviewAgenda(noRenewal.bills, noRenewal.events, TODAY, true).review, []);
+});
+
+test('card statements await a current paired-transfer match, retain the due date, and depend on both accounts', () => {
+  const statement = plan({
+    card_account_id: 'card', statement_date: '2026-12-18', cadence: 'once', updated_at: 'latest',
+  });
+  const override = {
+    bill_id: statement.id, nominal_date: statement.anchor_date, moved_date: '2026-12-25',
+    status: 'expected', ignored_payment_ids: [], updated_at: 'moved',
+  };
+  const match = {
+    bill_id: statement.id, plan_revision: statement.updated_at, occurrence_revision: override.updated_at,
+    payment_date: TODAY, payment_id: 'posted-transfer',
+  };
+  const accounts = [{ id: 'checking', name: 'Checking' }, { id: 'card', name: 'Card' }];
+  const build = (input = {}) => workspace({ plans: [statement], overrides: [override], accounts, ledger: [payment()], ...input });
+  assert.deepEqual(build().upcoming.map(({ date, amountCents }) => [date, amountCents]), [['2026-12-25', 1500]]);
+  const posted = build({ statementPayments: [match] });
+  assert.deepEqual(posted.upcoming, []);
+  assert.deepEqual(posted.events.map(({ date, status, paymentId }) => [date, status, paymentId]),
+    [['2026-12-25', 'posted', 'posted-transfer']]);
+  for (const stale of [{ plan_revision: 'old' }, { occurrence_revision: null }]) {
+    assert.equal(build({ statementPayments: [{ ...match, ...stale }] }).events[0].status, 'expected');
+  }
+  for (const unavailable of [accounts.slice(0, 1), accounts.slice(1), [{ ...accounts[0], is_hidden: true }, accounts[1]]]) {
+    const hidden = build({ accounts: unavailable, statementPayments: [match] });
+    assert.deepEqual(hidden.events, []);
+    assert.deepEqual(hidden.tracked, []);
+  }
+});
+
+test('subscription outlook uses actual future due dates, marks and cancellations rather than annual rates', () => {
+  const subscription = (properties) => plan({ classification: 'subscription', ...properties });
+  const current = workspace({
+    plans: [
+      subscription({ id: 'weekly', name: 'Weekly delivery', cadence: 'weekly', anchor_date: TODAY, amount_cents: 200 }),
+      subscription({ id: 'ending', name: 'Ending service', cancellation_effective_date: '2027-01-24' }),
+      subscription({ id: 'annual', name: 'Annual service', currency: 'CAD', cadence: 'annual', amount_cents: 10000 }),
+      subscription({ id: 'anniversary', name: 'Starts on the far boundary', cadence: 'annual', anchor_date: '2027-12-21', currency: 'CAD' }),
+      subscription({ id: 'hidden', state: 'hidden' }),
+      subscription({ id: 'foreign-private', account_id: 'unavailable' }),
+      plan({ id: 'ordinary-bill', amount_cents: 999999, cadence: 'annual' }),
+    ],
+    overrides: [
+      { bill_id: 'weekly', nominal_date: TODAY, moved_date: null, status: 'paid' },
+      { bill_id: 'weekly', nominal_date: '2026-12-28', moved_date: '2027-01-04', status: 'expected' },
+      { bill_id: 'ending', nominal_date: '2027-01-23', moved_date: null, status: 'skipped' },
+      { bill_id: 'annual', nominal_date: '2026-12-23', moved_date: '2027-02-20', status: 'expected' },
+    ],
+    detected: [suggested({ id: 'estimate', name: 'Estimate', estimatedAmountCents: 5000 })],
+  });
+  const annual = current.events.find(({ bill }) => bill.id === 'annual');
+  const evidence = subscriptionReviewAgenda(current.bills, [...current.events, annual], TODAY, true);
+  assert.deepEqual(evidence.totals, [
+    { currency: 'CAD', amountCents: 10000, hasOverlap: false },
+    { currency: 'USD', amountCents: 11900, hasOverlap: false },
+  ]);
+  assert.equal(evidence.upcoming.filter(({ bill, date }) => bill.id === 'weekly' && date === '2027-01-04').length, 2);
+  assert.equal(evidence.rows.find(({ bill }) => bill.id === 'weekly').unambiguousUpcoming, 52);
+  assert.equal(evidence.rows.find(({ bill }) => bill.id === 'ending').unambiguousUpcoming, 1);
+  assert.equal(evidence.rows.find(({ bill }) => bill.id === 'anniversary').unambiguousUpcoming, 0);
+  assert.deepEqual(evidence.review.map(({ bill, reasons }) => [bill.id, reasons]), [['annual', ['annual-renewal']]]);
+  assert.equal(evidence.review[0].next.date, '2027-02-20');
+  const reviewed = new Set([annualSubscriptionReviewKey(evidence.review[0].bill, evidence.review[0].next)]);
+  const afterReview = subscriptionReviewAgenda(current.bills, current.events, TODAY, true, reviewed);
+  assert.deepEqual(afterReview.review, []);
+  assert.deepEqual(afterReview.totals, evidence.totals);
+  assert.equal(evidence.rows.find(({ bill }) => bill.id === 'anniversary').next.date, '2027-12-21');
+  assert.deepEqual(subscriptionReviewAgenda(current.bills, current.events, TODAY, false).totals, []);
+  assert.deepEqual(subscriptionReviewAgenda(current.bills, current.events, TODAY, false).review, []);
+});
+
+test('shared evidence and identical linked schedules withhold only the affected currency total', () => {
+  const current = workspace({
+    plans: [
+      plan({ id: 'copy-a', name: 'Media Plus', cadence: 'annual', classification: 'subscription', evidence_ids: ['old'] }),
+      plan({ id: 'copy-b', name: '  media plus  ', cadence: 'annual', classification: 'subscription' }),
+      plan({ id: 'extra', name: 'Another label', cadence: 'annual', classification: 'subscription', evidence_ids: ['old'] }),
+      plan({ id: 'other-currency', name: 'Media Plus', currency: 'CAD', cadence: 'annual', classification: 'subscription' }),
+    ],
+    ledger: [payment({ id: 'old', date: '2025-12-23', normalizedName: 'media plus' })],
+  });
+  const { review, totals } = subscriptionReviewAgenda(current.bills, current.events, TODAY, true);
+  for (const id of ['copy-a', 'copy-b', 'extra']) {
+    assert.equal(review.find(({ bill }) => bill.id === id).reasons[0], 'possible-overlap');
+  }
+  assert.deepEqual(totals, [
+    { currency: 'CAD', amountCents: 1500, hasOverlap: false },
+    { currency: 'USD', amountCents: NaN, hasOverlap: true },
+  ]);
+  assert.equal(review.find(({ bill }) => bill.id === 'extra').sharedPayment.id, 'old');
+  assert.equal(review.find(({ bill }) => bill.id === 'copy-b').sharedPayment, undefined);
+});
+
+test('a scheduled cancellation still participates in overlap review for its remaining charges', () => {
+  const active = plan({ id: 'active', classification: 'subscription' });
+  const ending = { ...active, id: 'ending', cancellation_effective_date: '2027-01-02' };
+  const current = workspace({ plans: [active, ending] });
+  const { review, totals } = subscriptionReviewAgenda(current.bills, current.events, TODAY, true);
+  assert.deepEqual(review.map(({ bill, reasons }) => [bill.id, reasons]), [
+    ['active', ['possible-overlap']], ['ending', ['possible-overlap']],
+  ]);
+  assert.deepEqual(totals, [{ currency: 'USD', amountCents: NaN, hasOverlap: true }]);
+});
+
+test('a changed charge stays a candidate only for its observed amount and current evidence', () => {
+  const subscription = plan({ classification: 'subscription' });
+  const changed = payment({ id: 'different-amount', amountCents: 1750 });
+  const current = workspace({ plans: [subscription], ledger: [changed] });
+  const [bill] = current.tracked;
+  assert.equal(subscriptionAmountEvidence(bill, 1750).id, 'different-amount');
+  assert.equal(subscriptionAmountEvidence(bill, 1500), undefined);
+  assert.equal(subscriptionReviewAgenda(current.bills, current.events, TODAY, true).possiblePayments, 1);
+  assert.equal(subscriptionReviewAgenda(current.bills, current.events, TODAY, true).rows[0].unambiguousUpcoming, 11);
+  const [fresh] = workspace({ plans: [subscription], ledger: [] }).tracked;
+  assert.equal(subscriptionAmountEvidence(fresh, 1750), undefined);
+  const [canceled] = workspace({ plans: [{ ...subscription, cancellation_effective_date: TODAY }], ledger: [changed] }).tracked;
+  assert.equal(subscriptionAmountEvidence(canceled, 1750), undefined);
+});
+
+test('keeping the scheduled price is scoped to one posted charge, match and schedule revision', () => {
+  const schedule = plan({ classification: 'subscription', updated_at: 'first' });
+  const charge = payment({ id: 'increase', amountCents: 1750 });
+  const current = workspace({ plans: [schedule], ledger: [charge] });
+  const before = subscriptionReviewAgenda(current.bills, current.events, TODAY, true);
+  assert.deepEqual(before.review[0].reasons, ['price-change']);
+  const evidence = subscriptionPriceChange(current.tracked[0]);
+  const kept = new Set([evidence.key]);
+  const after = subscriptionReviewAgenda(current.bills, current.events, TODAY, true, undefined, kept);
+  assert.deepEqual(after.review, []);
+  assert.equal(after.rows[0].priceReviewed, true);
+  assert.deepEqual(after.totals, before.totals);
+  assert.equal(after.possiblePayments, 1);
+  assert.equal(after.upcoming[0].status, 'expected');
+  assert.equal(after.upcoming[0].amountCents, 1500);
+
+  for (const [updatedSchedule, updatedCharge] of [
+    [{ ...schedule, updated_at: 'second' }, charge],
+    [schedule, { ...charge, id: 'new-posted-charge' }],
+    [schedule, { ...charge, date: '2026-12-20' }],
+    [schedule, { ...charge, amountCents: 1800 }],
+  ]) {
+    const updated = workspace({ plans: [updatedSchedule], ledger: [updatedCharge] });
+    assert.deepEqual(subscriptionReviewAgenda(updated.bills, updated.events, TODAY, true, undefined, kept).review[0].reasons, ['price-change']);
+  }
+  const [next, ...remaining] = current.upcoming;
+  const unrelated = { ...next, possiblePayments: [payment({ id: 'other-charge' }), charge] };
+  assert.deepEqual(subscriptionReviewAgenda(current.bills, [unrelated, ...remaining], TODAY, true, undefined, kept)
+    .review[0].reasons, ['possible-payment']);
+});
