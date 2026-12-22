@@ -354,14 +354,18 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
   ]);
 });
 
-function manualCardEditor(owner = 'viewer', initial = {}) {
-  const account = {
+function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
+  let account = {
     id: 'card', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
-    updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000, ...initial,
+    updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
+    is_hidden: false, include_in_net_worth: true, ...initial,
   };
   const slots = [];
   const effects = [];
   const writes = [];
+  const switchWrites = [];
+  let settleSwitch;
+  let switchDone;
   let position = 0;
   let exit;
   const virtual = (type, props) => ({ type, props });
@@ -379,20 +383,44 @@ function manualCardEditor(owner = 'viewer', initial = {}) {
       useCallback: (callback) => callback,
     },
     'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
-    'react-native': { Keyboard: { dismiss: noop }, Platform: { OS: 'ios' },
+    'react-native': { Keyboard: { dismiss: noop }, Platform: { OS: platform },
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'expo-router': { useFocusEffect: noop, useLocalSearchParams: () => ({ id: 'card' }), useIsFocused: () => true, useRouter: () => ({}) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       useQueryClient: () => ({ invalidateQueries: noop }),
-      useQuery: () => ({ data: [account] }),
-      useMutation: ({ mutationFn }) => ({ isPending: false, mutate: () => mutationFn() }),
+      useQuery: () => ({ data: [account], refetch: async () => ({ data: [account] }) }),
+      useMutation(options) {
+        const index = position++;
+        return {
+          ...slots[index],
+          reset: () => { slots[index] = undefined; },
+          mutate(variables) {
+            if (!variables?.field) return options.mutationFn(variables);
+            slots[index] = { variables, isPending: true };
+            options.onMutate?.();
+            switchDone = options.mutationFn(variables).then(async (data) => {
+              await options.onSuccess(data, variables);
+              options.onSettled();
+              slots[index] = { variables, data, isSuccess: true };
+            }, (error) => {
+              options.onError(error);
+              options.onSettled();
+              slots[index] = { variables, error, isError: true };
+            });
+          },
+        };
+      },
     },
     '@mintea/core': {
       accountsWithInstitutionsQuery: noop, canReconcileManualAccount: () => false,
       formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit,
       saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
       saveManualAccount: (_, basis, patch) => writes.push({ legacy: true, basis, patch }),
+      updateAccount: (_, id, patch, expectedUpdatedAt) => {
+        switchWrites.push({ id, patch, expectedUpdatedAt });
+        return new Promise((resolve, reject) => { settleSwitch = { resolve, reject }; });
+      },
     },
     '../../components/Switch': hosts,
     '../../components/AccountSummary': hosts,
@@ -403,7 +431,7 @@ function manualCardEditor(owner = 'viewer', initial = {}) {
     '../../components/PropertyCard': hosts,
     '../../components/settings/DisconnectBank': hosts,
     '../../components/family/FamilyVisibility': hosts,
-    '../../components/useDraftExit': { useDraftExit: (options) => { exit = options; return {}; } },
+    '../../components/useDraftExit': { useDraftExit: (options) => { exit = options; return { confirmReset: (reset) => reset() }; } },
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed: false }) },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'viewer' } } }), useClient: () => ({}) },
     '../../lib/useDismiss': { useDismiss: () => noop },
@@ -420,13 +448,27 @@ function manualCardEditor(owner = 'viewer', initial = {}) {
       if (typeof node.type === 'function') return visit(node.type(node.props));
       nodes.push(node);
       visit(node.props.children);
+      visit(node.props.right);
     }
     visit(Route());
     effects.splice(0).forEach((effect) => effect());
-    return (label) => nodes.find(({ type, props }) => [type, props.label].includes(label))?.props;
+    return (label) => nodes.find(({ type, props }) => [type, props.label, props.accessibilityLabel, props.children].includes(label))?.props;
   }
   render();
-  return { render, writes, get exit() { return exit; } };
+  return {
+    render, writes, switchWrites, get exit() { return exit; },
+    refreshAccount(patch) { account = { ...account, ...patch }; },
+    finishSwitch(revision, latest) {
+      const updated = { ...account, ...switchWrites.at(-1).patch, updated_at: revision };
+      account = { ...updated, ...latest };
+      settleSwitch.resolve(updated);
+      return switchDone;
+    },
+    failSwitch(message) {
+      settleSwitch.reject(new Error(message));
+      return switchDone;
+    },
+  };
 }
 
 test('the owner’s credit-limit field saves together with a balance and other viewers retain the legacy editor', () => {
@@ -458,4 +500,76 @@ test('the owner’s credit-limit field saves together with a balance and other v
   member.render()('ModalHeader').action.onPress();
   assert.deepEqual(member.writes.map(({ legacy, patch }) => ({ legacy, patch })), [{ legacy: true, patch: { balanceCents: 500 } }]);
   assert.equal(manualCardEditor('viewer', { is_manual: false, plaid_item_id: 'bank' }).render()(limit), undefined);
+});
+
+test('visibility switches announce their own writes and use the latest revision without enabling manual Save', async () => {
+  const editor = manualCardEditor('viewer', {}, 'web');
+  let find = editor.render();
+  assert.equal(find('These two switches save automatically.')['aria-live'], 'polite');
+  assert.equal(find('ModalHeader').action.disabled, true);
+  const hide = find('Hide account from Accounts');
+  const netWorth = find('Include account in net worth');
+  hide.onValueChange(true);
+  netWorth.onValueChange(false);
+  find = editor.render();
+  assert.equal(find('Saving “Hide from Accounts”…').accessibilityLiveRegion, 'polite');
+  assert.equal(find('Hide account from Accounts').disabled, true);
+  assert.equal(find('Include account in net worth').disabled, true);
+  assert.equal(find('AccountVisibilityReview').disabled, true);
+  assert.deepEqual(editor.switchWrites, [{ id: 'card', patch: { is_hidden: true }, expectedUpdatedAt: 'revision' }]);
+
+  await editor.finishSwitch('hidden-revision');
+  find = editor.render();
+  assert.ok(find('Account hidden from Accounts.'));
+  assert.equal(find('Hide account from Accounts').value, true);
+  assert.equal(find('ModalHeader').action.disabled, true);
+  assert.equal(find('AccountVisibilityReview').expectedVersion, 'hidden-revision');
+  find('Include account in net worth').onValueChange(false);
+  assert.equal(editor.render()('Account hidden from Accounts.'), undefined);
+  await editor.finishSwitch('net-worth-revision');
+  find = editor.render();
+  assert.ok(find('Excluded from net worth.'));
+  assert.deepEqual(editor.switchWrites[1], { id: 'card', patch: { include_in_net_worth: false }, expectedUpdatedAt: 'hidden-revision' });
+
+  find('Name').onChangeText('Travel');
+  find = editor.render();
+  assert.equal(find('Excluded from net worth.'), undefined);
+  assert.equal(find('ModalHeader').action.disabled, false);
+  find('Reset').onPress();
+  find = editor.render();
+  assert.equal(find('Excluded from net worth.'), undefined);
+  assert.equal(find('ModalHeader').action.disabled, true);
+});
+
+test('the switch status rejects superseded results and offers recovery when the account revision changes', async () => {
+  const editor = manualCardEditor('viewer', {}, 'web');
+  editor.render()('Hide account from Accounts').onValueChange(true);
+  await editor.finishSwitch('hidden-revision', { is_hidden: false, updated_at: 'other-revision' });
+  let find = editor.render();
+  assert.equal(find('Account hidden from Accounts.'), undefined);
+  assert.equal(find('Hide account from Accounts').value, false);
+
+  find = editor.render();
+  find('Include account in net worth').onValueChange(false);
+  const failure = 'The account changed while you were editing. Reload to see the latest details.';
+  await editor.failSwitch(failure);
+  find = editor.render();
+  assert.equal(find(`Couldn’t save “Include in net worth”. ${failure}`)['aria-live'], 'polite');
+  assert.equal(find('Include account in net worth').value, true);
+  assert.equal(find('Include account in net worth').disabled, true);
+  editor.refreshAccount({ updated_at: 'reloaded-revision' });
+  find('Reload account').onPress();
+  await Promise.resolve();
+  find = editor.render();
+  assert.ok(find('These two switches save automatically.'));
+  assert.equal(find('Include account in net worth').disabled, false);
+  find('Include account in net worth').onValueChange(false);
+  assert.equal(editor.switchWrites.at(-1).expectedUpdatedAt, 'reloaded-revision');
+  await editor.failSwitch('No connection.');
+  find = editor.render();
+  assert.ok(find('Couldn’t save “Include in net worth”. No connection.'));
+  assert.equal(find('Include account in net worth').disabled, false);
+  find('Include account in net worth').onValueChange(false);
+  await editor.finishSwitch('retried-revision');
+  assert.ok(editor.render()('Excluded from net worth.'));
 });

@@ -62,6 +62,18 @@ type AccountDraft = {
   currency: string;
   limitCents: number | null;
 };
+type AccountSwitch = 'is_hidden' | 'include_in_net_worth';
+type AccountSwitchChange = {
+  accountId: string;
+  expectedUpdatedAt: string;
+  field: AccountSwitch;
+  value: boolean;
+};
+
+const switchLabels = {
+  is_hidden: 'Hide from Accounts',
+  include_in_net_worth: 'Include in net worth',
+};
 
 function AccountDetail({ id }: { id: string }) {
   const client = useClient();
@@ -78,6 +90,7 @@ function AccountDetail({ id }: { id: string }) {
     return queryClient.invalidateQueries();
   }
   const saving = useRef(false);
+  const toggling = useRef(false);
   const removing = useRef(false);
   const nameInput = useRef<TextInput>(null);
   const balanceInput = useRef<TextInput>(null);
@@ -165,6 +178,7 @@ function AccountDetail({ id }: { id: string }) {
     const refreshed = result.data?.find((entry) => entry.id === id);
     if (refreshed) {
       loadDraft(refreshed);
+      toggle.reset();
       setError(null);
     }
   }
@@ -202,26 +216,30 @@ function AccountDetail({ id }: { id: string }) {
 
   const toggle = useMutation({
     networkMode: 'always',
-    mutationFn: (patch: {
-      is_hidden?: boolean;
-      include_in_net_worth?: boolean;
-    }) => {
-      if (!draft || draft.id !== id) throw new Error('Account not loaded.');
-      return updateAccount(client, id, patch, draft.updatedAt);
-    },
+    mutationFn: ({ accountId, expectedUpdatedAt, field, value }: AccountSwitchChange) =>
+      updateAccount(client, accountId, { [field]: value }, expectedUpdatedAt),
     onMutate: () => setError(null),
-    onSuccess: (updated) => {
+    onSuccess: (updated, change) => {
       // Track our own write before the refreshed query arrives.
-      setDraft((current) => current?.id === updated.id ? { ...current, updatedAt: updated.updated_at } : current);
+      setDraft((current) => current?.id === updated.id && current.updatedAt === change.expectedUpdatedAt
+        ? { ...current, updatedAt: updated.updated_at } : current);
       return queryClient.invalidateQueries();
     },
     onError: (caught: Error & { code?: string }) => {
-      saving.current = false;
       setReloadNeeded(caught.code === '40001' || caught.message.includes('changed while you were editing'));
-      setError(caught.message);
-      scroll.current?.scrollTo({ y: 0, animated: false });
     },
+    onSettled: () => { toggling.current = false; },
   });
+
+  const switchChange = toggle.variables?.accountId === account?.id ? toggle.variables : undefined;
+  // A refresh can return an account that has changed again since our write.
+  const switchSaved = Boolean(switchChange && toggle.isSuccess && account && toggle.data?.id === account.id &&
+    toggle.data.updated_at === account.updated_at && toggle.data[switchChange.field] === switchChange.value &&
+    account[switchChange.field] === switchChange.value && !editing && !propertyState.editing);
+  const resetToggle = toggle.reset;
+  useEffect(() => {
+    if (toggle.isSuccess && !switchSaved) resetToggle();
+  }, [toggle.isSuccess, switchSaved, resetToggle]);
 
   const removeAccount = useMutation({
     networkMode: 'always',
@@ -283,7 +301,7 @@ function AccountDetail({ id }: { id: string }) {
   const canSave = canRename && !settingsBusy && editing && !invalidBalance && !limitEdit?.invalid && Boolean(name.trim());
 
   function submit() {
-    if (settingsBusy || saving.current || removing.current) return;
+    if (settingsBusy || saving.current || toggling.current || removing.current) return;
     if (!name.trim()) { nameInput.current?.focus(); return; }
     if (invalidBalance) { balanceInput.current?.focus(); return; }
     if (limitEdit?.invalid) { limitInput.current?.focus(); return; }
@@ -294,8 +312,15 @@ function AccountDetail({ id }: { id: string }) {
     save.mutate();
   }
 
+  function changeSwitch(field: AccountSwitch, value: boolean) {
+    if (settingsBusy || editing || saving.current || toggling.current || removing.current ||
+        !account || draft?.id !== account.id || account[field] === value) return;
+    toggling.current = true;
+    toggle.mutate({ accountId: account.id, expectedUpdatedAt: draft.updatedAt, field, value });
+  }
+
   function remove(review: ManualAccountRemovalReview | null) {
-    if (accountBusy || saving.current || removing.current || editing || !ownsAccount ||
+    if (accountBusy || saving.current || toggling.current || removing.current || editing || !ownsAccount ||
         destructiveAction !== 'account' || Boolean(review) !== manualRemoval) return;
     removing.current = true;
     removeAccount.mutate(review);
@@ -356,6 +381,15 @@ function AccountDetail({ id }: { id: string }) {
     account.institution?.status === 'error' ||
     account.institution?.status === 'revoked';
   const shortcutsLocked = settingsBusy || editing;
+  const switchFailed = Boolean(switchChange && toggle.isError);
+  let switchNotice = 'These two switches save automatically.';
+  if (switchChange) {
+    if (toggle.isPending) switchNotice = `Saving “${switchLabels[switchChange.field]}”…`;
+    else if (switchFailed) switchNotice = `Couldn’t save “${switchLabels[switchChange.field]}”. ${toggle.error?.message || 'Try the switch again.'}`;
+    else if (switchSaved) switchNotice = switchChange.field === 'is_hidden'
+      ? (switchChange.value ? 'Account hidden from Accounts.' : 'Account shown in Accounts.')
+      : (switchChange.value ? 'Included in net worth.' : 'Excluded from net worth.');
+  }
   return (
     <Screen>
       <ModalHeader
@@ -528,6 +562,7 @@ function AccountDetail({ id }: { id: string }) {
                 <AccountVisibilityReview key={account.id} client={client} account={account} expectedVersion={draft.updatedAt}
                   disabled={accountBusy || editing || propertyState.editing || destructiveAction !== null || accounts.isError || draft.id !== account.id} onBusy={setVisibilityBusy}
                   onApplied={(updated) => {
+                    resetToggle();
                     setError(null);
                     setDraft((current) => current?.id === updated.account_id ? { ...current, updatedAt: updated.updated_at } : current);
                   }}
@@ -545,21 +580,21 @@ function AccountDetail({ id }: { id: string }) {
           />
           <Divider />
           <SettingRow
-            label="Hide from Accounts"
+            label={switchLabels.is_hidden}
             description={`${account.visibility === 'family' ? 'For everyone. ' : ''}Hide in lists, Bills${account.type === 'investment' ? ', Holdings' : ''} and forecasts. Reports keep the activity. Use Show hidden to find it.`}
             right={
               <Switch
                 accessibilityLabel="Hide account from Accounts"
                 disabled={shortcutsLocked}
                 value={account.is_hidden}
-                onValueChange={(value) => toggle.mutate({ is_hidden: value })}
+                onValueChange={(value) => changeSwitch('is_hidden', value)}
                 trackColor={{ true: colors.accent }}
               />
             }
           />
           <Divider />
           <SettingRow
-            label="Include in net worth"
+            label={switchLabels.include_in_net_worth}
             description={account.visibility === 'family'
               ? 'Counts for your Family even when hidden.'
               : 'Counts this balance even when the account is hidden.'}
@@ -568,13 +603,22 @@ function AccountDetail({ id }: { id: string }) {
                 accessibilityLabel="Include account in net worth"
                 disabled={shortcutsLocked}
                 value={account.include_in_net_worth}
-                onValueChange={(value) =>
-                  toggle.mutate({ include_in_net_worth: value })
-                }
+                onValueChange={(value) => changeSwitch('include_in_net_worth', value)}
                 trackColor={{ true: colors.accent }}
               />
             }
           />
+          <View className="gap-1 px-4 pb-3">
+            <Text accessibilityLiveRegion="polite" aria-live="polite" aria-atomic={true}
+              className={`text-xs leading-5 ${switchFailed ? 'text-red-700 dark:text-red-300'
+                : switchSaved ? 'text-mint-800 dark:text-mint-300' : 'text-ink-600 dark:text-ink-300'}`}>
+              {switchNotice}
+            </Text>
+            {switchFailed && reloadNeeded && !working ? (
+              <Button label="Reload account" variant="ghost" className="self-start"
+                onPress={() => exit.confirmReset(() => { void reloadDraft(); })} />
+            ) : null}
+          </View>
         </Card>
 
         {ownsAccount ? <View className="mt-6">
