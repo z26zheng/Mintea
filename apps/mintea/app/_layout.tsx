@@ -96,9 +96,12 @@ export default function RootLayout() {
             : <Redirect href="/" />;
         }
 
+        // Authenticator enrollment owns its route lifetime outside the device lock cover.
+        if (route.name === "security/mfa") return scene;
+
         return (
-          <DeviceLockScene sensitive={["service-desk", "credit", "(auth)", "security/mfa", "security/delete-account", "family/accept"].includes(route.name)}>
-            {(guide || ["index", "(auth)", "security/mfa", "security/delete-account", "family/accept"].includes(route.name)
+          <DeviceLockScene sensitive={["service-desk", "credit", "(auth)", "security/delete-account", "family/accept"].includes(route.name)}>
+            {(guide || ["index", "(auth)", "security/delete-account", "family/accept"].includes(route.name)
               || (Platform.OS !== "web" && route.name === "preview"))
               ? scene
               : <AccountAccessScene keepTabs={Platform.OS === "web" && route.name === "(tabs)"}>

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { SvgXml } from 'react-native-svg';
@@ -11,21 +11,56 @@ import { RequireAuth } from '../../components/RequireAuth';
 import { AuthButton, AuthNotice, AuthTextButton } from '../../components/auth/AuthFrame';
 import { Card, Field, Loading, ModalHeader, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
+import { createAuthenticatorSetup, discardAuthenticatorSetup } from '../../lib/authenticatorSetup';
+import { DeviceLockScene } from '../../lib/deviceLock';
 import { useDismiss } from '../../lib/useDismiss';
 
 type Authenticator = Awaited<ReturnType<typeof listAuthenticators>>[number];
 type Enrollment = Awaited<ReturnType<typeof enrollAuthenticator>>;
+type AuthenticatorSetup = ReturnType<typeof createAuthenticatorSetup>;
 
 export default function MfaSettingsRoute() {
-  return <RequireAuth><MfaSettings /></RequireAuth>;
+  const { sessionScope } = useAuth();
+  const [owner, setOwner] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  if (owner.scope !== sessionScope) {
+    setOwner({ scope: sessionScope, revision: owner.revision + 1 });
+    return null;
+  }
+  return <MfaSettingsSession key={owner.revision} />;
 }
 
-function MfaSettings() {
+function MfaSettingsSession() {
+  const { session } = useAuth();
+  const latest = useRef(session);
+  const nextVisit = useRef(0);
+  const [visit, setVisit] = useState<{ revision: number; setup: AuthenticatorSetup } | null>(null);
+  useLayoutEffect(() => { latest.current = session; }, [session]);
+
+  // React disconnects the covered editor's effects. Own actual navigation
+  // focus outside both covers so backgrounding and token refresh keep setup.
+  useFocusEffect(useCallback(() => {
+    const setup = createAuthenticatorSetup(async (factorId) => {
+      const owner = latest.current;
+      if (owner) await discardAuthenticatorSetup(owner.user.id, owner.access_token, factorId);
+    });
+    setVisit({ revision: ++nextVisit.current, setup });
+    return () => {
+      setup.close();
+      setVisit(null);
+    };
+  }, []));
+
+  return (
+    <DeviceLockScene sensitive>
+      <RequireAuth>{visit ? <MfaSettings key={visit.revision} setup={visit.setup} /> : null}</RequireAuth>
+    </DeviceLockScene>
+  );
+}
+
+function MfaSettings({ setup }: { setup: AuthenticatorSetup }) {
   const { client, recheckMfa } = useAuth();
   const dismiss = useDismiss('/(tabs)/settings');
   const focused = useRef(false);
-  const pending = useRef<string | null>(null);
-  const verifying = useRef(false);
   const activeRequest = useRef(false);
   const [factors, setFactors] = useState<Authenticator[] | null>(null);
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
@@ -51,22 +86,8 @@ function MfaSettings() {
     focused.current = true;
     setBusy(activeRequest.current);
     void reload();
-    return () => {
-      focused.current = false;
-      const id = pending.current;
-      // A successful verification raises a new session and may unmount this
-      // screen. Never treat an in-flight verification as a canceled setup.
-      if (!verifying.current && id) {
-        pending.current = null;
-        setEnrollment(null);
-        setCode('');
-        setShowKey(false);
-        void removeAuthenticator(client, id).catch(() => {
-          // Unverified entries can be discarded the next time settings opens.
-        });
-      }
-    };
-  }, [client, reload]));
+    return () => { focused.current = false; };
+  }, [reload]));
 
   async function run(task: () => Promise<void>) {
     if (activeRequest.current) return;
@@ -87,20 +108,13 @@ function MfaSettings() {
   const add = () => run(async () => {
     if (!deviceName.trim()) return;
     const next = await enrollAuthenticator(client, deviceName);
-    if (!focused.current) {
-      await removeAuthenticator(client, next.id);
-      return;
-    }
-    pending.current = next.id;
+    if (!setup.track(next.id)) return;
     setEnrollment(next);
     setShowQr(true);
   });
 
   const cancelEnrollment = () => run(async () => {
-    const id = pending.current;
-    if (!id) return;
-    await removeAuthenticator(client, id);
-    pending.current = null;
+    if (!await setup.cancel()) return;
     setEnrollment(null);
     setCode('');
     setShowKey(false);
@@ -108,12 +122,9 @@ function MfaSettings() {
   });
 
   const finishEnrollment = () => run(async () => {
-    const id = pending.current;
-    if (!id || !isAuthenticatorCode(code)) return;
-    verifying.current = true;
+    if (!isAuthenticatorCode(code)) return;
     try {
-      await verifyAuthenticator(client, id, code);
-      pending.current = null;
+      if (!await setup.verify((id) => verifyAuthenticator(client, id, code))) return;
       setEnrollment(null);
       setCode('');
       setShowKey(false);
@@ -123,8 +134,6 @@ function MfaSettings() {
     } catch (caught) {
       setCode('');
       throw caught;
-    } finally {
-      verifying.current = false;
     }
   });
 
