@@ -106,22 +106,48 @@ export function DeviceLockProvider({ children }: PropsWithChildren) {
   );
 }
 
-function ProtectOlderAndroid() {
+function ProtectOlderAndroid({ children }: PropsWithChildren) {
   const id = useId();
+  const generation = useRef(0);
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState<'checking' | 'ready' | 'unavailable'>('checking');
   // Android 12 and earlier have no independent Recents setting. Protect
   // login, authenticator and invitation screens even without a device lock.
-  // Each scene owns a separate tag so closing it cannot turn off the lock.
-  ScreenCapture.usePreventScreenCapture(`mintea-private-form-${id}`);
-  return null;
+  useEffect(() => {
+    let current = true;
+    // Each attempt owns its tag. A late failure from an earlier attempt
+    // must not remove protection installed by a successful retry.
+    const tag = `mintea-private-form-${id}-${++generation.current}`;
+    void ScreenCapture.preventScreenCaptureAsync(tag).then(
+      () => { if (current) setStatus('ready'); },
+      () => { if (current) setStatus('unavailable'); },
+    );
+    return () => {
+      current = false;
+      void ScreenCapture.allowScreenCaptureAsync(tag).catch(() => {});
+    };
+  }, [attempt, id]);
+
+  if (status === 'ready') return children;
+  return (
+    <SafeAreaView className="flex-1 justify-center bg-ink-50 p-6 dark:bg-ink-950">
+      {status === 'checking' ? <Loading label="Protecting this screen…" /> : (
+        <ErrorNotice message="Could not protect this screen." onRetry={() => {
+          setStatus('checking');
+          setAttempt((value) => value + 1);
+        }} />
+      )}
+    </SafeAreaView>
+  );
 }
 
 /** Keep the navigation stack registered, but suspend every signed-in scene below the lock. */
 export function DeviceLockScene({ children, sensitive }: PropsWithChildren<{ sensitive?: boolean }>) {
   const covered = useContext(DeviceLockContext)?.covered ?? false;
-  return <>
-    {sensitive && Platform.OS === 'android' && Number(Platform.Version) < 33 ? <ProtectOlderAndroid /> : null}
-    <Activity mode={covered ? 'hidden' : 'visible'}>{children}</Activity>
-  </>;
+  const scene = <Activity mode={covered ? 'hidden' : 'visible'}>{children}</Activity>;
+  return sensitive && Platform.OS === 'android' && Number(Platform.Version) < 33
+    ? <ProtectOlderAndroid>{scene}</ProtectOlderAndroid>
+    : scene;
 }
 
 function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLockControls }) {
