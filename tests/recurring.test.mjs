@@ -153,12 +153,14 @@ test('tracking a subscription checks current scope and payments before every sav
   const profile = { id: 'reader', household_id: 'family', timezone: 'America/Los_Angeles' };
   const detected = detect(series(['2026-10-31', '2026-11-30', '2026-12-31']), today);
   const initial = { accounts: REFERENCE.accounts, bills: detected, payments: [], truncated: false };
+  let profileRead = { isSuccess: true, data: profile };
   let currentProfile = profile;
   let currentHistory = initial;
   let currentDay = today;
   let plans = [];
   const saved = [];
   const refreshed = [];
+  const calendarReads = [];
   const source = new URL('../apps/mintea/lib/recurringBills.ts', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
   const hooks = {};
@@ -168,21 +170,25 @@ test('tracking a subscription checks current scope and payments before every sav
     '@tanstack/react-query': {
       useQueryClient: () => ({ getQueryState: () => ({ isInvalidated: false }),
         invalidateQueries: ({ queryKey }) => refreshed.push(queryKey[0]) }),
-      useQuery: (query) => ({ isSuccess: true, error: null, fetchStatus: 'idle', data: query.initial }),
+      useQuery: (query) => {
+        if (query.queryKey[0] === 'profile') return { ...profileRead, error: null };
+        if (query.enabled !== false) calendarReads.push(query.queryKey);
+        return { isSuccess: true, error: null, fetchStatus: 'idle', data: query.initial };
+      },
       useMutation: ({ mutationFn, onError }) => ({ mutateAsync: async (input) => {
         try { return await mutationFn(input); } catch (error) { await onError(error, input); throw error; }
       } }),
     },
     '@mintea/core': {
-      profileQuery: () => ({ initial: profile }), queryKeys: { notifications: ['notifications'] },
-      recurringBillsQuery: () => ({ initial, queryKey: ['history'] }),
+      profileQuery: () => ({ queryKey: ['profile'] }), queryKeys: { notifications: ['notifications'] },
+      recurringBillsQuery: (_, scope) => ({ initial, queryKey: ['history', scope.today] }),
       billPlansQuery: () => ({ initial: { plans: [], overrides: [] }, queryKey: ['tracking'] }),
       isCalendarBillCadence, buildRecurringWorkspace,
       fetchProfile: async () => currentProfile, toIsoDateInTimeZone: () => currentDay,
       fetchRecurringHistory: async () => currentHistory, fetchBillTracking: async () => ({ plans, overrides: [] }),
       saveBillPlan: (_client, scope, input) => saved.push([scope, input]),
     },
-    './useReportingDate': { useReportingDate: () => today },
+    './useReportingDate': { useReportingDate: (timezone) => timezone === 'UTC' ? '2027-01-02' : today },
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
     '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
   };
@@ -190,7 +196,20 @@ test('tracking a subscription checks current scope and payments before every sav
     assert.ok(Object.hasOwn(dependencies, key), key);
     return dependencies[key];
   }, hooks);
+  for (const pending of [
+    { isPending: true }, { isPending: true, isPaused: true }, { isSuccess: true, data: { ...profile, id: 'other' } },
+  ]) {
+    profileRead = pending;
+    const unverified = hooks.useRecurringBills(true);
+    assert.equal(unverified.data, undefined);
+    await assert.rejects(unverified.change({ change: 'save', input: {} }), /household could not load/);
+  }
+  assert.deepEqual(calendarReads, []);
+  refreshed.length = 0;
+  profileRead = { isSuccess: true, data: profile };
   const { change, data } = hooks.useRecurringBills();
+  assert.equal(data.today, today);
+  assert.deepEqual(calendarReads[0], ['history', today]);
   const estimate = data.suggestions[0];
   const input = { ...hooks.billInputFromEstimate(estimate), classification: 'subscription', name: 'TV', amount_cents: 1300,
     anchor_date: '2027-01-30' };

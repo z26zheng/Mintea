@@ -14,7 +14,8 @@ import { FamilySavingsGoals } from '../../components/planning/FamilySavingsGoals
 import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { SavingsFundingEditor } from '../../components/planning/SavingsFundingEditor';
 import { SavingsGoals } from '../../components/planning/SavingsGoals';
-import { Button, Card, DecorativeIcon, ErrorNotice, IconBadge, IconButton, SegmentedControl, Skeleton } from '../../components/ui';
+import { usePlanProfile } from '../../components/planning/usePlanAccounts';
+import { Button, Card, DecorativeIcon, ErrorNotice, IconBadge, IconButton, Loading, Screen, SegmentedControl, Skeleton } from '../../components/ui';
 import { retainedReview } from '../../lib/retainedReview';
 import { useTheme } from '../../lib/theme';
 import { MAX_LOCAL_GOALS, usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
@@ -61,7 +62,22 @@ function PlanNavigation({ section, select }: { section: Section; select: (sectio
   );
 }
 
-function Plan() {
+function PlanCalendar() {
+  const focused = useIsFocused();
+  const { userId, householdId, profile } = usePlanProfile(focused);
+  if (profile.isSuccess && !profile.isPlaceholderData && userId && householdId) {
+    return <Plan key={`${userId}:${householdId}`} timezone={profile.data.timezone} />;
+  }
+  return (
+    <Screen className="p-4" maxWidth="6xl">
+      {profile.isPending && !profile.isPaused ? <Loading label="Checking your household calendar…" />
+        : <ErrorNotice message={profile.isPaused ? 'Reconnect to check your household calendar.' : 'Could not verify your household calendar.'}
+          onRetry={() => { void profile.refetch(); }} />}
+    </Screen>
+  );
+}
+
+function Plan({ timezone }: { timezone: string }) {
   const router = useRouter();
   const focused = useIsFocused();
   const online = useSyncExternalStore(listenOnline, isOnline, isOnline);
@@ -77,7 +93,7 @@ function Plan() {
   const goalCheck = useRef(0);
   const scroll = useRef<ScrollView>(null);
   const workspace = usePlanningWorkspace();
-  const today = useReportingDate(workspace.todayTimezone);
+  const today = useReportingDate(timezone);
   const state = workspace.data;
   const reloadGoals = workspace.sync.reload;
   const goalsPending = online && !workspace.sync.paused && workspace.sync.loading;
@@ -314,5 +330,5 @@ function Plan() {
 }
 
 export default function PlanRoute() {
-  return <RequireAuth><Plan /></RequireAuth>;
+  return <RequireAuth><PlanCalendar /></RequireAuth>;
 }

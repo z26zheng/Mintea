@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Switch } from '../../components/Switch';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -39,6 +39,7 @@ import {
   type BudgetIrregularTargetRow,
   type CategoryRow,
   type MonthlyBudgetBucket,
+  type ProfileRow,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -67,7 +68,7 @@ import { useBudgetDialogHandoff } from '../../components/budget/useBudgetDialogH
 import { BudgetWeeklyTarget } from '../../components/budget/BudgetWeeklyTarget';
 import { BudgetTagPlans } from '../../components/budget/BudgetTagPlans';
 import { BudgetSavingsPreview, type BudgetSavingsRoom } from '../../components/budget/BudgetSavingsPreview';
-import { Button, Card, EmptyState, ErrorNotice, Field, IconButton, Money, SegmentedControl, Skeleton } from '../../components/ui';
+import { Button, Card, EmptyState, ErrorNotice, Field, IconButton, Loading, Money, Screen, SegmentedControl, Skeleton } from '../../components/ui';
 
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-400';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -95,7 +96,25 @@ const CATEGORY_FILTERS: { value: CategoryFilter; label: string }[] = [
 
 type IrregularEditor = { month: string; category: CategoryRow; target?: BudgetIrregularTargetRow; newScheduleMonth?: string };
 
-function Budget() {
+function BudgetCalendar() {
+  const { client, session } = useAuth();
+  const focused = useIsFocused();
+  const reader = session?.user.id;
+  const profile = useQuery({ ...profileQuery(client), ...reportingProfileRefresh(focused), enabled: Boolean(reader) });
+  const current = profile.data;
+  if (profile.isSuccess && !profile.isPlaceholderData && reader && current?.id === reader && current.household_id) {
+    return <Budget key={`${reader}:${current.household_id}`} profile={profile} />;
+  }
+  return (
+    <Screen className="p-4" maxWidth="6xl">
+      {profile.isPending && !profile.isPaused ? <Loading label="Checking your household calendar…" />
+        : <ErrorNotice message={profile.isPaused ? 'Reconnect to check your household calendar.' : 'Could not verify your household calendar.'}
+          onRetry={() => { void profile.refetch(); }} />}
+    </Screen>
+  );
+}
+
+function Budget({ profile }: { profile: UseQueryResult<ProfileRow> & { data: ProfileRow } }) {
   const { client, session, mfaStatus } = useAuth();
   const focused = useIsFocused();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
@@ -172,9 +191,8 @@ function Budget() {
     router.setParams({ fromOverview: undefined });
   }, [fromOverview, hasReminderLink, editor, targetEditor, capEditor, copyMonth, resetMonth, picker, router, weeklyEditor, savingsRequest]);
 
-  const profile = useQuery({ ...profileQuery(client), ...reportingProfileRefresh(focused) });
-  const householdId = profile.data?.household_id ?? '';
-  const today = useReportingDate(profile.data?.timezone ?? 'UTC');
+  const householdId = profile.data.household_id;
+  const today = useReportingDate(profile.data.timezone);
   const currentMonth = today.slice(0, 7) + '-01';
   const month = selectedMonth ?? currentMonth;
   const viewerId = session?.user.id;
@@ -866,5 +884,5 @@ function Budget() {
 }
 
 export default function BudgetRoute() {
-  return <RequireAuth><Budget /></RequireAuth>;
+  return <RequireAuth><BudgetCalendar /></RequireAuth>;
 }
