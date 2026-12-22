@@ -220,6 +220,7 @@ async function cursor(db) {
 }
 
 test('CSV review waits through a removal delta and a later posting from the real sync', () => withDatabase(async (db) => {
+  await db.query('insert into profiles (id, household_id) values ($1, $2)', [user, household]);
   const pendingCharge = change({ plaid_transaction_id: 'pending-statement', is_pending: true });
   const clearedCharge = change({
     plaid_transaction_id: 'pending-then-removed', is_pending: true, amount_cents: -1700, original_description: 'REMOVED HOLD',

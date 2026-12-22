@@ -11,6 +11,7 @@ const overlapMigrations = [
   '20261221026010_review_posted_purchase_overlaps.sql',
   '20261221038010_review_cross_window_csv_overlaps.sql',
 ];
+const activeHouseholdMigration = '20261221052000_scope_csv_imports_to_active_household.sql';
 const id = (n) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, other, household, otherHousehold, account, privateAccount, item, parent] =
   Array.from({ length: 8 }, (_, index) => id(index + 1));
@@ -37,7 +38,7 @@ async function withDb(run, { staged = false } = {}) {
       $$;
     `);
     for (const file of (await readdir(dir)).filter((path) => path.endsWith('.sql')).sort()) {
-      if (staged && overlapMigrations.includes(file)) continue;
+      if (staged && (overlapMigrations.includes(file) || file === activeHouseholdMigration)) continue;
       let sql = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -51,6 +52,7 @@ async function withDb(run, { staged = false } = {}) {
       insert into public.households (id, name) values ('${household}', 'Statement'), ('${otherHousehold}', 'Other');
       insert into public.household_members (household_id, user_id, role) values
         ('${household}', '${owner}', 'owner'), ('${otherHousehold}', '${other}', 'owner');
+      insert into public.profiles (id, household_id) values ('${owner}', '${household}'), ('${other}', '${otherHousehold}');
       insert into public.plaid_items (id, household_id, owner_user_id, plaid_item_id, plaid_institution_id)
       values ('${item}', '${household}', '${owner}', 'synthetic-item', 'synthetic-bank');
       insert into public.accounts (id, household_id, name, owner_user_id, currency, visibility, plaid_item_id, plaid_account_id) values
@@ -200,7 +202,30 @@ test('reviewed category imports reject stale destination and category scope, nam
   await assert.rejects(applyV4(db, [{ line: 3, ...choice }]), /Verify your authenticator/);
   await db.exec('reset role');
   assert.equal((await db.query('select count(*)::int as count from transactions')).rows[0].count, 7);
-  assert.equal((await db.query('select mintea_release_version() as version')).rows[0].version, '20261221051000');
+  assert.equal((await db.query('select mintea_release_version() as version')).rows[0].version, '20261221052000');
+}));
+
+test('every CSV import RPC rejects a stale active household even when the destination is still readable', () => withDb(async (db) => {
+  const choice = await setupCsvCategories(db);
+  await db.exec(`
+    insert into household_members (household_id, user_id, role) values ('${otherHousehold}', '${owner}', 'member');
+  `);
+  const data = [statementRow(2, -730, 'CSV entry awaiting confirmation')];
+  await asOwner(db);
+  assert.deepEqual((await applyV2(db, data)).new_lines, [2]);
+  await db.exec(`reset role; update profiles set household_id = '${otherHousehold}' where id = '${owner}'`);
+  await asOwner(db);
+  assert.equal((await db.query('select id from accounts where id = $1', [account])).rows[0].id, account);
+
+  for (const commit of [
+    () => applyV4(db, [{ line: 2, ...choice }], { data, lines: { approved: [2], possible: [], overrides: [], pending: [] } }),
+    () => db.query(`select * from public.import_reviewed_csv_transactions_v3($1, 'CAD', $2::jsonb, '{2}', '{}', '{}', '{}')`,
+      [account, JSON.stringify(data)]),
+    () => applyV2(db, data, { approved: [2], possible: [], pending: [] }),
+    () => applyReviewed(db, data, [2], [], []),
+    () => apply(db, data, [2]),
+  ]) await assert.rejects(commit(), /destination account not found/i);
+  assert.equal((await db.query('select count(*)::int as count from transactions where description = $1', [data[0].description])).rows[0].count, 0);
 }));
 
 test('CSV adapter uses v4 only for reviewed choices and never falls back after an unavailable v4', async () => {
@@ -466,7 +491,6 @@ async function hideOverlap(db, keep, extra, target = account) {
 
 test('upgrading a populated account can review an expired-hold import after a later bank sync', () => withDb(async (db) => {
   await db.exec(`
-    insert into profiles (id, household_id) values ('${owner}', '${household}');
     insert into transactions (id, household_id, account_id, date, authorized_date, amount_cents, description, currency,
       is_pending, plaid_transaction_id, deleted_at, plaid_pending_removed_at)
     values ('${id(510)}', '${household}', '${account}', '${date}', '${date}', -4700, 'Hardware store', 'CAD',
@@ -485,7 +509,7 @@ test('upgrading a populated account can review an expired-hold import after a la
       select '${household}', id, '${id(511)}' from transactions
       where original_description = 'Hardware store' and plaid_transaction_id is null;
   `);
-  for (const file of overlapMigrations) await db.exec(await readFile(new URL(file, dir), 'utf8'));
+  for (const file of [...overlapMigrations, activeHouseholdMigration]) await db.exec(await readFile(new URL(file, dir), 'utf8'));
 
   await db.query('select * from public.apply_plaid_transaction_sync($1, $2, $3, $4, $5, $6, $7, $8)',
     [item, household, null, 'late-posting-cursor', new Date().toISOString(), '[]', JSON.stringify([{
@@ -524,7 +548,7 @@ test('upgrading a populated account can review an expired-hold import after a la
 
 test('overlap review handles manual and older statement rows and rejects repeats and other readers', () => withDb(async (db) => {
   await db.exec(`
-    insert into profiles (id, household_id) values ('${owner}', '${household}'), ('${other}', '${household}');
+    update profiles set household_id = '${household}' where id = '${other}';
     insert into household_members (household_id, user_id, role) values ('${household}', '${other}', 'member');
     insert into transactions (id, household_id, account_id, date, amount_cents, description, currency, plaid_transaction_id)
       values
@@ -567,7 +591,6 @@ test('a posting-date review finds earlier authorizations and rejects a competing
   const extra = id(541);
   const bank = id(542);
   await db.exec(`
-    insert into profiles (id, household_id) values ('${owner}', '${household}');
     insert into transactions (id, household_id, account_id, date, authorized_date, amount_cents, description, currency, plaid_transaction_id)
     values ('${extra}', '${household}', '${account}', '2026-12-03', null, -4800, 'Camera repair', 'CAD', null),
       ('${bank}', '${household}', '${account}', '${date}', '2026-12-03', -4800, 'Camera repair', 'CAD', 'late-camera-repair');
