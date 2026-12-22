@@ -284,7 +284,7 @@ function SettingsWorkspace() {
             <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2}
               className={wide ? 'text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50'
                 : isWeb ? 'sr-only' : 'text-sm font-semibold text-ink-700 dark:text-ink-300'}>{current.title}</Text>
-            {current.key === 'profile' ? <ProfileSettings {...panelProps} nameDraft={drafts.name} timeZoneDraft={drafts.timezone}
+            {current.key === 'profile' ? <ProfileSettings {...panelProps} hasDrafts={dirty} nameDraft={drafts.name} timeZoneDraft={drafts.timezone}
               onNameDraft={(name) => setDrafts((previous) => ({ ...previous, name }))}
               onTimeZoneDraft={(timezone) => setDrafts((previous) => ({ ...previous, timezone }))} />
               : current.key === 'banks' ? <BankSettings {...panelProps} phoneDrafts={drafts.bankPhones}

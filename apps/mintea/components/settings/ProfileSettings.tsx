@@ -9,6 +9,7 @@ import {
 import { useAuth } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
+import { SessionSettings } from './SessionSettings';
 import { SettingsDisclosure, SettingsLinks, type SettingsPanelProps } from './SettingsLinks';
 import { familyLinks, settingsTopics } from './settingsCatalog';
 import { sameSettingsProfile, type NameDraft, type TimeZoneDraft } from './settingsDrafts';
@@ -17,15 +18,15 @@ function Identity({ name, email }: { name: string; email: string }) {
   const initials = name ? name.split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase()
     : Array.from(email)[0]?.toUpperCase() || 'M';
   return (
-    <Card className="flex-row items-center gap-3 p-4 sm:p-5">
+    <View className="max-w-full grow basis-[210px] flex-row items-center gap-3">
       <View aria-hidden className="h-12 w-12 shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900">
         <Text numberOfLines={1} className="text-lg font-semibold text-mint-800 dark:text-mint-200">{initials}</Text>
       </View>
       <View className="min-w-0 flex-1 gap-0.5">
         <Text numberOfLines={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{name || 'Your profile'}</Text>
-        <Text selectable className="text-sm leading-5 text-ink-600 dark:text-ink-300">{email}</Text>
+        <Text selectable className="text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{email}</Text>
       </View>
-    </Card>
+    </View>
   );
 }
 
@@ -208,7 +209,7 @@ const modes = [
 
 function Appearance({ topic, onTopic, busy, targetRef }: SettingsPanelProps & { busy: boolean }) {
   const { colors, preference, setPreference, isReady } = useTheme();
-  const setMode = useMutation({ mutationKey: ['settings'], mutationFn: setPreference, meta: { shareChanges: false } });
+  const setMode = useMutation({ mutationKey: ['settings'], networkMode: 'always', retry: false, mutationFn: setPreference, meta: { shareChanges: false } });
   return (
     <SettingsDisclosure targetRef={topic === 'appearance' ? targetRef : undefined} label={settingsTopics.appearance.label} icon={settingsTopics.appearance.icon}
       detail={`${modes.find(({ key }) => key === preference)?.label ?? 'System'} · On this device`}
@@ -219,7 +220,7 @@ function Appearance({ topic, onTopic, busy, targetRef }: SettingsPanelProps & { 
           const active = key === preference;
           return (
             <Pressable key={key} accessibilityRole="button" accessibilityLabel={label + ' theme'} aria-pressed={active}
-              accessibilityState={{ selected: active, busy: setMode.isPending }} aria-busy={setMode.isPending} disabled={!isReady}
+              accessibilityState={{ selected: active, busy: setMode.isPending }} aria-busy={setMode.isPending} disabled={!isReady || busy}
               onPress={() => { if (!setMode.isPending && !active) setMode.mutate(key); }}
               className={`min-h-12 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2 focus-visible:ring-2 focus-visible:ring-mint-600 sm:flex-row sm:gap-2 ${active ? 'bg-white dark:bg-ink-700' : 'hover:bg-white/50 dark:hover:bg-ink-700/50'}`}>
               <Ionicons name={icon} color={active ? colors.accent : colors.textMuted} size={17} accessible={false} />
@@ -233,7 +234,8 @@ function Appearance({ topic, onTopic, busy, targetRef }: SettingsPanelProps & { 
   );
 }
 
-export function ProfileSettings({ topic, onTopic, targetRef, nameDraft, timeZoneDraft, onNameDraft, onTimeZoneDraft }: SettingsPanelProps & {
+export function ProfileSettings({ topic, onTopic, targetRef, hasDrafts, nameDraft, timeZoneDraft, onNameDraft, onTimeZoneDraft }: SettingsPanelProps & {
+  hasDrafts: boolean;
   nameDraft?: NameDraft;
   timeZoneDraft?: TimeZoneDraft;
   onNameDraft: (draft?: NameDraft) => void;
@@ -250,7 +252,11 @@ export function ProfileSettings({ topic, onTopic, targetRef, nameDraft, timeZone
   const name = data?.display_name?.trim() ?? '';
   return (
     <View className="gap-3">
-      {data ? <Identity name={name} email={session?.user.email || 'Signed in'} /> : null}
+      <Card className="p-4 sm:p-5">
+        <SessionSettings hasDrafts={hasDrafts} targetRef={topic === 'identity' ? targetRef : undefined} onStart={() => onTopic(null)}>
+          <Identity name={name} email={session?.user.email || 'Signed in'} />
+        </SessionSettings>
+      </Card>
       {profile.isError ? <ErrorNotice message="Your profile couldn’t load." onRetry={() => profile.refetch()} /> : null}
       {!data && profile.isPending ? <Card className="p-4"><Skeleton className="h-12 w-full" /></Card> : null}
       <Card className="overflow-hidden">

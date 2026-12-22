@@ -177,6 +177,9 @@ export function createAuthTask(now = Date.now, initialWebPath: AccountPath | nul
   let blocked = false;
   let pending: { path: AccountPath; expiresAt: number } | null = null;
   let receivedNativeDestination = false;
+  // Session changes can unmount Settings before its signOut promise settles.
+  // Keep the chosen sign-in prompt in this tab only, never the prior identity.
+  let exit: { status: SignInStatus } | null = null;
 
   function remember(path: AccountPath) {
     pending = { path, expiresAt: now() + AUTH_INTENT_TTL_MS };
@@ -206,9 +209,21 @@ export function createAuthTask(now = Date.now, initialWebPath: AccountPath | nul
     setUser(next: string | null) {
       const changed = Boolean(userId && userId !== next);
       if (changed) suppress();
+      if (next && next !== userId) exit = null;
       userId = next;
       return changed;
     },
+    async endSession(status: SignInStatus, signOut: () => Promise<void>) {
+      const request = { status };
+      exit = request;
+      try {
+        await signOut();
+      } catch (error) {
+        if (exit === request) exit = null;
+        throw error;
+      }
+    },
+    signInStatus: () => userId ? null : exit?.status ?? null,
     rememberGuarded(pathname: string) {
       const path = accountReturnPath(pathname);
       if (!blocked && path) remember(path);
@@ -216,6 +231,7 @@ export function createAuthTask(now = Date.now, initialWebPath: AccountPath | nul
     requestDeletionReview() {
       if (userId || !blocked) return;
       // This is a deliberate new task even after an earlier sign-out.
+      exit = null;
       abandon();
       blocked = false;
     },
@@ -224,6 +240,7 @@ export function createAuthTask(now = Date.now, initialWebPath: AccountPath | nul
       if (!path || (initial && receivedNativeDestination)) return;
       receivedNativeDestination = true;
       if (initial || !userId) {
+        exit = null;
         blocked = false;
         remember(path);
       }

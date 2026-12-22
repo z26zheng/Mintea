@@ -85,6 +85,7 @@ function editor(initial, save) {
     },
     './SettingsLinks': { SettingsDisclosure: ({ children, expanded, label }) => expanded
       ? typeof children === 'function' ? children(() => settlements.push(label)) : children : null, SettingsLinks: empty },
+    './SessionSettings': { SessionSettings: pass },
     './settingsCatalog': catalog,
     './settingsDrafts': drafts,
   };
@@ -217,6 +218,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   };
   render();
   assert.equal(buttons.has('Review 1 draft'), false);
+  assert.equal(panels.profile.hasDrafts, false);
   panels.profile.onNameDraft({ value: 'Personal draft', profile });
   render();
   buttons.get('Banks').onPress();
@@ -239,6 +241,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   render();
   assert.equal(panels.profile.topic, 'name');
   assert.equal(panels.profile.nameDraft.value, 'Personal draft');
+  assert.equal(panels.profile.hasDrafts, true);
   assert.equal(fields.get('Search settings').value, '');
   assert.equal(Settings().key, workspace.key);
   auth.queryViewer = 'jules';

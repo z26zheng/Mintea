@@ -391,6 +391,20 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   focusedRoute();
   assert.deepEqual(navigation, ['/(auth)/sign-in', '/(tabs)/budget']);
   assert.equal(authTask.peek(), null);
+
+  // The session callback runs before the sign-out promise resolves.
+  for (const status of ['switch-account', 'signed-out']) {
+    authTask.setUser(viewer.user.id);
+    reader.session = null;
+    void authTask.endSession(status, async () => {
+      authTask.suppress();
+      authTask.setUser(null);
+    });
+    assert.equal(render(), 'Checking your sign-in…');
+    focusedRoute();
+    assert.deepEqual(navigation.at(-1), { pathname: '/(auth)/sign-in', params: { status } });
+    assert.equal(authTask.peek(), null);
+  }
 });
 
 const landingLink = loadRoute('components/landing/LandingLink.web.tsx', {

@@ -231,6 +231,32 @@ test('an explicit deletion review opens once after sign-in, including after sign
   assert.equal(task.take('reader'), null);
 });
 
+test('the switch prompt is local to the intentional sign-out and cannot outlive a new sign-in', async () => {
+  const task = createAuthTask();
+  task.setUser('old');
+  await assert.rejects(task.endSession('switch-account', async () => { throw new Error('offline'); }), /offline/);
+  task.setUser(null);
+  assert.equal(task.signInStatus(), null);
+  task.setUser('old');
+  const settled = Promise.withResolvers();
+  const done = task.endSession('switch-account', () => settled.promise);
+  assert.equal(task.signInStatus(), null);
+  task.setUser(null);
+  assert.equal(task.signInStatus(), 'switch-account');
+  assert.equal(createAuthTask().signInStatus(), null);
+  task.setUser('new');
+  settled.resolve();
+  await done;
+  task.setUser(null);
+  assert.equal(task.signInStatus(), null);
+  task.setUser('new');
+  await task.endSession('signed-out', async () => { task.setUser(null); });
+  assert.equal(task.signInStatus(), 'signed-out');
+  task.receiveNative('mintea://transactions');
+  assert.equal(task.signInStatus(), null);
+  assert.equal(task.peek(), '/transactions');
+});
+
 test('sign-out drops the old screen and expires an in-flight callback, while a new native link starts a new task', () => {
   const task = createAuthTask();
   task.setUser('original');

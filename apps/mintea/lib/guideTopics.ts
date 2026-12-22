@@ -132,6 +132,14 @@ const help: readonly GuideTopic[] = [
     ],
   },
   {
+    id: 'session', group: 'Sign-in and access', title: 'How do I sign out or switch accounts?',
+    aliases: 'logout log off signout logoff switch user users change account profile session',
+    paragraphs: [
+      'Open Settings → Profile. Next to your name, choose Sign out or Switch account and confirm. You can also find both options under Settings → Access.',
+      'Switch account signs you out here and opens sign-in. Use the other account’s email and password or choose a different Google account on the web. Other devices stay signed in and your bank connections stay in place.',
+    ], command: 'session',
+  },
+  {
     id: 'invitation', group: 'Sign-in and access', title: 'Why can’t I join a Family?',
     aliases: 'invite partner household member invitation shared link merge',
     paragraphs: [
@@ -171,7 +179,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in',
     paragraphs: [
       'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. Your email identifies your sign-in. A profile name can be visible to your Family. If you choose Google sign-in on the web, Google handles that step.',
-      'Your browser stores your sign-in session locally. The mobile apps keep the session in device secure storage. You can sign out under Settings → Access.',
+      'Your browser stores your sign-in session locally. The mobile apps keep the session in device secure storage. You can sign out under Settings → Profile or Settings → Access.',
     ], command: 'session',
   },
   {

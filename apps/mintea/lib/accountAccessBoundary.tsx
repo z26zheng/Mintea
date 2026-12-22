@@ -176,7 +176,7 @@ export function useAccountOutcome() {
 // Recovery must remain reachable even when a revoked session can no longer
 // read household membership. Keep private data out of this fallback.
 function AccessRecovery({ access }: { access: AccessContext }) {
-  const { signOut } = useAuth();
+  const { signOut, authTask } = useAuth();
   const router = useRouter();
   const [step, setStep] = useState<'retry' | 'confirm' | 'pending' | 'failed'>('retry');
   const leaving = useRef(false);
@@ -198,7 +198,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
     leaving.current = true;
     setStep('pending');
     try {
-      await signOut();
+      await authTask.endSession('signed-out', signOut);
     } catch {
       leaving.current = false;
       setStep('failed');

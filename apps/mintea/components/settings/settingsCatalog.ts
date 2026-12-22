@@ -13,13 +13,14 @@ export const settingsSections = [
 export type SettingsSection = typeof settingsSections[number]['key'];
 
 export const settingsTopics = {
+  identity: { label: 'Your account', detail: 'Review your signed-in profile.', section: 'profile', icon: 'person-circle-outline', keywords: 'my profile user email identity signed in' },
   name: { label: 'Display name', detail: 'Choose the name your family sees.', section: 'profile', icon: 'person-outline', keywords: 'edit profile identity' },
   timezone: { label: 'Reporting time zone', detail: 'Set the reporting day for your household.', section: 'profile', icon: 'time-outline', keywords: 'timezone calendar day city location' },
   appearance: { label: 'Appearance', detail: 'Choose a theme for this device.', section: 'profile', icon: 'contrast-outline', keywords: 'theme dark light mode system display' },
+  session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline', keywords: 'logout log off signout logoff change accounts user users different profile session end' },
   connect: { label: 'Connect a bank', detail: 'Link through Plaid.', section: 'banks', icon: 'add-circle-outline', keywords: 'add link plaid institution account different phone' },
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
   device: { label: 'Device app lock', detail: 'Use your device biometrics or passcode.', section: 'access', icon: 'lock-closed-outline', keywords: 'screen privacy face id touch fingerprint biometrics', nativeOnly: true },
-  session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline', keywords: 'logout log off signout change accounts' },
 } as const satisfies Record<string, {
   label: string;
   detail: string;

@@ -38,7 +38,8 @@ function Guard({ children }: { children: ReactNode }) {
     if (checking || retainingSession) return;
     if (next) {
       if (!isRecoveringPassword) authTask.rememberGuarded(pathname);
-      router.replace(next);
+      const status = next === '/(auth)/sign-in' ? authTask.signInStatus() : null;
+      router.replace(status ? { pathname: '/(auth)/sign-in', params: { status } } : next);
     } else {
       authTask.arrived(pathname);
     }

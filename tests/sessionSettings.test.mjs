@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+
+import { createAuthTask } from '../apps/mintea/lib/authFlow.ts';
+import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
+
+const require = createRequire(import.meta.url);
+const pass = ({ children }) => children;
+const empty = () => null;
+
+function load(component, modules) {
+  const source = readFileSync(new URL('../apps/mintea/components/settings/' + component + '.tsx', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('require', 'exports', outputText)((id) => modules[id] ?? require(id), exports);
+  return exports[component];
+}
+
+function setup() {
+  const authTask = createAuthTask();
+  authTask.setUser('reader');
+  const screen = { focused: true, busy: false, profile: { id: 'reader', display_name: 'Taylor', timezone: 'UTC' } };
+  const session = { user: { id: 'reader', email: 'taylor@example.test' } };
+  const buttons = new Map();
+  const events = [];
+  let pending;
+  let position;
+  const state = [];
+  const useState = (initial) => {
+    const slot = position++;
+    if (!(slot in state)) state[slot] = initial;
+    return [state[slot], (value) => { state[slot] = value; }];
+  };
+  const modules = {
+    react: {
+      useState, useRef: (value) => useState({ current: value })[0],
+      useEffect: (setup) => setup(), useImperativeHandle: empty,
+    },
+    'react-native': {
+      Platform: { OS: 'web' }, Text: pass,
+      View: (props) => { if (props.onKeyDown) screen.key = props.onKeyDown; return props.children; },
+      Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
+    },
+    'expo-router': { useIsFocused: () => screen.focused },
+    '@mintea/core': { profileQuery: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@tanstack/react-query': {
+      useIsMutating: () => Number(screen.busy),
+      useQuery: () => ({ data: screen.profile, isPending: !screen.profile, isError: screen.error }),
+      useQueryClient: () => ({ clear: () => events.push('clear') }),
+      useMutation: (options) => {
+        const [status, setStatus] = useState({});
+        return { ...status, reset: () => setStatus({}), mutate(value) {
+          assert.equal(options.networkMode, 'always');
+          assert.equal(options.retry, false);
+          assert.equal(options.meta.shareChanges, false);
+          setStatus({ isPending: true });
+          pending = options.mutationFn(value).catch((error) => {
+            options.onError(error);
+            setStatus({ isError: true });
+          });
+        } };
+      },
+    },
+    '../../lib/auth': { useAuth: () => ({ session, authTask, client: {}, signOut: async () => {
+      events.push('exit');
+      if (screen.offline) throw new Error('private details');
+      authTask.setUser(null);
+    } }) },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../ui': {
+      Button: (props) => { buttons.set(props.label, props); return props.label; },
+      ErrorNotice: ({ message }) => message, Card: pass, DecorativeIcon: empty, Divider: empty, Skeleton: empty,
+    },
+    './SettingsLinks': { SettingsDisclosure: ({ expanded, children }) => expanded ? children : null, SettingsLinks: empty, SettingsHeading: pass },
+    './settingsCatalog': catalog, './settingsDrafts': {}, './DeviceLockSettings': { DeviceLockSettings: empty },
+    './PushNotificationSettings': { PushNotificationSettings: empty },
+  };
+  modules['./SessionSettings'] = { SessionSettings: load('SessionSettings', modules) };
+  const Profile = load('ProfileSettings', modules);
+  const Access = load('AccessSettings', modules);
+  return {
+    screen, buttons, events, authTask,
+    settled: () => pending,
+    press: (name) => buttons.get(name).onPress(),
+    render({ access = false, hasDrafts = false } = {}) {
+      position = 0;
+      buttons.clear();
+      screen.key = undefined;
+      return renderToStaticMarkup(createElement(access ? Access : Profile, {
+        hasDrafts, topic: access ? 'session' : 'identity', onTopic: (topic) => { screen.topic = topic; },
+      }));
+    },
+  };
+}
+
+test('Profile always offers both actions once, including pending, failed and stale profile reads', () => {
+  const ui = setup();
+  for (const result of [
+    { profile: ui.screen.profile }, { profile: undefined }, { profile: undefined, error: true },
+    { profile: { id: 'previous', display_name: 'Previous owner' }, error: false },
+  ]) {
+    Object.assign(ui.screen, result);
+    const text = ui.render();
+    assert.equal(text.split('taylor@example.test').length, 2);
+    assert.doesNotMatch(text, /Previous owner/);
+    assert.deepEqual([...ui.buttons.keys()], ['Switch account', 'Sign out']);
+    assert.deepEqual(ui.events, []);
+  }
+  ui.screen.busy = true;
+  ui.render();
+  assert.equal(ui.buttons.get('Sign out').disabled, true);
+  assert.equal(ui.buttons.get('Switch account').disabled, true);
+});
+
+test('switching accounts requires confirmation and cancels with Escape or loss of focus', () => {
+  const ui = setup();
+  ui.render();
+  ui.press('Switch account');
+  assert.equal(ui.screen.topic, null);
+  assert.match(ui.render({ hasDrafts: true }), /Switch accounts\?.*unsaved settings drafts/);
+  assert.deepEqual(ui.events, []);
+  ui.screen.key({ key: 'Escape', isComposing: true });
+  assert.match(ui.render(), /Switch accounts\?/);
+  ui.screen.key({ key: 'Escape', preventDefault: empty, stopPropagation: empty });
+  assert.doesNotMatch(ui.render(), /Switch accounts\?/);
+  ui.press('Sign out');
+  assert.match(ui.render(), /Sign out of Mintea\?/);
+  ui.screen.focused = false;
+  ui.render();
+  ui.screen.focused = true;
+  assert.doesNotMatch(ui.render(), /Sign out of Mintea\?/);
+  assert.deepEqual(ui.events, []);
+});
+
+test('Profile and Access share the same single-submit exit with safe retry and the intended sign-in prompt', async () => {
+  for (const access of [false, true]) {
+    for (const [name, status] of [['Sign out', 'signed-out'], ['Switch account', 'switch-account']]) {
+      const ui = setup();
+      ui.render({ access });
+      ui.press(name);
+      ui.render({ access });
+      ui.screen.offline = true;
+      ui.press(name);
+      ui.press(name);
+      assert.deepEqual(ui.events, ['exit']);
+      ui.render({ access });
+      assert.equal(ui.buttons.get('Cancel').disabled, true);
+      await ui.settled();
+      const failed = ui.render({ access });
+      assert.match(failed, /Couldn’t sign out/);
+      assert.doesNotMatch(failed, /private details/);
+      assert.equal(ui.authTask.signInStatus(), null);
+      assert.deepEqual(ui.events, ['exit']);
+      ui.screen.offline = false;
+      ui.press(name);
+      await ui.settled();
+      assert.deepEqual(ui.events, ['exit', 'exit', 'clear']);
+      assert.equal(ui.authTask.signInStatus(), status);
+    }
+  }
+});

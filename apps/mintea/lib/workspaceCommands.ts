@@ -33,6 +33,8 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'goals', label: 'Savings goals', detail: 'Plan → Goals', icon: 'flag-outline', href: { pathname: '/(tabs)/plan', params: { section: 'goals' } }, keywords: 'save savings goal target vacation progress contributions recurring schedule transfer evidence' },
   { id: 'cash-outlook', label: 'Cash outlook', detail: 'Plan → Cash outlook', icon: 'trending-up-outline', href: { pathname: '/(tabs)/plan', params: { section: 'cashflow' } }, keywords: 'cash flow forecast scenarios projection' },
   { id: 'debt-payoff', label: 'Debt payoff', detail: 'Plan → Debt', icon: 'calculator-outline', href: { pathname: '/(tabs)/plan', params: { section: 'debt' } }, keywords: 'loan credit card interest snowball avalanche payoff calculator' },
+  { id: 'identity', label: 'Your account', detail: 'Settings → Profile', icon: 'person-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } }, keywords: 'my profile user email identity signed in' },
+
   { id: 'profile-settings', label: 'Display name', detail: 'Settings → Profile', icon: 'person-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'name' } }, keywords: 'edit change profile name identity' },
 
   { id: 'time-zone', label: 'Reporting time zone', detail: 'Settings → Profile', icon: 'time-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'timezone' } }, keywords: 'timezone calendar day city location' },
@@ -41,7 +43,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
 
   { id: 'connect-bank', label: 'Connect a bank', detail: 'Settings → Banks', icon: 'add-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } }, keywords: 'link bank institution plaid add account' },
 
-  { id: 'session', label: 'Sign out or switch account', detail: 'Settings → Access', icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } }, keywords: 'logout signout log off change accounts' },
+  { id: 'session', label: 'Sign out or switch account', detail: 'Settings → Access', icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } }, keywords: 'logout log off signout logoff change accounts user users different profile session end' },
   { id: 'bank-settings', label: 'Bank connections', detail: 'Settings → Banks', icon: 'business-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, keywords: 'bank plaid connections sync refresh institution edit change phone number disconnect reconnect' },
   { id: 'tool-settings', label: 'Organization and data tools', detail: 'Settings → Tools', icon: 'options-outline', href: { pathname: '/(tabs)/settings', params: { section: 'tools', task: 'section' } }, keywords: 'organize settings tool files categories rules import export' },
   { id: 'access-settings', label: 'Security and device access', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'section' } }, keywords: 'device lock account security access privacy' },
