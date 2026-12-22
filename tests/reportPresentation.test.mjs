@@ -273,7 +273,10 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
   const virtual = (type, props) => ({ type, props });
   const slots = [];
   const frames = [];
+  const layout = [];
   let cursor = 0;
+  const sameDeps = (previous, next) => previous && next && previous.length === next.length &&
+    previous.every((dep, index) => Object.is(dep, next[index]));
   const react = {
     useCallback: (callback) => callback,
     useSyncExternalStore: (_subscribe, read) => read(),
@@ -282,9 +285,21 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
       if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
       return [slots[index], (next) => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }];
     },
-    useMemo: (read) => read(),
+    useMemo(read, deps) {
+      const index = cursor++;
+      if (!sameDeps(slots[index]?.deps, deps)) slots[index] = { deps, value: read() };
+      return slots[index].value;
+    },
     useEffect() {},
-    useLayoutEffect() {},
+    useLayoutEffect(run, deps) {
+      if (!options.runLayoutEffects) return;
+      const index = cursor++;
+      const previous = slots[index];
+      if (!sameDeps(previous?.deps, deps)) layout.push(() => {
+        previous?.cleanup?.();
+        slots[index] = { deps, cleanup: run() };
+      });
+    },
     useRef(initial) {
       const index = cursor++;
       return slots[index] ??= { current: initial };
@@ -299,6 +314,8 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
       Platform: { OS: options.platform ?? 'web' }, useWindowDimensions: () => ({ fontScale: options.fontScale ?? 1 }),
       View: 'View', Text: 'Text', Pressable: 'Pressable',
       AccessibilityInfo: { sendAccessibilityEvent: ({ role }) => options.focusEvents?.push(role) },
+      Animated: options.animated,
+      Easing: { cubic: 'cubic', out: (value) => value },
     },
     '../ui': Object.fromEntries(['Button', 'Card', 'DecorativeIcon', 'Divider', 'IconButton', 'Money', 'SegmentedControl'].map((name) => [name, name])),
     '../SpendingTransactions': { SpendingTransactions: 'SpendingTransactions' },
@@ -334,6 +351,7 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
       else visit(node.props.children);
     }
     visit(entry(props));
+    layout.splice(0).forEach((run) => run());
     frames.splice(0).forEach((callback) => callback());
     return {
       headings: nodes.filter(({ props }) => props.accessibilityRole === 'header').map(({ props }) => (
@@ -620,12 +638,13 @@ test('breakdown isolates net credits without changing the scoped total or losing
 
 async function chartImports() {
   const svg = Object.fromEntries(['default', 'Circle', 'ClipPath', 'Defs', 'Line', 'LinearGradient', 'Path', 'Rect', 'Stop'].map((name) => [name, name]));
+  const colors = {};
   svg.__esModule = true;
   return {
     '@mintea/core': {
       formatMoney, formatMonthLabel: (date) => date, formatShortDate: (date) => date, formatFullDate: (date) => date,
     },
-    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/theme': { useTheme: () => ({ colors }) },
     '../lib/plot': await import('../apps/mintea/lib/plot.ts'),
     'react-native-svg': svg,
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
@@ -721,6 +740,76 @@ test('a first-day Overview balance explains how to get a trend and retires a pin
   }
 });
 
+test('an Overview cash-flow line restores its period summary when a refresh leaves one point', async () => {
+  const chart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', await chartImports());
+  const series = [{ date: '2026-12-01', valueCents: -550 }, { date: '2026-12-02', valueCents: 3100 }];
+  const render = (rows = series) => chart.render({ featured: true, series: rows, chartType: 'line', includeZero: true,
+    label: 'Cash flow', headlineLabel: 'Net cash flow this period', headlineCents: rows.reduce((total, row) => total + row.valueCents, 0),
+    granularity: 'daily', comparison: 'View this period in Reports' });
+  render().find('View').onLayout({ nativeEvent: { layout: { width: 340 } } });
+  chartControl(render()).onKeyDown({ key: 'Home', preventDefault() {} });
+  render().find('Pressable', 'View values').onPress();
+  assert.match(render().text, /Hide values/);
+  assert.match(render(series.slice(0, 1)).text, /Period total.*-\$5\.50.*View this period in Reports.*One period recorded/);
+  assert.match(render().text, /Period total.*View this period in Reports.*View values/);
+});
+
+test('Overview fades only the current marks and finishes immediately when the plot or motion preference changes', async () => {
+  const imports = await chartImports();
+  const series = [{ date: '2026-12-01', valueCents: 550 }, { date: '2026-12-02', valueCents: 3100 }];
+  for (const platform of ['web', 'ios', 'android']) {
+    const starts = [];
+    let stops = 0;
+    const animated = {
+      View: 'AnimatedView',
+      Value: class {
+        constructor(value) { this.value = value; }
+        setValue(value) { this.value = value; }
+      },
+      timing: (_opacity, config) => ({ start: () => starts.push(config), stop: () => { stops++; } }),
+    };
+    const chart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', imports, {
+      platform, animated, runLayoutEffects: true, expand: ['OverviewPlotMarks'],
+    });
+    const requestFade = () => {
+      let pending = true;
+      return () => {
+        const requested = pending;
+        pending = false;
+        return requested;
+      };
+    };
+    const props = { featured: true, series, chartType: 'line', label: 'Cash flow', headlineLabel: 'Net cash flow',
+      headlineCents: 3650, granularity: 'daily', takeTransition: requestFade() };
+    const render = () => chart.render(props);
+    const measure = (width) => render().find('View').onLayout({ nativeEvent: { layout: { width } } });
+    const opacity = () => render().find('AnimatedView').style.opacity.value;
+    measure(350);
+    assert.equal(opacity(), 0.55);
+    assert.equal(starts[0].useNativeDriver, platform !== 'web');
+    assert.equal(starts[0].toValue, 1);
+    assert.equal(stops, 0);
+    measure(420);
+    assert.equal(opacity(), 1);
+    assert.equal(stops, 1);
+    assert.equal(starts.length, 1);
+
+    props.takeTransition = requestFade();
+    assert.equal(opacity(), 0.55);
+    props.series = [series[0], { ...series[1], valueCents: 3200 }];
+    assert.equal(opacity(), 1);
+    assert.equal(stops, 2);
+    assert.equal(starts.length, 2);
+
+    props.takeTransition = requestFade();
+    assert.equal(opacity(), 0.55);
+    props.takeTransition = undefined;
+    assert.equal(opacity(), 1);
+    assert.equal(stops, 3);
+    assert.equal(starts.length, 3);
+  }
+});
+
 test('chart values open at the inspected date and select a row without moving focus', async () => {
   const series = Array.from({ length: 26 }, (_, index) => index + 1).filter((day) => day !== 12).map((day) => ({
     date: `2026-12-${String(day).padStart(2, '0')}`, valueCents: day === 2 ? 100 : day * 100,
@@ -779,7 +868,7 @@ test('Overview scrolls over the chart without changing its value and can re-scru
   const props = { featured: true, series, chartType: 'bar', granularity: 'daily', label: 'Net cash flow',
     headlineLabel: 'Net cash flow for the period', headlineCents: 19737039, includeZero: true };
   for (const platform of ['web', 'ios', 'android']) {
-    const chart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', imports, { platform });
+    const chart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', imports, { platform, runLayoutEffects: true });
     const render = () => chart.render(props);
     const control = () => chartControl(render());
     render().find('View').onLayout({ nativeEvent: { layout: { width: 350 } } });
@@ -811,6 +900,10 @@ test('Overview scrolls over the chart without changing its value and can re-scru
     move('move', 175, 26);
     assert.ok(render().find('Text', '-$6.50'));
     assert.match(control().accessibilityValue.text, /2026-12-01, \$1\.25/);
+    render().find('Pressable', 'View values').onPress();
+    assert.equal(render().find('Pressable', '2026-12-01, $1.25')['aria-pressed'], true);
+    assert.equal(render().find('Pressable', '2026-12-02, -$6.50')['aria-pressed'], false);
+    render().find('Pressable', 'Hide values').onPress();
     move('cancel', 175, 26);
     assert.ok(render().find('Text', '$1.25'));
 
@@ -827,6 +920,20 @@ test('Overview scrolls over the chart without changing its value and can re-scru
       assert.match(control().accessibilityValue.text, /2026-12-01, \$1\.25/);
       render().find('Pressable', 'Clear point').onPress();
     }
+    assert.ok(summary());
+
+    move('start', 35, 20);
+    move('move', 175, 26);
+    assert.ok(render().find('Text', '-$6.50'));
+    render().find('View').onLayout({ nativeEvent: { layout: { width: 420 } } });
+    move('end', 175, 26);
+    assert.ok(summary());
+
+    move('start', 35, 20);
+    move('move', 175, 26);
+    assert.ok(render().find('Text', '-$6.50'));
+    props.series = [...series];
+    move('end', 175, 26);
     assert.ok(summary());
   }
 });

@@ -30,6 +30,8 @@ const PADDING = { top: 12, right: 10, bottom: 12, left: 10 };
 
 function OverviewPlotMarks({ children, takeTransition }: { children: ReactNode; takeTransition?: () => boolean }) {
   const [opacity] = useState(() => new Animated.Value(1));
+  // The marks are memoized. Changes to data or layout finish the current
+  // fade without fading in a second set of financial marks.
   useLayoutEffect(() => {
     if (!takeTransition?.()) return;
     opacity.setValue(0.55);
@@ -41,7 +43,7 @@ function OverviewPlotMarks({ children, takeTransition }: { children: ReactNode; 
       animation.stop();
       opacity.setValue(1);
     };
-  }, [opacity, takeTransition]);
+  }, [children, opacity, takeTransition]);
   return <Animated.View pointerEvents="none" style={{ opacity }}>{children}</Animated.View>;
 }
 
@@ -99,14 +101,17 @@ export function FinancialChart({
   const [selection, setSelection] = useState<{ date: string; scope: string; pinned: boolean } | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const separatePreview = featured && !pointControl;
-  // A first-day balance has no trend to inspect. Drop a previously pinned
-  // date if a refresh removes the other observations and the Clear control.
-  const singleBalance = separatePreview && chartType === 'line' && series.length === 1 && Boolean(series[0]?.coverage);
+  const balanceLine = chartType === 'line' && Boolean(series[0]?.coverage);
+  const singleBalance = separatePreview && balanceLine && series.length === 1;
+  const tooShortForLine = singleBalance || (chartType === 'line' && !balanceLine && series.length < 2);
+  const canInspect = !tooShortForLine && series.length >= (balanceLine ? 2 : 1);
   const dateIndices = useMemo(() => new Map(series.map(({ date }, index) => [date, index])), [series]);
-  const selectedDate = pointControl?.date ?? (!singleBalance && selection?.scope === scope ? selection.date : undefined);
+  const selectedDate = pointControl?.date ?? (canInspect && selection?.scope === scope ? selection.date : undefined);
   const selectedIndex = selectedDate === undefined ? null : dateIndices.get(selectedDate) ?? null;
-  const activeIndex = (separatePreview && !singleBalance && preview !== null ? dateIndices.get(preview) : undefined) ?? selectedIndex;
+  const activeIndex = (separatePreview && canInspect && preview !== null ? dateIndices.get(preview) : undefined) ?? selectedIndex;
+  const firstTouch = useRef<{ x: number; y: number; scrubbing: boolean } | null>(null);
   function selectIndex(next: number | null, pinned: boolean) {
+    if (pinned) firstTouch.current = null;
     const row = next === null ? null : series[next];
     if (pointControl) {
       if (row && row.date !== pointControl.date) pointControl.onSelect(row.date);
@@ -125,11 +130,11 @@ export function FinancialChart({
   const [values, setValues] = useState<{ date: string | undefined; offset: number | undefined } | null>(null);
   const plotControl = useRef<View>(null);
   const valueHeading = useRef<Text>(null);
-  const firstTouch = useRef<{ x: number; y: number; scrubbing: boolean } | null>(null);
   const pinned = selection?.scope === scope && selection.pinned && selectedIndex !== null;
   if (selection && selectedIndex === null) setSelection(null);
-  if (preview !== null && (singleBalance || !dateIndices.has(preview))) setPreview(null);
-  const expanded = values !== null;
+  if (preview !== null && (!canInspect || !dateIndices.has(preview))) setPreview(null);
+  if (values !== null && !canInspect) setValues(null);
+  const expanded = canInspect && values !== null;
   const [comparisonHeight, setComparisonHeight] = useState(0);
   const compact = featured && width < 500;
   // Reports and Overview remain mounted together. Every SVG reference must
@@ -139,7 +144,6 @@ export function FinancialChart({
   const onLayout = (event: LayoutChangeEvent) =>
     setWidth(event.nativeEvent.layout.width);
 
-  const balanceLine = chartType === 'line' && Boolean(series[0]?.coverage);
   const { recordedIndices, hasCarriedValues } = useMemo(() => ({
     recordedIndices: balanceLine ? series.flatMap((point, index) => point.coverage?.recordedAccounts ? [index] : []) : [],
     hasCarriedValues: series.some((point) => point.coverage && !point.coverage.recordedAccounts),
@@ -256,6 +260,14 @@ export function FinancialChart({
     };
   }, [balanceLine, chartType, forecast, height, includeZero, recordedOnly, series, width]);
 
+  useLayoutEffect(() => {
+    // A preview or release after a resize or refresh belongs to the old plot.
+    if (separatePreview) setPreview(null);
+    if (!firstTouch.current) return;
+    firstTouch.current = null;
+    if (!separatePreview && !pinned) setSelection(null);
+  }, [pinned, plot, separatePreview]);
+
   const scrubTo = (locationX: number, pinned = false) => {
     if (!plot) return;
     selectIndex(balanceLine ? nearestPlotMarker(locationX, plot.points)
@@ -292,7 +304,6 @@ export function FinancialChart({
   const announcedPoint = series[announcedIndex];
   const announcedValue = separatePreview && announcedPoint
     ? `${describePoint(announcedPoint)}, ${formatMoney(announcedPoint.valueCents, { currency })}` : value;
-  const tooShortForLine = singleBalance || (chartType === 'line' && !balanceLine && series.length < 2);
   const hasCarry = Boolean(plot?.balancePaths?.carried || hasCarriedValues);
   function clearPreview() {
     if (separatePreview) setPreview(null);
@@ -361,7 +372,7 @@ export function FinancialChart({
   const inspected = listed.findIndex(({ point }) => point.date === values?.date);
   const page = chartValueWindow(listed.length, values?.offset ?? chartValueOffset(listed.length, inspected));
   function showValues(offset?: number) {
-    setValues({ date: offset === undefined ? cursor?.date : values?.date, offset });
+    setValues({ date: offset === undefined ? announcedPoint?.date : values?.date, offset });
     requestAnimationFrame(() => {
       if (!valueHeading.current) return;
       if (Platform.OS === 'web') valueHeading.current.focus();
@@ -385,7 +396,8 @@ export function FinancialChart({
 
   const dimmedBarIndex = !featured && chartType === 'bar' ? activeIndex : null;
   const marks = useMemo(() => plot ? (
-    <Svg style={{ pointerEvents: 'none' }} width={width} height={height}>
+    <Svg aria-hidden accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{ pointerEvents: 'none' }} width={width} height={height}>
       <Defs>
         <LinearGradient
           id={id + "financialChartFill"}
@@ -576,11 +588,9 @@ export function FinancialChart({
         </Text>
         {featured ? (
           <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, 44 * fontScale) }}>
-            {active ? (
-              active.coverage ? <Text className="text-sm font-medium leading-5 text-ink-600 dark:text-ink-300">{balancePointStatus(active)}</Text> : null
-            ) : (
+            {!active ? (
               <View onLayout={(event) => setComparisonHeight(Math.max(24, event.nativeEvent.layout.height))}>{comparison}</View>
-            )}
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -609,9 +619,9 @@ export function FinancialChart({
       <View
         ref={plotControl}
         style={{ height, ...(Platform.OS === 'web' ? { touchAction: 'pan-y pinch-zoom' as const } : {}) }}
-        className={`rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${pointControl ? 'web:cursor-pointer' : ''}`}
-        accessible={!balanceLine || series.length > 1}
-        accessibilityRole="adjustable"
+        className={`rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${pointControl ? 'web:cursor-pointer' : featured && canInspect ? 'web:cursor-crosshair' : ''}`}
+        accessible={canInspect}
+        accessibilityRole={canInspect ? 'adjustable' : undefined}
         accessibilityLabel={`${label} ${chartType} chart`}
         accessibilityHint={pointControl?.hint ?? (separatePreview ? Platform.OS === 'web'
           ? 'Use arrow keys to inspect values. Press Escape to return to the period summary.'
@@ -622,8 +632,8 @@ export function FinancialChart({
         onAccessibilityAction={({ nativeEvent }) => {
           selectIndex(moveCursor(nativeEvent.actionName === 'increment' ? 'ArrowRight' : 'ArrowLeft', keyboardIndex, series.length), true);
         }}
-        tabIndex={balanceLine && series.length === 1 ? -1 : 0}
-        {...webControls}
+        tabIndex={canInspect ? 0 : -1}
+        {...(canInspect ? webControls : {})}
         onPointerDown={({ nativeEvent, currentTarget }) => {
           if (Platform.OS !== 'web' || nativeEvent.pointerType === 'mouse') return;
           if (separatePreview && nativeEvent.isPrimary === false) { cancelTouch(); return; }
@@ -663,7 +673,8 @@ export function FinancialChart({
       >
         {featured && marks ? <OverviewPlotMarks takeTransition={takeTransition}>{marks}</OverviewPlotMarks> : marks}
         {plot && width > 0 ? (
-          <Svg width={width} height={height} pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none' }}>
+          <Svg aria-hidden accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+            width={width} height={height} pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none' }}>
             {!activePoint && chartType === 'line' && last ? (
               <>
                 <Circle cx={last.x} cy={last.y} r={9} fill={colors.accent} opacity={0.14} />
@@ -727,6 +738,11 @@ export function FinancialChart({
               ) : null;
             })}
           </View>
+          {featured && active?.coverage ? (
+            // Keep wrapping point details below the hit area so the plot
+            // stays put while the pointer or a finger moves across it.
+            <Text className="mt-1 px-4 text-sm font-medium leading-5 text-ink-600 dark:text-ink-300">{balancePointStatus(active)}</Text>
+          ) : null}
           <View className={`${inlineLegend ? 'mt-1 flex-row flex-wrap items-center gap-x-2' : 'mt-2'} px-4 ${showStats ? 'justify-between' : 'justify-end'}`}>
             {showStats ? <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-1">
               {hasCarry ? (
@@ -770,7 +786,7 @@ export function FinancialChart({
                 {label} · {page.first + 1}–{page.first + page.end - page.start} of {listed.length} values
               </Text>
               {listed.slice(page.start, page.end).reverse().map(({ point, index }) => {
-                const selected = index === cursorIndex;
+                const selected = index === announcedIndex;
                 const description = describePoint(point);
                 const amount = formatMoney(point.valueCents, { currency });
                 return (
