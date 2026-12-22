@@ -460,6 +460,7 @@ test('calendar cross-month navigation moves focus while retaining evidence until
 test('business monthly totals disclose contributing transactions and count uncategorized entries separately', () => {
   const { render } = reportComponent('../apps/mintea/components/reports/BusinessStatement.tsx', 'BusinessStatement', {
     '@mintea/core': { formatMoney, formatMonthLabel: (date) => date },
+    'expo-router': { useNavigation: () => ({}) },
     '../../lib/saveFile': {},
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
   }, { expand: ['CategorySection'] });
@@ -489,6 +490,55 @@ test('business monthly totals disclose contributing transactions and count uncat
   assert.deepEqual(screen.find('ActivityDisclosure', '2026-12-01').transactions, []);
   assert.equal(screen.find('ActivityDisclosure', '2026-12-01').outsideTotals, 1);
   assert.deepEqual(screen.find('ActivityDisclosure', 'Needs an income or expense category').transactions, [uncategorized]);
+});
+
+test('business CSV handoff stops when the native Reports visit ends', async () => {
+  for (const platform of ['ios', 'android']) {
+    let focused = true;
+    let blur;
+    const begin = Promise.withResolvers();
+    const availability = Promise.withResolvers();
+    const completed = Promise.withResolvers();
+    const shared = [];
+    const { render } = reportComponent('../apps/mintea/components/reports/BusinessStatement.tsx', 'BusinessStatement', {
+      '@mintea/core': { businessStatementCsv: () => 'reviewed CSV' },
+      'expo-router': { useNavigation: () => ({
+        isFocused: () => focused,
+        addListener(event, callback) {
+          assert.equal(event, 'blur');
+          blur = callback;
+          return () => { blur = undefined; };
+        },
+      }) },
+      '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+      '../../lib/saveFile': {
+        async saveTextFile(filename, csv, _mime, isCurrent) {
+          begin.resolve();
+          await availability.promise;
+          if (isCurrent?.() ?? true) shared.push({ filename, csv });
+          completed.resolve();
+        },
+      },
+    }, { platform });
+    const statement = {
+      tags: ['Rental'], activity: [{ transaction: { id: 'income' } }],
+      incomeCategories: [], expenseCategories: [], uncategorized: [], months: [],
+    };
+    const screen = render({
+      currency: 'USD', statement, canExport: true,
+      filename: 'mintea-business-statement-USD-2026-01-01-to-2026-01-31.csv',
+      verifyExport: async () => statement,
+    });
+    screen.find('Button', 'Export statement CSV').onPress();
+    await begin.promise;
+    focused = false;
+    blur?.();
+    // A return to Reports must not revive a request from the prior visit.
+    focused = true;
+    availability.resolve();
+    await completed.promise;
+    assert.deepEqual(shared, [], platform);
+  }
 });
 
 test('summary reveals exact dates and comparison values, with separate net expense evidence', () => {

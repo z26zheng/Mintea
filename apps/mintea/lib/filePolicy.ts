@@ -46,7 +46,7 @@ const formats = {
 export function shareOptions(name: string, mime: string) {
   if (!Object.hasOwn(formats, mime)) throw new Error('Unsupported export format.');
   const format = formats[mime as keyof typeof formats];
-  if (!/^(mintea-[a-z0-9-]+|receipt)\.[a-z]+$/.test(name) || !name.endsWith('.' + format.extension)) {
+  if (!/^(mintea-[a-zA-Z0-9-]+|receipt)\.[a-z]+$/.test(name) || !name.endsWith('.' + format.extension)) {
     throw new Error('Invalid export filename.');
   }
   return { mimeType: mime, UTI: format.UTI, dialogTitle: 'Save or share a copy' };

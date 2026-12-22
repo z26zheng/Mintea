@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { useNavigation } from 'expo-router';
 import {
   businessStatementCsv, formatMoney, formatMonthLabel,
   type BusinessCategory, type BusinessStatementData, type TransactionView,
@@ -76,6 +77,7 @@ export function BusinessStatement({ statement, currency, filename, canExport, ve
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const navigation = useNavigation();
   const { fontScale } = useWindowDimensions();
   const pendingExport = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
@@ -84,28 +86,31 @@ export function BusinessStatement({ statement, currency, filename, canExport, ve
       pendingExport.current?.abort();
       pendingExport.current = null;
     };
-  }, []);
+  }, [canExport, statement]);
   const count = statement.activity.length;
   const uncategorizedIds = new Set(statement.uncategorized.map(({ id }) => id));
   const tileClass = `gap-1 px-4 py-4 sm:px-5 ${fontScale <= 1.4 ? 'min-w-[142px] flex-1' : ''}`;
 
   async function exportCsv() {
-    if (pendingExport.current || !canExport) return;
+    if (pendingExport.current || !canExport || !navigation.isFocused()) return;
     const controller = new AbortController();
+    const isCurrent = () => !controller.signal.aborted && navigation.isFocused();
+    const unsubscribe = navigation.addListener('blur', () => controller.abort());
     pendingExport.current = controller;
     setSaving(true);
     setError(null);
     try {
       const reviewedCsv = businessStatementCsv(statement);
       const current = await verifyExport(controller.signal);
-      if (controller.signal.aborted) return;
+      if (!isCurrent()) return;
       if (!current || businessStatementCsv(current) !== reviewedCsv) {
         throw new Error('The statement changed. Refresh Reports and review the new totals before exporting.');
       }
-      await saveTextFile(filename, reviewedCsv);
+      await saveTextFile(filename, reviewedCsv, 'text/csv', isCurrent);
     } catch (caught) {
-      if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : 'The CSV couldn’t be saved.');
+      if (isCurrent()) setError(caught instanceof Error ? caught.message : 'The CSV couldn’t be saved.');
     } finally {
+      unsubscribe();
       if (pendingExport.current === controller) {
         pendingExport.current = null;
         setSaving(false);

@@ -274,7 +274,8 @@ test('native handoff validates names, limits exposure to a single file, and clea
   assert.throws(() => shareOptions('mintea-../../secrets.json', 'application/json'));
   assert.throws(() => shareOptions('mintea-account.csv', 'application/json'));
   assert.throws(() => shareOptions('mintea-export.js', 'text/javascript'));
-  for (const [name, mime] of [['mintea-accounts.csv', 'text/csv'], ['mintea-archive.json', 'application/json'],
+  for (const [name, mime] of [['mintea-accounts.csv', 'text/csv'],
+    ['mintea-business-statement-USD-2026-01-01-to-2026-01-31.csv', 'text/csv'], ['mintea-archive.json', 'application/json'],
     ['mintea-bill-reminders-2026-01-05.ics', 'text/calendar']]) {
     await saveTextFile(name, 'sample', mime);
     assert.equal(device.shared.at(-1).content, 'sample');
@@ -317,7 +318,7 @@ test('a CSV handoff checks the caller and foreground again after sharing availab
 test('Android file access remains valid briefly after chooser dismissal, then expires', async (t) => {
   device.platform.OS = 'android';
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  await saveTextFile('mintea-accounts.csv', 'contents');
+  await saveTextFile('mintea-business-statement-USD-2026-01-01-to-2026-01-31.csv', 'contents');
   const { uri } = device.shared.at(-1);
   assert.equal(device.storage.get(uri), 'contents');
   t.mock.timers.tick(60_001);
