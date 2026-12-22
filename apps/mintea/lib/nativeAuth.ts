@@ -90,7 +90,7 @@ export function readNativeOAuthReturn(url: string) {
 export function watchAndroidAuthReturn(attempt: string, readCached: () => string | null) {
   let received: string | null = null;
   let stopWaiting: ((url: string | null) => void) | undefined;
-  let deadline: number | undefined;
+  let remainingTime: (() => number) | undefined;
   let canceled = false;
   const matches = (url: string | null) => Boolean(url && readNativeOAuthReturn(url)?.attempt === attempt);
   const cached = () => {
@@ -101,28 +101,47 @@ export function watchAndroidAuthReturn(attempt: string, readCached: () => string
   return {
     receive(url: string) {
       if (!matches(url)) return true;
+      if (canceled) return false;
+      if (received) return url === received;
       // Android can suspend JS timers when the app stops being active again.
-      if (canceled || (deadline !== undefined && Date.now() >= deadline)) {
+      if (remainingTime && remainingTime() <= 0) {
         stopWaiting?.(null);
         return false;
       }
-      if (!received) {
-        received = url;
-        stopWaiting?.(url);
-      }
+      received = url;
+      stopWaiting?.(url);
       return true;
     },
     afterDismiss() {
       if (canceled) return Promise.resolve(null);
       const known = received ?? cached();
       if (known) return Promise.resolve(known);
-      const waitMs = 750;
-      deadline = Date.now() + waitMs;
+      const windowMs = 750;
+      const expires = performance.now() + windowMs;
+      const wallExpires = Date.now() + windowMs;
+      const remaining = () => Math.min(expires - performance.now(), wallExpires - Date.now());
+      remainingTime = remaining;
       return new Promise<string | null>((resolve) => {
-        const timer = setTimeout(() => stopWaiting?.(null), waitMs);
+        // Expo's native intent cache and React Native's URL event are independent.
+        // Read the cache during the window in case the event is never delivered.
+        function readWhileOpen() {
+          const url = remaining() >= 0 ? cached() : null;
+          return remaining() >= 0 ? url : null;
+        }
+
+        function checkCache() {
+          const url = readWhileOpen();
+          if (url || remaining() <= 0) stopWaiting?.(url);
+          else poll = setTimeout(checkCache, 100);
+        }
+
+        let poll = setTimeout(checkCache, 100);
+        const cutoff = setTimeout(() => stopWaiting?.(readWhileOpen()), windowMs);
         stopWaiting = (url) => {
-          clearTimeout(timer);
+          clearTimeout(poll);
+          clearTimeout(cutoff);
           stopWaiting = undefined;
+          received = url;
           resolve(url);
         };
       });

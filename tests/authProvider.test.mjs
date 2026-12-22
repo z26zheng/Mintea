@@ -720,8 +720,30 @@ test('Google uses the Android native URL cache when resume arrives before the JS
   assert.deepEqual(view.calls.map(([code]) => code), ['cached-return']);
 });
 
+function mockAndroidReturnClock(t) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 });
+  t.mock.method(performance, 'now', () => Date.now());
+}
+
+test('Android receives a cache-only return that arrives late in the dismissal window', async (t) => {
+  mockAndroidReturnClock(t);
+  const view = authProvider('/', null, knownSession('google-reader'), android);
+  view.render();
+  await tick();
+  const opened = view.render().signInWithProvider('google', null, true);
+  await tick();
+  view.browserOpen.resolve({ type: 'dismiss' });
+  await tick();
+  t.mock.timers.tick(725);
+  view.cacheLink(`${view.authorizations[0].options.redirectTo}&code=cache-only`);
+  t.mock.timers.tick(25);
+  assert.equal(await Promise.race([opened.then(() => true), tick().then(() => false)]), true);
+  assert.deepEqual(view.calls.map(([code]) => code), ['cache-only']);
+  assert.equal(view.render().session.user.id, 'google-reader');
+});
+
 test('Android dismissal without a matching callback gives retry guidance and rejects late returns', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  mockAndroidReturnClock(t);
   const view = authProvider('/', null, knownSession('unexpected'), android);
   view.render();
   await tick();
@@ -764,7 +786,7 @@ test('an explicit Android browser cancellation immediately retires the attempt',
 });
 
 test('Android rejects a callback beyond its wall-clock window even if JS did not run the timeout', async (t) => {
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 });
+  mockAndroidReturnClock(t);
   const view = authProvider('/', null, knownSession('unexpected'), android);
   view.render();
   await tick();
@@ -778,6 +800,50 @@ test('Android rejects a callback beyond its wall-clock window even if JS did not
   await failed;
   assert.deepEqual(view.calls, []);
   assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+});
+
+test('Android refuses an unobserved cached return when JS wakes after the deadline', async (t) => {
+  mockAndroidReturnClock(t);
+  const view = authProvider('/', null, knownSession('unexpected'), android);
+  view.render();
+  await tick();
+  const opening = view.render().signInWithProvider('google', null, true);
+  const failed = assert.rejects(opening, /Google sign-in didn’t finish/);
+  await tick();
+  view.browserOpen.resolve({ type: 'dismiss' });
+  await tick();
+  t.mock.timers.setTime(1_751);
+  view.cacheLink(`${view.authorizations[0].options.redirectTo}&code=late-cache`);
+  t.mock.timers.tick(0);
+  await failed;
+  assert.deepEqual(view.calls, []);
+  assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+});
+
+test('a canceled native browser cannot publish an already-started exchange on iOS or Android', async () => {
+  for (const configuration of [ios, android]) {
+    const exchange = Promise.withResolvers();
+    const view = authProvider('/', null, knownSession('unexpected'), { ...configuration, deferExchange: exchange.promise });
+    view.render();
+    await tick();
+    const opening = view.render().signInWithProvider('google', null, false);
+    await tick();
+    const callback = `${view.authorizations[0].options.redirectTo}&code=in-flight`;
+    view.link(callback);
+    await tick();
+    assert.equal(view.calls.length, 1);
+    view.browserOpen.resolve({ type: 'cancel' });
+    await tick();
+    exchange.resolve();
+    await opening;
+    view.link(callback);
+    await tick();
+    assert.equal(view.calls.length, 1);
+    assert.equal(view.render().session, null);
+    assert.equal(view.render().authReturn, null);
+    assert.equal(view.items.has(view.key), false);
+    assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+  }
 });
 
 test('cancel and sign-out retire the attempt and reject old native returns during a retry', async () => {
