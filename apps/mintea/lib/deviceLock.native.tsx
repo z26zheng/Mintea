@@ -132,6 +132,7 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
   const [leaving, setLeaving] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
   const sameUser = userId === controls.userId;
+  const enabling = sameUser && controls.busy === 'enable';
   const loading = !sameUser || controls.preference === 'loading';
   const unavailable = controls.preference === 'unavailable' || !controls.privacyReady;
   const ready = controls.appState === 'active';
@@ -168,7 +169,7 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
           <Text ref={heading} accessibilityRole="header" className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
             Mintea is locked
           </Text>
-          {loading ? <Loading label="Checking your device lock…" /> : (
+          {loading || enabling ? <Loading label={enabling ? 'Turning on device lock…' : 'Checking your device lock…'} /> : (
             <>
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                 {unavailable ? 'Mintea needs to verify the device lock setting before opening your workspace.'

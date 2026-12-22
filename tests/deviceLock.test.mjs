@@ -116,6 +116,74 @@ test('session start and real backgrounding cover every current or newly opened s
   assert.equal(prompts.length, 1);
 });
 
+test('returning while enabling the lock keeps the workspace covered until storage settles', async () => {
+  for (const succeeds of [true, false]) {
+    const writeStarted = defer();
+    const finishWrite = defer();
+    const { lock, covered, prompts, protection } = fixture({ hooks: {
+      writePreference: async () => {
+        writeStarted.resolve();
+        await finishWrite.promise;
+        if (!succeeds) throw new Error('Keychain write failed');
+      },
+    } });
+    await lock.setUser('reader-a');
+    const enable = lock.action('enable');
+    await Promise.resolve();
+    assert.equal(covered(), false, 'the workspace stays open when the prompt starts');
+    prompts[0].resolve(success);
+    await writeStarted.promise;
+
+    lock.updateAppState('background');
+    lock.updateAppState('active');
+    assert.equal(lock.getSnapshot().busy, 'enable');
+    assert.equal(covered(), true);
+
+    finishWrite.resolve();
+    await enable;
+    assert.equal(lock.getSnapshot().busy, null);
+    assert.equal(lock.getSnapshot().preference, succeeds ? 'on' : 'off');
+    assert.equal(covered(), succeeds);
+    if (succeeds) {
+      const unlock = lock.action('unlock');
+      await Promise.resolve();
+      prompts[1].resolve(success);
+      await unlock;
+      assert.equal(covered(), false);
+    } else {
+      assert.deepEqual(protection, [true, false]);
+      assert.match(lock.getSnapshot().error, /could not change/i);
+      assert.equal(lock.getSnapshot().locked, false);
+    }
+  }
+});
+
+test('first enable through an older Android credential activity resumes once after verification', async () => {
+  const { lock, covered, prompts, writes } = fixture({ hooks: { usesSeparateCredentialActivity: true } });
+  await lock.setUser('reader-a');
+  const cancelEnable = lock.action('enable');
+  await Promise.resolve();
+  lock.updateAppState('background');
+  lock.updateAppState('active');
+  assert.equal(covered(), true);
+  prompts[0].resolve(canceled);
+  await cancelEnable;
+  assert.equal(covered(), false);
+  assert.deepEqual(writes, []);
+
+  const enable = lock.action('enable');
+  await Promise.resolve();
+  lock.updateAppState('background');
+  prompts[1].resolve(success);
+  await enable;
+  assert.equal(covered(), true);
+  lock.updateAppState('active');
+  assert.equal(covered(), false);
+  lock.updateAppState('background');
+  lock.updateAppState('active');
+  assert.equal(covered(), true);
+});
+
 test('a system passcode activity can resume once after success but cancellation and repeated backgrounds stay locked', async () => {
   const { lock, covered, prompts, advance } = fixture({
     optedIn: { 'reader-a': true }, hooks: { usesSeparateCredentialActivity: true },

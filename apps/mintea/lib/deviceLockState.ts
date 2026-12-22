@@ -39,6 +39,7 @@ function authenticationMessage(code: string): string {
 export function deviceLockCoversSession(state: DeviceLockSnapshot, userId: string | null): boolean {
   if (!userId) return false;
   if (userId !== state.userId || state.preference === 'loading' || state.preference === 'unavailable') return true;
+  if (state.busy === 'enable' && state.locked) return true;
   return state.preference === 'on' && (state.locked || !state.privacyReady || state.appState === 'background');
 }
 
@@ -147,7 +148,9 @@ export function createDeviceLock({
     if (next === 'background') {
       backgroundRevision += 1;
       resumeUntil = null;
-      publish({ appState: next, ...(state.preference === 'on' ? { locked: true } : {}) });
+      // An enable operation can still be saving when the app returns.
+      const shouldLock = state.preference === 'on' || state.busy === 'enable';
+      publish({ appState: next, ...(shouldLock ? { locked: true } : {}) });
     } else if (next === 'active') {
       const resumeVerified = resumeUntil !== null && now() <= resumeUntil && state.preference === 'on';
       resumeUntil = null;
@@ -227,7 +230,9 @@ export function createDeviceLock({
       }
     } finally {
       promptPending = false;
-      if (revision === identityRevision) publish({ busy: null });
+      if (revision === identityRevision) {
+        publish({ busy: null, ...(state.preference === 'off' ? { locked: false } : {}) });
+      }
     }
   }
 
