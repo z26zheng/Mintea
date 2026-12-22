@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
@@ -14,6 +14,7 @@ import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useAuth } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { useRouteModal } from '../../lib/routeModal';
 import { accountCurrencies, activeCurrency } from '../../lib/overview';
 import { Badge, Button, Card, Divider, ErrorNotice, IconBadge, IconButton, Loading, Money, PageHeader, Row } from '../../components/ui';
@@ -91,13 +92,11 @@ function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitut
   );
 }
 
-function CreditCenterLink() {
-  const open = useRouteModal();
-  const link = useRef<View>(null);
+function CreditCenterLink({ link, onPress }: { link: RefObject<View | null>; onPress: () => void }) {
   const { colors } = useTheme();
   return (
     <Card className="overflow-hidden">
-      <Row ref={link} onPress={() => open('/credit', link.current, () => link.current)}>
+      <Row ref={link} onPress={onPress}>
         <View className="h-11 w-11 items-center justify-center rounded-2xl bg-mint-50 dark:bg-mint-950">
           <Ionicons aria-hidden accessible={false} name="shield-checkmark-outline" size={21} color={colors.accent} />
         </View>
@@ -153,6 +152,13 @@ export default function Accounts() {
     !!accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === session?.user.id));
   const { refreshing, refresh } = sync;
   const readerId = session?.user.id;
+  const creditLink = useRef<View>(null);
+  const creditTarget = useCallback(() => creditLink.current ?? undefined, []);
+  const creditFocus = useEvidenceFocus(readerId ?? '', accounts.isFetched, heading, creditTarget);
+  const openCredit = () => {
+    if (Platform.OS !== 'web') creditFocus.remember('credit');
+    openModal('/credit', creditLink.current, () => creditLink.current ?? heading.current);
+  };
   const householdId = !profile.isError && !profile.isPaused && profile.data?.id === readerId ? profile.data?.household_id : undefined;
   const recentRemovals = readerId && householdId ? (
     <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId} />
@@ -172,7 +178,7 @@ export default function Accounts() {
     return (
       <Welcome householdId={householdId} page="Accounts" nextFocus={heading}>
         {recentRemovals}
-        <View className="mb-4"><CreditCenterLink /></View>
+        <View className="mb-4"><CreditCenterLink link={creditLink} onPress={openCredit} /></View>
       </Welcome>
     );
   }
@@ -285,7 +291,7 @@ export default function Accounts() {
                     ? <ErrorNotice message="Your household settings couldn’t be verified." onRetry={retry} />
                     : <CombinedNetWorth key={profile.data.id} accounts={active} profile={profile.data} />
               ) : selected.length ? <AccountsSummary accounts={selected} currency={currency} /> : null}
-              {!desktop ? <CreditCenterLink /> : null}
+              {!desktop ? <CreditCenterLink link={creditLink} onPress={openCredit} /> : null}
               {cardScope && cards.length ? (
                 <CardUsageSummary key={JSON.stringify([cardScope.readerId, cardScope.householdId])}
                   client={client} cards={cards} scope={cardScope}
@@ -364,7 +370,7 @@ export default function Accounts() {
             </View>
             <View className={`min-w-0 gap-5 ${desktop ? 'flex-1' : ''}`}>
               {desktop ? <AddAccounts /> : null}
-              {desktop ? <CreditCenterLink /> : null}
+              {desktop ? <CreditCenterLink link={creditLink} onPress={openCredit} /> : null}
               {connectionHealth.length ? (
                 <Card className="overflow-hidden py-2">
                   <Text accessibilityRole="header" aria-level={2} className="p-4 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Bank connections</Text>

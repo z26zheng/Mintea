@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
   creditBureaus, creditHistories, creditModels, formatFullDate, scoreIssue, type CreditBureau, type CreditJournal,
@@ -59,6 +59,7 @@ function ScoreHero({ history, open }: { history: History | undefined; open: () =
   const { width, fontScale } = useWindowDimensions();
   const latest = history?.latest;
   const delta = history?.delta;
+  const first = history?.rows[history.rows.length - 1];
   return (
     <View className="overflow-hidden rounded-[26px] bg-mint-950 p-5 sm:p-6">
       <View className="flex-row items-center justify-between gap-2">
@@ -81,11 +82,12 @@ function ScoreHero({ history, open }: { history: History | undefined; open: () =
             ) : null}
           </View>
           <Text className="text-sm text-mint-100">Entered by you · {formatFullDate(latest.asOf)}</Text>
-          {history.prior ? (
-            <View className="gap-1.5">
+          {history.prior && first ? (
+            <View className="gap-1.5" accessible accessibilityRole="image"
+              accessibilityLabel={`Trend across ${history.rows.length} scores, from ${first.score} on ${formatFullDate(first.asOf)} to ${latest.score} on ${formatFullDate(latest.asOf)}.`}>
               <ScoreLine key={history.key} rows={history.rows} />
               <View className="ml-9 flex-row flex-wrap justify-between gap-x-2">
-                <Text className="text-xs text-mint-100">{formatFullDate(history.rows[history.rows.length - 1]!.asOf)}</Text>
+                <Text className="text-xs text-mint-100">{formatFullDate(first.asOf)}</Text>
                 <Text className="text-xs text-mint-100">{formatFullDate(latest.asOf)}</Text>
               </View>
             </View>
@@ -109,13 +111,16 @@ function ScoreHero({ history, open }: { history: History | undefined; open: () =
   );
 }
 
-export function CreditScores({ journal, busy, commit, download }: {
+export function CreditScores({ journal, busy, commit, download, navigation, children }: {
+  navigation: { choice: string; limit: number }; children?: ReactNode;
   journal: CreditJournal; busy: boolean; commit: (change: JournalChange) => Promise<void>; download: () => Promise<void>;
 }) {
   const histories = creditHistories(journal.entries);
-  const [choice, setChoice] = useState('');
+  const [choice, select] = useState(navigation.choice);
+  const setChoice = (key: string) => { navigation.choice = key; select(key); };
   const history = histories.find(item => item.key === choice) ?? histories[0];
-  const [limit, setLimit] = useState(8);
+  const [limit, show] = useState(navigation.limit);
+  const setLimit = (count: number) => { navigation.limit = count; show(count); };
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [error, setError] = useState('');
   const heading = useRef<Text>(null);
@@ -138,6 +143,7 @@ export function CreditScores({ journal, busy, commit, download }: {
   return (
     <View className="gap-4">
       <ScoreHero history={history} open={() => open({ action: 'edit', original: null })} />
+      {children}
       {history ? (
         <Card className="gap-3 p-4 sm:p-5">
           <View className="flex-row flex-wrap items-center justify-between gap-2">

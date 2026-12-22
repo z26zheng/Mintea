@@ -1,19 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { formatFullDate } from '@mintea/core';
 import { useAuth } from '../../lib/auth';
+import {
+  accessDeadline, creditOperations, progressMessage, sameReport, type CreditSource, type CreditStatus, type ReportProgress,
+} from '../../lib/creditAccess';
 import { saveReceiptFile } from '../../lib/receiptFile';
 import { Button, Card, DecorativeIcon, Field } from '../ui';
 import { CreditOptions, detail, emphasis, OfficialLink, ring, Section } from './CreditParts';
 
-type Source = 'TransUnion' | 'Equifax';
-type Status = {
-  phase: 'off' | 'busy' | 'verification' | 'verified' | 'requested' | 'available' | 'close';
-  mode: 'simulator' | 'spinwheel-sandbox' | null;
-  bureau?: Source; id?: string; expiresAt?: string; challengeUntil?: string; nextPull?: string;
-};
 type Report = {
-  bureau: Source; model: 'VANTAGE_SCORE_4_0'; score: number | null; asOf: string | null; reportedOn: string;
+  bureau: CreditSource; model: 'VANTAGE_SCORE_4_0'; score: number | null; asOf: string | null; reportedOn: string;
   inquiries: number | null; bankruptcies: number | null; secured: number | null; unsecured: number | null; factors: string[];
 };
 type Action = 'status' | 'connect' | 'verify' | 'pull' | 'read' | 'pdf' | 'revoke';
@@ -41,74 +38,148 @@ function Summary({ report }: { report: Report }) {
   );
 }
 
-export function CreditReportSession({ viewer }: { viewer: string }) {
+export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal: (element: Text | null) => void }) {
   const { client } = useAuth();
-  const [status, setStatus] = useState<Status | null>(null);
+  const [status, setStatus] = useState<CreditStatus | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
   const [consent, setConsent] = useState(false);
-  const [source, setSource] = useState<Source | null>(null);
+  const [source, setSource] = useState<CreditSource | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [report, setReport] = useState<Report | null>(null);
   const [now, setNow] = useState(Date.now);
-  const inFlight = useRef<AbortController | null>(null);
-  const mounted = useRef(false);
+  const [operations] = useState(creditOperations);
+  const heading = useRef<Text>(null);
+  const codeInput = useRef<TextInput>(null);
+  const [focus, setFocus] = useState(0);
+  const moveFocus = () => setFocus(count => count + 1);
+
+  // No private response or verification code survives a route or visibility change.
+  useLayoutEffect(() => () => operations.cancel(), [operations]);
+  useLayoutEffect(() => {
+    if (!focus) return;
+    const frame = requestAnimationFrame(() => {
+      const target = codeInput.current ?? heading.current;
+      if (!target) return;
+      if (Platform.OS === 'web') {
+        const node = target as unknown as HTMLElement;
+        const active = document.activeElement;
+        // Someone who moved away while the request ran should keep their place.
+        if (document.visibilityState !== 'visible' || (active && active !== document.body &&
+            active !== document.documentElement && !active.closest('[aria-disabled="true"]'))) return;
+        node.focus({ preventScroll: true });
+        if (document.activeElement === node) node.scrollIntoView({ block: 'start', behavior: 'instant' });
+      } else {
+        if (codeInput.current) codeInput.current.focus();
+        AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+        reveal(heading.current);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focus, reveal]);
 
   const read = useCallback(async (signal: AbortSignal) => {
-    const response = await client.functions.invoke<{ status: Status }>('credit-report', {
+    const response = await client.functions.invoke<{ status: CreditStatus }>('credit-report', {
       body: { viewer, action: 'status' }, signal,
     });
     if (response.error || !response.data?.status) throw new Error('Unavailable');
     return response.data.status;
   }, [client, viewer]);
 
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; inFlight.current?.abort(); };
+  const lostAccess = useCallback(() => {
+    setReport(null);
+    setCode('');
+    setConsent(false);
+    setNotice('');
+    setStatus(previous => previous?.id ? { ...previous, phase: 'unknown' } : null);
+    setError('Couldn’t check temporary report access. Refresh the session to try again.');
   }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    read(controller.signal).then(result => {
-      if (!controller.signal.aborted) setStatus(result);
-    }).catch(() => {
-      if (!controller.signal.aborted) setError('Report session status is unavailable.');
-    });
-    return () => controller.abort();
-  }, [read]);
 
   useEffect(() => {
-    if (!status?.id && !status?.nextPull) return;
-    const timer = setInterval(() => setNow(Date.now()), 5000);
-    return () => clearInterval(timer);
-  }, [status]);
-  const expired = !!status?.id && (!status.expiresAt || !(Date.parse(status.expiresAt) > now) ||
-    (status.phase === 'verification' && !(Date.parse(status.challengeUntil ?? '') > now)));
+    const request = operations.start();
+    if (!request) return;
+    const timeout = setTimeout(() => {
+      if (request.current()) { request.cancel(); lostAccess(); }
+    }, 12000);
+    read(request.signal).then(result => {
+      if (request.current()) setStatus(result);
+    }).catch(() => {
+      if (request.current()) lostAccess();
+    }).finally(() => { clearTimeout(timeout); request.finish(); });
+    return () => { clearTimeout(timeout); request.cancel(); };
+  }, [read, operations, lostAccess]);
+
+  const deadline = status?.id ? accessDeadline(status) : Date.parse(status?.nextPull ?? '');
+  const expired = !!status?.id && deadline <= now;
   useEffect(() => {
-    if (expired) { setReport(null); setCode(''); }
+    if (!Number.isFinite(deadline) || deadline <= now) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(1, Math.min(60000, deadline - Date.now())));
+    return () => clearTimeout(timer);
+  }, [deadline, now]);
+  useEffect(() => {
+    if (expired) { setReport(null); setCode(''); setNotice(''); }
   }, [expired]);
 
+  // Check the grant, never request another report. Only a visible report
+  // needs polling. A failed check hides it until the user reads it again.
+  useEffect(() => {
+    if (!report || !status || expired || busy) return;
+    let request: ReturnType<typeof operations.start>;
+    let timeout: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      const next = operations.start('background');
+      if (!next) return;
+      request = next;
+      timeout = setTimeout(() => {
+        if (next.current()) { next.cancel(); lostAccess(); }
+      }, 8000);
+      try {
+        const grant = await read(next.signal);
+        if (!next.current()) return;
+        if (!sameReport(status, grant, Date.now())) setReport(null);
+        setStatus(grant);
+        setNow(Date.now());
+      } catch {
+        if (next.current()) lostAccess();
+      } finally {
+        clearTimeout(timeout);
+        next.finish();
+      }
+    };
+    const timer = setTimeout(() => void check(), 12000);
+    return () => { clearTimeout(timer); clearTimeout(timeout); request?.cancel(); };
+  }, [report, status, expired, busy, operations, read, lostAccess]);
+
   const perform = async (action: Action) => {
-    if (inFlight.current) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    inFlight.current = controller;
-    const current = () => mounted.current && !signal.aborted && controller === inFlight.current;
-    const fresh = () => current() && Date.parse(status?.expiresAt ?? '') > Date.now();
+    if (action === 'connect' && (!source || !consent)) return;
+    const request = operations.start(action === 'revoke' ? 'withdraw' : 'action');
+    if (!request) return;
+    const { signal, current } = request;
+    const fresh = () => current() && !!status && accessDeadline(status) > Date.now();
+    const timeout = setTimeout(() => {
+      if (!current()) return;
+      request.cancel();
+      lostAccess();
+      setBusy(null);
+      moveFocus();
+    }, 35000);
     setBusy(action);
     setError('');
-    if (action !== 'pdf') setReport(null);
+    setNotice('');
+    setReport(null);
     setCode('');
     setConsent(false);
     try {
       let fetched: Report | null = null;
+      let progress: ReportProgress | undefined;
       if (action !== 'status') {
-        if (action === 'connect' && (!source || !consent)) return;
         const body = action === 'connect' ? { bureau: source, disclosure }
           : action === 'verify' ? { id: status?.id, code }
           : action === 'pull' ? { id: status?.id, bureau: status?.bureau, disclosure }
           : { id: status?.id };
-        const result = await client.functions.invoke<{ report?: Report; closing?: boolean } | Blob>('credit-report', {
+        const result = await client.functions.invoke<{ report?: Report; reportState?: ReportProgress; closing?: boolean } | Blob>('credit-report', {
           body: { ...body, viewer, action }, signal,
         });
         if (result.error || !result.data) throw new Error('Session changed');
@@ -116,51 +187,63 @@ export function CreditReportSession({ viewer }: { viewer: string }) {
         if (action === 'pdf') {
           if (!(result.data instanceof Blob) || !fresh()) throw new Error('Unavailable');
           const check = await read(signal);
-          if (!fresh() || check.phase !== 'available' || check.id !== status?.id) throw new Error('Unavailable');
-          await saveReceiptFile('mintea-test-credit.pdf', result.data, 'application/pdf', fresh);
-          return;
+          if (!current() || !sameReport(status, check, Date.now())) throw new Error('Unavailable');
+          await saveReceiptFile('mintea-test-credit.pdf', result.data, 'application/pdf', () =>
+            fresh() && accessDeadline(check) > Date.now());
+        } else if (!(result.data instanceof Blob)) {
+          fetched = result.data.report ?? null;
+          progress = result.data.reportState;
         }
-        if (!(result.data instanceof Blob)) fetched = result.data.report ?? null;
       }
       const next = await read(signal);
       if (!current()) return;
       setNow(Date.now());
       setStatus(next);
-      if (next.phase === 'available' && next.id === status?.id && fetched && fresh() &&
-          fetched.bureau === next.bureau && fetched.model === 'VANTAGE_SCORE_4_0') setReport(fetched);
-      if (action === 'revoke') { setExpanded(false); setSource(null); }
+      if (action === 'pdf') fetched = report;
+      if (fetched && sameReport(status, next, Date.now()) && fetched.bureau === next.bureau &&
+          fetched.model === 'VANTAGE_SCORE_4_0') setReport(fetched);
+      if (progress && next.id === status?.id && next.phase === 'requested') setNotice(progressMessage(progress));
+      if (action === 'revoke') {
+        setExpanded(false);
+        setSource(null);
+        if (next.phase === 'off') setNotice('Report access revoked and the temporary connection removed.');
+      }
     } catch {
       if (!current()) return;
-      setReport(null);
+      const next = await read(signal).catch(() => null);
+      if (!current()) return;
+      if (!next) { lostAccess(); return; }
+      setStatus(next);
+      setNow(Date.now());
       setError(action === 'verify' ? 'Verification failed. Check the code and its expiry.'
+        : action === 'revoke' && next.phase === 'close' ? 'Access stopped. Provider cleanup is still pending.'
         : action === 'revoke' ? 'Cleanup is unconfirmed. Refresh the session and retry if needed.'
         : action === 'connect' ? 'Couldn’t open the test session. Refresh before retrying. Up to three attempts are available per day.'
         : action === 'pdf' ? 'Couldn’t prepare this file. Reopen your report to check access.'
         : 'Couldn’t verify the test report. Refresh to check access.');
-      const next = await read(signal).catch(() => null);
-      if (current()) setStatus(next);
     } finally {
-      if (current()) { setBusy(null); inFlight.current = null; }
+      clearTimeout(timeout);
+      if (current()) { request.finish(); setBusy(null); moveFocus(); }
     }
   };
 
-  if (status && !status.mode) return null;
+  if (status && !status.mode && !notice) return null;
   if (!status && !error && !busy) return null;
   const sample = status?.mode === 'simulator';
   const active = status?.id && !expired;
   const waiting = !!status?.nextPull && Date.parse(status.nextPull) > now;
   return (
     <Card className="gap-3 p-4 sm:p-5">
-      <Section>{sample ? 'Local report simulation' : 'Credit report testing'}</Section>
-      {status ? <Text className={detail}>{sample
+      <Section ref={heading}>{sample ? 'Local report simulation' : status?.mode ? 'Credit report testing' : 'Temporary report access'}</Section>
+      {status?.mode ? <Text className={detail}>{sample
         ? 'Only fictional data is used. No text or report request leaves this test server.'
         : 'Spinwheel Sandbox uses a fictional credit file. It cannot check your personal credit.'}</Text> : null}
-      {status?.phase === 'off' && !waiting ? (
+      {status?.mode && status.phase === 'off' && !waiting ? (
         expanded ? (
           <>
             <CreditOptions label="Test bureau" current={source} options={sources} disabled={!!busy}
               change={value => { setSource(value); setConsent(false); }} />
-            <Text className={detail}>Authorize one test report and a VantageScore 4.0 for 15 minutes. No automatic refresh. Mintea keeps your consent record and deletes the temporary link after provider cleanup.</Text>
+            <Text className={detail}>Authorize one test report and a VantageScore 4.0 for up to 15 minutes. No automatic requests. Mintea keeps the consent receipt for 30 days after removing the temporary connection.</Text>
             {!sample ? (
               <View className="gap-1.5">
                 <Text className={detail}>Spinwheel will send a real verification text to the preapproved test phone. Carrier rates may apply.</Text>
@@ -177,15 +260,15 @@ export function CreditReportSession({ viewer }: { viewer: string }) {
             </Pressable>
             <Button label={sample ? 'Start simulation' : 'Send verification text'} loading={busy === 'connect'} disabled={!!busy || !consent || !source}
               onPress={() => void perform('connect')} />
-            <Button label="Cancel" variant="ghost" disabled={!!busy} onPress={() => { setExpanded(false); setConsent(false); }} />
+            <Button label="Cancel" variant="ghost" disabled={!!busy} onPress={() => { setExpanded(false); setConsent(false); setSource(null); moveFocus(); }} />
           </>
-        ) : <Button label="Review test access" variant="secondary" disabled={!!busy} onPress={() => setExpanded(true)} />
+        ) : <Button label="Review test access" variant="secondary" disabled={!!busy} onPress={() => { setExpanded(true); setNotice(''); moveFocus(); }} />
       ) : null}
-      {status?.phase === 'off' && waiting ? <Text className={detail}>One report is available every 24 hours. Next request {new Date(status.nextPull!).toLocaleString()}.</Text> : null}
+      {status?.mode && status.phase === 'off' && waiting ? <Text className={detail}>One report is available every 24 hours. Next request {new Date(status.nextPull!).toLocaleString()}.</Text> : null}
       {active && status.phase === 'verification' ? (
         <>
           <Text className={detail}>{sample ? 'Use 000000 for this local simulation.' : 'Enter the code from Spinwheel. It expires within five minutes.'}</Text>
-          <Field label="Six-digit test code" value={code} onChangeText={setCode} inputMode="numeric" maxLength={6}
+          <Field ref={codeInput} label="Six-digit test code" value={code} onChangeText={setCode} inputMode="numeric" maxLength={6}
             autoComplete="one-time-code" secureTextEntry editable={!busy} />
           <Button label="Verify code" loading={busy === 'verify'} disabled={!!busy || !/^\d{6}$/.test(code)}
             onPress={() => void perform('verify')} />
@@ -206,10 +289,11 @@ export function CreditReportSession({ viewer }: { viewer: string }) {
           </>
         ) : <Button variant="secondary" label="Read existing test report" loading={busy === 'read'} disabled={!!busy} onPress={() => void perform('read')} />
       ) : null}
-      {expired || status?.phase === 'close' ? <Text className={detail}>Report access is closed. Finish removing the provider connection.</Text> : null}
+      {notice ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>{notice}</Text> : null}
+      {expired || status?.phase === 'close' ? <Text className={detail}>Access is closed. Provider cleanup may take longer. Try again here or contact support if the connection remains.</Text> : null}
       {error ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{error}</Text> : null}
       {status?.id ? <Button variant="secondary" label={expired || status.phase === 'close' ? 'Finish cleanup' : 'Revoke and close test access'}
-        loading={busy === 'revoke'} disabled={!!busy} onPress={() => void perform('revoke')} /> : null}
+        loading={busy === 'revoke'} disabled={busy === 'revoke'} onPress={() => void perform('revoke')} /> : null}
       {error || status?.id || busy === 'status' ? <Button variant="ghost" label="Refresh session status" loading={busy === 'status'}
         disabled={!!busy} onPress={() => void perform('status')} /> : null}
     </Card>

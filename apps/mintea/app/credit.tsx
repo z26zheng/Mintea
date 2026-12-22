@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Platform, ScrollView, Text, View } from 'react-native';
+import { useQuery } from '@tanstack/react-query';
 import { useIsFocused } from 'expo-router';
 import {
-  changeCreditJournal, creditJournalExport, getCreditJournal, type CreditBureau, type CreditJournal, type JournalChange,
+  changeCreditJournal, creditJournalExport, getCreditJournal, profileQuery, tryToIsoDateInTimeZone, type CreditBureau, type CreditJournal, type JournalChange,
 } from '@mintea/core';
 import { CreditReportSession } from '../components/credit/CreditReportSession';
 import { CreditReports } from '../components/credit/CreditReports';
@@ -16,7 +17,11 @@ import { deviceLockCoversSession } from '../lib/deviceLockState';
 import { saveTextFile } from '../lib/saveFile';
 import { useDismiss } from '../lib/useDismiss';
 
-function CreditWorkspace({ viewer }: { viewer: string }) {
+// Retain only navigation while away. Never keep the journal, a disclosure,
+// a code, an open editor or a report outside the protected workspace.
+type CreditNavigation = { y: number; expanded: CreditBureau | null; choice: string; limit: number };
+
+function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: CreditNavigation }) {
   const { client } = useAuth();
   const dismiss = useDismiss('/(tabs)/accounts');
   const { width, fontScale } = useBreakpoint();
@@ -29,6 +34,17 @@ function CreditWorkspace({ viewer }: { viewer: string }) {
   const active = useRef(false);
   const writing = useRef(false);
   const generation = useRef(0);
+  const scroll = useRef<ScrollView>(null);
+  const content = useRef<View>(null);
+  const restoreY = useRef(navigation.y);
+  const profile = useQuery(profileQuery(client));
+  const zone = profile.data?.id === viewer ? profile.data.timezone : null;
+  const reveal = useCallback((element: Text | null) => {
+    if (Platform.OS === 'web' || !element || !content.current) return;
+    element.measureLayout(content.current, (_left, top) => {
+      if (active.current) scroll.current?.scrollTo({ y: Math.max(0, top), animated: false });
+    });
+  }, []);
 
   const reload = useCallback(async () => {
     const request = ++generation.current;
@@ -47,6 +63,27 @@ function CreditWorkspace({ viewer }: { viewer: string }) {
     void reload();
     return () => { active.current = false; generation.current++; };
   }, [reload]);
+
+  useEffect(() => {
+    if (!zone || !journal) return;
+    // The server is authoritative. Ask again at a reporting-zone day change,
+    // without polling the database or clobbering the date in an open editor.
+    let day = tryToIsoDateInTimeZone(new Date(), zone);
+    const timer = setInterval(() => {
+      const next = tryToIsoDateInTimeZone(new Date(), zone);
+      if (!writing.current && next && day !== next) { day = next; void reload(); }
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [journal, zone, reload]);
+
+  useLayoutEffect(() => {
+    if (!journal || restoreY.current <= 0) return;
+    const frame = requestAnimationFrame(() => {
+      scroll.current?.scrollTo({ y: restoreY.current, animated: false });
+      restoreY.current = 0;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [journal]);
 
   async function run(change: JournalChange | null) {
     if (!journal || !active.current || writing.current) throw new Error('Please wait for the previous change.');
@@ -83,21 +120,26 @@ function CreditWorkspace({ viewer }: { viewer: string }) {
     });
   };
 
+  const reports = <CreditReports journal={journal} navigation={navigation} changeReview={review} busy={busy} error={reviewError} />;
   return (
     <Screen maxWidth="5xl">
       <ModalHeader title="Credit center" subtitle="Private to you" onClose={dismiss} closeDisabled={busy}
         action={{ label: 'Refresh', disabled: busy, onPress: () => { setNotice(''); void reload(); } }} />
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-20 sm:p-6">
+      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" scrollEventThrottle={48}
+        onScroll={event => { if (!restoreY.current && active.current) navigation.y = Math.max(0, event.nativeEvent.contentOffset.y); }}
+        contentContainerClassName="gap-4 p-4 pb-20 sm:p-6">
         {notice ? <Text accessibilityRole="alert" className="text-sm font-medium text-mint-800 dark:text-mint-300">{notice}</Text> : null}
-        <View className={twoColumns ? 'flex-row items-start gap-5' : 'gap-4'}>
+        <View ref={content} collapsable={false} className={twoColumns ? 'flex-row items-start gap-5' : 'gap-4'}>
           <View className={twoColumns ? 'min-w-0 flex-[1.35] gap-4' : 'gap-4'}>
-            {journal ? <CreditScores journal={journal} busy={busy} commit={run} download={() => run(null)} />
+            {journal ? <CreditScores journal={journal} navigation={navigation} busy={busy} commit={run} download={() => run(null)}>
+                {twoColumns ? null : reports}
+              </CreditScores>
               : loadError ? <ErrorNotice message="Your score history couldn’t load. The official report links are still available." onRetry={() => void reload()} />
               : <Loading label="Opening your credit history…" />}
-            <CreditReportSession viewer={viewer} />
           </View>
-          <View className={twoColumns ? 'min-w-0 flex-1' : ''}>
-            <CreditReports journal={journal} changeReview={review} busy={busy} error={reviewError} />
+          <View className={twoColumns ? 'min-w-0 flex-1 gap-4' : 'gap-4'}>
+            {twoColumns || !journal ? reports : null}
+            <CreditReportSession viewer={viewer} reveal={reveal} />
           </View>
         </View>
       </ScrollView>
@@ -107,6 +149,7 @@ function CreditWorkspace({ viewer }: { viewer: string }) {
 
 function CreditAccess() {
   const focused = useIsFocused();
+  const [navigation] = useState<CreditNavigation>(() => ({ y: 0, expanded: null, choice: '', limit: 8 }));
   const { queryViewer, retainingSession, session } = useAuth();
   const device = useDeviceLock();
   const [foreground, setForeground] = useState(() => Platform.OS === 'web'
@@ -124,9 +167,10 @@ function CreditAccess() {
   }, []);
   const locked = device && (device.appState !== 'active' || deviceLockCoversSession(device, session?.user.id ?? null));
   return focused && foreground && !locked && queryViewer && !retainingSession && queryViewer === session?.user.id
-    ? <CreditWorkspace viewer={queryViewer} key={queryViewer + ':' + (device?.nativeResumeGeneration ?? 0)} /> : null;
+    ? <CreditWorkspace viewer={queryViewer} navigation={navigation} key={queryViewer + ':' + (device?.nativeResumeGeneration ?? 0)} /> : null;
 }
 
 export default function Credit() {
-  return <RequireAuth><CreditAccess /></RequireAuth>;
+  const { session } = useAuth();
+  return <RequireAuth><CreditAccess key={session?.user.id} /></RequireAuth>;
 }

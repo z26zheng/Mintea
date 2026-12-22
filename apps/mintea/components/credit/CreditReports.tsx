@@ -1,15 +1,35 @@
-import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import { creditBureaus, creditReportSite, creditResources, formatFullDate, type CreditBureau, type CreditJournal } from '@mintea/core';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useTheme } from '../../lib/theme';
 import { Button, Card, DecorativeIcon } from '../ui';
 import { detail, emphasis, OfficialLink, ring, Section } from './CreditParts';
 
-export function CreditReports({ journal, changeReview, busy, error }: {
+export function CreditReports({ journal, changeReview, busy, error, navigation }: {
+  navigation: { expanded: CreditBureau | null };
   journal: CreditJournal | null; changeReview: (bureau: CreditBureau, reviewed: boolean) => void;
   busy: boolean; error: string;
 }) {
-  const [expanded, setExpanded] = useState<CreditBureau | null>(null);
+  const [expanded, setExpanded] = useState<CreditBureau | null>(navigation.expanded);
+  const selected = useRef<View>(null);
+  const pending = useRef<CreditBureau | null>(null);
+  useEffect(() => {
+    if (busy || !pending.current) return;
+    if (pending.current !== expanded) { pending.current = null; return; }
+    const frame = requestAnimationFrame(() => {
+      pending.current = null;
+      const target = selected.current;
+      if (!target) return;
+      if (Platform.OS === 'web') focusReturnedControl({ opener: target, fallback: () => null });
+      else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [busy, expanded]);
+  const save = (bureau: CreditBureau, reviewed: boolean) => {
+    pending.current = bureau;
+    changeReview(bureau, reviewed);
+  };
   const { colors } = useTheme();
   return (
     <Card className="gap-4 p-4 sm:p-5">
@@ -27,8 +47,8 @@ export function CreditReports({ journal, changeReview, busy, error }: {
           const today = !!journal && reviewed === journal.today;
           return (
             <View key={bureau} className="border-t border-ink-200 dark:border-ink-800">
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
-                onPress={() => setExpanded(open ? null : bureau)}
+              <Pressable ref={open ? selected : undefined} accessibilityRole="button" accessibilityState={{ expanded: open }}
+                onPress={() => { navigation.expanded = open ? null : bureau; setExpanded(navigation.expanded); }}
                 className={`min-h-16 flex-row items-center gap-2.5 rounded-xl py-2.5 pr-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${ring}`}>
                 <View className="h-9 w-9 items-center justify-center rounded-full bg-ink-100 dark:bg-ink-800">
                   <DecorativeIcon name={reviewed ? 'checkmark-circle' : 'document-text-outline'} size={19} color={reviewed ? colors.accent : colors.textMuted} />
@@ -48,9 +68,9 @@ export function CreditReports({ journal, changeReview, busy, error }: {
                   </View>
                   {journal ? <View className="gap-1">
                     {!today ? <Button variant="secondary" label="I reviewed it today" accessibilityLabel={'Mark ' + bureau + ' report reviewed today'}
-                      disabled={busy} onPress={() => changeReview(bureau, true)} /> : null}
+                      disabled={busy} onPress={() => save(bureau, true)} /> : null}
                     {reviewed ? <Button variant="ghost" label="Clear review date" accessibilityLabel={'Clear ' + bureau + ' review date'}
-                      disabled={busy} onPress={() => changeReview(bureau, false)} /> : null}
+                      disabled={busy} onPress={() => save(bureau, false)} /> : null}
                   </View> : null}
                 </View>
               ) : null}

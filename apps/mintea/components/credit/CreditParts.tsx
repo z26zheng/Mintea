@@ -1,7 +1,7 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Animated, Easing, Platform, Pressable, Text, View } from 'react-native';
 import { Link } from 'expo-router';
-import Svg, { Circle, G, Line, Path, Polyline, Rect } from 'react-native-svg';
+import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, Rect, Stop } from 'react-native-svg';
 import { scorePlot, type ScoreEntry } from '@mintea/core';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
@@ -10,8 +10,8 @@ export const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300 web:[ove
 export const emphasis = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 export const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
-export function Section({ children }: { children: ReactNode }) {
-  return <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{children}</Text>;
+export function Section({ children, ref }: { children: ReactNode; ref?: Ref<Text> }) {
+  return <Text ref={ref} tabIndex={ref ? -1 : undefined} accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{children}</Text>;
 }
 
 export function OfficialLink({ url, label, primary = false, name }: {
@@ -92,8 +92,11 @@ export function ReportIllustration() {
 }
 
 export function ScoreLine({ rows }: { rows: ScoreEntry[] }) {
+  // Use the actual plot width to keep the markers circular at all breakpoints.
+  const [width, setWidth] = useState(320);
   const positions = scorePlot(rows);
-  const points = positions.map(({ x, y }) => ({ x: 6 + x * 308, y: 6 + y * 94 }));
+  const points = positions.map(({ x, y }) => ({ x: 6 + x * (width - 12), y: 6 + y * 94 }));
+  const curve = points.map(p => p.x + ',' + p.y).join(' ');
   if (points.length < 2) return null;
   return (
     <FadeIn>
@@ -102,10 +105,17 @@ export function ScoreLine({ rows }: { rows: ScoreEntry[] }) {
           <Text className="text-xs tabular-nums text-mint-100">850</Text>
           <Text className="text-xs tabular-nums text-mint-100">300</Text>
         </View>
-        <View className="min-w-0 flex-1">
-          <Svg width="100%" height={106} viewBox="0 0 320 106" preserveAspectRatio="none">
-            {[6,53,100].map(y => <Line key={y} x1={0} x2={320} y1={y} y2={y} stroke="#356552" strokeWidth={1}/>)}
-            <Polyline points={points.map(p => p.x + ',' + p.y).join(' ')} fill="none"
+        <View className="min-w-0 flex-1" onLayout={({nativeEvent}) => setWidth(Math.max(16, nativeEvent.layout.width))}>
+          <Svg width="100%" height={106} viewBox={`0 0 ${width} 106`} preserveAspectRatio="none">
+            <Defs>
+              <LinearGradient id="creditTrend" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor="#73F5AE" stopOpacity={0.26}/>
+                <Stop offset="1" stopColor="#73F5AE" stopOpacity={0.015}/>
+              </LinearGradient>
+            </Defs>
+            {[6,53,100].map(y => <Line key={y} x1={0} x2={width} y1={y} y2={y} stroke="#356552" strokeWidth={1}/>)}
+            <Path d={`M ${curve} L ${width - 6} 100 L 6 100 Z`} fill="url(#creditTrend)"/>
+            <Polyline points={curve} fill="none"
               stroke="#72EFB3" strokeWidth={2.5} strokeLinejoin="round" />
             {points.map(({ x, y }, i) => (points.length <= 24 || i === points.length - 1 || !i) ?
               <Circle key={i} r={i === points.length - 1 ? 4.2 : 3.2} cx={x} cy={y} fill="#CEFFE2" stroke="#104735" strokeWidth={1.2} /> : null)}
