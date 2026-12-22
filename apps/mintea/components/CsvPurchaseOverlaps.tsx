@@ -127,7 +127,7 @@ export function CsvPurchaseOverlaps({
 
   return (
     <Card className="gap-3 p-5">
-      <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50">Review purchase overlaps</Text>
+      <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Review purchase overlaps</Text>
       <Text className={detail}>Compare entries already in your ledger, including purchases the bank posted after an import.</Text>
       {!open ? <Button label="Review overlaps" variant="secondary" className="self-start" disabled={disabled} onPress={() => setOpen(true)} /> : (
         <>

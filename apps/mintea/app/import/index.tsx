@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -22,13 +22,14 @@ import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedCon
 import { useAuth } from '../../lib/auth';
 import { csvImportDestinationIdentity, csvImportOutcome, type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress } from '../../lib/csvImportChecklist';
 import { useDismiss } from '../../lib/useDismiss';
+import { useInlineFocus } from '../../lib/useInlineFocus';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { canPickCsvFiles, pickCsvFile } from '../../lib/pickCsvFile';
 
 const dateOrders: Array<{ value: DateOrder; label: string }> = [
-  { value: 'mdy', label: 'Month / Day' },
-  { value: 'dmy', label: 'Day / Month' },
-  { value: 'iso', label: 'Year / Month / Day' },
+  { value: 'mdy', label: 'Month first' },
+  { value: 'dmy', label: 'Day first' },
+  { value: 'iso', label: 'Year first' },
 ];
 const amountSigns: Array<{ value: AmountSign; label: string }> = [
   { value: 'positive-inflow', label: 'Deposits positive' },
@@ -38,15 +39,18 @@ const amountFormats: Array<{ value: CsvAmountFormat; label: string }> = [
   { value: 'decimal-point', label: 'Period (1.23)' },
   { value: 'decimal-comma', label: 'Comma (1,23)' },
 ];
-const detailText = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const detailText = 'max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 const sourceFieldLabels: Record<CsvSourceField, string> = {
   category: 'Categories', note: 'Notes', tag: 'Tags', reportExclusion: 'Report exclusions',
 };
 
-function SectionHeading({ title, detail }: { title: string; detail?: string }) {
+function SectionHeading({ title, detail, level = 2, headingRef }: {
+  title: string; detail?: string; level?: 2 | 3; headingRef?: Ref<Text> | undefined;
+}) {
   return (
-    <View>
-      <Text accessibilityRole="header" className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+    <View className="min-w-0 max-w-full">
+      <Text ref={headingRef} tabIndex={headingRef ? -1 : undefined} accessibilityRole="header" aria-level={level}
+        className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
         {title}
       </Text>
       {detail ? <Text className={`mt-1 ${detailText}`}>{detail}</Text> : null}
@@ -108,6 +112,10 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const [reviewRevision, setReviewRevision] = useState(0);
   const activeRequest = useRef(false);
   const fileRevision = useRef(0);
+  const focus = useInlineFocus<'response' | 'destination'>();
+  const { width, fontScale } = useWindowDimensions();
+  // Three equal desktop columns have less room than a wide phone.
+  const formatWidth = (width >= 1024 ? 290 : width - 74) / fontScale;
 
   const destinations = useMemo(() => {
     const result = manualActivityAccounts(accounts.data ?? [], householdId, readerId);
@@ -254,6 +262,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   }
 
   function resetPreview() {
+    focus.cancel();
     run.reset();
     setReview(null);
     setOverrides([]);
@@ -271,6 +280,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     setAmountSign(null);
     setAmountFormat(null);
     resetPreview();
+    if (!pickingSource && multiSource) focus.request('destination');
   }
 
   function changeColumns(mapping: ColumnMapping) {
@@ -328,6 +338,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   function submit(commit: boolean) {
     if (activeRequest.current || !selected || !parsed || !canPreview || (commit && (!activeReview || !approvedRows.length))) return;
     activeRequest.current = true;
+    focus.request('response');
     setError(null);
     run.mutate({
       input: commit && activeReview ? activeReview.input : { accountId: selected.id, currency: selected.currency, rows: parsed.rows },
@@ -353,7 +364,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       ) : null}
       {canPickCsvFiles ? (
         <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
-          {error ? <ErrorNotice message={error} /> : null}
+          {error ? <View ref={focus.target('response')} tabIndex={-1}><ErrorNotice message={error} /></View> : null}
           {multiSource && sourceAccounts ? (
             <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings}
               accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={sourceAccounts.unassigned}
@@ -363,7 +374,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
             <Card className="gap-4 p-5">
               <IconBadge name="checkmark-outline" size={42} />
               <View accessibilityLiveRegion="polite">
-                <SectionHeading title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
+                <SectionHeading headingRef={focus.target('response')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
                   detail={`${done.scope.sourceName ? `${done.scope.sourceName} imported into` : 'Imported into'} ${done.scope.destination.name}. New transactions are marked for review.`} />
               </View>
               {done.totals ? <ImportTotals currency={done.currency} amounts={done.totals} /> :
@@ -375,8 +386,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                 </Text>
               ) : null}
               {done.outcome.possible || done.outcome.skipped ? <Text className={detailText}>
-                {done.outcome.possible ? `${done.outcome.possible.toLocaleString()} possible matches still excluded. ` : ''}
-                {done.outcome.skipped ? `${done.outcome.skipped.toLocaleString()} unreadable or ineligible rows skipped.` : ''}
+                {done.outcome.possible ? `${done.outcome.possible.toLocaleString()} possible ${done.outcome.possible === 1 ? 'match' : 'matches'} still excluded. ` : ''}
+                {done.outcome.skipped ? `${done.outcome.skipped.toLocaleString()} unreadable or ineligible ${done.outcome.skipped === 1 ? 'row' : 'rows'} skipped.` : ''}
               </Text> : null}
               <View className="flex-row flex-wrap gap-2">
                 <Button label="Done" onPress={dismiss} />
@@ -396,7 +407,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
           ) : (
             <>
               <View className="gap-4 lg:flex-row lg:items-start">
-                <Card className="min-w-0 flex-1 gap-4 p-5">
+                <Card className="min-w-0 gap-4 p-5 lg:flex-1">
                   <View className="flex-row items-start gap-3">
                     <IconBadge name="document-text-outline" size={38} />
                     <View className="min-w-0 flex-1">
@@ -405,11 +416,12 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   </View>
                   <Button label={source ? 'Choose another file' : 'Choose CSV file'} variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={run.isPending} />
                 </Card>
-                <Card className="min-w-0 flex-1 gap-4 p-5">
+                <Card className="min-w-0 gap-4 p-5 lg:flex-1">
                   <View className="flex-row items-start gap-3">
                     <IconBadge name="wallet-outline" size={38} />
                     <View className="min-w-0 flex-1">
-                      <SectionHeading title="Destination account" detail={selected ? `${selected.name} · ${selected.currency}` : 'Choose the account and currency for this statement.'} />
+                      <SectionHeading title="Destination account" headingRef={focus.target('destination')}
+                        detail={selected ? `${selected.name} · ${selected.currency}` : 'Choose the account and currency for this statement.'} />
                     </View>
                   </View>
                   {accounts.isPaused ? (
@@ -492,11 +504,11 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   {columnError ? <ErrorNotice message={columnError} /> : null}
                   {parsed && !parsed.fileProblem ? (
                     <View className="gap-4 lg:flex-row">
-                      <View className="min-w-0 flex-1 gap-2">
-                        <SectionHeading title="Date order" detail={parsed.dateOrderAssumed
+                      <View className="min-w-0 gap-2 lg:flex-1">
+                        <SectionHeading title="Date order" level={3} detail={parsed.dateOrderAssumed
                           ? 'Choose the order in your statement. 03/04 can mean March 4 or April 3.'
                           : undefined} />
-                        <SegmentedControl options={dateOrders} value={parsed.dateOrderAssumed ? '' : dateOrder ?? parsed.dateOrder ?? ''}
+                        <SegmentedControl columns={formatWidth < 205 ? 1 : undefined} options={dateOrders} value={parsed.dateOrderAssumed ? '' : dateOrder ?? parsed.dateOrder ?? ''}
                           disabled={busy} onChange={(value) => {
                             if (!value) return;
                             setDateOrder(value);
@@ -504,14 +516,15 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                             resetPreview();
                           }} />
                       </View>
-                      <View className="min-w-0 flex-1 gap-2">
-                        <SectionHeading title="Amount signs" detail={suggestedSign && !amountSign
+                      <View className="min-w-0 gap-2 lg:flex-1">
+                        <SectionHeading title="Amount signs" level={3} detail={suggestedSign && !amountSign
                           ? `Using ${suggestedSign.source}’s format. Check the purchase and refund amounts before importing.`
                           : selectedAmountSign === 'direction-column'
                             ? 'The direction column determines money in or out. The amount supplies the magnitude.'
                             : needsSign ? 'Choose how the file indicates money in and out.' : undefined} />
                         {columns.amount !== undefined && !fromMintea ? (
-                          <SegmentedControl options={columns.direction === undefined ? amountSigns : [
+                          <SegmentedControl columns={formatWidth < (columns.direction === undefined ? 215 : 355) ? 1 : undefined}
+                            options={columns.direction === undefined ? amountSigns : [
                             ...amountSigns, { value: 'direction-column', label: 'Use direction column' },
                           ]} value={selectedAmountSign ?? ''} disabled={busy} onChange={(value) => {
                             if (!value) return;
@@ -526,10 +539,10 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                         )}
                       </View>
                       {!fromMintea ? (
-                        <View className="min-w-0 flex-1 gap-2">
-                          <SectionHeading title="Decimal separator" detail={parsed.amountFormatAssumed
+                        <View className="min-w-0 gap-2 lg:flex-1">
+                          <SectionHeading title="Decimal separator" level={3} detail={parsed.amountFormatAssumed
                             ? 'Choose the format used in this account’s amounts.' : undefined} />
-                          <SegmentedControl options={amountFormats} value={parsed.amountFormatAssumed ? '' : parsed.amountFormat ?? ''}
+                          <SegmentedControl columns={formatWidth < 215 ? 1 : undefined} options={amountFormats} value={parsed.amountFormatAssumed ? '' : parsed.amountFormat ?? ''}
                             disabled={busy} onChange={(value) => {
                               if (!value) return;
                               setAmountFormat(value);
@@ -549,14 +562,15 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
               ) : null}
               {parsed && !parsed.fileProblem ? (
                 <Card className="gap-4 p-5">
-                  <SectionHeading title="Review the import" detail={plan && selected
+                  <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response') : undefined}
+                    detail={plan && selected
                     ? `${selectedSource ? `${csvSourceAccountLabel(selectedSource)} → ` : 'Destination: '}${selected.name} · ${selected.currency}.`
                     : 'Preview checks your selected account for existing matches before you import.'} />
                   {parsed.sourceScope ? (
                     <Text className={detailText}>
-                      {parsed.sourceScope.selected.toLocaleString()} rows for this source.
+                      {parsed.sourceScope.selected.toLocaleString()} {parsed.sourceScope.selected === 1 ? 'row' : 'rows'} for this source.
                       {parsed.sourceScope.otherAccounts ? ` ${parsed.sourceScope.otherAccounts.toLocaleString()} from other accounts excluded.` : ''}
-                      {parsed.sourceScope.unassigned ? ` ${parsed.sourceScope.unassigned.toLocaleString()} blank or malformed source rows excluded.` : ''}
+                      {parsed.sourceScope.unassigned ? ` ${parsed.sourceScope.unassigned.toLocaleString()} ${parsed.sourceScope.unassigned === 1 ? 'row' : 'rows'} with no identifiable account excluded.` : ''}
                     </Text>
                   ) : null}
                   {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
@@ -651,9 +665,9 @@ function ImportTotals({ currency, amounts }: { currency: string; amounts: Return
       {([
         ['Money in', amounts.inflow], ['Money out', amounts.outflow], ['Net', amounts.net],
       ] as const).map(([label, amount]) => (
-        <View key={label} className="min-w-[110px] grow gap-1">
+        <View key={label} className="min-w-[110px] max-w-full grow gap-1">
           <Text className="text-xs font-medium text-mint-800 dark:text-mint-200">{label}</Text>
-          <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">{currency} {centsToCsvAmount(amount)}</Text>
+          <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{currency} {centsToCsvAmount(amount)}</Text>
         </View>
       ))}
     </View>
@@ -708,7 +722,7 @@ function ImportPreview({
           <Pressable key={id} onPress={() => { setCurrent(id); setPage(0); }} accessibilityRole="button"
             aria-pressed={id === current}
             accessibilityState={{ selected: id === current }}
-            accessibilityLabel={`${label}, ${count.toLocaleString()} records`}
+            accessibilityLabel={`${label}, ${count.toLocaleString()} ${count === 1 ? 'record' : 'records'}`}
             className={`min-w-[88px] grow gap-0.5 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${id === current
               ? 'border-mint-600 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
               : 'border-ink-200 hover:bg-ink-50 dark:border-ink-800 dark:hover:bg-ink-800'}`}>
@@ -728,14 +742,14 @@ function ImportPreview({
           {list.slice(start, start + PAGE_SIZE).map((row) => (
             <View key={row.line} className="flex-row flex-wrap items-start justify-between gap-2 border-b border-ink-200 py-2.5 dark:border-ink-800">
               {'reason' in row ? (
-                <View className="gap-1">
+                <View className="max-w-full gap-1">
                   <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">Line {row.line.toLocaleString()}</Text>
                   <Text className={detailText}>{row.reason}</Text>
                 </View>
               ) : (
                 <>
-                  <View className="min-w-0 flex-1">
-                    <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">{row.description}</Text>
+                  <View className="min-w-0 max-w-full grow basis-[116px]">
+                    <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{row.description}</Text>
                     <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
                       {row.date} · Line {row.line.toLocaleString()}{row.hidden ? ' · Hidden' : ''}
                       {row.transferCandidate ? ' · Source marked as transfer' : ''}
@@ -749,7 +763,7 @@ function ImportPreview({
                       </Text>
                     ) : null}
                   </View>
-                  <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">
+                  <Text className="max-w-full text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
                     {currency ? `${currency} ` : ''}{centsToCsvAmount(row.amountCents)}
                   </Text>
                   {current === 'possible' ? (

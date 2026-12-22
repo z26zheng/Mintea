@@ -7,7 +7,7 @@ import { csvSourceAccountLabel } from './CsvSourceAccountPicker';
 import { Button, Card } from './ui';
 
 const PAGE_SIZE = 6;
-const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const muted = 'max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 const statuses = {
   unmapped: 'Choose a destination', mapped: 'Preview still needed', unavailable: 'Verify the previous destination again',
   review: 'Review remaining rows', imported: 'Imported', matched: 'Already in the destination',
@@ -38,12 +38,12 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
   return (
     <Card className="gap-3 p-4 sm:p-5">
       <View className="flex-row flex-wrap items-baseline justify-between gap-2">
-        <Text accessibilityRole="header" className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">Migration checklist</Text>
+        <Text accessibilityRole="header" aria-level={2} className="max-w-full text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">Migration checklist</Text>
         <Text accessibilityLiveRegion="polite" className={muted}>{completed.toLocaleString()} of {rows.length.toLocaleString()} sources complete</Text>
       </View>
       <Text className={muted}>Preview and confirm each account separately. This checklist clears when you close Import or change files.</Text>
       {unassigned > 0 ? <Text className={muted}>
-        {unassigned.toLocaleString()} {unassigned === 1 ? 'line has' : 'lines have'} no usable source account and stay outside this checklist.
+        {unassigned.toLocaleString()} {unassigned === 1 ? 'line is' : 'lines are'} excluded because the source account is unclear.
       </Text> : null}
       <View className="gap-2">
         {rows.slice(start, start + PAGE_SIZE).map(({ group, label, progress, status }, index) => {
@@ -52,8 +52,8 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
           const outcome = status === 'unavailable' ? undefined : progress?.outcome;
           const details = outcome ? [
             outcome.imported ? `${outcome.imported.toLocaleString()} imported` : '',
-            outcome.exact ? `${outcome.exact.toLocaleString()} exact matches` : '',
-            outcome.possible ? `${outcome.possible.toLocaleString()} possible matches` : '',
+            outcome.exact ? `${outcome.exact.toLocaleString()} exact ${outcome.exact === 1 ? 'match' : 'matches'}` : '',
+            outcome.possible ? `${outcome.possible.toLocaleString()} possible ${outcome.possible === 1 ? 'match' : 'matches'}` : '',
             outcome.pendingBank ? `${outcome.pendingBank.toLocaleString()} awaiting bank posting` : '',
             outcome.pending ? `${outcome.pending.toLocaleString()} ready to import` : '',
             outcome.skipped ? `${outcome.skipped.toLocaleString()} skipped` : '',
@@ -67,7 +67,7 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
                 ? 'border-mint-300 bg-mint-50 dark:border-mint-800 dark:bg-mint-950'
                 : 'border-ink-200 bg-white hover:bg-ink-50 dark:border-ink-800 dark:bg-ink-900'}`}>
               <View className="flex-row flex-wrap items-baseline justify-between gap-x-2">
-                <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">
+                <Text className="min-w-0 max-w-full shrink text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
                   {label}{(labels.get(label) ?? 0) > 1 ? ` · Source ${start + index + 1}` : ''}
                 </Text>
                 <Text className="text-xs font-medium text-mint-800 dark:text-mint-300">{active ? 'Selected' : caption}</Text>
@@ -84,7 +84,7 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
       {rows.length > PAGE_SIZE ? (
         <View className="flex-row flex-wrap items-center justify-between gap-2">
           <Text accessibilityLiveRegion="polite" className={muted}>{start + 1}–{Math.min(start + PAGE_SIZE, rows.length)} of {rows.length}</Text>
-          <View className="flex-row gap-1">
+          <View className="max-w-full flex-row flex-wrap gap-1">
             <Button label="Previous sources" variant="ghost" disabled={busy || start === 0} onPress={() => setPage(start / PAGE_SIZE - 1)} />
             <Button label="More sources" variant="ghost" disabled={busy || start + PAGE_SIZE >= rows.length} onPress={() => setPage(start / PAGE_SIZE + 1)} />
           </View>

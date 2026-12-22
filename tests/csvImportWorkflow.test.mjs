@@ -18,7 +18,7 @@ const statement = [
   '21/04/2026;Foreign debit;Travel card;-8,25;EUR',
 ].join('\r\n');
 
-function workflow(accounts = [account], csvText = statement) {
+function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }) {
   const file = new URL('../apps/mintea/app/import/index.tsx', import.meta.url);
   const source = readFileSync(file, 'utf8') + '\nexport { Import };';
   const { outputText } = ts.transpileModule(source, {
@@ -28,6 +28,7 @@ function workflow(accounts = [account], csvText = statement) {
   let cursor;
   const requests = [];
   const destinations = [];
+  const focus = [];
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' }, refetch() {} };
   const render = (type, props) => ({ type, props });
   let handlers;
@@ -44,7 +45,7 @@ function workflow(accounts = [account], csvText = statement) {
   const modules = {
     react,
     'react/jsx-runtime': { jsx: render, jsxs: render, Fragment: 'Fragment' },
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View', useWindowDimensions: () => dimensions },
     'expo-router': { useRouter: () => ({ replace: (target) => destinations.push(target) }) },
     '@tanstack/react-query': {
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : { isSuccess: true, data: accounts },
@@ -67,6 +68,7 @@ function workflow(accounts = [account], csvText = statement) {
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/csvImportChecklist': checklist,
     '../../lib/useDismiss': { useDismiss: () => () => {} },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ request: (key) => focus.push(key), target: (key) => key, cancel() {} }) },
     '../../lib/useReportingDate': { useReportingDate: (zone) => zone === 'UTC' ? '2027-01-01' : '2026-12-31' },
     '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => ({ name: 'travel.csv', text: csvText }) },
   };
@@ -82,6 +84,7 @@ function workflow(accounts = [account], csvText = statement) {
   return {
     requests,
     destinations,
+    focus,
     profile,
     async complete(result) {
       await handlers.onSuccess(result, requests.at(-1));
@@ -95,6 +98,7 @@ function workflow(accounts = [account], csvText = statement) {
         button: (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props,
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
           props.options.some((option) => option.value === value)).props,
+        section: (title) => nodes.find(({ type, props }) => type.name === 'SectionHeading' && props.title === title)?.props,
         accountPicker: nodes.find(({ type }) => type === 'AccountPicker')?.props,
         checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
         text: nodes.flatMap(({ type, props }) => type === 'Text' && typeof props.children === 'string' ? [props.children] : []).join(' '),
@@ -219,6 +223,8 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   const { checklist } = view.show();
   assert.deepEqual(checklist.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1], ['Maple Bank', 1]]);
   checklist.onSelect(checklist.groups[0]);
+  assert.equal(view.focus.at(-1), 'destination');
+  assert.equal(view.show().section('Destination account').headingRef, 'destination');
   view.show().accountPicker.onSelect(account);
   const current = view.show();
   assert.equal(current.button('Preview import').disabled, true);
@@ -229,9 +235,34 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   assert.doesNotMatch(formatted.text, /private note|Budgets/);
   assert.equal(view.requests.length, 0);
   formatted.button('Preview import').onPress();
+  assert.equal(view.focus.at(-1), 'response');
   assert.deepEqual(view.requests[0].input.rows, [
     { line: 2, date: '2026-12-16', amountCents: -1927, description: 'Groceries', originalDescription: 'POS MARKET' },
   ]);
+});
+
+test('a narrow Mint preview stacks signs and focuses review after the account check', async () => {
+  const dimensions = { width: 320, fontScale: 1 };
+  const view = workflow([account], [
+    'Date,Description,Original Description,Amount,Transaction Type,Category,Account Name,Labels,Notes',
+    '12/17/2026,Market,POS,7.18,debit,Groceries,Checking,,',
+  ].join('\n'), dimensions);
+  await view.show().button('Choose CSV file').onPress();
+  view.show().accountPicker.onSelect(account);
+  const phone = view.show();
+  assert.equal(phone.control('direction-column').columns, 1);
+  assert.equal(phone.section('Amount signs').level, 3);
+  assert.equal(phone.section('Review the import').headingRef, undefined);
+  dimensions.width = 720;
+  assert.equal(view.show().control('direction-column').columns, undefined);
+  dimensions.fontScale = 2;
+  assert.equal(view.show().control('direction-column').columns, 1);
+  phone.button('Preview import').onPress();
+  const [preview] = view.requests;
+  await view.complete({ plan: { toImport: preview.input.rows, duplicates: [], possibleMatches: [], pendingMatches: [] },
+    imported: 0, changed: false });
+  assert.equal(view.show().section('Review the import').headingRef, 'response');
+  assert.equal(view.requests.length, 1);
 });
 
 test('split review identifies allocations without showing their metadata or writing on cancel', async () => {
