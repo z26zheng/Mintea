@@ -1,0 +1,66 @@
+# Credit center
+
+Open **Accounts → Credit center**. Your score history and review dates are private to your Mintea identity, including in a shared household. You can use the journal and official links without linking a bank or enrolling with a provider.
+
+## Everyday use
+
+- Enter the date, bureau, scoring model and whole score shown by your source. Mintea accepts 300–850, groups scores by bureau and model, and compares consecutive entries within one group. Edit a prior entry to correct it. Changing the date, bureau or model can move a point to another history.
+- Download your manual scores and review dates from Credit center as `mintea-credit-history.json`. Mintea checks for edits since you opened the page before saving the file. Keep that file private. Account and transaction exports are separate.
+- Use [AnnualCreditReport.com](https://www.annualcreditreport.com/) for free U.S. credit reports. Scores are separate. Open Equifax, Experian or TransUnion in Mintea for official dispute, freeze and fraud alert instructions. Enter identifying details only on the official site. **I reviewed it today** records a date you can clear.
+
+The [journal rules](../packages/core/src/domain/creditJournal.ts) and [database checks](../supabase/migrations/20261222120000_private_credit_journal.sql) allow up to 600 manual entries. Each bureau, model and date can have one score. On a conflicting edit, refresh before deciding which entry to keep. The current features do not provide live monitoring, automatic updates or lending decisions.
+
+## Test reports
+
+The test module starts disabled. It supports the local simulator and [Spinwheel Sandbox](https://docs.spinwheel.io/reference/api-environments). Both require a time-limited tester entry, an active Sandbox household, a current second-factor session and a verified authenticator. The simulator works only against a local development server. The Edge adapter accepts only the Sandbox provider origin.
+
+| Step | Expected behavior |
+| --- | --- |
+| Select and authorize | TransUnion or Equifax, VantageScore 4.0, one report and at most 15 minutes of access. A checkbox and a separate action are required. |
+| Verify | A challenge lasts at most five minutes and allows up to five attempts. The local code is `000000`. Spinwheel sends a real text to the approved test number and presents its [End User Agreement](https://spinwheel.io/legal/end-user-agreement) before sending. |
+| Request | The server reserves the pull before calling the provider. There is at most one request per 24 hours, including when the response is lost. Refresh reads the same request. It never initiates another pull. |
+| Review | A verified summary can include a score, report date, factors and aggregate counts. It stays separate from manually saved scores. A PDF is available only for a verified provider test file. An exported copy survives withdrawal. |
+| Exit | Leaving the screen clears the visible file and codes. Choose **Revoke and close test access** to end the grant. If cleanup remains pending, use **Finish cleanup**. An open connection holds account deletion. |
+
+The client clears a report if it cannot reverify access, including after a withdrawal on another tab. The server sends private, non-cacheable responses. It persists consent, workflow and temporary provider identifiers. It does not add full files, codes, account numbers or scores from a provider to the manual journal. See the [request handler](../supabase/functions/credit-report/run.ts) and [provider adapter](../supabase/functions/credit-report/spinwheel.ts).
+
+## Local rehearsal
+
+Use a disposable local Supabase project at the [current release](RELEASE.md), a fictional user and an authenticator verified through that project. Bind the following psql variable to the local user ID. Verify the target before writing. This statement enrolls only an existing Sandbox member.
+
+```sql
+insert into mintea_credit.testers (user_id, mode, enabled_until)
+select p.id, 'simulator', now() + interval '1 day'
+from public.profiles p
+join public.households h on h.id = p.household_id
+join public.household_members m on m.user_id = p.id and m.household_id = h.id
+where p.id = :'user_id' and h.plaid_environment = 'sandbox';
+```
+
+Set `MINTEA_CREDIT_SIMULATOR_ENABLED=true` only on the local Edge server. Serve `credit-report` and `delete-account` with their JWT checks enabled. Use a distinct private `MINTEA_CREDIT_CLEANUP_SECRET` for recovery. Never put a service credential in the public app, a screenshot, a fixture or a command argument.
+
+For Spinwheel Sandbox, an authorized operator uses the `spinwheel-sandbox` tester mode and the server settings `MINTEA_SPINWHEEL_SANDBOX_ENABLED`, `MINTEA_SPINWHEEL_SANDBOX_KEY`, `MINTEA_SPINWHEEL_TESTER_ID` and `MINTEA_SPINWHEEL_TEST_PHONE`. The ID must match the single approved test user. Use only the provider's documented fictional identity and an authorized test phone. The UI has no field for an SSN, birth date or phone number. Keep the key available for cleanup when disabling new connections.
+
+## Cleanup and retention
+
+Run the [one-pass operator command](../scripts/credit-cleanup.ts) from a trusted environment with the project URL, server key and separate cleanup secret already configured. The example restricts network access to a local Supabase CLI gateway. For an approved hosted test, scope network permissions to that project's verified origin.
+
+```sh
+deno run --no-lock --node-modules-dir=none \
+  --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,MINTEA_CREDIT_CLEANUP_SECRET \
+  --allow-net=127.0.0.1:54321 scripts/credit-cleanup.ts
+```
+
+- The command reports aggregate counts. One pass checks up to 20 eligible connections and honors retry delays. Arrange regular cleanup and monitor outstanding work before enabling any provider tests. A missed run delays deletion. No recurring infrastructure is created by the command.
+- Exit 1 means the pass could not be verified. Exit 2 means a case needs provider evidence. Decide from `open`, `retryScheduled` and `awaitingProviderEvidence` whether more work remains. A successful HTTP response alone does not clear the backlog.
+- An authorized operator can inspect `credit_report_cleanup_review()` privately. A lost creation response or an isolated 404 cannot prove a connection never existed. Obtain affirmative provider evidence that creation cannot complete later before using `confirm_credit_report_provider_absence` with the matching owner, consent and unique evidence reference. Keep original evidence in an approved private system. Never manually clear a deletion hold.
+- Each pass [prunes resolved consent metadata](../supabase/migrations/20261222120200_credit_report_recovery.sql) older than 30 days after removal and minimizes expired, unresolved records older than 30 days from authorization. It retains the minimum information needed to finish outstanding cleanup. The service processes up to 200 records of each type per pass. Manual scores and review dates follow the user's edits and account deletion.
+
+## Verification and launch gates
+
+```sh
+node --experimental-strip-types --test tests/credit*.test.mjs tests/serviceDeletion.test.mjs
+deno test --no-lock --node-modules-dir=none supabase/functions/credit-report
+```
+
+The isolated rehearsal exercised an incorrect code, one fictional pull, duplicate rejection, re-opening, revocation, account-deletion checks, cleanup and cross-tab withdrawal. It used no real SMS or consumer file. Before a real rollout, obtain the provider relationship and product approvals, confirm permissible purposes and consent wording, and verify audit, access, support, retention, recovery and deletion in the approved environment. A production integration needs separately reviewed code and operating procedures. Switching on a test flag cannot enable live pulls.

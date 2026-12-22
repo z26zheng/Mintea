@@ -93,9 +93,15 @@ integration can start a production build before GitHub Actions finishes.
    The [budget notification update](../supabase/migrations/20261221056000_reconcile_budget_split_adjustments.sql)
    reconciles bank corrections with the original income or expense. The
    [transfer removal migration](../supabase/migrations/20261221057000_review_removed_bank_transfers.sql)
-   pauses sync for owner review when a bank removes a matched entry. It
-   advances the required version and clears the recorded revision in the
-   same transaction. Apply the full sequence before deploying the new workers.
+   pauses sync for owner review when a bank removes a matched entry and
+   advances the contract to `20261221057000`. Twelve subsequent migrations
+   add private bill requests and staffing, test transfer schedules, the
+   credit journal, one-time test reports and recovery. The
+   [deletion review](../supabase/migrations/20261222123000_service_deletion_review.sql)
+   checks active credit sessions and unresolved transfers. The
+   [services cutover](../supabase/migrations/20261222130000_service_release.sql)
+   advances the contract from `20261221057000` to `20261222130000` and clears
+   the revision. Apply the complete sequence before deploying the new workers.
 5. The job verifies that the exact schema is present and the guard is gone.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
@@ -107,7 +113,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261221057000@<full commit SHA>` for the exact build.
+   result must equal `20261222130000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -117,7 +123,7 @@ integration can start a production build before GitHub Actions finishes.
 
 ## Rehearsal and verification
 
-The local rehearsal used PostgreSQL 17 and Supabase CLI 2.111.0. A
+The initial compatibility rehearsal used PostgreSQL 17 and Supabase CLI 2.111.0. A
 two-person fixture with six accounts and 11 transactions moved from the
 19 original migrations to 179. The rehearsal counted 22 guarded tables and
 verified `PT503` on representative signed-in and service writes. The guard
@@ -126,16 +132,57 @@ stopped before updating workers both with the guard active and at each
 incomplete contract after its removal (`20261221047000`, `20261221048000`,
 `20261221049000`, `20261221050000`, `20261221051000`, `20261221052000`,
 `20261221053000`, `20261221054000`, `20261221055000` and `20261221056000`).
-Applying the last migration and retrying preserved the records.
+Applying the transfer-removal migration and retrying preserved the records.
 The rehearsal used simulated worker deployment and regional checks. It also
 verified that a failed subsequent rollout cleared the prior SHA and that a
 retry published the new SHA.
+
+A second isolated PostgreSQL 17 rehearsal upgraded the original 19 migrations
+to all 191 with six fictional accounts and 299 transactions. The local
+PostgREST and Edge setup ran 61 existing scenarios with test identities and
+simulated providers. Service exercises confirmed all of the following.
+
+- Credit required current consent, rejected a bad code and a duplicate pull,
+  and held account deletion until the temporary connection was removed.
+- Savings required explicit authorization. A simulated $25 occurrence settled
+  exactly once across repeated worker runs. Revoking future dates kept the
+  deletion hold on the pending occurrence. The ledger stayed unchanged.
+- A new staff shift displaced an older session. Cancellation steps and a
+  negotiation quote stayed private to the owner. Withdrawal removed the
+  assignment without changing the tracked amount or cancellation date.
+
+These exercises used local authentication, storage and external-service
+substitutes. They do not verify hosted Auth, provider contracts, real SMS,
+funds movement or external operator access.
 
 In production, check the public version and regional headers against the
 approved main commit after deployment. Use the demo for public UI checks.
 Run write tests, account removal, import and recovery in disposable local
 households. Avoid sending email, bank requests or notifications to real
 households during verification.
+
+## Services and mobile release gates
+
+Keep the production launch usable with every optional service off. Check the
+[14 release preflights](../scripts/verify-production-readiness.mjs), including
+`transaction-receipt`, `credit-report` and `savings-transfer-worker`. A
+successful OPTIONS request only identifies the worker revision. It cannot
+establish that a provider, service credential or scheduled operation works.
+
+- [Credit center](CREDIT_CENTER.md) and [automated savings](AUTOMATED_SAVINGS.md)
+  ship with provider tests disabled. Before enabling them, verify test users,
+  configuration, worker monitoring and staff coverage for cleanup and
+  reconciliation. Keep service credentials and test phones out of the client.
+- [Concierge](ASSISTED_BILLS.md) starts with no approved staff or providers.
+  Verify private support, staff MFA, regional provider procedures, assignment
+  expiry and withdrawal before enabling intake. Self-service guides and
+  templates work independently.
+- Verify account deletion with a disposable identity in the isolated rehearsal.
+  Check the public help, privacy and deletion pages signed out. Then verify
+  the private review after authentication without confirming permanent deletion
+  on a real account. Check the package and declarations against
+  [store build verification](STORE_BUILDS.md) and the
+  [submission checklist](STORE_SUBMISSION.md).
 
 ## Delivery settings
 

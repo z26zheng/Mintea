@@ -16,10 +16,26 @@ and a set of English questions answered locally with supporting entries.
 
 Household members can keep accounts private. Optional authenticator checks,
 private receipts, personal alerts, reviewed statement imports and scoped CSV
-and JSON exports are included in the development branch. See the [roadmap](docs/PRODUCT_ROADMAP.md),
-[product review](docs/PRODUCT_REVIEW.md), [architecture](docs/IMPLEMENTATION_PLAN.md)
-and [mobile release checks](docs/IOS_ANDROID_PLAN.md) for implementation status
-and remaining release work.
+and JSON exports are included in the development branch.
+
+## What the services candidate includes
+
+- **[Credit center](docs/CREDIT_CENTER.md)** keeps scores and report-review dates
+  private, compares like-for-like histories and links to official U.S. bureau
+  services. One-time in-app report requests are limited to approved tests.
+- **[Bills](docs/ASSISTED_BILLS.md)** offers cancellation guides, request
+  templates and price comparison. The optional concierge requires verified
+  staff on duty and approved providers. Intake starts disabled.
+- **[Savings](docs/AUTOMATED_SAVINGS.md)** links goals to account balances.
+  Transfer schedules support the simulator and Dwolla Sandbox only.
+- **[Receipt scanning](docs/ANDROID_RECEIPTS.md)** reads prices on the device
+  with Apple Vision or the bundled Android English model. Review the items
+  and split before saving. Web supports pasted and typed prices.
+
+See the [roadmap](docs/PRODUCT_ROADMAP.md), [product review](docs/PRODUCT_REVIEW.md),
+[architecture](docs/IMPLEMENTATION_PLAN.md) and [release procedure](docs/RELEASE.md).
+The [mobile checks](docs/IOS_ANDROID_PLAN.md), [store builds](docs/STORE_BUILDS.md)
+and [store submission drafts](docs/STORE_SUBMISSION.md) cover distribution readiness.
 
 **Contributing?** [CONTRIBUTING.md](CONTRIBUTING.md) covers onboarding, test
 accounts (Plaid sandbox), E2E testing, the PR workflow, and how credentials are
