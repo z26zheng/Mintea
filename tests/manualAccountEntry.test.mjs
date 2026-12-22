@@ -95,6 +95,14 @@ function accountEntry(platform) {
   const retries = [];
   const options = [];
   const slots = [];
+  const effects = [];
+  const focus = [];
+  let draftExit;
+  let mutation;
+  let pending = false;
+  let completed = false;
+  let taken = false;
+  let dismissed = 0;
   let slot = 0;
   const noop = () => {};
   const hosts = new Proxy({}, { get: (_, name) => name });
@@ -106,40 +114,46 @@ function accountEntry(platform) {
         return [slots[index], (next) => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }];
       },
       useRef(initial) { return slots[slot++] ??= { current: initial }; },
-      useEffect: noop,
+      useEffect: (effect) => effects.push(effect),
     },
     'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
     'react-native': {
-      AccessibilityInfo: { sendAccessibilityEvent: noop }, Keyboard: { dismiss: noop }, Platform: { OS: platform },
+      AccessibilityInfo: { sendAccessibilityEvent: (target) => focus.push(target.name) }, Keyboard: { dismiss: noop }, Platform: { OS: platform },
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
       useWindowDimensions: () => ({ fontScale: 1 }),
     },
     'expo-router': { useIsFocused: () => true, useRouter: () => ({}) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
-      useQueryClient: () => ({}),
+      useQueryClient: () => ({ invalidateQueries: noop }),
       useQuery: (query) => {
         const key = query.queryKey[0];
         options.push(query);
         return { ...(key === 'profile' ? profile : defaultCurrency), refetch: () => retries.push(key) };
       },
-      useMutation: () => ({ mutate: (input) => writes.push(input) }),
+      useMutation: (callbacks) => {
+        mutation = callbacks;
+        return { isPending: pending, mutate: (input) => { writes.push(input); pending = true; } };
+      },
     },
     '@mintea/core': { formatMoney, isManualAccountCurrency, manualAccountContribution, parseManualAccountAmount,
       profileQuery: () => ({ queryKey: ['profile'] }) },
     '../../components/ManualCurrencyPicker': hosts,
     '../../components/RequireAuth': hosts,
-    '../../components/family/NewAccountAudience': { useNewAccountAudience: () => ({}) },
+    '../../components/family/NewAccountAudience': { useNewAccountAudience: (_client, _profile, visibility) =>
+      visibility === 'family' ? { expectedReaders: ['member'] } : {} },
     '../../components/ui': hosts,
-    '../../components/useDraftExit': { useDraftExit: () => ({}) },
-    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({}) },
+    '../../components/useDraftExit': { useDraftExit: (input) => { draftExit = input; return {}; } },
+    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed,
+      finish: () => { completed = true; }, take: () => { if (taken) return false; taken = true; return true; },
+    }) },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'viewer' } } }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/choiceKeyboard': {},
     '../../lib/formKeyboard': formKeyboard,
     '../../lib/manualAccountEntry': { accountTypeColumns, normalizeOpeningBalance },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../../lib/useDismiss': { useDismiss: noop },
+    '../../lib/useDismiss': { useDismiss: () => () => { dismissed++; } },
   });
   function render() {
     slot = 0;
@@ -149,13 +163,21 @@ function accountEntry(platform) {
       if (Array.isArray(node)) return node.forEach(visit);
       if (!node?.props) return;
       if (typeof node.type === 'function') return visit(node.type(node.props));
+      if (node.props.selectedRef) node.props.selectedRef.current = { name: 'visibility', focus: () => focus.push('visibility') };
       nodes.push(node);
       visit(node.props.children);
     }
     visit(Route());
-    return (label) => nodes.find(({ type, props }) => [props.label, props.accessibilityLabel, type].includes(label))?.props;
+    effects.splice(0).forEach((effect) => effect());
+    return (label) => nodes.find(({ type, props }) => [props.label, props.accessibilityLabel, props.children, type].includes(label) ||
+      props.options?.some((option) => option.label === label))?.props;
   }
-  return { defaultCurrency, options, profile, render, retries, writes };
+  return {
+    defaultCurrency, options, profile, render, retries, writes, focus,
+    get dirty() { return draftExit.dirty; }, get dismissed() { return dismissed; },
+    reject(error) { mutation.onError(error, writes.at(-1)); pending = false; mutation.onSettled(); },
+    complete() { mutation.onSuccess(); pending = false; mutation.onSettled(); },
+  };
 }
 
 for (const platform of ['web', 'ios', 'android']) {
@@ -163,26 +185,35 @@ for (const platform of ['web', 'ios', 'android']) {
     const entry = accountEntry(platform);
     let screen = entry.render();
     screen('Account name').onChangeText('My cash');
-    screen('Balance held (USD)').onChangeText('108.27');
+    screen('Balance held (USD)').onChangeText('1032.17');
+    entry.render()('SegmentedControl').onChange('reverse');
     entry.defaultCurrency.data = 'EUR';
     screen = entry.render();
-    assert.equal(screen('Balance held (USD)').value, '108.27');
+    assert.equal(screen('Overdrawn balance (USD)').value, '1032.17');
     assert.equal(screen('ManualCurrencyPicker').household, 'EUR');
 
     screen('ManualCurrencyPicker').onSelect('CAD');
     screen = entry.render();
     assert.equal(screen('Balance held (CAD)').value, '');
     assert.match(screen('Balance held (CAD)').description, /other currencies are kept/);
-    screen('Balance held (CAD)').onChangeText('12,50');
+    screen('Balance held (CAD)').onChangeText('35,12');
+    entry.render()('SegmentedControl').onChange('usual');
     entry.render()('ManualCurrencyPicker').onSelect('USD');
-    assert.equal(entry.render()('Balance held (USD)').value, '108.27');
+    screen = entry.render();
+    assert.equal(screen('Overdrawn balance (USD)').value, '1032.17');
+    assert.ok(screen(formatMoney(-103217, { currency: 'USD' })));
+    screen('Overdrawn balance (USD)').onSubmitEditing();
+    assert.deepEqual(entry.focus, ['visibility']);
+    assert.deepEqual(entry.writes, []);
     entry.render()('ManualCurrencyPicker').onSelect('CAD');
     screen = entry.render();
-    assert.equal(screen('Balance held (CAD)').value, '12,50');
+    assert.equal(screen('Balance held (CAD)').value, '35,12');
+    screen('ManualCurrencyPicker').onSelect('USD');
+    screen = entry.render();
     screen('Add account').onPress();
     assert.equal(entry.writes.length, 1);
     assert.deepEqual(entry.writes.map(({ currency, expectedDefaultCurrency, balanceCents }) =>
-      ({ currency, expectedDefaultCurrency, balanceCents })), [{ currency: 'CAD', expectedDefaultCurrency: 'EUR', balanceCents: 1250 }]);
+      ({ currency, expectedDefaultCurrency, balanceCents })), [{ currency: 'USD', expectedDefaultCurrency: 'EUR', balanceCents: -103217 }]);
   });
 }
 
@@ -214,4 +245,75 @@ test('a paused setup offers the correct retry and preserves the opening balance 
   assert.equal(ready('Add account').disabled, false);
   ready('Add account').onPress();
   assert.equal(entry.writes[0].balanceCents, -5000);
+});
+
+test('changing the account type resets every direction while keeping amounts in their currencies', () => {
+  const entry = accountEntry('web');
+  entry.render()('Balance held (USD)').onChangeText('1032.17');
+  entry.render()('Overdrawn balance').onChange('reverse');
+  entry.render()('ManualCurrencyPicker').onSelect('CAD');
+  entry.render()('Balance held (CAD)').onChangeText('35.12');
+  entry.render()('Overdrawn balance').onChange('reverse');
+  entry.render()('Credit card').onPress();
+  assert.equal(entry.render()('Amount owed (CAD)').value, '35.12');
+  entry.render()('ManualCurrencyPicker').onSelect('USD');
+  const card = entry.render();
+  assert.equal(card('Amount owed (USD)').value, '1032.17');
+  assert.ok(card(formatMoney(-103217, { currency: 'USD' })));
+  card('Cash or bank').onPress();
+  assert.equal(entry.render()('Balance held (USD)').value, '1032.17');
+});
+
+test('a direction-only draft stays dirty across currencies without becoming a blank balance of zero', () => {
+  const entry = accountEntry('web');
+  entry.render()('Overdrawn balance').onChange('reverse');
+  entry.render()('ManualCurrencyPicker').onSelect('CAD');
+  const cad = entry.render();
+  assert.equal(cad('Balance held (CAD)').value, '');
+  assert.equal(entry.dirty, true);
+  cad('ManualCurrencyPicker').onSelect('USD');
+  const usd = entry.render();
+  assert.equal(usd('Overdrawn balance (USD)').value, '');
+  usd('Overdrawn balance (USD)').onSubmitEditing();
+  assert.deepEqual(entry.focus, []);
+  assert.match(entry.render()('Overdrawn balance (USD)').error, /Enter 0 or a positive amount/);
+  entry.render()('Balance held').onChange('usual');
+  entry.render();
+  assert.equal(entry.dirty, false);
+  assert.deepEqual(entry.writes, []);
+});
+
+test('the reviewed visibility and signed balance survive errors and a successful save clears the draft guard', () => {
+  const entry = accountEntry('web');
+  const form = entry.render();
+  form('Account name').onChangeText('My cash');
+  form('Balance held (USD)').onChangeText('1032.17');
+  entry.render()('Overdrawn balance').onChange('reverse');
+  entry.render()('Overdrawn balance (USD)').onSubmitEditing();
+  entry.render()('Family').onChange('family');
+  entry.render()('Add account').onPress();
+  const first = entry.writes[0];
+  assert.deepEqual(first.expectedReaders, ['member']);
+  assert.equal(first.visibility, 'family');
+  assert.equal(first.balanceCents, -103217);
+
+  entry.reject(new Error('Connection lost'));
+  entry.render()('Add account').onPress();
+  assert.deepEqual(entry.writes[1], first);
+  entry.reject(Object.assign(new Error('Household currency changed'), { code: '22023' }));
+  entry.defaultCurrency.data = 'EUR';
+  const retry = entry.render();
+  assert.equal(retry('Overdrawn balance (USD)').value, '1032.17');
+  retry('Add account').onPress();
+  assert.notEqual(entry.writes[2].requestId, first.requestId);
+  assert.equal(entry.writes[2].balanceCents, -103217);
+  assert.equal(entry.writes[2].expectedDefaultCurrency, 'EUR');
+
+  entry.complete();
+  const saved = entry.render();
+  assert.equal(entry.dirty, false);
+  assert.equal(entry.dismissed, 1);
+  assert.equal(saved('Add account').disabled, true);
+  saved('Add account').onPress();
+  assert.equal(entry.writes.length, 3);
 });

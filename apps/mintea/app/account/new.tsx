@@ -38,7 +38,8 @@ const accountTypes: Array<{
   { key: 'debt', type: 'other', isAsset: false, name: 'Other debt', icon: 'receipt-outline' },
 ];
 const cash = accountTypes[0]!;
-type BalanceDraft = { amount: string; touched: boolean };
+type BalanceDraft = { amount: string; touched: boolean; direction: 'usual' | 'reverse' };
+const emptyBalance: BalanceDraft = { amount: '', touched: false, direction: 'usual' };
 
 function NewAccount() {
   const { client, session } = useAuth();
@@ -64,11 +65,9 @@ function NewAccount() {
   const [kind, setKind] = useState(cash);
   const [name, setName] = useState('');
   const [balanceDrafts, setBalanceDrafts] = useState<Partial<Record<string, BalanceDraft>>>({});
-  const balanceDraft = currency ? balanceDrafts[currency] : undefined;
-  const balance = balanceDraft?.amount ?? '';
-  const balanceTouched = balanceDraft?.touched ?? false;
+  const { amount: balance, touched: balanceTouched, direction } = (currency ? balanceDrafts[currency] : undefined) ?? emptyBalance;
   const otherBalanceEntered = Object.entries(balanceDrafts).some(([code, draft]) => code !== currency && draft?.amount.trim());
-  const [reverse, setReverse] = useState<'usual' | 'reverse'>('usual');
+  const hasBalanceDraft = Object.values(balanceDrafts).some((draft) => draft?.amount.trim() || draft?.direction === 'reverse');
   const [visibility, setVisibility] = useState<AccountVisibility>('private');
   const audience = useNewAccountAudience(client, profile.data, visibility);
   const [nameTouched, setNameTouched] = useState(false);
@@ -80,7 +79,7 @@ function NewAccount() {
   const visibilityChoice = useRef<View>(null);
   const magnitude = parseManualAccountAmount(normalizeOpeningBalance(balance, Platform.OS));
   const balanceValid = magnitude !== null && magnitude >= 0;
-  const enteredCents = balanceValid ? (reverse === 'reverse' ? -magnitude : magnitude) : 0;
+  const enteredCents = balanceValid && magnitude ? (direction === 'reverse' ? -magnitude : magnitude) : 0;
   const contribution = manualAccountContribution(enteredCents, kind.isAsset);
   const setupError = profile.isError || defaultCurrency.isError || (profile.isSuccess && !householdId);
   const setupPaused = profile.isPaused || defaultCurrency.isPaused;
@@ -104,8 +103,8 @@ function NewAccount() {
     onSettled: () => { saving.current = false; },
   });
   const exit = useDraftExit({
-    dirty: !completed && Boolean(name.trim() || balance.trim() || otherBalanceEntered || kind !== cash ||
-      visibility !== 'private' || reverse !== 'usual' || (selectedCurrency && selectedCurrency !== defaultCurrency.data)),
+    dirty: !completed && Boolean(name.trim() || hasBalanceDraft || kind !== cash ||
+      visibility !== 'private' || (selectedCurrency && selectedCurrency !== defaultCurrency.data)),
     busy: create.isPending, dismiss, onSave: householdReady ? save : undefined,
     message: 'The new account and its opening balance haven’t been saved.',
   });
@@ -115,12 +114,20 @@ function NewAccount() {
 
   function updateBalance(change: Partial<BalanceDraft>) {
     if (!currency) return;
-    // A household preference change must not change the units of a typed amount.
-    if (change.amount?.trim()) setSelectedCurrency(currency);
+    // A household preference change must not reassign an amount or direction to another currency.
+    if (change.amount?.trim() || change.direction) setSelectedCurrency(currency);
     setBalanceDrafts((drafts) => ({
       ...drafts,
-      [currency]: { ...drafts[currency] ?? { amount: '', touched: false }, ...change },
+      [currency]: { ...(drafts[currency] ?? emptyBalance), ...change },
     }));
+  }
+
+  function changeKind(option: typeof kind) {
+    if (option.key === kind.key || saving.current || completed) return;
+    setKind(option);
+    // Keep the amounts, but don't carry an overdraft or credit choice to a different account type.
+    setBalanceDrafts((drafts) => Object.fromEntries(Object.entries(drafts).map(([code, draft]) =>
+      [code, draft && { ...draft, direction: 'usual' as const }])));
   }
 
   function reviewVisibility() {
@@ -208,11 +215,7 @@ function NewAccount() {
                   return (
                     <Pressable key={option.key} accessibilityRole="radio" accessibilityLabel={option.name}
                       tabIndex={Platform.OS === 'web' ? (selected && !create.isPending ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: create.isPending }}
-                      disabled={create.isPending} onPress={() => {
-                        if (selected) return;
-                        setKind(option);
-                        setReverse('usual');
-                      }}
+                      disabled={create.isPending} onPress={() => changeKind(option)}
                       style={{ flexBasis: columns === 3 ? '30%' : columns === 2 ? '45%' : '100%' }}
                       className={`min-w-0 grow gap-2 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 ${columns === 1 ? 'min-h-12 flex-row items-center' : 'min-h-20 justify-center'} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-950'}`}>
                       <Ionicons name={option.icon} size={20} color={colors.accent} accessible={false} aria-hidden />
@@ -229,8 +232,9 @@ function NewAccount() {
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Opening balance</Text>
               <SegmentedControl options={[{ label: usualLabel, value: 'usual' }, { label: reverseLabel, value: 'reverse' }]}
-                value={reverse} disabled={create.isPending} onChange={(value) => { if (!create.isPending) setReverse(value); }} />
-              <Field ref={balanceInput} label={`${reverse === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
+                value={direction} disabled={create.isPending || !canUseCurrency}
+                onChange={(value) => { if (!saving.current && !completed && canUseCurrency && direction !== value) updateBalance({ direction: value }); }} />
+              <Field ref={balanceInput} label={`${direction === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
                 value={balance} onChangeText={(amount) => updateBalance({ amount })} onBlur={() => updateBalance({ touched: true })} placeholder="0.00"
                 returnKeyType="next" submitBehavior="submit" onSubmitEditing={reviewVisibility}
                 inputMode="decimal" keyboardType="decimal-pad" editable={!create.isPending && canUseCurrency}
