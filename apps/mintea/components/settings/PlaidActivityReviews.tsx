@@ -4,7 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   approvePlaidActivityReview, fetchPlaidActivityReviews, formatFullDate, profileQuery, restorePlaidActivityAllocations,
-  syncIssueNotice, syncPlaidItem, type PlaidActivityReview,
+  reportingTimestampFormatter, syncIssueNotice, syncPlaidItem, type PlaidActivityReview,
 } from '@mintea/core';
 import { useAuth } from '../../lib/auth';
 import { useRouteModal } from '../../lib/routeModal';
@@ -31,8 +31,9 @@ function CorrectionAmount({ label, amount, currency, date }: {
   );
 }
 
-function ReviewCard({ review, request, changed, fallback }: {
+function ReviewCard({ review, detected, request, changed, fallback }: {
   review: PlaidActivityReview;
+  detected: string | null;
   request: FocusRequest | null;
   changed: (request: FocusRequest | null, showHistory?: boolean) => void;
   fallback: () => unknown;
@@ -96,7 +97,7 @@ function ReviewCard({ review, request, changed, fallback }: {
         </View>
       </View>
       <View className="flex-row flex-wrap gap-3 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950/70 sm:p-4">
-        <CorrectionAmount label="Saved" amount={review.old_amount} currency={review.old_currency} date={review.old_date} />
+        <CorrectionAmount label={isRemoval ? 'Before removal' : 'Saved'} amount={review.old_amount} currency={review.old_currency} date={review.old_date} />
         {isRemoval ? <Text className={body}>Bank reported a removal</Text>
           : <CorrectionAmount label="Bank" amount={review.bank_amount} currency={review.bank_currency} date={review.bank_date} />}
       </View>
@@ -111,7 +112,10 @@ function ReviewCard({ review, request, changed, fallback }: {
           ))}
         </View>
       ) : null}
-      <Text className={body}>{status.message}</Text>
+      <View className="gap-1">
+        <Text className={body}>{status.message}</Text>
+        {detected ? <Text className="text-xs leading-4 text-ink-600 dark:text-ink-400">Review opened {detected}</Text> : null}
+      </View>
       {mutation.error ? <ErrorNotice message={mutation.error.message} /> : null}
       {notice ? <Text accessibilityLiveRegion="polite" className={body}>{notice}</Text> : null}
       <View className="flex-row flex-wrap gap-2">
@@ -125,7 +129,7 @@ function ReviewCard({ review, request, changed, fallback }: {
           </>
         ) : (
           <>
-            {review.applied_transaction_id ? <Button ref={transactionButton} label="Open transaction" variant="secondary" disabled={mutation.isPending}
+            {review.applied_transaction_id ? <Button ref={transactionButton} label="Open current transaction" variant="secondary" disabled={mutation.isPending}
               onPress={() => openModal({ pathname: '/transaction/[id]', params: { id: review.applied_transaction_id! } },
                 transactionButton.current, fallback)} /> : null}
             {review.can_restore ? <Button label="Restore saved allocations" loading={mutation.isPending}
@@ -168,15 +172,20 @@ export function PlaidActivityReviews({ fallback }: { fallback: () => unknown }) 
   if (reviews.isError) return <ErrorNotice message="Could not load bank activity reviews." onRetry={() => { void reviews.refetch(); }} />;
   if (!active.length && !history.length) return null;
 
+  const format = reportingTimestampFormatter(profile.data?.timezone ?? '');
+  const card = (review: (typeof active)[number]) => (
+    <ReviewCard key={review.id} review={review} detected={format(new Date(review.created_at))}
+      request={request} changed={changed} fallback={fallbackFromReview} />
+  );
   return (
     <View className="gap-3">
       <SettingsHeading>Bank activity reviews</SettingsHeading>
-      {active.slice(0, activeLimit).map((review) => <ReviewCard key={review.id} review={review} request={request} changed={changed} fallback={fallbackFromReview} />)}
+      {active.slice(0, activeLimit).map(card)}
       {active.length > activeLimit ? <Button label="Show more bank reviews" variant="secondary"
         onPress={() => setActiveLimit((limit) => limit + REVIEW_BATCH)} /> : null}
       {history.length ? <Button ref={historyButton} label={showHistory ? 'Hide past corrections' : 'Show past corrections'}
         variant="secondary" expanded={showHistory} onPress={() => setShowHistory((show) => !show)} /> : null}
-      {showHistory ? history.slice(0, historyLimit).map((review) => <ReviewCard key={review.id} review={review} request={request} changed={changed} fallback={fallbackFromReview} />) : null}
+      {showHistory ? history.slice(0, historyLimit).map(card) : null}
       {showHistory && history.length > historyLimit ? <Button label="Show more past corrections" variant="secondary"
         onPress={() => setHistoryLimit((limit) => limit + REVIEW_BATCH)} /> : null}
     </View>

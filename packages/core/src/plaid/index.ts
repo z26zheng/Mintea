@@ -169,7 +169,7 @@ export const removePlaidItem = (client: MinteaClient, itemId: string) =>
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
-export async function fetchPlaidActivityReviews(client: MinteaClient, signal?: RequestSignal): Promise<PlaidActivityReview[]> {
+export async function fetchPlaidActivityReviews(client: MinteaClient, signal?: RequestSignal) {
   const reviews = await readExportPages(async (cursor, limit) => {
     let query = client.rpc('read_plaid_activity_review_page', { p_after_id: cursor ?? null, p_limit: limit });
     if (signal) query = query.abortSignal(signal);
