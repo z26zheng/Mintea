@@ -1,0 +1,82 @@
+type Session = { access_token: string; user: { id: string } };
+
+export function createAuthSessionBoundary<S extends Session = Session>(sessionId: (value: S) => string | null = () => null) {
+  let session: S | null = null;
+  let scope = {};
+  let recovering = false;
+
+  function record(event: string, next: S | null) {
+    const sameReader = session?.user.id === next?.user.id;
+    const previousId = session ? sessionId(session) : null;
+    const nextId = next ? sessionId(next) : null;
+    const replaced = previousId && nextId && previousId !== nextId;
+    const refresh = event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED' || event === 'MFA_CHALLENGE_VERIFIED';
+    if (!sameReader || replaced || event === 'PASSWORD_RECOVERY' || event === 'SIGNED_OUT' ||
+      (!refresh && session?.access_token !== next?.access_token)) {
+      scope = {};
+      recovering = event === 'PASSWORD_RECOVERY';
+    }
+    session = next;
+    return scope;
+  }
+
+  return {
+    record,
+    snapshot: () => ({ session, scope, recovering }),
+    completeRecovery(expectedScope: object) {
+      if (scope === expectedScope) recovering = false;
+    },
+    async accessToken(expectedScope: object, read: () => Promise<S | null>): Promise<string | null> {
+      if (scope !== expectedScope || recovering) throw new Error('Your session changed. Try again.');
+      const stored = await read();
+      // The SDK gets its credentials from shared storage. It can see a new
+      // sign-in before this tab receives that session's notification.
+      if (scope !== expectedScope || recovering || stored?.access_token !== session?.access_token) {
+        throw new Error('Your session changed. Try again.');
+      }
+      return stored?.access_token ?? null;
+    },
+  };
+}
+
+/** Correlates local recovery records only. Supabase still verifies access and assurance. */
+export function recoverySessionId(session: Session, decodeBase64: (encoded: string) => string): string | null {
+  try {
+    const payload = session.access_token.split('.')[1];
+    if (!payload || payload.length > 16_384) return null;
+    const claims = JSON.parse(decodeBase64(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    return claims?.sub === session.user.id && typeof claims.session_id === 'string' ? claims.session_id : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createAuthCommandQueue(exclusive: <T>(command: () => Promise<T>) => Promise<T> = (command) => command()) {
+  let pending = Promise.resolve();
+  return function run<T>(command: () => Promise<T>) {
+    const result = pending.then(() => exclusive(command));
+    pending = result.then(() => {}, () => {});
+    return result;
+  };
+}
+
+type LocalStorage = { getItem(key: string): Promise<string | null>; removeItem(key: string): Promise<void> };
+
+export function storedAccessToken(serialized: string | null): string | null {
+  try {
+    const value = serialized && JSON.parse(serialized)?.access_token;
+    return typeof value === 'string' && value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A retryable auth error can leave a session on disk. Forget only the attempted session. */
+export async function forgetLocalSession(storage: LocalStorage, key: string, expectedToken: string | undefined) {
+  const token = storedAccessToken(await storage.getItem(key));
+  if (!token) return true;
+  if (token !== expectedToken) return false;
+  await storage.removeItem(key);
+  await storage.removeItem(`${key}-code-verifier`);
+  return storedAccessToken(await storage.getItem(key)) === null;
+}

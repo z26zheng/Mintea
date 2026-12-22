@@ -14,7 +14,6 @@ import {
   createAuthTask,
   familyInviteDestination,
   familyInviteFromFragment,
-  hasCompletedAuthReturn,
   nativeAccountReturnPath,
   normalizeAuthMode,
   normalizeInviteToken,
@@ -24,12 +23,14 @@ import {
   readAuthIntent,
   readAuthReturn,
   readAuthTaskIntent,
+  readRecoveryRecord,
   signedInDestination,
   signInDestinationHint,
   validateAuthEmail,
   validateAuthPassword,
   signInStatusCopy,
   signOutCurrentDevice,
+  webAuthCode,
 } from '../apps/mintea/lib/authFlow.ts';
 
 test('pasted authenticator codes retain leading zeroes and ignore separators before applying the input limit', () => {
@@ -74,6 +75,15 @@ test('password reset completion stays bound to the reader and waits for recovery
   assert.equal(completedPasswordReset(saved, undefined, 1, false), null);
 });
 
+test('a stored recovery continuation belongs to the exact session as well as the reader', () => {
+  const record = JSON.stringify({ userId: 'reader', sessionId: 'reset-session', expiresAt: 100, destination: '/review' });
+  assert.deepEqual(readRecoveryRecord(record, 'reader', 'reset-session', 99), { invite: null, destination: '/review' });
+  assert.deepEqual(readRecoveryRecord(record, 'reader', 'reset-session', 100), { invite: null, destination: null });
+  assert.equal(readRecoveryRecord(record, 'reader', 'new-sign-in', 99), null);
+  assert.equal(readRecoveryRecord(record, 'other-reader', 'reset-session', 99), null);
+  assert.equal(readRecoveryRecord(JSON.stringify({ userId: 'reader' }), 'reader', 'reset-session', 99), null);
+});
+
 test('account switching only suggests Google when the form offers it', () => {
   assert.deepEqual(signInStatusCopy('switch-account', true), {
     googleLabel: 'Choose a Google account',
@@ -113,6 +123,12 @@ test('sign out surfaces provider errors', async () => {
     () => signOutCurrentDevice(client),
     /Session could not end/,
   );
+});
+
+test('local sign-out can succeed after a provider error once the local credential is cleared', async () => {
+  const client = { auth: { signOut: async () => ({ error: { message: 'Offline' } }) } };
+  await signOutCurrentDevice(client, async () => true);
+  await assert.rejects(signOutCurrentDevice(client, async () => false), /Offline/);
 });
 
 const invite = 'a'.repeat(64);
@@ -333,15 +349,14 @@ test('OAuth, signup, and recovery redirect URLs contain only a flow and opaque a
   assert.equal(readAuthReturn(`${returnOrigin}/reports?flow=signup&code=sample`).hasCode, false);
 });
 
-test('a callback requires the SDK to consume a code before trusting a current session', () => {
-  const before = readAuthReturn(`${returnOrigin}/auth/callback?flow=oauth&code=sample`);
-  const expired = readAuthReturn(`${returnOrigin}/auth/callback?flow=oauth&error_code=otp_expired`);
-  const after = readAuthReturn(`${returnOrigin}/auth/callback?flow=oauth`);
-  assert.equal(hasCompletedAuthReturn(before, before), false);
-  assert.equal(hasCompletedAuthReturn(expired, after), false);
-  assert.equal(hasCompletedAuthReturn(before, expired), false);
-  assert.equal(hasCompletedAuthReturn(before, after), true);
-  assert.equal(hasCompletedAuthReturn(after, after), false);
+test('web auth accepts one PKCE code on the issued routes and refuses mixed credentials', () => {
+  assert.equal(webAuthCode(`${returnOrigin}/auth/callback?flow=oauth&code=sample`), 'sample');
+  assert.equal(webAuthCode(`${returnOrigin}/reset-password?code=sample`), 'sample');
+  for (const suffix of [
+    '/reports?code=sample', '/auth/callback?code=sample&code=', '/auth/callback?code=sample#error=expired',
+    '/auth/callback?code=sample#access_token=legacy', '/auth/callback#refresh_token=legacy',
+    '/auth/callback?code=sample#code=other', '/auth/callback#code=other', '/reset-password',
+  ]) assert.equal(webAuthCode(`${returnOrigin}${suffix}`), null);
 });
 
 test('auth return cleanup drops response parameters and leaves unrelated parameters intact', () => {

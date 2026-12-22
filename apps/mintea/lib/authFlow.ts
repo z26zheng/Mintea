@@ -62,9 +62,13 @@ export function signInStatusCopy(
  * Ends only this device's session. Account switching should not revoke active
  * sessions on the user's phone, tablet, or another browser.
  */
-export async function signOutCurrentDevice(client: MinteaClient): Promise<void> {
-  const { error } = await client.auth.signOut({ scope: 'local' });
-  if (error) throw new Error(error.message);
+export async function signOutCurrentDevice(client: MinteaClient, forgetLocal?: () => Promise<boolean>): Promise<void> {
+  try {
+    const { error } = await client.auth.signOut({ scope: 'local' });
+    if (error) throw new Error(error.message);
+  } catch (error) {
+    if (!await forgetLocal?.()) throw error;
+  }
 }
 
 export const MIN_PASSWORD_LENGTH = 8;
@@ -314,9 +318,18 @@ export function readAuthReturn(href: string): AuthReturn {
     flow,
     attempt: query.get('attempt'),
     hasCode: has('code'),
-    hasTokens: has('access_token') && has('refresh_token'),
+    hasTokens: has('access_token') || has('refresh_token'),
     hasError: has('error') || has('error_code') || has('error_description'),
   };
+}
+
+export function webAuthCode(href: string): string | null {
+  const info = readAuthReturn(href);
+  if (!info.hasCode || info.hasTokens || info.hasError) return null;
+  const url = new URL(href);
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  const codes = url.searchParams.getAll('code');
+  return codes.length === 1 && !new URLSearchParams(url.hash.slice(1)).has('code') ? codes[0] || null : null;
 }
 
 export function cleanAuthReturn(href: string): string {
@@ -329,18 +342,23 @@ export function cleanAuthReturn(href: string): string {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-export function hasCompletedAuthReturn(before: AuthReturn, after: AuthReturn): boolean {
-  // On web the SDK removes a successfully exchanged code, but leaves it in
-  // place when it cannot exchange it or the PKCE verifier is missing.
-  return !before.hasError && !after.hasError && (
-    (before.hasCode && !after.hasCode) ||
-    (before.hasTokens && !after.hasTokens)
-  );
-}
-
 export type AuthIntent = { flow: AuthFlow; attempt: string; invite: string; expiresAt: number };
 
 export type AuthTaskIntent = { flow: AuthFlow; attempt: string; path: AccountPath; expiresAt: number };
+
+export function readRecoveryRecord(raw: string | null, userId: string, sessionId: string | null, now: number) {
+  if (!raw || !sessionId) return null;
+  try {
+    const record: { userId?: unknown; sessionId?: unknown; expiresAt?: unknown; invite?: unknown; destination?: unknown } | null = JSON.parse(raw);
+    if (record?.userId !== userId || record.sessionId !== sessionId) return null;
+    const fresh = typeof record.expiresAt === 'number' && record.expiresAt > now;
+    const invite = fresh && typeof record.invite === 'string' ? normalizeInviteToken(record.invite) : null;
+    const destination = fresh && !invite && typeof record.destination === 'string' ? accountReturnPath(record.destination) : null;
+    return { invite, destination };
+  } catch {
+    return null;
+  }
+}
 
 export function readAuthTaskIntent(
   serialized: string | null,
