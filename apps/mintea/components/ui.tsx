@@ -25,6 +25,7 @@ import { formatMoney, type Cents } from '@mintea/core';
 import { cssInterop } from 'nativewind';
 
 import { useTheme } from '../lib/theme';
+import { segmentLabel, segmentSurface } from '../lib/segmentStyles';
 import { useMotionAllowed } from '../lib/useMotionAllowed';
 import { formSubmitProps } from '../lib/formKeyboard';
 
@@ -704,18 +705,10 @@ export function SegmentedControl<T extends string>({
             accessibilityLabel={option.label}
             accessibilityState={{ selected, disabled }}
             aria-pressed={selected}
-            className={`${columns === 1 ? 'w-full' : columns === 2 ? 'w-1/2' : 'flex-1'} min-h-11 min-w-11 justify-center rounded-lg items-center ${!columns && options.length >= 4 ? 'px-0.5 sm:px-1.5' : 'px-1.5'} py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300 ${
-              selected
-                ? 'bg-white shadow-sm dark:bg-ink-700'
-                : 'hover:bg-white/60 dark:hover:bg-ink-700/60'
-            }`}
+            className={`${columns === 1 ? 'w-full' : columns === 2 ? 'w-1/2' : 'flex-1'} min-h-11 min-w-11 justify-center rounded-lg items-center ${!columns && options.length >= 4 ? 'px-0.5 sm:px-1.5' : 'px-1.5'} py-2 ${segmentSurface(selected)}`}
           >
             <Text
-              className={`min-w-0 max-w-full text-center text-sm font-medium web:[overflow-wrap:anywhere] ${
-                selected
-                  ? 'text-ink-900 dark:text-ink-50'
-                  : 'text-ink-500 dark:text-ink-400'
-              }`}
+              className={`min-w-0 max-w-full text-center text-sm font-medium web:[overflow-wrap:anywhere] ${segmentLabel(selected)}`}
             >
               {option.label}
             </Text>

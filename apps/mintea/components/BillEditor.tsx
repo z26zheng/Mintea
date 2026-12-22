@@ -148,7 +148,7 @@ export function BillEditor({
         returnKeyType="next"
         submitBehavior="submit"
         onSubmitEditing={() => amountInput.current?.focus()}
-        placeholder="Rent, insurance, or a subscription"
+        placeholder={subscription ? 'Music or streaming' : 'Rent or insurance'}
         error={attempted && !name ? subscription ? 'Enter a subscription name.' : 'Enter a bill name.' : undefined}
       />
 

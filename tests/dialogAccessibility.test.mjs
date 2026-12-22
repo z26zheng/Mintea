@@ -443,7 +443,7 @@ test('merchant actions and transaction rule glyphs use the shared decorative ico
     'react-native': { Animated: { View: 'animated' } }, 'react-native-safe-area-context': {},
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' }, '@mintea/core': {},
     nativewind: { cssInterop: (component) => component }, '../lib/theme': {},
-    '../lib/useMotionAllowed': {}, '../lib/formKeyboard': {},
+    '../lib/useMotionAllowed': {}, '../lib/formKeyboard': {}, '../lib/segmentStyles': {},
   });
   const icon = DecorativeIcon({ name: 'search' });
   assert.equal(icon.props['aria-hidden'], true);

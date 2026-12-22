@@ -59,6 +59,7 @@ import { useBreakpoint } from '../../lib/breakpoints';
 import { inlineEscape } from '../../lib/useInlineFocus';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useTheme } from '../../lib/theme';
+import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
 import { ErrorNotice, Skeleton } from '../../components/ui';
 import { TransactionAmount } from '../../components/TransactionAmount';
@@ -928,13 +929,9 @@ export default function Transactions() {
           }}
           className={`min-h-11 items-center justify-center rounded-lg ${wrapScopes
             ? 'basis-[48%] grow px-1'
-            : 'flex-1 px-1.5 sm:min-w-[68px] sm:flex-initial sm:px-2.5'} ${FOCUS} ${CONTROL_FEEDBACK} ${state.scope === value
-            ? 'bg-white shadow-sm shadow-ink-900/10 dark:bg-ink-800'
-            : 'hover:bg-ink-100/70 dark:hover:bg-ink-800/65'}`}
+            : 'flex-1 px-1.5 sm:min-w-[68px] sm:flex-initial sm:px-2.5'} ${segmentSurface(state.scope === value)}`}
         >
-          <Text className={`text-center text-xs font-semibold sm:text-sm ${state.scope === value
-            ? 'text-mint-800 dark:text-mint-200'
-            : 'text-ink-600 dark:text-ink-300'}`}>
+          <Text className={`text-center text-xs font-semibold sm:text-sm ${segmentLabel(state.scope === value)}`}>
             {!layout.showFullScopeLabels && value === 'review' ? 'Review'
               : !layout.showFullScopeLabels && value === 'assigned' ? 'Assigned' : label}
           </Text>

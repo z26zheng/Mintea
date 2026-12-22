@@ -903,6 +903,7 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
     cadence: 'weekly', anchor_date: '2027-01-01', account_id: null, source_payment_id: null, evidence_ids: [], state: 'tracked' };
   const props = { initial, creating: true, accounts: [], today: '2026-12-21', visible: true, onSave: (draft) => saves.push(draft) };
   assert.match(view.render(props), /free trial.*12 months from the first scheduled charge.*\$529\.47.*53 scheduled charges.*January 1, 2027 – December 31, 2027/);
+  assert.equal(view.fields.get('Subscription name').placeholder, 'Music or streaming');
   assert.equal(view.fields.get(toggle).value, false);
   view.buttons.get('Show charge dates').onPress();
   assert.match(view.render(props), /Jan 2027.*1, 8, 15, 22, 29.*Dec 2027.*3, 10, 17, 24, 31/);
@@ -924,6 +925,7 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
   assert.deepEqual(saves, [{ ...initial, cadence: 'monthly', anchor_date: '2027-02-28', month_anchor_day: null, review_renewal: true }]);
   view.buttons.get('Bill').onPress();
   view.render(props);
+  assert.equal(view.fields.get('Bill name').placeholder, 'Rent or insurance');
   assert.equal(view.fields.has(toggle), false);
   view.buttons.get('Subscription').onPress();
   view.render(props);

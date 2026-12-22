@@ -1,0 +1,13 @@
+// Keep selection distinguishable from a pointer hovering over a second option.
+// Switch the high-contrast pair together. Only the hover fill needs a transition.
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset';
+const selectedSurface = `${focus} bg-mint-800 dark:bg-mint-200 shadow-sm focus-visible:ring-mint-200 dark:focus-visible:ring-mint-800`;
+const restingSurface = `${focus} hover:bg-white/70 active:bg-white dark:hover:bg-ink-700/70 dark:active:bg-ink-700 focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300 web:motion-safe:transition-colors web:motion-safe:duration-150`;
+
+export function segmentSurface(selected: boolean) {
+  return selected ? selectedSurface : restingSurface;
+}
+
+export function segmentLabel(selected: boolean) {
+  return selected ? 'text-white dark:text-mint-950' : 'text-ink-600 dark:text-ink-300';
+}

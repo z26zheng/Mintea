@@ -5,6 +5,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import * as presentation from '../apps/mintea/components/transactionPresentation.ts';
 import * as bulkPicker from '../apps/mintea/lib/bulkPicker.ts';
+import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 
 const coreRoot = new URL('../packages/core/src/', import.meta.url);
@@ -140,6 +141,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/bulkPicker': bulkPicker,
+    '../../lib/segmentStyles': segmentStyles,
     'expo-router': { useLocalSearchParams: () => params, useNavigation: () => navigation },
     '../../components/transactionPresentation': presentation,
     '../../components/LedgerFilters': {

@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as dates from '../packages/core/src/domain/dates.ts';
 import * as recurringBills from '../packages/core/src/domain/recurring.ts';
 import * as calendar from '../apps/mintea/components/billCalendarView.ts';
+import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as subscriptions from '../apps/mintea/components/subscriptionSavingsComparison.ts';
 
 const file = new URL('../apps/mintea/app/(tabs)/bills.tsx', import.meta.url);
@@ -63,6 +64,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     'react-native-safe-area-context': elements('SafeAreaView'),
     '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width }) },
+    '../../lib/segmentStyles': segmentStyles,
     '../../lib/billEstimateReview': {},
     '../../lib/recurringBills': { useRecurringBills: () => result },
     '../../lib/saveFile': { canSaveFiles },
@@ -129,6 +131,11 @@ test('the narrow Bills header places refresh with the title and preserves the la
     const refresh = page.find('Pressable', 'Refresh bills');
     assert.match(refresh.className, /\bh-11\b.*\bw-11\b/);
     assert.match(page.find('Pressable', 'Add subscription').className, /\bmin-h-11\b/);
+    assert.equal(page.find('DecorativeIcon', undefined)?.name, 'refresh');
+    assert.equal(page.all('DecorativeIcon').some(({ name }) => name === 'add'), false);
+    assert.equal(page.find('Pressable', 'Subscriptions')['aria-pressed'], true);
+    assert.match(page.find('Pressable', 'Subscriptions').className, /dark:bg-mint-200/);
+    assert.doesNotMatch(page.find('Pressable', 'Upcoming').className, /dark:bg-mint-200/);
     refresh.onPress();
     assert.equal(ui.retries, 1);
   }

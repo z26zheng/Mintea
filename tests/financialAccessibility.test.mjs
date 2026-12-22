@@ -8,6 +8,7 @@ import ts from 'typescript';
 
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { formSubmitProps } from '../apps/mintea/lib/formKeyboard.ts';
+import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import { movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 
 const require = createRequire(import.meta.url);
@@ -40,6 +41,7 @@ function loadComponent(file, additional = {}) {
     '@mintea/core': { formatMoney },
     nativewind: { cssInterop: (component) => component },
     '../lib/theme': theme,
+    '../lib/segmentStyles': segmentStyles,
     '../lib/useMotionAllowed': { useMotionAllowed: () => false },
     '../lib/formKeyboard': { formSubmitProps },
     ...additional,
@@ -145,6 +147,11 @@ test('amount inputs have distinct names and segments can wrap while retaining fo
   assert.match(control.props.children[0].props.className, /focus-visible:ring-inset/);
   assert.equal(control.props.children[0].props.accessibilityLabel, 'Scheduled payments');
   assert.equal(control.props.children[0].props['aria-pressed'], true);
+  assert.equal(control.props.children[1].props['aria-pressed'], false);
+  assert.match(control.props.children[0].props.className, /bg-mint-800 dark:bg-mint-200/);
+  assert.match(control.props.children[0].props.children.props.className, /text-white dark:text-mint-950/);
+  assert.doesNotMatch(control.props.children[1].props.className, /bg-mint-800|bg-mint-200/);
+  assert.match(control.props.children[1].props.className, /web:motion-safe:transition-colors/);
 });
 
 test('spending evidence names the actual entry, omits unsafe numbers and announces how many remain', () => {

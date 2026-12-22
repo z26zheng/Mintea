@@ -49,6 +49,7 @@ import { MissedBillReview, billReviewKey } from '../../components/MissedBillRevi
 import { SubscriptionReview } from '../../components/SubscriptionReview';
 import { subscriptionReviewQueue } from '../../components/subscriptionSavingsComparison';
 import { Button, Card, DecorativeIcon, ErrorNotice, Loading } from '../../components/ui';
+import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 
 const SURFACE = 'overflow-hidden rounded-[22px]';
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
@@ -580,8 +581,8 @@ export default function Bills() {
               <FamilyBillSchedules focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
               <Pressable ref={addTrigger} accessibilityRole="button" accessibilityLabel={addLabel} onPress={addBill}
                 disabled={!data || recurring.isError || recurring.isSaving || calendarPhase === 'saving'}
-                className={`min-h-11 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-xl bg-[#0A4937] px-3 hover:bg-mint-800 disabled:opacity-50 ${FOCUS}`}>
-                <DecorativeIcon name="add" size={19} color="#fff" />
+                className={`min-h-11 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-600 px-3 py-2.5 hover:bg-mint-700 active:bg-mint-800 disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${stackHeader ? 'grow' : ''} ${FOCUS}`}>
+                {!stackHeader ? <DecorativeIcon name="add" size={19} color="#fff" /> : null}
                 <Text className="min-w-0 shrink text-center text-sm font-semibold text-white web:[overflow-wrap:anywhere]">{addLabel}</Text>
               </Pressable>
               {!stackHeader ? refresh : null}
@@ -615,12 +616,10 @@ export default function Bills() {
                       if (value !== 'calendar' || mode !== 'calendar') setReturnSubscription(null);
                       setMode(value);
                     }}
-                    className={`min-h-11 min-w-11 max-w-full grow flex-row items-center justify-center gap-1.5 rounded-xl px-1 sm:grow-0 sm:px-4 ${wrapModes ? 'w-1/2' : ''} ${FOCUS} ${mode === value
-                      ? 'bg-white shadow-sm dark:bg-ink-800'
-                      : 'hover:bg-ink-100 dark:hover:bg-ink-800/70'}`}
+                    className={`min-h-11 min-w-11 max-w-full grow flex-row items-center justify-center gap-1.5 rounded-xl px-1 sm:grow-0 sm:px-4 ${wrapModes ? 'w-1/2' : ''} ${segmentSurface(mode === value)}`}
                   >
-                    {width >= 640 ? <DecorativeIcon name={icon} size={15} color={mode === value ? colors.accent : colors.textMuted} /> : null}
-                    <Text className="min-w-0 shrink text-center text-xs font-semibold text-ink-800 dark:text-ink-100 sm:text-sm">
+                    {width >= 640 ? <DecorativeIcon name={icon} size={15} color={mode === value ? colors.background : colors.textMuted} /> : null}
+                    <Text className={`min-w-0 shrink text-center text-xs font-semibold sm:text-sm ${segmentLabel(mode === value)}`}>
                       {value === 'upcoming' && width < 370 && !wrapModes ? 'Due' : label}
                     </Text>
                   </Pressable>
