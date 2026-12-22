@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -6,6 +6,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { PickerBackdrop, PickerModal } from '../PickerModal';
 import { useTheme } from '../../lib/theme';
+import { useInlineFocus } from '../../lib/useInlineFocus';
+import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import {
   DEFAULT_OVERVIEW, moveOverviewCard, overviewStorageKey, parseOverviewLayout, toggleOverviewCard,
   visibleOverviewCards, type OverviewCard, type OverviewLayout,
@@ -72,15 +74,49 @@ function LayoutEditor({ layout, close, save }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [announcement, setAnnouncement] = useState('');
+  const control = useInlineFocus();
+  const motion = useMotionAllowed(web, true);
+  const elements = useRef(new Map<OverviewCard, HTMLElement>());
+  const before = useRef(new Map<OverviewCard, number>());
+  // Measure the two rows that actually traded places. A second move can
+  // start from the first animation's current position, including at zoom.
+  useLayoutEffect(() => {
+    const animations: Animation[] = [];
+    if (motion) {
+      for (const [id, oldTop] of before.current) {
+        const element = elements.current.get(id);
+        if (!element?.animate) continue;
+        const distance = oldTop - element.getBoundingClientRect().top;
+        if (distance) animations.push(element.animate(
+          [{ transform: `translateY(${distance}px)` }, { transform: 'translateY(0)' }],
+          { duration: 170, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+        ));
+      }
+    }
+    before.current.clear();
+    return () => { for (const animation of animations) animation.cancel(); };
+  }, [draft, motion]);
   const visible = visibleOverviewCards(draft);
   const rows = [...visible, ...draft.order.filter((id) => draft.hidden.includes(id))];
   function move(id: OverviewCard, direction: -1 | 1) {
     const next = moveOverviewCard(draft, id, direction);
+    if (busy || next === draft) return;
+    const index = visibleOverviewCards(next).indexOf(id);
+    if (motion) {
+      for (const card of [id, visible[index]!]) {
+        const element = elements.current.get(card);
+        if (element) before.current.set(card, element.getBoundingClientRect().top);
+      }
+    }
+    // Keep moving in the same direction until the edge disables that button.
+    control.request(`${id}-${visible[index + direction] ? direction : -direction}`);
     setDraft(next);
-    setAnnouncement(`${CARDS[id].title} moved to position ${visibleOverviewCards(next).indexOf(id) + 1} of ${visible.length}.`);
+    setAnnouncement(`${CARDS[id].title} moved to position ${index + 1} of ${visible.length}.`);
   }
   function toggle(id: OverviewCard) {
     const next = toggleOverviewCard(draft, id);
+    if (busy || next === draft) return;
+    control.request(id);
     setDraft(next);
     setAnnouncement(`${CARDS[id].title} ${next.hidden.includes(id) ? 'hidden' : 'shown'}.`);
   }
@@ -115,7 +151,10 @@ function LayoutEditor({ layout, close, save }: {
               const last = !hidden && visible.length === 1;
               const { icon, title } = CARDS[id];
               return (
-                <View key={id}>
+                <View key={id} ref={web ? (node) => {
+                  if (node) elements.current.set(id, node as unknown as HTMLElement);
+                  else elements.current.delete(id);
+                } : undefined}>
                   {index === visible.length ? (
                     <Text accessibilityRole="header" aria-level={3} className="px-2 pb-2 pt-4 text-sm font-semibold text-ink-500 dark:text-ink-400">Hidden</Text>
                   ) : null}
@@ -125,17 +164,18 @@ function LayoutEditor({ layout, close, save }: {
                     {!hidden ? ([-1, 1] as const).map((direction) => {
                       const disabled = busy || !visible[index + direction];
                       return (
-                        <Pressable key={direction} accessibilityRole="button" accessibilityLabel={`Move ${title} ${direction < 0 ? 'up' : 'down'}`}
+                        <Pressable key={direction} ref={control.target<View>(`${id}-${direction}`)}
+                          accessibilityRole="button" accessibilityLabel={`Move ${title} ${direction < 0 ? 'up' : 'down'}`}
                           accessibilityState={{ disabled }} disabled={disabled} onPress={() => move(id, direction)}
                           className={`h-11 w-11 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${disabled ? 'opacity-25' : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}>
-                          <Ionicons name={direction === -1 ? 'arrow-up' : 'arrow-down'} size={18} color={colors.textMuted} />
+                          <Ionicons aria-hidden accessible={false} name={direction === -1 ? 'arrow-up' : 'arrow-down'} size={18} color={colors.textMuted} />
                         </Pressable>
                       );
                     }) : null}
-                    <Pressable accessibilityRole="button" accessibilityLabel={`${hidden ? 'Show' : 'Hide'} ${title}`}
+                    <Pressable ref={control.target<View>(id)} accessibilityRole="button" accessibilityLabel={`${hidden ? 'Show' : 'Hide'} ${title}`}
                       disabled={busy || last} accessibilityState={{ disabled: busy || last }} onPress={() => toggle(id)}
                       className={`h-11 w-11 items-center justify-center rounded-full hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 dark:hover:bg-ink-800 ${last ? 'opacity-30' : ''}`}>
-                      <Ionicons name={hidden ? 'add-circle-outline' : 'eye-off-outline'} size={20} color={hidden ? colors.accent : colors.textMuted} />
+                      <Ionicons aria-hidden accessible={false} name={hidden ? 'add-circle-outline' : 'eye-off-outline'} size={20} color={hidden ? colors.accent : colors.textMuted} />
                     </Pressable>
                   </View>
                 </View>

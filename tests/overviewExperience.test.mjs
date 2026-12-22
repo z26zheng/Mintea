@@ -44,7 +44,7 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
     const title = { focus: () => focus.push('web heading') };
     const { useOverviewLayout } = loadOverview('OverviewLayoutEditor.tsx', {
       react: {
-        useEffect() {}, useId: () => 'overview-editor-heading', useRef: (initial) => ({ current: initial }),
+        useEffect() {}, useLayoutEffect() {}, useId: () => 'overview-editor-heading', useRef: (initial) => ({ current: initial }),
         useState(initial) {
           const index = slot++;
           slots[index] ??= initial;
@@ -66,6 +66,8 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
       '../PickerModal': { PickerBackdrop: empty, PickerModal: (props) => { attached = props; return props.children; } },
       '../../lib/theme': { useTheme: () => ({ colors: {} }) },
       '../../lib/overviewLayout': overviewLayout,
+      '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: () => undefined }) },
+      '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
       '../ui': { Button: empty, IconButton: empty },
     }, { requestAnimationFrame: (callback) => { frame = callback; } });
     const read = () => { slot = 0; return useOverviewLayout('reader'); };
@@ -81,6 +83,103 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
     assert.deepEqual(focus, os === 'web' ? ['web heading'] : [[title, 'focus']]);
     attached.onRequestClose();
     assert.equal(read().editor, null);
+  }
+});
+
+test('reordering follows the enabled action on the same card, including either edge and visibility changes', () => {
+  for (const motion of [true, false]) {
+    const slots = [];
+    const effectQueue = [];
+    const layouts = [];
+    let cursor, top;
+    const buttons = new Map();
+    const animations = [];
+    const document = { visibilityState: 'visible', body: {}, activeElement: null };
+    const react = {
+      useId() { return 'overview-title'; },
+      useState(initial) {
+        const slot = cursor++;
+        if (!(slot in slots)) slots[slot] = initial;
+        return [slots[slot], (value) => { slots[slot] = value; }];
+      },
+      useRef(initial) {
+        const slot = cursor++;
+        return slots[slot] ??= { current: initial };
+      },
+      useEffect(fn) { effectQueue.push(fn); },
+      useLayoutEffect(fn, deps) {
+        const slot = cursor++;
+        const prev = slots[slot];
+        if (prev && prev.deps.every((dep, i) => Object.is(dep, deps[i]))) return;
+        layouts.push(() => { prev?.cleanup(); slots[slot] = { deps, cleanup: fn() }; });
+      },
+    };
+    const native = {
+      Platform: { OS: 'web' }, Text: pass, ScrollView: pass,
+      View({ ref, children }) {
+        if (ref) {
+          const y = top;
+          top += 64;
+          ref({ getBoundingClientRect: () => ({ top: y }), animate(keyframes, timing) {
+            const item = { keyframes, timing, canceled: false, cancel() { this.canceled = true; } };
+            animations.push(item);
+            return item;
+          } });
+        }
+        return children;
+      },
+      Pressable({ ref, accessibilityLabel, disabled, onPress }) {
+        buttons.set(accessibilityLabel, { disabled, onPress });
+        ref({ focus() {
+          assert.equal(disabled, false);
+          document.activeElement = accessibilityLabel;
+        } });
+        return null;
+      },
+    };
+    const inline = loadOverview('../../lib/useInlineFocus.ts', { react, 'react-native': native }, { document });
+    const { useOverviewLayout } = loadOverview('OverviewLayoutEditor.tsx', {
+      react, 'react-native': native,
+      '@react-native-async-storage/async-storage': { getItem: async () => null },
+      '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+      '../DialogFocusReturn': { DialogFocusReturn: empty },
+      '../PickerModal': { PickerBackdrop: empty, PickerModal: pass },
+      '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+      '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
+      '../../lib/useMotionAllowed': { useMotionAllowed: (web) => web && motion },
+      '../ui': { Button: empty, IconButton: empty },
+    });
+    function render() {
+      cursor = top = 0;
+      buttons.clear();
+      const state = useOverviewLayout('reader');
+      renderToStaticMarkup(state.editor);
+      layouts.splice(0).forEach((run) => run());
+      effectQueue.splice(0).forEach((run) => run());
+      return state;
+    }
+    function press(label, expected) {
+      const button = buttons.get(label);
+      assert.equal(button.disabled, false);
+      document.activeElement = label;
+      button.onPress();
+      document.activeElement = document.body;
+      render();
+      assert.equal(document.activeElement, expected);
+    }
+    slots[1] = { key: overviewLayout.overviewStorageKey('reader'), layout: overviewLayout.DEFAULT_OVERVIEW };
+    render().edit();
+    render();
+    press('Move Budget up', 'Move Budget down');
+    assert.equal(buttons.get('Move Budget up').disabled, true);
+    assert.deepEqual(animations.map((animation) => animation.keyframes[0].transform),
+      motion ? ['translateY(64px)', 'translateY(-64px)'] : []);
+    press('Move Budget down', 'Move Budget down');
+    assert.ok(animations.slice(0, 2).every(({ canceled }) => canceled));
+    press('Move Savings goal down', 'Move Savings goal up');
+    press('Hide Savings goal', 'Show Savings goal');
+    press('Show Savings goal', 'Hide Savings goal');
+    assert.ok(animations.every(({ canceled }) => canceled));
   }
 });
 
