@@ -105,8 +105,10 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
   }, [managed, monitor, state.cache]);
 
   useEffect(() => {
-    if (managed && Platform.OS === 'web') return linkTabRefresh(monitor, state.cache);
-  }, [managed, monitor, state.cache]);
+    // During same-reader token refresh the monitor pauses reads, while the
+    // listener can still queue hints until the new credential passes assurance.
+    if (queryViewer && Platform.OS === 'web') return linkTabRefresh(monitor);
+  }, [monitor, queryViewer]);
 
   const access = useMemo(() => ({ ...state, managed, monitor, transferSetup }), [state, managed, monitor, transferSetup]);
   return (

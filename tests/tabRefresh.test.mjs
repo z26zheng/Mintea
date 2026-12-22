@@ -12,7 +12,7 @@ async function setup(t, connect) {
     initialCache: cache,
     read: async () => {
       if (scope instanceof Error) throw scope;
-      return scope;
+      return typeof scope === 'function' ? scope() : scope;
     },
     replaceCache: () => new QueryClient({ mutationCache: createTabRefreshMutationCache() }),
   });
@@ -23,7 +23,7 @@ async function setup(t, connect) {
     close: () => { channel.closed = true; },
     closed: false,
   };
-  const disconnect = linkTabRefresh(monitor, cache, connect ?? (() => channel), 0);
+  const disconnect = linkTabRefresh(monitor, connect ?? (() => channel), 0);
   t.after(() => {
     disconnect();
     cache.clear();
@@ -70,10 +70,6 @@ test('a confirmed first account reaches another tab before the saving tab replac
     sender.sent.push(payload);
     receiver.receive(payload);
   };
-  const stopAccess = sender.monitor.subscribe(() => {
-    if (sender.monitor.getSnapshot().cache !== sender.cache) sender.disconnect();
-  });
-  t.after(stopAccess);
   let check;
   const stopQueries = sender.cache.getQueryCache().subscribe((event) => {
     if (event.type === 'updated' && event.action.type === 'invalidate') check = sender.monitor.verify();
@@ -87,13 +83,14 @@ test('a confirmed first account reaches another tab before the saving tab replac
       return accounts[0];
     },
     onSuccess: async () => {
+      assert.deepEqual(sender.sent, ['refresh']);
       await sender.cache.invalidateQueries();
       await check;
     },
   });
   await write.execute(undefined);
   assert.notEqual(sender.monitor.getSnapshot().cache, sender.cache);
-  assert.equal(sender.channel.closed, true);
+  assert.equal(sender.channel.closed, false);
   assert.deepEqual(sender.sent, ['refresh']);
   await wait(10);
   assert.notEqual(receiver.monitor.getSnapshot().cache, receiver.cache);
@@ -103,61 +100,112 @@ test('a confirmed first account reaches another tab before the saving tab replac
 });
 
 test('a save that finishes after a cache rotation refreshes the same viewer and other tabs', async (t) => {
-  for (const completesBeforeLink of [false, true]) {
-    const sender = await setup(t);
-    const receiver = await setup(t);
-    const ledger = ['transactions', 'fictional-reader'];
-    const draft = ['personal-plans', 'fictional-reader'];
-    const response = Promise.withResolvers();
-    const started = Promise.withResolvers();
-    let rows = ['old'];
-    const write = sender.cache.getMutationCache().build(sender.cache, {
-      mutationFn: async () => {
-        started.resolve();
-        return response.promise;
-      },
-      onSuccess: () => sender.cache.invalidateQueries(),
-    }).execute(undefined);
-    await started.promise;
-    sender.setScope('an unrelated account changed');
-    await sender.monitor.verify();
-    const current = sender.monitor.getSnapshot().cache;
-    assert.notEqual(current, sender.cache);
-    sender.disconnect();
+  const sender = await setup(t);
+  const receiver = await setup(t);
+  sender.channel.postMessage = (event) => {
+    sender.sent.push(event);
+    receiver.receive(event);
+  };
+  const ledger = ['transactions', 'fictional-reader'];
+  const draft = ['personal-plans', 'fictional-reader'];
+  const response = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let rows = ['old'];
+  const write = sender.cache.getMutationCache().build(sender.cache, {
+    mutationFn: async () => {
+      started.resolve();
+      return response.promise;
+    },
+    onSuccess: () => sender.cache.invalidateQueries(),
+  }).execute(undefined);
+  await started.promise;
+  sender.setScope('an unrelated account changed');
+  await sender.monitor.verify();
+  const current = sender.monitor.getSnapshot().cache;
+  assert.notEqual(current, sender.cache);
 
-    for (const cache of [current, receiver.cache]) {
-      cache.setQueryData(ledger, rows);
-      cache.setQueryData(draft, ['editing']);
-      const observer = new QueryObserver(cache, { queryKey: ledger, staleTime: Infinity, queryFn: async () => rows });
-      t.after(observer.subscribe(() => {}));
-    }
-
-    async function finishWrite() {
-      rows = ['updated'];
-      response.resolve('saved');
-      assert.equal(await write, 'saved');
-    }
-    if (completesBeforeLink) await finishWrite();
-    const published = [];
-    const disconnect = linkTabRefresh(sender.monitor, current, () => ({
-      close() {},
-      postMessage(message) {
-        published.push(message);
-        receiver.receive(message);
-      },
-    }), 0);
-    t.after(disconnect);
-    if (!completesBeforeLink) await finishWrite();
-    await wait(20);
-    assert.deepEqual(published, ['refresh']);
-    for (const cache of [current, receiver.cache]) {
-      assert.deepEqual(cache.getQueryData(ledger), ['updated']);
-      assert.equal(cache.getQueryState(draft).isInvalidated, false);
-      assert.deepEqual(cache.getQueryData(draft), ['editing']);
-    }
-    assert.equal(sender.monitor.getSnapshot().cache, current);
-    assert.deepEqual(receiver.sent, []);
+  for (const cache of [current, receiver.cache]) {
+    cache.setQueryData(ledger, rows);
+    cache.setQueryData(draft, ['editing']);
+    const observer = new QueryObserver(cache, { queryKey: ledger, staleTime: Infinity, queryFn: async () => rows });
+    t.after(observer.subscribe(() => {}));
   }
+
+  rows = ['updated'];
+  response.resolve('saved');
+  assert.equal(await write, 'saved');
+  await wait(20);
+  assert.deepEqual(sender.sent, ['refresh']);
+  for (const cache of [current, receiver.cache]) {
+    assert.deepEqual(cache.getQueryData(ledger), ['updated']);
+    assert.equal(cache.getQueryState(draft).isInvalidated, false);
+    assert.deepEqual(cache.getQueryData(draft), ['editing']);
+  }
+  assert.equal(sender.monitor.getSnapshot().cache, current);
+  assert.deepEqual(receiver.sent, []);
+
+  await current.getMutationCache().build(current, { mutationFn: async () => 'saved again' }).execute();
+  assert.deepEqual(sender.sent, ['refresh', 'refresh']);
+});
+
+test('a second save arriving during the recipient’s cache replacement refreshes the new cache', { timeout: 3000 }, async (t) => {
+  const sender = await setup(t);
+  const receiver = await setup(t);
+  const ledger = ['transactions'];
+  const firstCheck = Promise.withResolvers();
+  const secondCheck = Promise.withResolvers();
+  const firstStarted = Promise.withResolvers();
+  const secondStarted = Promise.withResolvers();
+  const secondQueued = Promise.withResolvers();
+  const refreshed = Promise.withResolvers();
+  let reads = 0;
+  let verifications = 0;
+  let transactions = [];
+
+  receiver.cache.setQueryData(ledger, []);
+  receiver.setScope(() => {
+    if (++reads === 1) {
+      firstStarted.resolve();
+      return firstCheck.promise;
+    }
+    secondStarted.resolve();
+    return secondCheck.promise;
+  });
+  const verifyAfterReturn = receiver.monitor.verifyAfterReturn;
+  receiver.monitor.verifyAfterReturn = (...args) => {
+    if (++verifications === 2) secondQueued.resolve();
+    return verifyAfterReturn(...args);
+  };
+  sender.channel.postMessage = (event) => {
+    sender.sent.push(event);
+    receiver.receive(event);
+  };
+  t.after(receiver.monitor.subscribe(() => {
+    const { cache } = receiver.monitor.getSnapshot();
+    if (cache === receiver.cache || cache.getQueryData(ledger)) return;
+    cache.setQueryData(ledger, []);
+    const observer = new QueryObserver(cache, { queryKey: ledger, staleTime: Infinity, queryFn: async () => transactions });
+    t.after(observer.subscribe(({ data }) => { if (data?.length) refreshed.resolve(data); }));
+  }));
+  const save = (mutationFn) => sender.cache.getMutationCache().build(sender.cache, { mutationFn }).execute();
+  await save(async () => 'first account saved');
+  await firstStarted.promise;
+  await save(async () => { transactions = ['posted after account']; });
+  await secondQueued.promise;
+  firstCheck.resolve('account added');
+  await secondStarted.promise;
+  assert.equal(receiver.channel.closed, false);
+  assert.equal(receiver.cache.getQueryState(ledger).isInvalidated, false);
+  const current = receiver.monitor.getSnapshot().cache;
+  assert.notEqual(current, receiver.cache);
+  assert.deepEqual(current.getQueryData(ledger), []);
+  assert.equal(current.getQueryState(ledger).isInvalidated, false);
+
+  secondCheck.resolve('account added');
+  assert.deepEqual(await refreshed.promise, transactions);
+  assert.equal(receiver.monitor.getSnapshot().cache, current);
+  assert.deepEqual(sender.sent, ['refresh', 'refresh']);
+  assert.deepEqual(receiver.sent, []);
 });
 
 test('retired saves cannot refresh a different auth monitor', async (t) => {
@@ -181,6 +229,29 @@ test('retired saves cannot refresh a different auth monitor', async (t) => {
   assert.equal(otherViewer.cache.getQueryState(ledger).isInvalidated, false);
   assert.deepEqual(otherViewer.sent, []);
   assert.deepEqual(sender.sent, []);
+});
+
+test('a queued read completing after sign-out does not refresh either reader’s cache', { timeout: 3000 }, async (t) => {
+  const retired = await setup(t);
+  const reading = Promise.withResolvers();
+  const result = Promise.withResolvers();
+  const ledger = ['transactions'];
+  retired.cache.setQueryData(ledger, ['old reader']);
+  retired.setScope(() => { reading.resolve(); return result.promise; });
+  retired.receive();
+  await reading.promise;
+  retired.monitor.pause();
+  retired.disconnect();
+
+  const replacement = await setup(t);
+  replacement.cache.setQueryData(ledger, ['new reader']);
+  result.resolve('retired reader');
+  await wait(10);
+  for (const tab of [retired, replacement]) {
+    assert.equal(tab.cache.getQueryState(ledger).isInvalidated, false);
+    assert.deepEqual(tab.sent, []);
+  }
+  assert.deepEqual(replacement.cache.getQueryData(ledger), ['new reader']);
 });
 
 test('a burst of changes refreshes visible server data once, preserves local plans, and never echoes', async (t) => {
@@ -301,7 +372,7 @@ test('without BroadcastChannel, a temporary storage pulse makes the other tab ve
   assert.deepEqual([...values], []);
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0], 'mintea:changes:v1');
-  assert.match(writes[0][1], /^refresh:[a-z0-9]+$/);
+  assert.equal(writes[0][1], 'refresh:');
   await wait(10);
   assert.deepEqual(receiver.cache.getQueryData(ledger), ['updated']);
   assert.deepEqual(receiver.cache.getQueryData(draft), ['editing']);
@@ -324,10 +395,14 @@ test('a blocked or disposed channel cannot break a local session', async (t) => 
     localStorage: { setItem() { throw new Error('Quota exceeded'); } },
     addEventListener() {}, removeEventListener() {},
   };
-  const unlink = linkTabRefresh(monitor, cache, () => connectTabRefreshChannel(full, unavailableBroadcast));
+  const unlink = linkTabRefresh(monitor, () => connectTabRefreshChannel(full, unavailableBroadcast));
   t.after(unlink);
   const write = cache.getMutationCache().build(cache, { mutationFn: async () => 'Saved' });
   assert.equal(await write.execute(undefined), 'Saved');
+  unlink();
+
+  const unlinkBlocked = linkTabRefresh(monitor, () => connectTabRefreshChannel(blocked, unavailableBroadcast), 0);
+  t.after(unlinkBlocked);
 
   const started = Promise.withResolvers();
   const response = Promise.withResolvers();
@@ -339,13 +414,9 @@ test('a blocked or disposed channel cannot break a local session', async (t) => 
   await monitor.verify();
   const current = monitor.getSnapshot().cache;
   assert.notEqual(current, cache);
-  unlink();
   current.setQueryData(['bills'], ['earlier bill']);
   response.resolve('Saved');
   await delayed;
-  const unlinkBlocked = linkTabRefresh(monitor, current,
-    () => connectTabRefreshChannel(blocked, unavailableBroadcast), 0);
-  t.after(unlinkBlocked);
   await wait(20);
   assert.equal(current.getQueryState(['bills']).isInvalidated, true);
 });

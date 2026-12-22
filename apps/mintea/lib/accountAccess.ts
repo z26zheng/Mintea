@@ -191,11 +191,11 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
   return {
     getSnapshot: () => state,
     verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
-    async verifyAfterReturn() {
+    async verifyAfterReturn({ repeatAfterRotation = false } = {}) {
       // An earlier query may have started before the editor saved the account.
       const priorRevision = state.revision;
       if (pending) await pending.result;
-      if (state.revision === priorRevision) await verify();
+      if (repeatAfterRotation || state.revision === priorRevision) await verify();
     },
     subscribe(listener: () => void) {
       listeners.add(listener);

@@ -12,16 +12,7 @@ type Browser = Pick<Window, 'localStorage' | 'addEventListener' | 'removeEventLi
 const signal = 'refresh';
 const channelName = 'mintea:changes:v1';
 const mutationOwners = new WeakMap<MutationCache, Monitor>();
-const relays = new WeakMap<Monitor, { cache: QueryClient; publish: () => void; queueRefresh: () => void }>();
-const pendingSuccesses = new WeakSet<Monitor>();
-
-function relayPendingSuccess(monitor: Monitor) {
-  const { cache, status } = monitor.getSnapshot();
-  const relay = relays.get(monitor);
-  if (status !== 'ready' || relay?.cache !== cache || !pendingSuccesses.delete(monitor)) return;
-  relay.publish();
-  relay.queueRefresh();
-}
+const relays = new WeakMap<Monitor, { publish: () => void; queueRefresh: () => void }>();
 
 export function createTabRefreshMutationCache() {
   const cache = new MutationCache({
@@ -29,16 +20,15 @@ export function createTabRefreshMutationCache() {
       if (mutation.meta?.shareChanges === false) return;
       const monitor = mutationOwners.get(cache);
       if (!monitor) return;
-      const current = monitor.getSnapshot().cache;
-      if (current.getMutationCache() === cache) {
-        // Publish before the mutation's own success handler can replace the cache.
-        relays.get(monitor)?.publish();
-      } else {
+      const relay = relays.get(monitor);
+      if (!relay) return;
+      // Publish before the mutation's own success handler can invalidate its cache.
+      relay.publish();
+      if (monitor.getSnapshot().cache.getMutationCache() !== cache) {
         // A different write can replace the cache while this save is in flight.
         // Its old success handler invalidates the retired cache, so the current
         // monitor must recheck access and refresh its own queries.
-        pendingSuccesses.add(monitor);
-        relayPendingSuccess(monitor);
+        relay.queueRefresh();
       }
     },
   });
@@ -62,8 +52,9 @@ export function connectTabRefreshChannel(browser: Browser = window, open: () => 
   const channel: Channel = {
     onmessage: null,
     postMessage() {
-      // A unique pulse also works if an interrupted tab left the key in storage.
-      storage.setItem(channelName, prefix + Math.random().toString(36).slice(2));
+      // A fixed, temporary marker also works if an interrupted tab left it behind.
+      storage.removeItem(channelName);
+      storage.setItem(channelName, prefix);
       storage.removeItem(channelName);
     },
     close() { browser.removeEventListener('storage', receive); },
@@ -79,7 +70,6 @@ export function connectTabRefreshChannel(browser: Browser = window, open: () => 
  */
 export function linkTabRefresh(
   monitor: Monitor,
-  cache: QueryClient,
   connect: () => Channel = connectTabRefreshChannel,
   delayMs = 180,
 ) {
@@ -92,12 +82,14 @@ export function linkTabRefresh(
   let queued = false;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const mutations = cache.getMutationCache();
-  // An in-flight mutation can outlive this listener. The weak key retains
-  // only the original monitor, which is replaced on an auth scope change.
-  mutationOwners.set(mutations, monitor);
+  function registerCache() {
+    // A save can finish on a retired cache. Map each cache to its original
+    // monitor, and register replacements before React renders.
+    mutationOwners.set(monitor.getSnapshot().cache.getMutationCache(), monitor);
+  }
+  registerCache();
   const publish = () => {
-    if (disposed || monitor.getSnapshot().cache !== cache) return;
+    if (disposed) return;
     try {
       channel?.postMessage(signal);
     } catch {
@@ -106,10 +98,9 @@ export function linkTabRefresh(
   };
   const flush = () => {
     if (!queued || disposed || timer !== undefined) return;
-    const state = monitor.getSnapshot();
-    // A hidden or disconnected tab waits for its next successful access
-    // check. A replacement cache loads the new scope from scratch.
-    if (state.cache !== cache || state.status !== 'ready') return;
+    const { cache, status } = monitor.getSnapshot();
+    // A hidden or disconnected tab waits for its next successful access check.
+    if (status !== 'ready') return;
     queued = false;
     void cache.invalidateQueries({
       predicate: ({ queryKey: [resource] }) =>
@@ -124,24 +115,24 @@ export function linkTabRefresh(
       if (disposed) return;
       // Coalesce messages and recheck access before asking mounted screens
       // to refetch. A successful check with an unchanged scope is silent.
-      await monitor.verifyAfterReturn();
+      // An older in-flight check may have missed this write even if it
+      // changes the cache. Verify again before refreshing the current scope.
+      await monitor.verifyAfterReturn({ repeatAfterRotation: true });
       if (latest !== timer) return;
       timer = undefined;
       flush();
     }, delayMs);
     timer = latest;
   };
-  const relay = { cache, publish, queueRefresh };
+  const relay = { publish, queueRefresh };
   relays.set(monitor, relay);
   const detachAccess = monitor.subscribe(() => {
-    relayPendingSuccess(monitor);
+    registerCache();
     flush();
   });
   if (channel) channel.onmessage = (event) => {
     if (event.data === signal) queueRefresh();
   };
-  relayPendingSuccess(monitor);
-
   return () => {
     if (disposed) return;
     disposed = true;
