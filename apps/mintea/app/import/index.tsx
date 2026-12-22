@@ -62,22 +62,23 @@ function Import() {
   const today = useReportingDate(profile.data?.timezone ?? 'UTC');
   const readerId = session?.user.id;
   const householdId = profile.data?.id === readerId ? profile.data?.household_id : undefined;
+  const profileUnavailable = profile.isError || profile.isPaused;
   const dismiss = useDismiss('/(tabs)/settings');
-  if (!readerId || !householdId || profile.isError) return (
+  if (!readerId || !householdId) return (
     <Screen scroll maxWidth="5xl">
       <ModalHeader title="Import transactions" onClose={dismiss} />
       <View className="px-4 py-5 md:px-7">
-        {profile.isError || profile.isPaused ? <ErrorNotice message="Could not verify your household for this import." onRetry={() => profile.refetch()} />
+        {profileUnavailable ? <ErrorNotice message="Could not verify your household for this import." onRetry={() => profile.refetch()} />
           : <Text className={detailText}>Checking your household…</Text>}
       </View>
     </Screen>
   );
   return <ImportWorkflow key={JSON.stringify([readerId, householdId])} client={client} readerId={readerId} householdId={householdId}
-    profilePaused={profile.isPaused} today={today} />;
+    profileUnavailable={profileUnavailable} retryProfile={() => profile.refetch()} today={today} />;
 }
 
-function ImportWorkflow({ client, readerId, householdId, today, profilePaused }: {
-  client: MinteaClient; readerId: string; householdId: string; today: string; profilePaused: boolean;
+function ImportWorkflow({ client, readerId, householdId, today, profileUnavailable, retryProfile }: {
+  client: MinteaClient; readerId: string; householdId: string; today: string; profileUnavailable: boolean; retryProfile: () => void;
 }) {
   const router = useRouter();
   const dismiss = useDismiss('/(tabs)/settings');
@@ -147,7 +148,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profilePaused }:
   const overlappingSources = selected ? [...mappings].flatMap(([sourceKey, progress]) =>
     sourceKey !== resolvedSourceValue && progress.destination.id === selected.id ? [sourceKey] : []) : [];
   const overlapKey = overlappingSources.length ? JSON.stringify([reviewKey, overlappingSources.sort()]) : null;
-  const canPreview = !profilePaused && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
+  const canPreview = !profileUnavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
     formatConfirmed && !limitExceeded && (!overlapKey || overlapKey === acknowledgedOverlap);
   const previousDestination = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue)?.destination;
   const reusableDestination = previousDestination && !selected ? importable.find((account) =>
@@ -328,6 +329,11 @@ function ImportWorkflow({ client, readerId, householdId, today, profilePaused }:
   return (
     <Screen scroll maxWidth="5xl">
       <ModalHeader title="Import transactions" onClose={dismiss} />
+      {profileUnavailable ? (
+        <View className="px-4 pt-5 md:px-7">
+          <ErrorNotice message="Could not verify your household for this import." onRetry={retryProfile} />
+        </View>
+      ) : null}
       {canPickCsvFiles ? (
         <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
           {error ? <ErrorNotice message={error} /> : null}
@@ -384,7 +390,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profilePaused }:
                       <SectionHeading title="Destination account" detail={selected ? `${selected.name} · ${selected.currency}` : 'Choose the account and currency for this statement.'} />
                     </View>
                   </View>
-                  {accounts.isPaused || profilePaused ? (
+                  {accounts.isPaused ? (
                     <Text className={detailText}>Connect to verify the destination account before previewing.</Text>
                   ) : accounts.isError || destinations.scopeChanged ? (
                     <Button label="Try loading accounts again" variant="secondary" onPress={() => accounts.refetch()} />
@@ -573,7 +579,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profilePaused }:
         {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}
         <CsvPurchaseOverlaps client={client} readerId={readerId} householdId={householdId} today={today}
           accounts={accounts.isSuccess && !accounts.isPaused ? importable : []}
-          suggestedAccountId={selected?.id} disabled={busy || !accounts.isSuccess || accounts.isPaused}
+          suggestedAccountId={selected?.id} disabled={busy || profileUnavailable || !accounts.isSuccess || accounts.isPaused}
           openTransaction={(id) => router.push({ pathname: '/transaction/[id]', params: { id } })} />
       </View>
       {canPickCsvFiles ? <AccountPicker

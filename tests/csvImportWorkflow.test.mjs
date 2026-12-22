@@ -20,13 +20,14 @@ const statement = [
 
 function workflow(accounts = [account]) {
   const file = new URL('../apps/mintea/app/import/index.tsx', import.meta.url);
-  const source = readFileSync(file, 'utf8') + '\nexport { ImportWorkflow };';
+  const source = readFileSync(file, 'utf8') + '\nexport { Import };';
   const { outputText } = ts.transpileModule(source, {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const slots = [];
   let cursor;
   const requests = [];
+  const profile = { isSuccess: true, data: { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' }, refetch() {} };
   const render = (type, props) => ({ type, props });
   let handlers;
   const react = {
@@ -45,14 +46,15 @@ function workflow(accounts = [account]) {
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
     'expo-router': { useRouter: () => ({}) },
     '@tanstack/react-query': {
-      useQuery: () => ({ isSuccess: true, data: accounts }),
+      useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : { isSuccess: true, data: accounts },
       useQueryClient: () => ({ invalidateQueries: async () => {} }),
       useMutation: (options) => {
         handlers = options;
         return { isPending: false, reset() {}, mutate: (request) => requests.push(request) };
       },
     },
-    '@mintea/core': { ...csv, ...manualAccounts, accountsQuery: () => ({}) },
+    '@mintea/core': { ...csv, ...manualAccounts, accountsQuery: () => ({ queryKey: ['accounts'] }),
+      profileQuery: () => ({ queryKey: ['profile'] }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/CsvColumnMapping': { CsvColumnMapping: 'CsvColumnMapping' },
     '../../components/CsvImportChecklist': { CsvImportChecklist: 'CsvImportChecklist' },
@@ -61,10 +63,10 @@ function workflow(accounts = [account]) {
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
       .map((name) => [name, name])),
-    '../../lib/auth': {},
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/csvImportChecklist': checklist,
     '../../lib/useDismiss': { useDismiss: () => () => {} },
-    '../../lib/useReportingDate': {},
+    '../../lib/useReportingDate': { useReportingDate: (zone) => zone === 'UTC' ? '2027-01-01' : '2026-12-31' },
     '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => ({ name: 'travel.csv', text: statement }) },
   };
   const exports = {};
@@ -78,22 +80,49 @@ function workflow(accounts = [account]) {
   }
   return {
     requests,
+    profile,
     async complete(result) {
       await handlers.onSuccess(result, requests.at(-1));
       handlers.onSettled();
     },
     show() {
       cursor = 0;
-      const nodes = elements(exports.ImportWorkflow({ client: {}, readerId: 'reader', householdId: 'home', today: '2026-12-21' }));
+      const route = exports.Import();
+      const nodes = elements(typeof route.type === 'function' ? route.type(route.props) : route);
       return {
         button: (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props,
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
           props.options.some((option) => option.value === value)).props,
-        accountPicker: nodes.find(({ type }) => type === 'AccountPicker').props,
+        accountPicker: nodes.find(({ type }) => type === 'AccountPicker')?.props,
+        overlaps: nodes.find(({ type }) => type === 'CsvPurchaseOverlaps')?.props,
+        error: nodes.find(({ type }) => type === 'ErrorNotice')?.props,
       };
     },
   };
 }
+
+test('a failed profile refresh preserves CSV mapping and blocks actions until retry succeeds', async () => {
+  const view = workflow();
+  const initial = view.show();
+  assert.equal(initial.overlaps.today, '2026-12-31');
+  await initial.button('Choose CSV file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().control('mdy').onChange('mdy');
+
+  Object.assign(view.profile, { isSuccess: false, isError: true });
+  const unavailable = view.show();
+  assert.equal(unavailable.control('mdy').value, 'mdy');
+  assert.equal(unavailable.overlaps.disabled, true);
+  assert.equal(unavailable.button('Preview import').disabled, true);
+  assert.match(unavailable.error.message, /verify your household/);
+  unavailable.button('Preview import').onPress();
+  assert.equal(view.requests.length, 0);
+
+  Object.assign(view.profile, { isSuccess: true, isError: false });
+  view.show().button('Preview import').onPress();
+  assert.equal(view.requests[0].input.rows[0].date, '2026-03-04');
+});
 
 test('CSV offers only available two-decimal ledgers, including linked accounts', () => {
   const bank = { ...account, id: 'linked', is_manual: false, plaid_item_id: 'institution' };

@@ -54,6 +54,8 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
   let timerId = 0;
   const timers = new Map();
   let viewer = { id: 'reader', household_id: 'household', timezone: 'UTC' };
+  const profile = { isSuccess: true, data: viewer, refetch: async () => { reads.push('profile'); } };
+  let reportingDay = day;
   const request = { variables: null, callbacks: null };
   const opened = [];
   const reads = [];
@@ -107,7 +109,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
-      useQuery: ({ queryKey: [key] }) => key === 'accounts' ? accountCatalog : { isSuccess: true, data: key === 'profile' ? viewer : [] },
+      useQuery: ({ queryKey: [key] }) => key === 'accounts' ? accountCatalog : key === 'profile' ? profile : { isSuccess: true, data: [] },
       useInfiniteQuery: (options) => { queryKey = options.queryKey; queryEnabled = options.enabled !== false; return page; },
       useQueryClient: () => ({ invalidateQueries: async () => {} }),
       useMutation: (callbacks) => ({ mutate: (variables) => {
@@ -116,7 +118,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
       } }),
     },
     '@mintea/core': { ...core, hydrateTransactions: (rows) => rows },
-    '../../lib/useReportingDate': { useReportingDate: () => day },
+    '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: viewer.id } } }) },
     '../../lib/routeModal': { useRouteModal: () => (route) => opened.push(route) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide }) },
@@ -126,7 +128,10 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '../../lib/bulkPicker': bulkPicker,
     'expo-router': { useLocalSearchParams: () => params, useNavigation: () => navigation },
     '../../components/transactionPresentation': presentation,
-    '../../components/LedgerFilters': { LEDGER_PERIODS: [{ value: 'all', label: 'Any time' }] },
+    '../../components/LedgerFilters': {
+      LedgerDateFilter: 'LedgerDateFilter',
+      LEDGER_PERIODS: [{ value: 'all', label: 'Any time' }, { value: 'YTD', label: 'This year' }],
+    },
   };
   const exports = {};
   new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)((path) => modules[path] ??
@@ -150,7 +155,8 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     list() { return this.find(({ type }) => type === 'SectionList'); },
     summary() { return this.find(({ props }) => props.testID === 'activity-result-summary'); },
     measure(width) { this.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } }); },
-    setViewer(id, household_id) { viewer = { ...viewer, id, household_id }; },
+    setViewer(id, household_id) { profile.data = viewer = { ...viewer, id, household_id }; },
+    setReportingDay(value) { reportingDay = value; },
     filters() { return queryKey[1]; },
     queryEnabled() { return queryEnabled; },
     page,
@@ -158,8 +164,40 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     opened,
     reads,
     accountCatalog,
+    profile,
   };
 }
+
+test('Activity waits for the household year before loading a relative range', async () => {
+  const screen = activityScreen();
+  const verifiedProfile = screen.profile.data;
+  Object.assign(screen.profile, { data: undefined, isSuccess: false });
+  screen.render();
+  assert.equal(screen.list().props.sections[0].title, 'December 21, 2026');
+
+  screen.find(({ props }) => props.testID === 'transaction-filters').props.onPress();
+  screen.render();
+  screen.find(({ props }) => props.testID === 'filter-chip-period').props.onPress();
+  screen.render();
+  screen.find(({ type }) => type === 'LedgerDateFilter').props.apply('YTD', null);
+  screen.render();
+  assert.equal(screen.queryEnabled(), false);
+  assert.equal(screen.list(), undefined);
+
+  screen.profile.isError = true;
+  screen.render();
+  assert.equal(screen.queryEnabled(), false);
+  const retry = screen.find(({ props }) => props.message === 'Could not load the reporting time zone.').props.onRetry;
+  await retry();
+  assert.deepEqual(screen.reads, ['profile']);
+
+  Object.assign(screen.profile, { data: verifiedProfile, isSuccess: true, isError: false });
+  screen.setReportingDay('2026-12-31');
+  screen.render();
+  assert.equal(screen.queryEnabled(), true);
+  assert.equal(screen.filters().startDate, '2026-01-01');
+  assert.equal(screen.filters().endDate, '2026-12-31');
+});
 
 test('Activity offers account setup only for a verified household without a transaction destination', () => {
   const screen = activityScreen();

@@ -46,6 +46,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1 } = {}) {
   let backAvailable = true;
   let mutationOptions;
   let refresh = Promise.resolve();
+  let reportingDay = '2026-12-21';
   const requests = [];
   const account = (id) => ({ id, household_id: 'household', owner_user_id: 'reader', name: id, currency: 'USD',
     visibility: 'private', type: 'depository', is_manual: true });
@@ -127,7 +128,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1 } = {}) {
     },
     '@mintea/core': { ...manualAccounts, profileQuery: () => ({ key: 'profile' }),
       accountsQuery: () => ({ key: 'accounts' }), tagsQuery: () => [], isValidIsoDate },
-    '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
+    '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader' }) },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/breakpoints': { BREAKPOINTS: { lg: 1024 } },
@@ -165,6 +166,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1 } = {}) {
   }
   return {
     render, commands, requests, catalog, profile,
+    setReportingDay(value) { reportingDay = value; },
     expireTimers() {
       for (const run of [...timed]) {
         timed.delete(run);
@@ -225,6 +227,26 @@ test('direct activity entry offers a usable next step only after confirming the 
   screen.profile.data.id = 'previous';
   assert.ok(screen.render()('ErrorNotice'));
   assert.equal(screen.guarded, false);
+});
+
+test('an edited activity draft keeps its reporting date through a year rollover and profile retry', () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  screen.setReportingDay('2026-12-31');
+  const form = screen.render();
+  form('Field', 'Amount (USD)').onChangeText('12.34');
+  form('Field', 'Description').onChangeText('Last purchase of the year');
+  assert.equal(screen.render()('BillDateInput').value, '2026-12-31');
+
+  screen.setReportingDay('2027-01-01');
+  Object.assign(screen.profile, { isSuccess: false, isError: true });
+  const unavailable = screen.render();
+  assert.equal(unavailable('BillDateInput').value, '2026-12-31');
+  unavailable('Header').onSave();
+  assert.equal(screen.requests.length, 0);
+
+  Object.assign(screen.profile, { isSuccess: true, isError: false });
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests[0].input.date, '2026-12-31');
 });
 
 test('changing the last eligible account does not silently retarget or erase a draft', () => {

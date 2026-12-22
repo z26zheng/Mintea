@@ -158,7 +158,7 @@ export function CsvPurchaseOverlaps({
           )}
           {search && results.isPaused ? <ErrorNotice message="Reconnect to check for overlaps." /> : null}
           {search && results.isError && !results.isPaused ? <ErrorNotice message="Could not verify overlaps for this account."
-            onRetry={() => { void results.refetch(); }} /> : null}
+            onRetry={disabled ? undefined : () => { void results.refetch(); }} /> : null}
           {search && results.isSuccess && !results.isFetching && !results.isPaused ? (
             <>
               {!results.data.pairs.length ? <Text accessibilityLiveRegion="polite" className={detail}>No reviewable purchase overlaps in these dates.</Text> : null}

@@ -119,7 +119,7 @@ function NewTransaction() {
   const householdId = profile.data?.household_id;
   const ownerId = profile.data?.id;
   const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
-  const today = profile.data ? householdDay : '';
+  const today = ownerId === queryViewer && profile.data?.timezone && profile.isSuccess ? householdDay : '';
 
   const [kind, setKind] = useState<ManualCaptureKind>('expense');
   const initialAccountId = useRef(typeof linkedAccountId === 'string' ? linkedAccountId : null).current;
@@ -128,6 +128,7 @@ function NewTransaction() {
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [dateOverride, setDateOverride] = useState<string | null>(null);
+  const [draftDay, setDraftDay] = useState<string | null>(null);
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
@@ -141,13 +142,18 @@ function NewTransaction() {
   const destinationTrigger = useRef<View>(null);
   const categoryTrigger = useRef<View>(null);
 
-  const date = dateOverride ?? today;
+  const date = dateOverride ?? draftDay ?? today;
   const isTransfer = kind === 'transfer';
   const entry = accounts.data && householdId && ownerId && ownerId === queryViewer
     ? manualActivityAccounts(accounts.data, householdId, ownerId) : null;
   const eligible = entry?.eligible ?? [];
   const dirty = Boolean(amount || description || notes || tagIds.length || category || kind !== 'expense'
     || accountId !== initialAccountId || destinationId !== null || (dateOverride !== null && dateOverride !== today));
+  // Keep the displayed date once a draft has begun, including across midnight.
+  useEffect(() => {
+    if (!dirty) setDraftDay(null);
+    else if (today) setDraftDay((current) => current ?? today);
+  }, [dirty, today]);
   const ownedManual = eligible.filter((account) =>
     account.owner_user_id === ownerId && account.is_manual && !account.plaid_item_id,
   );
@@ -366,12 +372,12 @@ function NewTransaction() {
               <BillDateInput label="Transaction date" value={date} today={today} min="1900-01-01" editable={!busy} onChange={(value) => {
                 if (!saving.current) setDateOverride(value);
               }} error={attempted && !validDate ? 'Enter a calendar date in 1900 or later.' : undefined} />
-              {dateOverride !== null && dateOverride !== today ? (
+              {today && date !== today ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Use today’s reporting date"
                   disabled={busy}
-                  onPress={() => setDateOverride(null)}
+                  onPress={() => { setDraftDay(today); setDateOverride(null); }}
                   className={`min-h-11 justify-center self-start rounded-lg px-2 ${FOCUS}`}
                 >
                   <Text className="text-sm font-semibold text-mint-700 dark:text-mint-300">Use today</Text>

@@ -27,6 +27,7 @@ import {
   applyReversibleLedgerBulkAction,
   canBulkChangeVisibility,
   categoryTreeQuery,
+  formatFullDate,
   formatTransactionDate,
   fromIsoDate,
   hydrateTransactions,
@@ -348,8 +349,8 @@ export default function Transactions() {
   const tags = useQuery(tagsQuery(client));
   const profile = useQuery(profileQuery(client));
   const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
-  const today = profile.data?.timezone ? householdDay : undefined;
   const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
+  const today = householdId && profile.data?.timezone && profile.isSuccess ? householdDay : undefined;
   const setup = online && householdId && session && accounts.data && accounts.isSuccess && profile.isSuccess &&
     !accounts.isFetching && !accounts.isPaused && !profile.isFetching && !profile.isPaused
     ? manualActivityAccounts(accounts.data, householdId, session.user.id).setup : null;
@@ -369,8 +370,10 @@ export default function Transactions() {
   }, [appliedSearch, savedAssociation]);
 
   const { minimum: minCents, maximum: maxCents } = parseLedgerAmountRange(state.amount, parseManualAccountAmount);
+  const waitsForCalendar = !today && !state.customRange && state.period !== 'all';
+  const calendarFailed = waitsForCalendar && (profile.isError || profile.isPaused);
   const dateRange = state.customRange ??
-    (state.period === 'all' ? null : resolveRange(state.period, { todayIso: today }));
+    (state.period !== 'all' && today ? resolveRange(state.period, { todayIso: today }) : null);
 
   const filters: TransactionFilters = {
     includeRowReferences: true,
@@ -395,15 +398,15 @@ export default function Transactions() {
   const query = transactionsQuery(client, filters);
   const page = useInfiniteQuery({
     ...query,
-    enabled: !invalidLink && !linkPending,
+    enabled: !invalidLink && !linkPending && !waitsForCalendar,
     ...(state.scope === 'assigned' || savedAssociation ? { staleTime: 0, refetchOnWindowFocus: 'always' as const } : {}),
   });
   const pageErrorCode = (page.error as (Error & { code?: string }) | null)?.code;
   const savedSearchNeedsReview = pageErrorCode === '40001' || pageErrorCode === '42501';
   // A transport failure while paging does not invalidate the verified pages.
-  const savedSearchFailed = Boolean(!linkPending && savedAssociation && page.isError &&
+  const savedSearchFailed = Boolean(!linkPending && !waitsForCalendar && savedAssociation && page.isError &&
     (!page.isFetchNextPageError || pageErrorCode));
-  const queryResult = invalidLink || linkPending || savedSearchFailed ? undefined : page.data?.pages;
+  const queryResult = invalidLink || linkPending || waitsForCalendar || savedSearchFailed ? undefined : page.data?.pages;
   const { transactions, overlappingSplits } = useMemo(() => {
     if (!queryResult) return { transactions: [], overlappingSplits: false };
     const byId = new Map<string, TransactionPage['transactions'][number]>();
@@ -432,7 +435,7 @@ export default function Transactions() {
   }, [accounts.data, categoryTree.data, merchants.data, queryResult, tags.data]);
   const sections = useMemo(() => ledgerDaySections(transactions, page.hasNextPage)
     .map((day) => ({ ...day, key: day.date, totals: overlappingSplits ? [] : day.totals,
-      title: formatTransactionDate(day.date, today ? fromIsoDate(today) : undefined) })),
+      title: today ? formatTransactionDate(day.date, fromIsoDate(today)) : formatFullDate(day.date) })),
   [overlappingSplits, page.hasNextPage, today, transactions]);
   const offlineMessage = ledgerOfflineMessage(online, page.isPaused, transactions.length > 0);
   const offline = offlineMessage !== null;
@@ -825,7 +828,7 @@ export default function Transactions() {
   const resultSummary = useMemo(() => summarizeResults && transactions.length ? ledgerResultSummary(transactions) : null,
     [summarizeResults, transactions]);
   const resultsIncomplete = page.hasNextPage || page.isFetchNextPageError;
-  const loadingLedger = (linkPending || page.isPending) && !offline && !invalidLink;
+  const loadingLedger = (linkPending || waitsForCalendar || page.isPending) && !calendarFailed && !offline && !invalidLink;
   const updatingLedger = !offline && !invalidLink && (loadingLedger || searchPending ||
     (page.isFetching && !page.isFetchingNextPage));
   const keepSummarySpace = updatingLedger && (searchPending || hasResultContext);
@@ -1098,7 +1101,7 @@ export default function Transactions() {
               : 'text-mint-900 dark:text-mint-100'}`}>
               {notice.message}
             </Text>
-            {notice.refresh && !invalidLink ? (
+            {notice.refresh && !invalidLink && !waitsForCalendar ? (
               <BulkButton label="Refresh" disabled={offline || page.isFetching}
                 onPress={() => {
                   setNotice(null);
@@ -1135,6 +1138,8 @@ export default function Transactions() {
               }} />
             </View>
           </View>
+        ) : calendarFailed ? (
+          <ErrorNotice message="Could not load the reporting time zone." onRetry={() => profile.refetch()} />
         ) : savedSearchFailed ? (
           <View className="gap-1">
             <ErrorNotice message={savedSearchNeedsReview ? 'This saved search changed or one of its filters is unavailable.'
@@ -1150,7 +1155,7 @@ export default function Transactions() {
               }} />
             </View>
           </View>
-        ) : !linkPending && !offline && page.isError && !page.isFetchNextPageError ? (
+        ) : !linkPending && !waitsForCalendar && !offline && page.isError && !page.isFetchNextPageError ? (
           <ErrorNotice message="Could not load transactions." onRetry={() => void page.refetch()} />
         ) : overlappingSplits && !offline ? (
           <ErrorNotice message="A split changed while loading transactions. Refresh to see updated totals."

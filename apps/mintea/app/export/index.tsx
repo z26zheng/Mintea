@@ -27,9 +27,10 @@ const periods: Array<{ value: Period; label: string }> = [
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600';
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
-function dateRange(period: Period, today: string, start: string, end: string): DateRange | undefined {
+function dateRange(period: Period, today: string | undefined, start: string, end: string): DateRange | undefined {
   if (period === 'all') return undefined;
   if (period === 'custom') return { start, end };
+  if (!today) throw new Error('Could not load the reporting time zone.');
   if (period !== '90D') return resolveRange(period, { todayIso: today });
   const from = new Date(`${today}T00:00:00Z`);
   from.setUTCDate(from.getUTCDate() - 89);
@@ -53,8 +54,9 @@ function Export() {
   const router = useRouter();
   const dismiss = useDismiss('/(tabs)/settings');
   const profile = useQuery({ ...profileQuery(client), enabled: canSaveFiles });
-  const reportingDate = useReportingDate(profile.data?.timezone ?? 'UTC');
-  const chooserToday = profile.data ? reportingDate : undefined;
+  const timeZone = profile.isSuccess ? profile.data?.timezone : undefined;
+  const reportingDate = useReportingDate(timeZone ?? 'UTC');
+  const chooserToday = timeZone ? reportingDate : undefined;
   const accounts = useQuery({
     queryKey: ['export-accounts'],
     queryFn: ({ signal }) => fetchActiveAccountsForExport(client, undefined, signal),
@@ -77,7 +79,7 @@ function Export() {
   const custom = dataSet === 'transactions' && period === 'custom';
   const datesInvalid = custom && (!isValidIsoDate(start) || !isValidIsoDate(end) || start > end);
   const calendarRequired = dataSet === 'transactions' && period !== 'all' && !custom;
-  const canPrepare = !datesInvalid && (!calendarRequired || profile.isSuccess) && (!accountId || !!account);
+  const canPrepare = !datesInvalid && (!calendarRequired || !!timeZone) && (!accountId || !!account);
 
   function startRead() {
     const controller = new AbortController();
@@ -92,11 +94,11 @@ function Export() {
   const prepare = useMutation({
     meta: { shareChanges: false },
     mutationFn: async (signal: AbortSignal): Promise<PreparedExport> => {
-      const today = toIsoDateInTimeZone(new Date(), profile.data?.timezone ?? 'UTC');
+      const today = timeZone ? toIsoDateInTimeZone(new Date(), timeZone) : undefined;
       const scope = account ? `${account.name} · ${account.currency}` : 'All accessible accounts';
       // Keep private account names out of filenames and share-sheet previews.
       const suffix = account ? '-single-account' : '';
-      const filename = safeFileName(`mintea-${dataSet}${suffix}-${today}`, 'csv');
+      const filename = safeFileName(`mintea-${dataSet}${suffix}${today ? `-${today}` : ''}`, 'csv');
       if (dataSet === 'accounts') {
         const rows = await fetchAccountsForExport(client, accountId ?? undefined, signal);
         return {
@@ -232,7 +234,9 @@ function Export() {
                       </View>
                     ) : null}
                     {datesInvalid ? <Text className={muted}>Enter both dates as YYYY-MM-DD, with the start on or before the end.</Text> : null}
-                    {calendarRequired && profile.isError ? <ErrorNotice message="Could not load the reporting time zone." onRetry={() => profile.refetch()} /> : null}
+                    {calendarRequired && !timeZone ? (profile.isError || profile.isPaused
+                      ? <ErrorNotice message="Could not load the reporting time zone." onRetry={() => profile.refetch()} />
+                      : <Text accessibilityLiveRegion="polite" className={muted}>Loading the reporting time zone…</Text>) : null}
                   </View>
                 ) : null}
                 {preview ? null : <Button label="Preview CSV" onPress={previewFile} loading={prepare.isPending} disabled={!canPrepare || busy} />}
