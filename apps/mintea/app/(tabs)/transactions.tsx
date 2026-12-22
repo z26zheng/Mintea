@@ -967,7 +967,7 @@ export default function Transactions() {
           <View testID="transaction-search-toolbar"
             className={`min-w-0 gap-2 ${layout.stackSearchControls ? '' : 'flex-row items-center'} ${layout.inlineScopes ? 'flex-1' : ''}`}>
             <View className={`min-h-11 min-w-0 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 focus-within:border-mint-500 dark:border-ink-800 dark:bg-ink-900 ${layout.stackSearchControls ? '' : 'flex-1'}`}>
-              <Ionicons name="search-outline" size={18} color={colors.textMuted} accessible={false} />
+              <Ionicons aria-hidden name="search-outline" size={18} color={colors.textMuted} accessible={false} />
               <TextInput
                 ref={searchField}
                 accessibilityLabel="Search transactions"
@@ -1305,7 +1305,7 @@ export default function Transactions() {
               ) : (
                 <View className="items-center gap-2 p-6 pt-12">
                   <View className="h-11 w-11 items-center justify-center rounded-xl bg-mint-100 dark:bg-mint-950">
-                    <Ionicons name={state.scope === 'assigned' ? 'person-circle-outline'
+                    <Ionicons aria-hidden accessible={false} name={state.scope === 'assigned' ? 'person-circle-outline'
                       : state.scope === 'review' ? 'checkmark-done' : state.scope === 'hidden' ? 'eye-off-outline' : 'receipt-outline'} size={21} color={colors.accent} />
                   </View>
                   <Text accessibilityRole="header" aria-level={2} className="text-center text-lg font-semibold text-ink-900 dark:text-ink-50">

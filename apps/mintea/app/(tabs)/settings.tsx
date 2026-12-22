@@ -167,7 +167,7 @@ function SettingsWorkspace() {
   const listProps = isWeb ? { role: 'listbox' as unknown as ViewProps['role'], 'aria-label': 'Matching settings' } : {};
   const search = (
     <View className="min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-200 bg-white pl-3 dark:border-ink-700 dark:bg-ink-900">
-      <Ionicons name="search-outline" size={17} color={colors.textMuted} accessible={false} />
+      <Ionicons aria-hidden name="search-outline" size={17} color={colors.textMuted} accessible={false} />
       <TextInput ref={input} nativeID="settings-search-input" inputMode="search" accessibilityLabel="Search settings" placeholder="Search settings"
         placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} editable={!busy}
         autoCorrect={false} autoComplete="off" autoCapitalize="none" returnKeyType="search" maxLength={100}

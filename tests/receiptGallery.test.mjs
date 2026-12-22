@@ -127,11 +127,26 @@ function gallery({ initiallyAdding = false, read, prepare = async () => ({}), do
       const preview = elements.find(({ type }) => type.name === 'Preview');
       if (preview) elements.push(...renderedElements(preview.type(preview.props)));
       effects.forEach((effect) => effect());
-      return (type, label) => elements.find((element) => element.type === type &&
-        (label === undefined || element.props.label === label))?.props;
+      return (type, label, occurrence = 0) => elements.filter((element) => element.type === type &&
+        (label === undefined || element.props.label === label))[occurrence]?.props;
     },
   };
 }
+
+test('receipt actions identify each item even with two identical descriptions and unfinished removal', () => {
+  const items = ['first', 'second', 'third'].map((id, index) => ({
+    id, description: index === 2 ? null : 'Parking', content_type: 'image/jpeg',
+    created_at: '2026-12-20', size_bytes: 1452, state: index === 2 ? 'deleting' : 'available',
+  }));
+  const view = gallery({ items });
+  view.connect();
+  const get = view.render();
+  assert.equal(get('Button', 'Open', 0).accessibilityLabel, 'Open receipt 1 of 3, Parking');
+  assert.equal(get('Button', 'Open', 1).accessibilityLabel, 'Open receipt 2 of 3, Parking');
+  assert.equal(get('Button', 'Edit description', 1).accessibilityLabel, 'Edit description for receipt 2 of 3, Parking');
+  assert.equal(get('Button', 'Remove', 0).accessibilityLabel, 'Remove receipt 1 of 3, Parking');
+  assert.equal(get('Button', 'Finish removal').accessibilityLabel, 'Finish removal of receipt 3 of 3, JPEG');
+});
 
 test('preview failures leave an authenticated save action for the receipt the user opened', async () => {
   const items = ['first', 'second'].map((id) => ({ id, description: null, content_type: 'image/jpeg', state: 'available',

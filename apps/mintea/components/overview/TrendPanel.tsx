@@ -161,7 +161,7 @@ export function TrendPanel({
     <Pressable accessibilityRole="button" onPress={openCashFlow}
       className={`min-h-11 flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
       <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">View this period in Reports</Text>
-      <Ionicons name="arrow-forward" color={colors.accent} size={15} accessible={false} />
+      <Ionicons aria-hidden name="arrow-forward" color={colors.accent} size={15} accessible={false} />
     </Pressable>
   ) : null;
   const comparison = metric === 'cashFlow' ? (
@@ -269,7 +269,7 @@ export function TrendPanel({
         <Pressable accessibilityRole="button" onPress={addHistory}
           className={`mx-4 min-h-11 flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
           <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Add earlier balances</Text>
-          <Ionicons name="arrow-forward" color={colors.accent} size={15} accessible={false} />
+          <Ionicons aria-hidden name="arrow-forward" color={colors.accent} size={15} accessible={false} />
         </Pressable>
       ) : null}
       {!balancesStale && total === null && cashFlowAction ? <View className="px-4">{cashFlowAction}</View> : null}

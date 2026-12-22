@@ -97,7 +97,7 @@ export function FamilyReviewAssignment({ client, transactionId, readerId, disabl
       <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <View className="min-w-[100px] flex-1">
           <View className="flex-row items-center gap-1.5">
-            <Ionicons name="person-circle-outline" size={17} color={colors.accent} accessible={false} />
+            <Ionicons aria-hidden name="person-circle-outline" size={17} color={colors.accent} accessible={false} />
             <Text className="min-w-0 flex-1 text-sm font-semibold text-ink-900 dark:text-ink-50">Review assignment</Text>
           </View>
           <Text accessibilityLiveRegion="polite" className={muted}>{!assigned ? 'Unassigned'

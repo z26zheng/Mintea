@@ -45,7 +45,7 @@ function ExposureRow({ item, currency, detail, color, expanded, open }: {
         <View className="flex-row items-center gap-2 self-start">
           <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">{formatHoldingMoney(item.cents, currency)}</Text>
           {item.cents > 0 ? <Text className="min-w-[43px] text-right text-xs tabular-nums text-ink-600 dark:text-ink-400">{ratioLabel(item.ratio)}</Text> : null}
-          {hasPositions ? <Ionicons accessible={false} name={expanded ? 'chevron-up' : expanded === false ? 'chevron-down' : 'chevron-forward'}
+          {hasPositions ? <Ionicons aria-hidden accessible={false} name={expanded ? 'chevron-up' : expanded === false ? 'chevron-down' : 'chevron-forward'}
             size={15} color={colors.textMuted} /> : null}
         </View>
       </View>

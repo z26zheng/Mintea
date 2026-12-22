@@ -33,7 +33,7 @@ export function CancellationChannelInstructions({ channel }: { channel: Cancella
             },
           })}>
           <Text className="shrink text-sm font-semibold text-mint-800 dark:text-mint-300">Open {channel} subscriptions</Text>
-          <Ionicons name="open-outline" size={16} color={colors.accent} accessible={false} />
+          <Ionicons aria-hidden name="open-outline" size={16} color={colors.accent} accessible={false} />
         </Pressable>
       ) : null}
       {failedLink === channel ? <ErrorNotice message="Couldn’t open the store. Follow the steps above to find your subscription." /> : null}
@@ -83,7 +83,7 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
           <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: confirmed, disabled: busy || stale }}
             disabled={busy || stale} aria-checked={confirmed} onPress={() => setConfirmation(confirmed ? null : confirmationKey)}
             className="min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-200 p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-800">
-            <Ionicons name={confirmed ? 'checkbox' : 'square-outline'} size={19} color={colors.accent} accessible={false} />
+            <Ionicons aria-hidden name={confirmed ? 'checkbox' : 'square-outline'} size={19} color={colors.accent} accessible={false} />
             <Text className="min-w-0 flex-1 text-sm text-ink-800 dark:text-ink-200">
               The provider or app store confirmed the cancellation and effective date.
             </Text>

@@ -29,7 +29,8 @@ export function ActivityGlyph({ name, category, compact = false }: { name: strin
   const label = category.trim().toLocaleLowerCase('en-US');
   const glyph = glyphs.find(([pattern]) => pattern.test(label));
   return (
-    <View className={`${compact ? 'h-9 w-9' : 'h-10 w-10'} shrink-0 items-center justify-center rounded-full ${glyph?.[2] ?? 'bg-ink-100 dark:bg-ink-800'}`}>
+    <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      className={`${compact ? 'h-9 w-9' : 'h-10 w-10'} shrink-0 items-center justify-center rounded-full ${glyph?.[2] ?? 'bg-ink-100 dark:bg-ink-800'}`}>
       {glyph ? <Ionicons name={glyph[1]} size={compact ? 18 : 20} color={isDark ? glyph[4] : glyph[3]} accessible={false} />
         : <Text style={{ color: colors.textMuted }} className="text-base font-semibold">{Array.from(name.trim())[0]?.toUpperCase() ?? '•'}</Text>}
     </View>

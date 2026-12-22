@@ -73,7 +73,7 @@ function ReturnConfirmation({ caption, checked, disabled, onPress }: {
   return (
     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked, disabled }} aria-checked={checked}
       disabled={disabled} className={`min-h-11 flex-row items-center gap-2 rounded-lg ${focus}`} onPress={onPress}>
-      <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={21} color={colors.accent} accessible={false} />
+      <Ionicons aria-hidden name={checked ? 'checkbox' : 'square-outline'} size={21} color={colors.accent} accessible={false} />
       <Text className="flex-1 text-sm font-medium leading-5 text-ink-900 dark:text-ink-100">{caption}</Text>
     </Pressable>
   );
@@ -509,7 +509,7 @@ export function InvestmentReturn({ client, viewer, account, today, visible, clos
                         <Text className="min-w-0 flex-1 text-sm font-semibold text-mint-800 dark:text-mint-200">
                           {activeBenchmark ? 'Close benchmark comparison' : 'Compare a benchmark'}
                         </Text>
-                        <Ionicons name={activeBenchmark ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} />
+                        <Ionicons aria-hidden name={activeBenchmark ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} />
                       </Pressable>
                       {activeBenchmark ? <BenchmarkComparison draft={activeBenchmark} currency={account.currency} period={period}
                         accountBasisPoints={timeWeighted.basisPoints}

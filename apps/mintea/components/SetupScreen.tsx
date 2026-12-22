@@ -33,7 +33,7 @@ function DeveloperSetup() {
         className={`min-h-11 flex-row items-center gap-2 self-start rounded-lg px-2 ${focus}`}
       >
         <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Developer setup</Text>
-        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} color={colors.accent} size={16} accessible={false} />
+        <Ionicons aria-hidden name={expanded ? 'chevron-up' : 'chevron-down'} color={colors.accent} size={16} accessible={false} />
       </Pressable>
       {expanded ? (
         <View className="gap-4 rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-800 dark:bg-ink-900">
@@ -80,11 +80,11 @@ export function SetupScreen() {
                   className={`min-h-[54px] flex-row items-center justify-center gap-3 rounded-2xl bg-mint-700 px-5 py-3 hover:bg-mint-800 active:bg-mint-900 dark:bg-mint-300 dark:hover:bg-mint-200 sm:self-start ${focus}`}
                 >
                   <Text className="text-center text-base font-semibold text-white dark:text-mint-950">Open interactive demo</Text>
-                  <Ionicons name="arrow-forward" size={18} color={isDark ? colors.background : colors.surface} accessible={false} />
+                  <Ionicons aria-hidden name="arrow-forward" size={18} color={isDark ? colors.background : colors.surface} accessible={false} />
                 </Pressable>
               </Link>
               <View className="max-w-sm flex-row items-start gap-2">
-                <Ionicons name="lock-closed-outline" size={16} color={colors.textMuted} accessible={false} />
+                <Ionicons aria-hidden name="lock-closed-outline" size={16} color={colors.textMuted} accessible={false} />
                 <Text className="min-w-0 flex-1 text-sm leading-5 text-ink-600 dark:text-ink-300">
                   Fictional data. No sign-in or bank connection. Demo changes are discarded on exit.
                 </Text>

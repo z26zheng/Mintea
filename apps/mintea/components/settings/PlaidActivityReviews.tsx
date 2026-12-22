@@ -89,7 +89,7 @@ function ReviewCard({ review, detected, request, changed, fallback }: {
         </View>
         <View className={`max-w-full flex-row items-center gap-1.5 rounded-full px-2.5 py-1 ${needsAttention
           ? 'bg-amber-50 dark:bg-amber-950' : 'bg-mint-50 dark:bg-mint-950'}`}>
-          <Ionicons accessible={false} name={returned ? 'refresh-outline' : needsAttention ? 'time-outline' : 'checkmark-circle'}
+          <Ionicons aria-hidden accessible={false} name={returned ? 'refresh-outline' : needsAttention ? 'time-outline' : 'checkmark-circle'}
             size={15} color={needsAttention ? isDark ? '#FCD34D' : '#92400E' : colors.accent} />
           <Text ref={stateLabel} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite"
             className={`min-w-0 shrink text-xs font-semibold ${needsAttention

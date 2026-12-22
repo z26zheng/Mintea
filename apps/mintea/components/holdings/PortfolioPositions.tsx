@@ -45,7 +45,7 @@ function Position({ row, totalCents, initiallyOpen, onEdit, onHistory, onLots }:
             <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">{age === null ? 'Value unavailable' : formatHoldingMoney(row.valueCents, row.currency)}</Text>
             {age !== null && totalCents > 0 ? <Text className={muted}>{ratioLabel(row.valueCents / totalCents)} of entered value</Text> : null}
           </View>
-          <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} />
+          <Ionicons aria-hidden accessible={false} name={open ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} />
         </Pressable>
         {onEdit ? <IconButton name="pencil-outline" label={`Edit ${row.name}`} onPress={onEdit} /> : null}
       </View>

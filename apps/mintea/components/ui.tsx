@@ -358,6 +358,7 @@ export function Money({
 
 export function Button({
   label,
+  accessibilityLabel = label,
   onPress,
   variant = 'primary',
   disabled = false,
@@ -367,6 +368,7 @@ export function Button({
   ref,
 }: {
   label: string;
+  accessibilityLabel?: string;
   onPress: (event: GestureResponderEvent) => void;
   ref?: Ref<View>;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
@@ -400,7 +402,7 @@ export function Button({
     <Pressable
       ref={ref}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: isInactive, busy: loading, ...(expanded == null ? {} : { expanded }) }}
       aria-expanded={expanded}
       aria-busy={loading}

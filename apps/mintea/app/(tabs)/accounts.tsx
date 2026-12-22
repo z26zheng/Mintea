@@ -302,7 +302,7 @@ export default function Accounts() {
                     {canGroup ? <Pressable accessibilityRole="button" accessibilityState={{ selected: byBank }} aria-pressed={byBank}
                       onPress={() => setGroupByBank((group) => !group)}
                       className="min-h-11 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800">
-                      <Ionicons name={byBank ? 'checkbox' : 'square-outline'} size={17} color={byBank ? colors.accent : colors.textMuted} accessible={false} />
+                      <Ionicons aria-hidden name={byBank ? 'checkbox' : 'square-outline'} size={17} color={byBank ? colors.accent : colors.textMuted} accessible={false} />
                       <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">Group by bank</Text>
                     </Pressable> : null}
                     {zeros ? (
@@ -367,7 +367,7 @@ export default function Accounts() {
                     ? { pathname: '/holdings', params: combined ? {} : { currency } } : route as Href, event.currentTarget, () => heading.current)}>
                     <IconBadge tone="neutral" size={36} name={icon as keyof typeof Ionicons.glyphMap} />
                     <Text className="flex-1 text-sm font-medium text-ink-900 dark:text-ink-100">{label}</Text>
-                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                    <Ionicons aria-hidden accessible={false} name="chevron-forward" size={16} color={colors.textMuted} />
                   </Row>
                 ))}
               </Card>

@@ -120,7 +120,7 @@ function LayoutEditor({ layout, close, save }: {
                     <Text accessibilityRole="header" aria-level={3} className="px-2 pb-2 pt-4 text-sm font-semibold text-ink-500 dark:text-ink-400">Hidden</Text>
                   ) : null}
                   <View className="min-h-[60px] flex-row items-center border-t border-ink-100 pl-2 dark:border-ink-800">
-                    <Ionicons accessible={false} name={icon} color={hidden ? colors.textMuted : colors.accent} size={18} />
+                    <Ionicons aria-hidden accessible={false} name={icon} color={hidden ? colors.textMuted : colors.accent} size={18} />
                     <Text className={`ml-2 min-w-0 flex-1 text-sm font-medium ${hidden ? 'text-ink-500 dark:text-ink-400' : 'text-ink-900 dark:text-ink-50'}`}>{title}</Text>
                     {!hidden ? ([-1, 1] as const).map((direction) => {
                       const disabled = busy || !visible[index + direction];

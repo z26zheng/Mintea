@@ -71,7 +71,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                 </Pressable>
               </View>
               <View className="min-h-12 flex-row items-center gap-2 rounded-xl border border-ink-200 bg-ink-50 px-2.5 dark:border-ink-700 dark:bg-ink-950">
-                <Ionicons name="search-outline" size={19} color={colors.accent} accessible={false} />
+                <Ionicons aria-hidden name="search-outline" size={19} color={colors.accent} accessible={false} />
                 <TextInput ref={field} accessibilityLabel="Find pages and tasks" placeholder="Find pages and tasks"
                   placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} maxLength={100}
                   autoComplete="off" autoCorrect={false} spellCheck={false} autoCapitalize="none"

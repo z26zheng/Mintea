@@ -40,7 +40,7 @@ export function BudgetCategoryPicker({
           {results.map(({ id, name, choices }) => (
             <View key={id} className="overflow-hidden rounded-xl border border-ink-200 dark:border-ink-800">
               <View className="flex-row items-center gap-2 bg-ink-50 px-3 py-2 dark:bg-ink-800">
-                <Ionicons name="shapes-outline" size={15} color={colors.textMuted} accessible={false} />
+                <Ionicons aria-hidden name="shapes-outline" size={15} color={colors.textMuted} accessible={false} />
                 <Text accessibilityRole="header" aria-level={3} className="min-w-0 flex-1 text-sm font-semibold text-ink-700 dark:text-ink-200">{name}</Text>
               </View>
               {choices.map(({ category, limit, suggestion }) => {

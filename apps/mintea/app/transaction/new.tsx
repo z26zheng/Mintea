@@ -293,7 +293,7 @@ function NewTransaction() {
       <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-4 px-4 py-6 sm:px-6">
         {errorNotice ?? (setup ? (
           <Card className="gap-4 p-5 sm:p-6">
-            <Ionicons name="wallet-outline" size={26} color={colors.accent} accessible={false} />
+            <Ionicons aria-hidden name="wallet-outline" size={26} color={colors.accent} accessible={false} />
             <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold text-ink-900 dark:text-ink-50">
               Choose where to record activity
             </Text>
@@ -428,7 +428,7 @@ function NewTransaction() {
               onPress={() => setShowDetails(!showDetails)}
               className={`min-h-11 flex-row items-center gap-2 self-start rounded-lg px-2 ${FOCUS}`}
             >
-              <Ionicons name={showDetails ? 'remove-circle-outline' : 'add-circle-outline'} size={19} color={colors.accent} />
+              <Ionicons aria-hidden accessible={false} name={showDetails ? 'remove-circle-outline' : 'add-circle-outline'} size={19} color={colors.accent} />
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">
                 {showDetails ? 'Hide tags and memo' : 'Add tags or memo'}
               </Text>

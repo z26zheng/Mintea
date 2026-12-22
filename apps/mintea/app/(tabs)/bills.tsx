@@ -747,7 +747,7 @@ export default function Bills() {
                                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
                                   {completeHistory ? 'Past-due schedules' : 'Earlier schedules'}
                                 </Text>
-                                <Ionicons name={showOtherPastDue ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} accessible={false} />
+                                <Ionicons aria-hidden name={showOtherPastDue ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} accessible={false} />
                               </Pressable>
                               {showOtherPastDue ? <BillEvents events={otherPastDue} today={data.today} completeHistory={completeHistory} {...actions} /> : null}
                             </Card>

@@ -70,7 +70,7 @@ export function ConnectionsBanner({ now }: { now?: Date }) {
           : 'border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40'
       }`}
     >
-      <Ionicons
+      <Ionicons aria-hidden accessible={false}
         name={critical ? 'alert-circle' : 'time-outline'}
         size={18}
         color={critical ? '#DC2626' : '#B45309'}

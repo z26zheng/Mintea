@@ -355,30 +355,34 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
         ) : (
           <View className="gap-3">
             <Text className={detail}>Receipts are private to the account owner. Saved or shared copies are outside Mintea.</Text>
-            {items.length ? items.map((receipt) => (
-              <View key={receipt.id} className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
-                <View className="flex-row items-start gap-3">
-                  <Ionicons name={receipt.content_type === 'application/pdf' ? 'document-text-outline' : 'image-outline'} size={22} color={colors.textMuted} />
-                  <View className="min-w-0 flex-1 gap-1">
-                    <Text className={title}>{receiptLabel(receipt)}</Text>
-                    {receipt.state === 'available' ? (
-                      <Text className={detail}>{receiptFileTypes[receipt.content_type].label} · {kb(receipt.size_bytes)} · {new Date(receipt.created_at).toLocaleDateString()}</Text>
-                    ) : <Text className={detail}>{receipt.state === 'uploading' ? 'Upload unfinished' : 'Removal pending'}</Text>}
+            {items.length ? items.map((receipt, index) => {
+              const identifier = `receipt ${index + 1} of ${items.length}, ${receiptLabel(receipt)}`;
+              const removeLabel = receipt.state === 'available' ? 'Remove' : 'Finish removal';
+              return (
+                <View key={receipt.id} className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
+                  <View className="flex-row items-start gap-3">
+                    <Ionicons aria-hidden accessible={false} name={receipt.content_type === 'application/pdf' ? 'document-text-outline' : 'image-outline'} size={22} color={colors.textMuted} />
+                    <View className="min-w-0 flex-1 gap-1">
+                      <Text className={title}>{receiptLabel(receipt)}</Text>
+                      {receipt.state === 'available' ? (
+                        <Text className={detail}>{receiptFileTypes[receipt.content_type].label} · {kb(receipt.size_bytes)} · {new Date(receipt.created_at).toLocaleDateString()}</Text>
+                      ) : <Text className={detail}>{receipt.state === 'uploading' ? 'Upload unfinished' : 'Removal pending'}</Text>}
+                    </View>
+                  </View>
+                  <View className="flex-row flex-wrap gap-2">
+                    {receipt.state === 'available' ? <>
+                      <Button label="Open" accessibilityLabel={`Open ${identifier}`} variant="secondary" disabled={busy} loading={open.isPending && open.variables?.id === receipt.id}
+                        onPress={() => { clearActionErrors(); open.mutate(receipt); }} />
+                      <Button label="Edit description" accessibilityLabel={`Edit description for ${identifier}`} variant="ghost" disabled={busy} onPress={() => {
+                        clearActionErrors(); setPanel({ kind: 'description', receipt, description: receipt.description ?? '' });
+                      }} />
+                    </> : null}
+                    <Button label={removeLabel} accessibilityLabel={`${receipt.state === 'available' ? 'Remove' : 'Finish removal of'} ${identifier}`} variant="ghost" disabled={busy}
+                      onPress={() => { clearActionErrors(); setPanel({ kind: 'remove', receipt }); }} />
                   </View>
                 </View>
-                <View className="flex-row flex-wrap gap-2">
-                  {receipt.state === 'available' ? <>
-                    <Button label="Open" variant="secondary" disabled={busy} loading={open.isPending && open.variables?.id === receipt.id}
-                      onPress={() => { clearActionErrors(); open.mutate(receipt); }} />
-                    <Button label="Edit description" variant="ghost" disabled={busy} onPress={() => {
-                      clearActionErrors(); setPanel({ kind: 'description', receipt, description: receipt.description ?? '' });
-                    }} />
-                  </> : null}
-                  <Button label={receipt.state === 'available' ? 'Remove' : 'Finish removal'} variant="ghost" disabled={busy}
-                    onPress={() => { clearActionErrors(); setPanel({ kind: 'remove', receipt }); }} />
-                </View>
-              </View>
-            )) : <Text className={detail}>No receipts attached.</Text>}
+              );
+            }) : <Text className={detail}>No receipts attached.</Text>}
             {canAttach ? <Button label="Add a receipt" disabled={busy} onPress={() => { clearActionErrors(); setAdding(true); }} /> : null}
           </View>
         )}

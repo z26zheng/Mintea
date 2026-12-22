@@ -626,7 +626,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
                         return (
                           <View key={group.id} className="border-t border-ink-100 dark:border-ink-800">
                             <View className="flex-row items-center justify-between gap-2 bg-ink-50 px-4 py-1.5 dark:bg-ink-800/60 sm:px-5 sm:py-2">
-                              <Ionicons name="shapes-outline" size={15} color={colors.textMuted} accessible={false} />
+                              <Ionicons aria-hidden name="shapes-outline" size={15} color={colors.textMuted} accessible={false} />
                               <View className="min-w-0 flex-1">
                                 <Text accessibilityRole="header" aria-level={2} className="text-sm font-semibold text-ink-900 dark:text-ink-50">{group.name}</Text>
                                 {hasPlans ? <Text className="text-xs text-ink-600 dark:text-ink-400">{groupPlanned === null ? 'Limits out of range' : `${formatMoney(groupPlanned)} in limits`}</Text> : null}
@@ -667,7 +667,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
                             onPress={() => setShowOutside(!showOutside)}
                             className={`min-h-11 flex-row items-center justify-between gap-3 px-4 py-3 hover:bg-ink-50 dark:hover:bg-ink-800 sm:px-6 ${focus}`}>
                             <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Outside category limits</Text>
-                            <Ionicons name={showOutside ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} />
+                            <Ionicons aria-hidden accessible={false} name={showOutside ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} />
                           </Pressable>
                           {showOutside ? (
                             <>

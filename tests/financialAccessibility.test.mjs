@@ -90,6 +90,25 @@ test('decorative symbols set the web and native accessibility exclusions', () =>
   assert.equal(props.importantForAccessibility, 'no-hide-descendants');
 });
 
+test('shared actions allow a specific spoken name while retaining the short visible label', () => {
+  const press = () => {};
+  const open = ui.Button({ label: 'Open', accessibilityLabel: 'Open receipt 2 of 3, parking', onPress: press });
+  assert.equal(open.props.accessibilityLabel, 'Open receipt 2 of 3, parking');
+  assert.equal(ui.Button({ label: 'Save', onPress: press }).props.accessibilityLabel, 'Save');
+  assert.equal(open.props.onPress, press);
+  assert.equal(open.props.disabled, false);
+});
+
+test('a decorative activity icon and a fallback initial stay outside the accessible name', () => {
+  const { ActivityGlyph } = loadComponent('ActivityGlyph.tsx');
+  for (const category of ['Groceries', 'Unlisted']) {
+    const { props } = ActivityGlyph({ category, name: 'Corner store' });
+    assert.equal(props['aria-hidden'], true);
+    assert.equal(props.accessibilityElementsHidden, true);
+    assert.equal(props.importantForAccessibility, 'no-hide-descendants');
+  }
+});
+
 test('filter choices have names and checked state independent of the decorative glyphs', () => {
   const common = { visible: true, title: 'Accounts', onChange() {}, onClose() {} };
   const multi = renderToStaticMarkup(createElement(MultiSelectSheet, { ...common, selected: ['one'],

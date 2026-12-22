@@ -278,7 +278,7 @@ function Categories() {
 
         {notice ? (
           <Card className="mx-4 mt-4 flex-row items-center gap-3 border-mint-200 bg-mint-50 p-4 dark:border-mint-900 dark:bg-mint-950/40">
-            <Ionicons
+            <Ionicons aria-hidden accessible={false}
               name="checkmark-circle"
               size={20}
               color={colors.accent}
