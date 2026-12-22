@@ -14,9 +14,9 @@ TOOLS = "{http://schemas.android.com/tools}"
 # Connection changes use ConnectivityManager. The optional network library
 # method for reading Wi-Fi details is not part of the Mintea client.
 BLOCKED_PERMISSIONS = (
-    "ACCESS_WIFI_STATE",
-    "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES",
-    "READ_MEDIA_VIDEO", "RECORD_AUDIO", "SYSTEM_ALERT_WINDOW",
+    "ACCESS_WIFI_STATE", "MANAGE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE",
+    "READ_MEDIA_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED",
+    "RECORD_AUDIO", "SYSTEM_ALERT_WINDOW",
 )
 SHORTCUTS = {"add-transaction": "Add transaction", "activity": "Activity", "bills": "Bills"}
 

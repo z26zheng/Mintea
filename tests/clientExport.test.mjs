@@ -54,7 +54,9 @@ test('Android prebuild always delegates embedded bundle validation to Metro afte
   assert.equal(result.startsWith(existing), true);
   assert.match(result, /tasks\.withType\(com\.facebook\.react\.tasks\.BundleHermesCTask\)\.configureEach \{\s+outputs\.upToDateWhen \{ false \}/);
   assert.equal(await generate(result), result);
-  assert.doesNotMatch(result, /EXPO_PUBLIC_|System\.getenv/);
+  assert.doesNotMatch(result, /EXPO_PUBLIC_/);
+  assert.match(result, /preReleaseBuild.*dependsOn\(verifyStoreSigning\)/);
+  assert.match(result, /signing\.name == 'debug'/);
   await assert.rejects(generate(existing, 'kotlin'), /bundle check/);
 });
 
@@ -76,6 +78,48 @@ test('only the production EAS profile requires the production Supabase target at
     const build = (env) => cacheVersion({ ...env, EAS_BUILD_PROFILE: profile });
     for (const env of [{}, local, hosted]) assert.doesNotThrow(() => build(env));
   }
+});
+
+test('the explicit store marker protects bundling even without an EAS profile', () => {
+  assert.throws(() => cacheVersion({ MINTEA_STORE_BUILD: '1', ...local }), /production client URL/);
+  assert.throws(() => cacheVersion({ MINTEA_STORE_BUILD: '1', ...production, EXPO_NO_CLIENT_ENV_VARS: 'true' }),
+    /Enable Expo public client values/);
+  assert.doesNotThrow(() => cacheVersion({ MINTEA_STORE_BUILD: '1', ...production }));
+});
+
+test('production builds use remote store signing and remote per-platform build counters', () => {
+  const { cli, build } = require('../apps/mintea/eas.json');
+  const store = build.production;
+  assert.equal(cli.appVersionSource, 'remote');
+  assert.equal(store.env.MINTEA_STORE_BUILD, '1');
+  assert.equal(store.distribution, 'store');
+  assert.equal(store.credentialsSource, 'remote');
+  assert.equal(store.developmentClient, false);
+  assert.deepEqual(store.android, { buildType: 'app-bundle', autoIncrement: 'versionCode' });
+  assert.deepEqual(store.ios, { simulator: false, buildConfiguration: 'Release', autoIncrement: 'buildNumber' });
+  assert.equal(build.preview.distribution, 'internal');
+  assert.equal(build.simulator.ios.simulator, true);
+});
+
+test('store iOS configuration closes local ATS exceptions and selects production push only if enabled', () => {
+  const { expo } = require('../apps/mintea/app.json');
+  const source = readFileSync(new URL('../apps/mintea/app.config.js', import.meta.url), 'utf8');
+  const publicClient = require('../scripts/public-client.cjs');
+  const evaluate = (env) => {
+    const module = {};
+    new Function('process', 'module', 'require', source)({ env }, module, () => publicClient);
+    return module.exports({ config: expo });
+  };
+  assert.deepEqual(evaluate({}), expo);
+  const store = evaluate({ MINTEA_STORE_BUILD: '1' });
+  assert.deepEqual(store.ios.infoPlist.NSAppTransportSecurity, {
+    NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: false,
+  });
+  assert.equal(store.plugins.some((plugin) => plugin[0] === 'expo-notifications'), false);
+  assert.throws(() => evaluate({ MINTEA_STORE_BUILD: '1', EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true' }), /EAS project/);
+  const push = evaluate({ MINTEA_STORE_BUILD: '1', EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true',
+    EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: '00000000-0000-0000-0000-000000000001' });
+  assert.equal(push.plugins.find((plugin) => plugin[0] === 'expo-notifications')[1].mode, 'production');
 });
 
 test('the export check inspects referenced web and Hermes entries, ignoring stale neighbor files', () => {

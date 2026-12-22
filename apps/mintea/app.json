@@ -16,9 +16,13 @@
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.MANAGE_EXTERNAL_STORAGE",
         "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_AUDIO",
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.RECORD_AUDIO",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.SYSTEM_ALERT_WINDOW"
       ],
@@ -85,6 +89,7 @@
       ],
       "expo-sharing",
       "./plugins/withAndroidBundle.cjs",
+      "./plugins/withIosStoreSigning.cjs",
       "./plugins/withAndroidLauncherIcon.cjs",
       "./plugins/withRecentsPrivacy.cjs",
       "./plugins/withHomeShortcuts.cjs",

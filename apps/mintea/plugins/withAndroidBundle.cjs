@@ -7,6 +7,21 @@ const bundleRule = `tasks.withType(com.facebook.react.tasks.BundleHermesCTask).c
     outputs.upToDateWhen { false }
 }`;
 
+// EAS injects the Release signing configuration after prebuild. Inspect the
+// effective configuration at task execution, once EAS has set it.
+const signingRule = `if (System.getenv('EAS_BUILD_PROFILE') == 'production' || System.getenv('MINTEA_STORE_BUILD') == '1') {
+    def verifyStoreSigning = tasks.register('verifyMinteaStoreSigning') {
+        doLast {
+            def signing = android.buildTypes.release.signingConfig
+            if (!signing?.storeFile?.isFile() || !signing.keyAlias || signing.name == 'debug' ||
+                signing.keyAlias.equalsIgnoreCase('androiddebugkey') || signing.storeFile.name == 'debug.keystore') {
+                throw new GradleException('Store bundles require an injected Android Release signing configuration.')
+            }
+        }
+    }
+    tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn(verifyStoreSigning) }
+}`;
+
 module.exports = function withAndroidBundle(config) {
   return withAppBuildGradle(config, (mod) => {
     if (mod.modResults.language !== 'groovy') {
@@ -14,6 +29,9 @@ module.exports = function withAndroidBundle(config) {
     }
     if (!mod.modResults.contents.includes(bundleRule)) {
       mod.modResults.contents += '\n// Recheck public settings and workspace sources with Metro.\n' + bundleRule + '\n';
+    }
+    if (!mod.modResults.contents.includes(signingRule)) {
+      mod.modResults.contents += '\n' + signingRule + '\n';
     }
     return mod;
   });

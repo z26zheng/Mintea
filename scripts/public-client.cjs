@@ -2,6 +2,10 @@
 // remain the responsibility of Supabase. Never echo a rejected value.
 const productionSupabase = require('./production-supabase.json');
 
+function isStoreBuild(env) {
+  return env.EAS_BUILD_PROFILE === 'production' || env.MINTEA_STORE_BUILD === '1';
+}
+
 function checkProductionClientTarget(env) {
   const { EXPO_PUBLIC_SUPABASE_URL: url, EXPO_PUBLIC_SUPABASE_ANON_KEY: key } = env;
   if (!url || !key?.trim() || key !== key.trim()) throw new Error('Supply both public client values for production.');
@@ -44,4 +48,4 @@ function assertPublicClient(env, requiredProject) {
   throw new Error('Only a Supabase publishable key or the project’s legacy anon key may be bundled in Mintea.');
 }
 
-module.exports = { assertPublicClient, checkProductionClientTarget };
+module.exports = { assertPublicClient, checkProductionClientTarget, isStoreBuild };

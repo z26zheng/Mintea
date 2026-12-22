@@ -1,7 +1,26 @@
+const { isStoreBuild } = require('../../scripts/public-client.cjs');
+
 module.exports = ({ config }) => {
+  const store = isStoreBuild(process.env);
+  if (store) {
+    const infoPlist = config.ios?.infoPlist;
+    config = {
+      ...config,
+      ios: {
+        ...config.ios,
+        infoPlist: {
+          ...infoPlist,
+          NSAppTransportSecurity: { NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: false },
+        },
+      },
+    };
+  }
   const projectId = process.env.EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID;
-  if (process.env.EXPO_PUBLIC_MINTEA_NATIVE_PUSH !== 'true' || !projectId ||
-      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(projectId)) return config;
+  if (process.env.EXPO_PUBLIC_MINTEA_NATIVE_PUSH !== 'true') return config;
+  if (!projectId || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(projectId)) {
+    if (store) throw new Error('Enabled store notifications require a valid EAS project.');
+    return config;
+  }
 
   const boundProjectId = config.extra?.eas?.projectId;
   if (boundProjectId && boundProjectId !== projectId) {
@@ -14,7 +33,7 @@ module.exports = ({ config }) => {
     extra: { ...config.extra, eas: { ...config.extra?.eas, projectId } },
     android: { ...config.android, ...(servicesFile && { googleServicesFile: servicesFile }) },
     plugins: [...(config.plugins ?? []), ['expo-notifications', {
-      mode: process.env.MINTEA_PUSH_APNS_ENV === 'production' ? 'production' : 'development',
+      mode: store || process.env.MINTEA_PUSH_APNS_ENV === 'production' ? 'production' : 'development',
       defaultChannel: 'mintea-alerts',
       enableBackgroundRemoteNotifications: false,
     }]],

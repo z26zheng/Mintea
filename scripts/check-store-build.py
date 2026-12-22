@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Verify a Mintea Google Play AAB or iOS App Store archive before upload."""
+
+import argparse
+from datetime import datetime, timezone
+from io import StringIO
+import json
+import os
+from pathlib import Path, PurePosixPath
+import plistlib
+import re
+import runpy
+import shutil
+import stat
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
+from zipfile import BadZipFile, ZipFile
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+APP = json.loads((ROOT / "apps/mintea/app.json").read_text())["expo"]
+BUILD_PROPERTIES = dict(plugin for plugin in APP["plugins"] if isinstance(plugin, list))["expo-build-properties"]
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+HERMES_MAGIC = bytes.fromhex("c61fbc03c103191f")
+
+REQUIRED_PERMISSIONS = {
+    "android.permission.ACCESS_NETWORK_STATE", "android.permission.CAMERA",
+    "android.permission.INTERNET", "android.permission.USE_BIOMETRIC",
+}
+OPTIONAL_PERMISSIONS = {
+    "android.permission.CHANGE_NETWORK_STATE", "android.permission.DETECT_SCREEN_CAPTURE",
+    "android.permission.POST_NOTIFICATIONS", "android.permission.READ_APP_BADGE",
+    "android.permission.READ_BASIC_PHONE_STATE", "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.USE_FINGERPRINT", "android.permission.VIBRATE", "android.permission.WAKE_LOCK",
+    "com.google.android.c2dm.permission.RECEIVE",
+    "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+    "com.sec.android.provider.badge.permission.READ", "com.sec.android.provider.badge.permission.WRITE",
+    "com.htc.launcher.permission.READ_SETTINGS", "com.htc.launcher.permission.UPDATE_SHORTCUT",
+    "com.sonyericsson.home.permission.BROADCAST_BADGE", "com.sonymobile.home.permission.PROVIDER_INSERT_BADGE",
+    "com.anddoes.launcher.permission.UPDATE_COUNT", "com.majeur.launcher.permission.UPDATE_BADGE",
+    "com.huawei.android.launcher.permission.CHANGE_BADGE", "com.huawei.android.launcher.permission.READ_SETTINGS",
+    "com.huawei.android.launcher.permission.WRITE_SETTINGS", "com.oppo.launcher.permission.READ_SETTINGS",
+    "com.oppo.launcher.permission.WRITE_SETTINGS", "me.everything.badger.permission.BADGE_COUNT_READ",
+    "me.everything.badger.permission.BADGE_COUNT_WRITE",
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def run(command, failure):
+    try:
+        return subprocess.run(command, check=True, capture_output=True, timeout=120)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        raise SystemExit(failure) from None
+
+
+def check_client_strings(strings, url, key):
+    require(url.encode() in strings and key.encode() in strings,
+            "The entry bundle is missing the production Supabase configuration.")
+    hosted_projects = {value.rstrip(b"/") for value in strings
+                       if re.fullmatch(rb"https://[a-z0-9]{20}\.supabase\.co/?", value)}
+    require(hosted_projects == {url.rstrip("/").encode()}, "The bundle references a different Supabase project.")
+
+
+def check_bundle(data, url, key):
+    require(data.startswith(HERMES_MAGIC), "Expected the release Hermes entry bundle.")
+    platform = {"darwin": "osx-bin", "linux": "linux64-bin", "win32": "win64-bin"}.get(sys.platform)
+    require(platform, "Unsupported platform for the Hermes bundle check.")
+    binary = "hermesc.exe" if sys.platform == "win32" else "hermesc"
+    hermes = ROOT / "node_modules/hermes-compiler/hermesc" / platform / binary
+    with TemporaryDirectory(prefix="mintea-hermes-") as directory:
+        bundle = Path(directory) / "entry.hbc"
+        bundle.write_bytes(data)
+        dump = run([str(hermes), "-b", "-dump-bytecode", str(bundle)],
+                   "Could not inspect the release bytecode. Install the dependencies from the build's checkout.")
+    _, _, table = dump.stdout.partition(b"Global String Table:\n")
+    strings = set(re.findall(rb"^[si][0-9]+\[ASCII, [^\]]+\](?: #[A-Fa-f0-9]+)?: ([^\r\n]+)$",
+                             table.partition(b"\n\n")[0], re.M))
+    check_client_strings(strings, url, key)
+
+
+def check_android_manifest(manifest, build_number):
+    root = ElementTree.fromstring(manifest)
+    package = APP["android"]["package"]
+    require(root.get("package") == package, "Unexpected Android package name.")
+    require(root.get(ANDROID + "versionName") == APP["version"], "Unexpected Android versionName.")
+    require(root.get(ANDROID + "versionCode") == build_number, "Unexpected Android versionCode.")
+    sdk = root.find("uses-sdk")
+    expected_sdk = BUILD_PROPERTIES["android"]
+    require(sdk is not None and sdk.get(ANDROID + "minSdkVersion") == str(expected_sdk["minSdkVersion"])
+            and sdk.get(ANDROID + "targetSdkVersion") == str(expected_sdk["targetSdkVersion"]),
+            "Unexpected Android SDK targets.")
+    runpy.run_path(str(SCRIPTS / "check-native-projects.py"))["check_android_release"](StringIO(manifest))
+    app = root.find("application")
+    require(app.get(ANDROID + "testOnly", "false") == "false"
+            and app.get(ANDROID + "networkSecurityConfig") is None,
+            "Android store builds require the release network policy and a production application.")
+    permissions = {tag.get(ANDROID + "name") for tag in root
+                   if tag.tag.startswith("uses-permission")}
+    allowed = REQUIRED_PERMISSIONS | OPTIONAL_PERMISSIONS | {f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
+    require(REQUIRED_PERMISSIONS <= permissions, "The AAB is missing expected Android permissions.")
+    require(permissions <= allowed, "Unexpected permission in the AAB manifest.")
+
+
+def check_android(bundle, bundletool, build_number, url, key):
+    fingerprint = os.environ.get("MINTEA_ANDROID_UPLOAD_SHA256", "").replace(":", "").lower()
+    require(re.fullmatch(r"[0-9a-f]{64}", fingerprint), "Supply the approved Play upload SHA-256 fingerprint.")
+    require(bundle.suffix == ".aab" and bundle.is_file(), "Supply the production AAB.")
+    require(bundletool and bundletool.is_file(), "Supply the Android bundletool all-in-one JAR with --bundletool.")
+    require(re.fullmatch(r"[1-9][0-9]{0,9}", build_number) and int(build_number) <= 2_100_000_000,
+            "Supply the expected Android versionCode within the Play limit.")
+    receipt_package = runpy.run_path(str(SCRIPTS / "check-android-receipts.py"))
+    with ZipFile(bundle) as archive:
+        names = archive.namelist()
+        require(len(names) == len(set(names)), "The AAB contains duplicate entries.")
+        manifests = {name for name in names if name.endswith("/manifest/AndroidManifest.xml")}
+        require(manifests == {"base/manifest/AndroidManifest.xml"}, "Expected only the Mintea base module.")
+        run(["java", str(SCRIPTS / "release/VerifyBundleSigner.java"), str(bundle), fingerprint],
+            "The AAB must be fully signed by the approved, current Android upload certificate.")
+        check_bundle(archive.read("base/assets/index.android.bundle"), url, key)
+        for name in names:
+            if re.fullmatch(r"base/lib/(arm64-v8a|x86_64)/[^/]+\.so", name):
+                receipt_package["check_16kb_elf"](name, archive.read(name))
+    command = ["java", "-jar", str(bundletool)]
+    bundle_arg = f"--bundle={bundle}"
+    run([*command, "validate", bundle_arg], "bundletool rejected the AAB.")
+    manifest = run([*command, "dump", "manifest", bundle_arg], "Could not read the base AAB manifest.")
+    check_android_manifest(manifest.stdout.decode(), build_number)
+    config = run([*command, "dump", "config", bundle_arg], "Could not read the AAB configuration.")
+    alignment = json.loads(config.stdout).get("optimizations", {}).get("uncompressNativeLibraries", {})
+    require(alignment.get("alignment") == "PAGE_ALIGNMENT_16K", "The AAB must request 16 KiB native ZIP alignment.")
+    receipt_package["check_package"](bundle)
+
+
+def check_ios_info(info, identifier, build_number, widget):
+    require(info.get("CFBundleIdentifier") == identifier, "Unexpected iOS bundle identifier.")
+    require(info.get("CFBundleShortVersionString") == APP["version"], "Unexpected iOS marketing version.")
+    require(info.get("CFBundleVersion") == build_number, "Unexpected iOS build number.")
+    require(info.get("DTPlatformName") == "iphoneos" and info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"],
+            "Expected a device iOS build.")
+    require(info.get("MinimumOSVersion") == BUILD_PROPERTIES["ios"]["deploymentTarget"], "Unexpected minimum iOS version.")
+    devices = [1, 2] if APP["ios"]["supportsTablet"] else [1]
+    require(info.get("UIDeviceFamily") == devices, "Unexpected iOS device family.")
+    usage_keys = {key for key in info if key.startswith("NS") and key.endswith("UsageDescription")}
+    if widget:
+        require(info.get("NSExtension", {}).get("NSExtensionPointIdentifier") == "com.apple.widgetkit-extension",
+                "Expected the Mintea WidgetKit extension.")
+        require(not usage_keys, "Unexpected permission descriptions on the iOS widget.")
+        return
+    purposes = {"NSCameraUsageDescription", "NSPhotoLibraryUsageDescription", "NSFaceIDUsageDescription"}
+    for usage in purposes:
+        require(isinstance(info.get(usage), str) and info[usage].strip(), f"Missing iOS usage description {usage}.")
+    require(usage_keys == purposes and "NSBonjourServices" not in info,
+            "Unexpected iOS permission descriptions.")
+    transport = info.get("NSAppTransportSecurity", {})
+    require(set(transport) == {"NSAllowsArbitraryLoads", "NSAllowsLocalNetworking"}
+            and all(value is False for value in transport.values()),
+            "The iOS store build must use App Transport Security without exceptions.")
+    require(any(APP["scheme"] in item.get("CFBundleURLSchemes", []) for item in info.get("CFBundleURLTypes", [])),
+            "The Mintea deep-link scheme is missing on iOS.")
+
+
+def check_ios_entitlements(entitlements, team, identifier, push):
+    app_id = f"{team}.{identifier}"
+    require(entitlements.get("application-identifier") == app_id
+            and entitlements.get("com.apple.developer.team-identifier") == team,
+            "Unexpected iOS signing identity.")
+    require(entitlements.get("get-task-allow", False) is False, "The iOS app must not allow debugging.")
+    require(entitlements.get("aps-environment") == ("production" if push else None),
+            "Unexpected iOS push entitlement.")
+    require(set(entitlements.get("keychain-access-groups", [])) <= {app_id, "com.apple.token"},
+            "Unexpected iOS Keychain access group.")
+    allowed = {"application-identifier", "com.apple.developer.team-identifier", "get-task-allow",
+               "aps-environment", "beta-reports-active", "keychain-access-groups"}
+    require(set(entitlements) <= allowed, "The iOS app has unreviewed entitlements.")
+
+
+def check_profile(profile, team, identifier, push, signing_certificate):
+    profile_entitlements = profile.get("Entitlements", {})
+    expires = profile.get("ExpirationDate")
+    require(profile.get("TeamIdentifier") == [team] and profile_entitlements.get("application-identifier") == f"{team}.{identifier}",
+            "The Apple provisioning profile does not match the bundle and team.")
+    require(signing_certificate in profile.get("DeveloperCertificates", []),
+            "The signing certificate is missing from the Apple provisioning profile.")
+    require("iOS" in profile.get("Platform", []) and
+            "ProvisionedDevices" not in profile and not profile.get("ProvisionsAllDevices", False)
+            and profile_entitlements.get("get-task-allow", False) is False
+            and profile_entitlements.get("beta-reports-active") is True
+            and isinstance(expires, datetime) and expires.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc),
+            "Expected an unexpired App Store provisioning profile.")
+    if push:
+        require(profile_entitlements.get("aps-environment") == "production",
+                "The Apple provisioning profile must allow production push.")
+
+
+def check_ios_product(product, identifier, build_number, team, widget=False):
+    check_ios_info(plistlib.loads((product / "Info.plist").read_bytes()), identifier, build_number, widget)
+    run(["codesign", "--verify", "--deep", "--strict", "-R", "anchor apple generic", str(product)],
+        "The iOS signature must verify with Apple signing authority.")
+    with TemporaryDirectory(prefix="mintea-cert-") as directory:
+        prefix = Path(directory) / "signer"
+        signature = run(["codesign", "--display", "--verbose=4", "--entitlements", "-",
+                         f"--extract-certificates={prefix}", str(product)],
+                        "Could not read the signed iOS entitlements and public signing certificate.")
+        certificate = prefix.with_name("signer0").read_bytes()
+    require(re.search(rb"^Authority=(Apple Distribution|iPhone Distribution):", signature.stderr, re.M),
+            "The iOS build must use an Apple distribution certificate.")
+    push = not widget and os.environ.get("EXPO_PUBLIC_MINTEA_NATIVE_PUSH") == "true"
+    check_ios_entitlements(plistlib.loads(signature.stdout), team, identifier, push)
+    profile = run(["security", "cms", "-D", "-i", str(product / "embedded.mobileprovision")],
+                  "Could not decode the embedded Apple provisioning profile.")
+    check_profile(plistlib.loads(profile.stdout), team, identifier, push, certificate)
+
+
+def check_ios_app(app, build_number, url, key):
+    team = os.environ.get("MINTEA_IOS_TEAM_ID", "")
+    require(re.fullmatch(r"[A-Z0-9]{10}", team), "Supply the approved Apple Developer Team ID.")
+    require(re.fullmatch(r"[1-9][0-9]*(?:\.[0-9]+){0,2}", build_number), "Supply the expected iOS build number.")
+    identifier = APP["ios"]["bundleIdentifier"]
+    check_ios_product(app, identifier, build_number, team)
+    extensions = list((app / "PlugIns").glob("*.appex"))
+    require(len(extensions) == 1, "Expected one iOS app extension.")
+    check_ios_product(extensions[0], f"{identifier}.widgets", build_number, team, widget=True)
+    check_bundle((app / "main.jsbundle").read_bytes(), url, key)
+
+
+def extract_ipa(package, directory):
+    with ZipFile(package) as archive:
+        seen = set()
+        for entry in archive.infolist():
+            path = PurePosixPath(entry.filename)
+            mode = entry.external_attr >> 16
+            require(not path.is_absolute() and ".." not in path.parts and path not in seen
+                    and not stat.S_ISLNK(mode), "Unsafe or duplicate IPA archive entry.")
+            seen.add(path)
+            if path.parts[0] != "Payload" or entry.is_dir():
+                continue
+            destination = directory / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as source, destination.open("xb") as target:
+                shutil.copyfileobj(source, target)
+            destination.chmod(0o600 | (mode & 0o111))
+
+
+def check_ios(archive, build_number, url, key):
+    if archive.suffix == ".ipa" and archive.is_file():
+        with TemporaryDirectory(prefix="mintea-store-") as directory:
+            root = Path(directory)
+            extract_ipa(archive, root)
+            apps = list((root / "Payload").glob("*.app"))
+            require(len(apps) == 1, "Expected one iOS app in the IPA.")
+            check_ios_app(apps[0], build_number, url, key)
+        return
+    require(archive.suffix == ".xcarchive" and archive.is_dir(), "Supply the production xcarchive or IPA.")
+    apps = list((archive / "Products/Applications").glob("*.app"))
+    require(len(apps) == 1, "Expected one iOS app in the archive.")
+    check_ios_app(apps[0], build_number, url, key)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform", choices=("android", "ios"))
+    parser.add_argument("artifact", type=Path)
+    parser.add_argument("--build-number", required=True, help="Expected EAS build number or Android versionCode")
+    parser.add_argument("--bundletool", type=Path, help="Path to the all-in-one Android bundletool JAR")
+    args = parser.parse_args()
+    run(["node", str(SCRIPTS / "check-client-export.mjs"), "production-target"],
+        "Supply the intended production public Supabase configuration.")
+    url, key = (os.environ[name] for name in ("EXPO_PUBLIC_SUPABASE_URL", "EXPO_PUBLIC_SUPABASE_ANON_KEY"))
+    if args.platform == "android":
+        check_android(args.artifact, args.bundletool, args.build_number, url, key)
+    else:
+        check_ios(args.artifact, args.build_number, url, key)
+    print(f"Verified {args.platform} store package for Mintea {APP['version']} build {args.build_number}.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, TypeError, KeyError, IndexError, BadZipFile, plistlib.InvalidFileException, ElementTree.ParseError):
+        raise SystemExit("The store artifact or its required metadata could not be read.") from None
