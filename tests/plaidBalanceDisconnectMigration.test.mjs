@@ -53,6 +53,15 @@ async function scenario(run) {
   }
 }
 
+async function asAccountReader(db, reader, run) {
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [reader]);
+  await db.exec('set role authenticated');
+  try { return await run(); } finally {
+    await db.exec('reset role');
+    await db.query("select set_config('request.jwt.claim.sub', '', false)");
+  }
+}
+
 const observe = async (db, realtime, atItem = item) =>
   (await rows(db, 'select begin_plaid_balance_observation($1,$2,$3)::text as started', [atItem, household, realtime]))[0].started;
 const write = async (db, started, realtime, payload, atItem = item) =>
@@ -222,9 +231,19 @@ test('keep disconnect resumes after local failure without requesting provider re
   assert.deepEqual(await rows(db, 'select id from plaid_items'), [{ id: otherItem }]);
   assert.deepEqual(await rows(db, 'select item_id from plaid_item_secrets'), [{ item_id: otherItem }]);
   assert.equal((await rows(db, 'select deleted_at is not null as removed from accounts where id = $1', [archived]))[0].removed, true);
+  await asAccountReader(db, member, async () => {
+    assert.deepEqual(await rows(db, 'select id from accounts where id=$1', [cash]), [{ id: cash }]);
+    assert.deepEqual(await rows(db, 'select id from transactions where account_id=$1', [cash]), [{ id: tx }]);
+    assert.equal((await rows(db, 'select account_id from account_balances where account_id=$1', [cash])).length, 2);
+    assert.deepEqual(await rows(db, 'select id from get_visible_bank_connections()'), []);
+  });
 }));
 
 test('explicit archive detaches accounts and removes their chart contribution while retaining records', () => scenario(async (db) => {
+  await asAccountReader(db, member, async () => {
+    assert.deepEqual(await rows(db, 'select id from accounts where id=$1', [cash]), [{ id: cash }]);
+    assert.deepEqual(await rows(db, 'select id from get_visible_bank_connections()'), [{ id: item }]);
+  });
   const removing = await beginDisconnect(db, 'remove');
   await markProvider(db, removing);
   assert.deepEqual(await finishDisconnect(db, removing), { mode: 'remove', accounts_kept: 0, accounts_removed: 2 });
@@ -233,9 +252,18 @@ test('explicit archive detaches accounts and removes their chart contribution wh
   assert.deepEqual(await rows(db, 'select id, account_id from transactions'), [{ id: tx, account_id: cash }]);
   assert.equal((await rows(db, 'select count(*)::int as n from account_balances where account_id = $1', [cash]))[0].n, 1);
 
+  await asAccountReader(db, member, async () => {
+    assert.deepEqual(await rows(db, 'select id,current_balance_cents from accounts where id=$1', [cash]), []);
+    assert.deepEqual(await rows(db, "update accounts set name='Former reader name' where id=$1 returning id", [cash]), []);
+    assert.deepEqual(await rows(db, 'select id from transactions where account_id=$1', [cash]), []);
+    assert.deepEqual(await rows(db, 'select id from account_balances where account_id=$1', [cash]), []);
+    assert.deepEqual(await rows(db, 'select id from get_visible_bank_connections()'), []);
+  });
+
   await db.query("select set_config('request.jwt.claim.sub', $1, false)", [owner]);
   await db.exec('set role authenticated');
   try {
+    assert.deepEqual(await rows(db, 'select id,limit_cents from accounts where id in ($1,$2)', [cash,card]), []);
     await assert.rejects(rows(db, 'select * from plaid_disconnect_receipts'), /permission denied/);
     await assert.rejects(beginDisconnect(db, 'keep'), /permission denied/);
     assert.deepEqual(await rows(db, 'select id from transactions'), []);
@@ -352,6 +380,10 @@ test('single account removal rechecks ownership and the last active account unde
   });
   const [kept] = await rows(db, 'select deleted_at from accounts where id = $1', [card]);
   assert.equal(kept.deleted_at, null);
+  await asUser(member, async () => {
+    assert.deepEqual(await rows(db, 'select id,current_balance_cents from accounts where id=$1', [cash]), []);
+    assert.deepEqual(await rows(db, 'select id from get_visible_bank_connections()'), []);
+  });
 
   const addedLater = id(12);
   await db.query("insert into accounts (id,household_id,owner_user_id,plaid_item_id,plaid_account_id,name,type) "
