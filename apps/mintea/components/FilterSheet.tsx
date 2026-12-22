@@ -1,6 +1,8 @@
-import { forwardRef, useMemo, useState, type ReactNode } from 'react';
+import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   SectionList,
@@ -9,9 +11,10 @@ import {
   View,
   type View as NativeView,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { useTheme } from '../lib/theme';
+import { DecorativeIcon, Field } from './ui';
 
 /**
  * Filter controls for the transaction list.
@@ -34,32 +37,36 @@ export const FilterChip = forwardRef<
   { label, active, onPress, showChevron = true, testID },
   ref,
 ) {
+  const { colors } = useTheme();
   return (
     <Pressable
       ref={ref}
       testID={testID}
       onPress={onPress}
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ selected: active }}
-      className={`h-9 shrink-0 flex-row items-center gap-1 rounded-full border px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+      aria-pressed={active}
+      hitSlop={{ top: 2, bottom: 2 }}
+      className={`min-h-11 min-w-11 max-w-[240px] shrink-0 flex-row items-center gap-1.5 rounded-xl border px-3 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
         active
-          ? 'border-mint-600 bg-mint-600 shadow-sm shadow-mint-950/15'
-          : 'border-ink-300 bg-white hover:border-mint-300 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-800 dark:hover:bg-ink-800'
+          ? 'border-mint-200 bg-mint-100 dark:border-mint-800 dark:bg-mint-950'
+          : 'border-ink-200 bg-white hover:border-mint-300 hover:bg-mint-50 dark:border-ink-800 dark:bg-ink-900 dark:hover:border-mint-800 dark:hover:bg-ink-800'
       }`}
     >
+      {!showChevron ? <DecorativeIcon name={active ? 'checkbox' : 'square-outline'} size={17} color={active ? colors.accent : colors.textMuted} /> : null}
       <Text
-        numberOfLines={1}
-        className={`text-sm font-medium ${
-          active ? 'text-white' : 'text-ink-600 dark:text-ink-300'
+        className={`min-w-0 shrink text-xs font-semibold web:[overflow-wrap:anywhere] sm:text-sm ${
+          active ? 'text-mint-900 dark:text-mint-200' : 'text-ink-700 dark:text-ink-300'
         }`}
       >
         {label}
       </Text>
       {showChevron ? (
-        <Ionicons
+        <DecorativeIcon
           name="chevron-down"
           size={13}
-          color={active ? '#FFFFFF' : '#74808E'}
+          color={active ? colors.accent : colors.textMuted}
         />
       ) : null}
     </Pressable>
@@ -71,49 +78,70 @@ function Sheet({
   visible,
   title,
   onClose,
+  onDismiss,
   onReset,
   children,
 }: {
   visible: boolean;
   title: string;
   onClose: () => void;
+  onDismiss?: () => void;
   onReset?: () => void;
   children: ReactNode;
 }) {
-  return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent={false}
-      onRequestClose={onClose}
-    >
-      <View className="flex-1 bg-ink-50 dark:bg-ink-950">
-        <View className="flex-row items-center justify-between px-4 h-14 border-b border-ink-200 dark:border-ink-800">
-          <Pressable onPress={onReset} disabled={!onReset} hitSlop={8}>
-            <Text
-              className={`text-base ${
-                onReset
-                  ? 'text-ink-500 dark:text-ink-400'
-                  : 'text-transparent'
-              }`}
-            >
-              Reset
-            </Text>
-          </Pressable>
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !visible) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeRef.current();
+    };
+    globalThis.addEventListener('keydown', onKeyDown);
+    return () => globalThis.removeEventListener('keydown', onKeyDown);
+  }, [visible]);
 
-          <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-            {title}
+  const native = Platform.OS !== 'web';
+  const content = (
+    <View accessibilityViewIsModal className="flex-1 bg-ink-50 dark:bg-ink-950">
+      <View className="min-h-14 flex-row items-center justify-between gap-2 border-b border-ink-200 px-4 py-1 dark:border-ink-800">
+        <Pressable onPress={onReset} disabled={!onReset}
+          className="min-h-11 min-w-11 max-w-[30%] justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300"
+          aria-hidden={!onReset}
+          accessibilityElementsHidden={!onReset}
+          importantForAccessibility={native && !onReset ? 'no-hide-descendants' : undefined}
+          accessibilityRole="button" accessibilityLabel={`Reset ${title} filter`}>
+          <Text className={`text-base ${onReset ? 'text-ink-500 dark:text-ink-400' : 'text-transparent'}`}>
+            Reset
           </Text>
+        </Pressable>
 
-          <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button">
-            <Text className="text-base font-semibold text-mint-600 dark:text-mint-400">
-              Done
-            </Text>
-          </Pressable>
-        </View>
+        <Text accessibilityRole="header"
+          className="min-w-0 flex-1 text-center text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+          {title}
+        </Text>
 
-        <View className="flex-1 w-full max-w-3xl self-center">{children}</View>
+        <Pressable onPress={onClose} accessibilityRole="button"
+          className="min-h-11 min-w-11 max-w-[30%] items-end justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300">
+          <Text className="text-base font-semibold text-mint-600 dark:text-mint-400">
+            Done
+          </Text>
+        </Pressable>
       </View>
+
+      <View className="flex-1 w-full max-w-3xl self-center">{children}</View>
+    </View>
+  );
+  return (
+    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose} onDismiss={onDismiss}>
+      {native ? (
+        <SafeAreaProvider>
+          <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950">
+            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1">
+              {content}
+            </KeyboardAvoidingView>
+          </SafeAreaView>
+        </SafeAreaProvider>
+      ) : content}
     </Modal>
   );
 }
@@ -190,15 +218,16 @@ export function MultiSelectSheet({
       onReset={selected.length > 0 ? () => onChange([]) : undefined}
     >
       <View className="px-4 py-3">
-        <View className="flex-row items-center bg-white dark:bg-ink-900 border border-ink-300 dark:border-ink-700 rounded-xl h-11 px-3 gap-2">
-          <Ionicons name="search" size={18} color={colors.textMuted} />
+        <View className="flex-row items-center bg-white dark:bg-ink-900 border border-ink-300 dark:border-ink-700 rounded-xl min-h-11 px-3 gap-2 focus-within:border-mint-600 focus-within:ring-2 focus-within:ring-mint-600/30">
+          <DecorativeIcon name="search" size={18} color={colors.textMuted} />
           <TextInput
+            accessibilityLabel={searchPlaceholder}
             value={search}
             onChangeText={setSearch}
             placeholder={searchPlaceholder}
             placeholderTextColor={colors.textMuted}
             autoCapitalize="none"
-            className="flex-1 text-base text-ink-900 dark:text-ink-50"
+            className="min-h-11 min-w-0 flex-1 text-base text-ink-900 dark:text-ink-50"
           />
         </View>
       </View>
@@ -232,40 +261,39 @@ export function MultiSelectSheet({
             <Pressable
               onPress={() => toggle(item.id)}
               accessibilityRole="checkbox"
+              accessibilityLabel={item.sublabel ? `${item.label}, ${item.sublabel}` : item.label}
               accessibilityState={{ checked }}
               aria-checked={checked}
-              className="flex-row items-center gap-3 px-4 py-3 active:bg-ink-100 dark:active:bg-ink-800"
+              className="min-h-11 flex-row items-center gap-3 px-4 py-3 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:active:bg-ink-800 dark:focus-visible:ring-mint-300"
             >
               <View
-                className={`w-5 h-5 rounded-md border-2 items-center justify-center ${
+                className={`w-5 h-5 shrink-0 rounded-md border-2 items-center justify-center ${
                   checked
                     ? 'bg-mint-600 border-mint-600'
                     : 'border-ink-300 dark:border-ink-600'
                 }`}
               >
                 {checked ? (
-                  <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                  <DecorativeIcon name="checkmark" size={13} color="#FFFFFF" />
                 ) : null}
               </View>
 
               {item.swatch ? (
                 <View
                   style={{ backgroundColor: item.swatch }}
-                  className="w-2.5 h-2.5 rounded-full"
+                  className="w-2.5 h-2.5 shrink-0 rounded-full" aria-hidden
                 />
               ) : null}
 
               <View className="flex-1 min-w-0">
                 <Text
-                  numberOfLines={1}
-                  className="text-base text-ink-900 dark:text-ink-50"
+                  className="text-base text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]"
                 >
                   {item.label}
                 </Text>
                 {item.sublabel ? (
                   <Text
-                    numberOfLines={1}
-                    className="text-sm text-ink-500 dark:text-ink-400"
+                    className="text-sm text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]"
                   >
                     {item.sublabel}
                   </Text>
@@ -287,6 +315,7 @@ export function ChoiceSheet<T extends string>({
   value,
   onChange,
   onClose,
+  onDismiss,
 }: {
   visible: boolean;
   title: string;
@@ -294,9 +323,10 @@ export function ChoiceSheet<T extends string>({
   value: T;
   onChange: (next: T) => void;
   onClose: () => void;
+  onDismiss?: () => void;
 }) {
   return (
-    <Sheet visible={visible} title={title} onClose={onClose}>
+    <Sheet visible={visible} title={title} onClose={onClose} onDismiss={onDismiss}>
       <ScrollView contentContainerClassName="pb-16">
         {options.map((option) => {
           const active = option.value === value;
@@ -309,11 +339,12 @@ export function ChoiceSheet<T extends string>({
                 onClose();
               }}
               accessibilityRole="radio"
+              accessibilityLabel={option.description ? `${option.label}, ${option.description}` : option.label}
               accessibilityState={{ checked: active }}
               aria-checked={active}
-              className="flex-row items-center gap-3 px-4 py-3.5 active:bg-ink-100 dark:active:bg-ink-800"
+              className="min-h-11 flex-row items-center gap-3 px-4 py-3.5 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:active:bg-ink-800 dark:focus-visible:ring-mint-300"
             >
-              <View className="flex-1">
+              <View className="min-w-0 flex-1">
                 <Text
                   className={`text-base ${
                     active
@@ -330,7 +361,7 @@ export function ChoiceSheet<T extends string>({
                 ) : null}
               </View>
               {active ? (
-                <Ionicons name="checkmark" size={20} color="#1FA678" />
+                <DecorativeIcon name="checkmark" size={20} color="#1FA678" />
               ) : null}
             </Pressable>
           );
@@ -354,8 +385,6 @@ export function AmountSheet({
   onChange: (next: { min: string; max: string }) => void;
   onClose: () => void;
 }) {
-  const { colors } = useTheme();
-
   return (
     <Sheet
       visible={visible}
@@ -363,46 +392,19 @@ export function AmountSheet({
       onClose={onClose}
       onReset={min || max ? () => onChange({ min: '', max: '' }) : undefined}
     >
-      <View className="p-4">
-        <View className="flex-row items-end gap-3">
-          <View className="flex-1">
-            <Text className="text-sm font-medium text-ink-600 dark:text-ink-300 mb-1.5">
-              At least
-            </Text>
-            <TextInput
-              value={min}
-              onChangeText={(value) => onChange({ min: value, max })}
-              placeholder="0.00"
-              placeholderTextColor={colors.textMuted}
-              keyboardType="decimal-pad"
-              inputMode="decimal"
-              className="h-12 px-4 rounded-xl bg-white dark:bg-ink-900 border border-ink-300 dark:border-ink-700 text-base text-ink-900 dark:text-ink-50"
-            />
-          </View>
-
-          <Text className="text-ink-400 pb-3">–</Text>
-
-          <View className="flex-1">
-            <Text className="text-sm font-medium text-ink-600 dark:text-ink-300 mb-1.5">
-              At most
-            </Text>
-            <TextInput
-              value={max}
-              onChangeText={(value) => onChange({ min, max: value })}
-              placeholder="Any"
-              placeholderTextColor={colors.textMuted}
-              keyboardType="decimal-pad"
-              inputMode="decimal"
-              className="h-12 px-4 rounded-xl bg-white dark:bg-ink-900 border border-ink-300 dark:border-ink-700 text-base text-ink-900 dark:text-ink-50"
-            />
-          </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="p-4">
+        <View className="gap-3 sm:flex-row">
+          <Field label="At least" value={min} onChangeText={(value) => onChange({ min: value, max })}
+            placeholder="0.00" keyboardType="decimal-pad" inputMode="decimal" className="min-w-0 sm:flex-1" />
+          <Field label="At most" value={max} onChangeText={(value) => onChange({ min, max: value })}
+            placeholder="Any" keyboardType="decimal-pad" inputMode="decimal" className="min-w-0 sm:flex-1" />
         </View>
 
         <Text className="text-xs text-ink-400 dark:text-ink-500 mt-3 leading-5">
           Matched on size, ignoring direction — "at least 20" finds both a $20
           expense and $20 of income.
         </Text>
-      </View>
+      </ScrollView>
     </Sheet>
   );
 }

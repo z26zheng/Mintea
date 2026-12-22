@@ -1,991 +1,904 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, Switch, Text, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Switch } from '../../components/Switch';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { usePreventRemove, type NavigationAction, type NavigationProp } from 'expo-router/react-navigation';
 import { Ionicons } from '@expo/vector-icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  accountsQuery,
-  categoriesQuery,
-  deleteTransaction,
-  divideCents,
-  formatFullDate,
-  formatMoney,
-  isValidIsoDate,
-  linkTransferPair,
-  merchantsQuery,
-  setTransactionTags,
-  tagsQuery,
-  transactionTagsQuery,
-  parseMoney,
-  removeSplits,
-  saveTransactionRule,
-  setTransactionRuleEnabled,
-  splitTransaction,
-  sumCents,
-  transactionQuery,
-  transactionRulePreviewQuery,
-  transactionSplitsQuery,
-  transferCandidatesQuery,
-  unlinkTransferPair,
-  updateTransaction,
-  upsertMerchant,
-  type CategoryRow,
-  type TransferCandidateRow,
+  accountsQuery, applyReviewedTransactionAction, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
+  fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate,
+  inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
+  parseManualAccountAmount, profileQuery, sameTransactionEditorSnapshot, sameTransactionTags, saveTransactionEdit, tagsQuery,
+  transactionQuery, transferCandidatesQuery,
+  type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
 } from '@mintea/core';
 
-import { useClient } from '../../lib/auth';
+import { useAuth } from '../../lib/auth';
+import { canUseReceiptFiles } from '../../lib/receiptFile';
+import { receiptTextReader } from '../../lib/receiptScan';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
-import {
-  Button,
-  Card,
-  Divider,
-  ErrorNotice,
-  Field,
-  IconBadge,
-  Loading,
-  ModalHeader,
-  Money,
-  Screen,
-  SegmentedControl,
-  SettingRow,
-} from '../../components/ui';
+import { Button, Card, Divider, ErrorNotice, Field, Loading, ModalHeader, Screen, SegmentedControl, SettingRow } from '../../components/ui';
+import { BillDateInput } from '../../components/BillDateInput';
 import { RequireAuth } from '../../components/RequireAuth';
 import { useDismiss } from '../../lib/useDismiss';
+import { editorBrowserEntry, guardEditorHistory, transactionEditorExit } from '../../lib/transactionEditorExit';
+import { useReportingDate } from '../../lib/useReportingDate';
+import { decimalKeyboardAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { CategoryPicker } from '../../components/CategoryPicker';
 import { TagPicker } from '../../components/TagPicker';
 import { TagList } from '../../components/TagChip';
 import { TransferMatchPanel } from '../../components/DataTrust';
-import {
-  MerchantPicker,
-  TransactionAutomationCard,
-} from '../../components/SmartTransactions';
+import { MerchantPicker, TransactionAutomationCard } from '../../components/SmartTransactions';
+import { TransactionSplitEditor, type ReceiptSplitSeed } from '../../components/TransactionSplitEditor';
+import { TransactionReceipt } from '../../components/TransactionReceipt';
+import { transactionCategoryLabel } from '../../components/transactionPresentation';
+import { TransactionAmount } from '../../components/TransactionAmount';
+import { TransactionFormHeader } from '../../components/TransactionFormHeader';
+import { LedgerActionDialog } from '../../components/LedgerActionDialog';
+import { DialogFocusReturn } from '../../components/DialogFocusReturn';
+import { LeafContours } from '../../components/overview/MonthlyCards';
+import { FamilyTransactionAttribution } from '../../components/family/FamilyTransactionAttribution';
+import { FamilyReviewAssignment } from '../../components/family/FamilyReviewAssignment';
 
-type DraftSplit = { amount: string; categoryId: string | null };
+type Direction = 'out' | 'in';
+type EditorSection = 'details' | 'actions';
+const SECTIONS: { value: EditorSection; label: string }[] = [
+  { value: 'details', label: 'Details' }, { value: 'actions', label: 'Actions' },
+];
+type EditorDialog = 'receipt' | 'discard' | 'reload' | 'remove' | 'unlink' | 'unlink-match';
+const DIRECTIONS: { value: Direction; label: string }[] = [
+  { value: 'out', label: 'Money out' }, { value: 'in', label: 'Money in / refund' },
+];
+type Baseline = TransactionEditorSnapshot;
+type Draft = {
+  description: string; date: string; amount: string; direction: Direction; notes: string;
+  categoryId: string | null; categorySuggestionCount: number | null; merchantId: string | null; merchantName: string;
+  tags: string[]; hidden: boolean; needsReview: boolean; automation: boolean; updateRule: boolean;
+};
+type EditorForm = { baseline: Baseline; draft: Draft };
+type SaveRequest = { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
 
-function TransactionDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const client = useClient();
+function draftFrom({ transaction, context }: Baseline): Draft {
+  return {
+    description: transaction.description,
+    date: transaction.date,
+    amount: Number.isSafeInteger(transaction.amount_cents) ? manualAccountAmountInput(Math.abs(transaction.amount_cents), true) : '',
+    direction: transaction.amount_cents < 0 ? 'out' : 'in',
+    notes: transaction.notes ?? '',
+    categoryId: transaction.category_id,
+    categorySuggestionCount: null,
+    merchantId: transaction.merchant_id,
+    merchantName: '',
+    tags: [...context.tag_ids],
+    hidden: transaction.is_hidden,
+    needsReview: transaction.needs_review,
+    automation: context.rule_enabled,
+    updateRule: false,
+  };
+}
+
+function reviewDraft({ baseline, draft }: EditorForm, newTags: TagRow[]) {
+  const { transaction: current, context: original } = baseline;
+  const lockedAmount = Boolean(current.has_splits || current.parent_id || (current.transfer_pair_id && !original.counterpart_updated_at));
+  const lockedDate = Boolean(current.parent_id || (current.transfer_pair_id && !original.counterpart_updated_at));
+  const keyboardAmount = decimalKeyboardAmount(draft.amount, Platform.OS);
+  const amountInput = keyboardAmount === null ? null : parseManualAccountAmount(keyboardAmount);
+  const amountValid = lockedAmount || (amountInput !== null && amountInput >= 0 && (!original.manually_recorded_pair || amountInput > 0))
+    || (!Number.isSafeInteger(current.amount_cents) && draft.amount === '');
+  const signedAmount = !lockedAmount && amountInput !== null && amountValid ? amountInput * (draft.direction === 'out' ? -1 : 1) : current.amount_cents;
+  const dateValid = isValidIsoDate(draft.date) && (draft.date === current.date || draft.date >= '1900-01-01');
+  const providerCategory = current.plaid_category;
+  const providerTransfer = providerCategory && typeof providerCategory === 'object' && !Array.isArray(providerCategory) &&
+    (providerCategory.primary === 'TRANSFER_IN' || providerCategory.primary === 'TRANSFER_OUT');
+  const canAutomate = Boolean(current.plaid_transaction_id && !current.parent_id && !current.transfer_pair_id && !providerTransfer &&
+    !current.is_pending && !current.is_hidden && !current.has_splits && !draft.hidden && current.original_description?.trim());
+  const labelsChanged = draft.categoryId !== current.category_id || draft.merchantId !== current.merchant_id || Boolean(draft.merchantName);
+  const hasAutomationAction = Boolean(draft.categoryId || draft.merchantId || draft.merchantName);
+  const patch: TransactionEditPatch = {};
+  if (draft.description.trim() !== current.description && draft.description !== current.description) patch.description = draft.description.trim();
+  if (draft.notes !== (current.notes ?? '')) patch.notes = draft.notes.trim() || null;
+  if (draft.categoryId !== current.category_id) {
+    patch.category_id = draft.categoryId;
+    if (draft.categorySuggestionCount !== null) patch.category_suggestion_count = draft.categorySuggestionCount;
+  }
+  if (draft.merchantName) patch.merchant_name = draft.merchantName;
+  else if (draft.merchantId !== current.merchant_id) patch.merchant_id = draft.merchantId;
+  if (!lockedDate && draft.date !== current.date) patch.date = draft.date;
+  if (signedAmount !== current.amount_cents) patch.amount_cents = signedAmount;
+  if (draft.hidden !== current.is_hidden) patch.is_hidden = draft.hidden;
+  if (draft.needsReview !== current.needs_review) patch.needs_review = draft.needsReview;
+  if (!sameTransactionTags(draft.tags, original.tag_ids)) {
+    const staged = newTags.filter((tag) => draft.tags.includes(tag.id));
+    patch.tag_ids = draft.tags.filter((tagId) => !staged.some((tag) => tag.id === tagId));
+    if (staged.length) patch.new_tag_names = staged.map((tag) => tag.name);
+  }
+  if (canAutomate && (draft.automation !== original.rule_enabled || (draft.automation && draft.updateRule && labelsChanged))) {
+    patch.rule = { action: draft.automation ? 'enable' : 'disable', expected_id: original.rule_id, expected_updated_at: original.rule_updated_at };
+  }
+  const reviewCategory = patch.category_suggestion_count !== undefined && (
+    patch.date !== undefined || patch.amount_cents !== undefined || patch.rule !== undefined
+    || patch.merchant_id !== undefined || patch.merchant_name !== undefined || patch.is_hidden !== undefined
+  );
+  const valid = Boolean(draft.description.trim()) && dateValid && amountValid
+    && !reviewCategory && (patch.rule?.action !== 'enable' || hasAutomationAction);
+  const disposition = editedTransferDisposition(current, original, patch);
+  const dirty = Object.keys(patch).length > 0 || !valid;
+  const unsaved = Object.keys(patch).length > 0 || (!valid
+    && (draft.description !== current.description || draft.amount !== draftFrom(baseline).amount || draft.date !== current.date));
+  return { patch, valid, dirty, unsaved, disposition, lockedAmount, lockedDate, amountValid, dateValid,
+    signedAmount, canAutomate, labelsChanged, hasAutomationAction, reviewCategory };
+}
+
+function EditorChoice({ label, value, onPress, disabled, buttonRef, children }: {
+  label: string; value: string; onPress: () => void; disabled?: boolean; buttonRef?: RefObject<View | null>; children?: ReactNode;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View className="gap-1.5">
+      <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">{label}</Text>
+      <Pressable ref={buttonRef} accessibilityRole="button" accessibilityLabel={label + ', ' + value}
+        disabled={disabled} onPress={onPress}
+        className="min-h-12 flex-row items-center gap-3 rounded-xl border border-ink-200 bg-white px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900">
+        <View className="min-w-0 flex-1">
+          {children ?? <Text className="text-sm font-medium text-ink-900 dark:text-ink-100">{value}</Text>}
+        </View>
+        <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
+      </Pressable>
+    </View>
+  );
+}
+
+function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
+  const { client, session } = useAuth();
   const dismiss = useDismiss('/(tabs)/transactions');
+  const router = useRouter();
+  const navigation = useNavigation<NavigationProp<{ 'transaction/[id]': { focus?: string } }>>();
+  const focused = useIsFocused();
   const queryClient = useQueryClient();
   const { colors } = useTheme();
   const { isLarge } = useBreakpoint();
+  const scroll = useRef<ScrollView>(null);
+  const scrollContent = useRef<View>(null);
+  const splitEditor = useRef<View>(null);
+  const scrollToScannedItems = useRef(false);
+  const categoryTrigger = useRef<View>(null);
+  const pendingOperation = useRef(false);
+  const reloadingRef = useRef(false);
+  const removedExit = useRef(false);
+  const blockedAction = useRef<NavigationAction | null>(null);
+  const blockedTraversal = useRef<number | null>(null);
+  const confirmedTraversal = useRef<number | null>(null);
+  const tagSerial = useRef(0);
 
-  const transaction = useQuery(transactionQuery(client, id));
-  const splits = useQuery(transactionSplitsQuery(client, id));
+  const editorKey = ['transactions', 'editor', session?.user.id, id] as const;
+  const transaction = useQuery({
+    queryKey: editorKey,
+    queryFn: ({ signal }) => fetchTransactionEditorSnapshot(client, id, signal),
+    staleTime: 0,
+    retry: false,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+  });
+  const candidate = transaction.data?.transaction;
   const categories = useQuery(categoriesQuery(client));
-  const merchants = useQuery(merchantsQuery(client));
-  const allTags = useQuery(tagsQuery(client));
-  const savedTagIds = useQuery(transactionTagsQuery(client, id));
-  const canAutomate = Boolean(
-    transaction.data &&
-      transaction.data.parent_id === null &&
-      transaction.data.original_description?.trim(),
-  );
-  const rulePreview = useQuery({
-    ...transactionRulePreviewQuery(client, id),
-    enabled: canAutomate,
+  const categoryTree = useQuery({ ...categoryTreeQuery(client), enabled: receiptTextReader.available });
+  const tags = useQuery(tagsQuery(client));
+  const merchants = useQuery({
+    queryKey: ['transactions', 'merchant-options', session?.user.id, id, candidate?.account_id],
+    queryFn: () => fetchTransactionMerchantOptions(client, id),
+    enabled: Boolean(candidate),
+    retry: false,
   });
-  const pairedId = transaction.data?.transfer_pair_id ?? '';
-  const canSearchForTransfer = Boolean(
-    transaction.data &&
-      !transaction.data.transfer_pair_id &&
-      !transaction.data.is_pending &&
-      !transaction.data.is_hidden &&
-      !transaction.data.has_splits &&
-      !transaction.data.parent_id &&
-      transaction.data.amount_cents !== 0,
-  );
-  const transferCandidates = useQuery({
-    ...transferCandidatesQuery(client, id),
-    enabled: canSearchForTransfer,
-  });
-  const pairedTransaction = useQuery({
-    ...transactionQuery(client, pairedId),
-    enabled: Boolean(pairedId),
-  });
-  const accounts = useQuery({
-    ...accountsQuery(client),
-    enabled: Boolean(pairedId),
+  const accounts = useQuery(accountsQuery(client));
+  const profile = useQuery(profileQuery(client));
+  const reportingDate = useReportingDate(profile.data?.timezone ?? 'UTC');
+  const pairedId = candidate?.transfer_pair_id ?? '';
+  const paired = useQuery({ ...transactionQuery(client, pairedId), enabled: Boolean(pairedId) });
+  const candidates = useQuery({
+    ...transferCandidatesQuery(client, id, candidate?.updated_at),
+    enabled: Boolean(candidate && !pairedId && !candidate.is_pending && !candidate.is_hidden &&
+      !candidate.has_splits && !candidate.parent_id && candidate.amount_cents),
   });
 
-  const [description, setDescription] = useState('');
-  const [date, setDate] = useState('');
-  const [amount, setAmount] = useState('');
-  const [direction, setDirection] = useState<'expense' | 'income'>('expense');
-  const [notes, setNotes] = useState('');
-  const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [merchantId, setMerchantId] = useState<string | null>(null);
-  const [tagIds, setTagIds] = useState<string[] | null>(null);
-  const [pickingTags, setPickingTags] = useState(false);
-  const [newMerchantName, setNewMerchantName] = useState('');
-  const [picking, setPicking] = useState(false);
-  const [pickingMerchant, setPickingMerchant] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [initializedId, setInitializedId] = useState<string | null>(null);
-  const [confirmingRemove, setConfirmingRemove] = useState(false);
-  const [transferError, setTransferError] = useState<string | null>(null);
-  const [automationEnabled, setAutomationEnabled] = useState(false);
-  const [automationInitializedId, setAutomationInitializedId] = useState<
-    string | null
-  >(null);
-
-  const [editingSplits, setEditingSplits] = useState(false);
-  const [draftSplits, setDraftSplits] = useState<DraftSplit[]>([]);
-  const [splitTarget, setSplitTarget] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (!transaction.data || initializedId === transaction.data.id) return;
-
-    setDescription(transaction.data.description);
-    setDate(transaction.data.date);
-    setAmount(String(Math.abs(transaction.data.amount_cents) / 100));
-    setDirection(transaction.data.amount_cents < 0 ? 'expense' : 'income');
-    setNotes(transaction.data.notes ?? '');
-    setCategoryId(transaction.data.category_id);
-    setMerchantId(transaction.data.merchant_id);
-    setNewMerchantName('');
-    setInitializedId(transaction.data.id);
-  }, [initializedId, transaction.data]);
-
-  // Tags load separately from the transaction, so they seed on their own once
-  // fetched. `null` means "not loaded yet" and is what keeps a save from
-  // clearing tags that simply hadn't arrived.
-  useEffect(() => {
-    if (savedTagIds.data && tagIds === null) setTagIds(savedTagIds.data);
-  }, [savedTagIds.data, tagIds]);
-
-  useEffect(() => {
-    if (
-      !rulePreview.data ||
-      automationInitializedId === transaction.data?.id
-    ) {
-      return;
-    }
-
-    setAutomationEnabled(Boolean(rulePreview.data.existing_rule_enabled));
-    setAutomationInitializedId(transaction.data?.id ?? null);
-  }, [automationInitializedId, rulePreview.data, transaction.data?.id]);
-
-  const categoryById = useMemo(
-    () => new Map((categories.data ?? []).map((c) => [c.id, c])),
-    [categories.data],
-  );
-  const merchantById = useMemo(
-    () => new Map((merchants.data ?? []).map((merchant) => [merchant.id, merchant])),
-    [merchants.data],
-  );
-
-  const save = useMutation({
-    mutationFn: async () => {
-      const current = transaction.data;
-      if (!current) throw new Error('Transaction not loaded');
-      if (!isValidIsoDate(date)) throw new Error('Date must be YYYY-MM-DD');
-      if (!description.trim()) throw new Error('Description is required');
-
-      const magnitude = parseMoney(amount);
-      if (magnitude === null || magnitude === 0) {
-        throw new Error('Enter a non-zero amount');
-      }
-
-      const signedAmount =
-        direction === 'expense'
-          ? -Math.abs(magnitude)
-          : Math.abs(magnitude);
-
-      const resolvedMerchantId = newMerchantName.trim()
-        ? (
-            await upsertMerchant(
-              client,
-              current.household_id,
-              newMerchantName.trim().replace(/\s+/g, ' '),
-            )
-          ).id
-        : merchantId;
-
-      await updateTransaction(client, id, {
-        description: description.trim(),
-        notes: notes.trim() || null,
-        category_id: categoryId,
-        merchant_id: resolvedMerchantId,
-        needs_review: false,
-        ...(date !== current.date ? { date } : {}),
-        ...(signedAmount !== current.amount_cents
-          ? { amount_cents: signedAmount }
-          : {}),
-      });
-
-      // Only writes when the set actually changed, so an unrelated save
-      // doesn't churn assignments.
-      if (tagIds !== null && savedTagIds.data) {
-        const before = [...savedTagIds.data].sort().join(',');
-        const after = [...tagIds].sort().join(',');
-        if (before !== after) await setTransactionTags(client, id, tagIds);
-      }
-
-      if (automationEnabled) {
-        if (!resolvedMerchantId && !categoryId) {
-          throw new Error(
-            'Choose a merchant or category before enabling automation',
-          );
-        }
-
-        await saveTransactionRule(client, {
-          transactionId: id,
-          merchantId: resolvedMerchantId,
-          categoryId,
-          applyToExisting: true,
-        });
-      } else if (
-        rulePreview.data?.existing_rule_id &&
-        rulePreview.data.existing_rule_enabled
-      ) {
-        await setTransactionRuleEnabled(
-          client,
-          rulePreview.data.existing_rule_id,
-          false,
-        );
-      }
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries();
-      dismiss();
-    },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : 'Could not save'),
+  const [form, setForm] = useState<EditorForm | null>(null);
+  const [newTags, setNewTags] = useState<TagRow[]>([]);
+  const [picker, setPicker] = useState<'category' | 'tags' | 'merchant' | null>(null);
+  const [section, setSection] = useState<EditorSection>('details');
+  const [dialog, setDialog] = useState<EditorDialog | null>(null);
+  const [addReceiptOnOpen, setAddReceiptOnOpen] = useState(false);
+  const [receiptSeed, setReceiptSeed] = useState<ReceiptSplitSeed>();
+  const clearReceiptSeed = useCallback(() => setReceiptSeed(undefined), []);
+  const [removalAttempt, setRemovalAttempt] = useState(0);
+  const [unlinkReview, setUnlinkReview] = useState<ReviewedTransactionAction | null>(null);
+  const openedReceipt = useRef(false);
+  const [attempted, setAttempted] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [undo, setUndo] = useState<SaveRequest | null>(null);
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [reloadError, setReloadError] = useState(false);
+  const [updateBlocked, setUpdateBlocked] = useState<string | null>(null);
+  const removal = useQuery({
+    queryKey: ['transaction-removal-preview', id, removalAttempt],
+    queryFn: () => fetchTransactionRemovalPreview(client, form!.baseline.transaction),
+    enabled: dialog === 'remove' && Boolean(form),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
   });
 
-  const toggle = useMutation({
-    mutationFn: (patch: { is_hidden?: boolean; needs_review?: boolean }) =>
-      updateTransaction(client, id, patch),
-    onSuccess: () => queryClient.invalidateQueries(),
-  });
-
-  const remove = useMutation({
-    mutationFn: () => deleteTransaction(client, id),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries();
-      dismiss();
-    },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : 'Could not remove'),
-  });
-
-  const applySplits = useMutation({
-    mutationFn: async () => {
-      if (!transaction.data) throw new Error('Transaction not loaded');
-
-      const parts = draftSplits.map((split) => ({
-        amountCents: parseMoney(split.amount) ?? 0,
-        categoryId: split.categoryId,
-      }));
-
-      // `splitTransaction` refuses to write splits that don't reconcile, so a
-      // clear message here beats a raw throw from the data layer.
-      const total = sumCents(parts.map((part) => part.amountCents));
-      if (total !== transaction.data.amount_cents) {
-        throw new Error(
-          `Splits total ${formatMoney(total)} but the transaction is ${formatMoney(
-            transaction.data.amount_cents,
-          )}.`,
-        );
-      }
-
-      return splitTransaction(client, transaction.data, parts);
-    },
-    onSuccess: async () => {
-      setEditingSplits(false);
-      await queryClient.invalidateQueries();
-    },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : 'Could not split'),
-  });
-
-  const clearSplits = useMutation({
-    mutationFn: () => removeSplits(client, id),
-    onSuccess: async () => {
-      setEditingSplits(false);
-      await queryClient.invalidateQueries();
-    },
-  });
-
-  const matchTransfer = useMutation({
-    mutationFn: (candidate: TransferCandidateRow) =>
-      linkTransferPair(client, {
-        transactionId: id,
-        counterpartId: candidate.id,
-      }),
-    onSuccess: async () => {
-      setTransferError(null);
-      await queryClient.invalidateQueries();
-    },
-    onError: (caught) =>
-      setTransferError(
-        caught instanceof Error ? caught.message : 'Could not match transfer',
-      ),
-  });
-
-  const unlinkTransfer = useMutation({
-    mutationFn: () => unlinkTransferPair(client, id),
-    onSuccess: async () => {
-      setTransferError(null);
-      await queryClient.invalidateQueries();
-    },
-    onError: (caught) =>
-      setTransferError(
-        caught instanceof Error ? caught.message : 'Could not unlink transfer',
-      ),
-  });
-
-  if (transaction.isPending) return <Loading />;
-
-  if (transaction.isError || !transaction.data) {
-    return (
-      <Screen>
-        <ModalHeader title="Transaction" onClose={() => dismiss()} />
-        <ErrorNotice message="That transaction no longer exists." />
-      </Screen>
-    );
+  function initialize(baseline: Baseline) {
+    setForm({ baseline, draft: draftFrom(baseline) });
+    setNewTags([]);
+    setAttempted(false);
+    setDialog(null);
+    setReloadError(false);
   }
 
-  const record = transaction.data;
-  const category = categoryId ? categoryById.get(categoryId) : null;
-  const selectedTags = (tagIds ?? []).flatMap((tagId) => {
-    const tag = (allTags.data ?? []).find((candidate) => candidate.id === tagId);
-    return tag ? [tag] : [];
+  const canManageReceipts = Boolean(canUseReceiptFiles && candidate &&
+    accounts.data?.some((account) => account.id === candidate.account_id && account.owner_user_id === session?.user.id));
+  const receiptEligible = Boolean(canManageReceipts && candidate && !candidate.parent_id && !candidate.is_pending);
+  const receiptScopeReady = transaction.isSuccess && accounts.isSuccess && !transaction.isPaused && !accounts.isPaused;
+  const receiptRequested = focus === 'receipt' || focus === 'add-receipt';
+
+  useEffect(() => {
+    if (!focus) openedReceipt.current = false;
+    if (!focused || !form || !receiptScopeReady || !receiptRequested ||
+      openedReceipt.current || dialog || picker || splitOpen) return;
+    openedReceipt.current = true;
+    if (focus === 'receipt' ? canManageReceipts : receiptEligible) {
+      setAddReceiptOnOpen(focus === 'add-receipt');
+      setDialog('receipt');
+    } else {
+      setStatus('Receipt attachment is unavailable for this transaction.');
+    }
+    navigation.setParams({ focus: undefined });
+  }, [canManageReceipts, dialog, focus, focused, form, navigation, picker, receiptEligible, receiptRequested, receiptScopeReady, splitOpen]);
+
+  function change(patch: Partial<Draft>) {
+    if (pendingOperation.current || reloadingRef.current || splitOpen) return;
+    setForm((current) => current ? { ...current, draft: { ...current.draft, ...patch } } : null);
+  }
+
+  function refreshReviewBaseline() {
+    if (navigation.isFocused()) void transaction.refetch();
+  }
+
+  function canCommit(baseline: Baseline) {
+    if (pendingOperation.current || reloadingRef.current || splitOpen || !navigation.isFocused()) return false;
+    if (!onlineManager.isOnline() || transaction.isPaused) {
+      setUpdateBlocked('Reconnect before updating this transaction.');
+      return false;
+    }
+    if (transaction.isError || !sameTransactionEditorSnapshot(baseline, queryClient.getQueryData(editorKey))) {
+      setUpdateBlocked('The transaction changed. Review the latest details before saving.');
+      return false;
+    }
+    setUpdateBlocked(null);
+    return true;
+  }
+
+  async function reload(resetAction = true) {
+    if (reloadingRef.current) return;
+    if (!onlineManager.isOnline()) {
+      setReloadError(true);
+      setUpdateBlocked('Reconnect to reload this transaction.');
+      return;
+    }
+    reloadingRef.current = true;
+    setReloading(true);
+    setReloadError(false);
+    try {
+      const record = await transaction.refetch();
+      if (record.isError || record.isPaused || !record.data) {
+        setReloadError(true);
+        return;
+      }
+      initialize(record.data);
+      setStatus(null);
+      setUpdateBlocked(null);
+      setUndo(null);
+      save.reset();
+      if (resetAction) action.reset();
+    } catch {
+      setReloadError(true);
+    } finally {
+      reloadingRef.current = false;
+      setReloading(false);
+    }
+  }
+
+  const save = useMutation({
+    networkMode: 'always',
+    mutationFn: (input: SaveRequest) => saveTransactionEdit(client, input.baseline.transaction, input.baseline.context, input.patch, input.allowUnlink),
+    onSuccess: async (result, request) => {
+      const recordKey = transactionQuery(client, id).queryKey;
+      await Promise.all([queryClient.cancelQueries({ queryKey: editorKey, exact: true }),
+        queryClient.cancelQueries({ queryKey: recordKey, exact: true })]);
+      queryClient.setQueryData(recordKey, result.transaction);
+      queryClient.setQueryData(editorKey, result);
+      initialize(result);
+      setStatus(request.reverse ? 'Previous transaction values restored.' : 'Transaction saved.');
+      const exactUndo = canUndoTransactionDateEdit(request.baseline.transaction, request.baseline.context, request.patch, paired.data);
+      setUndo(request.reverse || request.patch.rule || request.allowUnlink || !exactUndo ? null : {
+        baseline: result,
+        patch: inverseTransactionEdit(request.baseline.transaction, request.baseline.context.tag_ids, request.patch),
+        reverse: true,
+      });
+      scroll.current?.scrollTo({ y: 0, animated: true });
+      await queryClient.invalidateQueries();
+    },
+    onSettled: () => { pendingOperation.current = false; },
   });
 
-  const merchantName = merchantId
-    ? merchantById.get(merchantId)?.name
-    : newMerchantName.trim() || null;
-  const existingSplits = splits.data ?? [];
-  const parsedAmount = parseMoney(amount);
-  const draftAmount =
-    parsedAmount === null || parsedAmount === 0
-      ? record.amount_cents
-      : direction === 'expense'
-        ? -Math.abs(parsedAmount)
-        : Math.abs(parsedAmount);
-  const canSave =
-    description.trim().length > 0 &&
-    isValidIsoDate(date) &&
-    parsedAmount !== null &&
-    parsedAmount !== 0 &&
-    (!automationEnabled || Boolean(merchantName || categoryId));
+  const action = useMutation({
+    networkMode: 'always',
+    mutationFn: (input: ReviewedTransactionAction) => applyReviewedTransactionAction(client, id, input),
+    onSuccess: async (_result, input) => {
+      if (input.kind !== 'remove') {
+        await reload(false);
+        setStatus(input.kind === 'unlink' ? 'Transfer unlinked.' : 'Transfer matched.');
+      }
+      await queryClient.invalidateQueries();
+    },
+    onError: async (error, input) => {
+      if ((error as Error & { code?: string }).code === '40001' && input.kind === 'match') await candidates.refetch();
+    },
+    onSettled: () => { pendingOperation.current = false; },
+  });
 
-  const beginSplitting = () => {
-    setError(null);
-    setEditingSplits(true);
-    setDraftSplits(
-      existingSplits.length > 0
-        ? existingSplits.map((split) => ({
-            amount: String(split.amount_cents / 100),
-            categoryId: split.category_id,
-          }))
-        : divideCents(record.amount_cents, 2).map((cents) => ({
-            amount: String(cents / 100),
-            categoryId: record.category_id,
-          })),
-    );
-  };
+  function mutateAction(input: ReviewedTransactionAction) {
+    if (!form || !canCommit(form.baseline)) return;
+    pendingOperation.current = true;
+    setStatus(null);
+    action.mutate(input);
+  }
 
-  const draftTotal = sumCents(
-    draftSplits.map((split) => parseMoney(split.amount) ?? 0),
+  const review = form ? reviewDraft(form, newTags) : null;
+  const baseline = form?.baseline.transaction;
+  const staleSnapshot = Boolean(form && transaction.data && !sameTransactionEditorSnapshot(form.baseline, transaction.data));
+  useEffect(() => {
+    if (!focused || !transaction.isSuccess || transaction.isPaused || transaction.isFetching
+      || pendingOperation.current || reloadingRef.current || dialog || picker || splitOpen) return;
+    if (!form && !transaction.isFetchedAfterMount) return;
+    if (form && (!staleSnapshot || review?.unsaved)) return;
+    initialize(transaction.data);
+    setUndo(null);
+    setUpdateBlocked(null);
+  }, [dialog, focused, form, picker, review?.unsaved, splitOpen, staleSnapshot,
+    transaction.data, transaction.isFetchedAfterMount, transaction.isFetching, transaction.isPaused, transaction.isSuccess]);
+  const suggestionAccount = accounts.data?.find((account) => account.id === candidate?.account_id);
+  const canSuggest = Boolean(focused && session && baseline && candidate && !staleSnapshot
+    && candidate.plaid_transaction_id && candidate.merchant_id && candidate.original_description?.trim()
+    && candidate.amount_cents < 0 && !candidate.is_pending && !candidate.is_hidden && !candidate.parent_id
+    && !candidate.has_splits && !candidate.transfer_pair_id && !candidate.category_overridden
+    && (candidate.needs_review || !candidate.category_id) && suggestionAccount?.owner_user_id === session?.user.id
+    && suggestionAccount?.visibility === 'private' && !suggestionAccount.is_hidden && !accounts.isError
+    && !transaction.isError && !categories.isError && !splitOpen && !review?.dirty);
+  const categorySuggestion = useQuery({
+    queryKey: ['transactions', 'category-suggestion', session?.user.id, id, baseline?.updated_at],
+    queryFn: ({ signal }) => fetchTransactionCategorySuggestion(client, baseline!, signal),
+    enabled: canSuggest,
+    gcTime: 0,
+    refetchOnMount: 'always',
+  });
+  const pending = save.isPending || action.isPending || reloading;
+  const loadError = transaction.isError;
+  const busy = pending || (splitOpen && !loadError);
+  const receiptCategory = categories.data?.find(({ id }) => id === candidate?.category_id);
+  const receiptCategoryGroup = categoryTree.data?.find((group) => group.id === receiptCategory?.group_id);
+  const receiptScanScope = receiptTextReader.available && receiptEligible && suggestionAccount && session && candidate &&
+    accounts.isSuccess && transaction.isSuccess && categories.isSuccess && categoryTree.isSuccess &&
+    suggestionAccount.household_id === candidate.household_id && !suggestionAccount.deleted_at &&
+    !pending && review && !review.dirty && !staleSnapshot &&
+    (!candidate.category_id || receiptCategoryGroup) && canCalculateReceiptItems(candidate, receiptCategoryGroup?.type ?? null)
+    ? JSON.stringify([session.user.id, suggestionAccount.household_id, suggestionAccount.id, suggestionAccount.visibility,
+      suggestionAccount.updated_at, candidate.id, candidate.updated_at, candidate.currency])
+    : undefined;
+  useEffect(() => {
+    if (receiptSeed && receiptSeed.scope !== receiptScanScope) {
+      scrollToScannedItems.current = false;
+      clearReceiptSeed();
+    }
+  }, [clearReceiptSeed, receiptScanScope, receiptSeed]);
+  useEffect(() => { if (loadError) setSplitOpen(false); }, [loadError]);
+  const removeSucceeded = action.isSuccess && action.variables?.kind === 'remove';
+  const confirmationOpen = dialog === 'discard' || dialog === 'reload';
+  const activeDialog = confirmationOpen || (!loadError && (dialog !== 'receipt' || canManageReceipts)) ? dialog : null;
+  const blocksExit = busy || leaving || Boolean(!loadError && picker) || Boolean(activeDialog && activeDialog !== 'discard');
+  const exit = transactionEditorExit({ unsaved: review?.unsaved ?? false, blocked: blocksExit });
+  const guarded = !removeSucceeded && exit !== 'leave';
+  const warnBeforeUnload = !removeSucceeded && (review?.unsaved || busy);
+
+  useFocusEffect(useCallback(() => {
+    if (!guarded || Platform.OS !== 'web') return;
+    const release = guardEditorHistory(window, editorBrowserEntry, (distance) => {
+      if (exit !== 'confirm' || pendingOperation.current || reloadingRef.current ||
+          blockedAction.current || blockedTraversal.current !== null) return;
+      blockedTraversal.current = distance;
+      setDialog('discard');
+    });
+    const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    if (warnBeforeUnload) window.addEventListener('beforeunload', beforeUnload);
+    return () => {
+      if (warnBeforeUnload) window.removeEventListener('beforeunload', beforeUnload);
+      release?.();
+    };
+  }, [guarded, exit, warnBeforeUnload, focus]));
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !focused || guarded || confirmedTraversal.current === null) return;
+    const distance = confirmedTraversal.current;
+    confirmedTraversal.current = null;
+    window.history.go(distance);
+  }, [focused, guarded]);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android' || !guarded) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (navigation.canGoBack()) return false;
+      if (exit === 'confirm') dismiss();
+      return true;
+    });
+    return () => back.remove();
+  }, [dismiss, exit, guarded, navigation]));
+
+  usePreventRemove(guarded, ({ data }) => {
+    if (exit !== 'confirm' || pendingOperation.current || reloadingRef.current) return;
+    if (blockedAction.current || blockedTraversal.current !== null) return;
+    blockedAction.current = data.action;
+    if (Platform.OS !== 'web') Keyboard.dismiss();
+    setDialog('discard');
+  });
+
+  useEffect(() => {
+    if (!removeSucceeded || !focused || removedExit.current) return;
+    removedExit.current = true;
+    dismiss();
+  }, [removeSucceeded, focused, dismiss]);
+
+  function keepEditing() {
+    if (reloadingRef.current || leaving) return;
+    blockedAction.current = null;
+    blockedTraversal.current = null;
+    setDialog(null);
+  }
+
+  function finishDiscard() {
+    setLeaving(false);
+    const intended = blockedAction.current;
+    if (!intended || !navigation.isFocused()) return;
+    blockedAction.current = null;
+    setDialog(null);
+    // Replay the original action, which React Navigation marks as already
+    // checked for this route. Other routes still receive their own guards.
+    navigation.dispatch(intended);
+  }
+
+  function discardChanges() {
+    if (pendingOperation.current || reloadingRef.current || busy || leaving) return;
+    if (Platform.OS === 'web' && blockedTraversal.current !== null && form) {
+      confirmedTraversal.current = blockedTraversal.current;
+      blockedTraversal.current = null;
+      // Reset only after confirmation. The clean render detaches both exit
+      // guards before the browser traverses the original history entries.
+      initialize(form.baseline);
+      return;
+    }
+    if (!blockedAction.current) return;
+    if (Platform.OS === 'ios') setLeaving(true);
+    else finishDiscard();
+  }
+
+  function requestReload() {
+    if (pendingOperation.current || reloadingRef.current || busy) return;
+    if (review?.unsaved) setDialog('reload');
+    else void reload();
+  }
+
+  const confirmation = confirmationOpen ? (
+    <LedgerActionDialog title={dialog === 'reload' ? 'Reload latest transaction?' : 'Discard changes?'}
+      visible={!leaving} onClose={keepEditing} onDismiss={() => { if (leaving) finishDiscard(); }}>
+      <DialogFocusReturn />
+      <Text className="text-sm text-ink-600 dark:text-ink-400">Confirm to discard your unsaved edits.</Text>
+      {dialog === 'reload' && reloadError ? <ErrorNotice message="Could not reload the latest transaction. Your edits are still here." /> : null}
+      <Button label="Keep editing" variant="secondary" disabled={pending || leaving} onPress={keepEditing} />
+      {dialog === 'reload'
+        ? <Button label="Reload and discard edits" variant="danger" loading={reloading} onPress={() => void reload()} />
+        : <Button label="Discard changes" variant="danger" disabled={pending || leaving} onPress={discardChanges} />}
+    </LedgerActionDialog>
+  ) : null;
+
+  const unableToOpen = (
+    <>
+      <ModalHeader title="Transaction" onClose={() => {
+        if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss();
+      }} />
+      <ErrorNotice message="This transaction could not be opened." onRetry={busy ? undefined : requestReload} />
+      {reloadError && !confirmationOpen ? <ErrorNotice message="Could not reload the latest transaction." /> : null}
+    </>
   );
-  const remainder = record.amount_cents - draftTotal;
+  if (!form || !review || removeSucceeded) {
+    if (loadError && !removeSucceeded) return <Screen maxWidth="5xl">{unableToOpen}</Screen>;
+    if (!removeSucceeded && transaction.isPaused) return (
+      <Screen maxWidth="5xl">
+        <ModalHeader title="Transaction" onClose={dismiss} />
+        <ErrorNotice message="Reconnect to open this transaction." />
+      </Screen>
+    );
+    if (removeSucceeded) return <Loading label="Closing transaction" />;
+    return <Screen maxWidth="5xl">
+      <ModalHeader title="Transaction" onClose={dismiss} />
+      <Loading label="Opening transaction" />
+    </Screen>;
+  }
+
+  const { patch, valid, dirty, disposition, lockedAmount, lockedDate, amountValid, dateValid,
+    signedAmount, canAutomate, labelsChanged, hasAutomationAction, reviewCategory } = review;
+  const current = form.baseline.transaction;
+  const original = form.baseline.context;
+  const draft = form.draft;
+  const record = current;
+  const pairedRecord = paired.data?.id === record.transfer_pair_id ? paired.data : undefined;
+  const categoryById = new Map((categories.data ?? []).map((entry) => [entry.id, entry]));
+  const suggestion = canSuggest && !categorySuggestion.isFetching && !categorySuggestion.isError && !categories.isFetching
+    ? categorySuggestion.data : undefined;
+  const suggestedCategory = suggestion ? categoryById.get(suggestion.category_id) : undefined;
+  const allTags = [...(tags.data ?? []), ...newTags];
+  const selectedTags = allTags.filter((tag) => draft.tags.includes(tag.id));
+  const tagLabel = draft.tags.length !== selectedTags.length
+    ? tags.isLoading ? 'Loading tags…' : 'Some tags are unavailable'
+    : selectedTags.length ? selectedTags.map((tag) => tag.name).join(', ') : 'Add tags';
+  const merchantLabel = draft.merchantName || merchants.data?.find((merchant) => merchant.id === draft.merchantId)?.name
+    || (draft.merchantId ? 'Saved merchant' : 'No merchant');
+  const stale = (save.error as (Error & { code?: string }) | null)?.code === '40001';
+  const staleAction = (action.error as (Error & { code?: string }) | null)?.code === '40001';
+
+  function submit(allowUnlink = false) {
+    if (pendingOperation.current || reloadingRef.current || splitOpen) return;
+    setAttempted(true);
+    if (!dirty || !valid || !form || disposition === 'unavailable') {
+      if (!dateValid || !amountValid || !draft.description.trim() || reviewCategory) setSection('details');
+      scroll.current?.scrollTo({ y: 0, animated: true });
+      return;
+    }
+    if (!canCommit(form.baseline)) return;
+    if (disposition === 'confirm-unlink' && !allowUnlink) {
+      setDialog('unlink');
+      return;
+    }
+    pendingOperation.current = true;
+    setDialog(null);
+    setStatus(null);
+    save.mutate({ baseline: form.baseline, patch, allowUnlink });
+  }
+
+  const account = accounts.data?.find((entry) => entry.id === record.account_id);
+  const accountName = account?.name;
+
+  function revealScannedItems() {
+    if (!scrollToScannedItems.current || !receiptScanScope) return;
+    const content = scrollContent.current;
+    if (!content) return;
+    scrollToScannedItems.current = false;
+    splitEditor.current?.measureLayout(content, (_x, y) => scroll.current?.scrollTo({ y, animated: true }));
+  }
+
+  const editor = (
+    <>
+      <TransactionFormHeader title="Edit transaction" subtitle={record.is_pending ? 'Pending activity' : 'Posted activity'}
+        label={save.isPending ? 'Saving…' : reloading ? 'Reloading…' : 'Save'} disabled={!dirty || staleSnapshot} busy={pending} locked={splitOpen} onClose={() => { if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss(); }}
+        onSave={() => submit()} shortcutEnabled={!picker && !activeDialog && !splitOpen} />
+      <ScrollView ref={scroll} innerViewRef={scrollContent as RefObject<View>} keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+        keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
+        contentContainerClassName="gap-4 px-4 py-5 pb-16 sm:px-6">
+        <View className="min-w-0 gap-1 overflow-hidden rounded-[22px] bg-[#0A4937] px-5 py-4 dark:bg-[#104734] sm:px-6 sm:py-5">
+          <LeafContours />
+          <Text numberOfLines={2} className="text-sm font-medium text-mint-100">
+            {accountName ?? 'Transaction'}{' · ' + formatFullDate(dateValid ? draft.date : current.date)}
+          </Text>
+          <TransactionAmount cents={signedAmount} currency={current.currency} size="hero" onGreen />
+          {current.transfer_pair_id ? <Text className="text-sm font-medium text-mint-100">Linked transfer</Text> : null}
+        </View>
+
+        {account?.visibility === 'family' && session && record.needs_review && !record.parent_id &&
+            !record.is_hidden && !record.transfer_pair_id ? (
+          <FamilyReviewAssignment key={record.id} client={client} transactionId={record.id}
+            readerId={session.user.id} disabled={busy || dirty || staleSnapshot} onChanged={refreshReviewBaseline} />
+        ) : null}
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <SegmentedControl options={SECTIONS} value={section} onChange={setSection} disabled={splitOpen} className="min-w-44" />
+          <View className="flex-row flex-wrap gap-2">
+            {canManageReceipts ? <Button label="Receipts" variant="secondary"
+              disabled={busy} onPress={() => { setAddReceiptOnOpen(false); setDialog('receipt'); }} /> : null}
+            {dirty ? <Button label="Reset form" variant="ghost" disabled={busy} onPress={() => {
+              initialize(form.baseline);
+              save.reset();
+            }} /> : null}
+          </View>
+        </View>
+        {receiptRequested && accounts.isPaused ? <ErrorNotice message="Reconnect to check receipt access." />
+          : receiptRequested && accounts.isError ? (
+            <ErrorNotice message="Could not check receipt access." onRetry={() => { void accounts.refetch(); }} />
+          ) : null}
+        {status ? <Text accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-800 dark:text-mint-300">{status}</Text> : null}
+        {attempted && !valid ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">
+          {patch.rule?.action === 'enable' && !hasAutomationAction ? 'Choose a merchant or category to enable automation.' : 'Review the highlighted fields before saving.'}
+        </Text> : null}
+        {disposition === 'unavailable' && dirty ? <ErrorNotice message="The linked transaction must be available to save this change." /> : null}
+        {staleSnapshot ? <ErrorNotice message="The transaction or its related records changed. Review the latest details to continue."
+          onRetry={busy ? undefined : requestReload} /> : null}
+        {updateBlocked && !staleSnapshot ? <ErrorNotice message={updateBlocked} /> : null}
+        {save.error ? <ErrorNotice message={save.error.message} onRetry={stale && !busy ? requestReload : undefined} /> : null}
+        {categories.isError ? <ErrorNotice message="Could not load category names." onRetry={() => void categories.refetch()} /> : null}
+        {tags.isError ? <ErrorNotice message="Could not load tag names." onRetry={() => void tags.refetch()} /> : null}
+        {action.error && dialog !== 'remove' && dialog !== 'unlink-match' ? (
+          <ErrorNotice message={action.error.message} onRetry={staleAction && !busy ? requestReload : undefined} />
+        ) : null}
+        {undo && !dirty && !staleSnapshot ? <View className="self-start"><Button label="Undo last save" variant="secondary" disabled={busy}
+          onPress={() => { if (canCommit(undo.baseline)) { pendingOperation.current = true; save.mutate(undo); } }} /></View> : null}
+
+        {section === 'details' ? (
+          <View className={isLarge ? 'flex-row items-start gap-4' : 'gap-4'}>
+            <Card className={isLarge ? 'min-w-0 flex-1 gap-4 p-4' : 'gap-4 p-4'}>
+              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Details</Text>
+              <Field label="Description" value={draft.description} onChangeText={(value) => change({ description: value })}
+                editable={!busy} maxLength={500} error={attempted && !draft.description.trim() ? 'Enter a description.' : undefined} />
+              {current.plaid_transaction_id && current.original_description && current.original_description !== draft.description ? (
+                <View className="gap-1 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
+                  <Text className="text-sm text-ink-700 dark:text-ink-300">Bank description · {current.original_description}</Text>
+                  <View className="self-start">
+                    <Button label="Use bank description" variant="ghost" disabled={busy}
+                      onPress={() => change({ description: current.original_description ?? '' })} />
+                  </View>
+                </View>
+              ) : null}
+              {!lockedAmount ? (
+                <>
+                  {original.manually_recorded_pair ? null : <SegmentedControl options={DIRECTIONS} value={draft.direction}
+                    onChange={(direction) => change({ direction })} />}
+                  <Field label={'Amount (' + current.currency + ')'} value={draft.amount} onChangeText={(value) => change({ amount: value })}
+                    editable={!busy} inputMode="decimal" keyboardType="decimal-pad" maxLength={24}
+                    error={!amountValid && (attempted || draft.amount.length > 0) ? 'Enter a positive amount with up to two decimal places.' : undefined} />
+                </>
+              ) : (
+                <Text className="text-sm text-ink-600 dark:text-ink-400">
+                  {current.parent_id ? 'The split editor controls this allocation.' : current.has_splits
+                    ? 'Remove the split before changing the original amount.' : 'The matching transaction must be visible to edit either amount.'}
+                </Text>
+              )}
+              {lockedDate ? (
+                <Text className="text-sm text-ink-600 dark:text-ink-400">
+                  {current.parent_id ? 'This date comes from the original transaction.' : 'The matching transaction must be visible to change the date.'}
+                </Text>
+              ) : <BillDateInput label="Transaction date" value={draft.date} onChange={(date) => change({ date })}
+                  today={profile.data ? reportingDate : undefined} min={current.date >= '1900-01-01' ? '1900-01-01' : undefined}
+                  editable={!busy}
+                  error={!dateValid && (attempted || draft.date.length >= 10) ? 'Enter a valid calendar date.' : undefined} />}
+              {original.manually_recorded_pair ? <Text className="text-sm text-ink-600 dark:text-ink-400">Amount and date changes apply to both sides of this manual transfer.</Text> : null}
+              {!lockedAmount && current.plaid_transaction_id ? <Text className="text-xs text-ink-600 dark:text-ink-400">Amount and date edits apply to activity and reports in Mintea.</Text> : null}
+              <Field label="Memo" value={draft.notes} onChangeText={(value) => change({ notes: value })}
+                editable={!busy} maxLength={4000} placeholder="Add a note" multiline />
+            </Card>
+
+            <Card className={isLarge ? 'min-w-0 flex-1 gap-4 p-4' : 'gap-4 p-4'}>
+              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Organize</Text>
+              <EditorChoice label="Merchant" value={merchantLabel} onPress={() => setPicker('merchant')} disabled={busy} />
+              {draft.merchantId || draft.merchantName ? (
+                <View className="flex-row flex-wrap gap-1">
+                  <Button label="Clear merchant" variant="ghost" disabled={busy}
+                    onPress={() => change({ merchantId: null, merchantName: '' })} />
+                  {record.merchant_id && !dirty ? <Button label="View merchant activity" variant="ghost" disabled={busy || staleSnapshot}
+                    onPress={() => {
+                      if (!record.merchant_id || pendingOperation.current) return;
+                      router.dismissTo({ pathname: '/(tabs)/transactions', params: {
+                        accountId: record.account_id, merchantId: record.merchant_id, resetFilters: '1',
+                        ...(record.is_hidden ? { visibility: 'hidden' } : {}),
+                      } });
+                    }} /> : null}
+                </View>
+              ) : null}
+              <EditorChoice label="Category" value={transactionCategoryLabel(draft.categoryId, categoryById.get(draft.categoryId ?? '')?.name, categories.isLoading)}
+                onPress={() => setPicker('category')} buttonRef={categoryTrigger} disabled={busy} />
+              {suggestion && suggestedCategory ? (
+                <View className="gap-1 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
+                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Suggested category · {suggestedCategory.name}</Text>
+                  <Text className="text-sm text-ink-600 dark:text-ink-400">
+                    You chose this category for {suggestion.correction_count} matching purchases on this account in the past 120 days.
+                  </Text>
+                  <View className="self-start">
+                    <Button label="Use suggested category" variant="secondary" disabled={busy}
+                      onPress={() => {
+                        change({ categoryId: suggestedCategory.id, categorySuggestionCount: suggestion.correction_count });
+                        if (Platform.OS === 'web') requestAnimationFrame(() => categoryTrigger.current?.focus());
+                      }} />
+                  </View>
+                </View>
+              ) : null}
+              {reviewCategory ? <ErrorNotice message="Choose the category again after changing the transaction details." /> : null}
+              {draft.categoryId ? <View className="self-start"><Button label="Clear category" variant="ghost" disabled={busy}
+                onPress={() => change({ categoryId: null, categorySuggestionCount: null })} /></View> : null}
+              <EditorChoice label="Tags" value={tagLabel}
+                onPress={() => setPicker('tags')} disabled={busy}>
+                {selectedTags.length && selectedTags.length === draft.tags.length ? <TagList tags={selectedTags} size="base" /> : null}
+              </EditorChoice>
+              {account?.visibility === 'family' && session && !record.is_hidden && !record.transfer_pair_id ? (
+                <FamilyTransactionAttribution key={record.id} client={client} transactionId={record.id} readerId={session.user.id}
+                  direction={record.amount_cents < 0 ? 'out' : record.amount_cents > 0 ? 'in' : null} disabled={busy || dirty || staleSnapshot} />
+              ) : null}
+            </Card>
+          </View>
+        ) : (
+          <View className={isLarge ? 'flex-row items-start gap-4' : 'gap-4'}>
+            <View className={isLarge ? 'min-w-0 flex-1 gap-4' : 'gap-4'}>
+              <Card className="overflow-hidden">
+                <SettingRow label="Needs review" description="Keep this transaction in your review queue."
+                  right={<Switch accessibilityLabel="Needs review" value={draft.needsReview} disabled={busy}
+                    onValueChange={(needsReview) => change({ needsReview })} trackColor={{ true: colors.accent }} />} />
+                <Divider />
+                <SettingRow label="Hide from reports" description="Exclude this activity from totals, cash flow, and budgets."
+                  right={<Switch accessibilityLabel="Hide from reports" value={draft.hidden}
+                    disabled={busy || Boolean(current.transfer_pair_id && !original.counterpart_updated_at)}
+                    onValueChange={(hidden) => change({ hidden })} trackColor={{ true: colors.accent }} />} />
+              </Card>
+              {dirty ? <Text className="text-xs text-ink-600 dark:text-ink-400">Save or reset the form to match transfers, edit splits, or remove the transaction.</Text> : null}
+              <View className="self-start">
+                <Button label="Remove transaction" variant="danger" disabled={busy || dirty} onPress={() => {
+                  action.reset();
+                  setRemovalAttempt((previous) => previous + 1);
+                  setDialog('remove');
+                }} />
+              </View>
+            </View>
+            <View className={isLarge ? 'min-w-0 flex-1' : ''}>
+              {canAutomate && !account?.is_hidden ? <>
+                <TransactionAutomationCard matchDescription={current.original_description ?? current.description}
+                  accountName={accounts.data?.find((account) => account.id === current.account_id)?.name}
+                  enabled={draft.automation} existingRule={Boolean(original.rule_id)} loading={busy}
+                  hasAction={hasAutomationAction || (original.rule_enabled && !draft.updateRule)}
+                  onToggle={(automation) => change({ automation })} />
+                <View className="mb-4 self-start">
+                  <Button label={original.rule_id ? 'Manage saved rule' : 'Set up a rule'} variant="secondary" disabled={busy || dirty} onPress={() =>
+                    router.push({ pathname: '/rules', params: { tagSource: current.id } })} />
+                </View>
+                {draft.automation && original.rule_enabled && labelsChanged ? (
+                  <Card className="mb-4">
+                    <SettingRow label="Update the saved rule" description="Apply these merchant and category choices to future exact matches."
+                      right={<Switch accessibilityLabel="Update the saved automation rule" value={draft.updateRule} disabled={busy}
+                        onValueChange={(updateRule) => change({ updateRule })} />} />
+                  </Card>
+                ) : null}
+              </> : null}
+
+              <TransferMatchPanel transaction={record} pairedTransaction={pairedRecord}
+                pairedAccountName={accounts.data?.find((account) => account.id === pairedRecord?.account_id)?.name}
+                candidates={candidates.data?.filter((entry) => entry.source_updated_at === record.updated_at) ?? []}
+                loading={pairedId ? paired.isFetching : candidates.isFetching}
+                error={candidates.error?.message ?? (paired.isError ? 'The linked transaction is unavailable.' : null)}
+                disabled={busy || dirty || staleSnapshot || Boolean(pairedId &&
+                  (!pairedRecord || pairedRecord.updated_at !== original.counterpart_updated_at || paired.isFetching || paired.isError))}
+                matchingId={action.isPending ? action.variables?.counterpartId : null}
+                unlinking={action.isPending && action.variables?.kind === 'unlink'}
+                onMatch={(entry) => mutateAction({
+                  kind: 'match',
+                  counterpartId: entry.id,
+                  rows: [{ id: record.id, updated_at: entry.source_updated_at }, { id: entry.id, updated_at: entry.updated_at }],
+                })}
+                onUnlink={() => {
+                  if (!pairedRecord || pairedRecord.updated_at !== original.counterpart_updated_at) return;
+                  action.reset();
+                  setUnlinkReview({ kind: 'unlink', rows: [
+                    { id: record.id, updated_at: record.updated_at },
+                    { id: pairedRecord.id, updated_at: pairedRecord.updated_at },
+                  ] });
+                  setDialog('unlink-match');
+                }} />
+
+              {record.parent_id === null ? <View ref={splitEditor} collapsable={false} onLayout={revealScannedItems}>
+                <TransactionSplitEditor parent={candidate ?? record} categoryById={categoryById}
+                  receiptVisibility={account?.visibility} disabled={pending || dirty || staleSnapshot}
+                  receiptScanScope={receiptScanScope} receiptSeed={receiptSeed} onReceiptSeedConsumed={clearReceiptSeed}
+                  onChanged={() => void reload()} onActiveChange={setSplitOpen} />
+              </View> : null}
+            </View>
+          </View>
+        )}
+      </ScrollView>
+
+      {activeDialog === 'receipt' ? (
+        <TransactionReceipt key={record.id} transactionId={record.id} initiallyAdding={addReceiptOnOpen}
+          canAttach={receiptEligible}
+          scanTarget={receiptScanScope && focused && !splitOpen ? {
+            key: receiptScanScope, currency: record.currency, postedCents: record.amount_cents,
+            onApply: (items) => {
+              if (pendingOperation.current || reloadingRef.current || !navigation.isFocused()) return;
+              scrollToScannedItems.current = true;
+              setReceiptSeed({ scope: receiptScanScope, items });
+              setSection('actions');
+              setAddReceiptOnOpen(false);
+              setDialog(null);
+            },
+          } : undefined}
+          onClose={() => { setAddReceiptOnOpen(false); setDialog(null); }} />
+      ) : null}
+      {dialog === 'unlink' ? (
+        <LedgerActionDialog title="Unlink the matching transfer?" onClose={() => setDialog(null)}>
+          <DialogFocusReturn />
+          <Text className="text-sm text-ink-600 dark:text-ink-400">This edit separates the entries. You can match them again if the amounts and dates still qualify.</Text>
+          {staleSnapshot ? <ErrorNotice message="The transaction changed. Close this review to check the latest details." /> : null}
+          {updateBlocked && !staleSnapshot ? <ErrorNotice message={updateBlocked} /> : null}
+          <Button label="Save and unlink" disabled={staleSnapshot} onPress={() => submit(true)} />
+          <Button label="Keep match" variant="ghost" onPress={() => setDialog(null)} />
+        </LedgerActionDialog>
+      ) : null}
+      {dialog === 'remove' ? (
+        <LedgerActionDialog title="Remove this transaction?" onClose={() => { if (!pendingOperation.current) setDialog(null); }}>
+          <DialogFocusReturn />
+          <Text className="text-sm text-ink-600 dark:text-ink-400">
+            {removal.data?.splitParts
+              ? `This removes the original transaction and its ${removal.data.splitParts} split parts from lists and reports.`
+              : 'This transaction will disappear from lists and reports.'}
+            {removal.data?.linked ? ' Its matching transaction will stay in the ledger and become unlinked.' : ''}
+          </Text>
+          {removal.isPending ? <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-400">Checking related entries…</Text> : null}
+          {removal.isError ? <ErrorNotice message="Could not review the transaction and its related entries." onRetry={requestReload} /> : null}
+          {removal.isPaused ? <ErrorNotice message="Reconnect to review the transaction before removing it." /> : null}
+          {updateBlocked ? <ErrorNotice message={updateBlocked} /> : null}
+          {action.error ? <ErrorNotice message={action.error.message} onRetry={staleAction ? requestReload : undefined} /> : null}
+          <Button label="Remove transaction" variant="danger" loading={action.isPending}
+            disabled={dirty || staleSnapshot || !removal.isSuccess || removal.isPaused || removal.isFetching || staleAction} onPress={() => {
+              if (removal.data) mutateAction({ kind: 'remove', rows: removal.data.rows });
+            }} />
+          <Button label="Cancel removal" variant="ghost" disabled={busy} onPress={() => setDialog(null)} />
+        </LedgerActionDialog>
+      ) : null}
+      {dialog === 'unlink-match' ? (
+        <LedgerActionDialog title="Unlink this transfer?" onClose={() => { if (!pendingOperation.current) setDialog(null); }}>
+          <DialogFocusReturn />
+          <Text className="text-sm text-ink-600 dark:text-ink-400">
+            Both transactions stay in the ledger. You can match them again if the amounts and dates still qualify.
+          </Text>
+          {action.error ? <ErrorNotice message={action.error.message} onRetry={staleAction ? requestReload : undefined} /> : null}
+          {updateBlocked ? <ErrorNotice message={updateBlocked} /> : null}
+          <Button label="Unlink transfer" loading={action.isPending} disabled={staleSnapshot || staleAction || !unlinkReview}
+            onPress={() => { if (unlinkReview) mutateAction(unlinkReview); }} />
+          <Button label="Keep match" variant="ghost" disabled={busy} onPress={() => setDialog(null)} />
+        </LedgerActionDialog>
+      ) : null}
+
+      <TagPicker visible={picker === 'tags'} selected={draft.tags} onChange={(selected) => change({ tags: selected })}
+        onClose={() => setPicker(null)} draftTags={newTags} onStageTag={(name) => {
+          const tag = { id: 'draft-tag-' + tagSerial.current++, household_id: current.household_id, name,
+            color: '#74808E', created_at: current.updated_at };
+          setNewTags((list) => [...list, tag]);
+          return tag.id;
+        }} />
+      <CategoryPicker visible={picker === 'category'} onClose={() => setPicker(null)}
+        selectedId={draft.categoryId ?? undefined} onSelect={(entry) => change({ categoryId: entry.id, categorySuggestionCount: null })} returnFocusRef={categoryTrigger} />
+      <MerchantPicker visible={picker === 'merchant'} merchants={merchants.data ?? []} selectedId={draft.merchantId}
+        selectedName={draft.merchantName} loading={!merchants.isSuccess && (merchants.isPending || merchants.isFetching)}
+        error={merchants.isPaused ? 'Reconnect to check available merchants.'
+          : merchants.isError && !merchants.isFetching ? 'Could not load available merchants.' : undefined}
+        onRetry={merchants.isPaused ? undefined : () => { void merchants.refetch(); }}
+        onClose={() => setPicker(null)}
+        onSelect={(choice) => change({ merchantId: choice.id, merchantName: choice.id ? '' : choice.name })} />
+    </>
+  );
 
   return (
     <Screen maxWidth="5xl">
-      <ModalHeader
-        title="Edit transaction"
-        subtitle={record.is_pending ? 'Pending activity' : 'Posted activity'}
-        onClose={() => dismiss()}
-        action={{
-          label: save.isPending ? 'Saving…' : 'Save',
-          onPress: () => {
-            setError(null);
-            save.mutate();
-          },
-          disabled: save.isPending || !canSave,
-        }}
-      />
-
-      <ScrollView
-        contentContainerClassName="px-4 py-5 pb-20"
-        showsVerticalScrollIndicator={false}
-      >
-        {error ? <ErrorNotice message={error} /> : null}
-
-        <View
-          className={
-            isLarge ? 'flex-row items-start gap-5' : 'gap-5'
-          }
-        >
-          <View className={isLarge ? 'min-w-0 flex-[1.18]' : ''}>
-            <Card className="mb-5 overflow-hidden">
-              <View className="h-1 bg-mint-500" />
-              <View className="items-center px-5 py-6">
-                <IconBadge
-                  name={
-                    direction === 'income'
-                      ? 'arrow-down-outline'
-                      : 'arrow-up-outline'
-                  }
-                  size={42}
-                />
-                <Money
-                  cents={draftAmount}
-                  currency={record.currency}
-                  size="xl"
-                  colorize="income-only"
-                  className="mt-3"
-                />
-                <View className="mt-2 flex-row flex-wrap items-center justify-center gap-2">
-                  <Text className="text-sm text-ink-500 dark:text-ink-400">
-                    {formatFullDate(
-                      isValidIsoDate(date) ? date : record.date,
-                    )}
-                  </Text>
-                  {record.is_pending ? (
-                    <View className="rounded-full bg-amber-100 px-2 py-0.5 dark:bg-amber-950">
-                      <Text className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-                        Pending
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-              </View>
-            </Card>
-
-            <Card className="mb-5 p-4">
-              <View className="mb-5 flex-row items-center gap-3">
-                <IconBadge name="create-outline" size={38} />
-                <View className="min-w-0 flex-1">
-                  <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                    Transaction details
-                  </Text>
-                  <Text className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">
-                    Update how this activity appears across Mintea.
-                  </Text>
-                </View>
-              </View>
-
-        {record.has_splits ? (
-          <View className="p-4 mb-5 rounded-xl bg-ink-50 dark:bg-ink-800">
-            <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-              Amount locked while split
-            </Text>
-            <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1">
-              Remove the split below before changing the total amount or its
-              direction.
-            </Text>
-          </View>
-        ) : (
-          <>
-            <SegmentedControl
-              options={[
-                { value: 'expense', label: 'Expense' },
-                { value: 'income', label: 'Income' },
-              ]}
-              value={direction}
-              onChange={setDirection}
-              className="mb-5"
-            />
-
-            <Field
-              label="Amount"
-              value={amount}
-              onChangeText={setAmount}
-              keyboardType="decimal-pad"
-              inputMode="decimal"
-              className="mb-2"
-              error={
-                amount.length > 0 &&
-                (parsedAmount === null || parsedAmount === 0)
-                  ? 'Enter a non-zero number'
-                  : undefined
-              }
-            />
-
-            {record.plaid_transaction_id || record.transfer_pair_id ? (
-              <View className="mb-5">
-                {record.plaid_transaction_id ? (
-                  <Text className="text-xs text-ink-400 dark:text-ink-500">
-                    An edited amount changes Mintea reports, but not the balance
-                    reported by your bank.
-                  </Text>
-                ) : null}
-                {record.transfer_pair_id ? (
-                  <Text
-                    className={`text-xs text-ink-400 dark:text-ink-500 ${
-                      record.plaid_transaction_id ? 'mt-1' : ''
-                    }`}
-                  >
-                    Changing the amount or date unlinks this transfer.
-                  </Text>
-                ) : null}
-              </View>
-            ) : (
-              <View className="mb-3" />
-            )}
-          </>
-        )}
-
-        <Field
-          label="Description"
-          value={description}
-          onChangeText={setDescription}
-          className="mb-5"
-        />
-
-        <Text className="text-sm font-medium text-ink-600 dark:text-ink-300 mb-1.5">
-          Merchant
-        </Text>
-        <Pressable
-          onPress={() => setPickingMerchant(true)}
-          accessibilityRole="button"
-          accessibilityLabel={`Merchant, ${merchantName ?? 'none'}`}
-          className="min-h-12 flex-row items-center gap-3 rounded-xl border border-ink-300 bg-white px-3 py-2 hover:border-mint-400 hover:bg-mint-50/40 active:bg-mint-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-700 dark:hover:bg-mint-950/30 mb-5"
-        >
-          <IconBadge name="storefront-outline" size={34} />
-          <Text
-            numberOfLines={1}
-            className="min-w-0 flex-1 text-base text-ink-900 dark:text-ink-50"
-          >
-            {merchantName ??
-              (merchantId && merchants.isPending
-                ? 'Loading merchant…'
-                : 'No merchant')}
-          </Text>
-          <Ionicons
-            name="chevron-forward"
-            size={17}
-            color={colors.textMuted}
-          />
-        </Pressable>
-
-        <Text className="text-sm font-medium text-ink-600 dark:text-ink-300 mb-1.5">
-          Category
-        </Text>
-        <Pressable
-          onPress={() => setPicking(true)}
-          accessibilityRole="button"
-          accessibilityLabel={`Category, ${category?.name ?? 'Uncategorized'}`}
-          className="min-h-12 flex-row items-center gap-3 rounded-xl border border-ink-300 bg-white px-3 py-2 hover:border-mint-400 hover:bg-mint-50/40 active:bg-mint-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-700 dark:hover:bg-mint-950/30 mb-5"
-        >
-          <View className="h-[34px] w-[34px] items-center justify-center rounded-xl bg-ink-100 dark:bg-ink-800">
-            <Text className="text-lg">{category?.icon ?? '❓'}</Text>
-          </View>
-          <Text className="flex-1 text-base text-ink-900 dark:text-ink-50">
-            {category?.name ?? 'Uncategorized'}
-          </Text>
-          <Ionicons
-            name="chevron-forward"
-            size={17}
-            color={colors.textMuted}
-          />
-        </Pressable>
-
-        <Text className="text-sm font-medium text-ink-600 dark:text-ink-300 mb-1.5">
-          Tags
-        </Text>
-        <Pressable
-          onPress={() => setPickingTags(true)}
-          accessibilityRole="button"
-          accessibilityLabel={
-            selectedTags.length === 0
-              ? 'Tags, none'
-              : `Tags, ${selectedTags.map((tag) => tag.name).join(', ')}`
-          }
-          className="min-h-12 flex-row items-center gap-3 rounded-xl border border-ink-300 bg-white px-3 py-2 hover:border-mint-400 hover:bg-mint-50/40 active:bg-mint-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-700 dark:hover:bg-mint-950/30 mb-5"
-        >
-          <IconBadge name="pricetags-outline" size={34} />
-          <View className="flex-1 min-w-0">
-            {selectedTags.length > 0 ? (
-              <TagList tags={selectedTags} size="base" />
-            ) : (
-              <Text className="text-base text-ink-500 dark:text-ink-400">
-                {savedTagIds.isPending ? 'Loading tags…' : 'Add tags'}
-              </Text>
-            )}
-          </View>
-          <Ionicons
-            name="chevron-forward"
-            size={17}
-            color={colors.textMuted}
-          />
-        </Pressable>
-
-        <Field
-          label="Date"
-          value={date}
-          onChangeText={setDate}
-          placeholder="YYYY-MM-DD"
-          autoCapitalize="none"
-          className="mb-5"
-          error={
-            date.length > 0 && !isValidIsoDate(date)
-              ? 'Use the format YYYY-MM-DD'
-              : undefined
-          }
-        />
-
-        <Field
-          label="Notes"
-          value={notes}
-          onChangeText={setNotes}
-          placeholder="Add a note"
-          multiline
-          className="mb-5"
-        />
-
-        {record.original_description &&
-        record.original_description !== record.description ? (
-          <View className="mb-1 flex-row gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-            <Ionicons
-              name="business-outline"
-              size={16}
-              color={colors.textMuted}
-            />
-            <Text className="min-w-0 flex-1 text-xs leading-4 text-ink-500 dark:text-ink-400">
-              Bank description: {record.original_description}
-            </Text>
-          </View>
-        ) : null}
-            </Card>
-          </View>
-
-          <View className={isLarge ? 'min-w-0 flex-1' : ''}>
-        {canAutomate ? (
-          <TransactionAutomationCard
-            matchDescription={
-              rulePreview.data?.match_description ??
-              record.original_description ??
-              record.description
-            }
-            matchCount={rulePreview.data?.matched_transaction_count ?? 0}
-            enabled={automationEnabled}
-            existingRule={Boolean(rulePreview.data?.existing_rule_id)}
-            loading={rulePreview.isPending}
-            error={rulePreview.isError ? rulePreview.error.message : null}
-            hasAction={Boolean(merchantName || categoryId)}
-            onToggle={setAutomationEnabled}
-          />
-        ) : null}
-
-        <TransferMatchPanel
-          transaction={record}
-          pairedTransaction={pairedTransaction.data}
-          pairedAccountName={
-            accounts.data?.find(
-              (account) => account.id === pairedTransaction.data?.account_id,
-            )?.name
-          }
-          candidates={transferCandidates.data ?? []}
-          loading={
-            Boolean(record.transfer_pair_id && pairedTransaction.isPending)
-          }
-          error={
-            transferError ??
-            (transferCandidates.isError
-              ? transferCandidates.error.message
-              : pairedTransaction.isError
-                ? 'The linked transaction is no longer available.'
-                : null)
-          }
-          matchingId={matchTransfer.variables?.id}
-          unlinking={unlinkTransfer.isPending}
-          onMatch={(candidate) => {
-            setTransferError(null);
-            matchTransfer.mutate(candidate);
-          }}
-          onUnlink={() => {
-            setTransferError(null);
-            unlinkTransfer.mutate();
-          }}
-        />
-
-        {/* -------------------------------------------------------- splits */}
-        <Card className="overflow-hidden mb-5">
-          {editingSplits ? (
-            <View className="p-4">
-              <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 mb-3">
-                Split into parts
-              </Text>
-
-              {draftSplits.map((split, index) => (
-                <View key={index} className="flex-row items-end gap-2 mb-3">
-                  <Field
-                    label={index === 0 ? 'Amount' : undefined}
-                    value={split.amount}
-                    onChangeText={(value) =>
-                      setDraftSplits((current) =>
-                        current.map((item, i) =>
-                          i === index ? { ...item, amount: value } : item,
-                        ),
-                      )
-                    }
-                    keyboardType="numbers-and-punctuation"
-                    inputMode="text"
-                    className="w-32"
-                  />
-
-                  <Pressable
-                    onPress={() => setSplitTarget(index)}
-                    accessibilityRole="button"
-                    className="flex-1 h-12 px-3 rounded-xl bg-white dark:bg-ink-900 border border-ink-300 dark:border-ink-700 flex-row items-center gap-2"
-                  >
-                    <Text className="text-base">
-                      {split.categoryId
-                        ? (categoryById.get(split.categoryId)?.icon ?? '❓')
-                        : '❓'}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      className="flex-1 text-sm text-ink-900 dark:text-ink-50"
-                    >
-                      {split.categoryId
-                        ? (categoryById.get(split.categoryId)?.name ??
-                          'Uncategorized')
-                        : 'Uncategorized'}
-                    </Text>
-                  </Pressable>
-
-                  {draftSplits.length > 2 ? (
-                    <Pressable
-                      onPress={() =>
-                        setDraftSplits((current) =>
-                          current.filter((_, i) => i !== index),
-                        )
-                      }
-                      accessibilityRole="button"
-                      className="h-12 w-10 items-center justify-center"
-                    >
-                      <Text className="text-ink-400 text-xl">×</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              ))}
-
-              <Pressable
-                onPress={() =>
-                  setDraftSplits((current) => [
-                    ...current,
-                    { amount: String(remainder / 100), categoryId: null },
-                  ])
-                }
-                accessibilityRole="button"
-                className="py-2"
-              >
-                <Text className="text-sm font-semibold text-mint-600 dark:text-mint-400">
-                  + Add part
-                </Text>
-              </Pressable>
-
-              <Text
-                className={`text-sm mt-2 ${
-                  remainder === 0
-                    ? 'text-ink-500 dark:text-ink-400'
-                    : 'text-negative'
-                }`}
-              >
-                {remainder === 0
-                  ? 'Splits add up.'
-                  : `${formatMoney(remainder)} left to assign`}
-              </Text>
-
-              <View className="flex-row gap-3 mt-4">
-                <Button
-                  label="Cancel"
-                  variant="secondary"
-                  onPress={() => setEditingSplits(false)}
-                  className="flex-1"
-                />
-                <Button
-                  label="Apply"
-                  onPress={() => {
-                    setError(null);
-                    applySplits.mutate();
-                  }}
-                  disabled={remainder !== 0 || applySplits.isPending}
-                  className="flex-1"
-                />
-              </View>
-            </View>
-          ) : existingSplits.length > 0 ? (
-            <View>
-              <Text className="text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400 px-4 pt-4 pb-1">
-                Split into {existingSplits.length}
-              </Text>
-
-              {existingSplits.map((split, index) => (
-                <View key={split.id}>
-                  {index > 0 ? <Divider /> : null}
-                  <View className="flex-row items-center px-4 py-3 gap-3">
-                    <Text className="text-lg">
-                      {split.category_id
-                        ? (categoryById.get(split.category_id)?.icon ?? '❓')
-                        : '❓'}
-                    </Text>
-                    <Text className="flex-1 text-base text-ink-900 dark:text-ink-50">
-                      {split.category_id
-                        ? (categoryById.get(split.category_id)?.name ??
-                          'Uncategorized')
-                        : 'Uncategorized'}
-                    </Text>
-                    <Text className="text-base font-semibold tabular-nums text-ink-900 dark:text-ink-50">
-                      {formatMoney(split.amount_cents)}
-                    </Text>
-                  </View>
-                </View>
-              ))}
-
-              <View className="flex-row gap-3 p-4">
-                <Button
-                  label="Edit splits"
-                  variant="secondary"
-                  onPress={beginSplitting}
-                  className="flex-1"
-                />
-                <Button
-                  label="Remove"
-                  variant="ghost"
-                  onPress={() => clearSplits.mutate()}
-                  className="flex-1"
-                />
-              </View>
-            </View>
-          ) : (
-            <SettingRow
-              label="Split this transaction"
-              description="Divide it across several categories."
-              onPress={beginSplitting}
-              leading={<IconBadge name="git-branch-outline" size={34} />}
-              right={
-                <Ionicons
-                  name="chevron-forward"
-                  size={17}
-                  color={colors.textMuted}
-                />
-              }
-            />
-          )}
-        </Card>
-
-        <Card className="overflow-hidden">
-          <SettingRow
-            label="Needs review"
-            description="Keep this transaction in your review queue."
-            leading={<IconBadge name="checkmark-done-outline" size={34} />}
-            right={
-              <Switch
-                value={record.needs_review}
-                onValueChange={(value) => toggle.mutate({ needs_review: value })}
-                trackColor={{ true: colors.accent }}
-              />
-            }
-          />
-          <Divider />
-          <SettingRow
-            label="Hide from reports"
-            description="Excluded from totals, cash flow and budgets."
-            leading={<IconBadge name="eye-off-outline" size={34} />}
-            right={
-              <Switch
-                value={record.is_hidden}
-                onValueChange={(value) => toggle.mutate({ is_hidden: value })}
-                trackColor={{ true: colors.accent }}
-              />
-            }
-          />
-        </Card>
-
-        <View className="mt-8">
-          {confirmingRemove ? (
-            <Card className="p-4 border-red-300 dark:border-red-900">
-              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-                Remove this transaction?
-              </Text>
-              <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1 mb-4">
-                It will disappear from transaction lists and reports. A future
-                Plaid sync will not add it back.
-              </Text>
-              <View className="flex-row gap-3">
-                <Button
-                  label="Cancel"
-                  variant="secondary"
-                  onPress={() => setConfirmingRemove(false)}
-                  className="flex-1"
-                />
-                <Button
-                  label={remove.isPending ? 'Removing…' : 'Remove'}
-                  variant="danger"
-                  disabled={remove.isPending}
-                  onPress={() => {
-                    setError(null);
-                    remove.mutate();
-                  }}
-                  className="flex-1"
-                />
-              </View>
-            </Card>
-          ) : (
-            <Button
-              label="Remove transaction"
-              variant="danger"
-              onPress={() => setConfirmingRemove(true)}
-            />
-          )}
-        </View>
-          </View>
-        </View>
-      </ScrollView>
-
-      <TagPicker
-        visible={pickingTags}
-        selected={tagIds ?? []}
-        onChange={setTagIds}
-        onClose={() => setPickingTags(false)}
-      />
-
-      <CategoryPicker
-        visible={picking}
-        onClose={() => setPicking(false)}
-        selectedId={categoryId}
-        onSelect={(chosen: CategoryRow) => setCategoryId(chosen.id)}
-      />
-
-      <MerchantPicker
-        visible={pickingMerchant}
-        merchants={merchants.data ?? []}
-        selectedId={merchantId}
-        selectedName={newMerchantName}
-        onClose={() => setPickingMerchant(false)}
-        onSelect={(choice) => {
-          setMerchantId(choice.id);
-          setNewMerchantName(choice.id ? '' : choice.name);
-        }}
-      />
-
-      <CategoryPicker
-        visible={splitTarget !== null}
-        onClose={() => setSplitTarget(null)}
-        onSelect={(chosen) =>
-          setDraftSplits((current) =>
-            current.map((item, index) =>
-              index === splitTarget ? { ...item, categoryId: chosen.id } : item,
-            ),
-          )
-        }
-      />
+      {loadError ? unableToOpen : editor}
+      {confirmation}
     </Screen>
   );
 }
 
 export default function TransactionDetailRoute() {
-  return (
-    <RequireAuth>
-      <TransactionDetail />
-    </RequireAuth>
-  );
+  const { id, focus } = useLocalSearchParams<{ id: string; focus?: string }>();
+  const { session } = useAuth();
+  return <RequireAuth><TransactionDetail id={id} focus={focus} key={`${session?.user.id}:${id}`} /></RequireAuth>;
 }

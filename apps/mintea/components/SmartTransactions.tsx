@@ -1,24 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   FlatList,
-  Modal,
+  Platform,
   Pressable,
   ScrollView,
-  Switch,
   Text,
   TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
+import { Switch } from './Switch';
 import { Ionicons } from '@expo/vector-icons';
 import type { MerchantRow, TransactionRuleRow } from '@mintea/core';
 
 import { useTheme } from '../lib/theme';
+import { PickerBackdrop, PickerModal, usePickerReturnFocus } from './PickerModal';
 import {
   Badge,
   Button,
   Card,
   Divider,
+  ErrorNotice,
   IconBadge,
   Skeleton,
 } from './ui';
@@ -33,6 +35,9 @@ export function MerchantPicker({
   merchants,
   selectedId,
   selectedName,
+  loading = false,
+  error,
+  onRetry,
   onSelect,
   onClose,
 }: {
@@ -40,6 +45,9 @@ export function MerchantPicker({
   merchants: MerchantRow[];
   selectedId: string | null;
   selectedName: string;
+  loading?: boolean;
+  error?: string;
+  onRetry?: () => void;
   onSelect: (choice: MerchantChoice) => void;
   onClose: () => void;
 }) {
@@ -47,24 +55,28 @@ export function MerchantPicker({
   const viewport = useWindowDimensions();
   const desktop = viewport.width >= 768;
   const [search, setSearch] = useState('');
+  const searchInput = useRef<TextInput>(null);
+  const restoreFocus = usePickerReturnFocus(visible);
 
   useEffect(() => {
-    if (visible) setSearch('');
+    if (!visible) setSearch('');
   }, [visible]);
 
-  const normalizedSearch = search.trim().toLowerCase();
+  const choiceName = search.trim().replace(/\s+/g, ' ');
+  const normalizedSearch = choiceName.toLowerCase();
   const filtered = useMemo(
     () =>
       normalizedSearch
         ? merchants.filter((merchant) =>
-            merchant.name.toLowerCase().includes(normalizedSearch),
+            merchant.name.trim().replace(/\s+/g, ' ').toLowerCase().includes(normalizedSearch),
           )
         : merchants,
     [merchants, normalizedSearch],
   );
-  const exactMatch = merchants.some(
-    (merchant) => merchant.name.trim().toLowerCase() === normalizedSearch,
+  const exactMatch = filtered.some(
+    (merchant) => merchant.name.trim().replace(/\s+/g, ' ').toLowerCase() === normalizedSearch,
   );
+  const optionsReady = !loading && !error;
 
   const choose = (choice: MerchantChoice) => {
     onSelect(choice);
@@ -95,6 +107,7 @@ export function MerchantPicker({
         </Pressable>
         <Text
           accessibilityRole="header"
+          aria-level={2}
           className="text-base font-semibold text-ink-900 dark:text-ink-50"
         >
           Choose merchant
@@ -106,6 +119,7 @@ export function MerchantPicker({
         <View className="h-11 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white px-3 dark:border-ink-700 dark:bg-ink-900">
           <Ionicons name="search" size={18} color={colors.textMuted} />
           <TextInput
+            ref={searchInput}
             value={search}
             onChangeText={setSearch}
             placeholder="Search or create a merchant"
@@ -115,7 +129,10 @@ export function MerchantPicker({
           />
           {search ? (
             <Pressable
-              onPress={() => setSearch('')}
+                onPress={() => {
+                  setSearch('');
+                  if (Platform.OS === 'web') searchInput.current?.focus();
+                }}
               accessibilityRole="button"
               accessibilityLabel="Clear merchant search"
               hitSlop={8}
@@ -132,7 +149,7 @@ export function MerchantPicker({
 
       <FlatList
         className="min-h-0 flex-1"
-        data={filtered}
+        data={optionsReady ? filtered : []}
         keyExtractor={(merchant) => merchant.id}
         keyboardShouldPersistTaps="handled"
         contentContainerClassName="pb-6"
@@ -142,8 +159,9 @@ export function MerchantPicker({
               onPress={() => choose({ id: null, name: '' })}
               accessibilityRole="radio"
               accessibilityState={{
-                selected: selectedId === null && !selectedName,
+                checked: selectedId === null && !selectedName,
               }}
+              aria-checked={selectedId === null && !selectedName}
               className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:bg-ink-100 dark:active:bg-ink-800"
             >
               <View className="h-9 w-9 items-center justify-center rounded-full bg-ink-100 dark:bg-ink-800">
@@ -162,15 +180,13 @@ export function MerchantPicker({
             </Pressable>
             <Divider />
 
-            {normalizedSearch && !exactMatch ? (
+            {optionsReady && normalizedSearch && !exactMatch ? (
               <>
                 <Pressable
                   testID="merchant-picker-create"
-                  onPress={() =>
-                    choose({ id: null, name: search.trim().replace(/\s+/g, ' ') })
-                  }
+                  onPress={() => choose({ id: null, name: choiceName })}
                   accessibilityRole="button"
-                  accessibilityLabel={`Create merchant ${search.trim()}`}
+                  accessibilityLabel={`Create merchant ${choiceName}`}
                   className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:bg-ink-100 dark:active:bg-ink-800"
                 >
                   <View className="h-9 w-9 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900">
@@ -184,7 +200,7 @@ export function MerchantPicker({
                       numberOfLines={1}
                       className="text-base font-semibold text-mint-600 dark:text-mint-400"
                     >
-                      {search.trim().replace(/\s+/g, ' ')}
+                      {choiceName}
                     </Text>
                   </View>
                 </Pressable>
@@ -194,7 +210,11 @@ export function MerchantPicker({
           </>
         }
         ListEmptyComponent={
-          normalizedSearch && exactMatch ? null : (
+          error ? <ErrorNotice message={error} onRetry={onRetry} /> : loading ? (
+            <Text accessibilityLiveRegion="polite" className="px-4 py-6 text-center text-sm text-ink-500 dark:text-ink-400">
+              Checking available merchants…
+            </Text>
+          ) : (
             <Text className="px-4 py-6 text-center text-sm text-ink-500 dark:text-ink-400">
               No existing merchants match.
             </Text>
@@ -209,7 +229,8 @@ export function MerchantPicker({
                 choose({ id: merchant.id, name: merchant.name })
               }
               accessibilityRole="radio"
-              accessibilityState={{ selected: active }}
+              accessibilityState={{ checked: active }}
+              aria-checked={active}
               className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:bg-ink-100 dark:active:bg-ink-800"
             >
               <View className="h-9 w-9 items-center justify-center rounded-full bg-ink-100 dark:bg-ink-800">
@@ -240,32 +261,30 @@ export function MerchantPicker({
   );
 
   return (
-    <Modal
+    <PickerModal
+      surface={desktop ? 'bg-black/40' : 'bg-ink-50 dark:bg-ink-950'}
+      aria-label="Choose merchant"
       visible={visible}
       transparent={desktop}
       animationType={desktop ? 'fade' : 'slide'}
       onRequestClose={onClose}
+      onDismiss={restoreFocus}
     >
       {desktop ? (
-        <View className="flex-1 items-center justify-center bg-black/40 p-6">
-          <Pressable
-            className="absolute inset-0"
-            onPress={onClose}
-            accessibilityRole="button"
-            accessibilityLabel="Close merchant picker"
-          />
+        <View className={`flex-1 items-center justify-center p-6 ${Platform.OS === 'web' ? 'bg-black/40' : ''}`}>
+          <PickerBackdrop onPress={onClose} />
           {content}
         </View>
       ) : (
         content
       )}
-    </Modal>
+    </PickerModal>
   );
 }
 
 export function TransactionAutomationCard({
   matchDescription,
-  matchCount,
+  accountName,
   enabled,
   existingRule,
   loading = false,
@@ -274,7 +293,7 @@ export function TransactionAutomationCard({
   onToggle,
 }: {
   matchDescription: string;
-  matchCount: number;
+  accountName?: string;
   enabled: boolean;
   existingRule: boolean;
   loading?: boolean;
@@ -292,8 +311,8 @@ export function TransactionAutomationCard({
         </View>
         <View className="min-w-0 flex-1">
           <View className="flex-row items-center gap-2">
-            <Text className="min-w-0 flex-1 text-base font-semibold text-ink-900 dark:text-ink-50">
-              Automate this cleanup
+            <Text accessibilityRole="header" aria-level={2} className="min-w-0 flex-1 text-base font-semibold text-ink-900 dark:text-ink-50">
+              {existingRule ? 'Saved rule' : 'Automate this cleanup'}
             </Text>
             {existingRule ? (
               <Badge label={enabled ? 'Active' : 'Paused'} tone="accent" />
@@ -316,14 +335,11 @@ export function TransactionAutomationCard({
       <View className="flex-row items-center gap-3 px-4 py-3">
         <View className="min-w-0 flex-1">
           <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">
-            Remember merchant and category
+            {existingRule ? 'Enable saved rule' : 'Remember merchant and category'}
           </Text>
           <Text className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">
-            {loading
-              ? 'Counting exact matches…'
-              : `${matchCount} matching transaction${
-                  matchCount === 1 ? '' : 's'
-                } will be cleaned up now and future matches will follow this rule.`}
+            {existingRule ? 'Manage matching conditions, actions, and past transactions in Transaction rules.'
+              : `Future exact matches on ${accountName || 'this account'} will use these selections. To update past transactions, preview the rule in Transaction rules.`}
           </Text>
           {!hasAction && enabled ? (
             <Text className="mt-1 text-sm text-amber-700 dark:text-amber-300">
@@ -342,9 +358,9 @@ export function TransactionAutomationCard({
         <Switch
           value={enabled}
           onValueChange={onToggle}
-          disabled={loading}
+          disabled={loading || Boolean(error)}
           trackColor={{ true: colors.accent }}
-          accessibilityLabel="Remember merchant and category for exact matches"
+          accessibilityLabel={existingRule ? 'Enable saved rule' : 'Remember merchant and category for exact matches'}
         />
       </View>
     </Card>
@@ -355,22 +371,36 @@ export function TransactionRuleCard({
   rule,
   merchantName,
   categoryLabel,
+  tagLabel,
+  accountName,
+  conditionLabel,
+  panel,
   confirmingDelete,
   busy,
   onToggle,
   onRequestDelete,
   onCancelDelete,
   onDelete,
+  onPreviewHistory,
+  onEditConditions,
+  onEditTag,
 }: {
   rule: TransactionRuleRow;
   merchantName?: string;
   categoryLabel?: string;
-  confirmingDelete: boolean;
+  tagLabel?: string;
+  accountName: string;
+  conditionLabel: string;
+  panel?: ReactNode;
+  confirmingDelete?: boolean;
   busy: boolean;
   onToggle: (enabled: boolean) => void;
   onRequestDelete: () => void;
-  onCancelDelete: () => void;
-  onDelete: () => void;
+  onCancelDelete?: () => void;
+  onDelete?: () => void;
+  onPreviewHistory: () => void;
+  onEditConditions: () => void;
+  onEditTag?: () => void;
 }) {
   const { colors } = useTheme();
 
@@ -396,17 +426,26 @@ export function TransactionRuleCard({
             <Text className="mt-2 text-base font-semibold leading-5 text-ink-900 dark:text-ink-50">
               {rule.match_description}
             </Text>
+            <Text className="mt-1 text-sm text-ink-500 dark:text-ink-400">
+              {accountName} · {conditionLabel}
+            </Text>
           </View>
           <Switch
             value={rule.enabled}
             onValueChange={onToggle}
-            disabled={busy}
+            disabled={busy || Boolean(!rule.enabled && !rule.merchant_id && !rule.category_id && !rule.tag_id && !rule.flag_for_review)}
             trackColor={{ true: colors.accent }}
             accessibilityLabel={`${rule.enabled ? 'Pause' : 'Enable'} rule for ${rule.match_description}`}
           />
         </View>
 
         <View className="mt-4 flex-row flex-wrap gap-2">
+          {rule.flag_for_review ? (
+            <View className="flex-row items-center gap-1.5 rounded-full bg-ink-50 px-3 py-1.5 dark:bg-ink-800">
+              <Ionicons name="flag-outline" size={14} color={colors.textMuted} />
+              <Text className="text-xs font-medium text-ink-600 dark:text-ink-300">Flag for review</Text>
+            </View>
+          ) : null}
           {merchantName ? (
             <View className="flex-row items-center gap-1.5 rounded-full bg-ink-50 px-3 py-1.5 dark:bg-ink-800">
               <Ionicons
@@ -420,6 +459,12 @@ export function TransactionRuleCard({
               >
                 {merchantName}
               </Text>
+            </View>
+          ) : null}
+          {tagLabel ? (
+            <View className="flex-row items-center gap-1.5 rounded-full bg-ink-50 px-3 py-1.5 dark:bg-ink-800">
+              <Ionicons name="pricetag-outline" size={14} color={colors.textMuted} />
+              <Text numberOfLines={1} className="max-w-[220px] text-xs font-medium text-ink-600 dark:text-ink-300">{tagLabel}</Text>
             </View>
           ) : null}
           {categoryLabel ? (
@@ -438,24 +483,11 @@ export function TransactionRuleCard({
             </View>
           ) : null}
         </View>
-
-        <View className="mt-4 flex-row items-center gap-2 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
-          <Ionicons
-            name="time-outline"
-            size={15}
-            color={colors.textMuted}
-          />
-          <Text className="min-w-0 flex-1 text-xs text-ink-500 dark:text-ink-400">
-              Applied to {rule.historical_application_count} historical
-              transaction
-              {rule.historical_application_count === 1 ? '' : 's'}
-          </Text>
-        </View>
       </View>
 
       <Divider />
 
-      {confirmingDelete ? (
+      {panel ?? (confirmingDelete && onCancelDelete && onDelete ? (
         <View className="bg-red-50 p-4 dark:bg-red-950/30">
           <View className="flex-row items-center gap-3">
             <IconBadge name="trash-outline" size={38} tone="danger" />
@@ -485,19 +517,24 @@ export function TransactionRuleCard({
           </View>
         </View>
       ) : (
-        <Pressable
-          onPress={onRequestDelete}
-          disabled={busy}
-          accessibilityRole="button"
-          accessibilityLabel={`Delete rule for ${rule.match_description}`}
-          className="flex-row items-center justify-center gap-2 px-4 py-3 hover:bg-red-50 active:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-red-500 dark:hover:bg-red-950/30 dark:active:bg-red-950/50"
-        >
-          <Ionicons name="trash-outline" size={16} color={colors.negative} />
-          <Text className="text-center text-sm font-semibold text-negative">
-            Delete rule
-          </Text>
-        </Pressable>
-      )}
+        <View className="gap-2 p-4">
+          <Button label="Edit rule settings" variant="secondary" disabled={busy} onPress={onEditConditions} />
+          {onEditTag ? <Button label="Edit tag action" variant="secondary" disabled={busy} onPress={onEditTag} /> : null}
+          {rule.enabled ? <Button label="Review past matches" variant="secondary" disabled={busy} onPress={onPreviewHistory} /> : null}
+          <Pressable
+            onPress={onRequestDelete}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete rule for ${rule.match_description}`}
+            className="flex-row items-center justify-center gap-2 px-4 py-3 hover:bg-red-50 active:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-red-500 dark:hover:bg-red-950/30 dark:active:bg-red-950/50"
+          >
+            <Ionicons name="trash-outline" size={16} color={colors.negative} />
+            <Text className="text-center text-sm font-semibold text-negative">
+              Delete rule
+            </Text>
+          </Pressable>
+        </View>
+      ))}
     </Card>
   );
 }

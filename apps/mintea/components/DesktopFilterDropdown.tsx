@@ -11,10 +11,10 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 
 import { useTheme } from '../lib/theme';
 import type { SelectOption } from './FilterSheet';
+import { DecorativeIcon } from './ui';
 
 export type FilterAnchor = {
   x: number;
@@ -67,8 +67,12 @@ function DropdownShell({
     Math.max(16, anchor.x),
     viewport.width - panelWidth - 16,
   );
-  const top = anchor.y + anchor.height + 8;
-  const panelHeight = Math.min(height, Math.max(180, viewport.height - top - 16));
+  const below = anchor.y + anchor.height + 8;
+  const belowSpace = viewport.height - below - 16;
+  const aboveSpace = anchor.y - 24;
+  const openAbove = belowSpace < Math.min(220, height) && aboveSpace > belowSpace;
+  const panelHeight = Math.min(height, Math.max(120, openAbove ? aboveSpace : belowSpace));
+  const top = openAbove ? anchor.y - panelHeight - 8 : below;
 
   return (
     <Modal
@@ -91,6 +95,7 @@ function DropdownShell({
           testID={`desktop-filter-dropdown-${title.toLowerCase().replaceAll(' ', '-')}`}
           accessibilityRole="menu"
           accessibilityLabel={`${title} filter`}
+          accessibilityViewIsModal
           className="absolute overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-xl dark:border-ink-700 dark:bg-ink-900"
           style={{
             left,
@@ -100,17 +105,17 @@ function DropdownShell({
             elevation: 16,
           }}
         >
-          <View className="h-12 shrink-0 flex-row items-center justify-between border-b border-ink-200 px-4 dark:border-ink-700">
-            <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+          <View className="min-h-12 shrink-0 flex-row items-center justify-between gap-2 border-b border-ink-200 px-4 py-1 dark:border-ink-700">
+            <Text accessibilityRole="header" className="min-w-0 flex-1 text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
               {title}
             </Text>
 
             {onReset ? (
               <Pressable
                 onPress={onReset}
-                hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel={`Clear ${title} filter`}
+                className="min-h-11 min-w-11 max-w-[35%] justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300"
               >
                 <Text className="text-sm font-semibold text-mint-600 dark:text-mint-400">
                   Clear
@@ -179,15 +184,16 @@ function MultiSelectOptions({
   return (
     <View className="min-h-0 flex-1">
       <View className="shrink-0 px-3 py-3">
-        <View className="h-10 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-ink-50 px-3 dark:border-ink-700 dark:bg-ink-950">
-          <Ionicons name="search" size={17} color={colors.textMuted} />
+        <View className="min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-ink-50 px-3 focus-within:border-mint-600 focus-within:ring-2 focus-within:ring-mint-600/30 dark:border-ink-700 dark:bg-ink-950">
+          <DecorativeIcon name="search" size={17} color={colors.textMuted} />
           <TextInput
+            accessibilityLabel={searchPlaceholder}
             value={search}
             onChangeText={setSearch}
             placeholder={searchPlaceholder}
             placeholderTextColor={colors.textMuted}
             autoCapitalize="none"
-            className="flex-1 text-sm text-ink-900 dark:text-ink-50"
+            className="min-h-11 min-w-0 flex-1 text-sm text-ink-900 dark:text-ink-50"
           />
         </View>
       </View>
@@ -222,40 +228,39 @@ function MultiSelectOptions({
             <Pressable
               onPress={() => toggle(item.id)}
               accessibilityRole="checkbox"
+              accessibilityLabel={item.sublabel ? `${item.label}, ${item.sublabel}` : item.label}
               accessibilityState={{ checked }}
               aria-checked={checked}
-              className="flex-row items-center gap-3 px-4 py-2.5 hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-800"
+              className="min-h-11 flex-row items-center gap-3 px-4 py-2.5 hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:hover:bg-ink-800 dark:active:bg-ink-800 dark:focus-visible:ring-mint-300"
             >
               <View
-                className={`h-5 w-5 items-center justify-center rounded-md border-2 ${
+                className={`h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
                   checked
                     ? 'border-mint-600 bg-mint-600'
                     : 'border-ink-300 dark:border-ink-600'
                 }`}
               >
                 {checked ? (
-                  <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                  <DecorativeIcon name="checkmark" size={13} color="#FFFFFF" />
                 ) : null}
               </View>
 
               {item.swatch ? (
                 <View
                   style={{ backgroundColor: item.swatch }}
-                  className="h-2.5 w-2.5 rounded-full"
+                  className="h-2.5 w-2.5 shrink-0 rounded-full" aria-hidden
                 />
               ) : null}
 
               <View className="min-w-0 flex-1">
                 <Text
-                  numberOfLines={1}
-                  className="text-sm text-ink-900 dark:text-ink-50"
+                  className="text-sm text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]"
                 >
                   {item.label}
                 </Text>
                 {item.sublabel ? (
                   <Text
-                    numberOfLines={1}
-                    className="text-xs text-ink-500 dark:text-ink-400"
+                    className="text-xs text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]"
                   >
                     {item.sublabel}
                   </Text>
@@ -372,9 +377,10 @@ export function DesktopChoiceDropdown<T extends string>({
                 onClose();
               }}
               accessibilityRole="radio"
+              accessibilityLabel={option.description ? `${option.label}, ${option.description}` : option.label}
               accessibilityState={{ checked: active }}
               aria-checked={active}
-              className="flex-row items-center gap-3 px-4 py-3 hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-800"
+              className="min-h-11 flex-row items-center gap-3 px-4 py-3 hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:hover:bg-ink-800 dark:active:bg-ink-800 dark:focus-visible:ring-mint-300"
             >
               <View className="min-w-0 flex-1">
                 <Text
@@ -394,7 +400,7 @@ export function DesktopChoiceDropdown<T extends string>({
               </View>
 
               {active ? (
-                <Ionicons name="checkmark" size={18} color="#1FA678" />
+                <DecorativeIcon name="checkmark" size={18} color="#1FA678" />
               ) : null}
             </Pressable>
           );

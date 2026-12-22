@@ -1,406 +1,299 @@
-import { useState, type ComponentProps } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Ionicons } from "@expo/vector-icons";
+import { useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, Text, View } from 'react-native';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import {
-  accountExportColumns,
-  fetchAccountsForExport,
-  fetchTransactionsForExport,
-  profileQuery,
-  safeFileName,
-  toCsv,
-  transactionExportColumns,
-  EXPORT_ROW_LIMIT,
-  type DateRange,
-} from "@mintea/core";
+  accountExportColumns, exportCurrencyCounts, fetchAccountsForExport, fetchActiveAccountsForExport,
+  fetchTransactionsForExport, isValidIsoDate, profileQuery, resolveRange, safeFileName, summarizeExportedTransactions,
+  toCsv, toIsoDateInTimeZone, transactionExportColumns, type DateRange,
+} from '@mintea/core';
 
-import { useClient } from "../../lib/auth";
-import { useBreakpoint } from "../../lib/breakpoints";
-import { useDismiss } from "../../lib/useDismiss";
-import { useTheme } from "../../lib/theme";
-import { canSaveFiles, saveTextFile } from "../../lib/saveFile";
-import {
-  Badge,
-  Button,
-  Card,
-  Divider,
-  ErrorNotice,
-  IconBadge,
-  ModalHeader,
-  Screen,
-} from "../../components/ui";
-import { RequireAuth } from "../../components/RequireAuth";
+import { AccountPicker } from '../../components/AccountPicker';
+import { DateInput } from '../../components/DateInput';
+import { RequireAuth } from '../../components/RequireAuth';
+import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen } from '../../components/ui';
+import { useClient } from '../../lib/auth';
+import { canSaveFiles, saveTextFile } from '../../lib/saveFile';
+import { useDismiss } from '../../lib/useDismiss';
+import { useReportingDate } from '../../lib/useReportingDate';
 
-type DataSet = "transactions" | "accounts";
-type Period = "all" | "1Y" | "YTD" | "90D";
-type IconName = ComponentProps<typeof Ionicons>["name"];
-
-const PERIODS: Array<{ value: Period; label: string }> = [
-  { value: "all", label: "Everything" },
-  { value: "1Y", label: "Last 12 months" },
-  { value: "YTD", label: "This year" },
-  { value: "90D", label: "Last 90 days" },
+type DataSet = 'transactions' | 'accounts';
+type Period = 'all' | '1Y' | 'YTD' | '90D' | 'custom';
+const periods: Array<{ value: Period; label: string }> = [
+  { value: 'all', label: 'All dates' }, { value: '1Y', label: 'Last 12 months' },
+  { value: 'YTD', label: 'This year' }, { value: '90D', label: 'Last 90 days' },
+  { value: 'custom', label: 'Custom dates' },
 ];
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600';
+const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
-/** Uses the household calendar, so a range means the same thing as elsewhere. */
-function rangeFor(period: Period, todayIso: string): DateRange | undefined {
-  if (period === "all") return undefined;
-
-  const today = new Date(`${todayIso}T00:00:00Z`);
-  const start = new Date(today);
-
-  if (period === "1Y") start.setUTCFullYear(start.getUTCFullYear() - 1);
-  if (period === "90D") start.setUTCDate(start.getUTCDate() - 90);
-  if (period === "YTD") {
-    start.setUTCMonth(0);
-    start.setUTCDate(1);
-  }
-
-  return { start: start.toISOString().slice(0, 10), end: todayIso };
+function dateRange(period: Period, today: string, start: string, end: string): DateRange | undefined {
+  if (period === 'all') return undefined;
+  if (period === 'custom') return { start, end };
+  if (period !== '90D') return resolveRange(period, { todayIso: today });
+  const from = new Date(`${today}T00:00:00Z`);
+  from.setUTCDate(from.getUTCDate() - 89);
+  return { start: from.toISOString().slice(0, 10), end: today };
 }
 
-function Row({
-  label,
-  description,
-  icon,
-  selected,
-  onPress,
-}: {
-  label: string;
-  description?: string;
-  icon: IconName;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const { colors } = useTheme();
-
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="radio"
-      accessibilityState={{ checked: selected }}
-      aria-checked={selected}
-      className={`min-h-16 flex-row items-center gap-3 px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${
-        selected
-          ? "bg-mint-50 dark:bg-mint-950/50"
-          : "hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800/70"
-      }`}
-    >
-      <IconBadge name={icon} size={38} tone={selected ? "accent" : "neutral"} />
-      <View className="min-w-0 flex-1">
-        <Text
-          className={`text-base ${
-            selected
-              ? "font-semibold text-mint-600 dark:text-mint-400"
-              : "text-ink-900 dark:text-ink-50"
-          }`}
-        >
-          {label}
-        </Text>
-        {description ? (
-          <Text className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">
-            {description}
-          </Text>
-        ) : null}
-      </View>
-
-      <View
-        className={`h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
-          selected
-            ? "border-mint-600 bg-mint-600"
-            : "border-ink-300 dark:border-ink-600"
-        }`}
-      >
-        {selected ? (
-          <Ionicons name="checkmark" size={15} color="#fff" />
-        ) : (
-          <Ionicons name="ellipse-outline" size={10} color={colors.textMuted} />
-        )}
-      </View>
-    </Pressable>
-  );
-}
+type PreparedExport = {
+  filename: string;
+  csv: string;
+  count: number;
+  accountIds: string[];
+  scope: string;
+  range: DateRange | undefined;
+  currencies: [string, number][];
+  hidden: number;
+  activity?: { posted: number; pending: number; split: number };
+};
 
 function Export() {
   const client = useClient();
-  const dismiss = useDismiss("/(tabs)/settings");
-  const { isLarge } = useBreakpoint();
-  const { colors } = useTheme();
-
-  const profile = useQuery(profileQuery(client));
-
-  const [dataSet, setDataSet] = useState<DataSet>("transactions");
-  const [period, setPeriod] = useState<Period>("all");
-  const [loaded, setLoaded] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const todayIso = new Date().toLocaleDateString("en-CA", {
-    timeZone: profile.data?.timezone || "UTC",
+  const router = useRouter();
+  const dismiss = useDismiss('/(tabs)/settings');
+  const profile = useQuery({ ...profileQuery(client), enabled: canSaveFiles });
+  const reportingDate = useReportingDate(profile.data?.timezone ?? 'UTC');
+  const chooserToday = profile.data ? reportingDate : undefined;
+  const accounts = useQuery({
+    queryKey: ['export-accounts'],
+    queryFn: ({ signal }) => fetchActiveAccountsForExport(client, undefined, signal),
+    enabled: canSaveFiles,
   });
+  const [dataSet, setDataSet] = useState<DataSet>('transactions');
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [pickingAccount, setPickingAccount] = useState(false);
+  const [period, setPeriod] = useState<Period>('all');
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [loaded, setLoaded] = useState(0);
+  const activeRead = useRef<AbortController | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; activeRead.current?.abort(); };
+  }, []);
+  const account = accounts.data?.find(({ id }) => id === accountId);
+  const custom = dataSet === 'transactions' && period === 'custom';
+  const datesInvalid = custom && (!isValidIsoDate(start) || !isValidIsoDate(end) || start > end);
+  const calendarRequired = dataSet === 'transactions' && period !== 'all' && !custom;
+  const canPrepare = !datesInvalid && (!calendarRequired || profile.isSuccess) && (!accountId || !!account);
 
-  const run = useMutation({
-    mutationFn: async () => {
-      setError(null);
-      setNotice(null);
-      setLoaded(0);
+  function startRead() {
+    const controller = new AbortController();
+    activeRead.current = controller;
+    return controller.signal;
+  }
 
-      if (dataSet === "accounts") {
-        const accounts = await fetchAccountsForExport(client);
-        const csv = toCsv(accounts, accountExportColumns());
-        await saveTextFile(
-          safeFileName(`mintea-accounts-${todayIso}`, "csv"),
-          csv,
-        );
-        return accounts.length;
+  function finishRead(signal: AbortSignal) {
+    if (activeRead.current?.signal === signal) activeRead.current = null;
+  }
+
+  const prepare = useMutation({
+    meta: { shareChanges: false },
+    mutationFn: async (signal: AbortSignal): Promise<PreparedExport> => {
+      const today = toIsoDateInTimeZone(new Date(), profile.data?.timezone ?? 'UTC');
+      const scope = account ? `${account.name} · ${account.currency}` : 'All accessible accounts';
+      // Keep private account names out of filenames and share-sheet previews.
+      const suffix = account ? '-single-account' : '';
+      const filename = safeFileName(`mintea-${dataSet}${suffix}-${today}`, 'csv');
+      if (dataSet === 'accounts') {
+        const rows = await fetchAccountsForExport(client, accountId ?? undefined, signal);
+        return {
+          filename, count: rows.length, scope, range: undefined,
+          accountIds: rows.map(({ id }) => id),
+          csv: toCsv(rows, accountExportColumns()),
+          currencies: exportCurrencyCounts(rows),
+          hidden: rows.filter((row) => row.is_hidden).length,
+        };
       }
 
-      const range = rangeFor(period, todayIso);
-      const transactions = await fetchTransactionsForExport(client, {
-        filters: range ? { startDate: range.start, endDate: range.end } : {},
-        onProgress: ({ loaded: count }) => setLoaded(count),
+      const range = dateRange(period, today, start, end);
+      const rows = await fetchTransactionsForExport(client, {
+        accountId: accountId ?? undefined, range, signal,
+        onProgress: ({ loaded: count }) => { if (mounted.current && !signal.aborted) setLoaded(count); },
       });
-
-      const csv = toCsv(transactions, transactionExportColumns());
-      await saveTextFile(
-        safeFileName(`mintea-transactions-${todayIso}`, "csv"),
-        csv,
-      );
-      return transactions.length;
+      const { currencies, hidden, ...activity } = summarizeExportedTransactions(rows);
+      return {
+        filename, scope, range, count: rows.length, currencies, hidden, activity,
+        accountIds: [...new Set(rows.map(({ account_id }) => account_id))],
+        csv: toCsv(rows, transactionExportColumns()),
+      };
     },
-    onSuccess: (count: number) => {
-      setNotice(
-        count === 0
-          ? "Nothing matched, so the file has only its header row."
-          : count >= EXPORT_ROW_LIMIT
-            ? `Exported the first ${EXPORT_ROW_LIMIT.toLocaleString()} rows, which is the per-file limit. Narrow the date range to get the rest.`
-            : `Exported ${count.toLocaleString()} ${
-                dataSet === "accounts" ? "accounts" : "transactions"
-              }.`,
-      );
-    },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : "Could not export"),
+    onSettled: (_result, _error, signal) => finishRead(signal),
+    gcTime: 0,
   });
+  const save = useMutation({
+    meta: { shareChanges: false },
+    mutationFn: async ({ prepared, signal }: { prepared: PreparedExport; signal: AbortSignal }) => {
+      // Recheck account access before handing a prepared snapshot to the file picker.
+      const current = await fetchActiveAccountsForExport(client, accountId ?? undefined, signal);
+      const currentIds = new Set(current.map(({ id }) => id));
+      if (prepared.accountIds.some((id) => !currentIds.has(id))) {
+        throw new Error('Account access changed. Prepare the CSV again.');
+      }
+      if (!mounted.current || signal.aborted) return false;
+      await saveTextFile(prepared.filename, prepared.csv);
+      return true;
+    },
+    onSettled: (_result, _error, { signal }) => finishRead(signal),
+    gcTime: 0,
+  });
+  const busy = prepare.isPending || save.isPending;
+  const preview = prepare.data;
+
+  function resetPreview() {
+    activeRead.current?.abort();
+    activeRead.current = null;
+    prepare.reset();
+    save.reset();
+    setLoaded(0);
+  }
+
+  function previewFile() {
+    if (activeRead.current || !canPrepare) return;
+    save.reset();
+    setLoaded(0);
+    prepare.mutate(startRead());
+  }
+
+  function download() {
+    if (activeRead.current || !preview) return;
+    save.mutate({ prepared: preview, signal: startRead() });
+  }
 
   return (
-    <Screen maxWidth="5xl">
-      <ModalHeader
-        title="Export data"
-        subtitle="Download a clean copy of your Mintea records"
-        onClose={dismiss}
-      />
-
-      <ScrollView
-        contentContainerClassName="p-4 pb-16"
-        showsVerticalScrollIndicator={false}
-      >
-        {error ? <ErrorNotice message={error} /> : null}
-
+    <Screen scroll maxWidth="5xl">
+      <ModalHeader title="Export data" onClose={dismiss} />
+      <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
         {!canSaveFiles ? (
-          <Card className="mb-4 flex-row items-start gap-3 p-4">
-            <IconBadge name="desktop-outline" tone="neutral" />
-            <View className="min-w-0 flex-1">
-              <Text className="font-semibold text-ink-900 dark:text-ink-50">
-                Continue on the web
-              </Text>
-              <Text className="mt-1 text-sm leading-5 text-ink-600 dark:text-ink-300">
-                File downloads are only available in the web app right now.
-              </Text>
-            </View>
+          <Card className="p-5">
+            <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50">Open Mintea on the web</Text>
+            <Text className={`mt-2 ${muted}`}>The web app can download accounts and transactions as CSV.</Text>
           </Card>
-        ) : null}
-
-        <View className={`gap-4 ${isLarge ? "flex-row items-start" : ""}`}>
-          <View className={isLarge ? "w-[310px] shrink-0 gap-4" : "gap-4"}>
-            <Card className="overflow-hidden">
-              <View className="h-1 bg-mint-500" />
-              <View className="p-4">
-                <IconBadge name="download-outline" size={44} />
-                <Text className="mt-4 text-lg font-semibold text-ink-900 dark:text-ink-50">
-                  Your data, ready to use
-                </Text>
-                <Text className="mt-1 text-sm leading-5 text-ink-500 dark:text-ink-400">
-                  Download a portable CSV for a spreadsheet, backup, or move to
-                  another service. Mintea does not alter anything during export.
-                </Text>
-                <View className="mt-4 flex-row flex-wrap gap-2">
-                  <Badge label="CSV" tone="neutral" />
-                  <Badge label="Portable" tone="accent" />
-                  <Badge label="Read only" tone="neutral" />
-                </View>
+        ) : (
+          <>
+            <Card className="flex-row flex-wrap items-center gap-3 rounded-[22px] p-4">
+              <IconBadge name="archive-outline" size={40} />
+              <View className="min-w-[144px] flex-1">
+                <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">Portable archive</Text>
+                <Text className={muted}>Save a structured JSON copy of your current household data.</Text>
               </View>
+              <Button label="Open data archive" variant="secondary" disabled={busy} onPress={() => router.push('/export/archive')} />
             </Card>
+            <View accessibilityRole="radiogroup" accessibilityLabel="Records to export" className="gap-3 sm:flex-row">
+              {(['transactions', 'accounts'] as const).map((option) => {
+                const selected = option === dataSet;
+                return (
+                  <Pressable key={option} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: busy }} aria-checked={selected} disabled={busy}
+                    onPress={() => { setDataSet(option); resetPreview(); }}
+                    className={`min-w-0 flex-1 flex-row items-center gap-3 rounded-2xl border p-4 ${focus} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900'}`}>
+                    <IconBadge name={option === 'transactions' ? 'swap-horizontal-outline' : 'wallet-outline'} size={38} />
+                    <View className="min-w-0 flex-1">
+                      <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">{option === 'transactions' ? 'Transactions' : 'Accounts'}</Text>
+                      <Text className={muted}>{option === 'transactions' ? 'Activity, categories, tags, and notes' : 'Account details and current balances'}</Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
 
-            <Card className="p-4">
-              <View className="flex-row items-start gap-3">
-                <IconBadge
-                  name="lock-closed-outline"
-                  size={38}
-                  tone="neutral"
-                />
-                <View className="min-w-0 flex-1">
-                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-                    Treat exports as private
-                  </Text>
-                  <Text className="mt-1 text-xs leading-4 text-ink-500 dark:text-ink-400">
-                    Files can include account names, balances, notes, and full
-                    transaction history. Store and share them carefully.
-                  </Text>
-                </View>
-              </View>
-            </Card>
-          </View>
-
-          <View className={isLarge ? "min-w-0 flex-1 gap-4" : "gap-4"}>
-            <Card className="overflow-hidden">
-              <View className="p-4">
-                <Text className="text-xs font-semibold uppercase tracking-wider text-mint-700 dark:text-mint-300">
-                  1 · Choose your data
-                </Text>
-                <Text className="mt-1 text-lg font-semibold text-ink-900 dark:text-ink-50">
-                  What would you like to export?
-                </Text>
-              </View>
-              <Divider />
-              <View accessibilityRole="radiogroup">
-                <Row
-                  icon="receipt-outline"
-                  label="Transactions"
-                  description="Date, merchant, category, account, tags, notes and amount"
-                  selected={dataSet === "transactions"}
-                  onPress={() => setDataSet("transactions")}
-                />
-                <Divider />
-                <Row
-                  icon="wallet-outline"
-                  label="Accounts"
-                  description="Balances and institutions, including hidden accounts"
-                  selected={dataSet === "accounts"}
-                  onPress={() => setDataSet("accounts")}
-                />
-              </View>
-            </Card>
-
-            {dataSet === "transactions" ? (
-              <Card className="p-4">
-                <Text className="text-xs font-semibold uppercase tracking-wider text-mint-700 dark:text-mint-300">
-                  2 · Choose a date range
-                </Text>
-                <Text className="mt-1 text-lg font-semibold text-ink-900 dark:text-ink-50">
-                  How much history do you need?
-                </Text>
-                <View
-                  accessibilityRole="radiogroup"
-                  className="mt-4 flex-row flex-wrap gap-2"
-                >
-                  {PERIODS.map((option) => {
-                    const selected = period === option.value;
-                    return (
-                      <Pressable
-                        key={option.value}
-                        onPress={() => setPeriod(option.value)}
-                        accessibilityRole="radio"
-                        accessibilityState={{ checked: selected }}
-                        aria-checked={selected}
-                        className={`min-h-11 min-w-32 flex-1 items-center justify-center rounded-xl border px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                          selected
-                            ? "border-mint-600 bg-mint-600"
-                            : "border-ink-200 bg-ink-50 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700"
-                        }`}
-                      >
-                        <Text
-                          className={`text-sm font-semibold ${
-                            selected
-                              ? "text-white"
-                              : "text-ink-700 dark:text-ink-200"
-                          }`}
-                        >
-                          {option.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </Card>
-            ) : null}
-
-            <Card className="overflow-hidden">
-              <View className="h-1 bg-mint-500" />
-              <View className="p-4">
-                <View className="flex-row items-start justify-between gap-3">
-                  <View className="min-w-0 flex-1">
-                    <Text className="text-xs font-semibold uppercase tracking-wider text-mint-700 dark:text-mint-300">
-                      {dataSet === "transactions" ? "3" : "2"} · Download
-                    </Text>
-                    <Text className="mt-1 text-lg font-semibold text-ink-900 dark:text-ink-50">
-                      {dataSet === "accounts"
-                        ? "All accounts"
-                        : PERIODS.find((option) => option.value === period)
-                            ?.label}
-                    </Text>
-                    <Text className="mt-1 text-sm leading-5 text-ink-500 dark:text-ink-400">
-                      {dataSet === "accounts"
-                        ? "One row per account, including hidden records."
-                        : "One row per matching transaction, up to 10,000 rows per file."}
-                    </Text>
+            <View className="gap-4 lg:flex-row lg:items-start">
+              <Card className="min-w-0 flex-1 gap-4 p-5">
+                <View className="gap-2">
+                  <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50">Accounts</Text>
+                  <Text className={muted}>{account ? `${account.name} · ${account.currency}` : accountId ? 'Selected account unavailable' : 'All accessible accounts'}</Text>
+                  <View className="flex-row flex-wrap gap-2">
+                    <Button label={accountId ? 'Change account' : 'Choose one account'} variant="secondary"
+                      disabled={busy || !accounts.data?.length} onPress={() => setPickingAccount(true)} />
+                    {accountId ? <Button label="Use all accounts" variant="ghost" disabled={busy}
+                      onPress={() => { setAccountId(null); resetPreview(); }} /> : null}
                   </View>
-                  <IconBadge
-                    name={
-                      dataSet === "accounts"
-                        ? "wallet-outline"
-                        : "receipt-outline"
-                    }
-                    size={42}
-                  />
+                  {accounts.isError ? <ErrorNotice message="Could not load the account list." onRetry={() => accounts.refetch()} /> : null}
                 </View>
-
-                <Button
-                  label={
-                    run.isPending && loaded > 0
-                      ? `Preparing ${loaded.toLocaleString()} rows…`
-                      : "Download CSV"
-                  }
-                  onPress={() => run.mutate()}
-                  loading={run.isPending}
-                  disabled={!canSaveFiles}
-                  className="mt-5"
-                />
-
-                {notice ? (
-                  <View className="mt-4 flex-row items-start gap-2 rounded-xl bg-mint-50 p-3 dark:bg-mint-950/40">
-                    <Ionicons
-                      name="checkmark-circle"
-                      size={19}
-                      color={colors.accent}
-                    />
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      className="min-w-0 flex-1 text-sm text-mint-800 dark:text-mint-200"
-                    >
-                      {notice}
-                    </Text>
+                {dataSet === 'transactions' ? (
+                  <View className="gap-3 border-t border-ink-100 pt-4 dark:border-ink-800">
+                    <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50">Transaction dates</Text>
+                    <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="Transaction dates">
+                      {periods.map(({ value, label }) => (
+                        <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: period === value, disabled: busy }} aria-checked={period === value} disabled={busy}
+                          onPress={() => { setPeriod(value); resetPreview(); }}
+                          className={`min-h-11 justify-center rounded-xl border px-3 ${focus} ${period === value ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
+                          <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    {custom ? (
+                      <View className="gap-3">
+                        <DateInput label="Start date" value={start} editable={!busy} today={chooserToday}
+                          max={end} onChange={(value) => { setStart(value); resetPreview(); }} />
+                        <DateInput label="End date" value={end} editable={!busy} today={chooserToday}
+                          min={start} onChange={(value) => { setEnd(value); resetPreview(); }} />
+                      </View>
+                    ) : null}
+                    {datesInvalid ? <Text className={muted}>Enter both dates as YYYY-MM-DD, with the start on or before the end.</Text> : null}
+                    {calendarRequired && profile.isError ? <ErrorNotice message="Could not load the reporting time zone." onRetry={() => profile.refetch()} /> : null}
                   </View>
                 ) : null}
+                {preview ? null : <Button label="Preview CSV" onPress={previewFile} loading={prepare.isPending} disabled={!canPrepare || busy} />}
+                {prepare.isPending ? <Button label="Cancel CSV preparation" variant="ghost" onPress={resetPreview} /> : null}
+                {prepare.isError ? <ErrorNotice message={prepare.error.message} /> : null}
+                {prepare.isPending && loaded > 0 ? <Text accessibilityLiveRegion="polite" className={muted}>Read {loaded.toLocaleString()} rows…</Text> : null}
+              </Card>
 
-                <Text className="mt-3 text-xs leading-4 text-ink-400 dark:text-ink-500">
-                  Amounts are signed, so money out is negative and the column
-                  sums to your net. Dates use your household time zone
-                  {profile.data?.timezone ? ` (${profile.data.timezone})` : ""}.
-                </Text>
-              </View>
-            </Card>
-          </View>
-        </View>
-      </ScrollView>
+              <Card className="min-w-0 flex-1 gap-3 p-5">
+                <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50">CSV contents</Text>
+                {dataSet === 'transactions' ? (
+                  <Text className={muted}>Includes accessible posted and pending transactions, hidden rows, and split allocations. Use Ledger amount with Currency to total the file without counting splits twice.</Text>
+                ) : (
+                  <Text className={muted}>Includes active accounts you can access, including accounts hidden from your account list.</Text>
+                )}
+                {preview ? (
+                  <>
+                    <View accessibilityLiveRegion="polite" className="gap-2 rounded-xl bg-mint-50 p-4 dark:bg-mint-950">
+                      <Text className="text-2xl font-semibold text-ink-900 dark:text-ink-50">{preview.count.toLocaleString()} CSV rows</Text>
+                      <Text className={muted}>{preview.scope}</Text>
+                      {preview.activity ? <Text className={muted}>{preview.range ? `${preview.range.start} through ${preview.range.end}` : 'All transaction dates'}</Text> : null}
+                      {preview.activity && preview.count > 0 ? (
+                        <Text className={muted}>{preview.activity.posted.toLocaleString()} posted · {preview.activity.pending.toLocaleString()} pending · {preview.activity.split.toLocaleString()} split allocations</Text>
+                      ) : null}
+                      {preview.hidden > 0 ? <Text className={muted}>{preview.hidden.toLocaleString()} of these rows are hidden in Mintea.</Text> : null}
+                      {preview.currencies.length > 0 ? (
+                        <View className="flex-row flex-wrap gap-2">
+                          {preview.currencies.map(([currency, count]) => (
+                            <Text key={currency} className="rounded-lg bg-white px-2 py-1 text-xs font-semibold text-ink-800 dark:bg-ink-900 dark:text-ink-200">
+                              {currency} · {count.toLocaleString()}
+                            </Text>
+                          ))}
+                        </View>
+                      ) : <Text className={muted}>No matching records. The CSV contains only column headings.</Text>}
+                    </View>
+                    <Text className={muted}>This unencrypted CSV may include sensitive financial details. Choose a private destination.</Text>
+                    <View className="flex-row flex-wrap gap-2">
+                      <Button label={Platform.OS === 'web' ? 'Download CSV' : 'Save or share CSV'} onPress={download} loading={save.isPending} disabled={busy} />
+                      <Button label="Refresh preview" variant="ghost" onPress={previewFile} disabled={busy} />
+                    </View>
+                    {save.isError ? <ErrorNotice message={save.error.message} /> : null}
+                    {save.data ? <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-mint-800 dark:text-mint-300">{Platform.OS === 'web' ? 'CSV export requested.' : 'Share sheet closed. If you saved a copy, look for it at the destination you chose.'}</Text> : null}
+                  </>
+                ) : null}
+              </Card>
+            </View>
+          </>
+        )}
+      </View>
+      {canSaveFiles ? <AccountPicker
+        visible={pickingAccount}
+        accounts={accounts.data ?? []}
+        selectedId={accountId}
+        subtitle="Export only records from this account"
+        onClose={() => setPickingAccount(false)}
+        onSelect={(chosen) => { setAccountId(chosen.id); resetPreview(); }}
+      /> : null}
     </Screen>
   );
 }
 
 export default function ExportRoute() {
-  return (
-    <RequireAuth>
-      <Export />
-    </RequireAuth>
-  );
+  return <RequireAuth><Export /></RequireAuth>;
 }

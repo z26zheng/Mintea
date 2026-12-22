@@ -1,348 +1,504 @@
-import { useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
-
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useReportingDate } from '../../lib/useReportingDate';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { Keyboard, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountsQuery,
-  createManualTransaction,
+  ACTIVITY_SETUP_HELP,
+  captureManualTransaction,
+  manualActivityAccounts,
   isValidIsoDate,
-  parseMoney,
+  parseManualAccountAmount,
   profileQuery,
-  todayIso,
+  tagsQuery,
+  type AccountRow,
   type CategoryRow,
-} from "@mintea/core";
+  type ManualCaptureInput,
+  type ManualCaptureKind,
+} from '@mintea/core';
 
-import { useClient } from "../../lib/auth";
-import {
-  Card,
-  ErrorNotice,
-  Field,
-  IconBadge,
-  Money,
-  ModalHeader,
-  Screen,
-  SegmentedControl,
-} from "../../components/ui";
-import { RequireAuth } from "../../components/RequireAuth";
-import { useBreakpoint } from "../../lib/breakpoints";
-import { useDismiss } from "../../lib/useDismiss";
-import { useTheme } from "../../lib/theme";
-import { AccountPicker } from "../../components/AccountPicker";
-import { CategoryPicker } from "../../components/CategoryPicker";
+import { useAuth } from '../../lib/auth';
+import { canUseReceiptFiles } from '../../lib/receiptFile';
+import { BREAKPOINTS } from '../../lib/breakpoints';
+import { decimalKeyboardAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
+import { useDismiss } from '../../lib/useDismiss';
+import { useTheme } from '../../lib/theme';
+import { AccountPicker } from '../../components/AccountPicker';
+import { BillDateInput } from '../../components/BillDateInput';
+import { CategoryPicker } from '../../components/CategoryPicker';
+import { RequireAuth } from '../../components/RequireAuth';
+import { TagList } from '../../components/TagChip';
+import { TagPicker } from '../../components/TagPicker';
+import { Button, Card, ErrorNotice, Field, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
+import { TransactionAmount } from '../../components/TransactionAmount';
+import { TransactionFormHeader } from '../../components/TransactionFormHeader';
+import { useDraftExit } from '../../components/useDraftExit';
+import { LeafContours } from '../../components/overview/MonthlyCards';
+
+const MODES: { value: ManualCaptureKind; label: string }[] = [
+  { value: 'expense', label: 'Expense' },
+  { value: 'income', label: 'Income' },
+  { value: 'transfer', label: 'Transfer' },
+];
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
+
+function PickerField({
+  label, value, icon, detail, error, disabled, onPress, buttonRef,
+}: {
+  label: string;
+  value: string;
+  icon: ComponentProps<typeof Ionicons>['name'];
+  detail?: ReactNode;
+  error?: string;
+  disabled?: boolean;
+  onPress: () => void;
+  buttonRef?: RefObject<View | null>;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View className="gap-1.5">
+      <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">{label}</Text>
+      <Pressable
+        ref={buttonRef}
+        onPress={onPress}
+        disabled={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={[label, value, typeof detail === 'string' ? detail : null].filter(Boolean).join(', ')}
+        accessibilityState={{ disabled }}
+        className={`min-h-12 flex-row items-center gap-2.5 rounded-xl border px-3 py-2.5 disabled:opacity-60 ${FOCUS} ${
+          error ? 'border-red-500' : 'border-ink-200 dark:border-ink-700'
+        } bg-white hover:bg-ink-50 dark:bg-ink-900 dark:hover:bg-ink-800`}
+      >
+        <Ionicons name={icon} size={19} color={colors.accent} />
+        <View className="min-w-0 flex-1">
+          <Text className="text-sm font-semibold text-ink-900 dark:text-ink-100">{value}</Text>
+          {detail ? (
+            typeof detail === 'string'
+              ? <Text className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400">{detail}</Text>
+              : <View className="mt-1">{detail}</View>
+          ) : null}
+        </View>
+        <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+      </Pressable>
+      {error ? <Text accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{error}</Text> : null}
+    </View>
+  );
+}
+
+function accountHint(account: AccountRow | undefined) {
+  if (!account) return undefined;
+  return [
+    account.is_manual ? 'Manual' : 'Connected',
+    account.visibility === 'family' ? 'Shared with household' : 'Private',
+    account.mask ? `••${account.mask}` : null,
+    account.currency,
+  ]
+    .filter(Boolean).join(' · ');
+}
 
 function NewTransaction() {
-  const client = useClient();
-  const dismiss = useDismiss("/(tabs)/transactions");
+  const { client, queryViewer } = useAuth();
+  const router = useRouter();
+  const focused = useIsFocused();
+  const scroll = useRef<ScrollView>(null);
+  const dismiss = useDismiss('/(tabs)/transactions');
+  const { accountId: linkedAccountId } = useLocalSearchParams<{ accountId?: string }>();
   const queryClient = useQueryClient();
-  const { isLarge } = useBreakpoint();
+  const { width, fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const native = Platform.OS !== 'web';
+  const wideForm = (width - insets.left - insets.right) / Math.max(1, fontScale) >= BREAKPOINTS.lg;
   const { colors } = useTheme();
 
-  const profile = useQuery(profileQuery(client));
-  const accounts = useQuery(accountsQuery(client));
+  const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always' });
+  const accounts = useQuery({ ...accountsQuery(client), refetchOnMount: 'always' });
+  const tags = useQuery(tagsQuery(client));
+  const householdId = profile.data?.household_id;
+  const ownerId = profile.data?.id;
+  const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
+  const today = profile.data ? householdDay : '';
 
-  const [accountId, setAccountId] = useState<string | null>(null);
-  const [direction, setDirection] = useState<"expense" | "income">("expense");
-  const [amount, setAmount] = useState("");
-  const [description, setDescription] = useState("");
-  const [date, setDate] = useState(todayIso());
+  const [kind, setKind] = useState<ManualCaptureKind>('expense');
+  const initialAccountId = useRef(typeof linkedAccountId === 'string' ? linkedAccountId : null).current;
+  const [accountId, setAccountId] = useState<string | null>(initialAccountId);
+  const [destinationId, setDestinationId] = useState<string | null>(null);
+  const [amount, setAmount] = useState('');
+  const [description, setDescription] = useState('');
+  const [dateOverride, setDateOverride] = useState<string | null>(null);
   const [category, setCategory] = useState<CategoryRow | null>(null);
-  const [picking, setPicking] = useState(false);
-  const [pickingAccount, setPickingAccount] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const categoryTriggerRef = useRef<View>(null);
-  const accountTriggerRef = useRef<View>(null);
+  const [tagIds, setTagIds] = useState<string[]>([]);
+  const [notes, setNotes] = useState('');
+  const [showDetails, setShowDetails] = useState(false);
+  const [picker, setPicker] = useState<'account' | 'destination' | 'category' | 'tags' | null>(null);
+  const [attempted, setAttempted] = useState(false);
+  const pendingRequest = useRef<string | null>(null);
+  const saving = useRef(false);
+  const completedExit = useRef(false);
+  const accountTrigger = useRef<View>(null);
+  const destinationTrigger = useRef<View>(null);
+  const categoryTrigger = useRef<View>(null);
 
-  const availableAccounts = (accounts.data ?? []).filter(
-    (account) => !account.is_hidden,
+  const date = dateOverride ?? today;
+  const isTransfer = kind === 'transfer';
+  const entry = accounts.data && householdId && ownerId && ownerId === queryViewer
+    ? manualActivityAccounts(accounts.data, householdId, ownerId) : null;
+  const eligible = entry?.eligible ?? [];
+  const dirty = Boolean(amount || description || notes || tagIds.length || category || kind !== 'expense'
+    || accountId !== initialAccountId || destinationId !== null || (dateOverride !== null && dateOverride !== today));
+  const ownedManual = eligible.filter((account) =>
+    account.owner_user_id === ownerId && account.is_manual && !account.plaid_item_id,
   );
-  const selectedAccountId =
-    accountId ??
-    accounts.data?.find((account) => !account.is_hidden)?.id ??
-    null;
-  const selectedAccount =
-    availableAccounts.find((account) => account.id === selectedAccountId) ??
-    null;
+  const transferSources = ownedManual.filter((account) =>
+    ownedManual.some((other) => other.id !== account.id && other.currency === account.currency),
+  );
+  const sourceOptions = isTransfer ? transferSources : eligible;
+  // A refresh must never move a draft to a different account simply because
+  // it became the only one left. Keep the original suggestion until picked.
+  const suggested = useRef<string | null>(null);
+  const singleId = sourceOptions.length === 1 ? sourceOptions[0]?.id ?? null : null;
+  useEffect(() => {
+    if (!dirty) suggested.current = singleId;
+  }, [dirty, singleId]);
+  const selectedId = accountId ?? (dirty ? suggested.current : singleId);
+  const source = sourceOptions.find((account) => account.id === selectedId);
+  const transferDestinations = source ? ownedManual.filter((account) =>
+    account.id !== source.id && account.currency === source.currency,
+  ) : [];
+  const destination = isTransfer ? transferDestinations.find((account) => account.id === destinationId) : undefined;
 
-  const magnitude = parseMoney(amount);
-  const signedAmount =
-    magnitude === null
-      ? 0
-      : direction === "expense"
-        ? -Math.abs(magnitude)
-        : Math.abs(magnitude);
-  const canSave =
-    magnitude !== null &&
-    magnitude !== 0 &&
-    description.trim().length > 0 &&
-    selectedAccountId !== null &&
-    isValidIsoDate(date);
+  const keyboardAmount = decimalKeyboardAmount(amount, Platform.OS);
+  const magnitude = keyboardAmount === null ? null : parseManualAccountAmount(keyboardAmount);
+  const validAmount = magnitude !== null && magnitude > 0;
+  const validDate = isValidIsoDate(date) && date >= '1900-01-01';
+  const validDescription = isTransfer || Boolean(description.trim());
+  const invalid = !source || !validAmount || !validDate || !validDescription || (isTransfer && !destination);
+  const selectedTags = (tags.data ?? []).filter(({ id }) => tagIds.includes(id));
 
+  const receiptEligible = Boolean(canUseReceiptFiles && !isTransfer && ownerId && source?.owner_user_id === ownerId);
   const create = useMutation({
-    mutationFn: async () => {
-      if (!profile.data) throw new Error("Profile not loaded yet");
-      if (magnitude === null) throw new Error("Enter a valid amount");
-      if (!selectedAccountId) throw new Error("Pick an account");
-
-      // Sign is set by the direction toggle, so the user never types a minus.
-      const signed =
-        direction === "expense" ? -Math.abs(magnitude) : Math.abs(magnitude);
-
-      return createManualTransaction(client, {
-        householdId: profile.data.household_id,
-        accountId: selectedAccountId,
-        date,
-        amountCents: signed,
-        description: description.trim(),
-        categoryId: category?.id ?? null,
-      });
+    networkMode: 'always',
+    mutationFn: ({ input }: { input: ManualCaptureInput; openReceipt: boolean }) => captureManualTransaction(client, input),
+    onSuccess: () => {
+      // The recording RPC has committed. A background list refresh must not
+      // delay dismissal or the handoff to the receipt editor.
+      for (const queryKey of [
+        ['transactions'], ['budget', 'spending'], ['budget', 'history'], ['reports'], ['financial-chart'], ['tags'], ['notifications'],
+      ]) void queryClient.invalidateQueries({ queryKey });
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries();
-      dismiss();
-    },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : "Could not save"),
+    onSettled: () => { saving.current = false; },
   });
+  const recording = create.isPending;
+  const busy = recording || create.isSuccess;
+  const paused = accounts.isPaused || profile.isPaused;
+  const queryError = paused || profile.isError || accounts.isError || entry?.scopeChanged ||
+    (accounts.isSuccess && profile.isSuccess && !entry);
+  const checking = !accounts.isSuccess || !profile.isSuccess || accounts.isFetching || profile.isFetching;
+  const noTransferAccounts = !checking && !queryError && isTransfer && transferSources.length === 0;
+  const setup = !checking && !queryError ? entry?.setup : null;
+  const recordDisabled = !!queryError || checking || sourceOptions.length === 0;
+  const exit = useDraftExit({
+    dirty: !create.isSuccess && dirty,
+    busy: recording || picker !== null,
+    dismiss,
+    onSave: !recordDisabled && !picker && !create.isSuccess ? submit : undefined,
+    message: 'Your unsaved activity will be cleared.',
+  });
+  const recorded = create.data?.transaction_id;
+  const addReceipt = create.variables?.openReceipt;
 
-  return (
-    <Screen maxWidth="5xl">
-      <ModalHeader
-        title="New transaction"
-        subtitle="Add activity that was not imported from a bank"
-        onClose={() => dismiss()}
-        action={{
-          label: create.isPending ? "Saving…" : "Save",
-          onPress: () => {
-            setError(null);
-            create.mutate();
-          },
-          disabled: !canSave || create.isPending,
-        }}
-      />
+  useEffect(() => {
+    if (!create.isSuccess || !recorded || !focused || completedExit.current) return;
+    completedExit.current = true;
+    if (addReceipt) router.replace({ pathname: '/transaction/[id]', params: { id: recorded, focus: 'add-receipt' } });
+    else dismiss();
+  }, [addReceipt, create.isSuccess, dismiss, focused, recorded, router]);
 
-      <ScrollView
-        contentContainerClassName="p-4 pb-16"
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {error ? <ErrorNotice message={error} /> : null}
+  function changeKind(next: ManualCaptureKind) {
+    if (saving.current || kind === next) return;
+    setAttempted(false);
+    setKind(next);
+    if (next === 'transfer' && !transferSources.some((account) => account.id === source?.id)) {
+      setAccountId(null);
+      setDestinationId(null);
+    }
+  }
 
-        <View className={`gap-4 ${isLarge ? "flex-row items-start" : ""}`}>
-          <View className={isLarge ? "w-[330px] shrink-0 gap-4" : "gap-4"}>
-            <Card className="overflow-hidden">
-              <View
-                className={`h-1 ${
-                  direction === "income" ? "bg-mint-500" : "bg-ink-400"
-                }`}
+  function submit(openReceipt = false) {
+    if (saving.current || create.isSuccess || picker || exit.confirmation || recordDisabled || (openReceipt && !receiptEligible)) return;
+    setAttempted(true);
+    create.reset();
+    if (!householdId || !source || !validAmount || !validDate || !validDescription || (isTransfer && !destination)) {
+      scroll.current?.scrollTo({ y: 0, animated: true });
+      return;
+    }
+    saving.current = true;
+    Keyboard.dismiss();
+    setDateOverride(date);
+    // Keep the same request ID across retries, including a response that was
+    // lost after a successful commit. A changed draft then fails safely.
+    pendingRequest.current ??= globalThis.crypto?.randomUUID?.() ??
+      `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    create.mutate({
+      openReceipt,
+      input: {
+        requestId: pendingRequest.current,
+        householdId,
+        kind,
+        accountId: source.id,
+        destinationAccountId: destination?.id,
+        currency: source.currency,
+        amountCents: magnitude,
+        date,
+        description,
+        notes: notes.trim() || undefined,
+        categoryId: isTransfer ? undefined : category?.id,
+        tagIds,
+      },
+    });
+  }
+
+  function openPicker(next: NonNullable<typeof picker>) {
+    if (saving.current || create.isSuccess || picker || exit.confirmation) return;
+    if (native) Keyboard.dismiss();
+    setPicker(next);
+  }
+
+  const errorNotice = queryError ? (
+    <ErrorNotice message={paused ? 'Reconnect to verify your accounts and reporting settings.'
+      : 'Could not verify your accounts and reporting settings.'}
+      onRetry={() => void Promise.all([accounts.refetch(), profile.refetch()])} />
+  ) : null;
+  const form = !dirty && !busy && !picker && !exit.confirmation && (queryError || !eligible.length) ? (
+    <>
+      <ModalHeader title="Add activity" onClose={exit.close} />
+      <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-4 px-4 py-6 sm:px-6">
+        {errorNotice ?? (setup ? (
+          <Card className="gap-4 p-5 sm:p-6">
+            <Ionicons name="wallet-outline" size={26} color={colors.accent} accessible={false} />
+            <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold text-ink-900 dark:text-ink-50">
+              Choose where to record activity
+            </Text>
+            <Text className="text-base leading-6 text-ink-700 dark:text-ink-300">{ACTIVITY_SETUP_HELP[setup]}</Text>
+            <Button label="Add manual account" onPress={() => router.push('/account/new')} />
+            {setup === 'hidden' ? <Button label="Review accounts" variant="secondary"
+              onPress={() => router.replace('/(tabs)/accounts')} /> : null}
+          </Card>
+        ) : <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-400">Checking accounts…</Text>)}
+      </ScrollView>
+    </>
+  ) : (
+    <>
+      <TransactionFormHeader title="Add activity" label={recording ? 'Recording…' : 'Record'} busy={recording}
+        disabled={recordDisabled} locked={Boolean(picker || exit.confirmation || create.isSuccess)}
+        onClose={() => { if (!saving.current) exit.close(); }} onSave={() => submit()} shortcutEnabled={false} />
+      {exit.confirmation}
+      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
+        contentContainerStyle={native ? { paddingBottom: Math.max(56, insets.bottom + 24) } : undefined}
+        contentContainerClassName="gap-4 px-4 py-5 pb-14 sm:px-6">
+        {errorNotice}
+        {create.error || (attempted && invalid) ? (
+          <ErrorNotice message={create.error?.message ?? 'Check the highlighted fields before recording.'} />
+        ) : null}
+        <SegmentedControl options={MODES} value={kind} onChange={changeKind} disabled={busy} />
+        <View className={wideForm ? 'flex-row items-start gap-4' : 'gap-4'}>
+          <Card className={`gap-4 p-4 ${wideForm ? 'min-w-0 flex-[1.25]' : ''}`}>
+            <View className="gap-1.5">
+              <PickerField
+                label={isTransfer ? 'From account' : 'Account'}
+                value={source?.name ?? (accounts.isPending || profile.isPending ? 'Loading accounts…' : 'Choose an account')}
+                icon={isTransfer ? 'arrow-up-circle-outline' : 'wallet-outline'}
+                detail={accountHint(source)}
+                error={!source && !queryError && !checking && selectedId && sourceOptions.length
+                  ? 'This account is no longer available. Choose another.' : attempted && !source ? 'Choose an account.' : undefined}
+                onPress={() => openPicker('account')}
+                disabled={busy || sourceOptions.length === 0}
+                buttonRef={accountTrigger}
               />
-              <View className="items-center p-5">
-                <IconBadge
-                  name={
-                    direction === "income"
-                      ? "arrow-down-outline"
-                      : "arrow-up-outline"
-                  }
-                  size={44}
-                  tone={direction === "income" ? "accent" : "neutral"}
-                />
-                <Text className="mt-4 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
-                  {direction === "income" ? "Money in" : "Money out"}
+              {source && !source.is_manual && !isTransfer ? (
+                <Text className="text-xs leading-4 text-ink-600 dark:text-ink-400">
+                  Manual activity appears alongside this account’s bank imports.
                 </Text>
-                <Money
-                  cents={signedAmount}
-                  currency={profile.data?.currency ?? "USD"}
-                  size="xl"
-                  colorize="income-only"
-                  className="mt-1"
-                />
-                <SegmentedControl
-                  options={[
-                    { value: "expense", label: "Expense" },
-                    { value: "income", label: "Income" },
-                  ]}
-                  value={direction}
-                  onChange={setDirection}
-                  className="mt-5 w-full"
-                />
-              </View>
-            </Card>
+              ) : null}
+            </View>
 
-            <Card className="p-4">
-              <View className="flex-row items-start gap-3">
-                <IconBadge name="create-outline" size={38} tone="neutral" />
-                <View className="min-w-0 flex-1">
-                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-                    Manual entry
-                  </Text>
-                  <Text className="mt-1 text-xs leading-4 text-ink-500 dark:text-ink-400">
-                    This changes transaction history and reports, but never the
-                    balance reported by a connected bank.
-                  </Text>
+            {isTransfer ? (
+              <PickerField
+                label="To account"
+                value={destination?.name ?? 'Choose a destination'}
+                icon="arrow-down-circle-outline"
+                detail={accountHint(destination)}
+                error={attempted && !destination ? 'Choose a destination account.' : undefined}
+                onPress={() => openPicker('destination')}
+                disabled={busy || transferDestinations.length === 0}
+                buttonRef={destinationTrigger}
+              />
+            ) : null}
+
+            {noTransferAccounts || setup ? (
+              <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
+                <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
+                  {setup ? ACTIVITY_SETUP_HELP[setup] : 'A transfer needs two manual accounts you own in the same currency.'}
+                </Text>
+                <View className="self-start">
+                  <Button label="Add manual account" variant="secondary" onPress={() => router.push('/account/new')} />
                 </View>
               </View>
-            </Card>
-          </View>
+            ) : null}
 
-          <Card className={isLarge ? "min-w-0 flex-1 p-4" : "p-4"}>
-            <View className="flex-row items-start gap-3">
-              <IconBadge name="receipt-outline" size={40} />
-              <View className="min-w-0 flex-1">
-                <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50">
-                  Transaction details
-                </Text>
-                <Text className="mt-0.5 text-sm leading-5 text-ink-500 dark:text-ink-400">
-                  Add enough context to make reports useful later.
-                </Text>
-              </View>
+            <Field
+              label={source ? `Amount (${source.currency})` : 'Amount'}
+              accessibilityLabel={source ? `Amount in ${source.currency}` : 'Amount'}
+              value={amount}
+              onChangeText={setAmount}
+              editable={!busy}
+              placeholder="0.00"
+              inputMode="decimal"
+              keyboardType="decimal-pad"
+              maxLength={24}
+              error={attempted && !validAmount ? 'Enter a positive amount with up to two decimal places.' : undefined}
+            />
+
+            <View className="gap-1">
+              <BillDateInput label="Transaction date" value={date} today={today} min="1900-01-01" editable={!busy} onChange={(value) => {
+                if (!saving.current) setDateOverride(value);
+              }} error={attempted && !validDate ? 'Enter a calendar date in 1900 or later.' : undefined} />
+              {dateOverride !== null && dateOverride !== today ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Use today’s reporting date"
+                  disabled={busy}
+                  onPress={() => setDateOverride(null)}
+                  className={`min-h-11 justify-center self-start rounded-lg px-2 ${FOCUS}`}
+                >
+                  <Text className="text-sm font-semibold text-mint-700 dark:text-mint-300">Use today</Text>
+                </Pressable>
+              ) : null}
             </View>
 
             <Field
-              label="Amount"
-              value={amount}
-              onChangeText={setAmount}
-              placeholder="0.00"
-              keyboardType="decimal-pad"
-              inputMode="decimal"
-              autoFocus
-              className="mt-6"
-              error={
-                amount.length > 0 && (magnitude === null || magnitude === 0)
-                  ? "Enter a non-zero number"
-                  : undefined
-              }
-            />
-
-            <Field
-              label="Description"
+              label={isTransfer ? 'Description (optional)' : 'Description'}
+              accessibilityLabel="Transaction description"
               value={description}
               onChangeText={setDescription}
-              placeholder="Coffee"
-              className="mt-5"
+              editable={!busy}
+              maxLength={200}
+              placeholder={isTransfer ? 'Transfer' : kind === 'income' ? 'Paycheck' : 'Coffee'}
+              error={attempted && !validDescription ? 'Enter a description.' : undefined}
             />
 
-            <Text className="mb-1.5 mt-5 text-sm font-medium text-ink-600 dark:text-ink-300">
-              Category
-            </Text>
+            {!isTransfer ? (
+              <View className="gap-1">
+                <PickerField label="Category (optional)" value={category?.name ?? 'Uncategorized'}
+                  icon="pricetag-outline" onPress={() => openPicker('category')}
+                  disabled={busy} buttonRef={categoryTrigger} />
+                {category ? <View className="self-start">
+                  <Button label="Clear category" variant="ghost" disabled={busy} onPress={() => setCategory(null)} />
+                </View> : null}
+              </View>
+            ) : null}
+
             <Pressable
-              ref={categoryTriggerRef}
-              onPress={() => setPicking(true)}
               accessibilityRole="button"
-              accessibilityLabel={`Category, ${
-                category?.name ?? "Uncategorized"
-              }`}
-              className="min-h-14 flex-row items-center gap-3 rounded-xl border border-ink-300 bg-white px-3 py-2.5 hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800"
+              aria-expanded={showDetails}
+              accessibilityState={{ expanded: showDetails }}
+              onPress={() => setShowDetails(!showDetails)}
+              className={`min-h-11 flex-row items-center gap-2 self-start rounded-lg px-2 ${FOCUS}`}
             >
-              <View className="h-9 w-9 items-center justify-center rounded-xl bg-ink-100 dark:bg-ink-800">
-                <Text className="text-lg">{category?.icon ?? "❓"}</Text>
-              </View>
-              <View className="min-w-0 flex-1">
-                <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-                  {category?.name ?? "Uncategorized"}
-                </Text>
-                <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                  Used in spending and income reports
-                </Text>
-              </View>
-              <Ionicons
-                name="chevron-forward"
-                size={18}
-                color={colors.textMuted}
-              />
+              <Ionicons name={showDetails ? 'remove-circle-outline' : 'add-circle-outline'} size={19} color={colors.accent} />
+              <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">
+                {showDetails ? 'Hide tags and memo' : 'Add tags or memo'}
+              </Text>
             </Pressable>
 
-            <Text className="mb-1.5 mt-5 text-sm font-medium text-ink-600 dark:text-ink-300">
-              Account
-            </Text>
-            <Pressable
-              ref={accountTriggerRef}
-              onPress={() => setPickingAccount(true)}
-              disabled={availableAccounts.length === 0}
-              accessibilityRole="button"
-              accessibilityLabel={
-                selectedAccount
-                  ? `Account, ${selectedAccount.name}`
-                  : "Choose an account"
-              }
-              className={`min-h-14 flex-row items-center gap-3 rounded-xl border border-ink-300 bg-white px-3 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 ${
-                availableAccounts.length
-                  ? "hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800"
-                  : "opacity-60"
-              }`}
-            >
-              <IconBadge
-                name="wallet-outline"
-                size={36}
-                tone={selectedAccount ? "accent" : "neutral"}
-              />
-              <View className="min-w-0 flex-1">
-                <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-                  {selectedAccount?.name ??
-                    (accounts.isPending
-                      ? "Loading accounts…"
-                      : "No accounts yet")}
-                </Text>
-                <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                  {selectedAccount
-                    ? selectedAccount.is_manual
-                      ? "Manual account"
-                      : `Connected account${
-                          selectedAccount.mask
-                            ? ` · ••${selectedAccount.mask}`
-                            : ""
-                        }`
-                    : "Add an account before creating a transaction"}
-                </Text>
-              </View>
-              {availableAccounts.length ? (
-                <Ionicons
-                  name="chevron-forward"
-                  size={18}
-                  color={colors.textMuted}
+            {showDetails ? (
+              <View className="gap-4">
+                <PickerField
+                  label="Tags (optional)"
+                  value={tagIds.length ? `${tagIds.length} selected` : 'Choose tags'}
+                  icon="bookmark-outline"
+                  detail={selectedTags.length ? <TagList tags={selectedTags} max={5} /> : undefined}
+                  onPress={() => openPicker('tags')}
+                  disabled={busy}
                 />
-              ) : null}
-            </Pressable>
-
-            <Field
-              label="Date"
-              value={date}
-              onChangeText={setDate}
-              placeholder="YYYY-MM-DD"
-              autoCapitalize="none"
-              className="mt-5"
-              error={
-                date.length > 0 && !isValidIsoDate(date)
-                  ? "Use the format YYYY-MM-DD"
-                  : undefined
-              }
-            />
+                <Field label="Memo (optional)" accessibilityLabel="Transaction memo" value={notes} onChangeText={setNotes}
+                  editable={!busy} placeholder="Add a note" multiline maxLength={2000} />
+              </View>
+            ) : null}
           </Card>
+
+          <View className={wideForm ? 'min-w-0 flex-1 gap-3' : 'gap-3'}>
+            <View className="min-w-0 gap-2 overflow-hidden rounded-[22px] bg-[#0A4937] px-5 py-4 dark:bg-[#104734] sm:px-6 sm:py-5">
+              <LeafContours />
+              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-white">
+                {isTransfer ? 'Matched transfer' : kind === 'income' ? 'Money in' : 'Money out'}
+              </Text>
+              {validAmount && source ? (
+                isTransfer ? (
+                  <View className="gap-2">
+                    <PreviewLeg name={source.name} currency={source.currency} amountCents={-magnitude} />
+                    {destination ? <PreviewLeg name={destination.name} currency={source.currency} amountCents={magnitude} />
+                      : <Text className="text-sm text-mint-100">Choose a destination to complete the pair.</Text>}
+                  </View>
+                ) : (
+                  <TransactionAmount cents={kind === 'expense' ? -magnitude : magnitude}
+                    currency={source.currency} size="hero" onGreen />
+                )
+              ) : null}
+              <Text className="text-sm leading-5 text-mint-100">
+                {isTransfer
+                  ? 'Records two linked entries and keeps the transfer out of cash flow. Update account balances from Accounts.'
+                  : 'The entry appears in Activity and your reports. Account balances are managed separately in Accounts.'}
+              </Text>
+            </View>
+            {receiptEligible ? <Button label="Record and add receipt" variant="secondary"
+              onPress={() => submit(true)} disabled={recordDisabled || busy} /> : null}
+          </View>
         </View>
       </ScrollView>
 
-      <CategoryPicker
-        visible={picking}
-        onClose={() => setPicking(false)}
-        selectedId={category?.id}
-        onSelect={setCategory}
-        returnFocusRef={categoryTriggerRef}
-      />
       <AccountPicker
-        visible={pickingAccount}
-        accounts={availableAccounts}
-        selectedId={selectedAccountId}
-        onClose={() => setPickingAccount(false)}
-        onSelect={(account) => setAccountId(account.id)}
-        returnFocusRef={accountTriggerRef}
+        visible={picker === 'account' || picker === 'destination'}
+        accounts={picker === 'destination' ? transferDestinations : sourceOptions}
+        selectedId={picker === 'destination' ? destination?.id ?? null : source?.id ?? null}
+        onClose={() => setPicker(null)}
+        onSelect={(account) => {
+          if (picker === 'destination') setDestinationId(account.id);
+          else {
+            setAccountId(account.id);
+            if (account.id !== source?.id) setDestinationId(null);
+          }
+        }}
+        returnFocusRef={picker === 'destination' ? destinationTrigger : accountTrigger}
       />
+      <CategoryPicker visible={picker === 'category'} onClose={() => setPicker(null)}
+        selectedId={category?.id} onSelect={setCategory} returnFocusRef={categoryTrigger} />
+      <TagPicker visible={picker === 'tags'} selected={tagIds}
+        onChange={setTagIds} onClose={() => setPicker(null)} />
+    </>
+  );
+
+  return (
+    <Screen maxWidth="5xl">
+      <View className="flex-1" style={native ? { paddingLeft: insets.left, paddingRight: insets.right } : undefined}>
+        {form}
+      </View>
     </Screen>
   );
 }
 
-export default function NewTransactionRoute() {
+function PreviewLeg({ name, currency, amountCents }: { name: string; currency: string; amountCents: number }) {
   return (
-    <RequireAuth>
-      <NewTransaction />
-    </RequireAuth>
+    <View className="flex-row items-center justify-between gap-2 rounded-lg bg-ink-50 px-3 py-2 dark:bg-ink-950">
+      <Text numberOfLines={2} className="min-w-0 flex-1 text-sm text-ink-800 dark:text-ink-200">{name}</Text>
+      <TransactionAmount cents={amountCents} currency={currency} size="sm" accent={false} />
+    </View>
   );
+}
+
+export default function NewTransactionRoute() {
+  return <RequireAuth><NewTransaction /></RequireAuth>;
 }

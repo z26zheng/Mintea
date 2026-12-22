@@ -27,6 +27,7 @@ import {
   Divider,
   EmptyState,
   ErrorNotice,
+  Field,
   IconBadge,
   IconButton,
   Loading,
@@ -39,9 +40,11 @@ import { RequireAuth } from '../../components/RequireAuth';
 function ColorPicker({
   value,
   onChange,
+  disabled = false,
 }: {
   value: string;
   onChange: (next: string) => void;
+  disabled?: boolean;
 }) {
   return (
     <View
@@ -56,10 +59,12 @@ function ColorPicker({
           <Pressable
             key={color}
             onPress={() => onChange(color)}
+            disabled={disabled}
             accessibilityRole="radio"
-            accessibilityState={{ checked: active }}
+            accessibilityState={{ checked: active, disabled }}
+            aria-checked={active}
             accessibilityLabel={`Colour ${color}`}
-            className={`h-10 w-10 items-center justify-center rounded-full border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+            className={`h-11 w-11 items-center justify-center rounded-full border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
               active
                 ? 'border-ink-900 dark:border-ink-50'
                 : 'border-transparent hover:border-ink-300 dark:hover:border-ink-600'
@@ -92,13 +97,17 @@ function Tags() {
 
   const [newName, setNewName] = useState('');
   const [newColor, setNewColor] = useState<string>(DEFAULT_TAG_COLOR);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<TagWithUsage | null>(null);
   const [draftName, setDraftName] = useState('');
   const [draftColor, setDraftColor] = useState<string>(DEFAULT_TAG_COLOR);
   const [deleting, setDeleting] = useState<TagWithUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [shown, setShown] = useState(50);
 
   const all = tags.data ?? [];
+  const term = search.trim().toLowerCase();
+  const matches = all.filter(({ id, name }) => id === editing?.id || id === deleting?.id || name.toLowerCase().includes(term));
   const usedTags = all.filter((tag) => tag.transactionCount > 0).length;
   const totalAssignments = all.reduce(
     (total, tag) => total + tag.transactionCount,
@@ -106,11 +115,11 @@ function Tags() {
   );
 
   const newProblem = newName.trim() ? validateTagName(newName, all) : null;
-  const canCreate = normalizeTagName(newName) !== null && newProblem === null;
+  const canCreate = Boolean(profile.data && tags.isSuccess && normalizeTagName(newName) && newProblem === null);
 
   const draftProblem =
-    editingId && draftName.trim()
-      ? validateTagName(draftName, all, editingId)
+    editing && draftName.trim()
+      ? validateTagName(draftName, all, editing.id)
       : null;
   const canSaveDraft =
     normalizeTagName(draftName) !== null && draftProblem === null;
@@ -136,6 +145,7 @@ function Tags() {
     onSuccess: async () => {
       setNewName('');
       setNewColor(DEFAULT_TAG_COLOR);
+      setSearch('');
       setError(null);
       await refresh();
     },
@@ -146,12 +156,12 @@ function Tags() {
   const rename = useMutation({
     mutationFn: async () => {
       const name = normalizeTagName(draftName);
-      if (!editingId || !name) throw new Error('Enter a tag name');
+      if (!editing || !name) throw new Error('Enter a tag name');
 
-      return updateTag(client, editingId, { name, color: draftColor });
+      return updateTag(client, editing, { name, color: draftColor });
     },
     onSuccess: async () => {
-      setEditingId(null);
+      setEditing(null);
       setError(null);
       await refresh();
     },
@@ -160,7 +170,7 @@ function Tags() {
   });
 
   const remove = useMutation({
-    mutationFn: (tag: TagWithUsage) => deleteTag(client, tag.id),
+    mutationFn: (tag: TagWithUsage) => deleteTag(client, tag),
     onSuccess: async () => {
       setDeleting(null);
       setError(null);
@@ -169,6 +179,9 @@ function Tags() {
     onError: (caught) =>
       setError(caught instanceof Error ? caught.message : 'Could not delete'),
   });
+
+  const busy = create.isPending || rename.isPending || remove.isPending;
+  const refreshTags = () => { void tags.refetch(); };
 
   return (
     <Screen maxWidth="5xl">
@@ -182,7 +195,11 @@ function Tags() {
         contentContainerClassName="pb-16"
         keyboardShouldPersistTaps="handled"
       >
-        {error ? <ErrorNotice message={error} /> : null}
+        {error && !editing && !deleting ? <ErrorNotice message={error} onRetry={refreshTags} /> : null}
+        {(editing || deleting) && tags.isSuccess && !all.some(({ id }) => id === (editing ?? deleting)?.id) ? (
+          <ErrorNotice message="This tag is no longer available." onRetry={() => { setEditing(null); setDeleting(null); refreshTags(); }} />
+        ) : null}
+        {profile.isError ? <ErrorNotice message="Could not load your household." onRetry={() => { void profile.refetch(); }} /> : null}
 
         <View
           className={`gap-4 p-4 ${isLarge ? 'flex-row items-start' : ''}`}
@@ -214,7 +231,8 @@ function Tags() {
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="words"
                 accessibilityLabel="New tag name"
-                onSubmitEditing={() => canCreate && create.mutate()}
+                editable={!busy}
+                onSubmitEditing={() => { if (canCreate && !busy) create.mutate(); }}
                 className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
               />
 
@@ -227,12 +245,12 @@ function Tags() {
               <Text className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
                 Colour
               </Text>
-              <ColorPicker value={newColor} onChange={setNewColor} />
+              <ColorPicker value={newColor} onChange={setNewColor} disabled={busy} />
 
               <Button
                 label={create.isPending ? 'Adding…' : 'Add tag'}
                 onPress={() => create.mutate()}
-                disabled={!canCreate || create.isPending}
+                disabled={!canCreate || busy}
                 className="mt-5"
               />
             </Card>
@@ -245,8 +263,7 @@ function Tags() {
                     Tag coverage
                   </Text>
                   <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                    {usedTags} of {all.length} used ·{' '}
-                    {totalAssignments.toLocaleString()} assignments
+                    {tags.isSuccess ? `${usedTags} of ${all.length} used · ${totalAssignments.toLocaleString()} visible assignments` : 'Usage unavailable'}
                   </Text>
                 </View>
               </View>
@@ -263,13 +280,15 @@ function Tags() {
                   Cross-category labels
                 </Text>
               </View>
-              {!tags.isPending ? (
+              {tags.isSuccess ? (
                 <Text className="text-sm tabular-nums text-ink-500 dark:text-ink-400">
                   {all.length} total
                 </Text>
               ) : null}
             </View>
 
+            {tags.isSuccess && all.length > 0 ? <Field label="Search tags" className="mb-3" value={search}
+              autoCorrect={false} onChangeText={(value) => { setSearch(value); setShown(50); }} /> : null}
             {tags.isPending ? (
               <Loading label="Loading tags…" />
             ) : tags.isError ? (
@@ -280,14 +299,16 @@ function Tags() {
             ) : all.length === 0 ? (
               <Card className="overflow-hidden">
                 <EmptyState
-                  icon="🏷️"
+                  icon="pricetags-outline"
                   title="No tags yet"
                   message="Create a tag to group related activity without changing its category."
                 />
               </Card>
+            ) : matches.length === 0 ? (
+              <Card className="p-4"><Text className="text-sm text-ink-600 dark:text-ink-400">No tags match your search.</Text></Card>
             ) : (
               <Card className="overflow-hidden">
-                {all.map((tag, index) => (
+                {matches.slice(0, shown).map((tag, index) => (
                   <View key={tag.id}>
                     {index > 0 ? <Divider /> : null}
 
@@ -306,29 +327,28 @@ function Tags() {
                           </Text>
                         </View>
                         <Text className="mb-4 mt-3 text-sm leading-5 text-ink-500 dark:text-ink-400">
-                          {tag.transactionCount === 0
-                            ? "It isn't used on any transactions."
-                            : `It will be removed from ${tag.transactionCount} transaction${
-                                tag.transactionCount === 1 ? '' : 's'
-                              }. The transactions themselves are kept.`}
+                          {`Used on ${tag.transactionCount} transaction${tag.transactionCount === 1 ? '' : 's'} you can see. `}
+                          Deleting it removes this label throughout the household. The transactions are kept.
                         </Text>
+                        {error ? <ErrorNotice message={error} onRetry={refreshTags} /> : null}
                         <View className="flex-row gap-3">
                           <Button
                             label="Cancel"
                             variant="secondary"
-                            onPress={() => setDeleting(null)}
+                            onPress={() => { setDeleting(null); setError(null); }}
+                            disabled={busy}
                             className="flex-1"
                           />
                           <Button
                             label={remove.isPending ? 'Deleting…' : 'Delete'}
                             variant="danger"
-                            disabled={remove.isPending}
-                            onPress={() => remove.mutate(tag)}
+                            disabled={busy}
+                            onPress={() => remove.mutate(deleting)}
                             className="flex-1"
                           />
                         </View>
                       </View>
-                    ) : editingId === tag.id ? (
+                    ) : editing?.id === tag.id ? (
                       <View className="bg-ink-50/80 p-4 dark:bg-ink-800/40">
                         <View className="mb-3 flex-row items-center gap-3">
                           <View
@@ -349,9 +369,10 @@ function Tags() {
                           value={draftName}
                           onChangeText={setDraftName}
                           autoFocus
+                          editable={!busy}
                           accessibilityLabel={`Rename ${tag.name}`}
                           onSubmitEditing={() =>
-                            canSaveDraft && rename.mutate()
+                            canSaveDraft && !busy && rename.mutate()
                           }
                           className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900 dark:text-ink-50"
                         />
@@ -361,11 +382,13 @@ function Tags() {
                             {describeTagNameProblem(draftProblem)}
                           </Text>
                         ) : null}
+                        {error ? <ErrorNotice message={error} onRetry={refreshTags} /> : null}
 
                         <View className="mt-3">
                           <ColorPicker
                             value={draftColor}
                             onChange={setDraftColor}
+                            disabled={busy}
                           />
                         </View>
 
@@ -373,13 +396,14 @@ function Tags() {
                           <Button
                             label="Cancel"
                             variant="secondary"
-                            onPress={() => setEditingId(null)}
+                            onPress={() => { setEditing(null); setError(null); }}
+                            disabled={busy}
                             className="flex-1"
                           />
                           <Button
                             label={rename.isPending ? 'Saving…' : 'Save'}
                             onPress={() => rename.mutate()}
-                            disabled={!canSaveDraft || rename.isPending}
+                            disabled={!canSaveDraft || busy}
                             className="flex-1"
                           />
                         </View>
@@ -416,8 +440,10 @@ function Tags() {
                         <IconButton
                           name="pencil-outline"
                           label={`Edit ${tag.name}`}
+                          disabled={busy}
                           onPress={() => {
-                            setEditingId(tag.id);
+                            setDeleting(null);
+                            setEditing(tag);
                             setDraftName(tag.name);
                             setDraftColor(tagColor(tag));
                             setError(null);
@@ -428,7 +454,9 @@ function Tags() {
                           name="trash-outline"
                           label={`Delete ${tag.name}`}
                           tone="danger"
+                          disabled={busy}
                           onPress={() => {
+                            setEditing(null);
                             setDeleting(tag);
                             setError(null);
                           }}
@@ -437,6 +465,8 @@ function Tags() {
                     )}
                   </View>
                 ))}
+                {matches.length > shown ? <Button label="Show more tags" variant="ghost" className="self-start px-4"
+                  onPress={() => setShown((count) => count + 50)} /> : null}
               </Card>
             )}
           </View>

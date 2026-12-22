@@ -1,990 +1,1510 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useReportingDate } from '../../lib/useReportingDate';
+import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Platform,
   Pressable,
-  ScrollView,
   SectionList,
+  ScrollView,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type View as NativeView,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { onlineManager, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountGroupKey,
   accountsQuery,
+  ACTIVITY_SETUP_HELP,
+  manualActivityAccounts,
   ACCOUNT_GROUP_LABELS,
-  bulkUpdateTransactions,
-  categoriesQuery,
+  applyLedgerBulkAction,
+  applyLedgerMerchantChange,
+  applyReversibleLedgerBulkAction,
+  canBulkChangeVisibility,
   categoryTreeQuery,
-  formatMoney,
   formatTransactionDate,
+  fromIsoDate,
   hydrateTransactions,
+  isValidActivityDate,
+  ledgerBulkMessage,
   merchantsQuery,
-  bulkTagTransactions,
+  parseManualAccountAmount,
+  profileQuery,
+  readActivitySearchSettings,
+  resolveRange,
+  reviewBulkMerchantSelection,
   tagColor,
   tagsQuery,
-  transactionTagMapQuery,
-  parseMoney,
-  profileQuery,
-  resolveRange,
-  sumCents,
-  toIsoDateInTimeZone,
+  transactionSelectionIsCurrent,
+  undoLedgerBulkChange,
   transactionsQuery,
-  type CategoryRow,
+  undoLedgerMerchantChange,
+  type BulkMerchantChange,
+  type ActivitySearchSettings,
   type DateRange,
+  type LedgerBulkOperation,
+  type SavedActivitySearch,
   type TransactionFilters,
-  type TransactionView,
+  type TransactionPage,
 } from '@mintea/core';
 
-import { useClient } from '../../lib/auth';
+import { useAuth } from '../../lib/auth';
+import { useRouteModal } from '../../lib/routeModal';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { inlineEscape } from '../../lib/useInlineFocus';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useTheme } from '../../lib/theme';
+import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
+import { ErrorNotice, Skeleton } from '../../components/ui';
+import { TransactionAmount } from '../../components/TransactionAmount';
+import { LedgerAmountFilter, LedgerDateFilter, LEDGER_PERIODS, type LedgerPeriod as Period } from '../../components/LedgerFilters';
 import {
-  EmptyState,
-  ErrorNotice,
-  Money,
-  PageHeader,
-  Skeleton,
-} from '../../components/ui';
+  activityLayout, clearHandledActivityUndo, formatLedgerBound, formatTransactionAmount, ledgerColumnWidths, ledgerDaySections,
+  ledgerFilterAfterLayoutChange, ledgerOfflineMessage, ledgerResultSummary, parseLedgerAmountRange, type ActivityUndo,
+} from '../../components/transactionPresentation';
 import { TransactionRow } from '../../components/TransactionRow';
 import { CategoryPicker } from '../../components/CategoryPicker';
 import { TagPicker } from '../../components/TagPicker';
+import { LedgerActionChoice, LedgerActionDialog } from '../../components/LedgerActionDialog';
+import { LedgerMerchantReview } from '../../components/LedgerMerchantReview';
+import { ActivitySavedSearches } from '../../components/ActivitySavedSearches';
+import { ChoiceSheet, FilterChip, MultiSelectSheet, type SelectOption } from '../../components/FilterSheet';
 import {
-  AmountSheet,
-  ChoiceSheet,
-  FilterChip,
-  MultiSelectSheet,
-  type SelectOption,
-} from '../../components/FilterSheet';
-import {
-  DesktopAmountDropdown,
   DesktopChoiceDropdown,
   DesktopMultiSelectDropdown,
   type FilterAnchor,
 } from '../../components/DesktopFilterDropdown';
 
-type Section = { title: string; total: number; data: TransactionView[] };
-
 type Direction = 'all' | 'income' | 'expense';
-type Period = 'all' | '1M' | '3M' | '6M' | 'YTD' | '1Y';
-type SheetName =
-  | null
-  | 'accounts'
-  | 'merchants'
-  | 'categories'
-  | 'tags'
-  | 'direction'
-  | 'period'
-  | 'amount';
-type FilterName = Exclude<SheetName, null>;
-
-const DIRECTION_OPTIONS: Array<{
-  value: Direction;
+type Scope = 'activity' | 'review' | 'assigned' | 'hidden';
+type MultiFilter = 'accounts' | 'merchants' | 'categories' | 'tags';
+type FilterName = MultiFilter | 'direction' | 'period' | 'amount';
+type Refinement = {
+  name: FilterName | 'attributed-to-me';
   label: string;
-  description?: string;
-}> = [
-  { value: 'all', label: 'All transactions' },
-  { value: 'income', label: 'Money in', description: 'Deposits, income, refunds' },
-  { value: 'expense', label: 'Money out', description: 'Spending and payments' },
-];
-
-const DIRECTION_LABELS: Record<Direction, string> = {
-  all: 'Any type',
-  income: 'Money in',
-  expense: 'Money out',
+  title: string;
+  clear: () => void;
 };
-
-const PERIOD_OPTIONS: Array<{ value: Period; label: string }> = [
-  { value: 'all', label: 'All time' },
-  { value: '1M', label: 'Last month' },
-  { value: '3M', label: 'Last 3 months' },
-  { value: '6M', label: 'Last 6 months' },
-  { value: 'YTD', label: 'This year' },
-  { value: '1Y', label: 'Last 12 months' },
-];
-
-const PERIOD_LABELS: Record<Period, string> = {
-  all: 'Any date',
-  '1M': 'Last month',
-  '3M': 'Last 3 months',
-  '6M': 'Last 6 months',
-  YTD: 'This year',
-  '1Y': 'Last 12 months',
+type LinkedFilters = {
+  categoryId?: string;
+  merchantId?: string;
+  accountId?: string;
+  startDate?: string;
+  endDate?: string;
+  review?: string;
+  visibility?: string;
+  mine?: string;
+  fromOverview?: string;
+  resetFilters?: string;
 };
+type FilterState = {
+  scope: Scope;
+  accounts: string[];
+  merchants: string[];
+  categories: string[];
+  tags: string[];
+  attributedToMe: boolean;
+  direction: Direction;
+  period: Period;
+  customRange: DateRange | null;
+  amount: { min: string; max: string };
+};
+type Selection = { key: string; pages: TransactionPage[]; ids: Set<string> };
+type Notice = { message: string; error?: boolean; refresh?: boolean };
+type BulkRequest = { kind: 'apply'; operation: LedgerBulkOperation } | { kind: 'undo'; action: LedgerBulkOperation['action']; undoId: string };
+type MerchantRequest = { kind: 'apply'; change: BulkMerchantChange } | { kind: 'undo'; undoId: string };
+type ScopedRequest<T> = T & { workspace: string };
+type AppliedSearch = SavedActivitySearch & { workspace: string; householdId: string; settings: ActivitySearchSettings };
 
-function groupByDate(transactions: TransactionView[]): Section[] {
-  const sections: Section[] = [];
-  let current: Section | null = null;
+const MAX_SELECTION = 100;
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
+const CONTROL_FEEDBACK = 'web:motion-safe:transition-colors web:motion-safe:duration-150 active:bg-ink-100 dark:active:bg-ink-800';
+const SCOPES = [
+  { value: 'activity', label: 'Activity' },
+  { value: 'review', label: 'Needs review' },
+  { value: 'assigned', label: 'Assigned to me' },
+  { value: 'hidden', label: 'Hidden' },
+] as const;
+const DIRECTIONS: { value: Direction; label: string }[] = [
+  { value: 'all', label: 'Any type' },
+  { value: 'income', label: 'Money in' },
+  { value: 'expense', label: 'Money out' },
+];
+const LINK_KEYS = ['accountId', 'merchantId', 'categoryId', 'review', 'visibility', 'startDate', 'endDate', 'mine'] as const;
+const FILTER_LABELS: Record<MultiFilter, string> = {
+  accounts: 'Accounts',
+  merchants: 'Merchants',
+  categories: 'Categories',
+  tags: 'Tags',
+};
+const MULTI_FILTERS = ['accounts', 'categories', 'merchants', 'tags'] as const;
+const LINKED_MULTI_FILTERS = { accounts: 'accountId', categories: 'categoryId', merchants: 'merchantId', tags: null } as const;
+const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
+const readOnline = () => onlineManager.isOnline();
+const linkedId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
-  for (const transaction of transactions) {
-    const title = formatTransactionDate(transaction.date);
-
-    if (!current || current.title !== title) {
-      current = { title, total: 0, data: [] };
-      sections.push(current);
-    }
-
-    current.data.push(transaction);
-    current.total += transaction.amount_cents;
+function validActivityLink(params: LinkedFilters) {
+  const { accountId, categoryId, merchantId, startDate, endDate, review, visibility, mine } = params;
+  if (![accountId, categoryId, merchantId].every((id) => id === undefined || (typeof id === 'string' && linkedId.test(id)))) {
+    return false;
   }
+  if (![review, mine].every((value) => value === undefined || value === '0' || value === '1') ||
+      (visibility !== undefined && visibility !== 'visible' && visibility !== 'hidden')) return false;
+  return (startDate === undefined && endDate === undefined) ||
+    (typeof startDate === 'string' && typeof endDate === 'string' &&
+      isValidActivityDate(startDate) && isValidActivityDate(endDate) && startDate <= endDate);
+}
 
-  return sections;
+function linkedState(params: LinkedFilters = {}): FilterState {
+  const asIds = (id?: string) => id ? [id.toLowerCase()] : [];
+  const customRange = params.startDate && params.endDate
+    ? { start: params.startDate, end: params.endDate }
+    : null;
+  return {
+    scope: params.visibility === 'hidden' ? 'hidden' : params.review === '1' ? 'review' : 'activity',
+    accounts: asIds(params.accountId),
+    merchants: asIds(params.merchantId),
+    categories: asIds(params.categoryId),
+    tags: [],
+    attributedToMe: params.mine === '1' && params.visibility !== 'hidden',
+    direction: 'all',
+    period: 'all',
+    customRange,
+    amount: { min: '', max: '' },
+  };
+}
+
+function searchSettings(state: FilterState, query: string) {
+  const amount = parseLedgerAmountRange(state.amount, parseManualAccountAmount);
+  if (amount.minInvalid || amount.maxInvalid || amount.reversed) return null;
+  return readActivitySearchSettings({
+    query: query.trim(), scope: state.scope, accountIds: state.accounts, merchantIds: state.merchants,
+    categoryIds: state.categories, tagIds: state.tags, attributedToMe: state.attributedToMe, direction: state.direction,
+    period: state.period, startDate: state.customRange?.start ?? null, endDate: state.customRange?.end ?? null,
+    minCents: amount.minimum, maxCents: amount.maximum,
+  });
+}
+
+function savedFilterState(settings: ActivitySearchSettings): FilterState {
+  return {
+    scope: settings.scope, accounts: settings.accountIds, merchants: settings.merchantIds, categories: settings.categoryIds,
+    tags: settings.tagIds, attributedToMe: settings.attributedToMe, direction: settings.direction, period: settings.period,
+    customRange: settings.startDate && settings.endDate ? { start: settings.startDate, end: settings.endDate } : null,
+    amount: {
+      min: settings.minCents === null ? '' : formatLedgerBound(settings.minCents, Platform.OS === 'web'),
+      max: settings.maxCents === null ? '' : formatLedgerBound(settings.maxCents, Platform.OS === 'web'),
+    },
+  };
 }
 
 export default function Transactions() {
-  const client = useClient();
-  const router = useRouter();
-  const params = useLocalSearchParams<{
-    categoryId?: string;
-    merchantId?: string;
-    accountId?: string;
-    startDate?: string;
-    endDate?: string;
-  }>();
-  const queryClient = useQueryClient();
+  const { client, session } = useAuth();
+  const navigation = useNavigation<{ setParams(next: Partial<LinkedFilters>): void }>();
+  const openModal = useRouteModal();
+  const heading = useRef<Text>(null);
   const { colors } = useTheme();
-  const { isWide, isLarge } = useBreakpoint();
-  const useDesktopFilters = Platform.OS === 'web' && isWide;
+  const { isWide } = useBreakpoint();
+  const { width, height, fontScale } = useWindowDimensions();
+  const [contentWidth, setContentWidth] = useState(0);
+  const layout = activityLayout(contentWidth || (isWide ? 0 : width), fontScale);
+  const showToolbarLabels = layout.showControlLabels || layout.showCompactControlLabels;
+  const showFilterLabel = showToolbarLabels || !layout.stackSearchControls;
+  const toolbarControlWidth = layout.stackSearchControls ? 'flex-1 px-1.5' : 'px-2.5';
+  const queryClient = useQueryClient();
+  const desktopFilters = Platform.OS === 'web' && isWide;
+  const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
 
+  const rawParams = useLocalSearchParams<LinkedFilters>();
+  const linked = useMemo(() =>
+    Object.fromEntries(LINK_KEYS.flatMap((key) =>
+      rawParams[key] !== undefined ? [[key, rawParams[key]]] : [],
+    )) as LinkedFilters,
+    // Expo Router can return a new params object even when its values are unchanged.
+    [rawParams.accountId, rawParams.merchantId, rawParams.categoryId, rawParams.review,
+      rawParams.visibility, rawParams.startDate, rawParams.endDate, rawParams.mine],
+  );
+  const linkedKey = JSON.stringify(linked);
+  const invalidLink = !validActivityLink(linked);
+  const resetFilters = rawParams.fromOverview === '1' || rawParams.resetFilters === '1';
+  const [lastLink, setLastLink] = useState(linkedKey);
+  const editedLink = useRef<string | null>(null);
+  const linkPending = resetFilters || (lastLink !== linkedKey && editedLink.current !== linkedKey);
+
+  const [state, setState] = useState(() => linkedState(invalidLink ? undefined : linked));
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
-  const [reviewOnly, setReviewOnly] = useState(false);
-  const [accountIds, setAccountIds] = useState<string[]>(() =>
-    typeof params.accountId === 'string' ? [params.accountId] : [],
-  );
-  const [merchantIds, setMerchantIds] = useState<string[]>(() =>
-    typeof params.merchantId === 'string' ? [params.merchantId] : [],
-  );
-  const [categoryIds, setCategoryIds] = useState<string[]>(() =>
-    typeof params.categoryId === 'string' ? [params.categoryId] : [],
-  );
-  const [tagIds, setTagIds] = useState<string[]>([]);
-  const [direction, setDirection] = useState<Direction>('all');
-  const [period, setPeriod] = useState<Period>('all');
-  // A report drills down into an exact window, which no preset can express.
-  const [customRange, setCustomRange] = useState<DateRange | null>(() =>
-    typeof params.startDate === 'string' && typeof params.endDate === 'string'
-      ? { start: params.startDate, end: params.endDate }
-      : null,
-  );
-  const [amount, setAmount] = useState({ min: '', max: '' });
-  const [openSheet, setOpenSheet] = useState<SheetName>(null);
-  const [filterAnchor, setFilterAnchor] = useState<FilterAnchor | null>(null);
-  const [showFilterOverflowCue, setShowFilterOverflowCue] = useState(true);
+  const searchField = useRef<TextInput>(null);
+  const latestSearchInput = useRef('');
+  const searchPending = searchInput.trim() !== search;
+  const [savedSearchesVisible, setSavedSearchesVisible] = useState(false);
+  const [appliedSearch, setAppliedSearch] = useState<AppliedSearch | null>(null);
+  const savedSearchTrigger = useRef<NativeView>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [{ picker, nextPicker }, updatePicker] = useReducer(transitionBulkPicker, closedBulkPicker);
+  const [merchantAccountId, setMerchantAccountId] = useState<string | null>(null);
+  const pickerRevision = useRef(0);
+  const renderedPickerRevision = pickerRevision.current;
+  const latestSelection = useRef<Selection | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
+  const filtersTrigger = useRef<NativeView>(null);
+  const [summaryHeight, setSummaryHeight] = useState(0);
+  const operationInFlight = useRef(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [undo, setUndo] = useState<ActivityUndo | null>(null);
+  const [openSheet, setOpenSheet] = useState<FilterName | null>(null);
+  const [anchor, setAnchor] = useState<FilterAnchor | null>(null);
+  const lastFilterLayout = useRef(desktopFilters);
   const filterRefs = useRef<Partial<Record<FilterName, NativeView | null>>>({});
 
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [picking, setPicking] = useState(false);
+  function setPicker(next: BulkPicker | null) {
+    pickerRevision.current += 1;
+    updatePicker({ type: 'open', picker: next });
+  }
 
-  // Debounce so each keystroke doesn't fire a query.
+  function handoffPicker(next: BulkPicker, accountId?: string | null) {
+    if (pickerRevision.current !== renderedPickerRevision || nextPicker !== null) return;
+    if (accountId !== undefined) setMerchantAccountId(accountId);
+    if (Platform.OS !== 'ios') {
+      setPicker(next);
+      return;
+    }
+    // Keep the outgoing modal mounted but invisible until UIKit completes dismissal.
+    pickerRevision.current += 1;
+    updatePicker({ type: 'dismiss-first', picker: next });
+  }
+
+  function finishPickerHandoff() {
+    if (latestSelection.current && !operationInFlight.current) updatePicker({ type: 'dismissed' });
+    else setPicker(null);
+  }
+
+  function changeSearch(text: string, immediate = false) {
+    latestSearchInput.current = text;
+    setSearchInput(text);
+    if (immediate) setSearch(text.trim());
+  }
+
+  function clearSearch() {
+    changeSearch('', true);
+    searchField.current?.focus();
+  }
+
   useEffect(() => {
-    const timer = setTimeout(() => setSearch(searchInput), 250);
+    if (!resetFilters && lastLink === linkedKey) return;
+    setLastLink(linkedKey);
+    // A returning modal can update the tab's params before the tab has focus.
+    if (resetFilters) navigation.setParams({ fromOverview: undefined, resetFilters: undefined });
+    if (!resetFilters && editedLink.current === linkedKey) {
+      editedLink.current = null;
+      return;
+    }
+    editedLink.current = null;
+    setState(linkedState(invalidLink ? undefined : linked));
+    changeSearch('', true);
+    setSavedSearchesVisible(false);
+    setAppliedSearch(null);
+    setSelection(null);
+    setPicker(null);
+    setOpenSheet(null);
+    setAnchor(null);
+    setShowFilters(false);
+    setNotice(null);
+  }, [invalidLink, linked, linkedKey, lastLink, resetFilters, navigation]);
+
+  function forgetLinkedFilters(...keys: (keyof LinkedFilters)[]) {
+    const next = { ...linked };
+    for (const key of keys) delete next[key];
+    const signature = JSON.stringify(next);
+    if (signature !== linkedKey) {
+      editedLink.current = signature;
+      navigation.setParams(Object.fromEntries(keys.map((key) => [key, undefined])));
+    }
+  }
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (latestSearchInput.current === searchInput) setSearch(searchInput.trim());
+    }, 250);
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Close the current presentation when crossing the responsive breakpoint so
-  // a full-screen phone sheet cannot remain mounted as a desktop dropdown (or
-  // vice versa).
   useEffect(() => {
-    setOpenSheet(null);
-    setFilterAnchor(null);
-  }, [useDesktopFilters]);
+    const next = ledgerFilterAfterLayoutChange(openSheet, lastFilterLayout.current, desktopFilters);
+    lastFilterLayout.current = desktopFilters;
+    if (next !== openSheet) {
+      setOpenSheet(next);
+      setAnchor(null);
+    }
+  }, [desktopFilters, openSheet]);
 
-  const categories = useQuery(categoriesQuery(client));
+  const accounts = useQuery(accountsQuery(client));
   const categoryTree = useQuery(categoryTreeQuery(client));
   const merchants = useQuery(merchantsQuery(client));
-  const accounts = useQuery(accountsQuery(client));
   const tags = useQuery(tagsQuery(client));
   const profile = useQuery(profileQuery(client));
+  const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
+  const today = profile.data?.timezone ? householdDay : undefined;
+  const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
+  const setup = online && householdId && session && accounts.data && accounts.isSuccess && profile.isSuccess &&
+    !accounts.isFetching && !accounts.isPaused && !profile.isFetching && !profile.isPaused
+    ? manualActivityAccounts(accounts.data, householdId, session.user.id).setup : null;
+  const addLabel = setup ? 'Add manual account' : 'Add transaction';
+  const workspace = session && householdId ? `${session.user.id}:${householdId}` : null;
+  const currentWorkspace = useRef(workspace);
+  currentWorkspace.current = workspace;
+  const activeUndo = undo?.workspace === workspace ? undo : null;
+  useEffect(() => {
+    setUndo((current) => current?.workspace === workspace ? current : null);
+    setNotice(null);
+  }, [workspace]);
+  const savedAssociation = appliedSearch && appliedSearch.workspace === workspace &&
+    JSON.stringify(appliedSearch.settings) === JSON.stringify(searchSettings(state, search)) ? appliedSearch : null;
+  useEffect(() => {
+    if (appliedSearch && !savedAssociation) setAppliedSearch((current) => current === appliedSearch ? null : current);
+  }, [appliedSearch, savedAssociation]);
 
-  const dateRange = useMemo(() => {
-    // An explicit window from a drilldown wins over the preset.
-    if (customRange) return customRange;
-    if (period === 'all') return null;
+  const { minimum: minCents, maximum: maxCents } = parseLedgerAmountRange(state.amount, parseManualAccountAmount);
+  const dateRange = state.customRange ??
+    (state.period === 'all' ? null : resolveRange(state.period, { todayIso: today }));
 
-    // Resolved in the household's calendar so a filter boundary agrees with
-    // the dates the syncs actually wrote.
-    const timeZone = profile.data?.timezone;
-    return resolveRange(period, {
-      ...(timeZone
-        ? { todayIso: toIsoDateInTimeZone(new Date(), timeZone) }
-        : {}),
-    });
-  }, [customRange, period, profile.data?.timezone]);
+  const filters: TransactionFilters = {
+    includeRowReferences: true,
+    ...(search ? { search } : {}),
+    ...(state.scope === 'review' ? { needsReview: true } : {}),
+    ...(state.scope === 'assigned' ? { assignedReview: true } : {}),
+    ...(state.scope === 'hidden' ? { hiddenOnly: true } : {}),
+    ...(state.accounts.length ? { accountIds: state.accounts } : {}),
+    ...(state.categories.length ? { categoryIds: state.categories } : {}),
+    ...(state.merchants.length ? { merchantIds: state.merchants } : {}),
+    ...(state.tags.length ? { tagIds: state.tags } : {}),
+    ...(state.attributedToMe && session ? { familyMemberId: session.user.id } : {}),
+    ...(state.direction !== 'all' ? { direction: state.direction } : {}),
+    ...(dateRange ? { startDate: dateRange.start, endDate: dateRange.end } : {}),
+    ...(minCents !== null ? { minCents } : {}),
+    ...(maxCents !== null ? { maxCents } : {}),
+    ...(savedAssociation ? { savedActivitySearch: {
+      id: savedAssociation.id, revision: savedAssociation.revision, householdId: savedAssociation.householdId,
+    } } : {}),
+  };
 
-  const filters = useMemo<TransactionFilters>(() => {
-    const minCents = parseMoney(amount.min);
-    const maxCents = parseMoney(amount.max);
-
+  const query = transactionsQuery(client, filters);
+  const page = useInfiniteQuery({
+    ...query,
+    enabled: !invalidLink && !linkPending,
+    ...(state.scope === 'assigned' || savedAssociation ? { staleTime: 0, refetchOnWindowFocus: 'always' as const } : {}),
+  });
+  const pageErrorCode = (page.error as (Error & { code?: string }) | null)?.code;
+  const savedSearchNeedsReview = pageErrorCode === '40001' || pageErrorCode === '42501';
+  // A transport failure while paging does not invalidate the verified pages.
+  const savedSearchFailed = Boolean(!linkPending && savedAssociation && page.isError &&
+    (!page.isFetchNextPageError || pageErrorCode));
+  const queryResult = invalidLink || linkPending || savedSearchFailed ? undefined : page.data?.pages;
+  const { transactions, overlappingSplits } = useMemo(() => {
+    if (!queryResult) return { transactions: [], overlappingSplits: false };
+    const byId = new Map<string, TransactionPage['transactions'][number]>();
+    const tagMap = new Map<string, string[]>();
+    const ledgerMerchants = new Map((merchants.data ?? []).map((merchant) => [merchant.id, merchant]));
+    for (const result of queryResult) {
+      for (const transaction of result.transactions) {
+        if (!byId.has(transaction.id)) byId.set(transaction.id, transaction);
+      }
+      for (const merchant of result.merchants) ledgerMerchants.set(merchant.id, merchant);
+      for (const [id, tagIds] of Object.entries(result.tagIdsByTransaction)) tagMap.set(id, tagIds);
+    }
+    const entries = [...byId.values()];
     return {
-      ...(search ? { search } : {}),
-      ...(reviewOnly ? { needsReview: true } : {}),
-      ...(accountIds.length ? { accountIds } : {}),
-      ...(merchantIds.length ? { merchantIds } : {}),
-      ...(categoryIds.length ? { categoryIds } : {}),
-      ...(tagIds.length ? { tagIds } : {}),
-      ...(direction !== 'all' ? { direction } : {}),
-      ...(dateRange ? { startDate: dateRange.start, endDate: dateRange.end } : {}),
-      ...(minCents !== null ? { minCents } : {}),
-      ...(maxCents !== null ? { maxCents } : {}),
+      // Seeing both representations means the split or its visibility changed
+      // between pages. Refresh the ledger before presenting either total.
+      overlappingSplits: entries.some(({ parent_id }) => parent_id !== null && byId.has(parent_id)),
+      transactions: hydrateTransactions(entries, {
+        accounts: accounts.data ?? [],
+        categories: (categoryTree.data ?? []).flatMap((group) => group.categories),
+        merchants: [...ledgerMerchants.values()],
+        tags: tags.data ?? [],
+        tagIdsByTransaction: tagMap,
+      }),
     };
-  }, [
-    search,
-    reviewOnly,
-    accountIds,
-    merchantIds,
-    categoryIds,
-    tagIds,
-    direction,
-    dateRange,
-    amount,
-  ]);
+  }, [accounts.data, categoryTree.data, merchants.data, queryResult, tags.data]);
+  const sections = useMemo(() => ledgerDaySections(transactions, page.hasNextPage)
+    .map((day) => ({ ...day, key: day.date, totals: overlappingSplits ? [] : day.totals,
+      title: formatTransactionDate(day.date, today ? fromIsoDate(today) : undefined) })),
+  [overlappingSplits, page.hasNextPage, today, transactions]);
+  const offlineMessage = ledgerOfflineMessage(online, page.isPaused, transactions.length > 0);
+  const offline = offlineMessage !== null;
 
-  const page = useInfiniteQuery(transactionsQuery(client, filters));
+  // Pages appended during infinite scroll keep their existing page objects. A
+  // replaced page or changed filter drops the selection before an action runs.
+  const selectionKey = JSON.stringify([linkedKey, searchInput.trim(), state.amount, filters]);
+  const activeSelection = selection && transactionSelectionIsCurrent(selection, selectionKey, queryResult)
+    ? selection
+    : null;
+  latestSelection.current = activeSelection;
+  const selectedCount = activeSelection?.ids.size ?? 0;
+  const selectionMode = activeSelection !== null;
+  useEffect(() => {
+    if (selection && !activeSelection) {
+      setSelection(null);
+      setPicker(null);
+      if (selection.ids.size) {
+        setNotice((previous) => previous ?? { message: 'The ledger changed. Select the transactions again.' });
+      }
+    }
+  }, [activeSelection, selection]);
 
-  // Accounts are grouped in the picker the same way the accounts tab groups
-  // them — with 40+ of them, a flat alphabetical list is unusable.
-  const accountOptions = useMemo<SelectOption[]>(
-    () =>
-      (accounts.data ?? []).map((account) => ({
+  const mutate = useMutation({
+    // A disconnected edit fails now instead of being sent after reconnection.
+    networkMode: 'always',
+    mutationFn: (request: ScopedRequest<BulkRequest>) => request.kind === 'undo'
+      ? undoLedgerBulkChange(client, request.undoId)
+      : request.operation.action === 'categorize'
+        ? applyLedgerBulkAction(client, request.operation)
+        : applyReversibleLedgerBulkAction(client, request.operation),
+    onMutate: () => setNotice(null),
+    onSuccess: async (result, request) => {
+      const undo = request.kind === 'undo';
+      const action = undo ? request.action : request.operation.action;
+      if (currentWorkspace.current === request.workspace) {
+        const message = ledgerBulkMessage(action, result, undo);
+        if (request.kind === 'undo') {
+          setUndo((current) => clearHandledActivityUndo(current, request.workspace, request.undoId));
+        }
+        if (result.undo_id) {
+          setUndo({ workspace: request.workspace, token: { kind: 'ledger', action, undoId: result.undo_id }, message });
+        } else {
+          setNotice({ message });
+        }
+        setSelection(null);
+        setPicker(null);
+      }
+      const keys = ['transactions'];
+      if (action === 'tag' || action === 'untag') keys.push('tags');
+      if (['categorize', 'hide', 'restore'].includes(action)) {
+        keys.push('reports', 'budget', 'financial-chart', 'notifications');
+      }
+      await Promise.all(keys.map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+    },
+    onError: (error, request) => {
+      if (currentWorkspace.current !== request.workspace) return;
+      const undo = request.kind === 'undo';
+      if (!undo) setSelection(null);
+      const code = (error as Error & { code?: string }).code;
+      const missingTag = undo && code === '22023';
+      const unavailable = undo && (code === '40001' || code === '42501');
+      if (request.kind === 'undo' && (missingTag || unavailable)) {
+        setUndo((current) => clearHandledActivityUndo(current, request.workspace, request.undoId));
+      }
+      setNotice({
+        message: missingTag ? 'This tag is unavailable. Refresh the ledger.'
+          : unavailable ? 'This change can no longer be undone. Refresh the ledger.'
+          : undo
+          ? 'Could not confirm the undo. You can try again.'
+          : 'Could not confirm the update. Refresh the ledger before selecting transactions again.',
+        error: true,
+        refresh: !undo || missingTag || unavailable,
+      });
+    },
+    onSettled: () => {
+      operationInFlight.current = false;
+    },
+  });
+
+  function invalidateMerchantViews() {
+    return Promise.all(['transactions', 'merchants', 'reports', 'budget', 'financial-chart', 'notifications', 'transaction-rule-suggestions']
+      .map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+  }
+
+  const merchantMutation = useMutation({
+    networkMode: 'always',
+    mutationFn: async (request: ScopedRequest<MerchantRequest>) => request.kind === 'undo'
+      ? { kind: 'undo' as const, restored: await undoLedgerMerchantChange(client, request.undoId) }
+      : { kind: 'apply' as const, cleared: request.change.choice.kind === 'clear',
+        ...await applyLedgerMerchantChange(client, request.change) },
+    onMutate: () => setNotice(null),
+    onSuccess: async (result, request) => {
+      if (currentWorkspace.current !== request.workspace) {
+        await invalidateMerchantViews();
+        return;
+      }
+      if (result.kind === 'undo' && request.kind === 'undo') {
+        setUndo((current) => clearHandledActivityUndo(current, request.workspace, request.undoId));
+        setNotice({ message: `Restored merchants on ${result.restored} ${result.restored === 1 ? 'transaction' : 'transactions'}.` });
+      } else if (result.kind === 'apply') {
+        const { changed, unchanged, undo_id } = result;
+        const action = result.cleared ? 'Cleared the merchant on' : 'Changed the merchant on';
+        const message = [
+          changed ? `${action} ${changed} ${changed === 1 ? 'transaction' : 'transactions'}.` : 'No merchants changed.',
+          unchanged ? `${unchanged} already matched.` : '',
+        ].filter(Boolean).join(' ');
+        if (undo_id) setUndo({ workspace: request.workspace, token: { kind: 'merchant', undoId: undo_id }, message });
+        else setNotice({ message });
+      }
+      setSelection(null);
+      await invalidateMerchantViews();
+    },
+    onError: async (error, request) => {
+      if (currentWorkspace.current !== request.workspace) {
+        await invalidateMerchantViews();
+        return;
+      }
+      const stale = (error as Error & { code?: string }).code === '40001';
+      if (request.kind === 'undo') {
+        if (stale) setUndo((current) => clearHandledActivityUndo(current, request.workspace, request.undoId));
+        setNotice({
+          message: stale ? 'This merchant change can no longer be undone. No transactions were changed by the undo.'
+            : 'Could not confirm the undo. Try again to check its result.',
+          error: true,
+        });
+      } else {
+        setSelection(null);
+        setNotice({ message: stale ? 'The selection changed or is unavailable. Select the transactions again.'
+          : 'Could not confirm the merchant change. Refresh before selecting transactions again.', error: true, refresh: true });
+      }
+      await invalidateMerchantViews();
+    },
+    onSettled: () => { operationInFlight.current = false; },
+  });
+
+  const busy = !workspace || linkPending || offline || mutate.isPending || merchantMutation.isPending || searchPending ||
+    (page.isFetching && !page.isFetchingNextPage) || (page.isError && !page.isFetchNextPageError);
+  const actionsDisabled = busy || selectedCount === 0;
+  const selectionDisabled = !selectionMode && (busy || transactions.length === 0);
+  const selectedRows = useMemo(() => activeSelection?.ids.size
+    ? transactions.filter(({ id }) => activeSelection.ids.has(id)) : [], [activeSelection, transactions]);
+  const hasSelectedOriginal = selectedRows.some(({ parent_id }) => parent_id === null);
+  const hasSelectedAllocation = selectedRows.some(({ parent_id }) => parent_id !== null);
+  const inReviewQueue = state.scope === 'review' || state.scope === 'assigned';
+  const reviewOnOriginal = state.scope === 'assigned' && hasSelectedAllocation;
+  const merchantReview = reviewBulkMerchantSelection(selectedRows);
+  const merchantAccounts = (accounts.data ?? []).filter(({ id }) => merchantReview.countsByAccount.has(id));
+  const merchantAccount = merchantAccounts.find(({ id }) => id === merchantAccountId);
+  const merchantRows = merchantReview.eligible.filter(({ account_id }) => account_id === merchantAccount?.id);
+  const eligibleVisibilityCount = selectedRows.filter(canBulkChangeVisibility).length;
+  const selectedTagIds = new Set(selectedRows.flatMap((transaction) => transaction.tags.map((tag) => tag.id)));
+  const removableTags = (tags.data ?? []).filter((tag) => selectedTagIds.has(tag.id));
+  const scopeHidden = state.scope === 'hidden';
+
+  function runBulk(request: BulkRequest) {
+    if (!workspace || currentWorkspace.current !== workspace || offline || !onlineManager.isOnline() || operationInFlight.current
+      || (request.kind === 'apply' && !request.operation.rows.length)) return;
+    operationInFlight.current = true;
+    setPicker(null);
+    mutate.mutate({ ...request, workspace });
+  }
+  function runMerchant(request: MerchantRequest) {
+    if (!workspace || currentWorkspace.current !== workspace || offline || !onlineManager.isOnline() || operationInFlight.current) return;
+    operationInFlight.current = true;
+    setPicker(null);
+    merchantMutation.mutate({ ...request, workspace });
+  }
+  function runUndo() {
+    if (!activeUndo || currentWorkspace.current !== activeUndo.workspace) return;
+    const { token } = activeUndo;
+    if (token.kind === 'merchant') runMerchant({ kind: 'undo', undoId: token.undoId });
+    else runBulk({ kind: 'undo', action: token.action, undoId: token.undoId });
+  }
+  function selectRows(ids: Set<string>) {
+    if (!queryResult || busy) return;
+    setSelection({ key: selectionKey, pages: queryResult, ids });
+  }
+  function toggleRow(id: string) {
+    if (busy) return;
+    const next = new Set(activeSelection?.ids);
+    if (next.has(id)) next.delete(id);
+    else if (next.size < MAX_SELECTION) next.add(id);
+    else return;
+    selectRows(next);
+  }
+  function applyAction(action: LedgerBulkOperation['action'], referenceId?: string) {
+    if (!activeSelection || actionsDisabled || !hasSelectedOriginal || latestSelection.current !== activeSelection
+      || pickerRevision.current !== renderedPickerRevision || nextPicker !== null) return;
+    if (reviewOnOriginal && (action === 'review' || action === 'unreview')) return;
+    runBulk({
+      kind: 'apply',
+      operation: {
+        action,
+        rows: selectedRows.map(({ id, updated_at }) => ({ id, updated_at })),
+        expectedHidden: scopeHidden,
+        referenceId,
+      },
+    });
+  }
+  function applyMerchant(change: BulkMerchantChange) {
+    if (actionsDisabled || !activeSelection || latestSelection.current !== activeSelection || operationInFlight.current
+      || pickerRevision.current !== renderedPickerRevision || !merchantAccount || change.accountId !== merchantAccount.id) return;
+    const revisions = new Map(merchantRows.map(({ id, updated_at }) => [id, updated_at]));
+    if (change.rows.length !== revisions.size) return;
+    for (const { id, updated_at } of change.rows) {
+      if (revisions.get(id) !== updated_at) return;
+      revisions.delete(id);
+    }
+    runMerchant({ kind: 'apply', change });
+  }
+  function openMerchantReview() {
+    handoffPicker(merchantReview.accountId ? 'merchant' : 'merchant-account', merchantReview.accountId);
+  }
+  function clearFilters() {
+    setState((current) => ({ ...linkedState(), scope: current.scope }));
+    setSelection(null);
+    setPicker(null);
+    forgetLinkedFilters('accountId', 'merchantId', 'categoryId', 'startDate', 'endDate', 'mine');
+  }
+
+  function changeMultiFilter(name: MultiFilter, next: string[]) {
+    setState((current) => ({ ...current, [name]: next }));
+    const linkedParam = LINKED_MULTI_FILTERS[name];
+    if (linkedParam) forgetLinkedFilters(linkedParam);
+  }
+
+  function changePeriod(period: Period, customRange: DateRange | null) {
+    setState((current) => ({ ...current, period, customRange }));
+    forgetLinkedFilters('startDate', 'endDate');
+  }
+
+  function changeAttribution(attributedToMe: boolean) {
+    setState((current) => ({ ...current, attributedToMe }));
+    forgetLinkedFilters('mine');
+  }
+
+  const options = useMemo<Record<MultiFilter, SelectOption[]>>(() => {
+    const merchantAccountLabels = new Map((accounts.data ?? []).map(({ id, name, mask }) =>
+      [id, mask ? `${name} · ••${mask}` : name]));
+    return {
+      accounts: (accounts.data ?? []).map((account) => ({
         id: account.id,
         label: account.name,
         ...(account.mask ? { sublabel: `••${account.mask}` } : {}),
         group: ACCOUNT_GROUP_LABELS[accountGroupKey(account)],
       })),
-    [accounts.data],
-  );
-
-  const merchantOptions = useMemo<SelectOption[]>(
-    () =>
-      (merchants.data ?? []).map((merchant) => ({
-        id: merchant.id,
-        label: merchant.name,
+      categories: (categoryTree.data ?? []).flatMap((group) =>
+        group.categories.map((category) => ({ id: category.id, label: category.name, group: group.name })),
+      ),
+      merchants: (merchants.data ?? []).map(({ id, name, account_id }) => ({
+        id, label: name, sublabel: account_id ? merchantAccountLabels.get(account_id) : undefined,
       })),
-    [merchants.data],
-  );
-
-  const categoryOptions = useMemo<SelectOption[]>(
-    () =>
-      (categoryTree.data ?? []).flatMap((group) =>
-        group.categories.map((category) => ({
-          id: category.id,
-          label: `${category.icon} ${category.name}`,
-          group: group.name,
-        })),
-      ),
-    [categoryTree.data],
-  );
-
-  const tagOptions = useMemo<SelectOption[]>(
-    () =>
-      (tags.data ?? []).map((tag) => ({
-        id: tag.id,
-        label: tag.name,
-        swatch: tagColor(tag),
-      })),
-    [tags.data],
-  );
-
-  const tagLabel =
-    tagIds.length === 0
-      ? 'All tags'
-      : tagIds.length === 1
-        ? (tags.data?.find((tag) => tag.id === tagIds[0])?.name ?? '1 tag')
-        : `${tagIds.length} tags`;
-
-  const activeFilterCount =
-    (reviewOnly ? 1 : 0) +
-    (accountIds.length ? 1 : 0) +
-    (merchantIds.length ? 1 : 0) +
-    (categoryIds.length ? 1 : 0) +
-    (tagIds.length ? 1 : 0) +
-    (direction !== 'all' ? 1 : 0) +
-    (period !== 'all' || customRange ? 1 : 0) +
-    (amount.min || amount.max ? 1 : 0);
-
-  const clearFilters = () => {
-    setReviewOnly(false);
-    setAccountIds([]);
-    setMerchantIds([]);
-    setCategoryIds([]);
-    setTagIds([]);
-    setDirection('all');
-    setPeriod('all');
-    setAmount({ min: '', max: '' });
-  };
-
-  const closeFilter = () => {
-    setOpenSheet(null);
-    setFilterAnchor(null);
-  };
-
-  const openFilter = (name: FilterName) => {
-    if (!useDesktopFilters) {
-      setOpenSheet(name);
-      return;
-    }
-
-    filterRefs.current[name]?.measureInWindow((x, y, width, height) => {
-      setFilterAnchor({ x, y, width, height });
-      setOpenSheet(name);
-    });
-  };
-
-  const accountLabel =
-    accountIds.length === 0
-      ? 'All accounts'
-      : accountIds.length === 1
-        ? (accounts.data?.find((a) => a.id === accountIds[0])?.name ?? '1 account')
-        : `${accountIds.length} accounts`;
-
-  const merchantLabel =
-    merchantIds.length === 0
-      ? 'All merchants'
-      : merchantIds.length === 1
-        ? (merchants.data?.find((merchant) => merchant.id === merchantIds[0])?.name ??
-          '1 merchant')
-        : `${merchantIds.length} merchants`;
-
-  const categoryLabel =
-    categoryIds.length === 0
-      ? 'All categories'
-      : categoryIds.length === 1
-        ? (categories.data?.find((c) => c.id === categoryIds[0])?.name ??
-          '1 category')
-        : `${categoryIds.length} categories`;
-
-  const amountLabel = (() => {
-    const min = parseMoney(amount.min);
-    const max = parseMoney(amount.max);
-    if (min === null && max === null) return 'Any amount';
-    if (min !== null && max !== null) {
-      return `${formatMoney(min, { hideCents: true })}–${formatMoney(max, { hideCents: true })}`;
-    }
-    if (min !== null) return `${formatMoney(min, { hideCents: true })}+`;
-    return `Under ${formatMoney(max!, { hideCents: true })}`;
-  })();
-
-  const loadedTransactionIds = useMemo(
-    () =>
-      (page.data?.pages ?? []).flatMap((result) =>
-        result.transactions.map((transaction) => transaction.id),
-      ),
-    [page.data],
-  );
-
-  const tagMap = useQuery(transactionTagMapQuery(client, loadedTransactionIds));
-
-  const transactions = useMemo(() => {
-    if (!page.data || !categories.data || !merchants.data || !accounts.data) {
-      return [];
-    }
-
-    return hydrateTransactions(
-      page.data.pages.flatMap((result) => result.transactions),
-      {
-        categories: categories.data,
-        merchants: merchants.data,
-        accounts: accounts.data,
-        ...(tags.data ? { tags: tags.data } : {}),
-        ...(tagMap.data ? { tagIdsByTransaction: tagMap.data } : {}),
-      },
-    );
-  }, [
-    page.data,
-    categories.data,
-    merchants.data,
-    accounts.data,
-    tags.data,
-    tagMap.data,
-  ]);
-
-  const sections = useMemo(() => groupByDate(transactions), [transactions]);
-
-  const categorize = useMutation({
-    mutationFn: (category: CategoryRow) =>
-      bulkUpdateTransactions(client, [...selected], {
-        category_id: category.id,
-        needs_review: false,
-      }),
-    onSuccess: async () => {
-      setSelected(new Set());
-      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    },
+      tags: (tags.data ?? []).map((tag) => ({ id: tag.id, label: tag.name, swatch: tagColor(tag) })),
+    };
+  }, [accounts.data, categoryTree.data, merchants.data, tags.data]);
+  const catalogs = { accounts, categories: categoryTree, merchants, tags };
+  const staleFilters = MULTI_FILTERS.flatMap((name) => {
+    const catalog = catalogs[name];
+    if (offline || savedAssociation || !catalog.isSuccess || catalog.isFetching || catalog.isPaused || !state[name].length) return [];
+    const available = new Set(options[name].map(({ id }) => id));
+    const missing = new Set(state[name].filter((id) => !available.has(id)));
+    return missing.size ? [{ name, missing }] : [];
   });
 
-  const [taggingSelection, setTaggingSelection] = useState(false);
-  const [bulkNotice, setBulkNotice] = useState<string | null>(null);
-
-  const applyBulkTag = useMutation({
-    mutationFn: (tagId: string) =>
-      bulkTagTransactions(client, {
-        tagId,
-        transactionIds: [...selected],
-        attach: true,
-      }),
-    onSuccess: async (changed: number) => {
-      // The server reports what it actually changed; already-tagged rows are
-      // skipped, so echoing the selection size would overstate the result.
-      setBulkNotice(
-        changed === 0
-          ? 'Every selected transaction already had that tag.'
-          : `Tagged ${changed} transaction${changed === 1 ? '' : 's'}.`,
-      );
-      setSelected(new Set());
-      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      await queryClient.invalidateQueries({ queryKey: ['tags'] });
-    },
-    onError: (caught) =>
-      setBulkNotice(
-        caught instanceof Error ? caught.message : 'Could not tag those',
-      ),
-  });
-
-  const markReviewed = useMutation({
-    mutationFn: () =>
-      bulkUpdateTransactions(client, [...selected], { needs_review: false }),
-    onSuccess: async () => {
-      setSelected(new Set());
-      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    },
-  });
-
-  const toggleSelect = (id: string) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+  function removeUnavailableFilters() {
+    setState((current) => {
+      const next = { ...current };
+      for (const { name, missing } of staleFilters) next[name] = current[name].filter((id) => !missing.has(id));
       return next;
     });
+    forgetLinkedFilters(...staleFilters.flatMap(({ name, missing }) => {
+      const param = LINKED_MULTI_FILTERS[name];
+      return param && missing.has(linked[param]?.toLowerCase() ?? '') ? [param] : [];
+    }));
+  }
 
-  const selectionMode = selected.size > 0;
-  const isLoading = page.isPending || categories.isPending || accounts.isPending;
+  function summarizeSavedSearch(settings: ActivitySearchSettings) {
+    const groups = [
+      { name: 'accounts', values: settings.accountIds, singular: 'account' },
+      { name: 'merchants', values: settings.merchantIds, singular: 'merchant' },
+      { name: 'categories', values: settings.categoryIds, singular: 'category' },
+      { name: 'tags', values: settings.tagIds, singular: 'tag' },
+    ] as const;
+    const parts = [settings.scope === 'activity' ? null : SCOPES.find(({ value }) => value === settings.scope)?.label,
+      settings.query ? `“${settings.query}”` : null,
+      ...groups.flatMap(({ name, values, singular }) => values.length === 0 ? [] : [values.length === 1
+        ? options[name].find(({ id }) => id === values[0])?.label ?? `1 ${singular}` : `${values.length} ${name}`]),
+      settings.startDate && settings.endDate ? `${settings.startDate} – ${settings.endDate}`
+        : settings.period !== 'all' ? LEDGER_PERIODS.find(({ value }) => value === settings.period)?.label : null,
+      settings.direction === 'all' ? null : DIRECTIONS.find(({ value }) => value === settings.direction)?.label,
+      settings.minCents !== null && settings.maxCents !== null ? `${formatLedgerBound(settings.minCents)}–${formatLedgerBound(settings.maxCents)}`
+        : settings.minCents !== null ? `At least ${formatLedgerBound(settings.minCents)}`
+          : settings.maxCents !== null ? `At most ${formatLedgerBound(settings.maxCents)}` : null,
+      settings.attributedToMe ? 'Attributed to me' : null,
+    ].filter(Boolean);
+    return parts.length ? parts.join(' · ') : 'All activity';
+  }
+
+  function applySavedSearch(saved: SavedActivitySearch, settings: ActivitySearchSettings) {
+    if (!householdId || !workspace || currentWorkspace.current !== workspace) return;
+    setAppliedSearch({ ...saved, settings, workspace, householdId });
+    setState(savedFilterState(settings));
+    changeSearch(settings.query, true);
+    setSelection(null);
+    setPicker(null);
+    setOpenSheet(null);
+    setShowFilters(false);
+    setNotice(null);
+    forgetLinkedFilters(...LINK_KEYS);
+  }
+  const selectedMulti = MULTI_FILTERS.find((name) => name === openSheet);
+  const catalog = selectedMulti ? catalogs[selectedMulti] : null;
+  const catalogUnavailable = Boolean(catalog && (catalog.isPending || catalog.isError || catalog.isPaused));
+  const selectedMultiProps = selectedMulti && !catalogUnavailable ? {
+    title: FILTER_LABELS[selectedMulti],
+    options: options[selectedMulti],
+    selected: state[selectedMulti],
+    onChange: (next: string[]) => changeMultiFilter(selectedMulti, next),
+    searchPlaceholder: `Search ${selectedMulti}`,
+  } : null;
+
+  function openFilter(filter: FilterName) {
+    if (!desktopFilters || filter === 'amount' || filter === 'period') {
+      setOpenSheet(filter);
+      return;
+    }
+    const trigger = filterRefs.current[filter];
+    trigger?.measureInWindow((x, y, width, height) => {
+      if (filterRefs.current[filter] !== trigger || !width || !height) return;
+      setAnchor({ x, y, width, height });
+      setOpenSheet(filter);
+    });
+  }
+  function closeFilter() {
+    setOpenSheet(null);
+    setAnchor(null);
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && openSheet) {
+      const filter = openSheet;
+      // Clearing the last value in a picker can remove its opening chip.
+      window.requestAnimationFrame(() => focusReturnedControl({
+        opener: filterRefs.current[filter],
+        fallback: () => filtersTrigger.current,
+      }));
+    }
+  }
+
+  const periodLabel = state.customRange ? `${state.customRange.start} – ${state.customRange.end}`
+    : LEDGER_PERIODS.find(({ value }) => value === state.period)!.label;
+  const directionLabel = DIRECTIONS.find(({ value }) => value === state.direction)!.label;
+  const amountActive = Boolean(state.amount.min || state.amount.max);
+  const amountLabel = minCents !== null && maxCents !== null ? `${formatLedgerBound(minCents)}–${formatLedgerBound(maxCents)}`
+    : minCents !== null ? `${formatLedgerBound(minCents)}+`
+      : maxCents !== null ? `≤ ${formatLedgerBound(maxCents)}` : 'Amount';
+  const referenceErrors = [accounts, categoryTree, merchants, tags].filter((query) => query.isError);
+  const selectAllLimit = Math.min(transactions.length, MAX_SELECTION);
+  const multiFilters = MULTI_FILTERS.map((name) => {
+    const selected = state[name];
+    const title = FILTER_LABELS[name];
+    const label = selected.length === 0 ? title
+      : selected.length === 1 ? options[name].find(({ id }) => id === selected[0])?.label ?? `${title} (1)`
+        : `${title} (${selected.length})`;
+    return { name, label, active: selected.length > 0 };
+  });
+  const refinements: Refinement[] = [
+    ...multiFilters.filter(({ active }) => active).map(({ name, label }) => ({
+      name, label, title: FILTER_LABELS[name].toLowerCase(), clear: () => changeMultiFilter(name, []),
+    })),
+    ...(state.period !== 'all' || state.customRange ? [{
+      name: 'period' as const, label: periodLabel, title: 'date', clear: () => changePeriod('all', null),
+    }] : []),
+    ...(state.direction !== 'all' ? [{
+      name: 'direction' as const, label: directionLabel, title: 'type', clear: () => setState((current) => ({ ...current, direction: 'all' })),
+    }] : []),
+    ...(amountActive ? [{
+      name: 'amount' as const, label: amountLabel, title: 'amount', clear: () => setState((current) => ({ ...current, amount: { min: '', max: '' } })),
+    }] : []),
+    ...(state.attributedToMe ? [{
+      name: 'attributed-to-me' as const, label: 'Attributed to me', title: 'attribution', clear: () => changeAttribution(false),
+    }] : []),
+  ];
+  const filterCount = refinements.length;
+  const narrowed = filterCount > 0;
+  // A cached result can remain visible while a new observer verifies it. Keep
+  // its aggregate out of the summary until that check finishes.
+  const unverifiedCache = page.isStale && !page.isFetchedAfterMount;
+  const hasResultContext = Boolean(search || narrowed || state.scope !== 'activity');
+  const summarizeResults = Boolean(hasResultContext && !selectionMode && !busy && !overlappingSplits &&
+    !notice?.refresh && !page.isPlaceholderData && !unverifiedCache && (page.isSuccess || page.isFetchNextPageError));
+  const resultSummary = useMemo(() => summarizeResults && transactions.length ? ledgerResultSummary(transactions) : null,
+    [summarizeResults, transactions]);
+  const resultsIncomplete = page.hasNextPage || page.isFetchNextPageError;
+  const loadingLedger = (linkPending || page.isPending) && !offline && !invalidLink;
+  const updatingLedger = !offline && !invalidLink && (loadingLedger || searchPending ||
+    (page.isFetching && !page.isFetchingNextPage));
+  const keepSummarySpace = updatingLedger && (searchPending || hasResultContext);
+
+  function removeRefinement(clear: () => void) {
+    // The pressed chip is about to leave the tab order.
+    if (Platform.OS === 'web') filtersTrigger.current?.focus();
+    clear();
+  }
+
+  function loadMoreTransactions() {
+    if (!offline && !searchPending && !overlappingSplits && page.hasNextPage && !page.isFetching) {
+      void page.fetchNextPage({ cancelRefetch: false });
+    }
+  }
+
+  const ledgerColumns = layout.showColumns && !scopeHidden;
   const filterChips = (
     <>
+      {multiFilters.map(({ name, label, active }) => (
+        <FilterChip
+          key={name}
+          ref={(node) => { filterRefs.current[name] = node; }}
+          testID={`filter-chip-${name}`}
+          label={label}
+          active={active}
+          onPress={() => openFilter(name)}
+        />
+      ))}
       <FilterChip
-        ref={(node) => {
-          filterRefs.current.accounts = node;
-        }}
-        testID="filter-chip-accounts"
-        label={accountLabel}
-        active={accountIds.length > 0}
-        onPress={() => openFilter('accounts')}
+        ref={(node) => { filterRefs.current.period = node; }}
+        testID="filter-chip-period"
+        label={periodLabel}
+        active={state.period !== 'all' || state.customRange !== null}
+        onPress={() => openFilter('period')}
       />
       <FilterChip
-        ref={(node) => {
-          filterRefs.current.merchants = node;
-        }}
-        testID="filter-chip-merchants"
-        label={merchantLabel}
-        active={merchantIds.length > 0}
-        onPress={() => openFilter('merchants')}
-      />
-      <FilterChip
-        ref={(node) => {
-          filterRefs.current.categories = node;
-        }}
-        testID="filter-chip-categories"
-        label={categoryLabel}
-        active={categoryIds.length > 0}
-        onPress={() => openFilter('categories')}
-      />
-      <FilterChip
-        ref={(node) => {
-          filterRefs.current.direction = node;
-        }}
+        ref={(node) => { filterRefs.current.direction = node; }}
         testID="filter-chip-direction"
-        label={DIRECTION_LABELS[direction]}
-        active={direction !== 'all'}
+        label={directionLabel}
+        active={state.direction !== 'all'}
         onPress={() => openFilter('direction')}
       />
       <FilterChip
-        ref={(node) => {
-          filterRefs.current.period = node;
-        }}
-        testID="filter-chip-period"
-        label={
-          customRange
-            ? `${customRange.start} – ${customRange.end}`
-            : PERIOD_LABELS[period]
-        }
-        active={period !== 'all' || customRange !== null}
-        onPress={() => {
-          // Picking a preset replaces the drilldown window rather than
-          // silently keeping both.
-          setCustomRange(null);
-          openFilter('period');
-        }}
-      />
-      <FilterChip
-        ref={(node) => {
-          filterRefs.current.amount = node;
-        }}
+        ref={(node) => { filterRefs.current.amount = node; }}
         testID="filter-chip-amount"
         label={amountLabel}
-        active={Boolean(amount.min || amount.max)}
+        active={amountActive}
         onPress={() => openFilter('amount')}
       />
-      <FilterChip
-        ref={(node) => {
-          filterRefs.current.tags = node;
-        }}
-        testID="filter-chip-tags"
-        label={tagLabel}
-        active={tagIds.length > 0}
-        onPress={() => openFilter('tags')}
-      />
-      <FilterChip
-        testID="filter-chip-review"
-        label="Needs review"
-        active={reviewOnly}
-        showChevron={false}
-        onPress={() => setReviewOnly((value) => !value)}
-      />
+      {!scopeHidden && (state.attributedToMe || accounts.data?.some(({ visibility }) => visibility === 'family')) ? (
+        <FilterChip showChevron={false} label="Attributed to me" testID="filter-chip-attributed-to-me" active={state.attributedToMe}
+          onPress={() => changeAttribution(!state.attributedToMe)} />
+      ) : null}
     </>
   );
 
-  return (
-    <View className="flex-1 bg-ink-50 dark:bg-ink-950">
-      <View className="w-full max-w-5xl self-center flex-1">
-        <PageHeader
-          eyebrow="Activity"
-          title="Transactions"
-          subtitle={
-            isLarge
-              ? 'Search, filter, review, and clean up every movement of money.'
-              : undefined
-          }
-          action={
-            <Pressable
-              onPress={() => router.push('/transaction/new')}
-              accessibilityRole="button"
-              accessibilityLabel="Add transaction"
-              className="h-11 w-11 items-center justify-center rounded-2xl border border-mint-200 bg-mint-50 shadow-sm hover:bg-mint-100 active:bg-mint-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900"
-            >
-              <Ionicons name="add" size={23} color={colors.accent} />
-            </Pressable>
-          }
-        />
+  const scopes = (
+    <View className="min-w-0 flex-row gap-0.5 rounded-xl bg-ink-200/60 p-0.5 dark:bg-ink-900 sm:self-start">
+      {SCOPES.filter(({ value }) => value !== 'assigned' || state.scope === 'assigned' ||
+        accounts.data?.some(({ visibility }) => visibility === 'family')).map(({ value, label }) => (
+        <Pressable
+          key={value}
+          accessibilityRole="button" accessibilityLabel={label}
+          accessibilityState={{ selected: state.scope === value }}
+          aria-pressed={state.scope === value}
+          testID={`transactions-scope-${value}`}
+          onPress={() => {
+            if (state.scope === value) return;
+            setState((current) => ({ ...current, scope: value,
+              attributedToMe: value !== 'hidden' && current.attributedToMe }));
+            if (value === 'hidden') forgetLinkedFilters('review', 'visibility', 'mine');
+            else forgetLinkedFilters('review', 'visibility');
+          }}
+          className={`min-h-11 flex-1 items-center justify-center rounded-lg px-1.5 sm:min-w-[68px] sm:flex-initial sm:px-2.5 ${FOCUS} ${CONTROL_FEEDBACK} ${state.scope === value
+            ? 'bg-white shadow-sm shadow-ink-900/10 dark:bg-ink-800'
+            : 'hover:bg-ink-100/70 dark:hover:bg-ink-800/65'}`}
+        >
+          <Text className={`text-center text-xs font-semibold sm:text-sm ${state.scope === value
+            ? 'text-mint-800 dark:text-mint-200'
+            : 'text-ink-600 dark:text-ink-300'}`}>
+            {!layout.showFullScopeLabels && value === 'review' ? 'Review'
+              : !layout.showFullScopeLabels && value === 'assigned' ? 'Assigned' : label}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+  const directionProps = {
+    title: 'Type',
+    options: DIRECTIONS,
+    value: state.direction,
+    onChange: (direction: Direction) => setState((value) => ({ ...value, direction })),
+  };
 
-        <View className="px-4 pb-2">
-          <View className="h-12 flex-row items-center gap-2.5 rounded-2xl border border-ink-300 bg-white px-4 shadow-sm shadow-ink-950/5 focus-within:border-mint-500 focus-within:ring-2 focus-within:ring-mint-500/20 dark:border-ink-700 dark:bg-ink-900">
-            <Ionicons name="search" size={18} color={colors.textMuted} />
-            <TextInput
-              value={searchInput}
-              onChangeText={setSearchInput}
-              placeholder="Search transactions"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              className="flex-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50"
-            />
-            {searchInput ? (
-              <Pressable onPress={() => setSearchInput('')} hitSlop={8}>
-                <Ionicons
-                  name="close-circle"
-                  size={18}
-                  color={colors.textMuted}
-                />
+  return (
+    <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+      <View className="w-full max-w-[1272px] flex-1 self-center"
+        onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
+        <View className="flex-row items-center justify-between gap-3 px-4 pb-3 pt-3 sm:pt-5">
+          <Text ref={heading} tabIndex={-1} accessibilityRole="header" className="min-w-0 flex-1 text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 sm:text-3xl">
+            Transactions
+          </Text>
+          <Pressable onPress={(event) => openModal(setup ? '/account/new' : '/transaction/new', event.currentTarget, () => heading.current)}
+            accessibilityRole="button" accessibilityLabel={addLabel}
+            className={`min-h-11 shrink-0 flex-row items-center justify-center gap-1.5 rounded-xl bg-[#0A4937] px-3 hover:bg-mint-800 ${FOCUS}`}>
+            <Ionicons name="add" size={20} color="#fff" accessible={false} />
+            <Text className="text-sm font-semibold text-white">{layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
+          </Pressable>
+        </View>
+
+        <View className={`gap-2 px-4 pb-2 ${layout.inlineScopes ? 'flex-row items-center gap-4' : ''}`}>
+          {scopes}
+          <View testID="transaction-search-toolbar"
+            className={`min-w-0 gap-2 ${layout.stackSearchControls ? '' : 'flex-row items-center'} ${layout.inlineScopes ? 'flex-1' : ''}`}>
+            <View className={`min-h-11 min-w-0 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 focus-within:border-mint-500 dark:border-ink-800 dark:bg-ink-900 ${layout.stackSearchControls ? '' : 'flex-1'}`}>
+              <Ionicons name="search-outline" size={18} color={colors.textMuted} accessible={false} />
+              <TextInput
+                ref={searchField}
+                accessibilityLabel="Search transactions"
+                role="searchbox"
+                {...(searchInput ? inlineEscape(clearSearch) : {})}
+                value={searchInput}
+                onChangeText={changeSearch}
+                onSubmitEditing={({ nativeEvent }) => changeSearch(nativeEvent.text, true)}
+                returnKeyType="search"
+                autoCorrect={false}
+                placeholder={layout.showAddLabel ? 'Search transactions' : 'Search'}
+                placeholderTextColor={colors.textMuted}
+                maxLength={160}
+                autoCapitalize="none"
+                className="min-h-10 min-w-0 flex-1 py-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50"
+              />
+              {searchInput ? (
+                <Pressable
+                  onPress={clearSearch}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear transaction search"
+                  hitSlop={8}
+                  className={`h-9 w-8 items-center justify-center rounded-lg ${FOCUS}`}
+                >
+                  <Ionicons name="close-circle" size={17} color={colors.textMuted} />
+                </Pressable>
+              ) : null}
+            </View>
+            <View className="min-w-0 flex-row gap-2">
+              <Pressable
+                ref={filtersTrigger}
+                accessibilityRole="button"
+                accessibilityLabel={`Transaction filters${filterCount ? `, ${filterCount} active` : ''}`}
+                testID="transaction-filters"
+                accessibilityState={{ expanded: showFilters }}
+                aria-expanded={showFilters}
+                onPress={() => setShowFilters((visible) => !visible)}
+                className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border ${toolbarControlWidth} ${FOCUS} ${CONTROL_FEEDBACK} ${showFilters || narrowed
+                  ? 'border-mint-300 bg-mint-100 dark:border-mint-800 dark:bg-mint-950'
+                  : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}
+              >
+                <Ionicons name="options-outline" size={18} color={showFilters || narrowed ? colors.accent : colors.text} accessible={false} />
+                {showFilterLabel ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">Filters</Text> : null}
+                {filterCount > 0 && layout.showControlLabels ? <View className="min-w-5 items-center rounded-full bg-mint-800 px-1 py-0.5 dark:bg-mint-300">
+                  <Text className="text-xs font-semibold tabular-nums text-white dark:text-ink-950">{filterCount}</Text>
+                </View> : null}
               </Pressable>
-            ) : null}
+              <Pressable
+                ref={savedSearchTrigger}
+                accessibilityRole="button"
+                accessibilityLabel="Saved searches"
+                accessibilityState={{ disabled: !workspace || offline }}
+                disabled={!workspace || offline}
+                onPress={() => setSavedSearchesVisible(true)}
+                className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border disabled:opacity-50 ${toolbarControlWidth} ${FOCUS} ${CONTROL_FEEDBACK} ${savedAssociation
+                  ? 'border-mint-300 bg-mint-100 dark:border-mint-800 dark:bg-mint-950'
+                  : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}
+              >
+                <Ionicons name={savedAssociation ? 'bookmark' : 'bookmark-outline'} size={18}
+                  color={savedAssociation ? colors.accent : colors.text} accessible={false} />
+                {showToolbarLabels ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
+                  {layout.showControlLabels ? 'Saved searches' : 'Saved'}
+                </Text> : null}
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={selectionMode ? 'Exit transaction selection' : 'Select transactions'}
+                accessibilityState={{ selected: selectionMode, disabled: selectionDisabled }}
+                aria-pressed={selectionMode}
+                disabled={selectionDisabled}
+                onPress={() => selectionMode ? setSelection(null) : selectRows(new Set())}
+                className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border disabled:opacity-50 ${toolbarControlWidth} ${FOCUS} ${CONTROL_FEEDBACK} ${selectionMode
+                  ? 'border-mint-300 bg-mint-100 dark:border-mint-800 dark:bg-mint-950'
+                  : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}
+              >
+                <Ionicons name={selectionMode ? 'close-outline' : 'checkbox-outline'} size={18} color={selectionMode ? colors.accent : colors.text} accessible={false} />
+                {showToolbarLabels ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">{selectionMode ? 'Done' : 'Select'}</Text> : null}
+              </Pressable>
+            </View>
           </View>
         </View>
 
-        {/* Desktop keeps every filter visible and uses anchored dropdowns.
-            Compact layouts retain the horizontally scrollable chip row and
-            full-screen sheets. Both paths reserve the chip's actual height so
-            React Native Web cannot collapse the row to its padding. */}
-        {useDesktopFilters ? (
-          <View className="min-h-[48px] shrink-0 flex-row flex-wrap items-center gap-2 px-4 py-1.5">
+        {state.scope === 'review' && !selectionMode && !invalidLink ? (
+          <Pressable accessibilityRole="link" onPress={(event) => openModal('/review', event.currentTarget, () => heading.current)}
+            className={`mx-4 mb-1 min-h-11 self-start justify-center rounded-lg px-2 ${FOCUS}`}>
+            <Text className="text-sm font-medium text-mint-800 dark:text-mint-200">Open Weekly review</Text>
+          </Pressable>
+        ) : null}
+        {showFilters ? (
+          <ScrollView keyboardShouldPersistTaps="handled" className="mx-4 mb-1 grow-0 rounded-xl border border-ink-200/80 bg-white dark:border-ink-800 dark:bg-ink-900"
+            style={{ maxHeight: Math.max(64, Math.min(126, height * 0.22)) }}
+            contentContainerClassName="flex-row flex-wrap items-center gap-1.5 p-2" nestedScrollEnabled>
             {filterChips}
-          </View>
-        ) : (
-          <View className="relative shrink-0" style={{ height: 48 }}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              className="shrink-0"
-              style={{ flexGrow: 0, height: 48 }}
-              contentContainerClassName="pl-4 pr-12 py-1.5 gap-2 items-center"
-              scrollEventThrottle={32}
-              onScroll={({ nativeEvent }) => {
-                const atEnd =
-                  nativeEvent.contentOffset.x +
-                    nativeEvent.layoutMeasurement.width >=
-                  nativeEvent.contentSize.width - 10;
-                setShowFilterOverflowCue(!atEnd);
-              }}
-            >
-              {filterChips}
+            {narrowed ? <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} /> : null}
+          </ScrollView>
+        ) : null}
+        {savedAssociation && !linkPending ? (
+          <Text accessibilityLiveRegion="polite" numberOfLines={2}
+            className="mx-4 mb-1 text-sm font-medium text-mint-800 dark:text-mint-200">
+            Saved search · {savedAssociation.name}
+          </Text>
+        ) : null}
+        {narrowed && !showFilters ? (
+          <View className="mb-2 flex-row items-center gap-1.5 pl-4 pr-2">
+            <ScrollView horizontal keyboardShouldPersistTaps="handled" className="min-w-0 flex-1"
+              contentContainerClassName="flex-row items-center gap-1.5">
+              {refinements.map(({ name, label, title, clear }) => (
+                <View key={name} className="max-w-[215px] shrink-0 flex-row items-center rounded-xl border border-mint-200 bg-mint-50 dark:border-mint-900 dark:bg-mint-950">
+                  {name === 'attributed-to-me' ? (
+                    <Text className="min-w-0 shrink pl-2.5 text-xs font-semibold text-mint-900 dark:text-mint-200">{label}</Text>
+                  ) : (
+                    <Pressable
+                      ref={(node) => { filterRefs.current[name] = node; }}
+                      testID={`edit-filter-${name}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit ${title} filter: ${label}`}
+                      onPress={() => openFilter(name)}
+                      className={`min-h-11 min-w-0 shrink flex-row items-center gap-1 rounded-l-xl pl-2.5 pr-1 hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS}`}>
+                      <Text numberOfLines={1} className="min-w-0 shrink text-xs font-semibold text-mint-900 dark:text-mint-200 sm:text-sm">{label}</Text>
+                      <Ionicons name="chevron-down" size={12} color={colors.accent} accessible={false} />
+                    </Pressable>
+                  )}
+                  <Pressable testID={`remove-filter-${name}`} onPress={() => removeRefinement(clear)}
+                    accessibilityRole="button" accessibilityLabel={`Remove ${title} filter: ${label}`}
+                    className={`h-11 w-11 shrink-0 items-center justify-center rounded-r-xl hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS}`}>
+                    <Ionicons name="close" size={16} color={colors.accent} accessible={false} />
+                  </Pressable>
+                </View>
+              ))}
             </ScrollView>
-            {showFilterOverflowCue ? (
-              <View
-                style={{ pointerEvents: 'none' }}
-                className="absolute bottom-0 right-0 top-0 w-11 items-center justify-center border-l border-ink-200/70 bg-ink-50/95 dark:border-ink-800 dark:bg-ink-950/95"
-              >
-                <Ionicons
-                  name="chevron-forward"
-                  size={17}
-                  color={colors.textMuted}
-                />
-              </View>
-            ) : null}
+            <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} />
           </View>
-        )}
-
-        {activeFilterCount > 0 ? (
-          <View className="flex-row items-center gap-2 px-4 pb-3">
-            <Text className="text-sm text-ink-500 dark:text-ink-400">
-              {activeFilterCount} filter{activeFilterCount === 1 ? '' : 's'}
-            </Text>
-            <Pressable onPress={clearFilters} accessibilityRole="button" hitSlop={8}>
-              <Text className="text-sm font-semibold text-mint-600 dark:text-mint-400">
-                Clear all
-              </Text>
+        ) : null}
+        {activeUndo ? (
+          <View accessibilityLiveRegion="polite" className="mx-4 mb-2 flex-row items-center gap-1.5 rounded-xl border border-mint-200 bg-mint-50 pl-3 pr-1 dark:border-mint-900 dark:bg-mint-950/50">
+            <Text className="min-w-0 flex-1 py-2 text-sm text-mint-900 dark:text-mint-100">{activeUndo.message}</Text>
+            <BulkButton label="Undo" disabled={offline || mutate.isPending || merchantMutation.isPending} onPress={runUndo} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss undo for transaction update"
+              onPress={() => setUndo(null)} className={`h-11 w-11 items-center justify-center rounded-lg ${FOCUS}`}>
+              <Ionicons name="close" size={16} color={colors.textMuted} accessible={false} />
             </Pressable>
           </View>
         ) : null}
-
-        {bulkNotice ? (
-          <View className="mx-4 mb-3 px-3 py-2 rounded-xl bg-mint-50 dark:bg-mint-950 border border-mint-200 dark:border-mint-800 flex-row items-center gap-2">
-            <Text className="flex-1 text-sm text-mint-800 dark:text-mint-200">
-              {bulkNotice}
+        {notice && (
+          <View
+            accessibilityLiveRegion="polite"
+            className={`mx-4 mb-2 flex-row items-center gap-2 rounded-xl border px-3 py-2 ${notice.error
+              ? 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/50'
+              : 'border-mint-200 bg-mint-50 dark:border-mint-900 dark:bg-mint-950/50'}`}
+          >
+            <Text className={`min-w-0 flex-1 text-sm ${notice.error
+              ? 'text-red-800 dark:text-red-100'
+              : 'text-mint-900 dark:text-mint-100'}`}>
+              {notice.message}
             </Text>
+            {notice.refresh && !invalidLink ? (
+              <BulkButton label="Refresh" disabled={offline || page.isFetching}
+                onPress={() => {
+                  setNotice(null);
+                  void Promise.all([page.refetch(), tags.refetch(), categoryTree.refetch()]);
+                }} />
+            ) : null}
             <Pressable
-              onPress={() => setBulkNotice(null)}
-              hitSlop={8}
+              onPress={() => setNotice(null)}
               accessibilityRole="button"
-              accessibilityLabel="Dismiss"
+              accessibilityLabel="Dismiss transaction update"
+              className={`h-11 w-11 items-center justify-center rounded-lg ${FOCUS}`}
             >
               <Ionicons name="close" size={16} color={colors.textMuted} />
             </Pressable>
           </View>
-        ) : null}
-
-        {page.isError ? (
-          <ErrorNotice
-            message={page.error.message}
-            onRetry={() => page.refetch()}
-          />
-        ) : null}
-
-        {isLoading ? (
-          <View
-            accessibilityLabel="Loading transactions"
-            className="px-4 pt-3"
-          >
-            {[0, 1, 2, 3, 4, 5].map((index) => (
-              <View
-                key={index}
-                className="flex-row items-center gap-3 border-b border-ink-200 py-3.5 dark:border-ink-800"
-              >
-                <Skeleton className="h-10 w-10" rounded="full" />
-                <View className="min-w-0 flex-1">
-                  <Skeleton
-                    className={`h-4 ${index % 2 ? 'w-40' : 'w-52'} max-w-full`}
-                    rounded="full"
-                  />
-                  <Skeleton
-                    className="mt-2 h-3 w-64 max-w-[86%]"
-                    rounded="full"
-                  />
-                </View>
-                <Skeleton className="h-4 w-20" rounded="full" />
-              </View>
-            ))}
-          </View>
-        ) : (
-          <SectionList
-            sections={sections}
-            keyExtractor={(item) => item.id}
-            stickySectionHeadersEnabled
-            contentContainerClassName="pb-32"
-            onEndReached={() => {
-              if (page.hasNextPage && !page.isFetchingNextPage) {
-                page.fetchNextPage();
-              }
-            }}
-            onEndReachedThreshold={0.5}
-            renderSectionHeader={({ section }) => (
-              <View className="flex-row items-center justify-between border-b border-ink-200/70 bg-ink-50/95 px-4 py-2 backdrop-blur-sm dark:border-ink-800 dark:bg-ink-950/95">
-                <Text className="text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
-                  {section.title}
-                </Text>
-                <Money
-                  cents={section.total}
-                  size="sm"
-                  colorize="income-only"
-                  className="text-ink-400 dark:text-ink-500"
-                />
-              </View>
-            )}
-            renderItem={({ item }) => (
-              <TransactionRow
-                transaction={item}
-                selectionMode={selectionMode}
-                selected={selected.has(item.id)}
-                onToggleSelect={() => toggleSelect(item.id)}
-                onPress={() => router.push(`/transaction/${item.id}`)}
-              />
-            )}
-            ListEmptyComponent={
-              <EmptyState
-                icon="🧾"
-                title={
-                  search || activeFilterCount > 0
-                    ? 'Nothing matches'
-                    : 'No transactions yet'
-                }
-                message={
-                  search || activeFilterCount > 0
-                    ? 'Try widening or clearing your filters.'
-                    : 'Connect an account, or add a transaction by hand.'
-                }
-              />
-            }
-            ListFooterComponent={
-              page.isFetchingNextPage ? (
-                <View className="py-6">
-                  <ActivityIndicator color={colors.accent} />
-                </View>
-              ) : null
-            }
-          />
         )}
+
+        {offlineMessage ? <ErrorNotice message={offlineMessage} /> : null}
+        {!offline && referenceErrors.length ? (
+          <ErrorNotice
+            message="Some transaction details or filters could not load."
+            onRetry={() => void Promise.all(referenceErrors.map((query) => query.refetch()))}
+          />
+        ) : null}
+        {invalidLink ? (
+          <View>
+            <ErrorNotice message="This Activity link includes an invalid account, filter or date range." />
+            <View className="mx-4 self-start">
+              <BulkButton label="Clear link filters" disabled={false} onPress={() => {
+                setState(linkedState());
+                changeSearch('', true);
+                setAppliedSearch(null);
+                forgetLinkedFilters(...LINK_KEYS);
+              }} />
+            </View>
+          </View>
+        ) : savedSearchFailed ? (
+          <View className="gap-1">
+            <ErrorNotice message={savedSearchNeedsReview ? 'This saved search changed or one of its filters is unavailable.'
+              : 'Could not load this saved search.'}
+              onRetry={offline || savedSearchNeedsReview || page.isFetching ? undefined : () => { void page.refetch(); }} />
+            <View className="mx-4 flex-row flex-wrap gap-1">
+              <BulkButton label="Open saved searches" disabled={offline} onPress={() => setSavedSearchesVisible(true)} />
+              <BulkButton label="Leave saved search" disabled={false} onPress={() => {
+                setAppliedSearch(null);
+                changeSearch(searchInput, true);
+                setSelection(null);
+                setPicker(null);
+              }} />
+            </View>
+          </View>
+        ) : !linkPending && !offline && page.isError && !page.isFetchNextPageError ? (
+          <ErrorNotice message="Could not load transactions." onRetry={() => void page.refetch()} />
+        ) : overlappingSplits && !offline ? (
+          <ErrorNotice message="A split changed while loading transactions. Refresh to see updated totals."
+            onRetry={page.isFetching ? undefined : () => void page.refetch()} />
+        ) : null}
+
+        {resultSummary ? (
+          <View testID="activity-result-summary"
+            onLayout={({ nativeEvent }) => setSummaryHeight(nativeEvent.layout.height)}
+            className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-mint-200/80 bg-mint-50 px-2.5 py-1.5 dark:border-mint-900 dark:bg-mint-950/50">
+            <Text accessibilityLiveRegion="polite" className="text-xs font-semibold tabular-nums text-mint-900 dark:text-mint-100">
+              {resultSummary.count} {resultSummary.count === 1 ? 'match' : 'matches'}{resultsIncomplete ? ' loaded' : ''}
+            </Text>
+            {resultSummary.totals.map(({ currency, pending, cents }) => (
+              <Text key={`${currency}:${pending}`} className="max-w-full text-xs text-ink-600 dark:text-ink-300">
+                {pending ? 'Pending net' : 'Posted net'} · {currency ? `${currency} ` : ''}
+                <Text className="font-semibold tabular-nums text-ink-900 dark:text-ink-50">
+                  {cents === null ? (currency ? 'unavailable' : 'currency unavailable') : formatTransactionAmount(cents, currency)}
+                </Text>
+              </Text>
+            ))}
+            {resultsIncomplete ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={page.isFetchNextPageError
+                ? 'Retry loading more transactions' : 'Load more matching transactions'}
+                accessibilityState={{ disabled: page.isFetching }} disabled={page.isFetching} onPress={loadMoreTransactions}
+                className={`min-h-11 justify-center rounded-lg px-2 hover:bg-mint-100 disabled:opacity-60 dark:hover:bg-mint-900 ${FOCUS}`}>
+                <Text className="text-xs font-semibold text-mint-800 dark:text-mint-200">
+                  {page.isFetchingNextPage ? 'Loading more…' : page.isFetchNextPageError ? 'Retry load' : 'Load more'}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : keepSummarySpace && summaryHeight > 0 ? (
+          <View testID="transaction-summary-pending" style={{ minHeight: summaryHeight }} className="mx-4 mb-2 justify-center px-2.5">
+            <Text accessibilityLiveRegion="polite" className="text-xs font-medium text-ink-600 dark:text-ink-300">
+              Updating transactions…
+            </Text>
+          </View>
+        ) : null}
+
+        <View testID="transaction-ledger" accessibilityState={{ busy: updatingLedger }} aria-busy={updatingLedger}
+          className={`min-h-0 flex-1 overflow-hidden border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${isWide
+            ? 'mx-4 mb-3 rounded-2xl border' : 'border-t'}`}>
+          {ledgerColumns && (transactions.length > 0 || loadingLedger) ? (
+            <View className="flex-row items-center gap-2.5 border-b border-ink-200 bg-white px-4 py-2.5 dark:border-ink-800 dark:bg-ink-900">
+              <Text className="min-w-0 flex-1 pl-[46px] text-xs font-semibold text-ink-600 dark:text-ink-300">Transaction</Text>
+              <Text style={{ width: ledgerColumnWidths.category }} className="text-xs font-semibold text-ink-600 dark:text-ink-300">Category</Text>
+              <Text style={{ width: ledgerColumnWidths.account }} className="text-xs font-semibold text-ink-600 dark:text-ink-300">Account</Text>
+              <Text style={{ width: ledgerColumnWidths.amount }} className="text-right text-xs font-semibold text-ink-600 dark:text-ink-300">Amount</Text>
+            </View>
+          ) : null}
+
+          {loadingLedger ? (
+            <View accessibilityLabel="Loading transactions" className="gap-4 px-4 py-4">
+              {[0, 1, 2, 3, 4].map((index) => (
+                <View key={index} className="flex-row items-center gap-3 px-2">
+                  <Skeleton className="h-9 w-9" rounded="full" />
+                  <View className="min-w-0 flex-1 gap-2">
+                    <Skeleton className="h-4 max-w-40" />
+                    <Skeleton className="h-3 max-w-56" />
+                  </View>
+                  <Skeleton className="h-4 w-16" />
+                </View>
+              ))}
+            </View>
+          ) : queryResult ? (
+            <SectionList
+              key={JSON.stringify([workspace, query.queryKey])}
+              sections={sections}
+              extraData={activeSelection}
+              keyExtractor={(transaction) => transaction.id}
+              keyboardShouldPersistTaps="handled"
+              stickySectionHeadersEnabled
+              className="min-h-0 flex-1"
+              contentContainerClassName="pb-8"
+              onEndReached={() => {
+                if (!page.isFetchNextPageError) loadMoreTransactions();
+              }}
+              onEndReachedThreshold={0.4}
+              renderSectionHeader={({ section }) => (
+                <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-ink-200/80 bg-ink-100 px-4 py-2 dark:border-ink-800 dark:bg-ink-950">
+                  <Text accessibilityRole="header" aria-level={2} className="text-xs font-semibold text-ink-800 dark:text-ink-200">
+                    {section.title}
+                  </Text>
+                  {section.totals.length ? (
+                    <View className="min-w-0 max-w-full flex-row flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                      {section.totals.map(({ currency, pending, cents }) => (
+                        <View key={`${currency}:${pending}`} className="flex-row flex-wrap items-center gap-1">
+                          {pending || section.totals.some((total) => total.pending) ? (
+                            <Text className="text-xs font-medium text-ink-600 dark:text-ink-300">{pending ? 'Pending' : 'Posted'}</Text>
+                          ) : null}
+                          {cents === null ? <Text className="text-xs text-ink-600 dark:text-ink-300">{currency || 'Currency'} unavailable</Text>
+                            : <TransactionAmount cents={cents} currency={currency} size="sm" accent={false} />}
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              )}
+              renderItem={({ item }) => (
+                <View className="border-b border-ink-100 bg-white dark:border-ink-800/70 dark:bg-ink-900">
+                  <TransactionRow
+                    transaction={item}
+                    reviewOriginal={inReviewQueue && item.parent_id !== null}
+                    categoryLoading={categoryTree.isLoading}
+                    selectionMode={selectionMode}
+                    selected={activeSelection?.ids.has(item.id)}
+                    onToggleSelect={() => toggleRow(item.id)}
+                    onPress={(event) => openModal({ pathname: '/transaction/[id]', params: {
+                      id: inReviewQueue || (scopeHidden && !item.is_hidden) ? item.parent_id ?? item.id : item.id,
+                    } }, event.currentTarget, () => heading.current)}
+                    ledgerColumns={ledgerColumns}
+                    compactLedger={layout.compactRows || (scopeHidden && !layout.showAddLabel)}
+                    restoring={busy}
+                    onRestore={scopeHidden && canBulkChangeVisibility(item) ? () => runBulk({ kind: 'apply', operation: {
+                      action: 'restore', expectedHidden: true, rows: [{ id: item.id, updated_at: item.updated_at }],
+                    } }) : undefined}
+                  />
+                </View>
+              )}
+              ListEmptyComponent={!offline && !page.isError ? searchPending || page.isFetching ? (
+                <Text accessibilityLiveRegion="polite" className="p-6 text-center text-sm text-ink-600 dark:text-ink-300">
+                  Searching transactions…
+                </Text>
+              ) : (
+                <View className="items-center gap-2 p-6 pt-12">
+                  <View className="h-11 w-11 items-center justify-center rounded-xl bg-mint-100 dark:bg-mint-950">
+                    <Ionicons name={state.scope === 'assigned' ? 'person-circle-outline'
+                      : state.scope === 'review' ? 'checkmark-done' : state.scope === 'hidden' ? 'eye-off-outline' : 'receipt-outline'} size={21} color={colors.accent} />
+                  </View>
+                  <Text accessibilityRole="header" aria-level={2} className="text-center text-lg font-semibold text-ink-900 dark:text-ink-50">
+                    {narrowed || search ? 'No matching transactions'
+                      : state.scope === 'assigned' ? 'No reviews assigned to you'
+                      : state.scope === 'review' ? 'Nothing to review'
+                        : state.scope === 'hidden' ? 'No hidden transactions' : 'No transactions yet'}
+                  </Text>
+                  <Text className="max-w-72 text-center text-sm leading-5 text-ink-600 dark:text-ink-400">
+                    {staleFilters.length ? 'Some selected filters are unavailable.'
+                      : narrowed || search ? 'Clear a filter or the search text to see more transactions in this view.'
+                      : state.scope === 'assigned' ? 'Open a Family transaction that needs review to assign a reviewer.'
+                      : state.scope === 'review' ? 'New transactions marked for review will appear here.'
+                        : state.scope === 'hidden' ? 'Transactions you hide will appear here and can be restored.'
+                          : setup ? ACTIVITY_SETUP_HELP[setup] : 'Connect an account or add a transaction by hand.'}
+                  </Text>
+                  {narrowed || search ? (
+                    <View className="flex-row flex-wrap justify-center gap-2">
+                      {search ? <BulkButton label="Clear search" disabled={false} onPress={clearSearch} /> : null}
+                      {narrowed && !staleFilters.length ? <BulkButton label="Clear filters" disabled={false}
+                        onPress={() => removeRefinement(clearFilters)} /> : null}
+                      {staleFilters.length ? <BulkButton label="Remove unavailable filters" disabled={false} onPress={removeUnavailableFilters} /> : null}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+              ListFooterComponent={offline || overlappingSplits ? null : page.isFetchNextPageError ? (
+                <ErrorNotice message="Could not load more transactions." onRetry={loadMoreTransactions} />
+              ) : page.isFetchingNextPage ? (
+                <View className="py-5"><ActivityIndicator color={colors.accent} /></View>
+              ) : page.hasNextPage ? (
+                <View className="items-center py-3">
+                  <BulkButton label="Load more transactions" disabled={page.isFetching} onPress={loadMoreTransactions} />
+                </View>
+              ) : null}
+            />
+          ) : null}
+        </View>
       </View>
 
+      {householdId && session ? <ActivitySavedSearches
+        key={`${session.user.id}:${householdId}`} client={client} userId={session.user.id} householdId={householdId}
+        visible={savedSearchesVisible} trigger={savedSearchTrigger} offline={offline}
+        draft={searchSettings(state, searchInput)} activeId={savedAssociation?.id} summarize={summarizeSavedSearch}
+        onOpen={applySavedSearch} onChange={(id, next) => setAppliedSearch((current) =>
+          current?.id === id && current.workspace === workspace
+            ? next ? { ...next, workspace, householdId, settings: next.settings ?? current.settings } : null
+            : current)}
+        onClose={() => setSavedSearchesVisible(false)} /> : null}
+
       {selectionMode ? (
-        <View className="absolute bottom-0 left-0 right-0 bg-white dark:bg-ink-900 border-t border-ink-200 dark:border-ink-800 px-4 py-3">
-          <View className="w-full max-w-5xl self-center flex-row items-center gap-3">
-            <Pressable onPress={() => setSelected(new Set())} hitSlop={8}>
-              <Ionicons name="close" size={22} color={colors.textMuted} />
-            </Pressable>
-
-            <View className="flex-1">
-              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-                {selected.size} selected
+        <View className="shrink-0 border-t border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900">
+          <View className="w-full max-w-[1272px] flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 self-center px-4 py-2">
+            <View className="flex-row flex-wrap items-center gap-x-1.5">
+              <Text accessibilityLiveRegion="polite" className="mr-1 text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">
+                {selectedCount} selected
               </Text>
-              <Money
-                cents={sumCents(
-                  transactions
-                    .filter((item) => selected.has(item.id))
-                    .map((item) => item.amount_cents),
-                )}
-                size="sm"
-                className="text-ink-500 dark:text-ink-400"
+              <BulkButton
+                label={transactions.length > MAX_SELECTION ? `Select first ${MAX_SELECTION}` : 'Select loaded'}
+                disabled={busy || selectAllLimit === 0}
+                onPress={() => selectRows(new Set(transactions.slice(0, selectAllLimit).map(({ id }) => id)))}
               />
+              {selectedCount ? <BulkButton label="Clear" disabled={busy} onPress={() => selectRows(new Set())} /> : null}
             </View>
-
-            <Pressable
-              onPress={() => markReviewed.mutate()}
-              className="px-3 py-2 rounded-lg active:bg-ink-100 dark:active:bg-ink-800"
-              accessibilityRole="button"
-            >
-              <Text className="text-sm font-semibold text-ink-600 dark:text-ink-300">
-                Reviewed
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setTaggingSelection(true)}
-              className="px-3 py-2 rounded-lg active:bg-ink-100 dark:active:bg-ink-800"
-              accessibilityRole="button"
-              accessibilityLabel={`Tag ${selected.size} selected transactions`}
-            >
-              <Text className="text-sm font-semibold text-ink-600 dark:text-ink-300">
-                Tag
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setPicking(true)}
-              className="px-4 py-2 rounded-lg bg-mint-600 active:bg-mint-700"
-              accessibilityRole="button"
-            >
-              <Text className="text-sm font-semibold text-white">
-                Categorize
-              </Text>
-            </Pressable>
+            <View className="flex-row flex-wrap items-center gap-1">
+              {scopeHidden ? (
+                <BulkButton label="Restore" disabled={actionsDisabled || eligibleVisibilityCount === 0}
+                  onPress={() => applyAction('restore')} primary />
+              ) : (
+                <>
+                  {layout.showColumns ? <BulkButton label="Mark reviewed" disabled={actionsDisabled || !hasSelectedOriginal || reviewOnOriginal} onPress={() => applyAction('review')} /> : null}
+                  <BulkButton label="Actions" disabled={actionsDisabled || !hasSelectedOriginal} onPress={() => setPicker('actions')} primary />
+                </>
+              )}
+            </View>
           </View>
+          {scopeHidden && selectedCount > 0 && eligibleVisibilityCount < selectedCount ? (
+            <Text className="mx-auto mb-2 max-w-[1272px] px-4 text-xs text-ink-600 dark:text-ink-300">
+              Open a pending, split, or matched transfer transaction to review its visibility.
+            </Text>
+          ) : null}
+          {inReviewQueue && hasSelectedAllocation ? <Text className="mx-auto mb-2 max-w-[1272px] px-4 text-xs text-ink-600 dark:text-ink-300">
+            Open a split’s original transaction to complete its review.
+          </Text> : !scopeHidden && hasSelectedAllocation ? <Text className="mx-auto mb-2 max-w-[1272px] px-4 text-xs text-ink-600 dark:text-ink-300">
+            Bulk actions apply to original transactions. Open an allocation to edit it individually.
+          </Text> : null}
         </View>
       ) : null}
 
-      {/* Reuses the assignment picker: choosing a tag here applies it to the
-          whole selection rather than replacing one transaction's set. */}
+      {selectionMode && picker === 'actions' ? (
+        <LedgerActionDialog title="Update selected transactions" visible={!nextPicker}
+          onClose={() => setPicker(null)} onDismiss={finishPickerHandoff}>
+          <LedgerActionChoice label="Categorize" detail="Splits and matched transfers are skipped."
+            onPress={() => handoffPicker('category')} />
+          <LedgerActionChoice label="Change merchant" disabled={!merchantAccounts.length || actionsDisabled}
+            detail={merchantReview.countsByAccount.size > 1 ? 'Choose one account for this change.'
+              : merchantAccounts.length ? 'Review the selected rows before setting or clearing their merchant.'
+                : 'Select eligible transactions from a visible account.'}
+            onPress={openMerchantReview} />
+          <LedgerActionChoice label="Add tag" onPress={() => handoffPicker('tag')} />
+          <LedgerActionChoice label="Remove tag" disabled={removableTags.length === 0}
+            detail={removableTags.length === 0 ? 'The selected transactions have no tags to remove.' : undefined}
+            onPress={() => handoffPicker('untag')} />
+          <LedgerActionChoice label="Mark reviewed" disabled={reviewOnOriginal}
+            detail={reviewOnOriginal ? 'Open the original transaction to review a split.' : 'Matched transfers are skipped.'}
+            onPress={() => applyAction('review')} />
+          <LedgerActionChoice label="Mark unreviewed" disabled={reviewOnOriginal}
+            detail={reviewOnOriginal ? 'Reviews belong to the original transaction.' : 'Send transactions back to Needs review. Matched transfers are skipped.'}
+            onPress={() => applyAction('unreview')} />
+          <LedgerActionChoice label="Hide from reports" disabled={eligibleVisibilityCount === 0}
+            detail="Available for posted transactions without splits or matched transfers."
+            onPress={() => handoffPicker('hide')} />
+        </LedgerActionDialog>
+      ) : null}
+      {selectionMode && picker === 'merchant-account' ? (
+        <LedgerActionDialog title="Choose an account" visible={!nextPicker}
+          onClose={() => setPicker(null)} onDismiss={finishPickerHandoff}>
+          {merchantAccounts.map(({ id, name, mask }) => {
+            const count = merchantReview.countsByAccount.get(id)!;
+            return <LedgerActionChoice key={id} label={mask ? `${name} · ••${mask}` : name}
+              detail={`${count} selected ${count === 1 ? 'transaction' : 'transactions'}`} disabled={actionsDisabled}
+              onPress={() => handoffPicker('merchant', id)} />;
+          })}
+        </LedgerActionDialog>
+      ) : null}
+      {selectionMode && picker === 'merchant' && merchantAccount ? (
+        <LedgerMerchantReview key={merchantAccount.id} client={client}
+          account={{ id: merchantAccount.id, label: merchantAccount.mask ? `${merchantAccount.name} · ••${merchantAccount.mask}` : merchantAccount.name }}
+          rows={merchantRows} skipped={merchantReview.skipped} otherAccounts={merchantReview.eligible.length - merchantRows.length} disabled={actionsDisabled}
+          close={() => setPicker(null)} apply={applyMerchant} />
+      ) : null}
+      {selectionMode && picker === 'untag' ? (
+        <LedgerActionDialog title="Remove a tag" onClose={() => setPicker(null)}>
+          {removableTags.map((tag) => (
+            <LedgerActionChoice key={tag.id} label={tag.name} onPress={() => applyAction('untag', tag.id)} />
+          ))}
+        </LedgerActionDialog>
+      ) : null}
+      {selectionMode && picker === 'hide' ? (
+        <LedgerActionDialog title="Hide selected transactions?" onClose={() => setPicker(null)}>
+          <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
+            Hide {eligibleVisibilityCount} transaction{eligibleVisibilityCount === 1 ? '' : 's'} from reports and budgets.
+            {' '}You can restore them from Hidden.
+          </Text>
+          {eligibleVisibilityCount < selectedCount ? (
+            <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
+              Pending transactions, splits, and matched transfers are skipped.
+            </Text>
+          ) : null}
+          <BulkButton label="Confirm hide" disabled={actionsDisabled || eligibleVisibilityCount === 0}
+            onPress={() => applyAction('hide')} primary />
+          <BulkButton label="Cancel" disabled={false} onPress={() => setPicker(null)} />
+        </LedgerActionDialog>
+      ) : null}
+
       <TagPicker
-        visible={taggingSelection}
+        visible={selectionMode && picker === 'tag'}
         selected={[]}
-        onChange={(next: string[]) => {
-          const [tagId] = next;
-          if (tagId) {
-            setTaggingSelection(false);
-            applyBulkTag.mutate(tagId);
-          }
+        onChange={([tagId]) => {
+          if (tagId && pickerRevision.current === renderedPickerRevision) applyAction('tag', tagId);
         }}
-        onClose={() => setTaggingSelection(false)}
+        onClose={() => setPicker(null)}
       />
-
       <CategoryPicker
-        visible={picking}
-        onClose={() => setPicking(false)}
-        onSelect={(category) => categorize.mutate(category)}
-        title={`Categorize ${selected.size}`}
+        visible={selectionMode && picker === 'category'}
+        onClose={() => setPicker(null)}
+        onSelect={(category) => {
+          if (pickerRevision.current === renderedPickerRevision) applyAction('categorize', category.id);
+        }}
       />
 
-      {useDesktopFilters ? (
+      {selectedMulti && catalogUnavailable ? (
+        <LedgerActionDialog title={FILTER_LABELS[selectedMulti]} onClose={closeFilter}>
+          {catalog?.isPaused || offline ? <ErrorNotice message="Reconnect to load these filters." />
+            : catalog?.isError ? <ErrorNotice message={`Could not load ${selectedMulti}.`}
+              onRetry={() => { void catalog.refetch(); }} />
+              : <Text accessibilityLiveRegion="polite" className="py-2 text-sm text-ink-600 dark:text-ink-300">Loading filters…</Text>}
+        </LedgerActionDialog>
+      ) : null}
+      {desktopFilters ? (
         <>
-          <DesktopMultiSelectDropdown
-            visible={openSheet === 'accounts'}
-            title="Accounts"
-            anchor={filterAnchor}
-            options={accountOptions}
-            selected={accountIds}
-            onChange={setAccountIds}
-            onClose={closeFilter}
-            searchPlaceholder="Search accounts"
-          />
-
-          <DesktopMultiSelectDropdown
-            visible={openSheet === 'merchants'}
-            title="Merchants"
-            anchor={filterAnchor}
-            options={merchantOptions}
-            selected={merchantIds}
-            onChange={setMerchantIds}
-            onClose={closeFilter}
-            searchPlaceholder="Search merchants"
-          />
-
-          <DesktopMultiSelectDropdown
-            visible={openSheet === 'categories'}
-            title="Categories"
-            anchor={filterAnchor}
-            options={categoryOptions}
-            selected={categoryIds}
-            onChange={setCategoryIds}
-            onClose={closeFilter}
-            searchPlaceholder="Search categories"
-          />
-
-          <DesktopMultiSelectDropdown
-            visible={openSheet === 'tags'}
-            title="Tags"
-            anchor={filterAnchor}
-            options={tagOptions}
-            selected={tagIds}
-            onChange={setTagIds}
-            onClose={closeFilter}
-            searchPlaceholder="Search tags"
-          />
-
-          <DesktopChoiceDropdown
-            visible={openSheet === 'direction'}
-            title="Type"
-            anchor={filterAnchor}
-            options={DIRECTION_OPTIONS}
-            value={direction}
-            onChange={setDirection}
-            onClose={closeFilter}
-          />
-
-          <DesktopChoiceDropdown
-            visible={openSheet === 'period'}
-            title="Date range"
-            anchor={filterAnchor}
-            options={PERIOD_OPTIONS}
-            value={period}
-            onChange={setPeriod}
-            onClose={closeFilter}
-          />
-
-          <DesktopAmountDropdown
-            visible={openSheet === 'amount'}
-            anchor={filterAnchor}
-            min={amount.min}
-            max={amount.max}
-            onChange={setAmount}
-            onClose={closeFilter}
-          />
+          {selectedMultiProps ? (
+            <DesktopMultiSelectDropdown key={selectedMulti} visible anchor={anchor} onClose={closeFilter} {...selectedMultiProps} />
+          ) : null}
+          <DesktopChoiceDropdown visible={openSheet === 'direction'} anchor={anchor} onClose={closeFilter} {...directionProps} />
         </>
       ) : (
         <>
-          <MultiSelectSheet
-            visible={openSheet === 'accounts'}
-            title="Accounts"
-            options={accountOptions}
-            selected={accountIds}
-            onChange={setAccountIds}
-            onClose={closeFilter}
-            searchPlaceholder="Search accounts"
-          />
-
-          <MultiSelectSheet
-            visible={openSheet === 'merchants'}
-            title="Merchants"
-            options={merchantOptions}
-            selected={merchantIds}
-            onChange={setMerchantIds}
-            onClose={closeFilter}
-            searchPlaceholder="Search merchants"
-          />
-
-          <MultiSelectSheet
-            visible={openSheet === 'categories'}
-            title="Categories"
-            options={categoryOptions}
-            selected={categoryIds}
-            onChange={setCategoryIds}
-            onClose={closeFilter}
-            searchPlaceholder="Search categories"
-          />
-
-          <MultiSelectSheet
-            visible={openSheet === 'tags'}
-            title="Tags"
-            options={tagOptions}
-            selected={tagIds}
-            onChange={setTagIds}
-            onClose={closeFilter}
-            searchPlaceholder="Search tags"
-          />
-
-          <ChoiceSheet
-            visible={openSheet === 'direction'}
-            title="Type"
-            options={DIRECTION_OPTIONS}
-            value={direction}
-            onChange={setDirection}
-            onClose={closeFilter}
-          />
-
-          <ChoiceSheet
-            visible={openSheet === 'period'}
-            title="Date range"
-            options={PERIOD_OPTIONS}
-            value={period}
-            onChange={setPeriod}
-            onClose={closeFilter}
-          />
-
-          <AmountSheet
-            visible={openSheet === 'amount'}
-            min={amount.min}
-            max={amount.max}
-            onChange={setAmount}
-            onClose={closeFilter}
-          />
+          {selectedMultiProps ? (
+            <MultiSelectSheet key={selectedMulti} visible onClose={closeFilter} {...selectedMultiProps} />
+          ) : null}
+          <ChoiceSheet visible={openSheet === 'direction'} onClose={closeFilter} {...directionProps} />
         </>
       )}
-    </View>
+      {openSheet === 'period' ? <LedgerDateFilter period={state.period} range={state.customRange} today={today} close={closeFilter}
+        apply={(period, customRange) => {
+          changePeriod(period, customRange);
+          closeFilter();
+        }} /> : null}
+      {openSheet === 'amount' ? <LedgerAmountFilter range={state.amount} close={closeFilter}
+        apply={(amount) => { setState((current) => ({ ...current, amount })); closeFilter(); }} /> : null}
+    </SafeAreaView>
+  );
+}
+
+function BulkButton({ label, disabled, onPress, primary = false }: {
+  label: string;
+  disabled: boolean;
+  onPress: () => void;
+  primary?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      className={`min-h-11 justify-center rounded-lg px-2.5 disabled:opacity-50 ${FOCUS} ${primary
+        ? 'bg-mint-700 hover:bg-mint-800'
+        : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
+    >
+      <Text className={`text-xs font-semibold sm:text-sm ${primary
+        ? 'text-white'
+        : 'text-ink-700 dark:text-ink-200'}`}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }

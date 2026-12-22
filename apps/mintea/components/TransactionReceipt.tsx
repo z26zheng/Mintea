@@ -1,0 +1,371 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, Image, Platform, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { randomUUID } from 'expo-crypto';
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  deleteTransactionReceipt, downloadTransactionReceipt, fetchTransactionReceipts,
+  receiptFileName, receiptFileTypes, setReceiptDescription, uploadGalleryReceipt,
+  type TransactionReceiptRow,
+} from '@mintea/core';
+
+import { useClient } from '../lib/auth';
+import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
+import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
+import { useTheme } from '../lib/theme';
+import { LedgerActionDialog } from './LedgerActionDialog';
+import { ReceiptPasteReview, type PastedReceiptItem } from './ReceiptPasteReview';
+import { Button, ErrorNotice, Field } from './ui';
+
+const title = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
+const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
+const readOnline = () => onlineManager.isOnline();
+
+type StagedReceipt = PickedReceiptFile & { requestId: string };
+export type ReceiptScanTarget = {
+  key: string;
+  currency: string;
+  postedCents: number;
+  onApply: (items: PastedReceiptItem[]) => void;
+};
+type DetailPanel =
+  | { kind: 'description'; receipt: TransactionReceiptRow; description: string }
+  | { kind: 'remove'; receipt: TransactionReceiptRow }
+  | { kind: 'preview'; receipt: TransactionReceiptRow; file: Blob };
+
+function kb(size: number) {
+  return Math.max(1, Math.round(size / 1024)) + ' KB';
+}
+
+function receiptLabel(receipt: TransactionReceiptRow) {
+  return receipt.description || receiptFileTypes[receipt.content_type].label;
+}
+
+function Preview({ receipt, file, onBack, busy, onShare }: {
+  receipt: TransactionReceiptRow;
+  file: Blob;
+  onBack: () => void;
+  busy: boolean;
+  onShare: () => void;
+}) {
+  const [view, setView] = useState<{
+    imageUri?: string; openDocument?: () => void; dispose?: () => void;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    let dispose: (() => void) | undefined;
+    setView(null);
+    setError(null);
+    void prepareReceiptView(file, receipt.content_type).then((preview) => {
+      dispose = 'dispose' in preview ? preview.dispose as (() => void) | undefined : undefined;
+      if (current) setView(preview);
+      else dispose?.();
+    }).catch((caught) => {
+      if (current) setError(caught instanceof Error ? caught.message : 'Could not open this receipt.');
+    });
+    return () => { current = false; dispose?.(); };
+  }, [file, receipt.content_type]);
+
+  return (
+    <View className="gap-3">
+      <Text accessibilityRole="header" aria-level={3} className={title}>{receiptLabel(receipt)}</Text>
+      {error ? <ErrorNotice message={error} /> : view ? (
+        view.imageUri ? (
+          <Image accessible accessibilityLabel={`Preview of ${receiptLabel(receipt)}`} source={{ uri: view.imageUri }}
+            onError={() => setError('Could not display a preview of this receipt.')}
+            resizeMode="contain" style={{ width: '100%', height: 240 }} />
+        ) : <Text className={detail}>PDF document · {kb(receipt.size_bytes)}</Text>
+      ) : <Text accessibilityLiveRegion="polite" className={detail}>Preparing preview…</Text>}
+      <View className="flex-row flex-wrap gap-2">
+        {!error && view?.openDocument ? <Button label="Open PDF in new tab" disabled={busy} onPress={view.openDocument} /> : null}
+        <Button label={Platform.OS === 'web' ? 'Download' : 'Open or share'} variant="secondary" loading={busy} onPress={onShare} />
+      </View>
+      <Button label="Back to receipts" variant="ghost" disabled={busy} onPress={onBack} />
+    </View>
+  );
+}
+
+// Retain the file selection above the browser file-picker portal. A financial
+// access recheck can suspend the portal without losing the selection.
+export function TransactionReceipt({ transactionId, initiallyAdding = false, canAttach = true, scanTarget, onClose }: {
+  transactionId: string; initiallyAdding?: boolean; canAttach?: boolean; scanTarget?: ReceiptScanTarget; onClose: () => void;
+}) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const { colors } = useTheme();
+  const selecting = useRef(false);
+  const mounted = useRef(false);
+  const scanTicket = useRef(0);
+  const latestScanTarget = useRef(scanTarget);
+  latestScanTarget.current = scanTarget;
+  const [choosing, setChoosing] = useState(false);
+  const [wantsToAdd, setAdding] = useState(initiallyAdding);
+  const adding = canAttach && wantsToAdd;
+  const [picked, setPicked] = useState<StagedReceipt | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [scanReview, setScanReview] = useState<{ key: string; ticket: number; text: string } | null>(null);
+  const [panel, setPanel] = useState<DetailPanel | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    mounted.current = true;
+    const subscription = receiptTextReader.available ? AppState.addEventListener('change', (state) => {
+      if (state === 'active') return;
+      scanTicket.current++;
+      setScanReview(null);
+    }) : undefined;
+    return () => {
+      mounted.current = false;
+      scanTicket.current++;
+      subscription?.remove();
+    };
+  }, []);
+  useEffect(() => { scanTicket.current++; }, [scanTarget?.key]);
+  useEffect(() => {
+    if (scanReview && scanReview.key !== scanTarget?.key) {
+      setScanReview(null);
+      setFileError('The transaction changed. Reopen it before reading item prices again.');
+    }
+  }, [scanReview, scanTarget?.key]);
+
+  const key = ['transactions', 'receipts', transactionId] as const;
+  const receipts = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => fetchTransactionReceipts(client, transactionId, signal),
+    refetchOnMount: 'always',
+    gcTime: 0,
+  });
+
+  const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
+  const offline = !online || receipts.isPaused;
+  const canUpload = canAttach && !offline && receipts.isSuccess && !receipts.isFetching;
+  const refresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };
+  const upload = useMutation({
+    gcTime: 0,
+    networkMode: 'always',
+    mutationFn: ({ file, contentType, requestId }: StagedReceipt) =>
+      uploadGalleryReceipt(client, transactionId, requestId, file, contentType),
+    onSuccess: () => { setPicked(null); setAdding(false); setNotice('Receipt added.'); },
+    onSettled: refresh,
+  });
+  const open = useMutation({
+    gcTime: 0,
+    networkMode: 'always',
+    meta: { shareChanges: false },
+    mutationFn: async (receipt: TransactionReceiptRow) => {
+      const file = await downloadTransactionReceipt(client, receipt.id);
+      if (mounted.current) setPanel({ kind: 'preview', receipt, file });
+    },
+    onError: refresh,
+  });
+  const share = useMutation({
+    gcTime: 0,
+    networkMode: 'always',
+    meta: { shareChanges: false },
+    mutationFn: async (receipt: TransactionReceiptRow) => {
+      // Recheck access before releasing another copy to the device.
+      const file = await downloadTransactionReceipt(client, receipt.id);
+      if (mounted.current) {
+        await saveReceiptFile(receiptFileName(receipt), file, receipt.content_type, () => mounted.current);
+      }
+    },
+    onError: refresh,
+  });
+  const remove = useMutation({
+    networkMode: 'always',
+    mutationFn: (id: string) => deleteTransactionReceipt(client, id),
+    onSuccess: () => { setPanel(null); setNotice('Receipt removed.'); },
+    onSettled: refresh,
+  });
+  const rename = useMutation({
+    networkMode: 'always',
+    mutationFn: ({ receipt, description }: { receipt: TransactionReceiptRow; description: string }) =>
+      setReceiptDescription(client, receipt, description),
+    onSuccess: () => { setPanel(null); setNotice('Receipt description saved.'); },
+    onSettled: refresh,
+  });
+
+  const busy = choosing || scanning || upload.isPending || open.isPending || share.isPending || remove.isPending || rename.isPending;
+  const error = fileError ?? upload.error?.message ?? open.error?.message ?? share.error?.message ?? remove.error?.message ?? rename.error?.message;
+  const items = receipts.data ?? [];
+  const active = panel && items.find(({ id }) => id === panel.receipt.id);
+  const progress = scanning ? 'Reading item prices on this device…' : choosing ? 'Preparing your selection…' : upload.isPending ? 'Uploading receipt…' :
+    open.isPending ? 'Opening receipt…' : share.isPending ? 'Preparing receipt to share…' :
+      remove.isPending ? 'Removing receipt…' : rename.isPending ? 'Saving description…' : notice;
+
+  function clearActionErrors() {
+    setFileError(null);
+    setNotice('');
+    upload.reset();
+    open.reset();
+    share.reset();
+    remove.reset();
+    rename.reset();
+  }
+
+  async function choose(source: ReceiptSource = 'file') {
+    if (selecting.current || busy) return;
+    selecting.current = true;
+    setChoosing(true);
+    clearActionErrors();
+    try {
+      const file = await pickReceiptFile(source);
+      if (file) setPicked({ ...file, requestId: randomUUID() });
+    } catch (caught) {
+      setFileError(caught instanceof Error ? caught.message : 'Could not choose the receipt.');
+    } finally {
+      selecting.current = false;
+      setChoosing(false);
+    }
+  }
+
+  async function readSelectedImage() {
+    if (!picked || !scanTarget || busy || selecting.current || AppState.currentState !== 'active' || !canReadReceiptImage(picked)) return;
+    selecting.current = true;
+    const ticket = ++scanTicket.current;
+    const key = scanTarget.key;
+    clearActionErrors();
+    setScanning(true);
+    try {
+      const text = await receiptTextReader.read(picked);
+      if (mounted.current && ticket === scanTicket.current && latestScanTarget.current?.key === key) {
+        setScanReview({ key, ticket, text });
+      }
+    } catch (caught) {
+      if (mounted.current && ticket === scanTicket.current && latestScanTarget.current?.key === key) {
+        setFileError(caught instanceof Error ? caught.message : 'Could not read item prices.');
+      }
+    } finally {
+      selecting.current = false;
+      // An Activity can hide this scene, run effect cleanup, and still
+      // preserve its state. Always release the busy flag for a later retry.
+      setScanning(false);
+    }
+  }
+
+  const reviewTarget = scanReview && scanTarget?.key === scanReview.key ? scanTarget : undefined;
+
+  return (
+    <LedgerActionDialog title={reviewTarget ? 'Review receipt items' : adding ? 'Add a receipt' : 'Receipts'}
+      onClose={() => { if (reviewTarget) setScanReview(null); else if (!busy || choosing || scanning) onClose(); }}>
+      {offline && !reviewTarget ? <ErrorNotice message={adding ? 'You can choose a receipt now. Reconnect to save it.' : 'Reconnect to check your receipts.'} /> : null}
+      {reviewTarget && scanReview ? (
+        <ReceiptPasteReview currency={reviewTarget.currency} postedCents={reviewTarget.postedCents}
+          initialScannedText={scanReview.text} existingCount={0} existingSubtotal={0n} incompleteDraft={false}
+          disabled={busy} onCancel={() => setScanReview(null)} onApply={(items) => {
+            if (scanTicket.current !== scanReview.ticket || latestScanTarget.current?.key !== scanReview.key ||
+              AppState.currentState !== 'active') return;
+            setScanReview(null);
+            reviewTarget.onApply(items);
+          }} />
+      ) : !adding && offline ? (canAttach ? <Button label="Choose a receipt" variant="secondary" onPress={() => setAdding(true)} /> : null) :
+        !adding && receipts.isPending ? <Text accessibilityLiveRegion="polite" className={detail}>Checking receipts…</Text> :
+        !adding && receipts.isError ? <ErrorNotice message="Could not check receipts." onRetry={() => { void receipts.refetch(); }} /> :
+        panel && !active ? (
+          <>
+            <ErrorNotice message="This receipt is no longer available." />
+            <Button label="Back to receipts" variant="ghost" onPress={() => setPanel(null)} />
+          </>
+        ) : panel?.kind === 'preview' ? (
+          active?.state === 'available' ? (
+            <Preview receipt={panel.receipt} file={panel.file} busy={share.isPending}
+              onBack={() => { clearActionErrors(); setPanel(null); }}
+              onShare={() => { clearActionErrors(); share.mutate(panel.receipt); }} />
+          ) : (
+            <><ErrorNotice message="This receipt is no longer available to open." />
+              <Button label="Back to receipts" variant="ghost" onPress={() => setPanel(null)} /></>
+          )
+        ) : panel?.kind === 'description' ? (
+          <View className="gap-3">
+            <Field label="Receipt description" value={panel.description} maxLength={80} editable={!busy}
+              onChangeText={(description) => setPanel({ ...panel, description })} placeholder="Optional" />
+            <View className="flex-row flex-wrap gap-2">
+              <Button label="Save description" loading={rename.isPending}
+                disabled={busy || (panel.description.trim() || null) === panel.receipt.description}
+                onPress={() => { clearActionErrors(); rename.mutate(panel); }} />
+              <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => { clearActionErrors(); setPanel(null); }} />
+            </View>
+          </View>
+        ) : panel?.kind === 'remove' ? (
+          <View className="gap-3">
+            <Text className={title}>Remove {receiptLabel(panel.receipt)}?</Text>
+            <Text className={detail}>This permanently removes this receipt from the transaction.</Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Button label="Remove receipt" variant="danger" loading={remove.isPending} disabled={busy}
+                onPress={() => { clearActionErrors(); remove.mutate(panel.receipt.id); }} />
+              <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => { clearActionErrors(); setPanel(null); }} />
+            </View>
+          </View>
+        ) : adding ? (
+          <View className="gap-3">
+            {picked ? (
+              <>
+                <View className="gap-1 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+                  <Text className={title} numberOfLines={2}>{picked.name || receiptFileTypes[picked.contentType].label}</Text>
+                  <Text className={detail}>{receiptFileTypes[picked.contentType].label} · {kb(picked.file instanceof ArrayBuffer ? picked.file.byteLength : picked.file.size)}</Text>
+                </View>
+                {picked.thumbnail ? <Image accessible accessibilityLabel="Selected receipt preview" source={{ uri: picked.thumbnail }}
+                  resizeMode="contain" style={{ height: 172, width: '100%' }} /> : null}
+                {receiptTextReader.available && scanTarget && canReadReceiptImage(picked) ? (
+                  <Button label="Read item prices on this device" variant="secondary" disabled={busy} loading={scanning}
+                    onPress={() => { void readSelectedImage(); }} />
+                ) : null}
+                {!offline && receipts.isError ? <ErrorNotice message="Could not verify receipt access." onRetry={() => { void receipts.refetch(); }} /> : null}
+                <Button label="Save receipt" loading={upload.isPending} disabled={busy || !canUpload}
+                  onPress={() => {
+                    if (busy || selecting.current || !canUpload || !readOnline()) return;
+                    clearActionErrors();
+                    void upload.mutateAsync(picked).then(() => upload.reset(), () => {});
+                  }} />
+                <Button label="Choose another file" variant="ghost" disabled={busy}
+                  onPress={() => { clearActionErrors(); setPicked(null); }} />
+              </>
+            ) : (
+              <>
+                <Text className={detail}>JPEG, PNG, or PDF, up to 5 MB per file.</Text>
+                {canCaptureReceipt ? <Button label="Take a photo" disabled={busy} onPress={() => { void choose('camera'); }} /> : null}
+                {Platform.OS !== 'web' ? <Button label="Choose a photo" variant="secondary" disabled={busy} onPress={() => { void choose('photos'); }} /> : null}
+                <Button label="Choose a file" variant="secondary" disabled={busy} onPress={() => { void choose(); }} />
+              </>
+            )}
+            <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => {
+              clearActionErrors(); setPicked(null); setAdding(false);
+            }} />
+          </View>
+        ) : (
+          <View className="gap-3">
+            <Text className={detail}>Receipts are private to the account owner. Saved or shared copies are outside Mintea.</Text>
+            {items.length ? items.map((receipt) => (
+              <View key={receipt.id} className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
+                <View className="flex-row items-start gap-3">
+                  <Ionicons name={receipt.content_type === 'application/pdf' ? 'document-text-outline' : 'image-outline'} size={22} color={colors.textMuted} />
+                  <View className="min-w-0 flex-1 gap-1">
+                    <Text className={title}>{receiptLabel(receipt)}</Text>
+                    {receipt.state === 'available' ? (
+                      <Text className={detail}>{receiptFileTypes[receipt.content_type].label} · {kb(receipt.size_bytes)} · {new Date(receipt.created_at).toLocaleDateString()}</Text>
+                    ) : <Text className={detail}>{receipt.state === 'uploading' ? 'Upload unfinished' : 'Removal pending'}</Text>}
+                  </View>
+                </View>
+                <View className="flex-row flex-wrap gap-2">
+                  {receipt.state === 'available' ? <>
+                    <Button label="Open" variant="secondary" disabled={busy} loading={open.isPending && open.variables?.id === receipt.id}
+                      onPress={() => { clearActionErrors(); open.mutate(receipt); }} />
+                    <Button label="Edit description" variant="ghost" disabled={busy} onPress={() => {
+                      clearActionErrors(); setPanel({ kind: 'description', receipt, description: receipt.description ?? '' });
+                    }} />
+                  </> : null}
+                  <Button label={receipt.state === 'available' ? 'Remove' : 'Finish removal'} variant="ghost" disabled={busy}
+                    onPress={() => { clearActionErrors(); setPanel({ kind: 'remove', receipt }); }} />
+                </View>
+              </View>
+            )) : <Text className={detail}>No receipts attached.</Text>}
+            {canAttach ? <Button label="Add a receipt" disabled={busy} onPress={() => { clearActionErrors(); setAdding(true); }} /> : null}
+          </View>
+        )}
+      {progress ? <Text accessibilityLiveRegion="polite" className={detail}>{progress}</Text> : null}
+      {error ? <ErrorNotice message={error} /> : null}
+    </LedgerActionDialog>
+  );
+}

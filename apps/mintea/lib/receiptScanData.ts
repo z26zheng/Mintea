@@ -1,0 +1,77 @@
+import { MAX_RECEIPT_PASTE_CHARS, MAX_RECEIPT_PASTE_LINES, receiptFileSizeLimit } from '@mintea/core';
+import { receiptFormat } from './filePolicy';
+
+export type ReceiptScanImage = { file: Blob | ArrayBuffer; contentType: string };
+export type NativeReceiptText = {
+  available: boolean;
+  recognize(bytes: Uint8Array): Promise<unknown>;
+};
+
+type Line = { text: string; x: number; y: number; width: number; height: number };
+
+const maxRegions = 300;
+const unavailable = 'On-device picture reading is unavailable in this build.';
+const scanFailed = 'Could not read item prices. Try a clearer picture or enter the prices yourself.';
+
+function position(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= -0.1 && value <= 1.1;
+}
+
+function length(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1.2;
+}
+
+function readLine(region: unknown): Line {
+  if (!region || typeof region !== 'object') throw new Error(scanFailed);
+  const { text, x, y, width, height } = region as Record<string, unknown>;
+  if (typeof text !== 'string' || text.length > MAX_RECEIPT_PASTE_CHARS || !position(x) || !position(y) ||
+    !length(width) || !length(height)) throw new Error(scanFailed);
+  return { text: text.replace(/\s+/gu, ' ').trim(), x, y, width, height };
+}
+
+function overlapsRow(line: Line, anchor: Line) {
+  const overlap = Math.min(line.y + line.height, anchor.y + anchor.height) - Math.max(line.y, anchor.y);
+  const distance = Math.abs(line.y + line.height / 2 - anchor.y - anchor.height / 2);
+  return overlap >= Math.min(line.height, anchor.height) * 0.55 && distance <= Math.max(line.height, anchor.height) * 0.45;
+}
+
+/** Rejoin left-hand labels and right-hand prices without inventing or correcting amounts. */
+export function receiptTextFromRegions(input: unknown): string {
+  if (!Array.isArray(input) || input.length > maxRegions) throw new Error(scanFailed);
+  const regions = input.map(readLine).filter(({ text }) => text).sort((a, b) => a.y - b.y || a.x - b.x);
+  const rows: Line[][] = [];
+  for (const line of regions) {
+    const row = rows.findLast(([anchor]) => overlapsRow(line, anchor!));
+    if (row) row.push(line);
+    else rows.push([line]);
+  }
+  const text = rows.map((row) => row.sort((a, b) => a.x - b.x).map((line) => line.text).join(' ')).join('\n');
+  if (!text || rows.length > MAX_RECEIPT_PASTE_LINES || text.length > MAX_RECEIPT_PASTE_CHARS) throw new Error(scanFailed);
+  return text;
+}
+
+export function canReadReceiptImage(image: ReceiptScanImage): boolean {
+  return image.file instanceof ArrayBuffer && image.file.byteLength > 0 && image.file.byteLength <= receiptFileSizeLimit &&
+    (image.contentType === 'image/jpeg' || image.contentType === 'image/png');
+}
+
+export function createReceiptTextReader(native: NativeReceiptText | null) {
+  const available = native?.available === true;
+
+  async function read(image: ReceiptScanImage): Promise<string> {
+    if (!available || !native) throw new Error(unavailable);
+    if (!canReadReceiptImage(image) || !(image.file instanceof ArrayBuffer)) {
+      throw new Error('Choose a JPEG or PNG receipt up to 5 MB.');
+    }
+    try {
+      const bytes = new Uint8Array(image.file);
+      if (receiptFormat(bytes, image.contentType) !== image.contentType) throw new Error(scanFailed);
+      // The local module accepts bytes, never a URI, and never uses an upload client.
+      return receiptTextFromRegions(await native.recognize(bytes));
+    } catch {
+      throw new Error(scanFailed);
+    }
+  }
+
+  return { available, read };
+}

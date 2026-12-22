@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -23,6 +23,7 @@ import {
 
 import { useClient } from '../lib/auth';
 import { useTheme } from '../lib/theme';
+import { PickerModal, usePickerReturnFocus } from './PickerModal';
 
 /**
  * Chooses which tags a transaction carries, and creates new ones inline.
@@ -36,23 +37,29 @@ export function TagPicker({
   selected,
   onChange,
   onClose,
+  draftTags,
+  onStageTag,
 }: {
   visible: boolean;
   selected: string[];
   onChange: (next: string[]) => void;
   onClose: () => void;
+  draftTags?: TagRow[];
+  onStageTag?: (name: string) => string;
 }) {
   const client = useClient();
+  const restoreFocus = usePickerReturnFocus(visible);
   const queryClient = useQueryClient();
   const { colors } = useTheme();
 
   const tags = useQuery({ ...tagsQuery(client), enabled: visible });
-  const profile = useQuery({ ...profileQuery(client), enabled: visible });
+  const profile = useQuery({ ...profileQuery(client), enabled: visible && !onStageTag });
 
   const [search, setSearch] = useState('');
+  const searchInput = useRef<TextInput>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const all = useMemo(() => tags.data ?? [], [tags.data]);
+  const all = useMemo(() => [...(tags.data ?? []), ...(draftTags ?? [])], [tags.data, draftTags]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
   const matching = useMemo(() => {
@@ -97,13 +104,16 @@ export function TagPicker({
   };
 
   return (
-    <Modal
+    <PickerModal
+      surface="bg-ink-50 dark:bg-ink-950"
+      aria-label="Tags"
       visible={visible}
       animationType="slide"
       transparent={false}
       onRequestClose={onClose}
+      onDismiss={restoreFocus}
     >
-      <View className="flex-1 bg-ink-50 dark:bg-ink-950">
+      <View accessibilityViewIsModal className="flex-1 bg-ink-50 dark:bg-ink-950">
         <View className="flex-row items-center justify-between px-4 h-14 border-b border-ink-200 dark:border-ink-800">
           <Pressable
             onPress={() => onChange([])}
@@ -122,7 +132,7 @@ export function TagPicker({
             </Text>
           </Pressable>
 
-          <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
+          <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
             Tags
           </Text>
 
@@ -138,6 +148,7 @@ export function TagPicker({
             <View className="flex-row items-center bg-white dark:bg-ink-900 border border-ink-300 dark:border-ink-700 rounded-xl h-11 px-3 gap-2">
               <Ionicons name="search" size={18} color={colors.textMuted} />
               <TextInput
+                ref={searchInput}
                 value={search}
                 onChangeText={(value) => {
                   setSearch(value);
@@ -152,7 +163,10 @@ export function TagPicker({
               />
               {search ? (
                 <Pressable
-                  onPress={() => setSearch('')}
+                  onPress={() => {
+                    setSearch('');
+                    if (Platform.OS === 'web') searchInput.current?.focus();
+                  }}
                   hitSlop={8}
                   accessibilityRole="button"
                   accessibilityLabel="Clear search"
@@ -188,7 +202,12 @@ export function TagPicker({
             >
               {canCreate ? (
                 <Pressable
-                  onPress={() => create.mutate()}
+                  onPress={() => {
+                    if (onStageTag && normalized) {
+                      onChange([...selected, onStageTag(normalized)]);
+                      setSearch('');
+                    } else create.mutate();
+                  }}
                   disabled={create.isPending}
                   accessibilityRole="button"
                   className="flex-row items-center gap-3 px-4 py-3.5 active:bg-ink-100 dark:active:bg-ink-800"
@@ -255,6 +274,6 @@ export function TagPicker({
           )}
         </View>
       </View>
-    </Modal>
+    </PickerModal>
   );
 }

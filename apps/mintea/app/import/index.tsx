@@ -1,574 +1,734 @@
-import { useMemo, useState } from "react";
-import { Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ionicons } from "@expo/vector-icons";
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  accountsQuery,
-  buildImportRows,
-  detectColumns,
-  fetchImportMatchCandidates,
-  formatMoney,
-  importTransactions,
-  parseCsv,
-  planImport,
-  profileQuery,
-  rowDateRange,
-  type DateOrder,
-  type ImportPlan,
-  type ParseResult,
-} from "@mintea/core";
+  accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
+  fetchActiveAccountsForExport, fetchProfile, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
+  manualActivityAccounts, profileQuery, sumImportAmounts,
+  type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
+  type CsvSourceAccount, type DateOrder, type ImportPlan,
+  type MinteaClient,
+  type ParsedRow, type RowProblem,
+} from '@mintea/core';
 
-import { useClient } from "../../lib/auth";
-import { useBreakpoint } from "../../lib/breakpoints";
-import { useDismiss } from "../../lib/useDismiss";
-import { useTheme } from "../../lib/theme";
-import {
-  Badge,
-  Button,
-  Card,
-  Divider,
-  ErrorNotice,
-  IconBadge,
-  ModalHeader,
-  Screen,
-} from "../../components/ui";
-import { RequireAuth } from "../../components/RequireAuth";
+import { AccountPicker } from '../../components/AccountPicker';
+import { CsvColumnMapping } from '../../components/CsvColumnMapping';
+import { CsvImportChecklist } from '../../components/CsvImportChecklist';
+import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
+import { CsvSourceAccountPicker, csvSourceAccountLabel } from '../../components/CsvSourceAccountPicker';
+import { RequireAuth } from '../../components/RequireAuth';
+import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
+import { useAuth } from '../../lib/auth';
+import { csvImportDestinationIdentity, csvImportOutcome, type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress } from '../../lib/csvImportChecklist';
+import { useDismiss } from '../../lib/useDismiss';
+import { useReportingDate } from '../../lib/useReportingDate';
+import { canPickCsvFiles, pickCsvFile } from '../../lib/pickCsvFile';
 
-const DATE_ORDERS: Array<{ value: DateOrder; label: string }> = [
-  { value: "mdy", label: "Month / Day" },
-  { value: "dmy", label: "Day / Month" },
-  { value: "iso", label: "Year-Month-Day" },
+const dateOrders: Array<{ value: DateOrder; label: string }> = [
+  { value: 'mdy', label: 'Month / Day' },
+  { value: 'dmy', label: 'Day / Month' },
+  { value: 'iso', label: 'Year / Month / Day' },
 ];
+const amountSigns: Array<{ value: AmountSign; label: string }> = [
+  { value: 'positive-inflow', label: 'Deposits positive' },
+  { value: 'positive-outflow', label: 'Withdrawals positive' },
+];
+const amountFormats: Array<{ value: CsvAmountFormat; label: string }> = [
+  { value: 'decimal-point', label: 'Period (1.23)' },
+  { value: 'decimal-comma', label: 'Comma (1,23)' },
+];
+const detailText = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
-function StepTitle({
-  number,
-  title,
-  description,
-  complete = false,
-}: {
-  number: number;
-  title: string;
-  description: string;
-  complete?: boolean;
-}) {
+function SectionHeading({ title, detail }: { title: string; detail?: string }) {
   return (
-    <View className="flex-row items-start gap-3">
-      <View
-        className={`h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-          complete ? "bg-mint-600" : "bg-ink-100 dark:bg-ink-800"
-        }`}
-      >
-        <Text
-          className={`text-sm font-bold ${
-            complete ? "text-white" : "text-ink-600 dark:text-ink-300"
-          }`}
-        >
-          {complete ? "✓" : number}
-        </Text>
-      </View>
-      <View className="min-w-0 flex-1">
-        <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-          {title}
-        </Text>
-        <Text className="mt-0.5 text-sm leading-5 text-ink-500 dark:text-ink-400">
-          {description}
-        </Text>
-      </View>
+    <View>
+      <Text accessibilityRole="header" className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+        {title}
+      </Text>
+      {detail ? <Text className={`mt-1 ${detailText}`}>{detail}</Text> : null}
     </View>
   );
 }
 
+type SourceFile = ReturnType<typeof parseTransactionCsvFile> & { name: string; revision: number };
+type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput };
+type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number };
+type PostedImport = { count: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
+
 function Import() {
-  const client = useClient();
+  const { client, session } = useAuth();
+  const profile = useQuery({ ...profileQuery(client), enabled: !!session });
+  const today = useReportingDate(profile.data?.timezone ?? 'UTC');
+  const readerId = session?.user.id;
+  const householdId = profile.data?.id === readerId ? profile.data?.household_id : undefined;
+  const dismiss = useDismiss('/(tabs)/settings');
+  if (!readerId || !householdId || profile.isError) return (
+    <Screen scroll maxWidth="5xl">
+      <ModalHeader title="Import transactions" onClose={dismiss} />
+      <View className="px-4 py-5 md:px-7">
+        {profile.isError || profile.isPaused ? <ErrorNotice message="Could not verify your household for this import." onRetry={() => profile.refetch()} />
+          : <Text className={detailText}>Checking your household…</Text>}
+      </View>
+    </Screen>
+  );
+  return <ImportWorkflow key={JSON.stringify([readerId, householdId])} client={client} readerId={readerId} householdId={householdId}
+    profilePaused={profile.isPaused} today={today} />;
+}
+
+function ImportWorkflow({ client, readerId, householdId, today, profilePaused }: {
+  client: MinteaClient; readerId: string; householdId: string; today: string; profilePaused: boolean;
+}) {
+  const router = useRouter();
+  const dismiss = useDismiss('/(tabs)/settings');
   const queryClient = useQueryClient();
-  const dismiss = useDismiss("/(tabs)/settings");
-  const { isLarge } = useBreakpoint();
-  const { colors } = useTheme();
-
-  const profile = useQuery(profileQuery(client));
-  const accounts = useQuery(accountsQuery(client));
-
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [grid, setGrid] = useState<string[][] | null>(null);
+  const accounts = useQuery({ ...accountsQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
+  const [source, setSource] = useState<SourceFile | null>(null);
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [pickingAccount, setPickingAccount] = useState(false);
+  const [pickingSource, setPickingSource] = useState(false);
+  const [sourceValue, setSourceValue] = useState<string>();
+  const [confirmedSingleAccount, setConfirmedSingleAccount] = useState(false);
+  const [choosingFile, setChoosingFile] = useState(false);
   const [dateOrder, setDateOrder] = useState<DateOrder | null>(null);
-  const [plan, setPlan] = useState<ImportPlan | null>(null);
+  const [amountSign, setAmountSign] = useState<AmountSign | null>(null);
+  const [amountFormat, setAmountFormat] = useState<CsvAmountFormat | null>(null);
+  const [columns, setColumns] = useState<ColumnMapping>({});
+  const [showColumns, setShowColumns] = useState(false);
+  const [review, setReview] = useState<ImportReview | null>(null);
+  const [overrides, setOverrides] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<PostedImport | null>(null);
+  const [mappings, setMappings] = useState<ReadonlyMap<string, CsvSourceProgress>>(() => new Map());
+  const [acknowledgedOverlap, setAcknowledgedOverlap] = useState<string | null>(null);
+  const [reviewRevision, setReviewRevision] = useState(0);
+  const activeRequest = useRef(false);
+  const fileRevision = useRef(0);
 
-  const parsed = useMemo<ParseResult | null>(() => {
-    if (!grid || grid.length === 0) return null;
-    return buildImportRows(grid, detectColumns(grid[0]!), {
-      ...(dateOrder ? { dateOrder } : {}),
+  const destinations = useMemo(() => {
+    const result = manualActivityAccounts(accounts.data ?? [], householdId, readerId);
+    result.eligible.sort((a, b) => Number(b.is_manual) - Number(a.is_manual) || a.name.localeCompare(b.name));
+    return result;
+  }, [accounts.data, householdId, readerId]);
+  const importable = destinations.eligible;
+  const selected = importable.find((account) => account.id === accountId);
+  const currency = selected?.currency;
+  const header = source?.grid[0];
+  const detected = useMemo(() => detectColumns(header ?? []), [header]);
+  const sourceAccounts = useMemo(() => source ? csvSourceAccounts(source.grid, columns) : null, [source, columns]);
+  const soleSource = defaultCsvSourceAccount(sourceAccounts);
+  const resolvedSourceValue = sourceValue ?? soleSource;
+  const selectedSource = sourceAccounts?.groups.find(({ value }) => value === resolvedSourceValue);
+  const multiSource = (sourceAccounts?.groups.length ?? 0) > 1;
+  const sourceConfirmed = sourceAccounts ? Boolean(selectedSource && !selectedSource.ambiguous) : confirmedSingleAccount;
+  const columnError = source ? importColumnProblem(columns, header) : null;
+  const fromMintea = header ? isMinteaTransactionExport(header) : false;
+  const needsSign = columns.amount !== undefined && !fromMintea &&
+    (!amountSign || (amountSign === 'direction-column' && columns.direction === undefined));
+  const destinationIdentity = selected ? csvImportDestinationIdentity(selected) : undefined;
+  const reviewKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, resolvedSourceValue, confirmedSingleAccount,
+    columns, dateOrder, amountSign, amountFormat]);
+  const activeReview = review?.key === reviewKey ? review : null;
+  const plan = activeReview?.plan ?? null;
+  const approvedRows = useMemo(() => {
+    if (!plan) return [];
+    const chosen = new Set(overrides);
+    return [...plan.toImport, ...plan.possibleMatches.filter(({ line }) => chosen.has(line))]
+      .sort((a, b) => a.line - b.line);
+  }, [plan, overrides]);
+  const parsed = useMemo(() => source && !columnError && sourceConfirmed ? buildImportRows(source.grid, columns, {
+    lines: source.lines,
+    requireSourceAccount: true, sourceAccountValue: resolvedSourceValue,
+    dateOrder: dateOrder ?? undefined, amountSign: amountSign ?? undefined, amountFormat: amountFormat ?? undefined,
+    currency,
+  }) : null, [columnError, columns, currency, dateOrder, amountSign, amountFormat, source, sourceConfirmed, resolvedSourceValue]);
+  const limitExceeded = (parsed?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
+  const formatConfirmed = parsed && !parsed.dateOrderAssumed && !parsed.amountFormatAssumed && !needsSign;
+  const overlappingSources = selected ? [...mappings].flatMap(([sourceKey, progress]) =>
+    sourceKey !== resolvedSourceValue && progress.destination.id === selected.id ? [sourceKey] : []) : [];
+  const overlapKey = overlappingSources.length ? JSON.stringify([reviewKey, overlappingSources.sort()]) : null;
+  const canPreview = !profilePaused && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
+    formatConfirmed && !limitExceeded && (!overlapKey || overlapKey === acknowledgedOverlap);
+  const previousDestination = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue)?.destination;
+  const reusableDestination = previousDestination && !selected ? importable.find((account) =>
+    csvImportDestinationIdentity(account) === previousDestination.identity) : undefined;
+
+  useEffect(() => {
+    if (review && review.key !== reviewKey) {
+      setReview(null);
+      setOverrides([]);
+    }
+  }, [review, reviewKey]);
+  useEffect(() => {
+    if (!accounts.isSuccess || accounts.isFetching || accounts.isPaused) return;
+    const identities = new Set(importable.map(csvImportDestinationIdentity));
+    setDone((current) => current && !identities.has(current.scope.destination.identity) ? null : current);
+    setMappings((current) => {
+      const invalid = [...current].filter(([, progress]) => progress.outcome && !identities.has(progress.destination.identity));
+      if (!invalid.length) return current;
+      const next = new Map(current);
+      for (const [key, { destination }] of invalid) next.set(key, { destination });
+      return next;
     });
-  }, [grid, dateOrder]);
+  }, [accounts.isSuccess, accounts.isFetching, accounts.isPaused, importable]);
 
-  // Manual accounts first: importing into a Plaid-fed account is legitimate
-  // but far more likely to double up, so it should not be the easy default.
-  const importable = useMemo(
-    () =>
-      [...(accounts.data ?? [])].sort(
-        (a, b) => Number(b.is_manual) - Number(a.is_manual),
-      ),
-    [accounts.data],
-  );
-  const selectedAccount = importable.find(
-    (account) => account.id === accountId,
-  );
+  const run = useMutation({
+    mutationFn: async ({ input, approval, scope }: { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval }) => {
+      const [reader, [destination]] = await Promise.all([fetchProfile(client), fetchActiveAccountsForExport(client, input.accountId)]);
+      if (reader.id !== readerId || reader.household_id !== householdId || !destination ||
+          !manualActivityAccounts([destination], householdId, readerId).eligible.length ||
+          csvImportDestinationIdentity(destination) !== scope.destination.identity) {
+        throw new Error('The destination or your household access changed. Choose the account and review the import again.');
+      }
+      return prepareCsvImport(client, input, approval);
+    },
+    onSuccess: async (result, { input, scope, approval }) => {
+      if (result.changed) {
+        recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
+        setReview({ plan: result.plan, key: scope.key, input });
+        setOverrides([]);
+        setReviewRevision((revision) => revision + 1);
+        setError('The ledger changed since your preview. Review the updated rows before importing again.');
+        await queryClient.invalidateQueries();
+      } else if (approval) {
+        const lines = new Set(approval.approved);
+        const outcome = csvImportOutcome(result.plan, scope.skipped, { approval, imported: result.imported });
+        recordMapping(scope.sourceKey, scope.destination, outcome);
+        const totals = result.imported === lines.size ? sumImportAmounts(input.rows.filter(({ line }) => lines.has(line))) : null;
+        setDone({ count: result.imported, currency: input.currency, scope, totals, outcome });
+        setReview(null);
+        await queryClient.invalidateQueries();
+      } else {
+        recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
+        setDone(null);
+        setOverrides([]);
+        setReview({ plan: result.plan, key: scope.key, input });
+        setReviewRevision((revision) => revision + 1);
+      }
+    },
+    onError: (caught, { approval, scope }) => {
+      recordMapping(scope.sourceKey, scope.destination);
+      setError(!approval ? caught.message : `${caught.message} Preview again before retrying.`);
+      if (approval) {
+        setReview(null);
+        setOverrides([]);
+      }
+    },
+    onSettled: () => { activeRequest.current = false; },
+    gcTime: 0,
+  });
+  const busy = choosingFile || run.isPending;
 
-  const pickFile = () => {
+  function recordMapping(sourceKey: string | undefined, destination: CsvImportDestination, outcome?: CsvImportOutcome) {
+    if (sourceKey !== undefined) setMappings((current) => new Map(current).set(sourceKey, { destination, outcome }));
+  }
+
+  function invalidateCurrentOutcome() {
+    if (previousDestination) recordMapping(resolvedSourceValue, previousDestination);
+  }
+
+  function selectDestination(account: AccountRow) {
+    if (activeRequest.current) return;
+    const destination = { id: account.id, name: account.name, currency: account.currency, identity: csvImportDestinationIdentity(account) };
+    if (previousDestination?.identity !== destination.identity) recordMapping(resolvedSourceValue, destination);
+    setAccountId(account.id);
+    resetPreview();
+  }
+
+  function resetPreview() {
+    run.reset();
+    setReview(null);
+    setOverrides([]);
     setError(null);
     setDone(null);
-    setPlan(null);
+    setReviewRevision((revision) => revision + 1);
+  }
 
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".csv,text/csv";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      try {
-        const text = await file.text();
-        setFileName(file.name);
-        setGrid(parseCsv(text));
-        setDateOrder(null);
-      } catch {
-        setError("Could not read that file");
-      }
-    };
-    input.click();
-  };
+  function selectSource(group: CsvSourceAccount) {
+    setPickingSource(false);
+    if (activeRequest.current || group.ambiguous || group.value === resolvedSourceValue) return;
+    if (multiSource || resolvedSourceValue !== undefined) setAccountId(null);
+    setSourceValue(group.value);
+    setDateOrder(null);
+    setAmountSign(null);
+    setAmountFormat(null);
+    resetPreview();
+  }
 
-  const check = useMutation({
-    mutationFn: async () => {
-      if (!parsed || !accountId)
-        throw new Error("Choose a file and an account");
-      const range = rowDateRange(parsed.rows);
-      if (!range) throw new Error("Nothing in this file could be read");
+  function changeColumns(mapping: ColumnMapping) {
+    if (activeRequest.current) return;
+    if (mapping.sourceAccount !== columns.sourceAccount) {
+      setSourceValue(undefined);
+      setConfirmedSingleAccount(false);
+      setAccountId(null);
+      setMappings(new Map());
+    } else {
+      setMappings((current) => new Map([...current].map(([key, { destination }]) => [key, { destination }])));
+    }
+    setColumns(mapping);
+    setDateOrder(null);
+    setAmountSign(null);
+    setAmountFormat(null);
+    resetPreview();
+  }
 
-      const existing = await fetchImportMatchCandidates(
-        client,
-        accountId,
-        range,
-      );
-      return planImport(parsed.rows, existing);
-    },
-    onSuccess: setPlan,
-    onError: (caught) =>
-      setError(
-        caught instanceof Error ? caught.message : "Could not check the file",
-      ),
-  });
+  function anotherSource() {
+    setPickingSource(true);
+  }
 
-  const commit = useMutation({
-    mutationFn: async () => {
-      if (!plan || !accountId || !profile.data)
-        throw new Error("Nothing to import");
-      return importTransactions(client, {
-        householdId: profile.data.household_id,
-        accountId,
-        currency: profile.data.currency,
-        rows: plan.toImport,
-      });
-    },
-    onSuccess: async (count: number) => {
-      setDone(`Imported ${count} transaction${count === 1 ? "" : "s"}.`);
-      setPlan(null);
-      setGrid(null);
-      setFileName(null);
-      await queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : "Could not import"),
-  });
+  async function chooseFile() {
+    if (activeRequest.current) return;
+    activeRequest.current = true;
+    setChoosingFile(true);
+    try {
+      const picked = await pickCsvFile();
+      if (!picked) return;
+      const file = parseTransactionCsvFile(picked.text);
+      if (file.grid.length < 2) throw new Error('The file needs a header and at least one transaction.');
+      const matched = detectColumns(file.grid[0]!);
+      fileRevision.current += 1;
+      setSource({ name: picked.name, revision: fileRevision.current, ...file });
+      setColumns(matched);
+      setShowColumns(!!importColumnProblem(matched, file.grid[0]));
+      if (source) setAccountId(null);
+      setSourceValue(undefined);
+      setConfirmedSingleAccount(false);
+      setMappings(new Map());
+      setAcknowledgedOverlap(null);
+      setDateOrder(null);
+      setAmountSign(null);
+      setAmountFormat(null);
+      resetPreview();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not open the CSV.');
+    } finally {
+      activeRequest.current = false;
+      setChoosingFile(false);
+    }
+  }
 
-  if (Platform.OS !== "web") {
-    return (
-      <Screen maxWidth="5xl">
-        <ModalHeader
-          title="Import transactions"
-          subtitle="Bring bank history into Mintea"
-          onClose={dismiss}
-        />
-        <Card className="m-4 flex-row items-start gap-3 p-4">
-          <IconBadge name="desktop-outline" tone="neutral" />
-          <View className="min-w-0 flex-1">
-            <Text className="font-semibold text-ink-900 dark:text-ink-50">
-              Continue on the web
-            </Text>
-            <Text className="mt-1 text-sm leading-5 text-ink-600 dark:text-ink-300">
-              CSV importing is only available in the web app right now.
-            </Text>
-          </View>
-        </Card>
-      </Screen>
-    );
+  function submit(commit: boolean) {
+    if (activeRequest.current || !selected || !parsed || !canPreview || (commit && (!activeReview || !approvedRows.length))) return;
+    activeRequest.current = true;
+    setError(null);
+    run.mutate({
+      input: commit && activeReview ? activeReview.input : { accountId: selected.id, currency: selected.currency, rows: parsed.rows },
+      scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
+        identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
+        sourceName: selectedSource ? csvSourceAccountLabel(selectedSource) : undefined, skipped: parsed.problems.length },
+      ...(commit && plan ? { approval: {
+        approved: approvedRows.map(({ line }) => line),
+        reviewedPossible: plan.possibleMatches.map(({ line }) => line).sort((a, b) => a - b),
+        reviewedPending: plan.pendingMatches.map(({ line }) => line).sort((a, b) => a - b),
+        overrides,
+      } } : {}),
+    });
   }
 
   return (
-    <Screen maxWidth="5xl">
-      <ModalHeader
-        title="Import transactions"
-        subtitle="Bring bank history into Mintea"
-        onClose={dismiss}
-      />
-
-      <ScrollView
-        contentContainerClassName="p-4 pb-16"
-        showsVerticalScrollIndicator={false}
-      >
-        {error ? <ErrorNotice message={error} /> : null}
-
-        {done ? (
-          <Card className="mb-4 flex-row items-start gap-3 border-mint-300 bg-mint-50 p-4 dark:border-mint-800 dark:bg-mint-950/40">
-            <Ionicons name="checkmark-circle" size={22} color={colors.accent} />
-            <View className="min-w-0 flex-1">
-              <Text
-                accessibilityLiveRegion="polite"
-                className="font-semibold text-mint-900 dark:text-mint-100"
-              >
-                {done}
-              </Text>
-              <Text className="mt-1 text-sm leading-5 text-mint-800 dark:text-mint-200">
-                Imported transactions are ready for review, just like new bank
-                activity.
-              </Text>
-            </View>
-          </Card>
-        ) : null}
-
-        <View className={`gap-4 ${isLarge ? "flex-row items-start" : ""}`}>
-          <View className={isLarge ? "w-[310px] shrink-0 gap-4" : "gap-4"}>
-            <Card className="overflow-hidden">
-              <View className="h-1 bg-mint-500" />
-              <View className="p-4">
-                <IconBadge name="cloud-upload-outline" size={44} />
-                <Text className="mt-4 text-lg font-semibold text-ink-900 dark:text-ink-50">
-                  Bring your history with confidence
-                </Text>
-                <Text className="mt-1 text-sm leading-5 text-ink-500 dark:text-ink-400">
-                  Mintea reads the file first, checks the destination account,
-                  and shows exactly what will be added before anything changes.
-                </Text>
-                <View className="mt-4 flex-row flex-wrap gap-2">
-                  <Badge label="CSV only" tone="neutral" />
-                  <Badge label="Duplicate check" tone="accent" />
-                  <Badge label="Reviewable" tone="neutral" />
-                </View>
+    <Screen scroll maxWidth="5xl">
+      <ModalHeader title="Import transactions" onClose={dismiss} />
+      {canPickCsvFiles ? (
+        <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
+          {error ? <ErrorNotice message={error} /> : null}
+          {multiSource && sourceAccounts ? (
+            <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings}
+              accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={sourceAccounts.unassigned}
+              selected={resolvedSourceValue} onSelect={selectSource} busy={busy} />
+          ) : null}
+          {done ? (
+            <Card className="gap-4 p-5">
+              <IconBadge name="checkmark-outline" size={42} />
+              <View accessibilityLiveRegion="polite">
+                <SectionHeading title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
+                  detail={`${done.scope.sourceName ? `${done.scope.sourceName} imported into` : 'Imported into'} ${done.scope.destination.name}. New transactions are marked for review.`} />
               </View>
-            </Card>
-
-            <Card className="p-4">
-              <View className="flex-row items-start gap-3">
-                <IconBadge
-                  name="shield-checkmark-outline"
-                  size={38}
-                  tone="neutral"
-                />
-                <View className="min-w-0 flex-1">
-                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-                    Safer destination
-                  </Text>
-                  <Text className="mt-1 text-xs leading-4 text-ink-500 dark:text-ink-400">
-                    Manual accounts appear first. Importing into a connected
-                    account works, but deserves a closer duplicate review.
-                  </Text>
-                </View>
-              </View>
-            </Card>
-          </View>
-
-          <View className={isLarge ? "min-w-0 flex-1 gap-4" : "gap-4"}>
-            <Card className="p-4">
-              <StepTitle
-                number={1}
-                title="Choose a CSV file"
-                description="Use the download from your bank or another finance app."
-                complete={Boolean(parsed)}
-              />
-              {fileName && parsed ? (
-                <View className="mt-4 flex-row items-center gap-3 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-                  <IconBadge
-                    name="document-text-outline"
-                    size={36}
-                    tone="neutral"
-                  />
-                  <View className="min-w-0 flex-1">
-                    <Text
-                      numberOfLines={1}
-                      className="text-sm font-semibold text-ink-900 dark:text-ink-50"
-                    >
-                      {fileName}
-                    </Text>
-                    <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                      {parsed.rows.length.toLocaleString()} readable row
-                      {parsed.rows.length === 1 ? "" : "s"}
-                      {parsed.problems.length
-                        ? ` · ${parsed.problems.length.toLocaleString()} skipped`
-                        : ""}
-                    </Text>
-                  </View>
-                </View>
+              {done.totals ? <ImportTotals currency={done.currency} amounts={done.totals} /> :
+                <ErrorNotice message="The import did not confirm all reviewed rows. Preview this source again to see what remains." />}
+              {done.outcome.pendingBank ? (
+                <Text className={detailText}>
+                  {done.outcome.pendingBank.toLocaleString()} {done.outcome.pendingBank === 1 ? 'row is' : 'rows are'} deferred
+                  until the bank activity posts or the waiting period shown in the preview has passed.
+                </Text>
               ) : null}
-              <Button
-                label={fileName ? "Choose a different file" : "Choose CSV file"}
-                variant={fileName ? "secondary" : "primary"}
-                onPress={pickFile}
-                className="mt-4"
-              />
-              <Text className="mt-3 text-xs leading-4 text-ink-400 dark:text-ink-500">
-                Expected columns include a date, description, and amount. Your
-                file stays in this browser until you confirm the import.
-              </Text>
+              {done.outcome.possible || done.outcome.skipped ? <Text className={detailText}>
+                {done.outcome.possible ? `${done.outcome.possible.toLocaleString()} possible matches still excluded. ` : ''}
+                {done.outcome.skipped ? `${done.outcome.skipped.toLocaleString()} unreadable or ineligible rows skipped.` : ''}
+              </Text> : null}
+              <View className="flex-row flex-wrap gap-2">
+                <Button label="Done" onPress={dismiss} />
+                {!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0 ? <Button label="Preview again" variant="secondary"
+                  onPress={() => submit(false)} loading={run.isPending} disabled={!canPreview || busy} /> : null}
+                {multiSource ? (
+                  <Button label="Choose another account from this file" variant="secondary" onPress={anotherSource} disabled={busy} />
+                ) : null}
+                <Button label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} />
+              </View>
             </Card>
-
-            {parsed ? (
-              <>
-                <Card className="overflow-hidden">
-                  <View className="p-4">
-                    <StepTitle
-                      number={2}
-                      title="Choose the destination account"
-                      description="Every imported row will belong to this account."
-                      complete={Boolean(selectedAccount)}
-                    />
+          ) : (
+            <>
+              <View className="gap-4 lg:flex-row lg:items-start">
+                <Card className="min-w-0 flex-1 gap-4 p-5">
+                  <View className="flex-row items-start gap-3">
+                    <IconBadge name="document-text-outline" size={38} />
+                    <View className="min-w-0 flex-1">
+                      <SectionHeading title="Statement CSV" detail={source?.name ?? 'Include a date, description, and a signed amount or separate debit and credit columns.'} />
+                    </View>
                   </View>
-                  <Divider />
-                  <View accessibilityRole="radiogroup">
-                    {importable.map((account, index) => {
-                      const selected = accountId === account.id;
-                      return (
-                        <View key={account.id}>
-                          {index > 0 ? <Divider /> : null}
-                          <Pressable
-                            onPress={() => {
-                              setAccountId(account.id);
-                              setPlan(null);
-                            }}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: selected }}
-                            aria-checked={selected}
-                            className={`min-h-14 flex-row items-center gap-3 px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${
-                              selected
-                                ? "bg-mint-50 dark:bg-mint-950/50"
-                                : "hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800/70"
-                            }`}
-                          >
-                            <View
-                              className={`h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
-                                selected
-                                  ? "border-mint-600 dark:border-mint-400"
-                                  : "border-ink-300 dark:border-ink-600"
-                              }`}
-                            >
-                              {selected ? (
-                                <View className="h-2.5 w-2.5 rounded-full bg-mint-600 dark:bg-mint-400" />
-                              ) : null}
-                            </View>
-                            <View className="min-w-0 flex-1">
-                              <Text
-                                numberOfLines={1}
-                                className={`text-base ${
-                                  selected
-                                    ? "font-semibold text-mint-700 dark:text-mint-300"
-                                    : "text-ink-900 dark:text-ink-50"
-                                }`}
-                              >
-                                {account.name}
-                              </Text>
-                              <Text className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">
-                                {account.is_manual
-                                  ? "Manual account · preferred for imported history"
-                                  : "Bank connected · review matches carefully"}
-                              </Text>
-                            </View>
-                            {account.is_manual ? (
-                              <Badge label="Manual" tone="neutral" />
-                            ) : (
-                              <Ionicons
-                                name="link-outline"
-                                size={18}
-                                color={colors.textMuted}
-                              />
-                            )}
-                          </Pressable>
-                        </View>
-                      );
-                    })}
-                  </View>
+                  <Button label={source ? 'Choose another file' : 'Choose CSV file'} variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={run.isPending} />
                 </Card>
-
-                {parsed.dateOrderAssumed ? (
-                  <Card className="border-amber-300 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
-                    <View className="flex-row items-start gap-3">
-                      <IconBadge
-                        name="calendar-outline"
-                        size={38}
-                        tone="warning"
-                      />
-                      <View className="min-w-0 flex-1">
-                        <Text className="text-sm font-semibold text-amber-900 dark:text-amber-100">
-                          Confirm the date order
-                        </Text>
-                        <Text className="mt-1 text-sm leading-5 text-amber-800 dark:text-amber-300">
-                          Dates such as 03/04 can mean March 4 or April 3. Pick
-                          the format your bank uses.
-                        </Text>
-                      </View>
-                    </View>
-                    <View
-                      accessibilityRole="radiogroup"
-                      className="mt-4 flex-row flex-wrap gap-2"
-                    >
-                      {DATE_ORDERS.map((option) => {
-                        const selected =
-                          (dateOrder ?? parsed.dateOrder) === option.value;
-                        return (
-                          <Pressable
-                            key={option.value}
-                            onPress={() => {
-                              setDateOrder(option.value);
-                              setPlan(null);
-                            }}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: selected }}
-                            aria-checked={selected}
-                            className={`min-h-10 items-center justify-center rounded-xl border px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                              selected
-                                ? "border-mint-600 bg-mint-600"
-                                : "border-amber-300 bg-white/70 hover:bg-white dark:border-amber-800 dark:bg-amber-950/20"
-                            }`}
-                          >
-                            <Text
-                              className={`text-sm font-medium ${
-                                selected
-                                  ? "text-white"
-                                  : "text-amber-900 dark:text-amber-200"
-                              }`}
-                            >
-                              {option.label}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </Card>
-                ) : null}
-
-                <Card className="p-4">
-                  <StepTitle
-                    number={3}
-                    title="Check what Mintea found"
-                    description="Unreadable rows are skipped; possible duplicates are compared only inside the selected account."
-                    complete={Boolean(plan)}
-                  />
-                  <View className="mt-4 flex-row gap-2">
-                    <View className="min-w-0 flex-1 rounded-xl bg-mint-50 px-3 py-3 dark:bg-mint-950/50">
-                      <Text className="text-xl font-bold tabular-nums text-mint-700 dark:text-mint-300">
-                        {parsed.rows.length.toLocaleString()}
-                      </Text>
-                      <Text className="text-xs text-mint-700 dark:text-mint-300">
-                        Readable
-                      </Text>
-                    </View>
-                    <View className="min-w-0 flex-1 rounded-xl bg-ink-50 px-3 py-3 dark:bg-ink-800">
-                      <Text className="text-xl font-bold tabular-nums text-ink-900 dark:text-ink-50">
-                        {parsed.problems.length.toLocaleString()}
-                      </Text>
-                      <Text className="text-xs text-ink-500 dark:text-ink-400">
-                        Skipped
-                      </Text>
+                <Card className="min-w-0 flex-1 gap-4 p-5">
+                  <View className="flex-row items-start gap-3">
+                    <IconBadge name="wallet-outline" size={38} />
+                    <View className="min-w-0 flex-1">
+                      <SectionHeading title="Destination account" detail={selected ? `${selected.name} · ${selected.currency}` : 'Choose the account and currency for this statement.'} />
                     </View>
                   </View>
+                  {accounts.isPaused || profilePaused ? (
+                    <Text className={detailText}>Connect to verify the destination account before previewing.</Text>
+                  ) : accounts.isError || destinations.scopeChanged ? (
+                    <Button label="Try loading accounts again" variant="secondary" onPress={() => accounts.refetch()} />
+                  ) : accounts.isPending || (!importable.length && accounts.isFetching) ? (
+                    <Text className={detailText}>Loading accounts…</Text>
+                  ) : destinations.setup ? (
+                    <>
+                      <Text className={detailText}>{ACTIVITY_SETUP_HELP[destinations.setup]}</Text>
+                      <Button label="Add manual account" variant="secondary" onPress={() => router.push('/account/new')} />
+                    </>
+                  ) : (
+                    <Button label={selected ? 'Change account' : 'Choose account'} variant="secondary" onPress={() => setPickingAccount(true)} disabled={busy} />
+                  )}
+                  {reusableDestination ? <Button label={`Use previous destination: ${reusableDestination.name}`} variant="ghost"
+                    disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination)} /> : null}
+                  {overlapKey ? (
+                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: acknowledgedOverlap === overlapKey, disabled: busy }}
+                      disabled={busy} className="min-h-11 flex-row items-center gap-2 self-start rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+                      onPress={() => { setAcknowledgedOverlap(acknowledgedOverlap === overlapKey ? null : overlapKey); resetPreview(); }}>
+                      <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{acknowledgedOverlap === overlapKey ? '☑' : '☐'}</Text>
+                      <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">
+                        I confirm this source and another listed source belong in the same destination account.
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </Card>
+              </View>
 
-                  {parsed.problems.slice(0, 5).map((problem) => (
-                    <Text
-                      key={problem.line}
-                      className="mt-2 text-xs text-ink-500 dark:text-ink-400"
-                    >
-                      Line {problem.line}: {problem.reason}
+              {source && !multiSource ? (
+                <Card className="gap-3 p-5">
+                  <SectionHeading title="Source account" detail={sourceAccounts
+                    ? soleSource !== undefined ? 'All rows identify the same source account.'
+                      : `Choose which rows to use from ${header?.[sourceAccounts.column]?.trim() || `column ${sourceAccounts.column + 1}`}.`
+                    : 'Map a source account column if this CSV contains more than one account.'} />
+                  {sourceAccounts ? sourceAccounts.groups.length === 0 ? (
+                    <ErrorNotice message="This column has no readable account values. Check the column mapping." />
+                  ) : sourceAccounts.groups.every(({ ambiguous }) => ambiguous) ? (
+                    <ErrorNotice message="This source value combines different accounts. Edit the column mapping or split the CSV by account." />
+                  ) : (
+                    <View className="flex-row flex-wrap items-center justify-between gap-2">
+                      {selectedSource ? <Text className={detailText}>
+                        {csvSourceAccountLabel(selectedSource)} · {selectedSource.count.toLocaleString()} {selectedSource.count === 1 ? 'row' : 'rows'}
+                      </Text> : null}
+                      {soleSource === undefined ? <Button label={selectedSource ? 'Change source account' : 'Choose source account'} variant="secondary"
+                        disabled={busy} onPress={() => setPickingSource(true)} /> : null}
+                    </View>
+                  ) : (
+                    <Pressable accessibilityRole="checkbox" aria-checked={confirmedSingleAccount}
+                      accessibilityState={{ checked: confirmedSingleAccount, disabled: busy }} disabled={busy}
+                      className="min-h-11 flex-row items-center gap-2 self-start rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+                      onPress={() => { setConfirmedSingleAccount(!confirmedSingleAccount); resetPreview(); }}>
+                      <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{confirmedSingleAccount ? '☑' : '☐'}</Text>
+                      <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">This file contains transactions for one account</Text>
+                    </Pressable>
+                  )}
+                </Card>
+              ) : null}
+
+              {source && header ? (
+                <Card className="gap-4 p-5">
+                  <View className="flex-row flex-wrap items-start justify-between gap-2">
+                    <SectionHeading title="Statement format" detail={
+                      columnError ? 'Match the file’s columns to the fields Mintea needs.'
+                        : source.delimiter !== ',' ? `Detected ${source.delimiter === ';' ? 'semicolon' : 'tab'} separation. Check the date and amount formats.`
+                          : 'Check how the statement records dates and amounts.'
+                    } />
+                    <Button label={showColumns ? 'Done editing columns' : 'Edit column mapping'} variant="ghost" disabled={busy}
+                      onPress={() => setShowColumns(!showColumns)} />
+                  </View>
+                  <View className={showColumns ? '' : 'hidden'}>
+                    <CsvColumnMapping key={source.revision} header={header} sample={source.grid[1] ?? []}
+                      columns={columns} disabled={busy} lockedCurrency={detected.currency !== undefined}
+                      protectedAccountColumn={detected.accountId} detectedSourceAccount={detected.sourceAccount}
+                      directionAvailable={!fromMintea}
+                      onChange={changeColumns} />
+                  </View>
+                  {columnError ? <ErrorNotice message={columnError} /> : null}
+                  {parsed && !parsed.fileProblem ? (
+                    <View className="gap-4 lg:flex-row">
+                      <View className="min-w-0 flex-1 gap-2">
+                        <SectionHeading title="Date order" detail={parsed.dateOrderAssumed
+                          ? 'Choose the order in your statement. 03/04 can mean March 4 or April 3.'
+                          : undefined} />
+                        <SegmentedControl options={dateOrders} value={parsed.dateOrderAssumed ? '' : dateOrder ?? parsed.dateOrder ?? ''}
+                          disabled={busy} onChange={(value) => {
+                            if (!value) return;
+                            setDateOrder(value);
+                            invalidateCurrentOutcome();
+                            resetPreview();
+                          }} />
+                      </View>
+                      <View className="min-w-0 flex-1 gap-2">
+                        <SectionHeading title="Amount signs" detail={amountSign === 'direction-column'
+                          ? 'The direction column determines money in or out. The amount supplies the magnitude.'
+                          : needsSign ? 'Choose how the file indicates money in and out.' : undefined} />
+                        {columns.amount !== undefined && !fromMintea ? (
+                          <SegmentedControl options={columns.direction === undefined ? amountSigns : [
+                            ...amountSigns, { value: 'direction-column', label: 'Use direction column' },
+                          ]} value={amountSign ?? ''} disabled={busy} onChange={(value) => {
+                            if (!value) return;
+                            setAmountSign(value);
+                            invalidateCurrentOutcome();
+                            resetPreview();
+                          }} />
+                        ) : (
+                          <Text className={detailText}>{fromMintea && columns.amount !== undefined
+                            ? 'Deposits are positive and withdrawals are negative.'
+                            : 'Debit is money out. Credit is money in.'}</Text>
+                        )}
+                      </View>
+                      {!fromMintea ? (
+                        <View className="min-w-0 flex-1 gap-2">
+                          <SectionHeading title="Decimal separator" detail={parsed.amountFormatAssumed
+                            ? 'Choose the format used in this account’s amounts.' : undefined} />
+                          <SegmentedControl options={amountFormats} value={parsed.amountFormatAssumed ? '' : parsed.amountFormat ?? ''}
+                            disabled={busy} onChange={(value) => {
+                              if (!value) return;
+                              setAmountFormat(value);
+                              invalidateCurrentOutcome();
+                              resetPreview();
+                            }} />
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </Card>
+              ) : null}
+
+              {parsed?.fileProblem ? <ErrorNotice message={parsed.fileProblem} /> : null}
+              {parsed?.declaredCurrency && currency && parsed.declaredCurrency !== currency.trim().toUpperCase() ? (
+                <ErrorNotice message={`The amount header is labelled ${parsed.declaredCurrency}. Choose a ${parsed.declaredCurrency} destination account.`} />
+              ) : null}
+              {parsed && !parsed.fileProblem ? (
+                <Card className="gap-4 p-5">
+                  <SectionHeading title="Review the import" detail={plan && selected
+                    ? `${selectedSource ? `${csvSourceAccountLabel(selectedSource)} → ` : 'Destination: '}${selected.name} · ${selected.currency}.`
+                    : 'Preview checks your selected account for existing matches before you import.'} />
+                  {parsed.sourceScope ? (
+                    <Text className={detailText}>
+                      {parsed.sourceScope.selected.toLocaleString()} rows for this source.
+                      {parsed.sourceScope.otherAccounts ? ` ${parsed.sourceScope.otherAccounts.toLocaleString()} from other accounts excluded.` : ''}
+                      {parsed.sourceScope.unassigned ? ` ${parsed.sourceScope.unassigned.toLocaleString()} blank or malformed source rows excluded.` : ''}
                     </Text>
-                  ))}
-
-                  <Button
-                    label={
-                      check.isPending ? "Checking…" : "Check for duplicates"
-                    }
-                    onPress={() => check.mutate()}
-                    loading={check.isPending}
-                    disabled={!accountId || parsed.rows.length === 0}
-                    className="mt-4"
-                  />
-                </Card>
-
-                {plan ? (
-                  <Card className="overflow-hidden">
-                    <View className="h-1 bg-mint-500" />
-                    <View className="p-4">
-                      <StepTitle
-                        number={4}
-                        title="Review and import"
-                        description="Only the new rows below will be written to Mintea."
-                      />
-                      <View className="mt-4 flex-row gap-2">
-                        <View className="min-w-0 flex-1 rounded-xl bg-mint-50 px-3 py-3 dark:bg-mint-950/50">
-                          <Text className="text-2xl font-bold tabular-nums text-mint-700 dark:text-mint-300">
-                            {plan.toImport.length.toLocaleString()}
+                  ) : null}
+                  {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
+                  {parsed.hasSourceCategories ? (
+                    <Text className={detailText}>CSV categories, notes, and tags stay in the file. Link transfer pairs in Activity after importing the relevant accounts.</Text>
+                  ) : null}
+                  {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
+                    <ImportPreview key={reviewRevision} rows={parsed.rows} skipped={parsed.problems} plan={plan}
+                      approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy}
+                      onOverride={(line) => setOverrides((current) => current.includes(line)
+                        ? current.filter((value) => value !== line) : [...current, line])} />
+                  ) : null}
+                  {plan ? (
+                    approvedRows.length ? (
+                      <Button label={`Import ${approvedRows.length.toLocaleString()} ${approvedRows.length === 1 ? 'transaction' : 'transactions'}`}
+                        onPress={() => submit(true)} loading={run.isPending && run.variables?.approval !== undefined} disabled={!canPreview || busy} />
+                    ) : (
+                      <View className="gap-2">
+                        {plan.possibleMatches.length > 0 || plan.pendingMatches.length === 0 ? (
+                          <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-mint-800 dark:text-mint-300">
+                            {plan.possibleMatches.length ? 'No transactions selected. Review possible matches to include a row.'
+                              : 'All readable transactions already have an exact match in this account.'}
                           </Text>
-                          <Text className="text-xs text-mint-700 dark:text-mint-300">
-                            New
-                          </Text>
-                        </View>
-                        <View className="min-w-0 flex-1 rounded-xl bg-ink-50 px-3 py-3 dark:bg-ink-800">
-                          <Text className="text-2xl font-bold tabular-nums text-ink-900 dark:text-ink-50">
-                            {plan.duplicates.length.toLocaleString()}
-                          </Text>
-                          <Text className="text-xs text-ink-500 dark:text-ink-400">
-                            Already present
-                          </Text>
-                        </View>
+                        ) : null}
+                        {multiSource ? <Button label="Choose another source" variant="secondary" disabled={busy} onPress={anotherSource} /> : null}
                       </View>
-                      <Text className="mt-3 text-xs leading-4 text-ink-500 dark:text-ink-400">
-                        A row matches when this account already has the same
-                        amount on the same day, regardless of its description.
-                      </Text>
-
-                      {plan.duplicates.slice(0, 4).map((row) => (
-                        <Text
-                          key={`${row.line}`}
-                          numberOfLines={1}
-                          className="mt-1 text-xs text-ink-400 dark:text-ink-500"
-                        >
-                          Skipping {row.date} · {row.description} ·{" "}
-                          {formatMoney(row.amountCents)}
-                        </Text>
-                      ))}
-
-                      <Button
-                        label={`Import ${plan.toImport.length.toLocaleString()} transaction${
-                          plan.toImport.length === 1 ? "" : "s"
-                        }`}
-                        onPress={() => commit.mutate()}
-                        loading={commit.isPending}
-                        disabled={plan.toImport.length === 0}
-                        className="mt-4"
-                      />
-                    </View>
-                  </Card>
-                ) : null}
-              </>
-            ) : null}
-          </View>
+                    )
+                  ) : (
+                    <Button label="Preview import" onPress={() => submit(false)}
+                      loading={run.isPending && run.variables?.approval === undefined} disabled={!canPreview || busy} />
+                  )}
+                  {plan && plan.pendingMatches.length > 0 ? <Button label="Preview again" variant="secondary"
+                    onPress={() => submit(false)} loading={run.isPending && run.variables?.approval === undefined}
+                    disabled={!canPreview || busy} /> : null}
+                </Card>
+              ) : null}
+            </>
+          )}
         </View>
-      </ScrollView>
+      ) : (
+        <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app can read statement CSV files." /></View>
+      )}
+      <View className="px-4 pb-8 md:px-7">
+        {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}
+        <CsvPurchaseOverlaps client={client} readerId={readerId} householdId={householdId} today={today}
+          accounts={accounts.isSuccess && !accounts.isPaused ? importable : []}
+          suggestedAccountId={selected?.id} disabled={busy || !accounts.isSuccess || accounts.isPaused}
+          openTransaction={(id) => router.push({ pathname: '/transaction/[id]', params: { id } })} />
+      </View>
+      {canPickCsvFiles ? <AccountPicker
+        visible={pickingAccount}
+        accounts={importable}
+        selectedId={accountId}
+        subtitle="Where this statement’s transactions should post"
+        onClose={() => setPickingAccount(false)}
+        onSelect={selectDestination}
+      /> : null}
+      {pickingSource && sourceAccounts ? <CsvSourceAccountPicker groups={sourceAccounts.groups} selected={resolvedSourceValue}
+        onSelect={selectSource} onClose={() => setPickingSource(false)} /> : null}
     </Screen>
   );
 }
 
-export default function ImportRoute() {
+function ImportTotals({ currency, amounts }: { currency: string; amounts: ReturnType<typeof sumImportAmounts> }) {
   return (
-    <RequireAuth>
-      <Import />
-    </RequireAuth>
+    <View className="flex-row flex-wrap gap-3 rounded-xl bg-mint-50 p-4 dark:bg-mint-950">
+      {([
+        ['Money in', amounts.inflow], ['Money out', amounts.outflow], ['Net', amounts.net],
+      ] as const).map(([label, amount]) => (
+        <View key={label} className="min-w-[110px] grow gap-1">
+          <Text className="text-xs font-medium text-mint-800 dark:text-mint-200">{label}</Text>
+          <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">{currency} {centsToCsvAmount(amount)}</Text>
+        </View>
+      ))}
+    </View>
   );
+}
+
+type ReviewTab = 'included' | 'duplicates' | 'possible' | 'pending' | 'skipped';
+const PAGE_SIZE = 8;
+
+function ImportPreview({
+  rows, skipped, plan, approvedRows, overrides, currency, busy, onOverride,
+}: {
+  rows: ParsedRow[]; skipped: RowProblem[]; plan: ImportPlan | null; approvedRows: ParsedRow[];
+  overrides: number[]; currency: string | undefined; busy: boolean; onOverride: (line: number) => void;
+}) {
+  const [current, setCurrent] = useState<ReviewTab>(() => {
+    if (plan?.toImport.length) return 'included';
+    if (plan?.pendingMatches.length) return 'pending';
+    if (plan?.possibleMatches.length) return 'possible';
+    if (plan) return 'duplicates';
+    return rows.length ? 'included' : 'skipped';
+  });
+  const [page, setPage] = useState(0);
+  const included = plan ? approvedRows : rows;
+  const duplicates = plan?.duplicates ?? [];
+  const possible = plan?.possibleMatches ?? [];
+  const pending = plan?.pendingMatches ?? [];
+  const selected = new Set(overrides);
+  const tabs = [
+    { id: 'included', label: plan ? 'Will post' : 'Readable', count: included.length },
+    ...(plan ? [
+      { id: 'duplicates', label: 'Exact matches', count: duplicates.length },
+      { id: 'possible', label: 'Possible matches', count: possible.length },
+      ...(pending.length ? [{ id: 'pending', label: 'Awaiting bank posting', count: pending.length }] as const : []),
+    ] as const : []),
+    { id: 'skipped', label: 'Skipped', count: skipped.length },
+  ] as const;
+  const list = { included, duplicates, possible, pending, skipped }[current];
+  const emptyMessage = {
+    included: 'No transactions in this view.',
+    duplicates: 'No exact matches.',
+    possible: 'No possible matches.',
+    pending: 'No rows awaiting bank posting.',
+    skipped: 'No skipped rows.',
+  }[current];
+  const start = page * PAGE_SIZE;
+  return (
+    <>
+      {currency && included.length ? <ImportTotals currency={currency} amounts={sumImportAmounts(included)} /> : null}
+      <View className="flex-row flex-wrap gap-2">
+        {tabs.map(({ id, label, count }) => (
+          <Pressable key={id} onPress={() => { setCurrent(id); setPage(0); }} accessibilityRole="button"
+            aria-pressed={id === current}
+            accessibilityState={{ selected: id === current }}
+            accessibilityLabel={`${label}, ${count.toLocaleString()} records`}
+            className={`min-w-[88px] grow gap-0.5 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${id === current
+              ? 'border-mint-600 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
+              : 'border-ink-200 hover:bg-ink-50 dark:border-ink-800 dark:hover:bg-ink-800'}`}>
+            <Text className="text-xl font-semibold tabular-nums text-ink-900 dark:text-ink-50">{count.toLocaleString()}</Text>
+            <Text className="text-xs font-medium text-ink-700 dark:text-ink-300">{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {pending.length > 0 ? (
+        <Text className={detailText}>These rows may match pending bank activity. Preview again after the bank posts the hold or after the retry date shown for a removed hold.</Text>
+      ) : null}
+      {current === 'possible' && possible.length ? (
+        <Text className={detailText}>A posted entry has the same date and amount but a different description. Include a row only if you’ve checked that it represents a separate transaction.</Text>
+      ) : null}
+      {list.length ? (
+        <View>
+          {list.slice(start, start + PAGE_SIZE).map((row) => (
+            <View key={row.line} className="flex-row flex-wrap items-start justify-between gap-2 border-b border-ink-200 py-2.5 dark:border-ink-800">
+              {'reason' in row ? (
+                <View className="gap-1">
+                  <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">Line {row.line.toLocaleString()}</Text>
+                  <Text className={detailText}>{row.reason}</Text>
+                </View>
+              ) : (
+                <>
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">{row.description}</Text>
+                    <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
+                      {row.date} · Line {row.line.toLocaleString()}{row.hidden ? ' · Hidden' : ''}
+                      {row.transferCandidate ? ' · Source marked as transfer' : ''}
+                      {current === 'included' && selected.has(row.line) ? ' · Included after review' : ''}
+                    </Text>
+                    {'retryAfter' in row && typeof row.retryAfter === 'string' ? (
+                      <Text className={detailText}>
+                        If still removed, preview again after {new Date(row.retryAfter).toLocaleString(undefined, {
+                          dateStyle: 'medium', timeStyle: 'short',
+                        })}.
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">
+                    {currency ? `${currency} ` : ''}{centsToCsvAmount(row.amountCents)}
+                  </Text>
+                  {current === 'possible' ? (
+                    <Pressable accessibilityRole="checkbox" aria-checked={selected.has(row.line)}
+                      accessibilityState={{ checked: selected.has(row.line), disabled: busy }} disabled={busy}
+                      accessibilityLabel={`Include possible match on line ${row.line}`}
+                      className="min-h-11 w-full justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+                      onPress={() => onOverride(row.line)}>
+                      <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
+                        {selected.has(row.line) ? '✓ Included · Undo' : 'Include as a separate transaction'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </>
+              )}
+            </View>
+          ))}
+        </View>
+      ) : (
+        <Text className={detailText}>{emptyMessage}</Text>
+      )}
+      {list.length > PAGE_SIZE ? (
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <Text accessibilityLiveRegion="polite" className={detailText}>{(start + 1).toLocaleString()}–{Math.min(start + PAGE_SIZE, list.length).toLocaleString()} of {list.length.toLocaleString()}</Text>
+          <View className="flex-row flex-wrap gap-1">
+            <Button label="Previous" variant="ghost" onPress={() => setPage((index) => index - 1)} disabled={page === 0} />
+            <Button label="Next" variant="ghost" onPress={() => setPage((index) => index + 1)} disabled={start + PAGE_SIZE >= list.length} />
+          </View>
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+export default function ImportRoute() {
+  return <RequireAuth><Import /></RequireAuth>;
 }
