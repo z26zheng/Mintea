@@ -2185,6 +2185,13 @@ export type Database = {
         Args: { p_account_id: string; p_currency: string; p_entries: Json };
         Returns: { added: number; corrected: number }[];
       };
+      confirm_manual_account_balance: {
+        Args: {
+          p_account_id: string; p_expected_updated_at: string; p_balance_cents: number; p_currency: string;
+          p_reporting_date: string; p_expected_snapshot_cents: number | null; p_expected_snapshot_currency: string | null;
+        };
+        Returns: { confirmed_on: string }[];
+      };
       soft_delete_account: {
         Args: { p_account_id: string };
         Returns: undefined;

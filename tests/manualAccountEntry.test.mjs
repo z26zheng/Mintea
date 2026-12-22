@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
-import { isManualAccountCurrency, manualAccountContribution, parseManualAccountAmount, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit } from '../packages/core/src/domain/manualAccounts.ts';
+import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountContribution, parseManualAccountAmount, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit } from '../packages/core/src/domain/manualAccounts.ts';
 
 import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
-import { formatMoney } from '../packages/core/src/domain/money.ts';
+import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 
 const entryModule = new URL('../apps/mintea/lib/manualAccountEntry.ts', import.meta.url).href;
@@ -484,7 +484,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
       },
     },
     '@mintea/core': {
-      accountsWithInstitutionsQuery: noop, canReconcileManualAccount: () => false,
+      accountsWithInstitutionsQuery: noop, canReconcileManualAccount: () => false, canConfirmManualAccountBalance,
       formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit,
       saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
       saveManualAccount: (_, basis, patch) => writes.push({ legacy: true, basis, patch }),
@@ -495,6 +495,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
     },
     '../../components/Switch': hosts,
     '../../components/AccountSummary': hosts,
+    '../../components/accounts/ConfirmManualBalance': hosts,
     '../../components/ManualRemovalDialog': hosts,
     '../../components/RequireAuth': hosts,
     '../../components/ui': hosts,
@@ -571,6 +572,97 @@ test('the owner’s credit-limit field saves together with a balance and other v
   member.render()('ModalHeader').action.onPress();
   assert.deepEqual(member.writes.map(({ legacy, patch }) => ({ legacy, patch })), [{ legacy: true, patch: { balanceCents: 500 } }]);
   assert.equal(manualCardEditor('viewer', { is_manual: false, plaid_item_id: 'bank' }).render()(limit), undefined);
+});
+
+test('a clean manual cash account offers confirmation independently of account edits', () => {
+  const cash = { type: 'depository', is_asset: true, current_balance_cents: 271300 };
+  const editor = manualCardEditor('viewer', cash);
+  const clean = editor.render();
+  assert.equal(clean('ModalHeader').action.disabled, true);
+  assert.equal(clean('ConfirmManualBalance').disabled, false);
+  clean('Current balance (CAD)').onChangeText('2714');
+  assert.equal(editor.render()('ConfirmManualBalance').disabled, true);
+  assert.equal(manualCardEditor('other-owner', cash).render()('ConfirmManualBalance'), undefined);
+  for (const blocked of [{ plaid_item_id: 'bank' }, { plaid_account_id: 'bank-account' }, { is_hidden: true }]) {
+    assert.equal(manualCardEditor('viewer', { ...cash, ...blocked }).render()('ConfirmManualBalance'), undefined);
+  }
+});
+
+test('confirming the reviewed amount and today’s observation refreshes goal funding and offers Done', async () => {
+  const snapshot = { balanceCents: 270000, currency: 'USD' };
+  const account = { id: 'cash', household_id: 'home', updated_at: 'revision', current_balance_cents: 271300, currency: 'USD' };
+  const day = '2026-12-19';
+  let result = {};
+  let current = snapshot;
+  const requested = [];
+  const invalidated = [];
+  const busy = [];
+  const done = [];
+  const focus = [];
+  const jsx = (type, props) => ({ type, props });
+  const { ConfirmManualBalance } = load('components/accounts/ConfirmManualBalance.tsx', {
+    react: { useRef: (value) => ({ current: value }) },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react-native': { Text: 'Text', View: 'View' },
+    '../ui': { Button: 'Button', ErrorNotice: 'ErrorNotice' },
+    '../../lib/useReportingDate': { useReportingDate: () => day },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({
+      captureOrigin: () => 'confirmation opener', request: (...args) => focus.push(args), target: () => undefined,
+    }) },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({ invalidateQueries: async ({ queryKey }) => { invalidated.push(queryKey); } }),
+      useQuery: ({ queryKey: [key] }) => key === 'profile'
+        ? { data: { id: 'viewer', household_id: 'home', timezone: 'UTC' }, isSuccess: true, isFetchedAfterMount: true }
+        : { data: current },
+      useMutation: (options) => ({ ...result,
+        async mutateAsync(variables) {
+          const data = await options.mutationFn(variables);
+          await options.onSuccess();
+          result = { data, variables };
+        },
+      }),
+    },
+    '@mintea/core': {
+      formatExactMoney, manualAccountAmountInput, formatFullDate: (date) => date,
+      profileQuery: () => ({ queryKey: ['profile'] }),
+      currentManualBalanceQuery: () => ({ queryKey: ['day'] }),
+      accountBalanceHistoryKey: ['account-balance-history'], historicalCurrencyBalancesKey: ['historical-balances'],
+      syncedSavingsGoalsKey: (...scope) => ['accounts', 'synced-savings-goals', ...scope],
+      async confirmManualAccountBalance(_client, reviewed, date, expected) {
+        requested.push({ reviewed, date, expected });
+        current = { balanceCents: 271300, currency: 'USD' };
+        return { confirmed_on: day };
+      },
+    },
+  });
+  function render() {
+    const nodes = [];
+    function visit(node) {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!node?.props) return;
+      nodes.push(node.props);
+      visit(node.props.children);
+    }
+    visit(ConfirmManualBalance({ account, client: {}, viewerId: 'viewer', disabled: false,
+      onBusy: (value) => busy.push(value), refreshAccount: async () => {}, onDone: () => done.push(true) }));
+    return nodes;
+  }
+  const before = render();
+  assert.match(before.flatMap(({ children }) => children)
+    .filter((child) => typeof child === 'string').join(''), /2,700\.00.*replaces it.*2,713\.00/);
+  const button = before.find(({ label }) => label === 'Confirm today’s balance');
+  assert.equal(button.disabled, false);
+  button.onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(requested, [{ reviewed: account, date: day, expected: snapshot }]);
+  assert.deepEqual(busy, [true, false]);
+  assert.deepEqual(focus, [['done', 'confirmation opener']]);
+  assert.ok(invalidated.some((key) => key[0] === 'account-balance-history'));
+  assert.ok(invalidated.some((key) => key[1] === 'synced-savings-goals'));
+  const after = render();
+  assert.equal(after.some(({ label }) => label === 'Confirm today’s balance'), false);
+  after.find(({ label }) => label === 'Done').onPress();
+  assert.deepEqual(done, [true]);
 });
 
 test('web visibility switches stay focusable and announce their own writes while every write is locked', async () => {

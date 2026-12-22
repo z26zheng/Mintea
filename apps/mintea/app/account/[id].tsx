@@ -6,6 +6,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsWithInstitutionsQuery,
+  canConfirmManualAccountBalance,
   canReconcileManualAccount,
   formatPlaidPhoneNumber,
   formatMoney,
@@ -27,6 +28,7 @@ import {
 } from '@mintea/core';
 
 import { AccountSummary, AccountShortcut } from '../../components/AccountSummary';
+import { ConfirmManualBalance } from '../../components/accounts/ConfirmManualBalance';
 import { ManualRemovalDialog } from '../../components/ManualRemovalDialog';
 import { normalizeOpeningBalance } from '../../lib/manualAccountEntry';
 import { useAuth, useClient } from '../../lib/auth';
@@ -125,6 +127,7 @@ function AccountDetail({ id }: { id: string }) {
   const [draft, setDraft] = useState<AccountDraft | null>(null);
   const [reloadNeeded, setReloadNeeded] = useState(false);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
+  const [confirmationBusy, setConfirmationBusy] = useState(false);
   const [destructiveAction, setDestructiveAction] = useState<
     'account' | DisconnectReview | null
   >(null);
@@ -289,7 +292,7 @@ function AccountDetail({ id }: { id: string }) {
 
   const manualRemoval = Boolean(account?.is_manual && !account.plaid_item_id && account.type !== 'real_estate');
   const working = refreshing || save.isPending || toggle.isPending || removeAccount.isPending ||
-    disconnectInstitution.isPending || propertyState.busy || visibilityBusy;
+    disconnectInstitution.isPending || propertyState.busy || visibilityBusy || confirmationBusy;
   const stale = Boolean(editing && account && draft?.updatedAt !== account.updated_at);
   const accountBusy = working || reloadNeeded || stale || done;
   const settingsBusy = accountBusy || destructiveAction !== null || propertyState.editing;
@@ -509,6 +512,11 @@ function AccountDetail({ id }: { id: string }) {
                 {account.is_asset ? 'Use a minus sign for an overdraft.'
                   : 'Enter a positive amount owed or a negative credit.'}
               </Text>
+              {session && canConfirmManualAccountBalance(account, session.user.id) ? (
+                <ConfirmManualBalance key={account.id} account={account} client={client} viewerId={session.user.id}
+                  disabled={settingsBusy || editing || accounts.isFetching || accounts.isError || accounts.isPaused || draft?.updatedAt !== account.updated_at}
+                  onBusy={setConfirmationBusy} refreshAccount={accounts.refetch} onDone={exit.close} />
+              ) : null}
             </View>
           ) : account.is_manual && account.type !== 'real_estate' ? (
             <Text className="mb-5 text-sm text-ink-600 dark:text-ink-300">

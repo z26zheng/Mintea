@@ -7,6 +7,37 @@ import type { BalanceHistoryChange, BalanceSnapshot } from '../domain/balanceHis
 
 export const accountBalanceHistoryKey = ['account-balance-history'] as const;
 
+type ReviewedBalance = Pick<BalanceSnapshot, 'balanceCents' | 'currency'>;
+
+export function currentManualBalanceQuery(client: MinteaClient, viewerId: string, account: AccountRow, date: string) {
+  return queryOptions({
+    queryKey: [...accountBalanceHistoryKey, 'current', viewerId, account.household_id, account.id, account.updated_at, date],
+    enabled: Boolean(date), gcTime: 0, retry: false, refetchOnMount: 'always', refetchOnWindowFocus: 'always',
+    queryFn: async ({ signal }): Promise<ReviewedBalance | null> => {
+      const result = await client.from('account_balances').select('balance_cents::text,balance_currency')
+        .eq('account_id', account.id).eq('household_id', account.household_id).eq('date', date).abortSignal(signal).maybeSingle()
+        .overrideTypes<{ balance_cents: string; balance_currency: string | null } | null, { merge: false }>();
+      if (result.error) unwrap(result);
+      if (!result.data) return null;
+      const { balance_cents, balance_currency } = result.data;
+      const balanceCents = Number(balance_cents);
+      if (!/^-?\d+$/.test(balance_cents) || !Number.isSafeInteger(balanceCents) ||
+          (balance_currency !== null && !/^[A-Z]{3}$/.test(balance_currency))) {
+        throw new Error('Could not verify today’s recorded balance.');
+      }
+      return { balanceCents, currency: balance_currency };
+    },
+  });
+}
+
+export async function confirmManualAccountBalance(client: MinteaClient, account: AccountRow, date: string, observation: ReviewedBalance | null) {
+  return unwrap(await client.rpc('confirm_manual_account_balance', {
+    p_account_id: account.id, p_expected_updated_at: account.updated_at,
+    p_balance_cents: account.current_balance_cents, p_currency: account.currency, p_reporting_date: date,
+    p_expected_snapshot_cents: observation?.balanceCents ?? null, p_expected_snapshot_currency: observation?.currency ?? null,
+  }).single());
+}
+
 export function accountBalanceHistoryQuery(
   client: MinteaClient,
   viewerId: string,

@@ -44,7 +44,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     assert.equal(await ready(env, async () => new Response(null, { status })), false);
   }
   for (const prior of ['old', '20261222130000@' + revision, '20261222132000@' + revision, '20261222133000@' + revision,
-    '20261222140000@' + revision, '20261222142000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    '20261222140000@' + revision, '20261222142000@' + revision, '20261222144000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -263,13 +263,21 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         return;
       }
       assert.ok(step < release, 'update the release contract for new migrations');
+      if (step === '20261222145000') {
+        const confirm = 'public.confirm_manual_account_balance(uuid,timestamptz,bigint,text,date,bigint,text)';
+        assert.deepEqual(await rows(db, `select has_function_privilege('authenticated', $1, 'execute') as reader,
+          has_function_privilege('anon', $1, 'execute') as anon,
+          has_function_privilege('service_role', $1, 'execute') as worker`, [confirm]),
+        [{ reader: true, anon: false, worker: false }]);
+      }
       if (step >= '20261221047000') {
         // Legacy writes can resume at the compatibility cutover. Later
         // contracts still require the exact deployment revision to publish.
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= '20261222142000' ? '20261222142000'
+        const expected = step >= '20261222144000' ? '20261222144000'
+          : step >= '20261222142000' ? '20261222142000'
           : step >= '20261222140000' ? '20261222140000'
           : step >= '20261222133000' ? '20261222133000'
           : step >= '20261222132000' ? '20261222132000'
