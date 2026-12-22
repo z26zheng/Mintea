@@ -264,8 +264,6 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
   const blocked = Boolean(access?.managed && access.status !== 'ready') || (keepTabs && retainingSession);
   const revision = access?.revision ?? 0;
   const receipt = useMemo(() => createAccountFormReceipt(), [access?.monitor]);
-  const transferSetup = access?.transferSetup;
-  useEffect(() => () => transferSetup?.clear(receipt), [receipt, transferSetup]);
   const gate = useMemo(() => ({ blocked, revision }), [blocked, revision]);
   return (
     <>
