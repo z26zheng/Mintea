@@ -60,7 +60,11 @@ export function createAuthCommandQueue(exclusive: <T>(command: () => Promise<T>)
   };
 }
 
-type LocalStorage = { getItem(key: string): Promise<string | null>; removeItem(key: string): Promise<void> };
+type LocalStorage = {
+  getItem(key: string): Promise<string | null>;
+  removeItem(key: string): Promise<void>;
+  removeIfCurrent?(key: string, matches: (raw: string | null) => boolean, related: readonly string[]): Promise<boolean>;
+};
 
 export function storedAccessToken(serialized: string | null): string | null {
   try {
@@ -72,10 +76,22 @@ export function storedAccessToken(serialized: string | null): string | null {
 }
 
 /** A retryable auth error can leave a session on disk. Forget only the attempted session. */
-export async function forgetLocalSession(storage: LocalStorage, key: string, expectedToken: string | undefined) {
+export async function forgetLocalSession(
+  storage: LocalStorage, key: string, expectedToken: string | undefined, related: readonly string[] = [],
+) {
+  if (storage.removeIfCurrent) {
+    // Re-read inside the same write lock as SDK credential and verifier writes.
+    // A check before waiting for that lock cannot authorize the deletion.
+    const removed = await storage.removeIfCurrent(key, (raw) => {
+      const stored = storedAccessToken(raw);
+      return raw === null || stored === expectedToken;
+    }, [`${key}-code-verifier`, ...related]);
+    return removed && await storage.getItem(key) === null;
+  }
   const token = storedAccessToken(await storage.getItem(key));
   if (token && token !== expectedToken) return false;
   if (token) await storage.removeItem(key);
+  for (const name of related) await storage.removeItem(name);
   await storage.removeItem(`${key}-code-verifier`);
   return storedAccessToken(await storage.getItem(key)) === null;
 }

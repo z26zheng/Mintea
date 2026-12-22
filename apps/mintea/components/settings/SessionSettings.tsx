@@ -125,7 +125,9 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
             Other devices stay signed in. Your banks stay connected.
             {hasDrafts ? ' You’ll lose unsaved settings drafts and scenarios on this device.' : ' Unsaved scenarios on this device will close.'}
           </Text>
-          {leave.isError ? <ErrorNotice message="Couldn’t sign out. Check your connection and try again." /> : null}
+          {leave.isError ? <ErrorNotice message={Platform.OS === 'web'
+            ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
+            : 'Couldn’t sign out. Check your connection and try again.'} /> : null}
           <View className="flex-row flex-wrap justify-end gap-2 pt-1">
             <Button label="Cancel" className="!px-3" variant="secondary" disabled={leave.isPending} onPress={cancel} />
             <Button label={switching ? 'Switch account' : 'Sign out'} className="!px-3" loading={leave.isPending} disabled={busy && !leave.isPending}

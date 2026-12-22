@@ -27,7 +27,7 @@ export const authSessionKey = url ? `sb-${new URL(url).hostname.split('.')[0]}-a
  * setup screen instead of a white screen and a stack trace.
  *
  * Native sessions live in the device keystore (see `sessionStorage`); web keeps
- * localStorage, which is what AsyncStorage compiles down to there.
+ * localStorage and serializes credential updates across tabs.
  */
 export const supabase: MinteaClient | null = isSupabaseConfigured
   ? createMinteaClient({

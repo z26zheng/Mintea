@@ -223,7 +223,9 @@ function AccessRecovery({ access }: { access: AccessContext }) {
         </Text>
         {confirm ? (
           <>
-            {step === 'failed' ? <ErrorNotice message="Couldn’t sign out. Check your connection and try again." /> : null}
+            {step === 'failed' ? <ErrorNotice message={Platform.OS === 'web'
+              ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
+              : 'Couldn’t sign out. Check your connection and try again.'} /> : null}
             <Button label="Sign out" loading={step === 'pending'} onPress={() => { void leave(); }} />
             <Button label="Cancel" variant="secondary" disabled={step === 'pending'} onPress={() => setStep('retry')} />
           </>

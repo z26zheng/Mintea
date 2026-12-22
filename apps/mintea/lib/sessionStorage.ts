@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 import { createNativeSessionStorage, type SessionStorage } from './nativeSessionStorage';
+import { createWebAuthStorage } from './webAuthStorage';
 
 export type { SessionStorage } from './nativeSessionStorage';
 
@@ -11,7 +12,7 @@ const KEYCHAIN_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
-export const sessionStorage: SessionStorage = Platform.OS === 'web' ? AsyncStorage : createNativeSessionStorage({
+export const sessionStorage: SessionStorage = Platform.OS === 'web' ? createWebAuthStorage() : createNativeSessionStorage({
   getItem: (key) => SecureStore.getItemAsync(key, KEYCHAIN_OPTIONS),
   setItem: (key, value) => SecureStore.setItemAsync(key, value, KEYCHAIN_OPTIONS),
   removeItem: (key) => SecureStore.deleteItemAsync(key, KEYCHAIN_OPTIONS),

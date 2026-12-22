@@ -13,6 +13,7 @@ import ts from 'typescript';
 
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import * as authSession from '../apps/mintea/lib/authSession.ts';
+import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 import * as assurance from '../apps/mintea/lib/assuranceState.ts';
 import * as nativeAuth from '../apps/mintea/lib/nativeAuth.ts';
 import { readMfaStatus } from '../packages/core/src/domain/mfa.ts';
@@ -180,11 +181,11 @@ async function run() {
   });
 
   function createDevice(shared = new Map()) {
-    const storage = {
-      getItem: async (name) => shared.get(name) ?? null,
-      setItem: async (name, value) => { shared.set(name, value); },
-      removeItem: async (name) => { shared.delete(name); },
-    };
+    const storage = createWebAuthStorage(() => ({
+      getItem: (name) => shared.get(name) ?? null,
+      setItem: (name, value) => { shared.set(name, value); },
+      removeItem: (name) => { shared.delete(name); },
+    }), async (operation) => operation());
     return {
       storage,
       shared,
@@ -325,14 +326,23 @@ async function run() {
     const final = await untilState(recovered, (state) => state.queryViewer === firstId, 'Saving the password should finish recovery.');
     await final.signIn(first.email, replacementPassword);
     const resetComplete = await untilState(recovered, (state) => state.queryViewer === firstId, 'The new password should sign in normally.');
-    recovered.setOffline();
+    const previousSession = (await primary.client.auth.getSession()).data.session;
+    check(previousSession?.refresh_token, 'The original device should have a refresh token.');
     await resetComplete.signOut();
+    const exited = await untilState(recovered, (state) => !state.session, 'Online sign-out should clear the original reader.');
+    check(!primary.shared.has(storageKey), 'Online sign-out should clear the stored credential.');
+    const retired = await createDevice().client.auth.refreshSession({ refresh_token: previousSession.refresh_token });
+    check(retired.error && !retired.data.session, 'The local sign-out should revoke the original refresh token.');
+    await exited.signIn(first.email, replacementPassword);
+    const returning = await untilState(recovered, (state) => state.queryViewer === firstId, 'The reader should be able to sign back in.');
+    recovered.setOffline();
+    await returning.signOut();
     const signedOut = await untilState(recovered, (state) => !state.session, 'Offline sign-out should clear the provider session.');
     check(!primary.shared.has(storageKey) && !primary.shared.has(`${storageKey}-code-verifier`) && !signedOut.queryViewer,
       'Offline sign-out should clear credentials and the PKCE verifier.');
     const otherSession = await independent.client.auth.refreshSession();
     check(!otherSession.error && otherSession.data.session?.user.id === secondId, 'The independent device should still refresh.');
-    process.stdout.write('Passed local GoTrue password sign-in, session isolation, signed-in PKCE recovery, and offline sign-out.\n');
+    process.stdout.write('Passed local GoTrue password sign-in, session isolation, signed-in PKCE recovery, online revocation and offline sign-out.\n');
   } finally {
     browser.dispose();
     recovered?.dispose();

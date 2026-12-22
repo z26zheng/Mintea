@@ -770,13 +770,24 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         await writeAuthTaskIntent(null);
         await revokeNativePushForSignOut();
         const token = await currentToken();
-        await writeFlowStorage(SIGNED_IN_RESET_KEY, null);
         const forget = authSessionKey ? async () => {
-          if (!await forgetLocalSession(sessionStorage, authSessionKey, token)) return false;
-          if (boundary.snapshot().session) receiveSession.current?.('SIGNED_OUT', null);
+          if (!await forgetLocalSession(sessionStorage, authSessionKey, token, [SIGNED_IN_RESET_KEY])) return false;
+          const current = boundary.snapshot();
+          if (current.session && current.scope !== dataScope) return false;
+          if (current.session) receiveSession.current?.('SIGNED_OUT', null);
           return true;
         } : undefined;
-        if (!onlineManager.isOnline() && await forget?.()) return;
+        const online = onlineManager.isOnline();
+        if (forget && (!online || (Platform.OS === 'web' && !globalThis.navigator?.locks))) {
+          // The SDK's normal signOut reads shared storage and unconditionally
+          // clears it after the request. Without a cross-tab command lock,
+          // target the captured credential with the same local logout API.
+          if (token && online) {
+            await client.auth.admin.signOut(token, 'local').catch(() => undefined);
+          }
+          if (!await forget()) throw changed();
+          return;
+        }
         await signOutCurrentDevice(client, forget);
         if (forget && !await forget()) throw changed();
       });

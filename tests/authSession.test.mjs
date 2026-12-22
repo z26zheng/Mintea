@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 
 import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, recoverySessionId } from '../apps/mintea/lib/authSession.ts';
 
@@ -68,6 +69,61 @@ test('offline sign-out forgets the old credential and PKCE verifier without remo
   data.set(`${key}-code-verifier`, 'orphaned-verifier');
   assert.equal(await forgetLocalSession(storage, key, undefined), true);
   assert.equal(data.size, 0);
+});
+
+test('a credential replacement inside the old read/delete interval wins over a waiting sign-out', async () => {
+  const key = 'fixture-session';
+  const values = new Map([[key, JSON.stringify(session('first', 'old-token'))]]);
+  const storage = {
+    getItem: (k) => values.get(k) ?? null,
+    setItem: (k, value) => { values.set(k, value); },
+    removeItem: (k) => { values.delete(k); },
+  };
+  const release = Promise.withResolvers();
+  let tail = release.promise;
+  let writes = 0;
+  const lock = (write) => {
+    writes++;
+    const job = tail.then(write);
+    tail = job.catch(() => {});
+    return job;
+  };
+  const oldTab = createWebAuthStorage(() => storage, lock);
+  const newTab = createWebAuthStorage(() => storage, lock);
+  const replacement = JSON.stringify(session('second', 'replacement-token'));
+  const saves = [newTab.setItem(key, replacement), newTab.setItem(key + '-code-verifier', 'new flow')];
+  assert.equal(JSON.parse(await oldTab.getItem(key)).user.id, 'first');
+  const leaving = forgetLocalSession(oldTab, key, 'old-token');
+  release.resolve();
+  await Promise.all(saves);
+  assert.equal(await leaving, false);
+  assert.equal(writes, 3);
+  assert.equal(await oldTab.getItem(key), replacement);
+  assert.equal(await oldTab.getItem(key + '-code-verifier'), 'new flow');
+  assert.equal(await forgetLocalSession(newTab, key, 'replacement-token'), true);
+  assert.equal(writes, 4);
+  assert.equal(values.size, 0);
+});
+
+test('denied browser storage never falls back to an uncoordinated delete or displays raw errors', async () => {
+  const key = 'fixture-session';
+  const value = JSON.stringify(session('first', 'fixture-only'));
+  const blocked = () => { throw new Error('private browser details'); };
+  let writes = 0;
+  const storage = createWebAuthStorage(() => ({
+    getItem: () => value,
+    setItem: () => { writes++; },
+    removeItem: () => { writes++; },
+  }), blocked);
+  const safeError = (error) => {
+    assert.match(error.message, /Allow site data/);
+    assert.doesNotMatch(error.message, /private browser details/);
+    return true;
+  };
+  await assert.rejects(forgetLocalSession(storage, key, 'fixture-only'), safeError);
+  await assert.rejects(storage.setItem(key, 'new'), safeError);
+  await assert.rejects(createWebAuthStorage(blocked).getItem(key), safeError);
+  assert.equal(writes, 0);
 });
 
 test('sign-out waits behind a running exchange and a rejected command does not stall the queue', async () => {
