@@ -17,20 +17,29 @@ populated upgrade fixture checks that three matching bank-updated charges keep
 their earlier categories without creating a suggestion. Three new owner
 corrections on those purchases then produce a suggestion.
 
+Plaid transfers and credit card payments use stable system category keys
+when present, including after someone renames the category. Ordinary name
+matches must be unique. The transaction writer preserves applicable user
+category choices and explicit clears during pending-to-posted updates.
+
 ## Multi-account statement import
 
 Choose a UTF-8 file with a header row, up to 10 MiB. Web, iOS and Android
-reject unreadable text before showing the preview. Re-export the file as
-UTF-8 if the original uses a different encoding. Comma, semicolon and tab
-separators work with statements, holdings and dated balances.
+reject unreadable text before showing the preview. Android also accepts a
+CSV offered by its file provider as generic data and checks the filename,
+size and decoded text before use. Re-export the file as UTF-8 if the
+original uses a different encoding. Comma, semicolon and tab separators
+work with statements, holdings and dated balances.
 
 An unused zero debit or credit does not choose the decimal format. Use
 whole cents for statement transactions. A two-digit year that would put a
 charge in a future year is skipped until you supply all four digits.
 
-Choose **Import** in Transactions or **Import CSV** on the first account
+Choose **Import** in Activity or **Import CSV** on the first account
 screen. Searching for Monarch Money, Rocket Money or Mint CSV also opens
-the importer. A new household can choose a file before it has an account.
+the importer. Once Activity verifies the account list, you can choose a
+file before adding an eligible ledger, including when the existing list
+contains only properties, hidden ledgers or unsupported currencies.
 Use **Add manual account** in the destination card. Canceling the editor
 keeps the current destination.
 
@@ -109,9 +118,10 @@ also covers older clients. A retained membership cannot authorize an import
 after the reader has switched households.
 
 Close, Escape and Back offer to keep or discard a mapping or unfinished
-review. Selecting a file alone, seeing only exact or pending matches, or
-reaching a completed receipt does not require a discard confirmation.
-The file and draft are held in memory.
+review. The prompt also appears when another mapped source has an
+unfinished review. Picking a file or source alone leaves the draft
+clean. A completed import receipt can be closed
+directly. The file and draft are held in memory.
 
 ### Reconcile the result
 
@@ -169,26 +179,37 @@ withheld the pair and rejected a stale hide confirmation.
 
 ## Review a bank correction
 
-A changed batch needs a new cursor. An incomplete page or a failed batch
-leaves the previous cursor available for retry. When a bank removes a
-posted payment, it drops out of activity. A repost can recover the original
-transaction, notes, tags and splits. A user deletion stays in effect.
+An incomplete or failed batch leaves the previous cursor available for
+retry. An ordinary bank removal takes the posted entry out of Activity.
+A repost can recover the original transaction, notes, tags and splits.
+A user deletion stays in effect.
 
-A bank correction that would change a split’s currency or invalidate a
-paired transfer pauses that update. The connection owner can compare the
-original and corrected amounts, currency and dates in Settings → Banks →
-Bank activity reviews. Approval covers only that revision and can be
-withdrawn before sync. A later sync keeps the old allocations in their
-original currency and outside current spending. If the bank returns to the
-exact earlier amount and currency, the owner can restore the original split.
+A currency correction on a split or a bank change that breaks a transfer
+match pauses the batch. In **Settings → Banks → Bank activity reviews**,
+the connection owner sees when the review opened and can compare the
+saved amount and date with the bank's correction or removal. Approval
+covers the reviewed revision and can be withdrawn before refresh.
+A split's old allocations stay in their original currency outside
+current spending. If the earlier amount and currency return, the owner
+can restore the original split.
 
-The review list and connection refresh use cursor-based pages. Recheck
-ownership, the original revision and the current bank change before acting.
-If the bank restores its prior figure, inspect the amount, currency, memo
-and allocation identities after recovery. A local split restored the two
-original rows of $35 and $3.57 after a correction to CA$49.26 was reversed.
-The provider sequence still needs Sandbox confirmation. Deploy the paged
-review API in `20261221012600` alongside the updated clients.
+If the bank removes one side of a matched transfer, the next refresh after
+approval unlinks the pair and flags any remaining entry for review. That
+leg can count as income or spending. The original bank entry can restore the
+match automatically when it reposts with the same provider ID, date,
+amount and currency and both original rows and accounts still qualify.
+**Open current transaction** opens the returned entry when available.
+The review shows **Transfer restored** for an automatically restored pair
+and **Entry returned** when the original is back separately and needs review.
+
+The paged review API is in `20261221012600`. Apply the budget correction
+before the current bank transfer removal contract.
+[Budget correction](../../supabase/migrations/20261221056000_reconcile_budget_split_adjustments.sql) ·
+[Transfer removal](../../supabase/migrations/20261221057000_review_removed_bank_transfers.sql)
+
+Local database fixtures cover stale approvals, retries and returned entries
+that need review. Verify the removal and repost sequence with the provider
+in Sandbox before rollout.
 
 Link update mode verifies that the same Item returned. If disconnection
 stops partway through, **Finish disconnection** continues the original choice

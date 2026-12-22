@@ -19,10 +19,14 @@ the remaining accounts or use all currently available accounts before viewing
 the new total. A currency that appears only in the comparison period is still
 selectable. It cannot change the default for the current period.
 
-Open the net cash flow, income or spending total to see the posted
-entries behind it. Expand **Compare periods** to see the exact amounts and
-loaded dates for both periods. A change uses currency amounts, with a
-percentage when the baseline makes it meaningful.
+The net cash-flow card shows the posted entry count and labels net inflow,
+net outflow or a balanced period. Open net cash flow, income or spending to
+see its contributing entries. **Compare periods** aligns each metric with the
+current and previous amounts, date ranges and entry counts. The comparison
+stacks labeled amounts on narrow screens or at larger text sizes. A change
+uses currency amounts, with a percentage when the baseline makes it
+meaningful. Screen readers receive status updates when Reports checks
+dates or loads the personal cash-flow view.
 
 For a split corrected by the bank, check the posted total against the
 allocations and the adjustment. A $1 credit on $10 of purchases leaves $9
@@ -37,14 +41,16 @@ the posted entries behind its amount. Search longer breakdowns by name.
 
 In Calendar, browse months or move between dates with the arrow keys. Press
 Enter or Space on a date to open its posted entries. The day and week steps
-move the selected period and stay within the report dates. A quiet Family
-period still lets the reader switch analysis views. Save and Share hold the
+move the selected period and stay within the report dates. Household dates
+stay fixed when the device time zone changes. A quiet Family period still
+lets the reader switch analysis views. Save and Share hold the
 reviewed settings through verification.
 
 In **Posted cash movements**, match the numbered ends of the bands to the
-inflow and outflow rows. On a narrow screen the selected group's detail
-appears below the diagram. Open the corresponding row for the same evidence
-using a keyboard or screen reader.
+inflow and outflow rows. Selecting a band scrolls its entry list into view
+below the diagram on web and native. Open the matching breakdown row with a
+keyboard or screen reader to see the same entries. Verify scrolling and
+reading order on devices with larger text.
 
 The Sankey explains gross movements. For $100 income, $20 of reversed income,
 $50 spending and a $10 refund, gross inflows are $110 and outflows are $70.

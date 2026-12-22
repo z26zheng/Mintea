@@ -58,7 +58,8 @@ Changing a manual limit in Mintea has no effect at the card issuer.
 ### During an upgrade
 
 Keep direct writes paused until the [release procedure](../RELEASE.md)
-reaches the current schema. An older client can still read permitted
+reaches backend contract `20261221057000`. Apply the budget correction in
+`20261221056000` first. An older client can still read permitted
 records. It must reopen an editor in a current client to change a name,
 share an account, replace a spending plan or remove records when its request
 lacks a reviewed revision. Recheck the retained balance and both members’
@@ -395,6 +396,13 @@ An unpaired, posted, unsplit transaction may show possible counterparts when:
 Candidates are ordered by closest date, then newest activity. The user chooses a
 counterpart. Both rows point to each other and are excluded from cash flow.
 Either transaction can unlink the pair.
+
+A Plaid removal that breaks a transfer waits for the connection owner's
+approval. On the next successful refresh, Mintea removes that entry, unlinks
+both sides and flags any surviving entry in **Activity → Needs review**.
+That entry can count as income or spending. An exact, eligible repost can
+restore the original pair and its exclusion from cash flow. If the entry
+returns separately, check it in Activity. [Bank activity reviews](P8-connectivity.md#review-a-bank-correction)
 
 ### Safety and authorization
 

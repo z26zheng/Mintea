@@ -25,6 +25,7 @@ records local results separately from hosted rollout and device checks.
   posted or paid items, and skipped dates. **Today** follows the household
   reporting date. A date you picked remains tied to that calendar day.
   On web, arrow keys move by days or weeks and Page Up or Down changes months.
+  Screen readers receive the full date, selected state and schedule markers.
 - **Open from Overview.** The card shows the full 30-day total by currency
   and up to three rows. A row opens its calendar date after Mintea
   rechecks access and the due list. **See all** opens the same 30-day window.
@@ -89,6 +90,22 @@ history require a retry.
   appear in the next 90 days. The optional renewal flag appears within 14
   days. Annual reviews can be cleared for the session. A changed date or
   schedule can require another review.
+
+### Check possible duplicate subscriptions
+
+**Bills → Subscriptions → Review** flags tracked subscriptions when
+verified posted charges on separate accounts suggest the same service
+for the same owner and currency. Matching looks for overlapping billing
+histories and comparable amounts. Check each account, cadence, last paid
+date and amount, then open the schedule for details. Upcoming's **Review
+subscriptions** counts each affected schedule once, including a schedule
+that also needs price or renewal review.
+
+**Dismiss for this session** clears the comparison from the queue. All
+scheduled charges continue to count in the totals. **Restore duplicate
+checks** brings the comparisons back. A new payment or edited schedule
+can prompt another review. Verify the queue and return focus with screen
+readers on rebuilt clients.
 
 ### Review a changed price
 

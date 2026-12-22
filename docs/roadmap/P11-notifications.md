@@ -24,6 +24,8 @@ uses posted USD activity visible to the recipient. When the bank lowers a
 split purchase from $10 to $9, the $1 correction reduces spending. It cannot
 trigger an unallocated income alert. A downward correction to a deposit
 reduces income. The original split allocations stay available for review.
+Apply this migration before advancing to backend contract `20261221057000`.
+[Current backend contract](../../supabase/migrations/20261221057000_review_removed_bank_transfers.sql)
 
 ### Weekly review reminders
 
@@ -32,8 +34,10 @@ The local week begins Monday. Reminders become eligible at 9 a.m. Monday
 in the household time zone. Read, dismissed or snoozed reminders suppress
 a pending redundant email. The message contains a generic invitation to
 open **Weekly review**. Sign-in and the current household’s access checks
-precede the financial details. Check quiet hours, an address change and
-opt-out while a delivery is queued. No hosted schedule has been enabled.
+precede the financial details. In the review, closing a supporting
+transaction returns focus to that evidence after access is verified.
+Check quiet hours, an address change and opt-out while a delivery is
+queued. Hosted scheduling and delivery still need verification.
 
 ## Model
 

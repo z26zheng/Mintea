@@ -11,11 +11,17 @@ related changes together. [Editing saved activity and Undo](#editing-saved-activ
 individual split. **Review original** opens the purchase that owns the review
 flag. Ordinary Activity still opens the individual split. A refund, loan
 payment, split or shared purchase cannot supply a private category suggestion.
+Activity labels **Today** and **Yesterday** using the household's reporting
+date. Traveling across time zones keeps already recorded dates in place.
 
 When recording a transfer, choose the account the money came from and the
 account it went to. A new manual account can be added without leaving the
 draft. Choose it explicitly on return. Creating the account alone never
-records the transfer.
+records the transfer. At larger text sizes, account choices wrap the name,
+last four digits and balance so similar accounts can still be distinguished.
+The currency picker reflows its names and codes and exposes the selected
+choice. Verify the layout and selection with device text scaling and screen
+readers.
 
 Money fields support a decimal comma in the browser and on both phone
 keyboards. A French keyboard can enter `12,34` for 12.34. Entering `1,234`
@@ -277,11 +283,14 @@ or ineligible rows. Bulk hide asks for confirmation and skips pending entries,
 split transactions, and matched transfers. Restore has the same eligibility
 rules. In a filtered Hidden list, an allocation that inherits its hidden
 state opens the original transaction, where its visibility can be edited.
-An allocation hidden on its own opens the allocation editor. Review actions
-also skip matched transfers. Review and visibility changes can be undone
-while the affected rows still match their saved revisions. Reports, Budget,
-the Overview chart and recurring estimates refresh when an action changes
-ledger activity.
+An allocation hidden on its own opens the allocation editor. In **Needs review**
+and **Assigned to me**, a mixed selection shows how many originals can be
+marked reviewed and how many split allocations will be skipped. **Mark
+reviewed** and **Mark unreviewed** act on eligible originals and skip matched
+transfers. Open the original to review a split. Review and visibility changes
+can be undone while the affected rows still match their saved revisions.
+Reports, Budget, the Overview chart and recurring estimates refresh when
+an action changes ledger activity.
 
 Install `20261221014800`, `20261221015000` and `20261221015200` together
 for the reviewed Undo path. Undo restores the previous treatment of an
@@ -330,8 +339,8 @@ applies after saving.
 
 ### Moving an existing ledger
 
-With an eligible account, choose **Import** next to Add in Transactions.
-Review [statement sources and optional categories](P8-connectivity.md#keep-matching-categories)
+Choose **Import** in Activity. You can pick the file before adding an
+eligible account. Review the [statement sources and optional categories](P8-connectivity.md#keep-matching-categories)
 before saving. **Review account in Activity** filters the ledger to that
 account’s entries needing review. This can include earlier entries as well
 as the new purchases. A repeated preview distinguishes exact matches,
@@ -539,6 +548,11 @@ committing the ledger deletion. The editor opens Receipt beside the
 Details and Actions controls. Record and add receipt first saves the activity,
 then opens its receipt dialog on an eligible account you own. Manual
 transfers use the standard two-entry recording flow.
+
+In a split allocation you own, choose **View receipts on original
+transaction** to open the original's private gallery. Close it to return to
+the allocation with its draft intact. If the original is temporarily
+unavailable, retry from the receipt route.
 
 On mobile, choose a document, a photo or a new camera image. Photo and
 camera selections produce a JPEG of the selected pixels. Android versions

@@ -16,23 +16,28 @@ correction previously projected $5 a day. The corrected estimate uses $3.
 
 - **Try the sample.** The web homepage lets you categorize a purchase,
   mark sample bills paid, and change a savings contribution. The full
-  preview carries those choices. Reset restores the fictional household
-  and clears the choices from the URL. The native sample has four tasks and
-  a fixed calendar. Exiting discards edits and returns to the welcome or
-  authentication screen you came from. In a configured build, **Start free**
-  opens account setup. An offline release keeps the sample and help links
-  and omits the unavailable account actions.
+  preview carries those choices. Web and native show the updated category
+  spending and room under the budget after a change. Reset restores the
+  fictional household and clears the choices from the URL on web. The
+  native sample uses a fixed calendar. Exiting discards edits and returns
+  to the welcome or authentication screen you came from. In a configured
+  build, **Start free** opens account setup. An offline release keeps the
+  sample and help links and omits the unavailable account actions.
   [Native sample](../../apps/mintea/app/preview.native.tsx)
 - **Continue after sign-in.** A supported web destination survives sign-in.
   The continuation keeps the page only. Family invitations take priority.
   Signing out clears the destination. On web, **Skip to content** moves focus
   into the active page. Search from the rail or More to open a destination or
-  Settings task under the current account's access.
+  Settings task under the current account's access. On native, **Home**
+  returns from sign-in to the welcome screen, and navigation exposes the
+  selected destination to screen readers.
 - **Check the week.** Weekly review compares the latest seven reporting
   dates with the previous seven. Today uses activity posted so far. Pick an
   available currency and open the transactions behind the largest spending
-  changes and money movements. Upcoming shows tracked and estimated bills
-  for seven dates, with paid, skipped, and canceled items excluded.
+  changes and money movements. Closing a transaction returns focus to the
+  evidence row after the review refreshes, with the section control or
+  heading as a fallback. Upcoming shows tracked and estimated bills for
+  seven dates, with paid, skipped, and canceled items excluded.
 - **Review possible duplicates.** Equal posted debits on the same account
   and currency can appear when they have a reliable merchant or description
   match within a day. Check both entries from the review. Repeated clusters,
@@ -172,7 +177,9 @@ closing cash. A same-day bill can clear before the deposit arrives.
   and [Budget](P3-budgeting.md).
 - **Return to the opener.** Add transaction, Weekly review, and the
   verified review count sit together. On compact screens, **This week**
-  opens the weekly review. The count opens Activity's review queue.
+  opens the weekly review. The count opens Activity's review queue. Bulk
+  review acts on eligible original transactions within a mixed selection
+  and counts the split allocations skipped.
   Closing a purchase detail, add-history form, or Weekly review opened
   from Overview restores focus to its opener or an available fallback.
 - **Inspect balance changes.** **What changed?** reconciles the chart

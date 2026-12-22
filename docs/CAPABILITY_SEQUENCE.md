@@ -13,11 +13,11 @@ also includes services that require outside partners.
 
 | Outcome | Prerequisites |
 |---|---|
-| Trustworthy numbers | Visible, posted activity with transfers excluded, refunds reconciled and full date ranges |
+| Trustworthy numbers | Visible, posted activity with transfers excluded, refunds reconciled and full date ranges. Apply split budget correction `20261221056000` before the current backend contract `20261221057000` |
 | A useful first visit | Product preview, account setup, working auth return and correct empty/error states |
 | Bills and planning | Enough eligible history for estimates, explicit assumptions for projections and correction controls |
 | Safe alerts | Per-recipient visibility, current conditions, idempotency, preferences and suppression before scheduled delivery |
-| Native files | Native picker, camera and sharing adapters implemented. Verify cancellation, cleanup and file integrity on devices |
+| Native files | Native picker, camera and sharing adapters implemented. Verify cancellation, cleanup and file integrity on devices, including Android providers that label CSV files as generic data |
 | Store release | Signed builds, privacy and support links, provider registration, verified device flows and a release decision |
 | Portfolio analysis | Holdings and price history before allocation, performance and tax lots |
 
@@ -30,7 +30,7 @@ The rest of the product depends on an accurate ledger.
 
 | # | Capability | Status |
 |---|---|---|
-| 1 | Bank aggregation | Implemented — paged Plaid sync, per-source CSV review, a wait for matching pending charges, reversible review of late bank overlaps and owner review and recovery when a bank reverses a correction |
+| 1 | Bank aggregation | Implemented — paged Plaid sync, stable transfer categories after renames, per-source CSV review, a wait for matching pending charges, reversible review of late bank overlaps and recovery when the bank reverses a correction |
 | 2 | Manual accounts | Implemented — private-first creation, review of Family readers, safe retries, exact cents, snapshot history, eligible 30-day recovery and a read-only statement check for manual cash accounts |
 | 3 | Search and filters | Implemented — 20 private saved searches, split-aware filters, separate daily totals by posting state and currency |
 | 4 | Custom category tree | Shipped |
@@ -39,10 +39,10 @@ The rest of the product depends on an accurate ledger.
 | 7 | Plain-language connection errors | Shipped |
 | 8 | In-place reconnect (Link update mode) | Implemented — check the same bank Item before resuming |
 | 9 | On-demand balance refresh | Shipped — 1×/item/hour |
-| 10 | Review queue | Implemented locally — personal queue, Assigned to me for shared entries, unusually high private purchases and a direct route to recover a hidden original |
+| 10 | Review queue | Implemented locally — personal and assigned queues, eligible bulk review in mixed selections, unusually high private purchases and a direct route to recover a hidden original |
 | 11 | Merchant normalization | Shipped |
 | 12 | Category group management | Shipped |
-| 13 | Account grouping and visibility | Implemented — search by name, currency, institution, mask or access, group by bank and reveal hidden accounts |
+| 13 | Account grouping and visibility | Implemented — search by name, currency, institution, mask or access, group by bank, reveal hidden accounts and reflow the account and currency pickers for larger text |
 | 14 | Credit utilization | Implemented — dated balances, manual card limits, coverage and over-limit amounts by currency |
 | 15 | Full data export | Implemented — scoped CSV and reviewed JSON archive v2, including owner-only receipt metadata. Download files separately |
 | 16 | Self-service account deletion | Implemented with scope review and resumable deletion |
@@ -56,10 +56,10 @@ These features need regression coverage whenever the definition of posted activi
 | # | Capability | Status |
 |---|---|---|
 | 17 | Guided duplicate-account merge | Implemented — exact ledger and settings review, optional verified currency for matching dates, pending and investment checks, retryable final disconnect |
-| 18 | Transfer detection and pairing | Implemented — recheck both reviewed entries before pairing or unlinking |
+| 18 | Transfer detection and pairing | Implemented — reviewed pairing and unlinking, owner approval before a bank removal unlinks a match and eligible restoration on an exact repost. Verify provider behavior in Sandbox |
 | 19 | Tags | Shipped |
 | 20 | Automatic property valuation | Implemented — manual US values and explicit RentCast consent |
-| 21 | Income, spending, net cash flow, savings rate | Implemented — posted evidence and exact prior values |
+| 21 | Income, spending, net cash flow, savings rate | Implemented — posted entry counts and drilldown, labeled net direction and aligned current and previous amounts |
 | 22 | Category breakdown with drilldown | Shipped |
 | 23 | Merchant and account breakdowns | Shipped |
 | 24 | Monthly trends and multi-period comparison | Implemented — select a period and inspect its matching entries |
@@ -85,7 +85,7 @@ Recurring estimates can use existing authorized history. Proactive delivery has 
 | 32 | Email digests | Partial — opt-in email opens the authenticated weekly review. Hosted delivery remains unverified | 28 |
 | 33 | Recurring stream detection | Implemented — posted recurring estimates | Eligible payment history |
 | 34 | Upcoming bills list and calendar | Implemented — 7-, 14- and 30-day windows, estimates, fixed-day and month-end schedules, private statement payments and calendar. Weekly review includes currencies of unlinked bills | 33 |
-| 35 | Expected-vs-actual matching, amount-change alerts | Partial — payment evidence, due and prioritized renewal reviews, 12-month scheduled costs, potential savings across subscriptions, cancellation records, a dated price review that preserves earlier payment matches and first-year offer comparisons | Proactive delivery needs 28 |
+| 35 | Expected-vs-actual matching, amount-change alerts | Partial — payment evidence, due and renewal reviews, 12-month scheduled costs, potential savings, reversible duplicate checks across accounts, cancellation records, dated price reviews and first-year offer comparisons | Proactive delivery needs 28 |
 
 See [P4](roadmap/P4-recurring-bills.md) for matching rules and correction options.
 
@@ -96,7 +96,7 @@ See [P4](roadmap/P4-recurring-bills.md) for matching rules and correction option
 | 36 | Budget rollover and exclusion | Implemented — reviewed carry-forward, history resets and category exclusions | 27 |
 | 37 | Per-member transaction attribution | Implemented — shared entries and the current member’s ledger filter | 30 |
 | 38 | Multi-factor authentication | Implemented — authenticator enrollment, challenges and assurance gates | Verify hosted enforcement and recovery |
-| 39 | Native file access — CSV import and export | Implemented — system picker, per-source statement review and share sheet | Verify saved files and cancellation on both operating systems |
+| 39 | Native file access — CSV import and export | Implemented — system picker before destination setup, per-source mapping drafts with a discard prompt and export share sheet | Verify saved files and cancellation on both operating systems |
 
 A verified session or a second authenticator can recover access after one device is lost. Review all-device loss before rollout.
 
@@ -111,7 +111,7 @@ These improvements simplify the tasks people repeat most often.
 | 42 | Categorization rules — richer conditions, retroactive runs | Implemented — same-account text, amount, currency and direction with reviewed merchant, category, tag and flag actions |
 | 43 | Tag-based reporting | Implemented — personal reports, tagged statements, tag budgets and scoped Family reports |
 | 44 | Mobile home-screen widgets | Implemented locally — WidgetKit and Android launcher widgets contain actions only. Verify on both launchers |
-| 45 | Customizable dashboard | Implemented — reorder or hide eight Overview cards per reader on this device. Conceal figures, charts and names together. Bills link to the matching 30-day agenda. Weekly review links to the entries behind changes |
+| 45 | Customizable dashboard | Implemented — reorder or hide eight Overview cards per reader on this device. Conceal figures, charts and names together. Bills link to the matching 30-day agenda. Weekly review restores focus when you return from a transaction |
 | 46 | Saved reports and sharing | Implemented locally — private settings, live views for selected accounts and Family members, and personal PNG summaries with optional amounts |
 
 ## Deferred billing proposals · 47–50
@@ -132,9 +132,9 @@ These improvements simplify the tasks people repeat most often.
 | 53 | Holdings and securities | Partial — manual positions and reviewed CSV import with duplicate and conflict checks | Automatic import needs provider coverage |
 | 54 | Allocation and performance | Partial — allocation, concentration, dated prices and quantities, recorded values, Modified Dietz, time-weighted account returns and a same-period benchmark the reader enters | Verified trades and market benchmark feeds |
 | 55 | Flex / non-category budgeting | Implemented — fixed and flexible limits, category purchase previews, repeating irregular targets, a weekly cap planner and independent tag caps | 36 |
-| 56 | Sankey cash-flow diagram | Implemented — inspect numbered posted movements separately from net totals and balancing amounts | Complete scope |
+| 56 | Sankey cash-flow diagram | Implemented — select a numbered ribbon to reveal posted entries or open them from its breakdown row | Complete scope |
 | 57 | Learned auto-categorization | Partial — private corrections can suggest a category. Accepting it edits a draft and requires review | 42 |
-| 58 | Receipt capture and attachments | Implemented — multiple private JPEG, PNG or PDF attachments with descriptions and native photos | Device verification under 29 |
+| 58 | Receipt capture and attachments | Implemented — multiple private JPEG, PNG or PDF attachments with descriptions and native photos. Split allocations open the original's gallery | Device verification under 29 |
 
 Explicit rules take precedence. Suggestions require consistent manual
 corrections on at least three dates in the same private account. They do
