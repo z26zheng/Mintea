@@ -33,8 +33,9 @@ function authProvider(path, first, callback, {
   const authorizations = [];
   const browserOpen = Promise.withResolvers();
   let linkingListener;
+  const location = new URL(`https://example.test${path}`);
   const browser = {
-    location: { origin: 'https://example.test', href: `https://example.test${path}`, pathname: path.split('?')[0] },
+    location,
     history: { replaceState(_state, _title, url) { browser.location.href = `https://example.test${url}`; } },
     addEventListener(name, listener) { listeners.set(name, listener); },
     removeEventListener(name) { listeners.delete(name); },
@@ -54,7 +55,7 @@ function authProvider(path, first, callback, {
       items.delete(`${key}-code-verifier`);
       if (!callback) return { error: { message: 'Expired' }, data: { session: null } };
       store(callback);
-      authEvent(platform === 'web' ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', callback);
+      authEvent(platform === 'web' && flow.readAuthReturn(browser.location.href).flow === 'recovery' ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', callback);
       return { error: null, data: { session: callback } };
     },
     resetPasswordForEmail: async (email, options) => { calls.push([email, options.redirectTo]); return { error: null }; },
@@ -380,6 +381,55 @@ test('browser recovery removes the code before exchange and keeps financial requ
   assert.equal(auth.isRecoveringPassword, true);
   assert.equal(auth.queryViewer, null);
   await assert.rejects(auth.client.accessToken(), /session changed/);
+});
+
+test('cold signed-out web entries return to the safe task for the first login only', async () => {
+  for (const [uri, destination] of [
+    ['/transaction/new?accountId=old&amount=20', '/transaction/new'],
+    ['/account/new?transferSetup=old', '/account/new'],
+    ['/import?household=old&next=%2Faccount%2Fprivate', '/import'],
+    ['/budget?month=2027-04&account=old', { pathname: '/(tabs)/budget', params: { month: '2027-04' } }],
+    ['/transactions?review=1&account=old#private', { pathname: '/(tabs)/transactions', params: { review: '1' } }],
+  ]) {
+    const view = authProvider(uri, null);
+    view.render();
+    await tick();
+    view.signIn(knownSession('first'));
+    await tick();
+    const signedIn = view.render();
+    const task = signedIn.finishAuthTask('first');
+    assert.deepEqual(flow.signedInDestination(null, task.path, true), destination, uri);
+    assert.equal(signedIn.finishAuthTask('first').path, null);
+    view.receive('SIGNED_OUT', null);
+    const previous = new URL(`https://example.test${uri}`);
+    view.render().authTask.rememberGuarded(previous.pathname, previous);
+    view.signIn(knownSession('replacement'));
+    assert.equal(view.render().finishAuthTask('replacement').path, null);
+  }
+
+  const existing = authProvider('/budget?month=2027-04', knownSession('existing'));
+  existing.render();
+  await tick();
+  assert.equal(existing.render().finishAuthTask('existing').path, null);
+});
+
+test('web OAuth keeps a public task out of the callback URL and resumes it only on the matching return', async () => {
+  const launch = authProvider('/budget?month=2027-04&account=old&next=foreign', null);
+  launch.render();
+  await tick();
+  await launch.render().signInWithProvider('google');
+  const callback = new URL(launch.authorizations[0].options.redirectTo);
+  assert.deepEqual([...callback.searchParams.keys()], ['flow', 'attempt']);
+  const task = JSON.parse(launch.items.get('mintea.auth-task'));
+  assert.deepEqual(task.path, { kind: 'budget-month', month: '2027-04' });
+
+  const reader = knownSession('oauth-reader');
+  for (const attempt of [task.attempt, 'different-attempt']) {
+    const view = authProvider(`/auth/callback?flow=oauth&attempt=${attempt}&code=sample`, null, reader, { stored: launch.items });
+    view.render();
+    await tick();
+    assert.deepEqual(view.render().finishAuthTask(reader.user.id)?.path, attempt === task.attempt ? task.path : null);
+  }
 });
 
 test('the provider retires an old data client and can clear current credentials offline', async () => {

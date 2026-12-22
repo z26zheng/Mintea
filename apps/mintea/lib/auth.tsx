@@ -25,7 +25,6 @@ import {
   AUTH_INTENT_TTL_MS,
   RECOVERY_INVITE_TTL_MS,
   SIGNED_IN_RESET_PREFIX,
-  accountReturnPath,
   authReturnFailureMessage,
   authReturnPath,
   cleanAuthReturn,
@@ -38,7 +37,9 @@ import {
   readNativeOAuthAttempt,
   readRecoveryRecord,
   signOutCurrentDevice,
+  webAuthTask,
   webAuthCode,
+  type AccountPath,
   type AuthFlow,
   type AuthIntent,
   type AuthTaskIntent,
@@ -126,10 +127,9 @@ function pendingWebReturn(href: string) {
 }
 let initialWebReturn = Platform.OS === 'web' && typeof window !== 'undefined'
   ? pendingWebReturn(window.location.href) : null;
-// During a cold tab visit Expo can replace the address with the first tab
-// before RequireAuth sees its child. Keep only the page, never its parameters.
-const initialWebPath = Platform.OS === 'web' && typeof window !== 'undefined'
-  ? accountReturnPath(window.location.pathname)
+// Capture the allowlisted task before Expo can change the cold-launch address.
+let initialWebTask = Platform.OS === 'web' && typeof window !== 'undefined'
+  ? webAuthTask(window.location.pathname, window.location.search)
   : null;
 
 async function readFlowStorage(key: string): Promise<string | null> {
@@ -158,7 +158,7 @@ function writeAuthTaskIntent(intent: AuthTaskIntent | null) {
 
 function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
   const operation = taskStorage.then(async () => {
-    const path = readAuthTaskIntent(await readFlowStorage(TASK_KEY), info, Date.now());
+    const path = readAuthTaskIntent(await readFlowStorage(TASK_KEY), info, Date.now(), Platform.OS === 'web');
     if (path) await writeFlowStorage(TASK_KEY, null);
     return path;
   });
@@ -168,7 +168,8 @@ function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
 
 async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>, resetSessionId?: string): Promise<string> {
   const token = normalizeInviteToken(invite);
-  const destination = token ? null : task.peekForExternalFlow();
+  const pending = token ? null : task.peekForExternalFlow();
+  const destination = flow === 'recovery' && typeof pending !== 'string' ? null : pending;
   // Correlate the local continuation with its return. Supabase independently
   // authenticates the callback using its authorization code and PKCE verifier.
   const nonce = token || destination || resetSessionId
@@ -239,7 +240,7 @@ async function restoreRecovery(client: MinteaClient, session: Session | null) {
 }
 
 function rememberRecovery(client: MinteaClient, session: Session, invite: string | null,
-  destination: AuthTaskIntent['path'] | null, isCurrent: () => boolean) {
+  destination: AccountPath | null, isCurrent: () => boolean) {
   return writeRecovery(async () => {
     if (!isCurrent()) return;
     const sessionId = await authSessionId(client, session);
@@ -289,7 +290,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const receiveSession = useRef<((event: AuthChangeEvent, session: Session | null) => void) | null>(null);
   const webReturn = useRef(initialWebReturn);
   const webExchange = useRef<Promise<Awaited<ReturnType<MinteaClient['auth']['exchangeCodeForSession']>> | null> | null>(null);
-  const [authTask] = useState(() => createAuthTask(Date.now, initialWebPath));
+  const [authTask] = useState(() => createAuthTask(Date.now, initialWebTask));
   const [assurance, setAssurance] = useState<Assurance | null>(null);
   const [mfaCheck, setMfaCheck] = useState(0);
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
@@ -352,7 +353,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     setLinkError(nextSession ? null : nativeAttempt ? `Could not finish ${provider} sign-in. Try again.` : authReturnFailureMessage(info.flow));
     if (info.flow === 'recovery' && nextSession) {
       setRecoveryScope(start.scope);
-      await rememberRecovery(client, nextSession, invite, restored ? path : null, () => boundary.snapshot().scope === start.scope);
+      await rememberRecovery(client, nextSession, invite, restored && typeof path === 'string' ? path : null,
+        () => boundary.snapshot().scope === start.scope);
     }
   }, [authTask, boundary, client]);
 
@@ -432,6 +434,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   }, [handleNativeLink]);
 
   useEffect(() => {
+    initialWebTask = null;
     let active = true;
     let initialized = false;
     let stopRenewal: ReturnType<typeof watchNativeTokenRefresh> | undefined;
@@ -554,7 +557,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const { data } = await client.auth.getSession();
       if (!active) return;
       if (sessionEvent === undefined) boundary.record('INITIAL_SESSION', data.session);
-      authTask.setUser((sessionEvent === undefined ? data.session : sessionEvent)?.user.id ?? null);
+      const bootSession = sessionEvent === undefined ? data.session : sessionEvent;
+      if (bootSession) authTask.discardPublicTask();
+      authTask.setUser(bootSession?.user.id ?? null);
       if (callback && !signedOut) {
         const code = webAuthCode(callback.href);
         if (code && !webExchange.current) {
@@ -701,8 +706,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           }
           await clearNativeOAuth();
           const token = normalizeInviteToken(invite);
+          const pending = authTask.peekForExternalFlow();
           const attempt = { id, provider, switching, expiresAt: Date.now() + NATIVE_OAUTH_TTL_MS, invite: token,
-            destination: token ? null : authTask.peekForExternalFlow() } satisfies NativeOAuthAttempt;
+            destination: !token && typeof pending === 'string' ? pending : null } satisfies NativeOAuthAttempt;
           await sessionStorage.setItem(NATIVE_OAUTH_KEY, JSON.stringify(attempt));
 
           const redirectTo = `${NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${id}`;

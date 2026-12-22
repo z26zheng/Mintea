@@ -152,7 +152,17 @@ const accountDestinations = {
   '/security/delete-account': { href: '/security/delete-account', label: 'your account deletion review' },
 } as const;
 
-type AccountPath = keyof typeof accountDestinations;
+export type AccountPath = keyof typeof accountDestinations;
+
+const publicActions = {
+  'add-transaction': { href: '/transaction/new', hint: 'Sign in to add a transaction.' },
+  'add-account': { href: '/account/new', hint: 'Sign in to add an account.' },
+  'import-csv': { href: '/import', hint: 'Sign in to import transactions.' },
+} as const;
+
+type PublicAction = keyof typeof publicActions;
+type WebTask = { kind: PublicAction } | { kind: 'budget-month'; month: string } | { kind: 'transaction-review' };
+type AuthTaskDestination = AccountPath | WebTask;
 
 export function accountReturnPath(pathname: string): AccountPath | null {
   const path = pathname.replace(/\/$/, '');
@@ -160,41 +170,89 @@ export function accountReturnPath(pathname: string): AccountPath | null {
   return Object.hasOwn(accountDestinations, path) ? path as AccountPath : null;
 }
 
+function isPublicAction(value: string): value is PublicAction {
+  return Object.hasOwn(publicActions, value);
+}
+
+function isBudgetTaskMonth(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(value);
+}
+
+/** Convert the current browser location into an allowlisted task and discard all other URL data. */
+export function webAuthTask(pathname: string, search = ''): AuthTaskDestination | null {
+  const path = pathname.replace(/\/$/, '');
+  const action = (Object.keys(publicActions) as PublicAction[]).find((kind) => publicActions[kind].href === path);
+  if (action) return { kind: action };
+  if (path === '/budget') {
+    const [month, ...duplicates] = new URLSearchParams(search).getAll('month');
+    if (duplicates.length === 0 && isBudgetTaskMonth(month)) return { kind: 'budget-month', month };
+  } else if (path === '/transactions') {
+    const [review, ...duplicates] = new URLSearchParams(search).getAll('review');
+    if (duplicates.length === 0 && review === '1') return { kind: 'transaction-review' };
+  }
+  return accountReturnPath(pathname);
+}
+
+function readTaskDestination(value: unknown, web: boolean): AuthTaskDestination | null {
+  if (typeof value === 'string') return accountReturnPath(value);
+  if (!web || !value || typeof value !== 'object' || !('kind' in value) || typeof value.kind !== 'string') return null;
+  if (isPublicAction(value.kind)) return { kind: value.kind };
+  if (value.kind === 'transaction-review') return { kind: 'transaction-review' };
+  if (value.kind === 'budget-month' && 'month' in value && isBudgetTaskMonth(value.month)) {
+    return { kind: 'budget-month', month: value.month };
+  }
+  return null;
+}
+
+function taskPath(task: AuthTaskDestination) {
+  if (typeof task === 'string') return task;
+  if (task.kind === 'budget-month') return '/budget';
+  if (task.kind === 'transaction-review') return '/transactions';
+  return publicActions[task.kind].href;
+}
+
 export function nativeAccountReturnPath(url: string | null): AccountPath | null {
   const match = url?.match(/^mintea:\/\/\/?(security\/delete-account|[a-z-]+)\/?(?:[?#].*)?$/);
   return match ? accountReturnPath(`/${match[1]}`) : null;
 }
 
-export function signedInDestination(invite: Param, destination: AccountPath | null = null, web = false) {
+export function signedInDestination(invite: Param, destination: AuthTaskDestination | null = null, web = false) {
   const token = normalizeInviteToken(invite);
-  const path = destination && accountReturnPath(destination);
-  return token
-    ? familyInviteDestination('/family/accept', token, web)
-    : path ? accountDestinations[path].href : accountDestinations['/dashboard'].href;
+  if (token) return familyInviteDestination('/family/accept', token, web);
+  const task = readTaskDestination(destination, web);
+  if (!task) return accountDestinations['/dashboard'].href;
+  if (typeof task === 'string') return accountDestinations[task].href;
+  if (task.kind === 'budget-month') return { pathname: accountDestinations['/budget'].href, params: { month: task.month } } as const;
+  if (task.kind === 'transaction-review') return { pathname: accountDestinations['/transactions'].href, params: { review: '1' } } as const;
+  return publicActions[task.kind].href;
 }
 
-export function signInDestinationHint(destination: AccountPath | null) {
-  const path = destination && accountReturnPath(destination);
-  return path && path !== '/dashboard' ? `Sign in to open ${accountDestinations[path].label}.` : undefined;
+export function signInDestinationHint(destination: AuthTaskDestination | null) {
+  const task = readTaskDestination(destination, true);
+  if (!task || task === '/dashboard') return undefined;
+  if (typeof task === 'string') return `Sign in to open ${accountDestinations[task].label}.`;
+  if (task.kind === 'budget-month') return 'Sign in to open Budget.';
+  if (task.kind === 'transaction-review') return 'Sign in to review transactions.';
+  return publicActions[task.kind].hint;
 }
 
-export function createAuthTask(now = Date.now, initialWebPath: AccountPath | null = null) {
+export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestination | null = null) {
   let userId: string | null = null;
   let epoch = 0;
   let blocked = false;
-  let pending: { path: AccountPath; expiresAt: number } | null = null;
+  let pending: { task: AuthTaskDestination; expiresAt: number } | null = null;
   let receivedNativeDestination = false;
   // Session changes can unmount Settings before its signOut promise settles.
   // Keep the chosen sign-in prompt in this tab only, never the prior identity.
   let exit: { status: SignInStatus } | null = null;
 
-  function remember(path: AccountPath) {
-    pending = { path, expiresAt: now() + AUTH_INTENT_TTL_MS };
+  function remember(task: AuthTaskDestination) {
+    pending = { task, expiresAt: now() + AUTH_INTENT_TTL_MS };
   }
 
   // A protected tab's navigator may not have mounted when its layout
-  // redirects to sign-in. Only an allowlisted page survives that transition.
-  const initial = initialWebPath && accountReturnPath(initialWebPath);
+  // redirects to sign-in. Only the allowlisted task survives that transition.
+  const initial = readTaskDestination(initialWebTask, true);
   if (initial) remember(initial);
 
   function abandon() {
@@ -209,7 +267,7 @@ export function createAuthTask(now = Date.now, initialWebPath: AccountPath | nul
   }
 
   function peek() {
-    return pending && pending.expiresAt > now() ? pending.path : null;
+    return !exit && pending && pending.expiresAt > now() ? pending.task : null;
   }
 
   return {
@@ -231,9 +289,18 @@ export function createAuthTask(now = Date.now, initialWebPath: AccountPath | nul
       }
     },
     signInStatus: () => userId ? null : exit?.status ?? null,
-    rememberGuarded(pathname: string) {
-      const path = accountReturnPath(pathname);
-      if (!blocked && path) remember(path);
+    rememberGuarded(pathname: string, webLocation?: Pick<Location, 'pathname' | 'search'>) {
+      if (blocked || exit) return;
+      const matchesLocation = pathname.replace(/\/$/, '') === webLocation?.pathname.replace(/\/$/, '');
+      const task = webLocation && !userId ? webAuthTask(pathname, matchesLocation ? webLocation.search : '') : accountReturnPath(pathname);
+      // Expo can mount the route after replacing its original browser address.
+      const current = peek();
+      if (!matchesLocation && webLocation && current && typeof current !== 'string' && task === taskPath(current)) return;
+      if (task) remember(task);
+      else if (matchesLocation && pathname !== '/' && current) abandon();
+    },
+    discardPublicTask() {
+      if (pending && typeof pending.task !== 'string') pending = null;
     },
     requestDeletionReview() {
       if (userId || !blocked) return;
@@ -253,12 +320,13 @@ export function createAuthTask(now = Date.now, initialWebPath: AccountPath | nul
       }
     },
     arrived(pathname: string) {
-      if (pending?.path === accountReturnPath(pathname)) abandon();
+      if (pending && taskPath(pending.task) === (accountReturnPath(pathname) ?? pathname.replace(/\/$/, ''))) abandon();
     },
     getEpoch: () => epoch,
-    restore(path: AccountPath | null, expectedUser: string | null, expectedEpoch: number) {
-      if (blocked || expectedEpoch !== epoch || (userId && userId !== expectedUser)) return false;
-      if (path) remember(path);
+    restore(destination: AuthTaskDestination | null, expectedUser: string | null, expectedEpoch: number) {
+      if (blocked || exit || expectedEpoch !== epoch || (userId && userId !== expectedUser)) return false;
+      const task = readTaskDestination(destination, true);
+      if (task) remember(task);
       else pending = null;
       return true;
     },
@@ -347,7 +415,7 @@ export function cleanAuthReturn(href: string): string {
 
 export type AuthIntent = { flow: AuthFlow; attempt: string; invite: string; expiresAt: number };
 
-export type AuthTaskIntent = { flow: AuthFlow; attempt: string; path: AccountPath; expiresAt: number };
+export type AuthTaskIntent = { flow: AuthFlow; attempt: string; path: AuthTaskDestination; expiresAt: number };
 
 export function matchesSignedInReset(raw: string | null, attempt: string, sessionId: string | null, now: number): boolean {
   if (!raw || !sessionId) return false;
@@ -406,13 +474,13 @@ export function readAuthTaskIntent(
   serialized: string | null,
   { flow, attempt }: Pick<AuthReturn, 'flow' | 'attempt'>,
   now: number,
-): AccountPath | null {
+  web = false,
+): AuthTaskDestination | null {
   if (!serialized || !flow || !attempt) return null;
   try {
     const stored: Partial<AuthTaskIntent> | null = JSON.parse(serialized);
-    if (stored?.flow === flow && stored.attempt === attempt &&
-        typeof stored.expiresAt === 'number' && stored.expiresAt > now &&
-        typeof stored.path === 'string') return accountReturnPath(stored.path);
+    if (stored?.flow === flow && stored.attempt === attempt && typeof stored.expiresAt === 'number' &&
+        Number.isFinite(stored.expiresAt) && stored.expiresAt > now) return readTaskDestination(stored.path, web && flow !== 'recovery');
   } catch {
     // An inaccessible or malformed record cannot prevent authentication.
   }

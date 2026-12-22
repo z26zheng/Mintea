@@ -31,6 +31,7 @@ import {
   validateAuthPassword,
   signInStatusCopy,
   signOutCurrentDevice,
+  webAuthTask,
   webAuthCode,
 } from '../apps/mintea/lib/authFlow.ts';
 
@@ -203,6 +204,85 @@ test('signed-out web links keep the initial page while Expo has only mounted the
     assert.equal(createAuthTask(Date.now, path).peek(), null);
     assert.equal(signInDestinationHint(path), undefined);
   }
+});
+
+test('public web entry tasks resume only a fixed action or an allowlisted Budget or review parameter', () => {
+  const privateParams = 'accountId=old-account&householdId=old-household&amount=500&description=private&token=secret&returnTo=https://outside.test';
+  for (const [pathname, safeSearch, hint, expected] of [
+    ['/transaction/new', '', 'Sign in to add a transaction.', '/transaction/new'],
+    ['/account/new/', 'transferSetup=private&', 'Sign in to add an account.', '/account/new'],
+    ['/import', '', 'Sign in to import transactions.', '/import'],
+    ['/budget', 'month=2027-04&', 'Sign in to open Budget.', { pathname: '/(tabs)/budget', params: { month: '2027-04' } }],
+    ['/transactions', 'review=1&', 'Sign in to review transactions.', { pathname: '/(tabs)/transactions', params: { review: '1' } }],
+  ]) {
+    const task = createAuthTask(Date.now, webAuthTask(pathname, `?${safeSearch}${privateParams}`));
+    task.rememberGuarded('/', { pathname: '/', search: '' });
+    assert.equal(signInDestinationHint(task.peek()), hint);
+    task.setUser('first-reader');
+    assert.deepEqual(signedInDestination(null, task.take('first-reader'), true), expected);
+    assert.equal(task.take('first-reader'), null);
+  }
+
+  for (const path of ['https://outside.test/import', '//outside.test/import', '/account/old-id', '/transaction/private-id',
+    '/transaction/new?accountId=old', '/transaction%2Fnew', '/transaction/archive/../new', '/account/new-property', '/import/old-id']) {
+    assert.equal(webAuthTask(path, '?month=2027-04&review=1'), null, path);
+  }
+  for (const month of ['1899-12', '2027-01-01', '2027-13', '2027-00', '10000-01', '2027-0', '2027-01&month=2027-02']) {
+    assert.equal(webAuthTask('/budget', `?month=${month}`), '/budget', month);
+  }
+  for (const review of ['0', '1&review=1', 'true', 'private-id']) {
+    assert.equal(webAuthTask('/transactions', `?review=${review}`), '/transactions', review);
+  }
+});
+
+test('public web tasks are discarded on sign-out, account replacement and authenticated bootstrap', async () => {
+  const original = { pathname: '/budget', search: '?month=2027-04' };
+  const task = createAuthTask(Date.now, webAuthTask(original.pathname, original.search));
+  task.rememberGuarded('/budget', { pathname: '/', search: '' });
+  assert.deepEqual(task.peek(), { kind: 'budget-month', month: '2027-04' });
+  task.setUser('old');
+  const oldEpoch = task.getEpoch();
+  for (const status of ['signed-out', 'switch-account']) {
+    await task.endSession(status, async () => {
+      assert.equal(task.peek(), null);
+      task.setUser(null);
+      task.rememberGuarded(original.pathname, original);
+      assert.equal(task.peek(), null);
+    });
+    task.setUser('new');
+    assert.equal(task.restore({ kind: 'add-account' }, 'old', oldEpoch), false);
+    assert.equal(task.take('new'), null);
+  }
+
+  const existingSession = createAuthTask(Date.now, webAuthTask('/import'));
+  existingSession.discardPublicTask();
+  existingSession.setUser('already-signed-in');
+  existingSession.rememberGuarded('/import', { pathname: '/import', search: '' });
+  assert.equal(existingSession.take('already-signed-in'), null);
+
+  const staleEntry = createAuthTask(Date.now, webAuthTask('/transaction/new'));
+  staleEntry.rememberGuarded('/transaction/old-id', { pathname: '/transaction/old-id', search: '' });
+  assert.equal(staleEntry.peek(), null);
+});
+
+test('only matching web sign-in continuations can restore public tasks from external auth storage', () => {
+  const info = { flow: 'oauth', attempt: 'test-attempt' };
+  const serialize = (path, fields = {}) => JSON.stringify({ ...info, path, expiresAt: 100, ...fields });
+  const record = serialize({ kind: 'budget-month', month: '2027-04', destination: 'https://outside.test' });
+  assert.deepEqual(readAuthTaskIntent(record, info, 99, true), { kind: 'budget-month', month: '2027-04' });
+  assert.equal(readAuthTaskIntent(record, info, 99), null);
+  assert.equal(readAuthTaskIntent(record, info, 100, true), null);
+  assert.equal(readAuthTaskIntent(record.replace('"expiresAt":100', '"expiresAt":1e309'), info, 99, true), null);
+  assert.equal(readAuthTaskIntent(record, { ...info, attempt: 'different' }, 99, true), null);
+  const recovery = { ...info, flow: 'recovery' };
+  assert.equal(readAuthTaskIntent(serialize({ kind: 'add-transaction' }, recovery), recovery, 99, true), null);
+  for (const value of ['/transaction/new', { kind: 'budget-month', month: '/reports?account=old' }, { kind: 'external' }]) {
+    assert.equal(readAuthTaskIntent(serialize(value), info, 99, true), null);
+  }
+  for (const url of ['mintea://transaction/new', 'mintea://account/new', 'mintea://import/']) {
+    assert.equal(nativeAccountReturnPath(url), null);
+  }
+  assert.equal(signedInDestination(null, { kind: 'add-transaction' }), '/(tabs)/dashboard');
 });
 
 test('web sign-in destinations expire, yield to newer pages and cannot carry over to another reader', () => {

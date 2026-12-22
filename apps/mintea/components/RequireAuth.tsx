@@ -1,5 +1,6 @@
 import { Activity, useCallback, type ReactNode } from 'react';
 import { Redirect, useFocusEffect, usePathname, useRouter } from 'expo-router';
+import { Platform } from 'react-native';
 
 import { useAuth } from '../lib/auth';
 import { useTabAccess } from '../lib/accountAccessBoundary';
@@ -37,7 +38,9 @@ function Guard({ children }: { children: ReactNode }) {
   useFocusEffect(useCallback(() => {
     if (checking || retainingSession) return;
     if (next) {
-      if (!isRecoveringPassword) authTask.rememberGuarded(pathname);
+      if (!isRecoveringPassword) {
+        authTask.rememberGuarded(pathname, Platform.OS === 'web' && typeof window !== 'undefined' ? window.location : undefined);
+      }
       const status = next === '/(auth)/sign-in' ? authTask.signInStatus() : null;
       router.replace(status ? { pathname: '/(auth)/sign-in', params: { status } } : next);
     } else {

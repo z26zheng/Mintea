@@ -323,7 +323,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   });
   const { RequireAuth } = loadRoute('components/RequireAuth.tsx', {
     'expo-router': focusedExpo, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/auth': auth,
-    '../lib/accountAccessBoundary': gate, './ui': ui,
+    '../lib/accountAccessBoundary': gate, 'react-native': { Platform: { OS: 'web' } }, './ui': ui,
   });
   let route = { name: 'budget' };
   let unsupportedZone = false;
@@ -407,6 +407,41 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     assert.deepEqual(navigation.at(-1), { pathname: '/(auth)/sign-in', params: { status } });
     assert.equal(authTask.peek(), null);
   }
+});
+
+test('a guarded web entry returns to a blank transaction form after sign-in without copying the old address', () => {
+  const href = new URL('https://example.test/transaction/new?accountId=old&amount=500&returnTo=https%3A%2F%2Fother.test#secret');
+  const authTask = authFlow.createAuthTask();
+  const reader = { session: null, mfaStatus: 'ready', authTask };
+  const replaced = [];
+  let focus;
+  const expo = {
+    usePathname: () => href.pathname,
+    useFocusEffect: (callback) => { focus = callback; },
+    useRouter: () => ({ replace(value) { replaced.push(value); } }),
+  };
+  const auth = { useAuth: () => reader };
+  const native = { Platform: { OS: 'web' } };
+  const ui = { Loading: ({ label }) => label };
+  const { RequireAuth } = loadRoute('components/RequireAuth.tsx', {
+    'expo-router': expo, 'react-native': native, '../lib/auth': auth, '../lib/supabase': { isSupabaseConfigured: true },
+    '../lib/accountAccessBoundary': { useTabAccess: () => null }, './ui': ui,
+  }, { window: { location: href } });
+  assert.equal(renderToStaticMarkup(createElement(RequireAuth, null, 'Private form')), 'Checking your sign-in…');
+  focus();
+  assert.deepEqual(replaced, ['/(auth)/sign-in']);
+  assert.deepEqual(authTask.peek(), { kind: 'add-transaction' });
+
+  const { FinishSignIn } = loadRoute('components/auth/FinishSignIn.tsx', {
+    'expo-router': expo, 'react-native': native, '../../lib/auth': auth, '../../lib/authFlow': authFlow, '../ui': ui,
+  });
+  authTask.setUser('reader');
+  reader.session = { user: { id: 'reader' } };
+  reader.finishAuthTask = (id) => ({ path: authTask.take(id) });
+  renderToStaticMarkup(createElement(FinishSignIn));
+  focus();
+  assert.deepEqual(replaced, ['/(auth)/sign-in', '/transaction/new']);
+  assert.equal(authTask.peek(), null);
 });
 
 const landingLink = loadRoute('components/landing/LandingLink.web.tsx', {
