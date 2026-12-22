@@ -1,5 +1,5 @@
-import { useReportingDate } from '../../lib/useReportingDate';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { reportingProfileRefresh, useReportingDate } from '../../lib/useReportingDate';
+import { Activity, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -36,6 +36,7 @@ import {
   summarizeReportActivity,
   validateReportDateSelection,
   type DateRange,
+  type ProfileRow,
   type ReportDateSelection,
   type ReportFilters,
   type ReportGrouping,
@@ -79,7 +80,58 @@ const GROUPINGS: { value: ReportGrouping; label: string }[] = [
 ];
 
 export default function Reports() {
-  const { client, session, mfaStatus } = useAuth();
+  const { client, session } = useAuth();
+  const userId = session?.user.id;
+  const focused = useIsFocused();
+  const reader = useQuery({
+    queryKey: [...queryKeys.profile, userId],
+    queryFn: () => fetchProfile(client),
+    enabled: !!userId,
+    staleTime: 5 * 60 * 1000,
+    ...reportingProfileRefresh(focused),
+  });
+  // A custom date picker captures its initial range. Mounting it on a
+  // provisional UTC day can leave the wrong month in an otherwise valid draft.
+  const profile = userId && reader.data?.id === userId && reader.data.household_id &&
+    reader.data.timezone && !reader.isPlaceholderData ? reader.data : null;
+  const ready = Boolean(profile && reader.isSuccess && !reader.isPaused);
+  const unavailable = reader.isError || reader.isPaused || (reader.isSuccess && !profile);
+
+  return (
+    <>
+      {profile ? (
+        <Activity key={JSON.stringify([profile.id, profile.household_id])} mode={ready ? 'visible' : 'hidden'}>
+          <ReportWorkspace profile={profile} />
+        </Activity>
+      ) : null}
+      {!ready ? <ReportOpening error={unavailable
+        ? reader.isPaused ? 'Reconnect to check the household calendar.' : 'Couldn’t verify the household calendar. Try again.'
+        : undefined} retry={() => { void reader.refetch(); }} /> : null}
+    </>
+  );
+}
+
+function ReportOpening({ error, retry }: { error?: string; retry?: () => void }) {
+  return (
+    <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+      <View className="w-full max-w-[1272px] gap-4 self-center px-4 pt-4 sm:px-7 sm:pt-9 lg:px-9">
+        <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+          Reports
+        </Text>
+        {error ? <ErrorNotice message={error} onRetry={retry} /> : (
+          <View className="gap-4" accessibilityLabel="Loading report dates">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-12 w-full max-w-[456px]" />
+            <Skeleton className="h-52" rounded="2xl" />
+          </View>
+        )}
+      </View>
+    </SafeAreaView>
+  );
+}
+
+function ReportWorkspace({ profile }: { profile: ProfileRow }) {
+  const { client, mfaStatus } = useAuth();
   const router = useRouter();
   const { colors } = useTheme();
   const { width } = useBreakpoint();
@@ -124,22 +176,14 @@ export default function Reports() {
     }
   }, [overviewCurrency]);
 
-  const userId = session?.user.id;
+  const { id: userId, household_id: householdId } = profile;
   const profileKey = [...queryKeys.profile, userId] as const;
-  const profile = useQuery({
-    queryKey: profileKey,
-    queryFn: () => fetchProfile(client),
-    enabled: !!userId,
-    staleTime: 5 * 60 * 1000,
-  });
-  const today = useReportingDate(profile.data?.timezone ?? 'UTC');
-  const householdId = profile.data?.id === userId ? profile.data?.household_id : undefined;
-  const scopeIdentity = userId && householdId ? `${userId}:${householdId}` : null;
+  const today = useReportingDate(profile.timezone);
+  const scopeIdentity = `${userId}:${householdId}`;
   const scopeKey = [...queryKeys.accounts, 'reports', userId, householdId] as const;
   const scope = useQuery({
     queryKey: scopeKey,
     queryFn: () => fetchAccounts(client),
-    enabled: !!householdId,
     staleTime: 0,
     refetchOnWindowFocus: 'always',
     refetchInterval: focused ? 60_000 : false,
@@ -153,7 +197,7 @@ export default function Reports() {
   }, [focused, onlineForScope]);
   useFocusEffect(useCallback(() => {
     let active = true;
-    if (scopeIdentity && onlineForScope) void refetchScope({ cancelRefetch: false }).then(({ isSuccess }) => {
+    if (onlineForScope) void refetchScope({ cancelRefetch: false }).then(({ isSuccess }) => {
       if (active && isSuccess) {
         setVisitVerifiedAt(Date.now());
         setVerifiedScope(scopeIdentity);
@@ -167,7 +211,7 @@ export default function Reports() {
       setAppliedShortcut(null);
       return;
     }
-    if (!openingReport || !focused || !householdId) return;
+    if (!openingReport || !focused) return;
     const selection: ReportDateSelection = datedLink ? {
       preset: 'custom',
       start: typeof reportStart === 'string' ? reportStart : '',
@@ -194,12 +238,12 @@ export default function Reports() {
 
   const personalAccounts = useMemo(() => (scope.data ?? []).filter((account) => inPersonalReportScope(account, householdId, userId)),
   [scope.data, householdId, userId]);
-  const accessPaused = profile.isPaused || scope.isPaused || !onlineForScope;
-  const baseEnabled = focused && !openingReport && scopeIdentity !== null && verifiedScope === scopeIdentity && scope.isSuccess && !accessPaused;
+  const accessPaused = scope.isPaused || !onlineForScope;
+  const baseEnabled = focused && !openingReport && verifiedScope === scopeIdentity && scope.isSuccess && !accessPaused;
   const family = useQuery({
     queryKey: ['reports', 'family-open', userId, householdId, familyReportId],
     queryFn: async ({ signal }) => {
-      const [shared] = await fetchFamilyReports(client, householdId!, familyReportId!, signal);
+      const [shared] = await fetchFamilyReports(client, householdId, familyReportId!, signal);
       if (!shared?.view) throw new Error('This Family report is no longer available.');
       return { ...shared, view: shared.view };
     },
@@ -239,7 +283,7 @@ export default function Reports() {
   const unavailableAccountCount = filters.accountIds.filter((id) => !visibleIds.has(id)).length;
   const periodEnabled = enabled && !personalDateError && unavailableAccountCount === 0;
   const selectedAccountKey = selectedAccountIds ? [...selectedAccountIds].sort().join(',') : null;
-  const preferredCurrency = reportCurrencyCode(profile.data?.currency) ?? 'USD';
+  const preferredCurrency = reportCurrencyCode(profile.currency) ?? 'USD';
   const businessCurrency = viewingBusiness ? selectedCurrency ?? preferredCurrency : null;
   const scopedAccountIds = selectedAccountIds ?? visibleIds;
   const personal = !viewingFamily && !viewingBusiness;
@@ -247,14 +291,14 @@ export default function Reports() {
   const discoveryKey = ['reports', 'currencies', userId, householdId, visibilityKey, selectedAccountKey] as const;
   const currentCurrencies = useQuery({
     queryKey: [...discoveryKey, bounds.current.start, bounds.current.end],
-    queryFn: ({ signal }) => fetchReportCurrencies(client, bounds.current, { householdId: householdId!, accountIds: scopedAccountIds, signal }),
+    queryFn: ({ signal }) => fetchReportCurrencies(client, bounds.current, { householdId, accountIds: scopedAccountIds, signal }),
     enabled: discoveryEnabled,
     refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
   });
   const previousCurrencies = useQuery({
     queryKey: [...discoveryKey, bounds.previous?.start, bounds.previous?.end],
     queryFn: ({ signal }) => bounds.previous
-      ? fetchReportCurrencies(client, bounds.previous, { householdId: householdId!, accountIds: scopedAccountIds, signal }) : [],
+      ? fetchReportCurrencies(client, bounds.previous, { householdId, accountIds: scopedAccountIds, signal }) : [],
     enabled: discoveryEnabled && !!bounds.previous,
     refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
   });
@@ -279,10 +323,10 @@ export default function Reports() {
   function loadPeriod(range: DateRange, signal: AbortSignal) {
     if (viewingFamily) {
       if (!familyView || !enabled) throw new Error('This Family report is awaiting verification.');
-      return fetchFamilyReportPeriod(client, householdId!, familyReportId!, familyView, range, signal);
+      return fetchFamilyReportPeriod(client, householdId, familyReportId!, familyView, range, signal);
     }
     return fetchReportPeriod(client, range, true, {
-      householdId: householdId!, accountIds: scopedAccountIds,
+      householdId, accountIds: scopedAccountIds,
       exactSubset: viewingBusiness || selectedAccountIds !== null,
       currency, discoverCurrencies: viewingBusiness, signal,
     });
@@ -437,7 +481,7 @@ export default function Reports() {
   const familyError = viewingFamily ? family.error?.message ?? familyDateError ?? (familyAccountError ? 'A selected Family account is unavailable.'
     : familyCheckExpired && online ? 'Couldn’t recheck access to this Family report.' : null) : null;
   const currencyError = discoveryEnabled && needsCurrency ? currentCurrencies.error : null;
-  const error = profile.error ?? scope.error ?? currencyError ?? (loadEnabled ? current.error ?? (viewingFamily ? previous.error : null) : null);
+  const error = scope.error ?? currencyError ?? (loadEnabled ? current.error ?? (viewingFamily ? previous.error : null) : null);
   const offline = accessPaused || (discoveryEnabled && needsCurrency && currentCurrencies.isPaused) ||
     (loadEnabled && current.isPaused) || (viewingFamily && family.isPaused);
   const loading = !error && !familyError && !offline && (!enabled || (periodEnabled && (!loadEnabled || current.isPending)));
@@ -456,7 +500,6 @@ export default function Reports() {
     !customDates && !showSaved && !current.isPlaceholderData;
 
   function refresh() {
-    if (!scopeIdentity) return;
     setVerifiedScope(null);
     void refetchScope().then(({ isSuccess }) => {
       if (!isSuccess) return;
@@ -483,13 +526,17 @@ export default function Reports() {
 
   async function verifyBusinessExport(signal: AbortSignal) {
     const [reader, accounts] = await Promise.all([fetchProfile(client), fetchAccounts(client)]);
-    if (signal.aborted || reader.id !== userId || reader.household_id !== householdId || reader.timezone !== profile.data?.timezone || !householdId) return null;
+    if (signal.aborted || reader.id !== userId || reader.household_id !== householdId || reader.timezone !== profile.timezone) return null;
     const currentIds = new Set(accounts.filter((account) => inPersonalReportScope(account, householdId, userId))
       .map(({ id }) => id));
     if (currentIds.size !== visibleIds.size || [...currentIds].some((id) => !visibleIds.has(id))) return null;
     const data = await loadPeriod(bounds.current, signal);
     return buildBusinessStatement({ data, filters, currency, accountIds: currentIds, householdId, range: bounds.current });
   }
+
+  // A dated link can open a retained tab. The first render still has the
+  // preceding report's period until its parameters have been applied.
+  if (openingReport) return <ReportOpening />;
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
@@ -516,7 +563,7 @@ export default function Reports() {
                       range={bounds.current} currency={currency} filtered={filtered} summary={report.summary} compact={width < 740}
                       hasIncome={report.activity.income.length > 0} hasSpending={report.activity.spending.length > 0}
                       sources={[
-                        { queryKey: profileKey, data: profile.data },
+                        { queryKey: profileKey, data: profile },
                         { queryKey: scopeKey, data: scope.data },
                         { queryKey: currentKey, data: current.data },
                       ]} />
@@ -554,8 +601,8 @@ export default function Reports() {
                   ) : null}
                   {askCurrent ? (
                     <AskMintea key={askKey}
-                      accessSources={[{ queryKey: profileKey, data: profile.data }, { queryKey: scopeKey, data: scope.data }]}
-                      period={period.preset} today={today} householdId={householdId!} currency={currency} availableCurrencies={currencyChoices}
+                      accessSources={[{ queryKey: profileKey, data: profile }, { queryKey: scopeKey, data: scope.data }]}
+                      period={period.preset} today={today} householdId={householdId} currency={currency} availableCurrencies={currencyChoices}
                       filters={filters} visibleIds={visibleIds} filterCount={filterCount} current={askCurrent} previous={askPrevious} />
                   ) : null}
                 </>
@@ -579,7 +626,7 @@ export default function Reports() {
           {showFamilyHeading ? <SegmentedControl options={FAMILY_ANALYSES} value={familyAnalysis}
             onChange={setFamilyAnalysis} className="w-full max-w-[342px]" /> : null}
           {familyError ? <ErrorNotice message={familyError} onRetry={refresh} /> : error ? (
-            <ErrorNotice message="The report couldn’t load. Try refreshing." onRetry={profile.isError ? () => { void profile.refetch(); } : refresh} />
+            <ErrorNotice message="The report couldn’t load. Try refreshing." onRetry={refresh} />
           ) : offline ? (
             <ErrorNotice message="Connect to verify this report and load the selected dates." />
           ) : personalDateError ? (
@@ -696,7 +743,7 @@ export default function Reports() {
       </ScrollView>
       {!viewingFamily && customDates ? <CustomReportDates range={bounds.current} today={today} apply={changePeriod}
         compare={!viewingBusiness} close={() => setCustomDates(false)} /> : null}
-      {!viewingFamily && showSaved && userId && householdId ? (
+      {!viewingFamily && showSaved ? (
         <SavedReports
           client={client}
           scope={{ userId, householdId }}
