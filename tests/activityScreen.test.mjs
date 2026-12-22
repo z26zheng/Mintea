@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
+import { dismissalHarness } from './support/iosDismissal.mjs';
 import * as presentation from '../apps/mintea/components/transactionPresentation.ts';
 import * as bulkPicker from '../apps/mintea/lib/bulkPicker.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
@@ -46,6 +47,7 @@ function renderedText(node) {
 }
 
 function activityScreen({ params = {}, fontScale = 1, online = true, wide = true, width = 390, effects = false, platform = 'web' } = {}) {
+  const dismissal = dismissalHarness(platform);
   const slots = [];
   let index = 0;
   let tree;
@@ -141,6 +143,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/bulkPicker': bulkPicker,
+    '../../lib/useIosDismissalRecovery': dismissal.hook,
     '../../lib/segmentStyles': segmentStyles,
     'expo-router': { useLocalSearchParams: () => params, useNavigation: () => navigation },
     '../../components/transactionPresentation': presentation,
@@ -162,7 +165,9 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
       if (flushEffects) this.flushEffects();
     },
     flushEffects() { queuedEffects.splice(0).forEach((effect) => effect()); },
+    dismissal,
     suspend() {
+      dismissal.suspend();
       for (const { cleanup } of layoutEffects.values()) cleanup?.();
       layoutEffects.clear();
     },
@@ -708,6 +713,32 @@ test('iOS resumes the original bulk menu after a lock and ignores its older dism
     assert.equal(showing('TagPicker'), true);
     assert.equal(screen.request.variables, null);
   }
+});
+
+test('an iOS bulk action with no dismissal event returns to the intact selection', () => {
+  const screen = activityScreen({ platform: 'ios', wide: false, effects: true });
+  screen.page.data.pages[0].transactions = [{ ...transaction, is_hidden: false, account_id: accountId }];
+  const menu = () => screen.find(({ props }) => props.title === 'Update selected transactions')?.props;
+  screen.render();
+  for (const label of ['Select transactions', 'Select loaded', 'Actions', 'Categorize']) {
+    screen.action(label).props.onPress();
+    screen.render();
+  }
+  const old = menu();
+  assert.equal(old.visible, false);
+  screen.dismissal.expire();
+  screen.render();
+  assert.equal(menu().visible, true);
+  screen.action('Add tag').props.onPress();
+  screen.render();
+  old.onDismiss();
+  screen.render();
+  assert.equal(menu().visible, false);
+  menu().onDismiss();
+  screen.render();
+  assert.equal(screen.find(({ type }) => type === 'TagPicker').props.visible, true);
+  assert.equal(screen.dismissal.timers.size, 0);
+  assert.equal(screen.request.variables, null);
 });
 
 test('iOS restores account choice if interrupted on the way to merchant review', () => {

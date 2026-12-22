@@ -5,6 +5,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { dismissalHarness } from './support/iosDismissal.mjs';
 import { formatMoney, formatSignedChange } from '../packages/core/src/domain/money.ts';
 
 function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false, motion = false, onRevealEvidence } = {}) {
@@ -300,6 +301,7 @@ test('stacked cash-flow lists take their content height when a taller outflow li
 });
 
 function reportComponent(file, exportName, provided = {}, options = {}) {
+  const dismissal = dismissalHarness(options.platform ?? 'web');
   const require = createRequire(import.meta.url);
   const virtual = (type, props) => ({ type, props });
   const slots = [];
@@ -342,6 +344,7 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
   const controls = { ReportChoice: 'ReportChoice', reportRangeLabel: ({ start, end }) => start === end ? start : `${start} to ${end}` };
   const base = {
     react,
+    '../../lib/useIosDismissalRecovery': dismissal.hook,
     'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
     'react-native': {
       Platform: { OS: options.platform ?? 'web' }, useWindowDimensions: () => ({ fontScale: options.fontScale ?? 1 }),
@@ -401,7 +404,9 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
   }
   return {
     render,
+    dismissal,
     suspendLayout() {
+      dismissal.suspend();
       for (const index of layoutSlots) {
         slots[index]?.cleanup?.();
         delete slots[index];
@@ -439,8 +444,16 @@ test('an interrupted iOS report choice can be repeated without applying the inte
   assert.equal(panel.visible, true);
   assert.equal(panel.value, 'thisMonth');
   assert.deepEqual(selected, []);
+  panel.onChange('custom');
+  panel.onClose();
+  const stalled = choice.render(props).find('ChoiceSheet');
+  choice.dismissal.expire();
+  panel = choice.render(props).find('ChoiceSheet');
+  assert.equal(panel.visible, true);
+  assert.equal(panel.value, 'thisMonth');
   panel.onChange('lastMonth');
   panel.onClose();
+  stalled.onDismiss();
   interrupted.onDismiss();
   assert.deepEqual(selected, []);
   choice.render(props).find('ChoiceSheet').onDismiss();
@@ -470,7 +483,14 @@ test('an interrupted iOS Ask evidence handoff keeps the question without opening
   const panel = ask.render(props).find('AskPanel');
   assert.equal(panel.visible, true);
   assert.equal(panel.question, 'Where did I spend more?');
-  panel.openEvidence('new-transaction');
+  panel.openEvidence('missing-dismissal');
+  const stalled = ask.render(props).find('AskPanel');
+  ask.dismissal.expire();
+  const recovered = ask.render(props).find('AskPanel');
+  assert.equal(recovered.visible, true);
+  assert.equal(recovered.question, 'Where did I spend more?');
+  recovered.openEvidence('new-transaction');
+  stalled.onDismiss();
   interrupted.onDismiss();
   assert.deepEqual(routes, []);
   ask.render(props).find('AskPanel').onDismiss();

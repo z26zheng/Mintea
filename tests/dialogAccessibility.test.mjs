@@ -353,6 +353,7 @@ test('web report dialogs name the focus trap, fit short content and scroll longe
     '../SceneModal': { SceneModal: 'modal' },
     'react-native-safe-area-context': {}, '@mintea/core': {}, '@expo/vector-icons/Ionicons': {},
     '../../lib/formKeyboard': {}, '../../lib/theme': {}, '../../lib/breakpoints': {},
+    '../../lib/useIosDismissalRecovery': {},
     '../DateInput': {}, '../DesktopFilterDropdown': {}, '../FilterSheet': {}, '../ui': { IconButton: 'close' },
   });
   for (const title of ['Custom dates', 'Saved reports', 'Ask Mintea']) {

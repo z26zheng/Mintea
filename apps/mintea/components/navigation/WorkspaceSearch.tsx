@@ -4,6 +4,7 @@ import { useIsFocused, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
+import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { TabContent, useTabAccess } from '../../lib/accountAccessBoundary';
 import { isWorkspaceSearchShortcut, type WorkspaceCommand } from '../../lib/workspaceCommands';
 import { WorkspaceSearchPanel } from './WorkspaceSearchPanel';
@@ -61,6 +62,10 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
     phaseRef.current = 'closed';
     setPhase('closed');
   }, []);
+
+  useIosDismissalRecovery(typeof phase === 'object' ? phase : null, (closing) => {
+    if (phaseRef.current === closing) reset();
+  });
 
   const finishClose = useCallback((closing: Closing) => {
     if (phaseRef.current !== closing) return;

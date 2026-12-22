@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
+import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 
 type DialogSource = 'categories' | 'target' | 'options';
 type Handoff = { source: DialogSource; open: () => void };
@@ -8,13 +9,15 @@ export function useBudgetDialogHandoff() {
   const [attempt, setAttempt] = useState<Handoff | null>(null);
   const pending = useRef<Handoff | null>(null);
 
-  // Activity can detach the native window without delivering onDismiss.
-  // Keep the source editor and its draft ready for the next visible render.
-  useLayoutEffect(() => () => {
-    if (!pending.current) return;
+  function cancelHandoff(current: Handoff | null) {
+    if (!current || pending.current !== current) return;
     pending.current = null;
     setAttempt(null);
-  }, []);
+  }
+
+  // Catch detachment even before the render that starts waiting for UIKit.
+  useLayoutEffect(() => () => cancelHandoff(pending.current), []);
+  useIosDismissalRecovery(attempt, cancelHandoff);
 
   function handoff(source: DialogSource, open: () => void) {
     if (Platform.OS !== 'ios') {

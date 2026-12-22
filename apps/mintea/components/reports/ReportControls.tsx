@@ -16,6 +16,7 @@ import {
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { SceneModal } from '../SceneModal';
+import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
 import { useBreakpoint } from '../../lib/breakpoints';
@@ -79,14 +80,13 @@ export function ReportChoice<T extends string>({ title, options, value, onChange
   const visible = sheet !== null && !sheet.closing;
   const label = options.find((choice) => choice.value === value)?.label;
 
-  useLayoutEffect(() => () => {
-    const current = presented.current;
-    if (!current?.closing) return;
+  function cancelChoice(current: ChoicePresentation<T> | null) {
+    if (!current?.closing || presented.current !== current) return;
     // A detached iOS sheet cannot finish a choice or open the dates dialog.
-    const restored = current.closing.choice === null ? null : { attempt: current.attempt + 1 };
-    presented.current = restored;
-    setSheet(restored);
-  }, []);
+    present(current.closing.choice === null ? null : { attempt: current.attempt + 1 });
+  }
+  useLayoutEffect(() => () => cancelChoice(presented.current), []);
+  useIosDismissalRecovery(sheet?.closing ? sheet : null, cancelChoice);
 
   function present(next: ChoicePresentation<T> | null) {
     presented.current = next;

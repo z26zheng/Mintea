@@ -1,4 +1,5 @@
 import { useReportingDate } from '../../lib/useReportingDate';
+import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -265,12 +266,14 @@ export default function Transactions() {
 
   // Activity disconnects the modal before UIKit necessarily reports dismissal.
   // Invalidate callbacks immediately, even when the queued render hasn't run.
-  useLayoutEffect(() => () => {
-    if (pendingPickerRevision.current === null) return;
+  function cancelPickerHandoff(revision: number | null) {
+    if (revision === null || revision !== pendingPickerRevision.current) return;
     pendingPickerRevision.current = null;
     pickerRevision.current += 1;
     updatePicker({ type: 'cancel-dismissal' });
-  }, []);
+  }
+  useLayoutEffect(() => () => cancelPickerHandoff(pendingPickerRevision.current), []);
+  useIosDismissalRecovery(nextPicker ? renderedPickerRevision : null, cancelPickerHandoff);
 
   function setPicker(next: BulkPicker | null) {
     pendingPickerRevision.current = null;

@@ -91,6 +91,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { formatMoney, parseBudgetAmount },
     '../../lib/formKeyboard': { decimalFormAmount },
+    '../../lib/useIosDismissalRecovery': {},
     '../../lib/householdCalendar': {
       useHouseholdCalendar: () => null,
       useHouseholdCalendarReady: () => true,

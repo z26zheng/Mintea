@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { dismissalHarness } from './support/iosDismissal.mjs';
 
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 
@@ -347,6 +348,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
   const runtime = require('react/jsx-runtime');
   const platform = { OS: 'web' };
   const { WorkspaceSearchProvider } = load('navigation/WorkspaceSearch.tsx', {
+    '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery() {} },
     'expo-router': { useIsFocused: () => focused, useRouter: () => ({}) },
     'react-native': { Platform: platform }, '@expo/vector-icons/Ionicons': {},
     '../../lib/routeModal': { useRememberRouteModal: () => () => {} },
@@ -372,6 +374,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
 });
 
 function workspaceSearch(platform) {
+  const dismissal = dismissalHarness(platform);
   let blocked = false;
   let phase = 'closed';
   let slot = 0;
@@ -386,6 +389,7 @@ function workspaceSearch(platform) {
   const router = { navigate: (href) => visits.push(href) };
   class HTMLElement {}
   const { WorkspaceSearchButton, WorkspaceSearchProvider } = load('navigation/WorkspaceSearch.tsx', {
+    '../../lib/useIosDismissalRecovery': dismissal.hook,
     react: {
       ...require('react'),
       useCallback: (callback) => callback,
@@ -432,8 +436,9 @@ function workspaceSearch(platform) {
 
   return {
     visit: () => visits, render, setBlocked, flush,
+    dismissal,
     open: () => launcher.onPress(), panel: () => panel,
-    suspend: () => cleanUp?.(), resume: () => { cleanUp = layout(); },
+    suspend: () => { dismissal.suspend(); cleanUp?.(); }, resume: () => { cleanUp = layout(); },
   };
 }
 
@@ -480,6 +485,25 @@ test('an access check clears workspace search and discards an interrupted select
   search.panel().dismissed();
   search.flush();
   assert.deepEqual(search.visit(), [command.href]);
+});
+
+test('iOS search cancels a destination after a silent dismissal and can immediately reopen', () => {
+  const search = workspaceSearch('ios');
+  search.setBlocked(false);
+  search.open();
+  search.render();
+  search.panel().select({ href: '/(tabs)/reports' });
+  search.render();
+  const stale = search.panel().dismissed;
+  search.dismissal.expire();
+  search.render();
+  assert.equal(search.panel(), undefined);
+  search.open();
+  search.render();
+  stale();
+  search.flush();
+  assert.equal(search.panel().visible, true);
+  assert.deepEqual(search.visit(), []);
 });
 
 test('iOS workspace search can reopen after losing a dismissal and ignores the old callback', () => {

@@ -10,6 +10,7 @@ import {
 } from '@mintea/core';
 
 import { useTheme } from '../../lib/theme';
+import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { SpendingTransactions } from '../SpendingTransactions';
 import { Button, Field, IconButton } from '../ui';
@@ -439,19 +440,21 @@ function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking
   const native = Platform.OS !== 'web';
   const open = panel !== null && !panel.closing;
 
+  function cancelPresentation(current: AskPresentation | null) {
+    if (!current?.closing || presented.current !== current) return;
+    // Preserve the answer when a detached window could not finish opening evidence.
+    present(current.closing.action ? { attempt: current.attempt + 1 } : null);
+    if (!current.closing.action) setQuestion('');
+  }
+
   useLayoutEffect(() => () => {
     if (afterDismiss.current !== null) {
       cancelAnimationFrame(afterDismiss.current);
       afterDismiss.current = null;
     }
-    const current = presented.current;
-    if (!current?.closing) return;
-    // Preserve the answer when a detached window could not finish opening evidence.
-    const restored = current.closing.action ? { attempt: current.attempt + 1 } : null;
-    presented.current = restored;
-    setPanel(restored);
-    if (!restored) setQuestion('');
+    cancelPresentation(presented.current);
   }, []);
+  useIosDismissalRecovery(panel?.closing ? panel : null, cancelPresentation);
 
   function present(next: AskPresentation | null) {
     presented.current = next;
