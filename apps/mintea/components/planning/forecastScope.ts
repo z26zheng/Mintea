@@ -128,6 +128,7 @@ export function forecastLimitations(input: {
   excludedBills: number;
   overdue: number;
   possiblePayments: boolean;
+  partialStatementPayments?: boolean;
   possibleOverlaps: boolean;
   lateEstimates: boolean;
   missingSpending: boolean;
@@ -151,6 +152,7 @@ export function forecastLimitations(input: {
     ? 'One overdue payment is excluded. Review it in Bills.'
     : `${input.overdue} overdue payments are excluded. Review them in Bills.`);
   if (input.possiblePayments) reasons.push('A bill may already be paid. Check the matching entries in Bills.');
+  if (input.partialStatementPayments) reasons.push('A posted transfer may cover part of a card payment. The forecast keeps the full planned amount until you review the statement in Bills.');
   if (input.possibleOverlaps) reasons.push('Some estimated payments may overlap. Check for duplicates in Bills.');
   if (input.lateEstimates) reasons.push('A past estimated bill has no confirmed posted match. Review overdue estimates in Bills.');
   if (input.missingRegularDebtPayment) reasons.push('A regular debt payment is missing or only partly verified. Review the payment in Bills.');

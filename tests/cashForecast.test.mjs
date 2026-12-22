@@ -19,7 +19,9 @@ const {
   forecastPaychecksWithEntry,
   forecastAvailableCash,
   isRecentCashObservation,
+  partialStatementCandidates,
   projectDailyCash,
+  reviewPartialStatementPayments,
   reviewMissedPaychecks,
   shiftForecastDate,
   summarizeBeforePayday,
@@ -55,6 +57,46 @@ test('hiding a cash account invalidates its previous pooled opening balance befo
   assert.equal(readPooledCashDraft(retained.pooled, 'USD', forecastCashAccountKey(before)), '', 'unhiding does not restore stale cash');
   assert.deepEqual(retained.accounts, drafts.accounts);
   assert.equal(retained.expired, true);
+});
+
+test('one or more newly posted partial card transfers prompt review without reducing the planned payment', () => {
+  const today = '2026-12-21';
+  const due = '2026-12-26';
+  const statement = { id: 'statement', household_id: 'home', currency: 'USD', state: 'tracked',
+    account_id: 'cash', card_account_id: 'card', statement_date: '2026-12-01', updated_at: '2026-12-10T00:00:00Z' };
+  const bill = { id: statement.id, name: 'Card statement', accountId: 'cash', currency: 'USD', plan: statement, payments: [] };
+  const event = { bill, status: 'expected', date: due, nominalDate: due, amountCents: 50000 };
+  const debit = { id: 'debit', household_id: 'home', account_id: 'cash', date: '2026-12-18',
+    amount_cents: -22000, currency: 'USD', created_at: '2026-12-18T09:00:00Z', transfer_pair_id: 'credit',
+    is_pending: false, is_hidden: false, has_splits: false, parent_id: null, deleted_at: null };
+  const credit = { ...debit, id: 'credit', account_id: 'card', amount_cents: 22000, transfer_pair_id: debit.id };
+  const otherDebit = { ...debit, id: 'debit-2', transfer_pair_id: 'credit-2', amount_cents: -28000 };
+  const otherCredit = { ...credit, id: 'credit-2', transfer_pair_id: otherDebit.id, amount_cents: 28000 };
+  const candidates = partialStatementCandidates([event], [debit, otherDebit], today, due);
+  assert.deepEqual(reviewPartialStatementPayments(candidates, [credit, otherCredit], today), [event]);
+  const cashIds = new Set(['cash']);
+  assert.equal(collectForecastBills({ events: [event], tracked: [bill], detected: [], cashIds, detectedCashIds: cashIds,
+    currency: 'USD', today, end: due, includeDetected: false }).events[0].amountCents, -50000);
+
+  for (const row of [
+    { ...debit, is_pending: true }, { ...debit, is_hidden: true }, { ...debit, has_splits: true },
+    { ...debit, transfer_pair_id: null }, { ...debit, amount_cents: -50000 }, { ...debit, date: '2026-11-30' },
+    { ...debit, date: '2026-12-22' }, { ...debit, created_at: '2026-12-09T00:00:00Z' },
+  ]) assert.deepEqual(partialStatementCandidates([event], [row], today, due), []);
+
+  const one = partialStatementCandidates([event], [debit], today, due);
+  for (const row of [
+    { ...credit, account_id: 'other-card' }, { ...credit, currency: 'CAD' }, { ...credit, is_pending: true },
+    { ...credit, transfer_pair_id: 'different-debit' }, { ...credit, amount_cents: 21999 }, { ...credit, date: '2026-12-22' },
+  ]) assert.deepEqual(reviewPartialStatementPayments(one, [row], today), []);
+  const reviewedEvent = { ...event, status: 'paid', paymentId: debit.id };
+  assert.deepEqual(partialStatementCandidates([reviewedEvent], [debit], today, due), []);
+  assert.deepEqual(partialStatementCandidates([event, reviewedEvent], [debit], today, due), []);
+  assert.deepEqual(partialStatementCandidates([event], [debit], today, '2026-12-25'), []);
+
+  const competing = { ...event, bill: { ...bill, id: 'other-statement', plan: { ...statement, id: 'other-statement' } } };
+  const overlap = partialStatementCandidates([event, competing], [debit], today, due);
+  assert.deepEqual(reviewPartialStatementPayments(overlap, [credit], today), []);
 });
 
 function payroll(date, fields = {}) {

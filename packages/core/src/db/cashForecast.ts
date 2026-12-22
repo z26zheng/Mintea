@@ -1,14 +1,30 @@
-import { queryOptions } from '@tanstack/react-query';
+import { queryOptions, type QueryFunctionContext } from '@tanstack/react-query';
 
 import { fetchAccounts, fetchPlaidItems } from './accounts';
 import { unwrap, type MinteaClient } from './client';
 import type { ReportPeriodData } from './reports';
 import { buildGroupTypeByCategoryId, reportCurrencyCode, reportableTransactions } from '../domain/reports';
-import type { CashActivity } from '../domain/cashForecast';
+import type { CashActivity, ForecastTransferEntry } from '../domain/cashForecast';
 import { toIsoDateInTimeZone } from '../domain/dates';
 import { CASH_BALANCE_MAX_AGE_DAYS, forecastAvailableCash, isPaycheckCategory, isRecentCashObservation, shiftForecastDate } from '../domain/cashForecast';
 
 type ForecastScope = { userId: string; householdId: string; today: string; timezone: string };
+
+export async function fetchForecastTransferCredits(
+  client: MinteaClient, householdId: string, creditIds: readonly string[], signal: QueryFunctionContext['signal'],
+) {
+  const credits: ForecastTransferEntry[] = [];
+  for (let index = 0; index < creditIds.length; index += 100) {
+    const page = await client.from('transactions')
+      .select('id,household_id,account_id,amount_cents,currency,date,created_at,transfer_pair_id,deleted_at,parent_id,is_pending,is_hidden,has_splits')
+      .eq('household_id', householdId).in('id', creditIds.slice(index, index + 100))
+      .gt('amount_cents', 0).is('deleted_at', null).is('parent_id', null)
+      .eq('is_pending', false).eq('is_hidden', false).eq('has_splits', false)
+      .abortSignal(signal);
+    credits.push(...unwrap(page));
+  }
+  return credits;
+}
 
 export function cashForecastAccountsQuery(client: MinteaClient, scope: ForecastScope, debtAccountIds: readonly string[] = []) {
   return queryOptions({

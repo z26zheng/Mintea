@@ -129,7 +129,7 @@ test('the cash shortfall alert does not add a page heading', () => {
 test('each reason for withholding the purchase or payday comparison explains what to review', () => {
   const ok = {
     unavailable: false, balanceReview: null, unverifiedAccounts: 0, unassignedBills: 0, excludedBills: 0,
-    overdue: 0, possiblePayments: false, possibleOverlaps: false, lateEstimates: false,
+    overdue: 0, possiblePayments: false, partialStatementPayments: false, possibleOverlaps: false, lateEstimates: false,
     missingSpending: false, incompleteDebt: false, missingRegularDebtPayment: false,
   };
   assert.deepEqual(forecastLimitations(ok), []);
@@ -137,6 +137,7 @@ test('each reason for withholding the purchase or payday comparison explains wha
     unavailable: /Refresh/, unverifiedAccounts: /recent balance/,
     unassignedBills: /no payment account/, excludedBills: /outside the available cash balances/,
     overdue: /overdue payment/, possiblePayments: /already be paid/, possibleOverlaps: /overlap/,
+    partialStatementPayments: /full planned amount.*review the statement in Bills/,
     lateEstimates: /past estimated bill/, missingSpending: /too little history/, incompleteDebt: /debt plan/,
     missingRegularDebtPayment: /regular debt payment.*Review the payment in Bills/,
   };

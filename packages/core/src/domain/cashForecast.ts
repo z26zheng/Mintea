@@ -1,5 +1,6 @@
 import { isCashFlowDate, isPlanningAmount, planningMonthEnd, projectCashFlow, type CashFlowAssumptions } from './planning';
 import type { BillEvent, RecurringBill, VisibleBill } from './recurring';
+import type { TransactionRow } from '../types/database';
 
 export type ForecastHorizon = 30 | 60 | 90;
 
@@ -19,6 +20,54 @@ export type CashActivity = {
   paycheck: boolean;
   pending?: boolean;
 };
+
+export type ForecastTransferEntry = Pick<TransactionRow,
+  'id' | 'household_id' | 'account_id' | 'amount_cents' | 'currency' | 'date' | 'created_at' |
+  'transfer_pair_id' | 'deleted_at' | 'parent_id' | 'is_pending' | 'is_hidden' | 'has_splits'>;
+
+function isPostedForecastTransfer(row: ForecastTransferEntry) {
+  return Boolean(row.transfer_pair_id && !row.deleted_at && !row.parent_id &&
+    !row.is_pending && !row.is_hidden && !row.has_splits &&
+    Number.isSafeInteger(row.amount_cents) && isCashFlowDate(row.date));
+}
+
+export function partialStatementCandidates(events: readonly BillEvent[], rows: readonly ForecastTransferEntry[], today: string, end: string) {
+  const settled = new Set(events.flatMap(({ paymentId }) => paymentId ? [paymentId] : []));
+  return events.flatMap((event) => {
+    const { bill, amountCents, date, status, override } = event;
+    const plan = bill.plan;
+    if (!plan?.card_account_id || !plan.statement_date || status !== 'expected' || date < today || date > end) return [];
+    const revision = Date.parse(plan.updated_at);
+    return rows.flatMap((debit) => isPostedForecastTransfer(debit) && !settled.has(debit.id) &&
+      debit.household_id === plan.household_id && debit.account_id === plan.account_id &&
+      debit.currency.trim().toUpperCase() === bill.currency && debit.amount_cents < 0 && -debit.amount_cents < amountCents &&
+      debit.date >= plan.statement_date! && debit.date <= today && Date.parse(debit.created_at) > revision &&
+      !override?.ignored_payment_ids.includes(debit.id) ? [{ event, debit }] : []);
+  });
+}
+
+/** Return reviewable statements without guessing which overlapping plan a transfer belongs to. */
+export function reviewPartialStatementPayments(
+  candidates: readonly ReturnType<typeof partialStatementCandidates>[number][],
+  credits: readonly ForecastTransferEntry[],
+  today: string,
+) {
+  const byId = new Map(credits.map((credit) => [credit.id, credit]));
+  const owners = new Map<string, BillEvent>();
+  const ambiguous = new Set<string>();
+  for (const { event, debit } of candidates) {
+    const plan = event.bill.plan;
+    const credit = byId.get(debit.transfer_pair_id ?? '');
+    if (!plan?.statement_date || !credit || !isPostedForecastTransfer(credit) ||
+        credit.transfer_pair_id !== debit.id || credit.household_id !== debit.household_id ||
+        credit.account_id !== plan.card_account_id || credit.amount_cents !== -debit.amount_cents ||
+        credit.currency.trim().toUpperCase() !== event.bill.currency ||
+        credit.date < plan.statement_date || credit.date > today) continue;
+    if (owners.has(debit.id) && owners.get(debit.id) !== event) ambiguous.add(debit.id);
+    owners.set(debit.id, event);
+  }
+  return [...new Set([...owners].flatMap(([id, event]) => ambiguous.has(id) ? [] : [event]))];
+}
 
 export type ForecastEvent = {
   id: string;

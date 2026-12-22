@@ -17,6 +17,7 @@ import {
   dailyScenarioSpendingIssue,
   enteredPaycheckIssue,
   estimateEverydayOutflow,
+  fetchForecastTransferCredits,
   forecastDebtExtras,
   forecastPortfolioDebtExtras,
   forecastDaysBetween,
@@ -27,10 +28,12 @@ import {
   formatShortDate,
   isPortfolioDebtForecast,
   observedCashActivity,
+  partialStatementCandidates,
   projectDailyCash,
   projectCashFlow,
   reportCurrencyCode,
   recurringBillsQuery,
+  reviewPartialStatementPayments,
   fetchReportPeriod,
   shiftForecastDate,
   summarizeBeforePayday,
@@ -329,7 +332,8 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   async function refreshInputs() {
     setRefreshing(true);
     try {
-      await Promise.all([refreshCalendar(), recheck(), historyEnabled ? history.refetch({ cancelRefetch: false }) : null]);
+      await Promise.all([refreshCalendar(), recheck(), historyEnabled ? history.refetch({ cancelRefetch: false }) : null,
+        partialCreditIds.length ? partialCredits.refetch({ cancelRefetch: false }) : null]);
     } finally {
       setRefreshing(false);
     }
@@ -404,8 +408,13 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     }));
     const everydayCents = !partialHistory && history.data
       ? estimateEverydayOutflow(activity, scheduled.coveredPayments, today, accountHistoryStart) : null;
+    const modeled = new Set(scheduled.events.map(({ id }) => id));
+    const statementCandidates = !partialHistory && history.data ? partialStatementCandidates(
+      tracking.events.filter(({ status, bill, nominalDate }) => status !== 'expected' || modeled.has(`bill:${bill.id}:${nominalDate}`)),
+      scopedPlanEntries(history.data.transactions, { householdId, currency, accountIds: scopedCashIds }), today, lastDay,
+    ) : [];
     return {
-      ...scheduled, inferredPaychecks, scopedActivity, scopedCashIds, everydayCents, trackedBillEvents: tracking.events,
+      ...scheduled, inferredPaychecks, scopedActivity, scopedCashIds, everydayCents, statementCandidates, trackedBillEvents: tracking.events,
       overdueCount: forecastOverdueBillCount(tracking.overdue, { accountId, availableCashIds: availableBillIds, currency }),
     };
   }, [
@@ -414,7 +423,17 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     schedules.data, scope.timezone, today, verifiedIds,
   ]);
 
-  const { everydayCents, inferredPaychecks, scopedActivity, scopedCashIds } = forecastInputs;
+  const { everydayCents, inferredPaychecks, scopedActivity, scopedCashIds, statementCandidates } = forecastInputs;
+  const partialCreditIds = useMemo(() => [...new Set(statementCandidates.flatMap(({ debit }) =>
+    debit.transfer_pair_id ? [debit.transfer_pair_id] : []))].sort(), [statementCandidates]);
+  const partialCredits = useQuery({
+    queryKey: ['transactions', 'forecast-statement-credits', userId, householdId, partialCreditIds],
+    queryFn: ({ signal }) => fetchForecastTransferCredits(client, householdId, partialCreditIds, signal),
+    enabled: active && accountsChecked && !pending && partialCreditIds.length > 0,
+    refetchOnWindowFocus: 'always',
+  });
+  const partialStatements = active && !pending && !partialCredits.isFetching && !partialCredits.isPaused && partialCredits.isSuccess
+    ? reviewPartialStatementPayments(statementCandidates, partialCredits.data, today) : [];
   const spendingWindow = `${formatFullDate(shiftForecastDate(today, -EVERYDAY_SPENDING_DAYS))} through ${formatFullDate(shiftForecastDate(today, -1))}`;
   const missingEveryday = includeEveryday && everydayCents === null;
   // A balance recheck can temporarily remove the selected account from the
@@ -496,6 +515,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     excludedBills: forecastInputs.excludedTrackedCount,
     overdue: forecastInputs.overdueCount,
     possiblePayments: hasAmbiguousPayments,
+    partialStatementPayments: partialStatements.length > 0,
     possibleOverlaps: hasAmbiguousBills,
     lateEstimates: hasLateEstimates,
     missingSpending: missingEveryday && !showSpendingHistory,
@@ -597,6 +617,12 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
           <Button label="Review overdue estimates" variant="secondary" className="self-start"
             onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'estimate-review' } })} />
         ) : null}
+        {partialStatements.map(({ bill, date, nominalDate }) => (
+          <Button key={bill.id} label={`Review ${bill.name} for a possible partial payment`} variant="secondary"
+            className="self-start max-w-full" onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: {
+              fromOverview: 'calendar', forecastDay: date, billPlanId: bill.id, billNominalDate: nominalDate,
+            } })} />
+        ))}
         <ForecastShortfallReview key={cushionReviewKey} result={result} beforeCushion={models?.reviewed} cushion={cushion}
             currency={currency} limitations={limitations} scheduledOnly={showSpendingHistory || !includeEveryday}
             actions={evidenceActions} cushionApplied={!!activeCushion}
