@@ -7,15 +7,17 @@ import {
 } from '../supabase/functions/_shared/accountDeletion.ts';
 
 test('a blocked deletion stops at preparation and leaves the identity and bank untouched', async () => {
-  const calls = [];
-  const result = await runAccountDeletion({
-    prepare: async () => ({ blockedReason: 'shared-owned-history' }),
-    disconnect: async () => calls.push('disconnect'),
-    finishDatabase: async () => calls.push('database'),
-    deleteIdentity: async () => calls.push('identity'),
-  });
-  assert.deepEqual(result, { blockedReason: 'shared-owned-history' });
-  assert.deepEqual(calls, []);
+  for (const blockedReason of ['shared-owned-history', 'savings-pending', 'credit-session']) {
+    const calls = [];
+    const result = await runAccountDeletion({
+      prepare: async () => ({ blockedReason }),
+      disconnect: async () => calls.push('disconnect'),
+      finishDatabase: async () => calls.push('database'),
+      deleteIdentity: async () => calls.push('identity'),
+    });
+    assert.deepEqual(result, { blockedReason });
+    assert.deepEqual(calls, []);
+  }
 });
 
 test('provider failure stops deletion before the database or identity cleanup', async () => {

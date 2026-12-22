@@ -9,7 +9,7 @@ const preview = {
 test('only an explicit confirmation of a complete, permitted preview can start deletion', () => {
   assert.equal(canConfirmDeletion(preview, 'DELETE'), true);
   for (const text of ['delete', ' Delete ', '', 'DELETE ']) assert.equal(canConfirmDeletion(preview, text), false);
-  for (const blockedReason of ['shared-owned-history', 'last-owner', 'another-deletion', 'inconsistent-ownership']) {
+  for (const blockedReason of ['shared-owned-history', 'last-owner', 'another-deletion', 'inconsistent-ownership', 'credit-session', 'savings-pending']) {
     assert.equal(canConfirmDeletion({ ...preview, blockedReason }, 'DELETE'), false);
   }
   for (const invalid of [undefined, {}, { ...preview, outcome: null }, { ...preview, connections: -1 },
@@ -21,7 +21,7 @@ test('only an explicit confirmation of a complete, permitted preview can start d
 test('a changed preflight requires a fresh review', () => {
   assert.equal(deletionScopeMatches(preview, { ...preview }), true);
   for (const change of [{ outcome: 'household-deleted' }, { connections: 3 }, { ownedAccounts: 4 },
-    { inProgress: true }, { blockedReason: 'last-owner' }]) {
+    { inProgress: true }, { blockedReason: 'last-owner' }, { blockedReason: 'credit-session' }, { blockedReason: 'savings-pending' }]) {
     assert.equal(deletionScopeMatches(preview, { ...preview, ...change }), false);
   }
 });

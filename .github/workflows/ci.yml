@@ -77,7 +77,7 @@ jobs:
 
       - name: Check and test Edge Functions
         run: |
-          deno check --no-lock --node-modules-dir=none scripts/release/maintenance.ts supabase/functions/*/index.ts
+          deno check --no-lock --node-modules-dir=none scripts/release/maintenance.ts scripts/automated-savings.ts scripts/credit-cleanup.ts supabase/functions/*/index.ts
           deno test --no-lock --node-modules-dir=none supabase/functions
 
       - name: Verify production client configuration

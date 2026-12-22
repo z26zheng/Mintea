@@ -132,8 +132,12 @@ function DeletionReview({ resumeOnly }: { resumeOnly: boolean }) {
               ) : preview.blockedReason ? (
                 <View className="gap-3">
                   <Text accessibilityRole="alert" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
-                    {deletionBlocked[preview.blockedReason]}
+                    {deletionBlocked[preview.blockedReason] ?? 'Deletion is paused until your account details can be verified.'}
                   </Text>
+                  {preview.blockedReason === 'credit-session' ? <Button label="Open Credit center" variant="secondary" onPress={() => router.push('/credit')} /> : null}
+                  {preview.blockedReason === 'savings-pending' ? <Button label="View savings goals" variant="secondary"
+                    onPress={() => router.navigate({ pathname: '/(tabs)/plan', params: { section: 'goals', goalLocation: 'synced' } })} /> : null}
+                  <Button label="Check again" variant="ghost" loading={review.isFetching} onPress={() => { setConfirmation(''); void review.refetch(); }} />
                   {preview.blockedReason === 'last-owner' ? <Button label="Manage family" variant="secondary" onPress={() => router.push('/family')} /> : null}
                   {preview.blockedReason === 'shared-owned-history' ? <Button label="View accounts" variant="secondary" onPress={() => router.navigate('/(tabs)/accounts')} /> : null}
                 </View>
@@ -151,7 +155,8 @@ function DeletionReview({ resumeOnly }: { resumeOnly: boolean }) {
                   </Text>
                   <Text className="text-sm leading-5 text-negative dark:text-red-300">This can’t be undone.</Text>
                   {!preview.inProgress && !resumeOnly ? <>
-                    <Text className="text-sm text-ink-600 dark:text-ink-300">Use the archive to keep a copy of your data. Download receipt files separately from Activity before deleting.</Text>
+                    <Text className="text-sm text-ink-600 dark:text-ink-300">Download your archive and save any receipts from Activity. Export private scores and report review dates separately from Credit center. Your bill requests and transfer schedules will also be removed.</Text>
+                    <Button label="Open Credit center" variant="ghost" disabled={busy} className="self-start" onPress={() => router.push('/credit')} />
                     <Button label="Export first" variant="ghost" disabled={busy} className="self-start" onPress={() => router.push('/export')} />
                   </> : null}
                   <Field label="Type DELETE to confirm" autoCapitalize="characters" autoCorrect={false}

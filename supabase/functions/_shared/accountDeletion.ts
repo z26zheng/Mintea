@@ -2,9 +2,13 @@ export type DeletionBlocker =
   | 'last-owner'
   | 'shared-owned-history'
   | 'another-deletion'
-  | 'inconsistent-ownership';
+  | 'inconsistent-ownership'
+  | 'savings-pending'
+  | 'credit-session';
 
 export const deletionBlockedMessage: Record<DeletionBlocker, string> = {
+  'savings-pending': 'A savings transfer is awaiting confirmation. Check transfer activity in Goals before deleting your account.',
+  'credit-session': 'Close temporary report access in Credit center and wait for cleanup before deleting this account.',
   'last-owner': 'Make another member a family owner before deleting your account.',
   'shared-owned-history': 'You own shared accounts or history. Resolve ownership of those accounts before deleting your account.',
   'another-deletion': 'Another account deletion is in progress for this family. Try again shortly.',

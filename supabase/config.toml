@@ -125,6 +125,14 @@ verify_jwt = true
 [functions.notification-dispatch]
 verify_jwt = true
 
+# User requests are checked against a live Auth session. Cleanup and the
+# savings scheduler additionally verify independent server-only secrets.
+[functions.credit-report]
+verify_jwt = true
+
+[functions.savings-transfer-worker]
+verify_jwt = true
+
 [functions.transaction-receipt]
 verify_jwt = true
 

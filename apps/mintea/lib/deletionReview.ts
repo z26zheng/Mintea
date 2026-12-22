@@ -1,6 +1,8 @@
 import type { DeleteAccountPreview } from '@mintea/core';
 
 export const deletionBlocked = {
+  'credit-session': 'Close your temporary report session in Credit center. Once the provider confirms cleanup, check again here.',
+  'savings-pending': 'A savings transfer is still being confirmed. Check transfer activity in Goals, then come back when it has a final status.',
   'last-owner': 'Make another family member an owner before you delete this account.',
   'shared-owned-history': 'You own shared account history. Resolve ownership of those accounts before deleting your sign-in.',
   'another-deletion': 'Someone in your household is already deleting their account. Try again when they finish.',

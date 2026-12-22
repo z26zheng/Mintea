@@ -15,7 +15,7 @@ export type DeleteAccountResult = {
 
 export type DeleteAccountPreview = {
   outcome: DeleteAccountResult['outcome'] | null;
-  blockedReason: 'last-owner' | 'shared-owned-history' | 'another-deletion' | 'inconsistent-ownership' | null;
+  blockedReason: 'last-owner' | 'shared-owned-history' | 'another-deletion' | 'inconsistent-ownership' | 'credit-session' | 'savings-pending' | null;
   ownedAccounts: number;
   connections: number;
   inProgress: boolean;

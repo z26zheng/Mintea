@@ -176,7 +176,7 @@ test('Verification caps, account changes and expiry stop report access but prese
   await assert.rejects(claim(db,'read',opening.id));
   // Isolate the credit gate from the last-owner check.
   await db.query("update public.household_members set role = 'owner' where user_id=$1 and household_id=$2",[bob,ids[alice]]);
-  await assert.rejects(first(db,'prepare_account_deletion($1)',[alice]),{code:'55000'});
+  assert.deepEqual(await first(db,'prepare_account_deletion($1)',[alice]), { blockedReason: 'credit-session' });
   assert.equal(await finishWithEvidence(db,await claim(db,'revoke',opening.id), { cleanupOutcome: 'deleted' }),true);
   assert.equal((await status(db)).mode,null);
 }));

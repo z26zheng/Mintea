@@ -35,7 +35,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     ? Response.json(release)
     : request(url, options)), false);
   assert.equal(markerReads, 2);
-  for (const stale of ['plaid-sync', 'plaid-webhook', 'delete-account', 'transaction-receipt']) {
+  for (const stale of ['plaid-sync', 'plaid-webhook', 'delete-account', 'transaction-receipt', 'credit-report', 'savings-transfer-worker']) {
     assert.equal(await ready(env, (url, options) => url.endsWith('/' + stale)
       ? new Response(null, { headers: { 'X-Mintea-Release': 'updating-' + release } })
       : request(url, options)), false);
@@ -254,7 +254,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         // Legacy writes can resume at the compatibility cutover. Later
         // contracts still require the exact deployment revision to publish.
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
-        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step }]);
+        // Service migrations form one coordinated release. None of the
+        // intermediate builds may advertise the new contract early.
+        const expected = step > '20261221057000' ? '20261221057000' : step;
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: expected }]);
         return;
       }
       milestones.push(step);
