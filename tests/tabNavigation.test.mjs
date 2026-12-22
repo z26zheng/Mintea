@@ -9,7 +9,9 @@ import ts from 'typescript';
 import { dismissalHarness } from './support/iosDismissal.mjs';
 
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
+import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as publicResources from '../apps/mintea/lib/publicResources.ts';
+import * as workspaceCommands from '../apps/mintea/lib/workspaceCommands.ts';
 
 const { destinations, workspacePages } = appDestinations;
 
@@ -426,6 +428,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
     '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery() {} },
     'expo-router': { useIsFocused: () => focused, useRouter: () => ({}) },
     'react-native': { Platform: platform }, '@expo/vector-icons/Ionicons': {},
+    '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/routeModal': { useRememberRouteModal: () => () => {} },
     '../../lib/theme': {}, '../../lib/accountAccessBoundary': { useTabAccess: () => ({ blocked }) },
     '../../lib/workspaceCommands': {}, './WorkspaceSearchPanel': {},
@@ -457,18 +460,39 @@ function workspaceSearch(platform) {
   let cleanUp;
   let launcher;
   let panel;
+  let keyListener;
+  let effects;
+  let dialog;
   const refs = [];
   const visits = [];
+  const focusChanges = [];
   const frames = new Map();
   let frame = 0;
   const router = { navigate: (href) => visits.push(href) };
-  class HTMLElement {}
+  class HTMLElement {
+    constructor(name) { this.name = name; }
+    isConnected = true;
+    ownerDocument = document;
+    getClientRects() { return [1]; }
+    closest() { return this.hidden ? this : null; }
+    contains() { return false; }
+    focus() { document.activeElement = this; focusChanges.push(this.name); }
+    scrollIntoView() {}
+  }
+  const fallbacks = new Map();
+  const document = {
+    activeElement: null, body: {}, visibilityState: 'visible',
+    defaultView: { HTMLElement, getComputedStyle: () => ({ visibility: 'visible' }) },
+    getElementById: (id) => fallbacks.get(id),
+    querySelector: () => dialog,
+    querySelectorAll: () => dialog ? [dialog] : [],
+  };
   const { WorkspaceSearchButton, WorkspaceSearchProvider } = load('navigation/WorkspaceSearch.tsx', {
     '../../lib/useIosDismissalRecovery': dismissal.hook,
     react: {
       ...require('react'),
       useCallback: (callback) => callback,
-      useEffect() {},
+      useEffect(effect) { effects.push(effect); },
       useLayoutEffect(effect) { layout = effect; },
       useRef(initial) { return refs[slot++] ??= { current: initial }; },
       useState: () => [phase, (next) => { phase = next; }],
@@ -480,19 +504,22 @@ function workspaceSearch(platform) {
       Text: () => null,
     },
     '@expo/vector-icons/Ionicons': {},
+    '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/routeModal': { useRememberRouteModal: () => () => {} },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/accountAccessBoundary': { useTabAccess: () => ({ blocked }), TabContent: ({ children }) => blocked ? null : children },
-    '../../lib/workspaceCommands': {},
+    '../../lib/workspaceCommands': workspaceCommands,
     './WorkspaceSearchPanel': { WorkspaceSearchPanel: (props) => { panel = props; return null; } },
-  }, { activeElement: null, querySelector: () => null }, {
+  }, document, {
     HTMLElement,
+    window: { addEventListener: (_type, listener) => { keyListener = listener; }, removeEventListener() {} },
     requestAnimationFrame(callback) { frames.set(++frame, callback); return frame; },
     cancelAnimationFrame(id) { frames.delete(id); },
   });
   const render = () => {
     slot = 0;
     panel = undefined;
+    effects = [];
     return renderToStaticMarkup(createElement(WorkspaceSearchProvider, null, createElement(WorkspaceSearchButton, { placement: 'sidebar' })));
   };
   const setBlocked = (value) => {
@@ -511,11 +538,138 @@ function workspaceSearch(platform) {
 
   return {
     visit: () => visits, render, setBlocked, flush,
+    focusChanges, document,
+    node: (name) => new HTMLElement(name),
+    setLauncher: (node) => { launcher.ref.current = node; },
+    setFallback: (id, node) => { fallbacks.set(id, node); },
+    setDialog: (value) => { dialog = value; },
+    installKeyboard: () => { for (const effect of effects) effect(); },
+    pressKey: (key, options = {}) => {
+      const event = { key, ctrlKey: false, metaKey: false, preventDefault() {}, stopPropagation() {}, ...options };
+      keyListener(event);
+    },
     dismissal,
     open: () => launcher.onPress(), panel: () => panel,
     suspend: () => { dismissal.suspend(); cleanUp?.(); }, resume: () => { cleanUp = layout(); },
   };
 }
+
+test('workspace Escape preserves IME composition and restores the keyboard shortcut opener', () => {
+  const search = workspaceSearch('web');
+  search.setBlocked(false);
+  search.installKeyboard();
+  const previous = search.node('prior control');
+  search.document.activeElement = previous;
+  search.pressKey('k', { ctrlKey: true });
+  search.render();
+  assert.equal(search.panel()?.visible, true);
+
+  search.pressKey('Escape', { isComposing: true });
+  search.render();
+  assert.equal(search.panel()?.visible, true);
+  search.pressKey('Escape', { keyCode: 229 });
+  search.render();
+  assert.equal(search.panel()?.visible, true);
+  search.pressKey('Escape');
+  search.render();
+  assert.equal(search.panel()?.visible, false);
+
+  search.document.activeElement = search.document.body;
+  search.panel().dismissed();
+  search.flush();
+  assert.deepEqual(search.focusChanges, ['prior control']);
+});
+
+test('search dismissal skips hidden launchers and leaves a newer focus or dialog alone', () => {
+  const search = workspaceSearch('web');
+  search.setBlocked(false);
+  const launcher = search.node('launcher');
+  const content = search.node('content');
+  search.setLauncher(launcher);
+  search.setFallback('workspace-search-launcher', launcher);
+  search.setFallback('mintea-content', content);
+
+  function dismissSearch() {
+    search.open();
+    search.render();
+    search.panel().close();
+    search.render();
+    search.panel().dismissed();
+  }
+
+  dismissSearch();
+  search.document.activeElement = search.node('newly focused control');
+  search.flush();
+  assert.deepEqual(search.focusChanges, []);
+
+  search.document.activeElement = search.document.body;
+  dismissSearch();
+  search.setDialog(search.node('other dialog'));
+  search.flush();
+  assert.deepEqual(search.focusChanges, []);
+
+  search.setDialog(null);
+  dismissSearch();
+  launcher.hidden = true;
+  search.flush();
+  assert.deepEqual(search.focusChanges, ['content']);
+});
+
+test('no workspace search results leave focus in the input and clear back to quick access', () => {
+  const state = ['', 0];
+  const selections = [];
+  let slot = 0;
+  let focused = false;
+  const element = (type, props) => ({ type, props });
+  const { WorkspaceSearchPanel } = load('navigation/WorkspaceSearchPanel.tsx', {
+    react: {
+      useEffect() {}, useId: () => 'workspace', useMemo: (factory) => factory(),
+      useRef: () => ({ current: { focus: () => { focused = true; } } }),
+      useState() {
+        const index = slot++;
+        return [state[index], (value) => { state[index] = value; }];
+      },
+    },
+    'react/jsx-runtime': { jsx: element, jsxs: element },
+    'react-native': {
+      Platform: { OS: 'web' }, useWindowDimensions: () => ({ width: 390, height: 700 }),
+      KeyboardAvoidingView: 'KeyboardAvoidingView', ScrollView: 'ScrollView', Text: 'Text',
+      Pressable: 'Pressable', TextInput: 'TextInput', View: 'View',
+    },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    '@expo/vector-icons/Ionicons': { default: 'Icon' },
+    '../SceneModal': { SceneModal: 'SceneModal' },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/workspaceCommands': workspaceCommands,
+  });
+  function render() {
+    slot = 0;
+    const elements = [];
+    function visit(node) {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!node?.props) return;
+      elements.push(node);
+      visit(node.props.children);
+    }
+    visit(WorkspaceSearchPanel({ visible: true, close() {}, dismissed() {}, select: (command) => selections.push(command) }));
+    return elements;
+  }
+  const input = (elements) => elements.find(({ type }) => type === 'TextInput').props;
+  input(render()).onChangeText('zebra unknown task');
+  const empty = render();
+  assert.equal(input(empty)['aria-expanded'], false);
+  assert.equal(input(empty)['aria-activedescendant'], undefined);
+  assert.equal(empty.some(({ props }) => props.role === 'listbox'), false);
+  assert.ok(empty.some(({ props }) => props['aria-live'] === 'polite' && props.children === 'No matching pages or tasks'));
+  input(empty).onSubmitEditing({ nativeEvent: { text: 'zebra unknown task' } });
+  assert.deepEqual(selections, []);
+
+  empty.find(({ props }) => props.accessibilityLabel === 'Clear search').props.onPress();
+  assert.equal(focused, true);
+  const quick = render();
+  assert.equal(input(quick)['aria-expanded'], true);
+  assert.ok(quick.some(({ props }) => props.role === 'option' && props.accessibilityLabel === 'Sign out or switch account'));
+});
 
 test('an access check clears workspace search and discards an interrupted selection', () => {
   const search = workspaceSearch('web');

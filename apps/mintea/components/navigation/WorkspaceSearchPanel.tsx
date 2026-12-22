@@ -41,17 +41,20 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
 
   const webInput = isWeb ? {
     role: 'combobox' as const,
-    'aria-expanded': true,
+    'aria-expanded': results.length > 0,
     'aria-autocomplete': 'list' as const,
-    'aria-controls': `${id}-results`,
+    ...(results.length ? { 'aria-controls': `${id}-results` } : {}),
     ...(current ? { 'aria-activedescendant': `${id}-${current.id}` } : {}),
   } : {};
   // React Native Web forwards this DOM role, which the native types omit.
   const webList = isWeb ? { role: 'listbox' as unknown as ViewProps['role'], 'aria-label': 'Search results' } : {};
+  // The workspace handles Escape on web because Modal handles it on keyup,
+  // after a text composition may already have ended.
+  const requestClose = isWeb ? undefined : close;
 
   return (
     <SceneModal transparent visible={visible} animationType="none" statusBarTranslucent navigationBarTranslucent
-      onShow={() => { if (!isWeb) field.current?.focus(); }} onRequestClose={close} onDismiss={dismissed}
+      onShow={() => { if (!isWeb) field.current?.focus(); }} onRequestClose={requestClose} onDismiss={dismissed}
       {...(isWeb ? { 'aria-labelledby': `${id}-title` } : {})}>
       <SafeAreaView className="flex-1 bg-ink-950/50" edges={['top', 'bottom', 'left', 'right']}>
         {isWeb ? (
@@ -72,7 +75,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
               </View>
               <View className="min-h-12 flex-row items-center gap-2 rounded-xl border border-ink-200 bg-ink-50 px-2.5 dark:border-ink-700 dark:bg-ink-950">
                 <Ionicons aria-hidden name="search-outline" size={19} color={colors.accent} accessible={false} />
-                <TextInput ref={field} accessibilityLabel="Find pages and tasks" placeholder="Find pages and tasks"
+                <TextInput ref={field} inputMode="search" accessibilityLabel="Find pages and tasks" placeholder="Find pages and tasks"
                   placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} maxLength={100}
                   autoComplete="off" autoCorrect={false} spellCheck={false} autoCapitalize="none"
                   submitBehavior="submit" blurOnSubmit={false} returnKeyType="search" onSubmitEditing={({ nativeEvent }) => {
@@ -84,11 +87,6 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                     if (!isWeb) return;
                     const key = event.nativeEvent as unknown as KeyboardEvent;
                     if (key.isComposing || key.keyCode === 229) return;
-                    if (key.key === 'Escape') {
-                      event.preventDefault();
-                      close();
-                      return;
-                    }
                     if (key.key !== 'ArrowDown' && key.key !== 'ArrowUp') return;
                     event.preventDefault();
                     const next = moveWorkspaceResult(active, key.key === 'ArrowDown' ? 1 : -1, results.length);
@@ -105,13 +103,13 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
               </View>
             </View>
             <ScrollView className="min-h-0 flex-1" contentContainerClassName="gap-1 px-2 py-3 sm:px-3"
-              keyboardShouldPersistTaps="always">
+              keyboardShouldPersistTaps="always" keyboardDismissMode="on-drag">
               <Text accessibilityLiveRegion="polite" aria-live="polite"
                 className="px-3 pb-1 text-xs font-semibold text-ink-600 dark:text-ink-300">
                 {results.length === 0 ? 'No matching pages or tasks' : query.trim()
                   ? `${results.length} ${results.length === 1 ? 'match' : 'matches'}` : 'Quick access'}
               </Text>
-              <View nativeID={`${id}-results`} {...webList}>
+              {results.length > 0 ? <View nativeID={`${id}-results`} {...webList}>
                 {results.map(({ id: commandId, label, detail, icon }, index) => (
                   <Pressable key={commandId} nativeID={`${id}-${commandId}`}
                     {...(isWeb ? { role: 'option', 'aria-selected': active === index, tabIndex: -1 } as const : { accessibilityRole: 'button' } as const)}
@@ -129,12 +127,11 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                     <Ionicons name="chevron-forward" size={16} color={colors.textMuted} accessible={false} />
                   </Pressable>
                 ))}
-              </View>
-              {results.length === 0 ? (
+              </View> : (
                 <View className="px-3 py-2">
-                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Try “CSV”, “time zone”, or “add bill”.</Text>
+                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Try “sign out”, “CSV”, or “add bill”.</Text>
                 </View>
-              ) : null}
+              )}
             </ScrollView>
             {desktop ? <Text className="border-t border-ink-100 px-4 py-2 text-xs leading-5 text-ink-600 dark:border-ink-800 dark:text-ink-300">
               ↑ ↓ Move   Enter Open   Esc Close

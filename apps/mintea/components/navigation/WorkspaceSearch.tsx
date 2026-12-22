@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
@@ -18,9 +19,12 @@ type Closing = { command: WorkspaceCommand | null };
 type Phase = 'closed' | 'open' | Closing;
 
 function workspaceFocusFallback() {
-  return document.getElementById('workspace-search-launcher')
-    ?? document.getElementById('workspace-search-more')
-    ?? document.querySelector<HTMLElement>('a[aria-current="page"]');
+  return [
+    document.getElementById('workspace-search-launcher'),
+    document.getElementById('workspace-search-more'),
+    document.querySelector<HTMLElement>('a[aria-current="page"]'),
+    document.getElementById('mintea-content'),
+  ].find((node) => node?.getClientRects().length && !node.closest('[hidden],[inert],[aria-hidden="true"]'));
 }
 
 export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
@@ -36,7 +40,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   const available = useRef(false);
 
   const open = useCallback((launcher?: LauncherRef) => {
-    if (!available.current || phaseRef.current !== 'closed') return false;
+    if (!available.current || phaseRef.current !== 'closed' || afterDismiss.current !== null) return false;
     if (Platform.OS === 'web') {
       if (document.querySelector('[aria-modal="true"]')) return false;
       const active = document.activeElement;
@@ -85,10 +89,10 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
           router.push(command.href);
         }
       } else if (Platform.OS === 'web') {
-        const target = launcher?.current as unknown as HTMLElement | null | undefined;
-        if (target?.getClientRects().length) target.focus({ preventScroll: true });
-        else if (previous?.getClientRects().length) previous.focus({ preventScroll: true });
-        else workspaceFocusFallback()?.focus({ preventScroll: true });
+        const restored = focusReturnedControl({ opener: launcher?.current, fallback: () => previous }, document);
+        if (restored === 'wait') {
+          focusReturnedControl({ opener: null, fallback: workspaceFocusFallback }, document);
+        }
       } else if (launcher?.current) {
         AccessibilityInfo.sendAccessibilityEvent(launcher.current, 'focus');
       }
@@ -97,26 +101,20 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => {
     available.current = focused && !blocked;
-    // The web access gate can detach the panel before its dismissal callback.
-    if (blocked && phaseRef.current !== 'closed') {
-      if (Platform.OS !== 'web') Keyboard.dismiss();
-      reset();
-    }
     return () => {
       available.current = false;
-      // Native access and device-lock scenes can detach this owner while it
-      // still has router focus. Retire that search before a late native event.
-      if (Platform.OS !== 'web' && phaseRef.current !== 'closed') reset();
+      // Access checks and suspended screens can remove the modal without a
+      // dismissal callback. Retire its pending selection before resuming.
+      if (phaseRef.current !== 'closed') {
+        if (Platform.OS !== 'web') Keyboard.dismiss();
+        reset();
+      }
       if (afterDismiss.current !== null) {
         cancelAnimationFrame(afterDismiss.current);
         afterDismiss.current = null;
       }
     };
   }, [blocked, focused, reset]);
-
-  useEffect(() => {
-    if (!focused) close();
-  }, [close, focused]);
 
   useEffect(() => {
     // Android does not provide Modal.onDismiss. The next frame is after the
@@ -129,9 +127,10 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (Platform.OS !== 'web' || !focused) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!isWorkspaceSearchShortcut(event)) return;
-      if (phaseRef.current === 'open') close();
-      else if (!open()) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      const shortcut = isWorkspaceSearchShortcut(event);
+      if (phaseRef.current === 'open' && (event.key === 'Escape' || shortcut)) close();
+      else if (!shortcut || !open()) return;
       event.preventDefault();
       event.stopPropagation();
     };
@@ -149,7 +148,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
         }}>Skip to content</a>
       ) : null}
       {children}
-      {blocked || phase === 'closed' ? null : (
+      {blocked || !focused || phase === 'closed' ? null : (
         <TabContent><WorkspaceSearchPanel visible={phase === 'open'} close={() => close()}
           dismissed={() => { if (typeof phase === 'object') finishClose(phase); }} select={close} /></TabContent>
       )}

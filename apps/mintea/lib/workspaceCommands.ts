@@ -18,6 +18,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'overview', label: 'Overview', detail: 'Balances and recent activity', icon: 'grid-outline', href: '/(tabs)/dashboard', keywords: 'home dashboard net worth balance chart', quick: true },
   { id: 'transactions', label: 'Transactions', detail: 'Find and review posted activity', icon: 'swap-horizontal-outline', href: '/(tabs)/transactions', keywords: 'activity ledger purchases transaction expenses history saved searches receipts split filters undo bulk edit', quick: true },
   { id: 'accounts', label: 'Accounts', detail: 'Balances, cards and loans', icon: 'wallet-outline', href: '/(tabs)/accounts', keywords: 'bank account savings checking loan credit', quick: true },
+  { id: 'credit', label: 'Credit center', detail: 'Review credit reports and track your scores', icon: 'shield-checkmark-outline', href: '/credit', keywords: 'credit report reports score scores bureau freeze equifax experian transunion' },
   { id: 'all-currencies', label: 'All currencies', detail: 'Accounts → Combined net worth', icon: 'globe-outline', href: { pathname: '/(tabs)/accounts', params: { currency: 'combined' } }, keywords: 'converted combined exchange rates currency conversion foreign fx ecb balance net worth' },
   { id: 'budget', label: 'Budget', detail: 'Spending limits and weekly pace', icon: 'pie-chart-outline', href: '/(tabs)/budget', keywords: 'plan cap categories weekly target rollover spending irregular fund set aside tag plans carry forward', quick: true },
   { id: 'settings', label: 'Settings', detail: 'Profile, banks, tools and access', icon: 'settings-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } }, keywords: 'preferences options configuration', quick: true },
@@ -43,12 +44,12 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
 
   { id: 'connect-bank', label: 'Connect a bank', detail: 'Settings → Banks', icon: 'add-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } }, keywords: 'link bank institution plaid add account' },
 
-  { id: 'session', label: 'Sign out or switch account', detail: 'Settings → Access', icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } }, keywords: 'logout log off signout logoff change accounts user users different profile session end' },
+  { id: 'session', label: 'Sign out or switch account', detail: 'Settings → Access', icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } }, keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea', quick: true },
   { id: 'bank-settings', label: 'Bank connections', detail: 'Settings → Banks', icon: 'business-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, keywords: 'bank plaid connections sync refresh institution edit change phone number disconnect reconnect' },
   { id: 'tool-settings', label: 'Organization and data tools', detail: 'Settings → Tools', icon: 'options-outline', href: { pathname: '/(tabs)/settings', params: { section: 'tools', task: 'section' } }, keywords: 'organize settings tool files categories rules import export' },
   { id: 'access-settings', label: 'Security and device access', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'section' } }, keywords: 'device lock account security access privacy' },
   { id: 'password', label: 'Password and sign-in', detail: 'Settings → Access', icon: 'lock-open-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'password' } }, keywords: 'change forgot reset recover recovery email google login password update credentials' },
-  { id: 'mfa', label: 'Two-factor sign-in', detail: 'Manage authenticator apps', icon: 'key-outline', href: '/security/mfa', keywords: 'security mfa 2fa two factor authenticator' },
+  { id: 'mfa', label: 'Two-factor sign-in', detail: 'Manage authenticator apps', icon: 'key-outline', href: '/security/mfa', keywords: 'security mfa 2fa two factor authentication authenticator' },
   { id: 'family', label: 'Family sharing', detail: 'Household members and permissions', icon: 'people-outline', href: '/family', keywords: 'invite household partner share family members accounts permissions separation privacy sharing history invitations' },
   { id: 'categories', label: 'Categories', detail: 'Organize income and expenses', icon: 'shapes-outline', href: '/categories', keywords: 'manage categories groups uncategorized labels budget' },
   { id: 'rules', label: 'Transaction rules', detail: 'Assign a category, merchant or tag', icon: 'git-branch-outline', href: '/rules', keywords: 'automation rules merchant cleanup category recurring description tags automatic categorization' },
@@ -64,6 +65,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
 
 const normalize = (value: string) => value.normalize('NFKD').toLowerCase()
   .replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const conversationalWords = new Set(['a', 'an', 'as', 'can', 'do', 'how', 'i', 'me', 'my', 'of', 'please', 'the', 'to', 'with']);
 const indexed = workspaceCommands.map((command) => ({
   command,
   title: normalize(command.label),
@@ -73,12 +75,17 @@ const indexed = workspaceCommands.map((command) => ({
 export function searchWorkspaceCommands(query: string): WorkspaceCommand[] {
   const text = normalize(query);
   if (!text) return query.trim() ? [] : workspaceCommands.filter((command) => command.quick);
-  const words = text.split(' ');
+  const allWords = text.split(' ');
+  const words = allWords.length === 1 ? allWords : allWords.filter((word) => !conversationalWords.has(word));
+  if (!words.length) return [];
+  const matches = (words: string[], terms: string[]) =>
+    words.every((word) => terms.some((term) => term.startsWith(word)));
   return indexed.flatMap(({ command, title, terms }) => {
-    if (!words.every((word) => terms.some((term) => term.startsWith(word)))) return [];
+    if (!matches(words, terms)) return [];
     const rank = title === text ? 0 : title.startsWith(text) ? 1
-      : words.every((word) => title.split(' ').some((term) => term.startsWith(word))) ? 2 : 3;
-    return [{ command, rank }];
+      : matches(words, title.split(' ')) ? 2 : 3;
+    // A full query match should keep its lead over one that ignores words such as “my”.
+    return [{ command, rank: matches(allWords, terms) ? rank : rank + 4 }];
   }).sort((left, right) => left.rank - right.rank).map(({ command }) => command);
 }
 

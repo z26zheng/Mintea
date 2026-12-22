@@ -12,14 +12,16 @@ test('search ranks exact destinations before aliases and handles case, spacing, 
   }
   assert.equal(searchWorkspaceCommands('timé zone')[0]?.id, 'time-zone');
   assert.equal(searchWorkspaceCommands('debt payoff')[0]?.id, 'debt-payoff');
+  assert.ok(searchWorkspaceCommands('a').some(({ id }) => id === 'accounts'));
   assert.ok(searchWorkspaceCommands('weekly').some(({ id }) => id === 'budget'));
   assert.deepEqual(searchWorkspaceCommands('example private account 123'), []);
   assert.deepEqual(searchWorkspaceCommands('🔒'), []);
+  assert.deepEqual(searchWorkspaceCommands('how do I'), []);
 });
 
 test('the empty search is curated and every selectable item is a fixed internal destination', () => {
   assert.deepEqual(searchWorkspaceCommands('').map(({ id }) => id),
-    ['add-transaction', 'overview', 'transactions', 'accounts', 'budget', 'settings']);
+    ['add-transaction', 'overview', 'transactions', 'accounts', 'budget', 'settings', 'session']);
   assert.equal(new Set(workspaceCommands.map(({ id }) => id)).size, workspaceCommands.length);
   for (const { href } of workspaceCommands) {
     const pathname = typeof href === 'string' ? href : href.pathname;
@@ -30,8 +32,25 @@ test('the empty search is curated and every selectable item is a fixed internal 
     { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'timezone' } });
   assert.deepEqual(searchWorkspaceCommands('connect bank')[0]?.href,
     { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } });
-  assert.deepEqual(searchWorkspaceCommands('sign out')[0]?.href,
-    { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } });
+});
+
+test('everyday sign-out and switching phrases open the session settings', () => {
+  const session = { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } };
+  for (const phrase of [
+    'log out', 'sign out', 'switch accounts', 'switch users', 'sign me out', 'How do I log out of Mintea?',
+    'switch to another account', 'sign in as a different user', 'sign in with another account',
+  ]) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, session, phrase);
+
+  assert.equal(searchWorkspaceCommands('reset my password')[0]?.id, 'password');
+  assert.equal(searchWorkspaceCommands('two factor authentication')[0]?.id, 'mfa');
+  assert.equal(searchWorkspaceCommands('download my transactions')[0]?.id, 'export');
+});
+
+test('credit report and score queries open Credit center', () => {
+  for (const phrase of ['credit center', 'credit reports', 'my credit score', 'credit freeze']) {
+    assert.equal(searchWorkspaceCommands(phrase)[0]?.href, '/credit', phrase);
+  }
+  assert.equal(searchWorkspaceCommands('credit card account')[0]?.id, 'accounts');
 });
 
 test('keyboard selection wraps, and the shortcut ignores modified chords and typing composition', () => {
