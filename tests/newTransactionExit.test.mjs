@@ -50,6 +50,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
   let refresh = Promise.resolve();
   let reportingDay = '2026-12-21';
   let motionAllowed = false;
+  let online = true;
   const requests = [];
   const modalOpeners = [];
   const account = (id) => ({ id, household_id: 'household', owner_user_id: 'reader', name: id, currency: 'USD',
@@ -125,13 +126,15 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ left: 20, right: 10, bottom: 42 }) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '@tanstack/react-query': {
+      onlineManager: { isOnline: () => online },
       useQuery: (query) => query.key === 'profile' ? profile : query.key === 'accounts' ? catalog : { data: [] },
       useQueryClient: () => ({ invalidateQueries: () => refresh }),
       useMutation: (next) => {
         mutationOptions = next;
         return {
           isPending: result.status === 'pending', isSuccess: result.status === 'success', data: result.data, variables: result.variables,
-          reset: () => { result.status = 'idle'; },
+          error: result.error,
+          reset: () => { result.status = 'idle'; result.error = null; },
           mutate: (request) => { result.status = 'pending'; result.variables = request; requests.push(request); },
         };
       },
@@ -183,6 +186,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     render, commands, requests, catalog, profile, modalOpeners,
     setMotionAllowed(value) { motionAllowed = value; },
     setReportingDay(value) { reportingDay = value; },
+    setOnline(value) { online = value; },
     suspendLayout() {
       for (const slot of layoutSlots) {
         slots[slot]?.cleanup?.();
@@ -217,6 +221,12 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
       }));
     },
     pauseRefresh(promise) { refresh = promise; },
+    failed(error) {
+      mutationOptions.onError(error, result.variables);
+      mutationOptions.onSettled();
+      result.error = error;
+      result.status = 'error';
+    },
     async saved() {
       const transaction = { transaction_id: 'saved-transaction' };
       await mutationOptions.onSuccess(transaction, result.variables);
@@ -611,4 +621,80 @@ test('large text uses one column and native form insets keep content reachable',
   const android = draftScreen('android').render();
   assert.equal(android('ScrollView').automaticallyAdjustKeyboardInsets, false);
   assert.equal(android('ScrollView').keyboardDismissMode, 'on-drag');
+});
+
+function fillRecording(screen) {
+  const get = screen.render();
+  get('Field', 'Amount (USD)').onChangeText('12.50');
+  get('Field', 'Description').onChangeText('Coffee');
+  return screen.render();
+}
+
+test('an unconfirmed recording locks the draft and retries the original request including its receipt handoff', async () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  const initial = fillRecording(screen);
+  initial('Button', 'Record and add receipt').onPress();
+  screen.failed(new Error('Connection lost'));
+  const unresolved = screen.render();
+  assert.equal(unresolved('Field', 'Description').editable, false);
+  assert.equal(unresolved('Header').locked, true);
+  unresolved('Header').onSave();
+  assert.equal(screen.requests.length, 1);
+
+  screen.setOnline(false);
+  unresolved('Button', 'Retry recording').onPress();
+  assert.match(screen.render()('ErrorNotice').message, /Reconnect to check/);
+  assert.equal(screen.requests.length, 1);
+
+  screen.setOnline(true);
+  screen.profile.data.household_id = 'another-household';
+  screen.render()('Button', 'Retry recording').onPress();
+  assert.equal(screen.requests.length, 1);
+
+  screen.profile.data.household_id = 'household';
+  screen.setReportingDay('2026-12-22');
+  screen.render()('Button', 'Retry recording').onPress();
+  assert.deepEqual(screen.requests[1].input, screen.requests[0].input);
+  assert.equal(screen.requests[1].openReceipt, true);
+  await screen.saved();
+  screen.render();
+  assert.deepEqual(screen.commands.at(-1), [
+    'replace', { pathname: '/transaction/[id]', params: { id: 'saved-transaction', focus: 'add-receipt' } },
+  ]);
+});
+
+test('a definitive initial rejection leaves the draft editable and the corrected recording uses a new ID', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  fillRecording(screen)('Header').onSave();
+  screen.failed(Object.assign(new Error('Choose an available account'), { code: 'P0002' }));
+  const rejected = screen.render();
+  assert.equal(rejected('Field', 'Description').editable, true);
+  assert.equal(rejected('Button', 'Retry recording'), undefined);
+  rejected('Field', 'Description').onChangeText('Tea');
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests[1].input.description, 'Tea');
+  assert.notEqual(screen.requests[1].input.requestId, screen.requests[0].input.requestId);
+});
+
+test('a failed replay cannot free the original request or offer to record a second entry', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  fillRecording(screen)('Header').onSave();
+  screen.failed(new Error('Connection lost'));
+  screen.render()('Button', 'Retry recording').onPress();
+  screen.failed(Object.assign(new Error('Account access changed'), { code: '42501' }));
+  let get = screen.render();
+  assert.equal(get('Field', 'Description').editable, false);
+  get('Button', 'Retry recording').onPress();
+  screen.failed(Object.assign(new Error('Already recorded'), { code: '23505' }));
+  get = screen.render();
+  assert.equal(get('Button', 'Retry recording'), undefined);
+  assert.match(get('ErrorNotice').message, /Check Transactions/);
+  get('Header').onSave();
+  assert.deepEqual(screen.requests.map(({ input }) => input), Array.from({ length: 3 }, () => screen.requests[0].input));
+  get('Button', 'Close').onPress();
+  get = screen.render();
+  assert.equal(get('LedgerActionDialog').visible, true);
+  get('Button', 'Discard changes').onPress();
+  screen.render();
+  assert.deepEqual(screen.commands.at(-1), ['dismiss']);
 });

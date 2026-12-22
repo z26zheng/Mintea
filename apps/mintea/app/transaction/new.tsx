@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type
 import { Keyboard, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountsQuery,
@@ -46,6 +46,9 @@ const MODES: { value: ManualCaptureKind; label: string }[] = [
   { value: 'transfer', label: 'Transfer' },
 ];
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
+
+type RecordingRequest = { input: ManualCaptureInput; viewerId: string; openReceipt: boolean; checking?: boolean };
+const DEFINITIVE_REJECTIONS = new Set(['22023', '42501', 'P0002', '23503', '23514']);
 
 function PickerField({
   label, value, icon, detail, error, disabled, onPress, buttonRef,
@@ -146,7 +149,9 @@ function NewTransaction() {
     revealedAttempt.current = invalidAttempts;
     if (attempted) scroll.current?.scrollTo({ y: 0, animated: motionAllowed });
   }, [attempted, invalidAttempts, motionAllowed]);
-  const pendingRequest = useRef<string | null>(null);
+  const pendingRequest = useRef<RecordingRequest | null>(null);
+  const [recordingIssue, setRecordingIssue] = useState<'unconfirmed' | 'check-activity' | null>(null);
+  const [connectionMessage, setConnectionMessage] = useState<string | null>(null);
   const saving = useRef(false);
   const completedExit = useRef(false);
   const accountTrigger = useRef<View>(null);
@@ -198,18 +203,30 @@ function NewTransaction() {
   const receiptEligible = Boolean(canUseReceiptFiles && !isTransfer && ownerId && source?.owner_user_id === ownerId);
   const create = useMutation({
     networkMode: 'always',
-    mutationFn: ({ input }: { input: ManualCaptureInput; openReceipt: boolean }) => captureManualTransaction(client, input),
+    gcTime: 0,
+    mutationFn: ({ input }: RecordingRequest) => captureManualTransaction(client, input),
     onSuccess: () => {
+      setRecordingIssue(null);
       // The recording RPC has committed. A background list refresh must not
       // delay dismissal or the handoff to the receipt editor.
       for (const queryKey of [
         ['transactions'], ['budget', 'spending'], ['budget', 'history'], ['reports'], ['financial-chart'], ['tags'], ['notifications'],
       ]) void queryClient.invalidateQueries({ queryKey });
     },
+    onError: (error, request) => {
+      const code = (error as Error & { code?: string }).code;
+      if (code === '23505') {
+        setRecordingIssue('check-activity');
+      } else if (!request.checking && DEFINITIVE_REJECTIONS.has(code ?? '')) {
+        pendingRequest.current = null;
+      } else {
+        setRecordingIssue('unconfirmed');
+      }
+    },
     onSettled: () => { saving.current = false; },
   });
   const recording = create.isPending;
-  const busy = recording || create.isSuccess;
+  const busy = recording || create.isSuccess || recordingIssue !== null;
   const paused = accounts.isPaused || profile.isPaused;
   const queryError = paused || profile.isError || accounts.isError || entry?.scopeChanged ||
     (accounts.isSuccess && profile.isSuccess && !entry);
@@ -221,8 +238,8 @@ function NewTransaction() {
     dirty: !create.isSuccess && dirty,
     busy: recording || picker !== null,
     dismiss,
-    onSave: !recordDisabled && !picker && !create.isSuccess ? submit : undefined,
-    message: 'Your unsaved activity will be cleared.',
+    onSave: !recordDisabled && !picker && !busy ? submit : undefined,
+    message: recordingIssue ? 'Check Transactions before recording this entry again.' : 'Your unsaved activity will be cleared.',
   });
   const accountEditorBlocked = busy || Boolean(picker || exit.confirmation);
   const recorded = create.data?.transaction_id;
@@ -236,7 +253,7 @@ function NewTransaction() {
   }, [addReceipt, create.isSuccess, dismiss, focused, recorded, router]);
 
   function changeKind(next: ManualCaptureKind) {
-    if (saving.current || kind === next) return;
+    if (saving.current || pendingRequest.current || kind === next) return;
     setInvalidAttempts(0);
     setKind(next);
     if (next === 'transfer' && !transferSources.some((account) => account.id === source?.id)) {
@@ -245,24 +262,31 @@ function NewTransaction() {
     }
   }
 
+  function send(request: RecordingRequest) {
+    saving.current = true;
+    setConnectionMessage(null);
+    Keyboard.dismiss();
+    create.mutate(request);
+  }
+
   function submit(openReceipt = false) {
-    if (saving.current || create.isSuccess || picker || exit.confirmation || recordDisabled || (openReceipt && !receiptEligible)) return;
+    if (saving.current || pendingRequest.current || create.isSuccess || picker || exit.confirmation || recordDisabled ||
+        (openReceipt && !receiptEligible)) return;
     create.reset();
-    if (!householdId || !source || !validAmount || !validDate || !validDescription || (isTransfer && !destination)) {
+    if (!householdId || !ownerId || !source || !validAmount || !validDate || !validDescription || (isTransfer && !destination)) {
       setInvalidAttempts((attempts) => attempts + 1);
       return;
     }
-    saving.current = true;
-    Keyboard.dismiss();
+    if (!onlineManager.isOnline()) {
+      setConnectionMessage('Reconnect before recording this transaction.');
+      return;
+    }
     setDateOverride(date);
-    // Keep the same request ID across retries, including a response that was
-    // lost after a successful commit. A changed draft then fails safely.
-    pendingRequest.current ??= globalThis.crypto?.randomUUID?.() ??
-      `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    create.mutate({
+    const request: RecordingRequest = {
+      viewerId: ownerId,
       openReceipt,
       input: {
-        requestId: pendingRequest.current,
+        requestId: globalThis.crypto?.randomUUID?.() ?? `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         householdId,
         kind,
         accountId: source.id,
@@ -273,13 +297,35 @@ function NewTransaction() {
         description,
         notes: notes.trim() || undefined,
         categoryId: isTransfer ? undefined : category?.id,
-        tagIds,
+        tagIds: [...tagIds],
       },
-    });
+    };
+    // Until the response is conclusive, keep the exact submitted input and
+    // replay that request rather than recording another entry.
+    pendingRequest.current = request;
+    send(request);
+  }
+
+  function checkRecording() {
+    const request = pendingRequest.current;
+    if (!request || !focused || saving.current || create.isSuccess || picker || exit.confirmation || recordingIssue !== 'unconfirmed') return;
+    if (!onlineManager.isOnline() || profile.isPaused) {
+      setConnectionMessage('Reconnect to check whether this transaction was recorded.');
+      return;
+    }
+    if (!profile.isSuccess || profile.isFetching || profile.isError) {
+      setConnectionMessage('Verify your household before retrying this recording.');
+      return;
+    }
+    if (queryViewer !== request.viewerId || ownerId !== request.viewerId || householdId !== request.input.householdId) {
+      setConnectionMessage('Return to the original household to check this recording.');
+      return;
+    }
+    send({ ...request, checking: true });
   }
 
   function openPicker(next: NonNullable<typeof picker>) {
-    if (saving.current || create.isSuccess || picker || exit.confirmation) return;
+    if (saving.current || pendingRequest.current || create.isSuccess || picker || exit.confirmation) return;
     if (native) Keyboard.dismiss();
     setPicker(next);
   }
@@ -316,7 +362,7 @@ function NewTransaction() {
   ) : (
     <>
       <TransactionFormHeader title="Add activity" label={recording ? 'Recording…' : 'Record'} busy={recording}
-        disabled={recordDisabled} locked={Boolean(picker || exit.confirmation || create.isSuccess)}
+        disabled={recordDisabled} locked={Boolean(picker || exit.confirmation || create.isSuccess || recordingIssue)}
         onClose={() => { if (!saving.current) exit.close(); }} onSave={() => submit()} shortcutEnabled={false} />
       {exit.confirmation}
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
@@ -324,7 +370,21 @@ function NewTransaction() {
         contentContainerStyle={native ? { paddingBottom: Math.max(56, insets.bottom + 24) } : undefined}
         contentContainerClassName="gap-4 px-4 py-5 pb-14 sm:px-6">
         {errorNotice}
-        {create.error || (attempted && invalid) ? (
+        {connectionMessage ? <ErrorNotice message={connectionMessage} /> : null}
+        {recordingIssue === 'unconfirmed' ? (
+          <View className="gap-2">
+            <ErrorNotice message="Couldn’t confirm this recording. Retrying uses the original details and avoids a duplicate." />
+            <View className="flex-row flex-wrap gap-2">
+              <Button label="Retry recording" onPress={checkRecording} loading={recording} />
+              <Button label="Close" variant="secondary" disabled={recording} onPress={exit.close} />
+            </View>
+          </View>
+        ) : recordingIssue === 'check-activity' ? (
+          <View className="gap-2">
+            <ErrorNotice message="Check Transactions before recording this entry again." />
+            <Button label="Close" variant="secondary" className="self-start" onPress={exit.close} />
+          </View>
+        ) : create.error || (attempted && invalid) ? (
           <ErrorNotice message={create.error?.message ?? 'Check the highlighted fields before recording.'} />
         ) : null}
         <SegmentedControl options={MODES} value={kind} onChange={changeKind} disabled={busy} />
