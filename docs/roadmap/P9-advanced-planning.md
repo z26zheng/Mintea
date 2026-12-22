@@ -24,6 +24,11 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   build, **Start free** opens account setup. An offline release keeps the
   sample and help links and omits the unavailable account actions.
   [Native sample](../../apps/mintea/app/preview.native.tsx)
+- **Retrace a sample decision.** On web, leaving a sample limit editor
+  for a purchase review discards the unfinished amount. Back returns to
+  the budget control. When a purchase is opened from cash flow through
+  Activity, a category change keeps the route back to the report.
+  At narrow widths and with large text, actions wrap or stack.
 - **Continue after sign-in.** A supported web destination survives sign-in.
   The continuation keeps the page only. Family invitations take priority.
   Signing out clears the destination. On web, **Skip to content** moves focus

@@ -280,8 +280,12 @@ navigation and real hosted returns for the device review.
   Overview detail switch hides figures on that page only.
 - **Bring in a statement.** Pick a UTF-8 CSV up to 10 MiB, map columns and
   review transactions or manual balance snapshots. Verify the optional
-  category matches and the discard dialog for unfinished reviews. Cancel
-  leaves the ledger unchanged. Verify the original file stays untouched.
+  category matches and the discard dialog for unfinished reviews. With a
+  number in the original bank description, verify that Preview requires a
+  choice. **Skip flagged rows** omits the affected entries and **Keep full
+  text** sends the descriptions for duplicate checking. Change the source
+  and verify the choice clears. Cancel leaves the ledger unchanged. Verify
+  the original file stays untouched.
 - **Keep receipts.** The owner can attach multiple JPEG, PNG or PDF
   files to a posted transaction. Each file can be up to 5 MiB and can
   have a description. The native camera and photo paths render a
@@ -474,6 +478,16 @@ and transaction draft kept in memory.
 - A receipt scan that finishes while the scene is suspended releases its
   busy state. The selected file stays available for a fresh scan, and the
   interrupted scan never applies prices to a draft.
+- On iOS, start a second step from Budget options, bulk Activity, a report
+  period, Ask Mintea or search. Lock during dismissal. A disconnected scene
+  cancels the transition. A one-second fallback also handles a missing
+  dismissal while the owner stays mounted. Search discards the destination.
+  Editors and choices can reopen. A late callback must leave the next
+  attempt alone. The tests simulate these interruptions. Repeat on a device
+  with the system animations both enabled and reduced.
+- With reduced motion on, open Positions, reveal a past balance or scanned
+  receipt items, and submit an incomplete transaction. Check that the new
+  content is readable without an animated scroll. Repeat with large type.
 - If iOS misses a draft dialog's dismissal callback, the discard choice
   reopens with the draft still protected. A late callback from the old
   dialog cannot dismiss its replacement. The Android Back regression

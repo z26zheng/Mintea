@@ -42,7 +42,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
 | Guided duplicate-account merge | Implemented — owner review tied to records and settings, optional currency recovery on matching dates, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
-| CSV import | Implemented — choose a file before adding an account, per-source checklist, optional matching categories, currency and debit checks, protected reviews, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
+| CSV import | Implemented — choose a file before adding an account, per-source checklist, optional matching categories, masked numbers and review of flagged descriptions, currency and debit checks, protected reviews, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
 | CSV export | Implemented — scoped downloads or native sharing, signed ledger and split columns, transfer hints and import consistency checks | Core | Premium |
 
 ### B · Accounts and net worth
@@ -96,7 +96,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Budget rollover and exclusion | Implemented — reviewed carry and exclusions | Core | Premium |
 | Recurring stream detection | Implemented — estimates from posted history, with separate totals by currency and evidence for possible duplicate subscriptions across accounts | Core | Free — signature feature |
 | Upcoming bills list and calendar | Implemented — estimates, month-end schedules, optional read-only Family schedules and private credit card payment plans | Core | Free |
-| Expected-vs-actual matching, amount-change alerts | Partial — matching, past-due review, prioritized renewals, scheduled costs over 12 months, cancellation records, payment history across reviewed price changes and a projection over the next 12 months | Core | Free |
+| Expected-vs-actual matching, amount-change alerts | Partial — matching, past-due review, private renewal flags, a first-year cost preview, a rolling 12-month calendar, cancellation records and payment history across reviewed price changes | Core | Free |
 | Savings goals | Implemented — private goals, deadline pacing, budget preview, linked balances, recurring reviews, retry-safe contributions, transfer receipts and opt-in Family contributions | Core | Premium |
 | Debt payoff planning | Implemented — single and multi-debt strategies, estimated time and interest saved against fixed minimums, and dated extra payments in daily cash flow | Core | Absent |
 | Automated savings transfers | **Absent** | Absent | Premium |
@@ -130,7 +130,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Push notifications | Implemented locally — device enrollment, per-topic preferences, generic alerts and receipt handling. Disabled by default | Core | Free |
 | Email digests | Partial — a generic opt-in reminder opens the private weekly review. Hosted dispatch pending | Core — weekly recap | Free |
 | Balance and spending alerts | Partial — owner thresholds, recipient budget alerts and a dispatch endpoint. Hosted schedule pending | Core | Free alerts for low balance and high credit spend |
-| Natural-language assistant | Partial — local questions, money in and out, daily and weekly rates, weekend comparisons, spending changes within a category or merchant, named merchant purchase counts and prior merchant highs with linked entries on web and mobile | Core | Rowan advertised, availability varies |
+| Natural-language assistant | Partial — local questions, money in and out, daily and weekly rates, weekend comparisons, days without recorded purchases, spending changes within a category or merchant, named merchant purchase counts and prior merchant highs with linked entries on web and mobile | Core | Rowan advertised, availability varies |
 
 ### I · Money-saving services
 

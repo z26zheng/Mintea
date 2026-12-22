@@ -77,7 +77,8 @@ Eligible shared accounts offer a read-only return journal to other members.
   accounts and currency, and can include a class with no entered positions.
 - **Implemented** — unrealized gain or loss compares recorded value with the
   purchase cost of the units still held. The view shows how much of the entered
-  value has cost basis and the largest individual gains and losses. A deposit
+  value has cost basis and the largest individual gains and losses. Only
+  positions with a known cost contribute to that gain. A deposit
   changes account balance coverage and leaves this calculation unchanged.
 - **Implemented** — coverage by account in matching currencies. Cash and
   unentered positions can leave balances higher than entered holdings, and
@@ -89,7 +90,11 @@ Eligible shared accounts offer a read-only return journal to other members.
 - **Implemented locally** — in **Account return**, select one investment
   account and two recorded, completed days in its currency. Only the owner
   can add or correct each day's total external cash deposits and withdrawals.
-  Other eligible readers can review the journal. Cash-flow entries have no
+  Other eligible readers can review the journal. Mintea checks the number
+  of loaded balances and cash flows against fresh counts. A difference or
+  failed verification requires a refresh before comparing returns.
+  Investment fees paid from the account reduce its return. Exclude these
+  from cash withdrawals. Cash-flow entries have no
   effect on ledger spending, positions, account balances or real transfers.
   The archive includes eligible entries and the observed balance currencies.
 - **Implemented locally** — confirm all external flows for the period before

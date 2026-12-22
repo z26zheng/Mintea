@@ -70,6 +70,13 @@ history require a retry.
 
 ## Subscription review
 
+- **Check the price before saving.** A repeating bill or subscription
+  shows the scheduled amount, charge count and dates grouped by month.
+  The draft covers 12 months from today or a later first charge. It counts
+  all scheduled dates, including any already paid. A $9.99 weekly plan
+  starting January 1, 2027 has 53 charges in its first year, or $529.47.
+  The saved outlook starts today. It excludes the anniversary at the end
+  of the window, even if that date can already be opened in the calendar.
 - **Find subscriptions.** Estimates open automatically while you have
   no subscriptions. After the first save, expand the estimate count to
   see the remaining candidates in date order. Open recent charges before
@@ -87,8 +94,9 @@ history require a retry.
   use **Return to monthly charges** to restore the list and focus.
 - **Work the review queue.** Check later charges, overlapping schedules,
   possible payments, price changes, and renewals. Unpaid annual renewals
-  appear in the next 90 days. The optional renewal flag appears within 14
-  days. Annual reviews can be cleared for the session. A changed date or
+  appear in the next 90 days. The private renewal flag highlights the next
+  unpaid charge when it is due within 14 days. This is an in-app review.
+  Annual reviews can be cleared for the session. A changed date or
   schedule can require another review.
 
 A posted credit in an expense category can be a refund even when its

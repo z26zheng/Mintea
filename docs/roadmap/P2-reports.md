@@ -88,6 +88,13 @@ transactions of its own.
   explicit shared accounts. Merchant filters and merchant grouping stay
   private. See [Family reports](P6-family-accounts.md#family-reports).
 - **Implemented** — Ask Mintea answers common questions from the selected report on all three platforms.
+- **Implemented locally** — ask “How many no-spend days did I have?” and
+  follow up with “What was my longest no-spend streak?” A date with one
+  or more posted expense debits counts once, even after a refund. The
+  answer shows the earliest tied stretch and the supporting purchases.
+  The current report filters, currency and household dates apply. Today
+  and future dates are excluded. A period with no posted activity cannot
+  establish a streak. Missing cash or bank purchases can still leave gaps.
 - **Implemented locally** — compare purchase counts by merchant or find purchases
   above a merchant’s earlier high. Both show the supporting entries from each period.
 - **Implemented locally** — apply account and currency scope before

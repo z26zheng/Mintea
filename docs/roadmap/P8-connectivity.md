@@ -55,6 +55,21 @@ Preview again for each source. The review leaves the other accounts out
 and flags currency mismatches. Repeat an import to check duplicate handling
 before accepting any additional entries.
 
+Account and card numbers are masked in the review. An account identifier
+or name takes priority over an optional card column. A row without a card
+can still belong to an identified account. If a name points to conflicting
+cards and there is no reliable account ID, choose a distinguishing source
+column or separate the file. Card endings, credit limits and available
+balances must never supply transaction amounts.
+
+Check **Numbers in descriptions** before previewing. Mintea looks for
+possible account and reference numbers in both displayed and original
+bank text. **Skip flagged rows** omits those entries from the duplicate
+check and import. **Keep full text** sends their original descriptions to
+Mintea during Preview. Anyone with access to the account can see those
+numbers after import. To remove a number and keep the transaction, edit
+a copy of the file first. Review a changed source or destination again.
+
 For a Mintea transaction export, keep the original ledger columns. The
 preview skips split allocations and checks the signed `Ledger amount`
 against the source amount. A missing parent reference cannot make a blank

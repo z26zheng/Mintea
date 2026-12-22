@@ -85,7 +85,7 @@ Recurring estimates can use existing authorized history. Proactive delivery has 
 | 32 | Email digests | Partial — opt-in email opens the authenticated weekly review. Hosted delivery remains unverified | 28 |
 | 33 | Recurring stream detection | Implemented — posted recurring estimates | Eligible payment history |
 | 34 | Upcoming bills list and calendar | Implemented — 7-, 14- and 30-day windows, estimates, fixed-day and month-end schedules, private statement payments and calendar. Weekly review includes currencies of unlinked bills | 33 |
-| 35 | Expected-vs-actual matching, amount-change alerts | Partial — payment evidence, due and renewal reviews, 12-month scheduled costs, potential savings, reversible duplicate checks across accounts, cancellation records, dated price reviews and first-year offer comparisons | Proactive delivery needs 28 |
+| 35 | Expected-vs-actual matching, amount-change alerts | Partial — payment evidence, due and renewal reviews, dated first-year previews and rolling 12-month costs, potential savings, reversible duplicate checks across accounts, cancellation records, dated price reviews and first-year offer comparisons | Proactive delivery needs 28 |
 
 See [P4](roadmap/P4-recurring-bills.md) for matching rules and correction options.
 
@@ -96,7 +96,7 @@ See [P4](roadmap/P4-recurring-bills.md) for matching rules and correction option
 | 36 | Budget rollover and exclusion | Implemented — reviewed carry-forward, history resets and category exclusions | 27 |
 | 37 | Per-member transaction attribution | Implemented — shared entries and the current member’s ledger filter | 30 |
 | 38 | Multi-factor authentication | Implemented — authenticator enrollment, challenges and assurance gates | Verify hosted enforcement and recovery |
-| 39 | Native file access — CSV import and export | Implemented — system picker before destination setup, per-source mapping drafts with a discard prompt and export share sheet | Verify saved files and cancellation on both operating systems |
+| 39 | Native file access — CSV import and export | Implemented — system picker before destination setup, per-source mapping drafts, masked numbers, explicit review of flagged text and an export share sheet | Verify saved files and cancellation on both operating systems |
 
 A verified session or a second authenticator can recover access after one device is lost. Review all-device loss before rollout.
 
@@ -128,9 +128,9 @@ These improvements simplify the tasks people repeat most often.
 | # | Capability | Status | Depends on |
 |---|---|---|---|
 | 51 | Savings goals | Implemented — private plans with linked balances, exact deadlines, recurring review and posted-transfer evidence, a personal Budget preview and separate Family goals | Current membership and participant checks in P6 |
-| 52 | Debt payoff planning | Implemented — compare one debt, avalanche and snowball against fixed minimums and preview the extra cash needed alongside regular payments | Fixed APR and monthly payment assumptions |
+| 52 | Debt payoff planning | Implemented — compare one debt, avalanche and snowball against fixed minimums and check recent balances before adding extra payments alongside regular payments | Fixed APR and monthly payment assumptions |
 | 53 | Holdings and securities | Partial — manual positions and reviewed CSV import with duplicate and conflict checks | Automatic import needs provider coverage |
-| 54 | Allocation and performance | Partial — allocation, concentration, dated prices and quantities, recorded values, Modified Dietz, time-weighted account returns and a same-period benchmark the reader enters | Verified trades and market benchmark feeds |
+| 54 | Allocation and performance | Partial — allocation, concentration, dated prices and quantities, checked balance and cash-flow counts, Modified Dietz, time-weighted account returns and a same-period benchmark the reader enters | Verified trades and market benchmark feeds |
 | 55 | Flex / non-category budgeting | Implemented — fixed and flexible limits, category purchase previews, repeating irregular targets, a weekly cap planner and independent tag caps | 36 |
 | 56 | Sankey cash-flow diagram | Implemented — select a numbered ribbon to reveal posted entries or open them from its breakdown row | Complete scope |
 | 57 | Learned auto-categorization | Partial — private corrections can suggest a category. Accepting it edits a draft and requires review | 42 |
@@ -149,7 +149,7 @@ not apply changes automatically or use accepted suggestions as new evidence.
 | 61 | Gains, losses and tax lots | Partial — annual recorded sales export with known and unknown basis separated, explicit reconciliation with open lots and private receipts | Provider reconciliation and tax adjustments |
 | 62 | Business and rental tracking | Partial — tagged personal income and expense statements with monthly detail and reviewed CSV | Monarch Plus |
 | 63 | Item-level retail categorization | Partial — manual or pasted prices, reviewed iOS receipt scans and exact adjustments | Automated item extraction needs a verified source |
-| 64 | Natural-language assistant | Partial — local comparisons, ranked entries, gross movements, net cash flow, spending changes by merchant or category, named merchant frequency and supporting transactions for both periods | Extend deterministic coverage with traceable answers |
+| 64 | Natural-language assistant | Partial — local comparisons, ranked entries, gross movements, net cash flow, spending changes by merchant or category, named merchant frequency, days with no recorded purchases and supporting transactions | Extend deterministic coverage with traceable answers |
 | 65 | User-selectable data provider | Absent | Only once connection-failure data justifies a second aggregator — P8.1 |
 | 66 | Multi-currency | Partial — original currencies plus current and two-date estimates with source readings in Accounts | Hosted ECB monitoring, longer history and planning policy |
 | 67 | Advisor / professional access | Absent | **Explicit non-goal** in P6 |

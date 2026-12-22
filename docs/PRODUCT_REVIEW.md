@@ -62,6 +62,13 @@ They do not establish bank availability, email delivery or production readiness.
 
 | Workflow | Finding and verification |
 |---|---|
+| Statement privacy | Two synthetic cards ending in 7780 had separate, masked source labels. A flagged description blocked the duplicate check. **Skip flagged rows** left only the $12 refund. **Keep full text** required a new preview and showed a $38.19 purchase and $12 refund, a $26.19 decrease. Discard left the ledger unchanged. Automated checks also cover dotted numbers in the original bank text and a card ending of 1284 that could be mistaken for income. |
+| Recurring costs | A weekly $9.99 subscription starting January 1, 2027 showed 53 dates and $529.47 in the draft year. The saved December 22, 2026–December 21, 2027 view included 51 dates and $509.49. Moving the start to February 29, 2028 placed it outside that window. Deleting the test schedule restored $575.64 across 36 charges. A separate test kept a charge on the first anniversary available in the calendar and outside the total. |
+| Days with purchases | After removing the temporary transfer, the browser showed $5,679.64 net cash flow. A separate database count found 13 posted expense debits on 9 of 21 completed dates. Ask Mintea showed 12 days with no recorded purchases and a three-day stretch starting December 3. With only Travel rewards selected, 10 entries fell on seven dates and 14 dates had no recorded purchases. Today alone returned no completed dates. |
+| Interrupted choices | In the browser, leaving a $999.35 sample grocery draft for a purchase review and going Back restored the $550 limit. One more Back returned to Overview. Categorizing the purchase from cash flow left $781.90 in planned categories. Returning focused **View all activity**. At 320px, an empty Add activity form scrolled to the summary and identified the missing account, amount and description. |
+| Merchant search | Typing `ove Cof` and pressing Down twice reached Grove Coffee after Cove Coffee. Space chose it and returned focus. Discard left the $6.28 purchase unchanged. Creating a new merchant and clearing the current one have separate controls. |
+| iOS dismissals | Three failing tests reproduced Budget and bulk Activity getting stuck when a scene disconnects mid-transition. Tests now disconnect layout effects, omit callbacks or deliver them during a retry. Budget, Activity, report choices, Ask and Search can recover without executing an earlier action. The tests simulate host behavior. The exact timing of native window reuse still needs hardware verification. |
+| Forecast and investments | A single-debt forecast could deduct another $30 without a recent balance. Tests now require a current debt check. Investment return tests reject missing rows when a fresh balance or journal count disagrees with the completed read. The app separates account fees from external transfers and labels gains for positions with known basis. |
 | A bank removes one side of a matched transfer | A simulated bank once turned a restored $12 transfer into both income and spending. Sync now paused before removal. A second reader could neither inspect the review nor approve it. The owner approved, withdrew and approved again. After refresh the remaining $12 was flagged. An unchanged repost restored both links and zero totals. A $13 repost left both entries unmatched and flagged. |
 | Bank history | At 320px, the changed repost appeared as **Entry returned**. A link opened the current −$13 entry and returned focus when closed. An earlier exact match still read **Transfer restored**. Bank review headings followed the page and section hierarchy. |
 | Cash flow | With the changed transfer, web, iOS 27 and Android 16 agreed on $8,513.36 net income, $2,834.72 net spending, $5,678.64 net cash flow and 66.7% saved for December 1–22. The prior period showed $5,514.09. Groceries opened $89.58, $103.50 and $132.40 purchases. A $22 credit reduced $325.48 of payments to $303.48 net spending. |
@@ -305,7 +312,12 @@ The checks in the first section cover the current development build.
 ## Follow-up design and interaction review
 
 The 320px and 390px views have a bottom bar. The 768px view keeps a rail
-and labels. Use the same account in all three and verify the first task,
+and labels. Compact subscription ranges keep both years visible, and the selected
+filter uses a filled surface in both themes. On web, the merchant list
+supports arrow keys and returns focus after a choice. Overview announces
+loading changes. Programmatic scrolling respects reduced motion when
+revealing a validation error, receipt items, historical balances and
+investment positions. Use the same account in all three and verify the first task,
 the next keyboard action and the full amount together. The Reports calendar
 now puts the selected view ahead of the summary. The month fits at 320×600.
 A sky-blue credit keeps the same sign and color in the calendar and ledger.

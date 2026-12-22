@@ -23,8 +23,11 @@ Plan in the development branch includes savings tracking and debt payoff estimat
   loan or card balance. Users supply APR, minimum and extra payment and can
   review dates, interest saved and a monthly schedule. The model assumes a
   fixed APR, monthly accrual and monthly payments. The daily forecast checks
-  same-currency payment evidence across eligible cash accounts. It counts each
-  confirmed pair once. A conflicting posting pauses the affected extra, and a
+  same-currency payment evidence across eligible cash accounts. It also
+  requires a recent, verified debt balance before adding an extra payment,
+  even when the last known balance still matches the plan. Refresh the
+  debt in Accounts and check the forecast again. It counts each confirmed
+  payment pair once. A conflicting posting pauses the affected extra, and a
   payment above the modeled installment pauses subsequent extras until the
   remaining balance can be reviewed.
 - **Implemented** — compare avalanche and snowball in Plan with one USD monthly

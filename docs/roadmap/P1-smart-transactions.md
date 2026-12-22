@@ -14,6 +14,12 @@ payment, split or shared purchase cannot supply a private category suggestion.
 Activity labels **Today** and **Yesterday** using the household's reporting
 date. Traveling across time zones keeps already recorded dates in place.
 
+To edit a merchant with a keyboard, type part of the name, press the arrow
+keys to move through matching names and press Enter or Space to choose.
+**No merchant** clears a selection. Creating a merchant is a separate
+choice. Closing the picker returns focus to the merchant field. If a new
+transaction has errors, the form scrolls to its summary after it appears.
+
 When recording a transfer, choose the account the money came from and the
 account it went to. A new manual account can be added without leaving the
 draft. Choose it explicitly on return. Creating the account alone never
