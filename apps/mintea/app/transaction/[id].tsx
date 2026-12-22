@@ -23,6 +23,7 @@ import { Button, Card, Divider, ErrorNotice, Field, Loading, ModalHeader, Screen
 import { BillDateInput } from '../../components/BillDateInput';
 import { RequireAuth } from '../../components/RequireAuth';
 import { useDismiss } from '../../lib/useDismiss';
+import { useRouteModal } from '../../lib/routeModal';
 import { isNativeTabRemoval, nativeTabHandoff, type NativeTabRemoval } from '../../lib/nativeTabIntent';
 import { editorBrowserEntry, guardEditorHistory, transactionEditorExit } from '../../lib/transactionEditorExit';
 import { useReportingDate } from '../../lib/useReportingDate';
@@ -155,6 +156,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const { client, session } = useAuth();
   const dismiss = useDismiss('/(tabs)/transactions');
   const router = useRouter();
+  const openModal = useRouteModal();
   const navigation = useNavigation<NavigationProp<{ 'transaction/[id]': { focus?: string } }>>();
   const focused = useIsFocused();
   const route = useRoute();
@@ -166,6 +168,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const splitEditor = useRef<View>(null);
   const scrollToScannedItems = useRef(false);
   const categoryTrigger = useRef<View>(null);
+  const originalReceiptsTrigger = useRef<View>(null);
   const pendingOperation = useRef(false);
   const reloadingRef = useRef(false);
   const removedExit = useRef(false);
@@ -242,9 +245,11 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     setReloadError(false);
   }
 
-  const canManageReceipts = Boolean(canUseReceiptFiles && candidate &&
+  const ownsReceiptAccount = Boolean(canUseReceiptFiles && candidate &&
     accounts.data?.some((account) => account.id === candidate.account_id && account.owner_user_id === session?.user.id));
-  const receiptEligible = Boolean(canManageReceipts && candidate && !candidate.parent_id && !candidate.is_pending);
+  const receiptParentId = ownsReceiptAccount ? candidate?.parent_id : undefined;
+  const canManageReceipts = ownsReceiptAccount && !receiptParentId;
+  const receiptEligible = Boolean(canManageReceipts && candidate && !candidate.is_pending);
   const receiptScopeReady = transaction.isSuccess && accounts.isSuccess && !transaction.isPaused && !accounts.isPaused;
   const receiptRequested = focus === 'receipt' || focus === 'add-receipt';
 
@@ -256,11 +261,13 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     if (focus === 'receipt' ? canManageReceipts : receiptEligible) {
       setAddReceiptOnOpen(focus === 'add-receipt');
       setDialog('receipt');
+    } else if (receiptParentId) {
+      setStatus('Receipts for this split are on the original transaction.');
     } else {
       setStatus('Receipt attachment is unavailable for this transaction.');
     }
     navigation.setParams({ focus: undefined });
-  }, [canManageReceipts, dialog, focus, focused, form, navigation, picker, receiptEligible, receiptRequested, receiptScopeReady, splitOpen]);
+  }, [canManageReceipts, dialog, focus, focused, form, navigation, picker, receiptEligible, receiptParentId, receiptRequested, receiptScopeReady, splitOpen]);
 
   function change(patch: Partial<Draft>) {
     if (pendingOperation.current || reloadingRef.current || splitOpen) return;
@@ -564,7 +571,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
       <ModalHeader title="Transaction" onClose={() => {
         if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss();
       }} />
-      <ErrorNotice message="This transaction could not be opened." onRetry={busy ? undefined : requestReload} />
+      <ErrorNotice message={receiptRequested ? 'Could not open the transaction to check its receipts.' : 'This transaction could not be opened.'}
+        onRetry={busy ? undefined : requestReload} />
       {reloadError && !confirmationOpen ? <ErrorNotice message="Could not reload the latest transaction." /> : null}
     </>
   );
@@ -661,7 +669,15 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
           <SegmentedControl options={SECTIONS} value={section} onChange={setSection} disabled={splitOpen} className="min-w-44" />
           <View className="flex-row flex-wrap gap-2">
             {canManageReceipts ? <Button label="Receipts" variant="secondary"
-              disabled={busy} onPress={() => { setAddReceiptOnOpen(false); setDialog('receipt'); }} /> : null}
+              disabled={busy} onPress={() => { setAddReceiptOnOpen(false); setDialog('receipt'); }} /> : receiptParentId ? (
+                <Button ref={originalReceiptsTrigger} label="View receipts on original transaction" variant="secondary"
+                  disabled={busy || !receiptScopeReady || staleSnapshot}
+                  onPress={(event) => {
+                    if (pendingOperation.current || reloadingRef.current || !navigation.isFocused()) return;
+                    openModal({ pathname: '/transaction/[id]', params: { id: receiptParentId, focus: 'receipt' } },
+                      event.currentTarget, () => originalReceiptsTrigger.current);
+                  }} />
+              ) : null}
             {dirty ? <Button label="Reset form" variant="ghost" disabled={busy} onPress={() => {
               initialize(form.baseline);
               save.reset();

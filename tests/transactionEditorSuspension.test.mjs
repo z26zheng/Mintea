@@ -9,17 +9,20 @@ import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as editor from '../packages/core/src/domain/transactionEditor.ts';
 
-function transactionScreen() {
+function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
   const dispatched = [];
+  const opened = [];
+  const params = { focus };
   let hook = 0;
   let commit = [];
   let removeGuard;
   const initial = {
     transaction: { id: 'transaction', account_id: 'checking', description: 'Original', date: '2026-12-21',
-      currency: 'USD', amount_cents: -1200, notes: null, category_id: null, merchant_id: null, is_hidden: false },
+      currency: 'USD', amount_cents: -1200, notes: null, category_id: null, merchant_id: null, is_hidden: false,
+      parent_id: null, is_pending: false, ...record },
     context: { tag_ids: [], rule_enabled: false },
   };
   const useState = (initialValue) => {
@@ -38,29 +41,43 @@ function transactionScreen() {
   };
   const node = (type, props) => ({ type, props });
   const query = () => ({ queryKey: [] });
+  const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner }];
+  const editorResult = () => ({
+    isSuccess: !unavailable, isError: unavailable, isFetchedAfterMount: true,
+    data: unavailable ? undefined : initial, refetch: async () => editorResult(),
+  });
+  const navigation = {
+    isFocused: () => true,
+    dispatch: (action) => dispatched.push(action),
+    setParams: (change) => Object.assign(params, change),
+  };
   const modules = {
     react: { useState, useEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: 'ios' }, Keyboard: { dismiss() {} } },
-    'expo-router': { useRouter: () => ({}), useNavigation: () => ({ isFocused: () => true, dispatch: (action) => dispatched.push(action) }),
+    'react-native': { Platform: { OS: 'ios' }, Keyboard: { dismiss() {} }, Text: 'Text' },
+    'expo-router': { useRouter: () => ({}), useNavigation: () => navigation,
       useIsFocused: () => true, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
     'expo-router/react-navigation': { usePreventRemove: (guarded, callback) => useEffect(() => {
       removeGuard = guarded ? callback : undefined;
       return () => { removeGuard = undefined; };
     }, [guarded, callback]) },
     '@tanstack/react-query': {
-      useQuery: ({ queryKey }) => ({ isSuccess: true, isFetchedAfterMount: true, data: queryKey[1] === 'editor' ? initial : [] }),
+      onlineManager: { isOnline: () => true },
+      useQuery: ({ queryKey }) => queryKey[1] === 'editor' ? editorResult()
+        : ({ isSuccess: true, data: queryKey[0] === 'accounts' ? accountRows : [] }),
       useQueryClient: () => ({}),
-      useMutation: () => ({}),
+      useMutation: () => ({ reset() {} }),
     },
     '@mintea/core': { ...accounts, ...editor, isValidIsoDate, formatFullDate: (date) => date,
-      accountsQuery: query, categoriesQuery: query, categoryTreeQuery: query, profileQuery: query,
+      accountsQuery: () => ({ queryKey: ['accounts'] }), categoriesQuery: query, categoryTreeQuery: query, profileQuery: query,
       tagsQuery: query, transactionQuery: query, transferCandidatesQuery: query },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/receiptScan': { receiptTextReader: { available: false } },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
+    '../../lib/routeModal': { useRouteModal: () => (...args) => opened.push(args) },
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
     '../../lib/transactionEditorExit': exit,
     '../../lib/nativeTabIntent': nativeTabIntent,
@@ -79,6 +96,8 @@ function transactionScreen() {
   );
   return {
     dispatched,
+    opened,
+    restoreAccess() { unavailable = false; },
     back(action) { assert.ok(removeGuard); removeGuard({ data: { action } }); },
     suspend() {
       for (const { cleanup } of effects.values()) cleanup?.();
@@ -90,7 +109,7 @@ function transactionScreen() {
     render() {
       hook = 0;
       commit = [];
-      const tree = exports.TransactionDetail({ id: initial.transaction.id });
+      const tree = exports.TransactionDetail({ id: initial.transaction.id, focus: params.focus });
       for (const effect of commit) effect();
       const nodes = [];
       function walk(value) {
@@ -132,4 +151,92 @@ test('an interrupted iOS dismissal keeps transaction edits and requires a fresh 
   assert.deepEqual(screen.dispatched, []);
   get('LedgerActionDialog').onDismiss();
   assert.deepEqual(screen.dispatched, [back]);
+});
+
+test('an allocation owner can explicitly open the original receipt gallery without losing an edited allocation', () => {
+  const allocation = transactionScreen({ record: { id: 'allocation', parent_id: 'purchase' } });
+  allocation.render();
+  let get = allocation.render();
+  assert.equal(get('Button', 'Receipts'), undefined);
+  assert.equal(get('TransactionReceipt'), undefined);
+  get('Field', 'Description').onChangeText('Edited allocation');
+  get = allocation.render();
+  const opener = {};
+  const button = get('Button', 'View receipts on original transaction');
+  assert.equal(button.disabled, false);
+  button.ref.current = opener;
+  button.onPress({ currentTarget: opener });
+  const [[route, pressed, returnFocus]] = allocation.opened;
+  assert.deepEqual(route, { pathname: '/transaction/[id]', params: { id: 'purchase', focus: 'receipt' } });
+  assert.equal(pressed, opener);
+  assert.equal(returnFocus(), opener);
+  assert.equal(allocation.render()('Field', 'Description').value, 'Edited allocation');
+
+  const original = transactionScreen({ record: { id: route.params.id }, focus: route.params.focus });
+  original.render();
+  original.render();
+  const receipt = original.render()('TransactionReceipt');
+  assert.equal(receipt.transactionId, 'purchase');
+  assert.equal(receipt.initiallyAdding, false);
+  assert.equal(receipt.canAttach, true);
+});
+
+test('receipt requests never open an allocation gallery or expose receipts to a family reader', () => {
+  const allocation = { id: 'allocation', parent_id: 'purchase' };
+  const owner = transactionScreen({ record: allocation, focus: 'add-receipt' });
+  owner.render();
+  owner.render();
+  const get = owner.render();
+  assert.ok(get('Button', 'View receipts on original transaction'));
+  assert.equal(get('TransactionReceipt'), undefined);
+  assert.deepEqual(owner.opened, []);
+
+  for (const record of [allocation, { id: 'purchase' }]) {
+    const reader = transactionScreen({ record, focus: 'receipt', accountOwner: 'partner' });
+    reader.render();
+    reader.render();
+    const view = reader.render();
+    assert.equal(view('Button', 'View receipts on original transaction'), undefined);
+    assert.equal(view('Button', 'Receipts'), undefined);
+    assert.equal(view('TransactionReceipt'), undefined);
+    assert.deepEqual(reader.opened, []);
+  }
+});
+
+test('an unavailable original shows receipt recovery and opens the same original after a successful retry', async () => {
+  const allocation = transactionScreen({ record: { id: 'allocation', parent_id: 'purchase' } });
+  allocation.render();
+  allocation.render()('Button', 'View receipts on original transaction').onPress({ currentTarget: {} });
+  const [[{ params }]] = allocation.opened;
+  const missing = transactionScreen({ record: { id: params.id }, focus: params.focus, unavailable: true });
+  const view = missing.render();
+  assert.equal(view('TransactionReceipt'), undefined);
+  const error = view('ErrorNotice');
+  assert.equal(error.message, 'Could not open the transaction to check its receipts.');
+  missing.restoreAccess();
+  error.onRetry();
+  await Promise.resolve();
+  missing.render();
+  assert.equal(missing.render()('TransactionReceipt').transactionId, 'purchase');
+});
+
+test('ordinary transactions retain the receipt button and Record and add receipt handoff', () => {
+  const normal = transactionScreen();
+  normal.render();
+  const view = normal.render();
+  assert.equal(view('Button', 'View receipts on original transaction'), undefined);
+  view('Button', 'Receipts').onPress();
+  assert.equal(normal.render()('TransactionReceipt').transactionId, 'transaction');
+
+  const recorded = transactionScreen({ focus: 'add-receipt' });
+  recorded.render();
+  recorded.render();
+  const added = recorded.render()('TransactionReceipt');
+  assert.equal(added.initiallyAdding, true);
+  assert.equal(added.canAttach, true);
+
+  const pending = transactionScreen({ focus: 'add-receipt', record: { is_pending: true } });
+  pending.render();
+  pending.render();
+  assert.equal(pending.render()('TransactionReceipt'), undefined);
 });
