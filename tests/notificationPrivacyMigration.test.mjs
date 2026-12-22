@@ -173,6 +173,71 @@ test('budget evaluation shares posted ledger rules and attributes totals to exac
   });
 });
 
+test('a generated credit reducing a split purchase does not create unallocated income', async () => {
+  await withDb(async (db) => {
+    const purchase = id(501);
+    await db.exec(`
+      delete from public.budget_category_plans where household_id = '${household}';
+      insert into public.transactions (id, household_id, account_id, date, amount_cents, description, category_id)
+      values ('${purchase}', '${household}', '${shared}', ${today}, -900, 'Bank purchase', null);
+      insert into public.transactions (
+        id, household_id, account_id, date, amount_cents, description, category_id, parent_id, plaid_split_adjustment
+      ) values
+        ('${id(502)}', '${household}', '${shared}', ${today}, -700, 'Groceries', '${food}', '${purchase}', false),
+        ('${id(503)}', '${household}', '${shared}', ${today}, -300, 'Other part', null, '${purchase}', false),
+        ('${id(504)}', '${household}', '${shared}', ${today}, 100, 'Bank amount adjustment', null, '${purchase}', true);
+    `);
+    await refresh(db, alice);
+    assert.deepEqual(await activeBudget(db, alice), []);
+    // A bank can zero the total without removing the purchase allocations.
+    await db.exec(`
+      update public.transactions set amount_cents = 0 where id = '${purchase}';
+      update public.transactions set amount_cents = 1000 where id = '${id(504)}';
+    `);
+    await refresh(db, alice);
+    assert.deepEqual(await activeBudget(db, alice), []);
+    // An explicit allocation category takes precedence over the default.
+    await db.exec(`update public.transactions set category_id = '${pay}' where id = '${id(504)}'`);
+    await refresh(db, alice);
+    assert.equal((await activeBudget(db, alice))[0].payload.income_cents, 1000);
+  });
+});
+
+test('a bank reduction of split pay lowers only the owner’s unallocated income and retires obsolete notices', async () => {
+  await withDb(async (db) => {
+    const deposit = id(510);
+    await optIntoBudgetEmail(db);
+    await db.exec(`
+      delete from public.budget_category_plans where household_id = '${household}';
+      insert into public.transactions (id, household_id, account_id, date, amount_cents, description, category_id)
+      values ('${deposit}', '${household}', '${alicePrivate}', ${today}, 900, 'Deposit', '${pay}');
+      insert into public.transactions (
+        id, household_id, account_id, date, amount_cents, description, category_id, parent_id, plaid_split_adjustment
+      ) values
+        ('${id(511)}', '${household}', '${alicePrivate}', ${today}, 700, 'Pay', '${pay}', '${deposit}', false),
+        ('${id(512)}', '${household}', '${alicePrivate}', ${today}, 300, 'Other part', null, '${deposit}', false),
+        ('${id(513)}', '${household}', '${alicePrivate}', ${today}, -100, 'Bank amount adjustment', null, '${deposit}', true);
+    `);
+    await db.exec('set role service_role');
+    try {
+      await refresh(db, alice);
+      await refresh(db, bob);
+    } finally { await db.exec('reset role'); }
+    const [income] = await activeBudget(db, alice);
+    assert.equal(income.payload.income_cents, 900);
+    assert.deepEqual(income.accounts, [alicePrivate]);
+    assert.deepEqual(await activeBudget(db, bob), []);
+    await db.exec(`
+      update public.transactions set amount_cents = 0, category_id = null where id = '${deposit}';
+      update public.transactions set amount_cents = -1000 where id = '${id(513)}';
+    `);
+    assert.equal((await refresh(db, alice))[0].resolved, 1);
+    assert.deepEqual(await activeBudget(db, alice), []);
+    assert.deepEqual(await rows(db, `select status from public.notification_deliveries where recipient_user_id = '${alice}'`),
+      [{ status: 'suppressed' }]);
+  });
+});
+
 test('current scope hides revoked and prior-month alerts and closes their old delivery attempts', async () => {
   await withDb(async (db) => {
     await seedActivity(db);
