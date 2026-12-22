@@ -283,10 +283,11 @@ export function BillEditor({
           <View className="min-w-0 flex-1 gap-1">
             <Text className="text-sm font-semibold text-ink-900 dark:text-ink-100">Flag upcoming renewals</Text>
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-              Bills flags this subscription {SUBSCRIPTION_REVIEW_DAYS} days before each charge. Check the provider’s cancellation deadline.
+              Bills flags your next unpaid charge for review when it’s due within {SUBSCRIPTION_REVIEW_DAYS} days.
+              Check the provider’s cancellation deadline.
             </Text>
           </View>
-          <Switch accessibilityLabel={`Flag renewals in Bills ${SUBSCRIPTION_REVIEW_DAYS} days before each charge`}
+          <Switch accessibilityLabel="Flag upcoming renewals in Bills"
             value={flagRenewals} disabled={saving || stale} onValueChange={setFlagRenewals} />
         </View>
       ) : null}

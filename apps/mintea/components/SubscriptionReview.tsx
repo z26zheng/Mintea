@@ -287,7 +287,9 @@ export function SubscriptionReview({
         {visible.map(({ bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed }) => {
           const plan = bill.plan!;
           const effectiveDate = plan.cancellation_effective_date;
-          const futureStart = completeHistory && savingsReady && savingsFocused && !next ? bill.scheduledStartBeyondWindow : undefined;
+          const scheduledDate = next?.date ?? bill.scheduledStartBeyondWindow;
+          const outsideWindow = completeHistory && savingsReady && savingsFocused && scheduledDate && scheduledDate >= agenda.through
+            ? scheduledDate : undefined;
           const due = reasons.includes('flagged');
           const open = expanded?.id === bill.id;
           const laterCharges = completeHistory ? bill.possibleChargesAfterCancellation : undefined;
@@ -306,10 +308,9 @@ export function SubscriptionReview({
           const amountDetails = (
             <View className={compact ? 'mt-1.5 min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'min-w-0 max-w-[47%] items-end'}>
               {!effectiveDate || next ? <Money cents={bill.estimatedAmountCents} currency={bill.currency} size="sm" /> : null}
-              {next ? <Text className={`mt-0.5 ${dateStyle}`}>{completeHistory ? 'Due' : 'Scheduled'} {formatShortDate(next.date)}</Text> : null}
-              {futureStart ? <Text className={`mt-0.5 ${dateStyle}`}>
-                Schedule starts {formatFullDate(futureStart)} · Outside the next 12 months
-              </Text> : null}
+              {outsideWindow ? <Text className={`mt-0.5 ${dateStyle}`}>
+                {next ? 'Due' : 'Schedule starts'} {rangeDate(outsideWindow)} · Outside the next 12 months
+              </Text> : next ? <Text className={`mt-0.5 ${dateStyle}`}>{completeHistory ? 'Due' : 'Scheduled'} {formatShortDate(next.date)}</Text> : null}
               {effectiveDate ? <Text className={dateStyle}>
                 {effectiveDate > today ? 'Ends' : 'Ended'} {formatShortDate(effectiveDate)}
               </Text> : null}
@@ -412,9 +413,9 @@ export function SubscriptionReview({
                       ) : null}
                       <View className="flex-row items-center justify-between gap-3">
                         <Text className="min-w-0 flex-1 text-sm text-ink-800 dark:text-ink-200">
-                          Flag {SUBSCRIPTION_REVIEW_DAYS} days before renewal
+                          {`Flag the next unpaid charge when it’s due within ${SUBSCRIPTION_REVIEW_DAYS} days`}
                         </Text>
-                        <Switch accessibilityLabel={`Flag ${bill.name} before renewal`} value={plan.review_renewal}
+                        <Switch accessibilityLabel={`Flag upcoming renewals for ${bill.name}`} value={plan.review_renewal}
                           onValueChange={(enabled) => actions.onSetReview(bill, enabled)} disabled={busy} trackColor={{ true: colors.accent }} />
                       </View>
                       <View className="flex-row flex-wrap gap-2">

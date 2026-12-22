@@ -133,6 +133,16 @@ test('the saved estimate rolls from today and shows a future schedule start beyo
   assert.match(ui.render({ savedAgenda: current, savings }).text,
     /Next 12 months.*December 21, 2026 – December 20, 2027.*\$509\.49/);
 
+  const atBoundary = saved({ ...plan, cadence: 'annual', anchor_date: current.through });
+  assert.deepEqual(atBoundary.totals, []);
+  assert.equal(atBoundary.rows[0].next.date, current.through);
+  const boundaryUi = reviewer({ initialExpanded: plan.id, compact: true });
+  const boundary = boundaryUi.render({ savedAgenda: atBoundary, savings });
+  assert.match(boundary.text, /No scheduled charges.*Due Dec 21, 2027 · Outside the next 12 months/);
+  assert.match(boundary.text, /Flag the next unpaid charge when it’s due within 14 days/);
+  boundary.find('Button', 'View due date on calendar').onPress();
+  assert.deepEqual(boundaryUi.log, [['calendar', plan.id, current.through]]);
+
   const far = { ...plan, cadence: 'monthly', anchor_date: '2028-01-01' };
   const future = saved(far);
   assert.equal(future.rows[0].next, undefined);

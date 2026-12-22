@@ -887,7 +887,7 @@ test('opening repeating payments allows transaction inspection and a subscriptio
 
 test('the first paid date sets the estimate and renewal review is opt-in on new subscriptions only', () => {
   const saves = [];
-  const toggle = 'Flag renewals in Bills 14 days before each charge';
+  const toggle = 'Flag upcoming renewals in Bills';
   let compact = false;
   let view;
   view = budgetView('BillEditor', {
@@ -904,6 +904,7 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
     cadence: 'weekly', anchor_date: '2027-01-01', account_id: null, source_payment_id: null, evidence_ids: [], state: 'tracked' };
   const props = { initial, creating: true, accounts: [], today: '2026-12-21', visible: true, onSave: (draft) => saves.push(draft) };
   assert.match(view.render(props), /free trial.*12 months from the first scheduled charge.*\$529\.47.*53 scheduled charges.*January 1, 2027 – December 31, 2027/);
+  assert.match(view.render(props), /Bills flags your next unpaid charge for review when it’s due within 14 days/);
   assert.equal(view.fields.get('Subscription name').placeholder, 'Music or streaming');
   compact = true;
   assert.match(view.render(props), /Jan 1, 2027 – Dec 31, 2027/);
