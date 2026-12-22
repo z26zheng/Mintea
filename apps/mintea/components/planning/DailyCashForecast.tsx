@@ -444,6 +444,8 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
       : forecastDebtExtras({ ...inputs, plan: debtPlan });
   }, [debtPlan, debtSelected, debtInputsReady, fundingInScope, history.data, accountRows, verifiedIds, usableAccountData, forecastInputs, today, lastDay]);
   const appliedDebt = debtComparison && !('issue' in debtComparison) ? debtComparison : null;
+  const missingRegularDebtPayment = appliedDebt && 'missingRegularPayments' in appliedDebt
+    ? appliedDebt.missingRegularPayments[0] : undefined;
   const hasDebtEvents = Boolean(appliedDebt?.events.length);
   const comparison = hasDebtEvents ? 'extra payments' : scenario ? 'scenario' : undefined;
   const cushionReviewKey = JSON.stringify([calendarScope, accountId, draftCurrency, range, chosenScenario?.id, debtSelected ? debtPlan?.id : null]);
@@ -483,6 +485,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     possibleOverlaps: hasAmbiguousBills,
     lateEstimates: hasLateEstimates,
     missingSpending: includeEveryday && everydayCents === null,
+    missingRegularDebtPayment: Boolean(missingRegularDebtPayment),
     incompleteDebt: debtSelected && (!debtInputsReady || !fundingInScope ||
       Boolean(debtComparison && 'issue' in debtComparison) || Boolean(appliedDebt?.withheld.length)),
   });
@@ -648,6 +651,16 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
             }[debtComparison.issue]}</Text> : null}
             {appliedDebt ? (
               <>
+                {missingRegularDebtPayment ? (
+                  <View className="gap-1">
+                    <Text className={DETAIL}>
+                      Cash flow hasn’t verified {formatMoney(missingRegularDebtPayment.missingCents, { currency })} of the regular payment
+                      {' by '}{formatFullDate(missingRegularDebtPayment.date)}. Check the linked statement or a tracked bill named for this debt.
+                    </Text>
+                    <Button label="Review debt payments in Bills" variant="secondary" className="self-start"
+                      onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } })} />
+                  </View>
+                ) : null}
                 <Text className={DETAIL}>{appliedDebt.events.length
                   ? `${appliedDebt.events.length} extra ${appliedDebt.events.length === 1 ? 'payment' : 'payments'} · ${formatMoney(-appliedDebt.events.reduce((sum, event) => sum + event.amountCents, 0), { currency })} from cash`
                   : `No extra payments added for these dates. The plan starts ${formatFullDate(debtPlan.firstDate)}.`}</Text>

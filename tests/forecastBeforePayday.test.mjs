@@ -130,7 +130,7 @@ test('each reason for withholding the purchase or payday comparison explains wha
   const ok = {
     unavailable: false, balanceReview: null, unverifiedAccounts: 0, unassignedBills: 0, excludedBills: 0,
     overdue: 0, possiblePayments: false, possibleOverlaps: false, lateEstimates: false,
-    missingSpending: false, incompleteDebt: false,
+    missingSpending: false, incompleteDebt: false, missingRegularDebtPayment: false,
   };
   assert.deepEqual(forecastLimitations(ok), []);
   const cases = {
@@ -138,6 +138,7 @@ test('each reason for withholding the purchase or payday comparison explains wha
     unassignedBills: /no payment account/, excludedBills: /outside the available cash balances/,
     overdue: /overdue payment/, possiblePayments: /already be paid/, possibleOverlaps: /overlap/,
     lateEstimates: /past estimated bill/, missingSpending: /too little history/, incompleteDebt: /debt plan/,
+    missingRegularDebtPayment: /regular debt payment.*Review the payment in Bills/,
   };
   for (const [key, explanation] of Object.entries(cases)) {
     const reasons = forecastLimitations({ ...ok, [key]: typeof ok[key] === 'number' ? 1 : true });

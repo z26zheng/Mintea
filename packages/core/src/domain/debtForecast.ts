@@ -118,6 +118,7 @@ export function forecastDebtExtras({
 }): { issue: DebtForecastIssue } | {
   events: ForecastEvent[];
   withheld: { date: string; reason: WithheldReason }[];
+  missingRegularPayments: { date: string; missingCents: number }[];
   statementOffsetCents: number;
   paymentOffsetCents: number;
 } {
@@ -162,21 +163,26 @@ export function forecastDebtExtras({
   }
   const events: ForecastEvent[] = [];
   const withheld: { date: string; reason: WithheldReason }[] = [];
+  const missingRegularPayments: { date: string; missingCents: number }[] = [];
   let statementOffsetCents = 0;
   let paymentOffsetCents = 0;
   const debtName = debtBillNameKey(debt.name);
   const paymentName = debt.type === 'credit' ? /\b(?:credit )?card (?:extra )?payment\b/ : /\b(?:loan|mortgage|debt) (?:extra )?payment\b/;
   for (const payment of model.payments) {
     const { date, extraCents } = payment;
-    if (date > end || extraCents === 0) continue;
+    if (date > end) break;
+    const regularCents = payment.paymentCents - extraCents;
+    const regular = { date, missingCents: regularCents };
+    if (regularCents > 0) missingRegularPayments.push(regular);
+    const withhold = (reason: WithheldReason) => { if (extraCents > 0) withheld.push({ date, reason }); };
     if (uncertainPayments.has(date)) {
-      withheld.push({ date, reason: 'posted-payment' });
+      withhold('posted-payment');
       continue;
     }
     const month = date.slice(0, 7);
     const statements = statementsByPayment.get(date) ?? [];
     if (statements.some(({ hasPossibleMatch }) => hasPossibleMatch)) {
-      withheld.push({ date, reason: 'statement-needs-review' });
+      withhold('statement-needs-review');
       continue;
     }
     const booked = bookedByPayment.get(date) ?? [];
@@ -215,13 +221,31 @@ export function forecastDebtExtras({
     }
     if (conflictingPayment ||
         credits.some((credit) => installmentFor(credit.date)?.date === date && (credit.is_pending || !paidAmounts.has(credit.id)))) {
-      withheld.push({ date, reason: 'payment-evidence' });
+      withhold('payment-evidence');
       continue;
     }
     if (uncertainStatement) {
-      withheld.push({ date, reason: 'statement' });
+      withhold('statement');
       continue;
     }
+    if (regularCents > 0) {
+      const scheduledRegular = bills.reduce((covered, event) => {
+        const { bill, nominalDate, date: due, status, amountCents } = event;
+        if (!debtName || bill.plan?.state !== 'tracked' || bill.plan.card_account_id ||
+            bill.accountId !== plan.fundingAccountId || currencyCode(bill.currency) !== plan.currency ||
+            status !== 'expected' || event.hasPossibleMatch || due < today || due > date ||
+            installmentFor(due)?.date !== date ||
+            ![debtName, `${debtName} payment`].includes(debtBillNameKey(bill.name))) return covered;
+        const expected = includedBills.get(`bill:${bill.id}:${nominalDate}`);
+        return expected?.date === due && expected.amountCents === -amountCents && Number.isSafeInteger(amountCents)
+          ? Math.max(covered, amountCents) : covered;
+      }, 0);
+      // The schedule and ledger may describe the same payment. Use the
+      // strongest verified amount rather than adding overlapping evidence.
+      const covered = Math.max(Number(settledCents), Number(plannedCents), scheduledRegular);
+      regular.missingCents = Math.max(0, regularCents - covered);
+    }
+    if (extraCents === 0) continue;
     if (settledCents > BigInt(payment.paymentCents) || plannedCents > BigInt(payment.paymentCents)) {
       // Later amortization was calculated from the reviewed installment.
       withheld.push({ date, reason: 'due-over-model' });
@@ -264,5 +288,6 @@ export function forecastDebtExtras({
     }
     events.push({ id: `debt-extra:${plan.id}:${date}`, date, name: debt.name, amountCents: -added, kind: 'debt-extra' });
   }
-  return { events, withheld, statementOffsetCents, paymentOffsetCents };
+  return { events, withheld, missingRegularPayments: missingRegularPayments.filter(({ missingCents }) => missingCents > 0),
+    statementOffsetCents, paymentOffsetCents };
 }

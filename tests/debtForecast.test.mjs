@@ -34,7 +34,7 @@ function bill(fields = {}) {
     cardAccountId = debt.id, amountCents = 10_000, accountId = cash.id, name = debt.name, payments = [], paymentId,
     hasPossibleMatch } = fields;
   return { date, nominalDate, status, amountCents, paymentId, hasPossibleMatch, bill: {
-    id, name, payments, accountId, currency: 'USD', plan: { card_account_id: cardAccountId },
+    id, name, payments, accountId, currency: 'USD', plan: { state: 'tracked', card_account_id: cardAccountId },
   } };
 }
 
@@ -59,6 +59,50 @@ test('payoff extras use exact amortization and omit the regular minimum and smal
   const unchanged = projectDailyCash({ ...forecast, events: [] });
   const changed = projectDailyCash({ ...forecast, events: projection.events });
   assert.equal(unchanged.endingCents - changed.endingCents, 6_000);
+});
+
+test('an extra-only preview identifies unverified regular payments, including the smaller final installment', () => {
+  const projection = forecastDebtExtras(inputs());
+  assert.deepEqual(projection.missingRegularPayments, [
+    { date: '2027-01-31', missingCents: 10_000 },
+    { date: '2027-02-28', missingCents: 10_000 },
+    { date: '2027-03-31', missingCents: 2_000 },
+  ]);
+  assert.deepEqual(projection.events.map(({ amountCents }) => amountCents), [-3_000, -3_000]);
+});
+
+test('regular coverage requires exact in-scope cash evidence and does not reuse a neighboring installment', () => {
+  const january = bill({ amountCents: 9_999 });
+  const february = bill({ id: 'regular', date: '2027-02-22', cardAccountId: null, amountCents: 10_000 });
+  const march = bill({ id: 'march', date: '2027-03-30', amountCents: 2_000 });
+  const toCash = (event) => ({
+    id: `bill:${event.bill.id}:${event.nominalDate}`, date: event.date, name: event.bill.name,
+    amountCents: -event.amountCents, kind: 'tracked-bill',
+  });
+  const expected = [january, february, march].map(toCash);
+  const compare = (bills, includedBillEvents = expected) =>
+    forecastDebtExtras(inputs({ bills, includedBillEvents })).missingRegularPayments;
+  assert.deepEqual(compare([january, february, march]), [{ date: '2027-01-31', missingCents: 1 }]);
+  const fullJanuary = { ...january, amountCents: 10_000 };
+  assert.deepEqual(compare([fullJanuary, february, march], [toCash(fullJanuary), expected[1], expected[2]]), []);
+  assert.deepEqual(compare([january, february, march], [expected[0], { ...expected[1], amountCents: -1 }, expected[2]]), [
+    { date: '2027-01-31', missingCents: 1 }, { date: '2027-02-28', missingCents: 10_000 },
+  ]);
+  const nextMonth = bill({ id: 'early-february', date: '2027-02-01', amountCents: 10_000 });
+  assert.deepEqual(compare([nextMonth, march], [toCash(nextMonth), expected[2]]), [
+    { date: '2027-01-31', missingCents: 10_000 }, { date: '2027-02-28', missingCents: 10_000 },
+  ]);
+});
+
+test('a scheduled statement and partial posted transfer cannot together prove the minimum was covered', () => {
+  const transactions = [entry('out', cash.id, -9_999, 'in'), entry('in', debt.id, 9_999, 'out')];
+  const statement = bill({ date: '2027-01-30', amountCents: 9_999 });
+  const scheduled = { id: 'bill:statement:2027-01-30', date: statement.date, amountCents: -9_999, kind: 'tracked-bill' };
+  const result = forecastDebtExtras(inputs({
+    today: '2027-01-28', transactions, bills: [statement], includedBillEvents: [scheduled], end: plan.firstDate,
+  }));
+  assert.deepEqual(result.missingRegularPayments, [{ date: plan.firstDate, missingCents: 1 }]);
+  assert.deepEqual(result.events, []);
 });
 
 test('a known statement offsets only the same month and leaves the base cash event intact', () => {
