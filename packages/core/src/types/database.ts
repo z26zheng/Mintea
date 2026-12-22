@@ -1344,6 +1344,34 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      assisted_bill_staff_shift: {
+        Args: { p_on_duty: boolean };
+        Returns: string | null;
+      };
+      assisted_bill_staff_queue: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      assisted_bill_staff_case: {
+        Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_result?: Json };
+        Returns: string;
+      };
+      assisted_bill_options: {
+        Args: { p_bill_id: string; p_plan_revision: string; p_kind: string };
+        Returns: Json;
+      };
+      assisted_bill_submit: {
+        Args: { p_case_id: string; p_bill_id: string; p_plan_revision: string; p_kind: string; p_provider: Json; p_consent_version: number };
+        Returns: string;
+      };
+      assisted_bill_history: {
+        Args: { p_before_id?: string | null };
+        Returns: Json;
+      };
+      assisted_bill_resolve: {
+        Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_confirmation_date?: string | null };
+        Returns: string;
+      };
       read_reference_rates: {
         Args: { p_as_of: string };
         Returns: { published_on: string; source: string; base_currency: string; rates: Json }[];

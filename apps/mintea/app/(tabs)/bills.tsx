@@ -18,6 +18,8 @@ import {
   subscriptionAmountEvidence,
   upcomingBillWindow,
   type BillWindowDays,
+  type AssistedBillCase,
+  type AssistedBillTarget,
   type BillEvent,
   type BillPlanInput,
   type BillPlanRow,
@@ -42,6 +44,9 @@ import { BillDialog, BillEditor } from '../../components/BillEditor';
 import { FamilyBillSchedules } from '../../components/FamilyBillSchedules';
 import { BillCalendar } from '../../components/BillCalendar';
 import { BillCancellationDialog } from '../../components/BillCancellationDialog';
+import { AssistedBillIntake } from '../../components/AssistedBillIntake';
+import { AssistedBillHistory } from '../../components/AssistedBillHistory';
+import { BillPrivateRequest } from '../../components/BillPrivateRequest';
 import { DialogFocusReturn } from '../../components/DialogFocusReturn';
 import { BillSavingsDialog, type BillSavingsDraft } from '../../components/BillSavingsDialog';
 import { billOverviewIntent, billScheduleDraftStatus, fallsBeforeCancellation, overviewCalendarDay, selectedBillCalendarDay } from '../../components/billCalendarView';
@@ -70,7 +75,9 @@ type Dialog =
   | { kind: 'schedule'; title: string; input: BillPlanInput; id?: string; editedAt?: string; estimate?: VisibleBill; draftVersion?: number }
   | { kind: 'move'; event: BillEvent; fromReview?: boolean }
   | { kind: 'remove'; plan: BillPlanRow }
-  | { kind: 'cancel-subscription'; bill: VisibleBill }
+  | { kind: 'cancel-subscription'; bill: VisibleBill; confirmedDate?: string }
+  | { kind: 'assisted-intake'; bill: VisibleBill; target: AssistedBillTarget }
+  | { kind: 'assisted-history'; initialId?: string | undefined }
   | ({ kind: 'compare-prices'; openedOn: string } & BillSavingsTarget);
 
 function editablePlan(plan: BillPlanRow): BillPlanInput {
@@ -194,10 +201,14 @@ export default function Bills() {
   const dialogAccount = dialog?.kind === 'schedule' ? dialog.input.account_id
     : dialog?.kind === 'remove' ? dialog.plan.account_id
       : dialog?.kind === 'move' ? dialog.event.bill.accountId
-        : dialog?.kind === 'cancel-subscription' ? dialog.bill.accountId : undefined;
+        : dialog?.kind === 'cancel-subscription' || dialog?.kind === 'assisted-intake' ? dialog.bill.accountId : undefined;
   const dialogAccountUnavailable = Boolean(dialogAccount && data && historyChecked && !visibleAccounts.has(dialogAccount));
   const canShowDialog = Boolean(focused && data && !recurring.isError && opened?.scope === reviewScope &&
     (!dialogAccount || (historyChecked && !dialogAccountUnavailable)));
+  const canShowRequests = focused && recurring.hasScope && dialog?.kind === 'assisted-history';
+  const assistedTarget = dialog?.kind === 'assisted-intake' ? dialog.target : undefined;
+  const assistedCurrent = Boolean(assistedTarget && data?.tracked.some(({ plan }) =>
+    plan?.id === assistedTarget.billId && plan.updated_at === assistedTarget.revision));
   const draftKey = savingsTarget ? `${savingsTarget.billId}:${savingsTarget.revision}` : '';
   const savedDraft = savingsTarget && savingsDrafts.scope === reviewScope ? savingsDrafts.values.get(savingsTarget.billId) : undefined;
   const latestSavingsBill = savingsTarget?.scope === reviewScope ? data?.tracked.find(({ id }) => id === savingsTarget.billId) : undefined;
@@ -331,11 +342,23 @@ export default function Bills() {
   }, [completeHistory, data, fromStatement, ready, recurring.historyStatus, recurring.isRefreshing, router]);
 
   function openDialog(input: Dialog) {
-    if (!recurring.hasScope || recurring.isError || changing.current || calendarPhase === 'saving') return;
+    if (!recurring.hasScope || (recurring.isError && input.kind !== 'assisted-history') || changing.current || calendarPhase === 'saving') return;
     if (calendarPhase === 'checking') cancelCalendar();
     recurring.resetSave();
     setOpened({ scope: reviewScope, dialog: input });
     setFeedback(null);
+  }
+
+  function openConcierge(bill: VisibleBill, requestKind: AssistedBillTarget['kind']) {
+    if (!bill.plan) return;
+    openDialog({ kind: 'assisted-intake', bill, target: { kind: requestKind, billId: bill.plan.id, revision: bill.plan.updated_at } });
+  }
+
+  function scheduleForRequest(item: AssistedBillCase) {
+    const bill = data?.tracked.find(({ plan }) => plan?.id === item.bill_id);
+    if (!bill || recurring.isError || !bill.plan || (bill.accountId && (!historyChecked || !visibleAccounts.has(bill.accountId)))) return;
+    if (item.resolution?.action === 'confirmed_cancelled' && bill.plan.classification === 'subscription' && !bill.plan.cancellation_effective_date) return bill;
+    if (item.resolution?.action === 'confirmed_offer' && !bill.plan.cancellation_effective_date) return bill;
   }
 
   function closeDialog() {
@@ -578,6 +601,8 @@ export default function Bills() {
               {stackHeader ? refresh : null}
             </View>
             <View className="max-w-full flex-row flex-wrap items-center gap-2">
+              {recurring.hasScope ? <Button label="Bill requests" variant="secondary" disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'}
+                onPress={() => openDialog({ kind: 'assisted-history' })} /> : null}
               <FamilyBillSchedules focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
               <Pressable ref={addTrigger} accessibilityRole="button" accessibilityLabel={addLabel} onPress={addBill}
                 disabled={!data || recurring.isError || recurring.isSaving || calendarPhase === 'saving'}
@@ -912,7 +937,27 @@ export default function Bills() {
           ) : null}
         </View>
 
-        {canShowDialog && dialog && dialog.kind !== 'compare-prices' ? <DialogFocusReturn fallback={addTrigger} /> : null}
+        {(canShowDialog || canShowRequests) && dialog && dialog.kind !== 'compare-prices' ? <DialogFocusReturn fallback={addTrigger} /> : null}
+        {canShowRequests ? (
+          <AssistedBillHistory key={dialog.initialId ?? reviewScope} initialId={dialog.initialId} close={closeDialog}
+            titleFor={(id) => data?.tracked.find(({ plan }) => plan?.id === id)?.name}
+            canReviewSchedule={(item) => Boolean(scheduleForRequest(item))}
+            reviewSchedule={(item) => {
+              const bill = scheduleForRequest(item);
+              if (!bill) return;
+              if (item.resolution?.action === 'confirmed_cancelled' && item.resolution.date) {
+                openDialog({ kind: 'cancel-subscription', bill, confirmedDate: item.resolution.date });
+              } else {
+                actions.onEdit(bill);
+              }
+            }} />
+        ) : null}
+        {canShowDialog && dialog?.kind === 'assisted-intake' ? (
+          <AssistedBillIntake key={`${dialog.target.billId}:${dialog.target.revision}:${dialog.target.kind}`}
+            target={dialog.target} name={dialog.bill.name} currency={dialog.bill.currency}
+            current={assistedCurrent} close={closeDialog}
+            history={(initialId) => openDialog({ kind: 'assisted-history', initialId })} />
+        ) : null}
         {dialog?.kind === 'schedule' ? (
           <BillEditor key={`${dialog.id ?? dialog.input.source_payment_id ?? 'manual'}:${dialog.editedAt ?? dialog.draftVersion ?? ''}`} title={dialog.title}
             initial={dialog.input} accounts={data?.accounts ?? []} today={today ?? dialog.input.anchor_date} saving={recurring.isSaving}
@@ -944,7 +989,9 @@ export default function Bills() {
         ) : null}
         {dialog?.kind === 'cancel-subscription' ? (
           <BillCancellationDialog key={dialog.bill.id} bill={dialog.bill} today={today ?? dialog.bill.nextDate}
-            busy={recurring.isSaving} visible={canShowDialog} stale={staleCancellation}
+            busy={recurring.isSaving} visible={canShowDialog} stale={staleCancellation} confirmedDate={dialog.confirmedDate}
+            request={canShowDialog ? <BillPrivateRequest kind="cancel" /> : undefined}
+            onGetHelp={() => openConcierge(dialog.bill, 'cancel')}
             error={recurring.saveError?.message} onClose={closeDialog}
             onReload={latestCancellation ? () => openDialog({ ...dialog, bill: latestCancellation }) : undefined}
             onRecord={(date) => {
@@ -966,6 +1013,7 @@ export default function Bills() {
               if (recurring.hasScope) void recurring.savingsCheck.refetch();
               void recurring.refetch();
             }}
+            {...(savingsBill && latestSavingsBill ? { onConcierge: () => openConcierge(latestSavingsBill, 'negotiate') } : {})}
             onClose={closeDialog} />
         ) : null}
         {dialog?.kind === 'remove' ? (

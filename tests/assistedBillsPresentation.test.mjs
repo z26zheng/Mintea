@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+import * as concierge from '../packages/core/src/domain/assistedBills.ts';
+
+const ui = Object.fromEntries(['Button', 'DecorativeIcon', 'ErrorNotice', 'Field', 'Loading'].map((name) => [name, name]));
+const directory = new URL('../apps/mintea/components/', import.meta.url);
+const provider = { id: 'home-internet', name: 'Example internet', market: 'Canada', url: 'https://support.example.test/billing', channel: 'support' };
+const time = new Date().toISOString();
+const quote = {
+  type: 'quote', monthly_cents: 4000, intro_cents: 2000, intro_months: 3, setup_cents: 1000, exit_cents: 2000,
+  commitment_months: 24, renewal: 'month_to_month', service: 'same', expires_on: '2099-01-01', verified_terms: true,
+};
+const ready = {
+  id: 'ready-example', bill_id: 'bill-example', kind: 'negotiate', provider, status: 'ready', currency: 'CAD', revision: 4,
+  baseline_monthly_cents: 4500, authorized: true, reference: 'MT-1234', created_at: time, expires_at: '2099-01-01T14:30:00Z',
+  result: quote, resolution: null, history: [{ revision: 4, action: 'quote', occurred_at: time }],
+};
+
+function harness(file, { platform = 'web', providers = [provider], cases = [ready] } = {}) {
+  const state = [];
+  const refs = [];
+  let index = 0;
+  let refIndex = 0;
+  let mounted = false;
+  const calls = { submits: [], writes: [], copies: [], saves: [], links: [], view: [] };
+  const node = (type, props) => ({ type, props });
+  const refetch = async () => undefined;
+  const modules = {
+    react: {
+      useState(initial) {
+        const position = index++;
+        if (!(position in state)) state[position] = initial;
+        return [state[position], (value) => { state[position] = value; }];
+      },
+      useRef(initial) {
+        const position = refIndex++;
+        return (refs[position] ??= { current: initial });
+      },
+      useEffect(callback) { if (!mounted) callback(); },
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View',
+      Linking: { openURL: async (url) => { calls.links.push(url); } } },
+    '@tanstack/react-query': {
+      useQuery: () => ({ data: providers, isSuccess: true, refetch }),
+      useInfiniteQuery: () => ({ data: { pages: [cases] }, isSuccess: true, refetch }),
+    },
+    'expo-crypto': { randomUUID: () => 'fixture-request-id' },
+    '@mintea/core': {
+      ...concierge,
+      addBillDays: () => '2099-01-01',
+      formatExactMoney: (amount) => `$${(amount / 100).toFixed(2)}`,
+      formatFullDate: (date) => date,
+      isValidIsoDate: (value) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value),
+      submitAssistedBill: async (_client, ...args) => { calls.submits.push(args); return 'new-case'; },
+      resolveAssistedBill: async (_client, ...args) => { calls.writes.push(args); },
+    },
+    '../lib/auth': { useAuth: () => ({ client: {}, session: {}, queryViewer: 'private-user' }) },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
+    '../lib/saveFile': { saveTextFile: async (...args) => { calls.saves.push(args.slice(0, 3)); return true; } },
+    './BillPrivateRequest': { BillPrivateRequest: 'BillPrivateRequest' },
+    './BillDateInput': { BillDateInput: 'BillDateInput' },
+    './budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
+    './ui': ui,
+  };
+  const { outputText } = ts.transpileModule(readFileSync(new URL(file + '.tsx', directory), 'utf8'), {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => {
+    assert.ok(Object.hasOwn(modules, name), name);
+    return modules[name];
+  }, exports);
+
+  function render(component, props) {
+    index = 0;
+    refIndex = 0;
+    const elements = [];
+    const strings = [];
+    function visit(element) {
+      if (Array.isArray(element)) return element.forEach(visit);
+      if (typeof element === 'string' || typeof element === 'number') { strings.push(element); return; }
+      if (!element?.props) return;
+      if (typeof element.type === 'function') return visit(element.type(element.props));
+      elements.push(element);
+      visit(element.props.children);
+    }
+    visit(exports[component](props));
+    mounted = true;
+    return {
+      text: strings.join(' '),
+      get: (type, label) => elements.find((element) => element.type === type && (!label ||
+        element.props.label === label || element.props.accessibilityRole === label))?.props,
+    };
+  }
+
+  return { render, calls };
+}
+
+const target = { billId: 'own-plan', revision: 'current', kind: 'negotiate' };
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test('intake requires explicit action-specific consent and keeps the self-service path when concierge is off', async () => {
+  const off = harness('AssistedBillIntake', { providers: [] });
+  const props = { target, name: 'Private schedule label', currency: 'CAD', current: true, close() {}, history() {} };
+  const fallback = off.render('AssistedBillIntake', props);
+  assert.match(fallback.text, /Concierge help is unavailable/);
+  assert.ok(fallback.get('BillPrivateRequest'));
+
+  const available = harness('AssistedBillIntake');
+  const screen = () => available.render('AssistedBillIntake', { ...props, history: (id) => available.calls.view.push(id) });
+  screen().get('Button', 'Example internet · Canada').onPress();
+  const consent = screen();
+  assert.match(consent.text, /I manage this account and authorize Mintea concierge to\s+ask for a lower price/);
+  assert.match(consent.text, /ends after 14 days/);
+  assert.equal(consent.get('Button', 'Send private request').disabled, true);
+  consent.get('Button', 'Send private request').onPress();
+  assert.deepEqual(available.calls.submits, []);
+  consent.get('Pressable', 'checkbox').onPress();
+  const submit = screen().get('Button', 'Send private request');
+  assert.equal(submit.disabled, false);
+  submit.onPress();
+  submit.onPress();
+  await flush();
+  assert.deepEqual(available.calls.submits, [[target, provider, 'fixture-request-id']]);
+  assert.deepEqual(available.calls.view, ['new-case']);
+});
+
+test('web and native copy or save only the generated request and private evidence checklist', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const fixture = harness('BillPrivateRequest', { platform });
+    const render = () => fixture.render('BillPrivateRequest', { kind: 'cancel' });
+    render().get('Pressable', 'button').onPress();
+    render().get('Button', 'Copy request').onPress();
+    await flush();
+    assert.deepEqual(fixture.calls.copies, [concierge.assistedBillRequest('cancel')]);
+    render().get('Button', 'Save request file').onPress();
+    await flush();
+    assert.deepEqual(fixture.calls.saves, [['cancellation-request.txt', concierge.assistedBillRequestFile('cancel'), 'text/plain']]);
+    assert.match(render().text, platform === 'web' ? /Download started/ : /device’s share sheet/);
+  }
+});
+
+test('offer review includes total cost and material terms without accepting or saving a schedule', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const fixture = harness('AssistedBillHistory', { platform });
+    const screen = () => fixture.render('AssistedBillHistory', { initialId: ready.id, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {} });
+    const view = screen();
+    assert.match(view.text, /\$910\.00/);
+    assert.match(view.text, /Total over\s+24\s+months/);
+    assert.match(view.text, /One-time charges.*\$10\.00/);
+    assert.match(view.text, /Maximum early exit fee.*\$20\.00/);
+    assert.match(view.text, /24-month commitment/);
+    assert.match(view.text, /same period.*\$1080\.00/);
+    assert.deepEqual(fixture.calls.writes, []);
+
+    const url = view.get('Pressable', 'link');
+    if (platform === 'web') {
+      assert.equal(url.href, provider.url);
+      assert.deepEqual(url.hrefAttrs, { target: '_blank', rel: 'noopener noreferrer' });
+    } else {
+      url.onPress();
+      assert.deepEqual(fixture.calls.links, [provider.url]);
+    }
+    view.get('Button', 'I accepted with the provider').onPress();
+    const decision = screen();
+    decision.get('BillDateInput').onChange(time.slice(0, 10));
+    assert.equal(screen().get('Button', 'Record offer acceptance').disabled, true);
+    screen().get('Pressable', 'checkbox').onPress();
+    screen().get('Button', 'Record offer acceptance').onPress();
+    await flush();
+    assert.deepEqual(fixture.calls.writes.map(([, , action, date]) => [action, date]), [['confirmed_offer', time.slice(0, 10)]]);
+  }
+});
+
+test('offer total uses the exact service period and keeps the baseline out of unlike comparisons', () => {
+  const cost = concierge.assistedQuoteCost({ ...quote, commitment_months: 6, renewal: 'ends', service: 'bundle' }, 4500);
+  assert.deepEqual(cost, { months: 6, totalCents: 19000, baselineCents: null, differenceCents: null });
+});

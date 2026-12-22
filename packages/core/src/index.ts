@@ -92,6 +92,8 @@ export * from './plaid';
 export * from './property';
 
 export * from './db/recurring';
+export * from './domain/assistedBills';
+export * from './db/assistedBills';
 export * from './domain/cardStatements';
 export * from './domain/cardStatementDraft';
 export * from './domain/mfa';

@@ -1,0 +1,314 @@
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { randomUUID } from 'expo-crypto';
+import { useEffect, useRef, useState } from 'react';
+import { Linking, Platform, Pressable, Text, View } from 'react-native';
+import {
+  ASSISTED_BILL_EVENT_LABELS,
+  addBillDays,
+  assistedBillEvidenceGuide,
+  assistedBillHistory,
+  assistedBillStatus,
+  assistedQuoteCost,
+  formatExactMoney,
+  formatFullDate,
+  isValidIsoDate,
+  resolveAssistedBill,
+  type AssistedBillCase,
+  type AssistedBillQuote,
+  type AssistedBillResolution,
+} from '@mintea/core';
+
+import { useAuth } from '../lib/auth';
+import { copyBillRequest } from '../lib/copyBillRequest';
+import { useTheme } from '../lib/theme';
+import { BillDateInput } from './BillDateInput';
+import { BudgetDialog } from './budget/BudgetDialog';
+import { Button, DecorativeIcon, ErrorNotice, Loading } from './ui';
+
+const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const strong = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
+const panel = 'gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-800';
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
+const officialLink = /^https:\/\/([a-z0-9]+[a-z0-9-]*\.)+[a-z]{2,}(\/[A-Za-z0-9/_~.-]*)?$/;
+
+const resultLabels = {
+  provider_declined: 'The provider declined the concierge request. You can still ask them directly.',
+  owner_required: 'The provider needs to hear from the account holder. Use the provider’s official support channel to continue.',
+  no_eligible_offer: 'The concierge did not find a lower-price offer with verifiable terms for this request.',
+  terms_unverified: 'The concierge could not verify the complete terms. Ask for written details before making a decision.',
+};
+const handoffs = {
+  cancel_online: 'Open the provider’s billing or subscription settings. Review the effective date and final charges before confirming cancellation.',
+  contact_support: 'Contact the provider’s billing support as the account holder. Ask them to confirm the final charge and effective date in writing.',
+  store_subscription: 'Open your subscriptions in the store account that bills you. Cancel there and save the store’s confirmation.',
+};
+const serviceLabels = { same: 'Same service', reduced: 'Reduced service', bundle: 'Bundled service' };
+const actionLabels: Record<AssistedBillResolution, string> = {
+  confirmed_offer: 'Record offer acceptance',
+  confirmed_cancelled: 'Record confirmed cancellation',
+  withdrawn: 'Confirm withdrawal',
+  closed_without_change: 'Confirm close request',
+};
+
+export function AssistedBillOffer({ quote, currency, baseline, today }: {
+  quote: AssistedBillQuote; currency: string; baseline: number | null; today: string;
+}) {
+  const cost = assistedQuoteCost(quote, baseline);
+  const money = (amount: number) => formatExactMoney(amount, currency);
+  const billsAfterIntro = quote.renewal === 'month_to_month' || quote.intro_months < quote.commitment_months;
+  return (
+    <View className="gap-3 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
+      <View className="gap-1">
+        <Text accessibilityRole="header" aria-level={3} className={strong}>Provider offer · {serviceLabels[quote.service]}</Text>
+        <Text className="text-2xl font-semibold tabular-nums text-mint-900 dark:text-mint-100 web:[overflow-wrap:anywhere]">{currency} · {money(cost.totalCents)}</Text>
+        <Text className={detail}>Total over {cost.months} months if you keep this plan for the full comparison period.</Text>
+      </View>
+      <View className="gap-1.5">
+        {quote.intro_cents === null ? null : <Text className={detail}>First {quote.intro_months} {quote.intro_months === 1 ? 'month' : 'months'} · {money(quote.intro_cents)} per month</Text>}
+        {billsAfterIntro ? <Text className={detail}>{quote.intro_cents === null ? 'Monthly price' : 'After promotion'} · {money(quote.monthly_cents)} per month</Text> : null}
+        <Text className={detail}>One-time charges · {money(quote.setup_cents)}</Text>
+        <Text className={detail}>Maximum early exit fee · {money(quote.exit_cents)}</Text>
+        <Text className={detail}>{quote.commitment_months ? `${quote.commitment_months}-month commitment` : 'Month to month'} · {quote.renewal === 'ends' ? 'Service ends at the end of the term' : 'Renews monthly at the ongoing price'}</Text>
+        <Text className={detail}>{quote.expires_on < today ? 'Offer expired' : 'Offer available through'} {formatFullDate(quote.expires_on)} UTC.</Text>
+        <Text className={detail}>Monthly prices and one-time charges include tax and required fees. The early exit fee applies only if you end the plan early.</Text>
+      </View>
+      {cost.differenceCents !== null && cost.baselineCents !== null ? (
+        <Text className={strong}>
+          Scheduled cost for the same period · {money(cost.baselineCents)}. {cost.differenceCents === 0 ? 'Same projected cost.'
+            : `Offer is ${money(Math.abs(cost.differenceCents))} ${cost.differenceCents > 0 ? 'lower' : 'higher'} than your recorded schedule.`}
+        </Text>
+      ) : null}
+      <Text className={detail}>Verify the written terms, start date, and final price directly with the provider before accepting.</Text>
+    </View>
+  );
+}
+
+function ProviderHandoff({ item }: { item: AssistedBillCase }) {
+  const [notice, setNotice] = useState('');
+  const canLink = item.authorized && officialLink.test(item.provider.url);
+  const href = item.provider.url;
+  return (
+    <View className={panel}>
+      <Text accessibilityRole="header" aria-level={3} className={strong}>Continue with {item.provider.name}</Text>
+      <Text className={detail}>Use the provider’s official account or support channel. If they ask which Mintea request this is, share the reference below. Verify your account directly with the provider.</Text>
+      <Text selectable className={`${strong} web:[overflow-wrap:anywhere]`}>{item.reference}</Text>
+      <View className="flex-row flex-wrap gap-2">
+        <Button label="Copy reference" variant="secondary" onPress={() => {
+          void copyBillRequest(item.reference).then(() => setNotice('Reference copied.'), () => setNotice('Select the reference text to copy it.'));
+        }} />
+        {canLink ? (
+          <Pressable accessibilityRole="link" className={`min-h-11 justify-center rounded-xl px-3 ${focus}`}
+            {...(Platform.OS === 'web' ? { href, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' } }
+              : { onPress: () => { void Linking.openURL(href).catch(() => setNotice('Open the provider’s official app or website to continue.')); } })}>
+            <Text className="font-semibold text-mint-800 dark:text-mint-300">Open official provider site</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {notice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>{notice}</Text> : null}
+    </View>
+  );
+}
+
+function CaseSummary({ item, name }: { item: AssistedBillCase; name?: string | undefined }) {
+  return (
+    <View className="min-w-0 flex-1 gap-1">
+      <Text className={strong}>{item.provider.name} · {item.kind === 'cancel' ? 'Cancellation' : 'Negotiation'}</Text>
+      {name && name !== item.provider.name ? <Text className={detail}>{name}</Text> : null}
+      <Text className={detail}>{assistedBillStatus(item)} · {formatFullDate(item.created_at.slice(0, 10))}</Text>
+    </View>
+  );
+}
+
+type Confirmation = { caseId: string; revision: number; action: AssistedBillResolution };
+const confirmsWithDate = (action: AssistedBillResolution) => action === 'confirmed_cancelled' || action === 'confirmed_offer';
+
+export function AssistedBillHistory({ initialId, close, titleFor, canReviewSchedule, reviewSchedule }: {
+  initialId?: string | undefined;
+  close: () => void;
+  titleFor: (billId: string) => string | undefined;
+  canReviewSchedule: (item: AssistedBillCase) => boolean;
+  reviewSchedule: (item: AssistedBillCase) => void;
+}) {
+  const { client, session, queryViewer } = useAuth();
+  const { colors } = useTheme();
+  const [selectedId, setSelectedId] = useState(initialId);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [date, setDate] = useState('');
+  const [ack, setAck] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const pending = useRef(false);
+  const active = useRef(false);
+  const intent = useRef<{ input: string; key: string } | null>(null);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
+  const history = useInfiniteQuery({
+    queryKey: ['assisted-bill-history', queryViewer],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => assistedBillHistory(client, pageParam ?? undefined, signal),
+    getNextPageParam: (page) => page.length === 20 ? page.at(-1)?.id : undefined,
+    enabled: Boolean(session && queryViewer),
+    gcTime: 0,
+    retry: false,
+    refetchInterval: 30_000,
+  });
+  const items = history.data?.pages.flat() ?? [];
+  const item = items.find(({ id }) => id === selectedId);
+  const currentConfirmation = item && confirmation?.caseId === item.id &&
+    (confirmation.action === 'withdrawn' || confirmation.revision === item.revision) ? confirmation : null;
+  const today = new Date().toISOString().slice(0, 10);
+  const terminal = item?.status === 'closed' || item?.status === 'withdrawn';
+  const quote = item?.result?.type === 'quote' ? item.result : null;
+  const published = item?.history.find(({ action }) => action === 'quote')?.occurred_at.slice(0, 10);
+  const validDate = currentConfirmation?.action === 'confirmed_cancelled'
+    ? isValidIsoDate(date) && date >= '1900-01-01' && date <= addBillDays(today, 730)
+    : isValidIsoDate(date) && Boolean(published && quote && date >= published && date <= today && date <= quote.expires_on);
+
+  function openCase(id?: string) {
+    setSelectedId(id);
+    setConfirmation(null);
+    setError('');
+    setFeedback('');
+  }
+
+  function ask(action: AssistedBillResolution) {
+    if (!item) return;
+    setDate('');
+    setAck(false);
+    setError('');
+    setFeedback('');
+    setConfirmation({ caseId: item.id, revision: item.revision, action });
+  }
+
+  async function confirm() {
+    if (!item || !currentConfirmation || pending.current || terminal) return;
+    const { action } = currentConfirmation;
+    if (confirmsWithDate(action) && (!validDate || !ack)) return;
+    const confirmationDate = confirmsWithDate(action) ? date : null;
+    const input = JSON.stringify([item.id, item.revision, action, confirmationDate]);
+    if (intent.current?.input !== input) intent.current = { input, key: randomUUID() };
+    pending.current = true;
+    setError('');
+    setFeedback('');
+    setUpdating(true);
+    try {
+      await resolveAssistedBill(client, item, intent.current.key, action, confirmationDate);
+      await history.refetch();
+      if (!active.current) return;
+      setConfirmation(null);
+      setFeedback(action === 'withdrawn' ? 'Permission withdrawn.' : 'Request outcome recorded.');
+    } catch (failure) {
+      if (active.current) {
+        setError(failure instanceof Error ? failure.message : 'Could not confirm this update.');
+        void history.refetch();
+      }
+    } finally {
+      pending.current = false;
+      if (active.current) setUpdating(false);
+    }
+  }
+
+  return (
+    <BudgetDialog title={currentConfirmation ? 'Review your decision' : item ? 'Bill request' : 'Bill requests'} close={close} busy={updating}
+      focusKey={currentConfirmation?.action ?? item?.id ?? 'list'}>
+      {history.isPending ? <Loading label="Loading private bill requests…" /> : null}
+      {history.isError ? <ErrorNotice message="Could not refresh your private requests." onRetry={() => void history.refetch()} /> : null}
+      {feedback ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={strong}>{feedback}</Text> : null}
+      {error ? <ErrorNotice message={error} /> : null}
+      {!item && selectedId && !history.isPending && !history.isError ? (
+        <View className="items-start gap-2">
+          <Text className={detail}>Your request may still be loading.</Text>
+          <Button label="Check requests" variant="secondary" onPress={() => void history.refetch()} />
+          <Button label="View all requests" variant="ghost" onPress={() => openCase()} />
+        </View>
+      ) : null}
+      {!selectedId && !history.isPending ? (
+        <>
+          <Text className={detail}>Review your private cancellation and negotiation requests, offers, and outcomes.</Text>
+          {items.map((entry) => (
+            <Pressable key={entry.id} accessibilityRole="button" className={`min-h-14 flex-row items-center gap-3 ${panel} ${focus}`}
+              onPress={() => openCase(entry.id)}>
+              <CaseSummary item={entry} name={entry.bill_id ? titleFor(entry.bill_id) : undefined} />
+              <DecorativeIcon name="chevron-forward" size={17} color={colors.textMuted} />
+            </Pressable>
+          ))}
+          {history.isSuccess && !items.length ? <Text className={detail}>You have no concierge requests yet.</Text> : null}
+          {history.hasNextPage ? <Button label="Load older requests" variant="secondary" loading={history.isFetchingNextPage} onPress={() => void history.fetchNextPage()} /> : null}
+        </>
+      ) : null}
+      {item && currentConfirmation ? (
+        <>
+          <CaseSummary item={item} name={item.bill_id ? titleFor(item.bill_id) : undefined} />
+          {confirmsWithDate(currentConfirmation.action) ? (
+            <>
+              <BillDateInput label={currentConfirmation.action === 'confirmed_cancelled' ? 'Effective cancellation date' : 'Date accepted with provider'}
+                value={date} today={today} min={currentConfirmation.action === 'confirmed_cancelled' ? '1900-01-01' : published ?? today}
+                max={currentConfirmation.action === 'confirmed_cancelled' ? addBillDays(today, 730) : quote && quote.expires_on < today ? quote.expires_on : today}
+                editable={!updating} onChange={(value) => { setDate(value); setAck(false); }}
+                error={date && !validDate ? 'Enter the date shown in the provider’s confirmation.' : undefined} />
+              <Pressable accessibilityRole="checkbox" aria-checked={ack} accessibilityState={{ checked: ack, disabled: updating }}
+                disabled={updating} className={`min-h-11 flex-row items-center gap-2 ${panel} ${focus}`} onPress={() => setAck(!ack)}>
+                <DecorativeIcon name={ack ? 'checkbox' : 'square-outline'} size={20} color={colors.accent} />
+                <Text className="min-w-0 flex-1 text-sm text-ink-900 dark:text-ink-100">{currentConfirmation.action === 'confirmed_cancelled'
+                  ? 'The billing provider confirmed cancellation and this effective date.'
+                  : 'I accepted this exact offer directly with the provider and have their confirmation.'}</Text>
+              </Pressable>
+              <Text className={detail}>This records your outcome in the request history. Review your tracked schedule separately.</Text>
+            </>
+          ) : <Text className={detail}>{currentConfirmation.action === 'withdrawn'
+            ? 'This stops concierge work for this request. Any steps already taken with the provider stay in place.'
+            : 'This closes the request and ends concierge permission. Any provider actions are handled with the provider.'}</Text>}
+          <View className="flex-row flex-wrap gap-2">
+            <Button label="Back to request" variant="secondary" disabled={updating} onPress={() => { setConfirmation(null); setError(''); }} />
+            <Button label={actionLabels[currentConfirmation.action]} variant={currentConfirmation.action === 'withdrawn' ? 'danger' : 'primary'}
+              loading={updating} disabled={confirmsWithDate(currentConfirmation.action) && (!validDate || !ack)} onPress={() => void confirm()} />
+          </View>
+        </>
+      ) : null}
+      {item && !currentConfirmation ? (
+        <>
+          <CaseSummary item={item} name={item.bill_id ? titleFor(item.bill_id) : undefined} />
+          {!terminal ? (
+            <Text className={detail}>{item.authorized
+              ? `Concierge permission ends at ${new Date(item.expires_at).toISOString().slice(11, 16)} UTC on ${formatFullDate(item.expires_at.slice(0, 10))} unless you withdraw sooner.`
+              : 'Concierge permission has ended. You can record an outcome from your provider or close the request.'}</Text>
+          ) : null}
+          {item.resolution ? <Text className={strong}>{ASSISTED_BILL_EVENT_LABELS[item.resolution.action]}{item.resolution.date ? ` · ${formatFullDate(item.resolution.date)}` : ''}</Text> : null}
+          {quote ? <AssistedBillOffer quote={quote} currency={item.currency} baseline={item.baseline_monthly_cents} today={today} /> : null}
+          {item.result?.type === 'cancellation_steps' ? <Text className={detail}>{handoffs[item.result.next_step]}</Text> : null}
+          {item.result?.type === 'unavailable' ? <Text className={detail}>{resultLabels[item.result.reason]}</Text> : null}
+          {item.status === 'ready' && (!quote || quote.expires_on >= today) ? <ProviderHandoff key={item.id} item={item} /> : null}
+          {!terminal && item.result ? <Text className={detail}>{assistedBillEvidenceGuide(item.kind)}</Text> : null}
+          {!terminal ? (
+            <View className="flex-row flex-wrap gap-2">
+              {item.kind === 'cancel' ? <Button label="I have cancellation confirmation" variant="secondary" onPress={() => ask('confirmed_cancelled')} /> : null}
+              {quote ? <Button label="I accepted with the provider" variant="secondary" onPress={() => ask('confirmed_offer')} /> : null}
+              <Button label="Close without a provider outcome" variant="ghost" onPress={() => ask('closed_without_change')} />
+              <Button label="Withdraw permission" variant="ghost" onPress={() => ask('withdrawn')} />
+            </View>
+          ) : null}
+          {terminal && canReviewSchedule(item) ? (
+            <Button label={item.resolution?.action === 'confirmed_cancelled' ? 'Record on subscription schedule' : 'Review tracked schedule'}
+              variant="secondary" className="self-start" onPress={() => reviewSchedule(item)} />
+          ) : null}
+          <View className={panel}>
+            <Text accessibilityRole="header" aria-level={3} className={strong}>Request history</Text>
+            {item.history.map((event) => (
+              <Text key={event.revision} className={detail}>
+                {formatFullDate(event.occurred_at.slice(0, 10))} · {ASSISTED_BILL_EVENT_LABELS[event.action]}
+              </Text>
+            ))}
+          </View>
+          <View className="flex-row flex-wrap gap-2">
+            <Button label="Back to all requests" variant="secondary" onPress={() => openCase()} />
+            <Button label="Refresh request" variant="ghost" disabled={history.isFetching} onPress={() => void history.refetch()} />
+          </View>
+        </>
+      ) : null}
+    </BudgetDialog>
+  );
+}

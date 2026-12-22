@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Linking, Platform, Pressable, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatFullDate, isValidIsoDate, type VisibleBill } from '@mintea/core';
@@ -41,21 +41,24 @@ export function CancellationChannelInstructions({ channel }: { channel: Cancella
   );
 }
 
-export function BillCancellationDialog({ bill, today, visible, busy, stale, error, onClose, onReload, onRecord }: {
+export function BillCancellationDialog({ bill, today, visible, busy, stale, error, confirmedDate, request, onGetHelp, onClose, onReload, onRecord }: {
   bill: VisibleBill;
   today: string;
   visible: boolean;
   busy: boolean;
   stale?: boolean;
   error?: string;
+  confirmedDate?: string | undefined;
+  request?: ReactNode;
+  onGetHelp?: () => void;
   onClose: () => void;
   onReload?: () => void;
   onRecord: (date: string) => void;
 }) {
   const { colors } = useTheme();
   const [channel, setChannel] = useState<CancellationChannel>('Provider');
-  const [recording, setRecording] = useState(false);
-  const [date, setDate] = useState('');
+  const [recording, setRecording] = useState(Boolean(confirmedDate));
+  const [date, setDate] = useState(confirmedDate ?? '');
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const valid = isValidIsoDate(date) && date >= '1900-01-01';
   const confirmationKey = JSON.stringify([bill.id, bill.plan?.updated_at, bill.payeeKey, channel, date]);
@@ -121,7 +124,11 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
             ))}
           </View>
           <CancellationChannelInstructions key={channel} channel={channel} />
-          <Button label="I have confirmation" variant="secondary" className="self-start" disabled={stale} onPress={() => setRecording(true)} />
+          {request}
+          <View className="flex-row flex-wrap gap-2">
+            <Button label="I have confirmation" variant="secondary" disabled={stale} onPress={() => setRecording(true)} />
+            {onGetHelp ? <Button label="Get free cancellation help" variant="ghost" disabled={stale} onPress={onGetHelp} /> : null}
+          </View>
         </>
       )}
     </BillDialog>

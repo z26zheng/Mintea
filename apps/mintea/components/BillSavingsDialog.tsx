@@ -162,7 +162,7 @@ type Step = 'edit' | 'review' | 'guide';
 type BillCheck = 'checking' | 'retry' | 'changed';
 
 export function BillSavingsDialog({
-  bill, draft, today, visible, issue, onRetry, onDraft, onClose,
+  bill, draft, today, visible, issue, onRetry, onDraft, onClose, onConcierge,
 }: {
   bill?: SavingsBill | undefined;
   draft?: BillSavingsDraft | undefined;
@@ -172,6 +172,7 @@ export function BillSavingsDialog({
   onRetry: () => void;
   onDraft: (next: BillSavingsDraft) => void;
   onClose: () => void;
+  onConcierge?: () => void;
 }) {
   const [step, setStep] = useState<Step>('edit');
   const [returnStep, setReturnStep] = useState<Exclude<Step, 'guide'>>('edit');
@@ -362,7 +363,10 @@ export function BillSavingsDialog({
         <>
           <View className="gap-1">
             <Text ref={focusHeading} nativeID={focusId} tabIndex={-1} className={SUBTLE}>Compare the same service from one start date. Enter the full price per charge in {currency}, including tax. Your edits stay in this session.</Text>
-            <Button label="Prepare to negotiate" variant="ghost" className="self-start" onPress={() => showGuide('edit')} />
+            <View className="flex-row flex-wrap gap-2">
+              <Button label="Prepare to negotiate" variant="ghost" onPress={() => showGuide('edit')} />
+              {onConcierge ? <Button label="Get free negotiation help" variant="secondary" onPress={onConcierge} /> : null}
+            </View>
           </View>
           <View className={PANEL}>
             <Text accessibilityRole="header" aria-level={3} className={HEADING}>Current terms</Text>

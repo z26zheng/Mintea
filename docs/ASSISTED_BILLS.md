@@ -1,0 +1,71 @@
+# Assisted bill cancellation and negotiation
+
+Bills provides a self-service request template, an optional free concierge, and private request history. Open **Cancellation options** from a tracked subscription or **Compare prices** from an eligible tracked bill, then choose concierge help. The template can be selected, copied or saved as a text file. It leaves account details out and includes a checklist for saving the provider’s evidence privately.
+
+The concierge works through the provider’s verified billing channel. In a provider-supported process, a concierge can initiate a handoff for the owner to verify and finish directly. If the provider requires the customer to begin, the concierge supplies the verified next steps. For negotiation, the concierge asks for a nonbinding quote in the schedule’s currency and reports the full terms. The owner decides and confirms any change directly with the provider.
+
+Use **Bill requests** to check status, see what the concierge did, withdraw permission, or record what the provider confirmed. Outcomes update request history. After recording a confirmed cancellation or accepted offer, use the link from the request to review the tracked schedule. A cancellation effective date still goes through the schedule’s confirmation step. Review a negotiated price alongside the next bill before editing the recurring schedule.
+
+## Availability and operation
+
+Intake and desk work start disabled. The migration seeds one disabled setting and no providers or staff. There is no external vendor, scheduled job, messaging integration, or payment integration. This first version supports monthly quotes with a verified fixed price, currency, taxes, fees, intro rate, term, renewal, and offer deadline. A provider that can’t confirm all material terms can still receive a verified next-step handoff.
+
+Before enabling a provider, a maintainer verifies their jurisdiction, supported currency, official HTTPS billing/support page, and permitted process for an assistant. Keep the provider runbook in the private operations workspace. It should include the public entry point, known handoff phrases, how the owner verifies directly, and whether the provider accepts a Mintea reference. Configure a separate provider row for each region or billing channel where the process differs.
+
+Use a dedicated Mintea staff identity with verified MFA and ordinary client credentials. A maintainer who can administer the database provisions staff and provider rows. The following setup uses synthetic data in an isolated environment.
+
+```sql
+insert into bill_concierge.staff (user_id, enabled)
+values ('00000000-0000-4000-8000-000000000001', true);
+
+insert into bill_concierge.providers
+  (id, name, market, url, channel, currencies, cancellation, negotiation, enabled)
+values
+  ('example-ca', 'Example ISP', 'Canada', 'https://support.example.test/billing',
+   'support', array['CAD'], true, true, true);
+
+update bill_concierge.settings set enabled = true where singleton;
+```
+
+After signing in with MFA, the desk user starts a shift. An availability lease lasts four hours and may be renewed. Ending a shift stops desk access and availability for new requests. Existing assignments can be resumed on another shift before their 24-hour lease expires. Release a request to make it immediately available to another concierge. A different eligible staff member can claim a request after its lease expires or the assigned staff member’s access is removed. Each staff member can hold 12 current assignments. Intake allows one open request per tracked bill, five open requests per owner, and up to 50 cases waiting for concierge work. Keep coverage sufficient to review the backlog before consent expires.
+
+Update `settings.enabled` to pause intake and desk work. Existing owners can always read and close their requests while signed in. Deactivate a provider to cancel operator access to that provider’s cases. Changing its public support channel or market also invalidates prior provider scope. Removing a staff member from the allowlist blocks their desk reads and writes.
+
+## Concierge procedure
+
+1. Check the desk in a verified MFA session, start a shift, and claim an available case. Recheck the assignment immediately before any provider contact. An assignment can expire or be withdrawn while a human is working outside Mintea.
+2. Use the approved public provider channel from the case. Introduce yourself as Mintea concierge, explain the scoped request, and ask for the approved owner handoff or nonbinding quote. If the provider can attach a reference, use the case’s separate `MT-…` reference and ask the provider to tell the owner where to enter or mention it. The reference identifies a request and grants no access. The provider must verify the owner directly and wait for the owner to confirm any change.
+3. Record provider contact only after it happens. If the right process requires the owner, publish the verified steps or the owner-required handoff. Staff have no customer account identifier, personal contact details, or login information. Ask the owner to contact their provider directly if the provider requires any of that information.
+4. Verify a quote against the provider’s written terms before publishing it. The recurring and one-time figures must include taxes and required fees. Record the maximum early exit fee separately from the full-period total. Send the limitation if material conditions cannot be represented by the supported price, service, and term fields. Sign-up restrictions, service credits, rebates and plan changes that alter the cost outside these fields need direct review with the provider.
+5. Stop work when the owner withdraws or closes the case, consent expires, the assignment expires, or the app reports that the case is unavailable. The desk has no path to publish a cancellation confirmation, accept an offer, edit a schedule, or represent the customer in a signed agreement. The owner records the outcome only after personal confirmation with the provider.
+
+These steps involve humans. The provider can deny a handoff or quote, and an external conversation already in progress cannot be recalled through Mintea. The owner sees the service limit and can use the provider directly.
+
+## Desk API
+
+Use the signed-in Supabase client from a session with a current `aal2` JWT and matching Auth session. A roster entry and verified session are required on every operator RPC. The desk uses the user’s session instead of a service key. Staff cannot access their own cases through the desk.
+
+| RPC | Purpose |
+| --- | --- |
+| `assisted_bill_staff_shift(p_on_duty boolean)` | Starts or ends a shift. Returns the UTC shift end, or null when off duty. |
+| `assisted_bill_staff_queue()` | Returns `{available_until, intake_enabled, queue, assigned}`. Off-shift or paused desk sessions have empty case lists. |
+| `assisted_bill_staff_case(p_case_id uuid, p_revision integer, p_request_id uuid, p_action text, p_result jsonb default null)` | Makes a revision-checked transition and returns the case ID. Reuse the request ID and exact arguments after an uncertain response. Refresh the desk after stale, reassigned, or revoked responses. |
+
+Case rows expose case ID, revision, kind, provider public name/market/channel/URL, the separate handoff reference, currency, queue status, creation and expiry timestamps, assignment expiry, and whether provider contact has been recorded. The queue may contain a case in `working` state if its prior assignment can be reclaimed. Case records are projected explicitly. Owner names, ledger and account identifiers, schedule names, personal contact information, and the owner’s comparison baseline are outside the desk response.
+
+| Action | Payload and transition |
+| --- | --- |
+| `claim` | Null result. Claims an eligible case and makes it `working`. |
+| `provider_contacted` | Null result. Records actual provider contact once per assignment. |
+| `release` | Null result. Returns an assigned case to `queued`. |
+| `cancellation_steps` | `{next_step}`. Moves the case to owner review. The value matches the verified channel. Use `cancel_online` for `online`, `contact_support` for `support`, or `store_subscription` for `app_store`. |
+| `quote` | Uses the fixed fields below. Moves a negotiation case to owner review. |
+| `unavailable` | `{reason}`. Reports `provider_declined`, `owner_required`, `no_eligible_offer` (negotiation), or `terms_unverified`. The owner controls closure. |
+
+Quote fields are `monthly_cents`, `intro_cents` (null for no introduction), `intro_months` (zero for no introduction), `setup_cents` (combined one-time charges), `exit_cents` (maximum early exit fee), `commitment_months` (zero for month-to-month), `expires_on` (inclusive UTC YYYY-MM-DD), `renewal` (`month_to_month` or `ends`), `service` (`same`, `reduced`, or `bundle`), and `verified_terms: true`. Use provider-confirmed calendar dates and integer amounts. The expiry must fall between the current UTC date and 90 days later. Intro and commitment periods are bounded to 36 months. The app calculates an all-in total for 12 months or the longer commitment. If the service ends at a fixed date, the app totals that exact term. The summary lists the conditional maximum exit fee separately. It shows a recorded-baseline comparison only for a monthly schedule and the same service.
+
+## Ownership and lifecycle
+
+The owner RPCs verify the current Mintea session. Intake also checks the current household, member instance, exact schedule revision, owned visible account when linked, provider snapshot, enabled service, and staff coverage. A saved shared schedule gives a reader no permission over the owner’s requests. Mintea sends intake fields only after explicit versioned consent. Desk access ends when scope changes, the request expires, or the owner revokes permission. Scope changes include account or schedule changes, leaving and rejoining a household, pausing the service, or changes to the provider’s supported process.
+
+The requester can still see private history when the bill was removed or the household changed. The case retains the minimum details needed to report the request and compare a quote. Closed and withdrawn history stays available to the owner until account deletion, which cascades to case and event rows. The app collects no provider credentials, payment details, customer number, attachments, or arbitrary staff or customer notes. Save reference numbers and written provider confirmations privately on the owner’s device. Verify end-to-end provider workflows with authorized fixtures before opening intake for that provider.
