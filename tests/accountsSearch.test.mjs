@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+import * as accounts from '../packages/core/src/domain/accounts.ts';
+import { filterAccountsForList } from '../packages/core/src/domain/accountList.ts';
+import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
+import * as overview from '../apps/mintea/lib/overview.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
+
+const file = new URL('../apps/mintea/app/(tabs)/accounts.tsx', import.meta.url);
+const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+  fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+});
+
+function account(id, currency = 'USD', overrides = {}) {
+  return {
+    id, currency, name: id, household_id: 'home', owner_user_id: 'reader', visibility: 'private',
+    type: 'depository', current_balance_cents: 100, is_manual: true, is_hidden: false, deleted_at: null, ...overrides,
+  };
+}
+
+function accountsPage(rows) {
+  const states = [];
+  const visits = [];
+  let slot = 0;
+  const data = { accounts: rows, profile: { id: 'reader', household_id: 'home', currency: 'USD', timezone: 'UTC' } };
+  const types = (names) => Object.fromEntries(names.split(' ').map((name) => [name, name]));
+  const jsx = (type, props) => ({ type, props });
+  const query = (key) => () => ({ queryKey: [key] });
+  const modules = {
+    react: {
+      useCallback: (fn) => fn, useRef: (current) => ({ current }),
+      useSyncExternalStore: (_subscribe, read) => read(),
+      useState(initial) {
+        const index = slot++;
+        if (!(index in states)) states[index] = initial;
+        return [states[index], (value) => { states[index] = value; }];
+      },
+    },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    '@expo/vector-icons/Ionicons': { default: 'Icon' },
+    'react-native': {
+      ...types('Pressable RefreshControl ScrollView Text TextInput View'), Platform: { OS: 'web' },
+    },
+    'react-native-safe-area-context': types('SafeAreaView'),
+    'expo-router': {
+      useIsFocused: () => true, useLocalSearchParams: () => ({ currency: 'USD' }),
+      useRouter: () => ({ setParams: (params) => visits.push(params) }),
+    },
+    '@tanstack/react-query': {
+      useQuery: ({ queryKey: [key] }) => ({ data: data[key] ?? [], isSuccess: true, isFetched: true }),
+      onlineManager: { isOnline: () => true },
+    },
+    '@mintea/core': {
+      ...accounts, filterAccountsForList, reportCurrencyCode, isValidTimeZone: () => true, visibleCreditCards: () => [],
+      attachInstitutions: (rows) => rows.map((row) => ({ ...row, institution: null })),
+      accountsQuery: query('accounts'), profileQuery: query('profile'), propertiesQuery: query('properties'), plaidItemsQuery: query('institutions'),
+    },
+    '../../lib/choiceKeyboard': {},
+    '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
+    '../../lib/bankConnectionLabels': { bankConnectionLabels: () => new Map() },
+    '../../lib/bankConnectionNavigation': {},
+    '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },
+    '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => new Map() },
+    '../../lib/routeModal': { useRouteModal: () => (route) => visits.push(route) },
+    '../../lib/overview': overview,
+    '../../components/ui': types('Badge Button Card Divider ErrorNotice IconBadge IconButton Loading Money PageHeader Row'),
+    '../../components/AccountRefresh': { ...types('RefreshFeedback'), useAccountRefresh: () => ({}) },
+  };
+  const loaded = {};
+  new Function('require', 'exports', outputText)((name) => modules[name] ?? {}, loaded);
+  function nodes(node) {
+    if (Array.isArray(node)) return node.flatMap(nodes);
+    return node?.props ? [node, ...nodes(node.props.children)] : [];
+  }
+  function render() {
+    slot = 0;
+    const tree = nodes(loaded.default());
+    return {
+      rows: tree.filter(({ props }) => props.account && props.label).map(({ props }) => props),
+      input: tree.find(({ type }) => type === 'TextInput')?.props,
+      summary: tree.find(({ type }) => type?.name === 'AccountsSummary')?.props,
+      checked: tree.find(({ props }) => props['aria-checked'])?.props.children[1].props.children,
+      status: tree.find(({ props }) => props.accessibilityLiveRegion === 'polite')?.props.children.join(''),
+      clear: tree.find(({ props }) => props.accessibilityLabel === 'Clear account search')?.props.onPress,
+    };
+  }
+  return { data, render, visits };
+}
+
+test('search finds other-currency accounts without changing the currency or net-worth inputs', () => {
+  const usd = [account('Cash'), account('Debit'), account('Card'), account('Savings')];
+  const canadian = account('Canadian savings', 'CAD');
+  const page = accountsPage([...usd, canadian]);
+  const normal = page.render();
+  assert.equal(normal.input.accessibilityLabel, 'Search accounts');
+  assert.deepEqual(normal.rows.map(({ account }) => account.id).sort(), usd.map(({ id }) => id).sort());
+  normal.input.onChangeText('canadian');
+  const matches = page.render();
+  assert.deepEqual(matches.rows.map(({ account }) => account.id), [canadian.id]);
+  assert.equal(matches.summary.currency, 'USD');
+  assert.deepEqual(matches.summary.accounts, normal.summary.accounts);
+  assert.equal(matches.checked, 'USD');
+  assert.match(matches.status, /1 matching account.*All currencies searched/);
+  matches.rows[0].onPress({ currentTarget: {} });
+  assert.deepEqual(page.visits, [{ pathname: '/account/[id]', params: { id: canadian.id } }]);
+  matches.clear();
+  assert.equal(page.render().input.value, '');
+  assert.equal(page.render().rows.length, usd.length);
+});
+
+test('cross-currency search excludes hidden, private and stale household records', () => {
+  const page = accountsPage([
+    account('Cash'),
+    account('French savings', 'EUR', { visibility: 'family', owner_user_id: 'family' }),
+    account('Hidden savings', 'EUR', { is_hidden: true }),
+    account('Private savings', 'EUR', { owner_user_id: 'family' }),
+    account('Stale savings', 'EUR', { household_id: 'old-home' }),
+  ]);
+  page.render().input.onChangeText('savings');
+  assert.deepEqual(page.render().rows.map(({ account }) => account.id), ['French savings']);
+  page.data.profile.id = 'old-reader';
+  assert.deepEqual(page.render().rows, []);
+  assert.match(page.render().status, /^No visible matches/);
+});
+
+test('a single account has the same search and clear path', () => {
+  const page = accountsPage([account('Cash')]);
+  page.render().input.onChangeText('Card');
+  assert.equal(page.render().rows.length, 0);
+  assert.match(page.render().status, /^No visible matches/);
+  page.render().clear();
+  assert.equal(page.render().rows.length, 1);
+});

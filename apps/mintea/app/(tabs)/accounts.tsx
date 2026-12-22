@@ -205,27 +205,34 @@ export default function Accounts() {
   const currencies = accountCurrencies(eligible);
   const combined = currencies.length > 1 && choice === 'combined';
   const currency = activeCurrency(currencies, choice ?? null, profile.data?.currency ?? 'USD');
-  const selected = attachInstitutions(combined ? eligible : eligible.filter((account) => account.currency === currency), institutions.data ?? []);
+  const allAccounts = attachInstitutions(eligible, institutions.data ?? []);
+  const selected = combined ? allAccounts : allAccounts.filter((account) => account.currency === currency);
   const cardScope = readerId && householdId && profile.isSuccess && !profile.isPlaceholderData &&
     isValidTimeZone(profile.data.timezone) && mfaStatus === 'ready'
     ? { readerId, householdId, timezone: profile.data.timezone } : null;
   const cards = cardScope ? visibleCreditCards(selected, cardScope) : [];
   const cardUsageReady = focused && online && !refreshing && accounts.isSuccess && !accounts.isFetching &&
     !accounts.isPaused && !accounts.isPlaceholderData && !profile.isFetching;
-  const listed = filterAccountsForList(selected);
-  const zeros = listed.filter((account) => account.current_balance_cents === 0).length;
-  const hidden = selected.filter((account) => account.is_hidden);
   const searchTerms = search.trim().toLocaleLowerCase('en-US').split(/\s+/).filter(Boolean);
+  const acrossCurrencies = Boolean(searchTerms.length && !combined && currencies.length > 1 && readerId && householdId &&
+    mfaStatus === 'ready' && profile.isSuccess && !profile.isPlaceholderData &&
+    accounts.isSuccess && !accounts.isPaused && !accounts.isPlaceholderData);
+  const canRead = (account: AccountWithInstitution) => account.household_id === householdId &&
+    (account.owner_user_id === readerId || account.visibility === 'family');
+  const searchRows = acrossCurrencies ? allAccounts.filter(canRead) : selected;
+  const listed = filterAccountsForList(searchRows);
+  const zeros = listed.filter((account) => account.current_balance_cents === 0).length;
+  const hidden = selected.filter((account) => account.is_hidden && (!acrossCurrencies || canRead(account)));
   const matches = (account: AccountWithInstitution) => searchTerms.every((term) =>
     matchesAccountSearch(account, term, addresses.get(account.id)) ||
     accountQualifiers.get(account.id)?.toLocaleLowerCase('en-US').includes(term));
-  const showing = filterAccountsForList(selected, hideZero).filter(matches);
+  const showing = filterAccountsForList(searchRows, hideZero).filter(matches);
   const matchingHidden = hidden.filter(matches);
   const hiddenMatches = showHidden ? matchingHidden : [];
-  const showSearch = selected.length >= 5 || !!search;
-  const canGroup = selected.some((account) => account.institution?.name);
+  const canGroup = (acrossCurrencies ? listed : selected).some((account) => account.institution?.name);
   const byBank = canGroup && groupByBank;
-  const groups = groupAccountsByCurrency(showing, combined ? currencies : [currency], byBank);
+  const multipleListCurrencies = combined || acrossCurrencies;
+  const groups = groupAccountsByCurrency(showing, multipleListCurrencies ? currencies : [currency], byBank);
   const matchCount = showing.length + hiddenMatches.length;
   const connectionLabels = bankConnectionLabels(
     (institutions.data ?? []).filter((item) => item.household_id === householdId), readerId,
@@ -318,56 +325,52 @@ export default function Accounts() {
                   ready={cardUsageReady} onRetry={() => { void accounts.refetch(); }}
                   onOpenCard={(id, event, returnTarget) => openAccount(id, event.currentTarget, returnTarget)} />
               ) : null}
-              {showSearch || canGroup || zeros || hidden.length ? (
-                <View className="gap-2">
-                  {showSearch || hidden.length ? <View className="flex-row flex-wrap items-center gap-2">
-                    {showSearch ? (
-                      <View className="h-11 min-w-[144px] flex-1 flex-row items-center gap-2 rounded-xl border border-ink-200 bg-white pl-3 pr-1 focus-within:border-mint-500 dark:border-ink-700 dark:bg-ink-900">
-                        <Ionicons name="search-outline" size={18} color={colors.textMuted} aria-hidden accessible={false} />
-                        <TextInput ref={searchInput} accessibilityLabel="Search accounts" value={search} onChangeText={setSearch}
-                          autoCapitalize="none" autoCorrect={false} maxLength={120} returnKeyType="search"
-                          placeholder={width < 390 && hidden.length ? 'Search' : 'Search accounts'} placeholderTextColor={colors.textMuted}
-                          className="min-w-0 flex-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50" />
-                        {search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear account search"
-                          onPress={() => { setSearch(''); searchInput.current?.focus(); }}
-                          className="h-10 w-10 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:ring-mint-500">
-                          <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} />
-                        </Pressable> : null}
-                      </View>
-                    ) : null}
-                    {hidden.length ? (
-                      <Pressable accessibilityRole="button" accessibilityLabel={`${showHidden ? 'Conceal' : 'Show'} hidden accounts (${hidden.length})`}
-                        accessibilityState={{ expanded: showHidden }} aria-expanded={showHidden} onPress={() => setShowHidden(!showHidden)}
-                        className={`min-h-11 flex-row items-center gap-1.5 rounded-xl border px-2.5 focus-visible:ring-2 focus-visible:ring-mint-500 ${showHidden
-                          ? 'border-mint-300 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
-                          : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800'}`}>
-                        <Ionicons name={showHidden ? 'eye-outline' : 'eye-off-outline'} size={16} aria-hidden accessible={false} color={showHidden ? colors.accent : colors.textMuted} />
-                        <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">Hidden · {hidden.length}</Text>
-                      </Pressable>
-                    ) : null}
-                  </View> : null}
-                  {canGroup || zeros ? <View className="flex-row flex-wrap gap-2">
-                    {canGroup ? <Pressable accessibilityRole="button" accessibilityState={{ selected: byBank }} aria-pressed={byBank}
-                      onPress={() => setGroupByBank((group) => !group)}
-                      className="min-h-11 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800">
-                      <Ionicons aria-hidden name={byBank ? 'checkbox' : 'square-outline'} size={17} color={byBank ? colors.accent : colors.textMuted} accessible={false} />
-                      <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">Group by bank</Text>
+              <View className="gap-2">
+                <View className="flex-row flex-wrap items-center gap-2">
+                  <View className="h-11 min-w-[144px] flex-1 flex-row items-center gap-2 rounded-xl border border-ink-200 bg-white pl-3 pr-1 focus-within:border-mint-500 dark:border-ink-700 dark:bg-ink-900">
+                    <Ionicons name="search-outline" size={18} color={colors.textMuted} aria-hidden accessible={false} />
+                    <TextInput ref={searchInput} accessibilityLabel="Search accounts" value={search} onChangeText={setSearch}
+                      autoCapitalize="none" autoCorrect={false} maxLength={120} returnKeyType="search"
+                      placeholder={width < 390 && hidden.length ? 'Search' : 'Search accounts'} placeholderTextColor={colors.textMuted}
+                      className="min-w-0 flex-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50" />
+                    {search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear account search"
+                      onPress={() => { setSearch(''); searchInput.current?.focus(); }}
+                      className="h-10 w-10 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:ring-mint-500">
+                      <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} />
                     </Pressable> : null}
-                    {zeros ? (
-                      <Pressable accessibilityRole="button" onPress={() => setHideZero(!hideZero)}
-                        className="min-h-11 justify-center rounded-xl bg-ink-100 px-3 hover:bg-ink-200 focus-visible:ring-2 focus-visible:ring-mint-500 dark:bg-ink-800">
-                        <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">{hideZero ? 'Show' : 'Hide'} zero balances ({zeros})</Text>
-                      </Pressable>
-                    ) : null}
-                  </View> : null}
-                  {search.trim() ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-                    {matchCount === 0 ? 'No visible matches.' : `${matchCount} matching ${matchCount === 1 ? 'account' : 'accounts'}.`}
-                    {!showHidden && matchingHidden.length ? ` ${matchingHidden.length} hidden. Select Hidden to view.` : ''}
-                    {hideZero && listed.some((account) => account.current_balance_cents === 0 && matches(account)) ? ' Show zero balances for more matches.' : ''}
-                    {' '}Net worth is unchanged.
-                  </Text> : null}
+                  </View>
+                  {hidden.length ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel={`${showHidden ? 'Conceal' : 'Show'} hidden accounts (${hidden.length})`}
+                      accessibilityState={{ expanded: showHidden }} aria-expanded={showHidden} onPress={() => setShowHidden(!showHidden)}
+                      className={`min-h-11 flex-row items-center gap-1.5 rounded-xl border px-2.5 focus-visible:ring-2 focus-visible:ring-mint-500 ${showHidden
+                        ? 'border-mint-300 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
+                        : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800'}`}>
+                      <Ionicons name={showHidden ? 'eye-outline' : 'eye-off-outline'} size={16} aria-hidden accessible={false} color={showHidden ? colors.accent : colors.textMuted} />
+                      <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">Hidden · {hidden.length}</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
-              ) : null}
+                {canGroup || zeros ? <View className="flex-row flex-wrap gap-2">
+                  {canGroup ? <Pressable accessibilityRole="button" accessibilityState={{ selected: byBank }} aria-pressed={byBank}
+                    onPress={() => setGroupByBank((group) => !group)}
+                    className="min-h-11 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800">
+                    <Ionicons aria-hidden name={byBank ? 'checkbox' : 'square-outline'} size={17} color={byBank ? colors.accent : colors.textMuted} accessible={false} />
+                    <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">Group by bank</Text>
+                  </Pressable> : null}
+                  {zeros ? (
+                    <Pressable accessibilityRole="button" onPress={() => setHideZero(!hideZero)}
+                      className="min-h-11 justify-center rounded-xl bg-ink-100 px-3 hover:bg-ink-200 focus-visible:ring-2 focus-visible:ring-mint-500 dark:bg-ink-800">
+                      <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">{hideZero ? 'Show' : 'Hide'} zero balances ({zeros})</Text>
+                    </Pressable>
+                  ) : null}
+                </View> : null}
+                {search.trim() ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                  {matchCount === 0 ? 'No visible matches.' : `${matchCount} matching ${matchCount === 1 ? 'account' : 'accounts'}.`}
+                  {!showHidden && matchingHidden.length ? ` ${matchingHidden.length} hidden. Select Hidden to view.` : ''}
+                  {hideZero && listed.some((account) => account.current_balance_cents === 0 && matches(account)) ? ' Show zero balances for more matches.' : ''}
+                  {multipleListCurrencies ? ' All currencies searched.' : ''}
+                </Text> : null}
+              </View>
               {hiddenMatches.length ? (
                 <View className="gap-2">
                   <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Hidden accounts</Text>
@@ -378,7 +381,7 @@ export default function Accounts() {
               {groups.map((group) => (
                 <View key={group.key} className="gap-2">
                   <View className="flex-row flex-wrap items-center justify-between gap-2 px-1">
-                    <Text accessibilityRole="header" aria-level={2} className="max-w-full text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">{group.label}{combined ? ` · ${group.currency}` : ''}</Text>
+                    <Text accessibilityRole="header" aria-level={2} className="max-w-full text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">{group.label}{multipleListCurrencies ? ` · ${group.currency}` : ''}</Text>
                     <View className="max-w-full flex-row flex-wrap items-center gap-1.5">
                       {byBank ? <Text className="text-xs text-ink-600 dark:text-ink-400">Net</Text> : null}
                       <Money cents={group.totalCents} currency={group.currency} size="sm" />
