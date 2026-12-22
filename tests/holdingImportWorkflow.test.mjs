@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+import { parseCsvFile } from '../packages/core/src/domain/csvImport.ts';
+import * as holdings from '../packages/core/src/domain/holdings.ts';
+
+const csv = 'Name,Asset class,Quantity,Unit price,Price date,Symbol,Alternate symbol\n' +
+  'Example Fund,fund,2,12,2026-12-20,OLD,NEW';
+const accounts = ['First account', 'Second account'].map((name, id) => ({ id: String(id), name, currency: 'USD' }));
+
+function compile(path) {
+  const file = new URL(`../apps/mintea/${path}`, import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), { fileName: file.pathname,
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } });
+  return new Function('require', 'exports', 'document', 'requestAnimationFrame', 'cancelAnimationFrame', outputText);
+}
+
+const loadImport = compile('components/holdings/HoldingImport.tsx');
+const loadFocus = compile('lib/useInlineFocus.ts');
+
+function workflow(platform = 'web') {
+  const state = [];
+  const frames = new Map();
+  const focus = [];
+  const requests = [];
+  const imported = [];
+  let slot = 0;
+  let frameId = 0;
+  let effects = [];
+  let closed = 0;
+  let resolve;
+  const body = {};
+  const document = { body, activeElement: body, visibilityState: 'visible' };
+  const nativeDocument = new Proxy({}, { get() { assert.fail('Native focus must not read the DOM'); } });
+  const jsx = (type, props) => ({ type, props });
+  const modules = {
+    react: {
+      useState(initial) {
+        const index = slot++;
+        if (!(index in state)) state[index] = initial;
+        return [state[index], (next) => { state[index] = typeof next === 'function' ? next(state[index]) : next; }];
+      },
+      useRef(initial) { const index = slot++; return state[index] ??= { current: initial }; },
+      useMemo: (compute) => compute(),
+      useEffect(effect, deps) {
+        const index = slot++;
+        const previous = state[index];
+        if (deps && previous?.deps && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
+        effects.push(() => { previous?.cleanup?.(); state[index] = { deps, cleanup: effect() }; });
+      },
+    },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'react-native': {
+      Platform: { OS: platform }, View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView',
+      KeyboardAvoidingView: 'KeyboardAvoidingView', AccessibilityInfo: { sendAccessibilityEvent: (node) => focus.push(node.name) },
+    },
+    '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
+    'expo-crypto': { randomUUID: () => 'receipt' },
+    '@mintea/core': { ...holdings, parseCsvFile },
+    '@mintea/core/domain/holdings': holdings,
+    '@mintea/core/db/holdings': { reviewInvestmentHoldingImport(_, input) {
+      requests.push(input);
+      return new Promise((complete) => { resolve = complete; });
+    } },
+    '../SceneModal': { SceneModal: 'SceneModal' },
+    '../../lib/pickCsvFile': { pickCsvFile: async () => ({ name: 'holdings.csv', text: csv }) },
+    '../../lib/saveFile': { saveTextFile: async () => {} },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/useInlineFocus': {},
+    '../DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
+    '../ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice', ModalHeader: 'ModalHeader' },
+  };
+  const load = (code, exports) => code((id) => modules[id], exports, platform === 'web' ? document : nativeDocument,
+    (callback) => { frames.set(++frameId, callback); return frameId; }, (id) => frames.delete(id));
+  load(loadFocus, modules['../../lib/useInlineFocus']);
+  const exports = {};
+  load(loadImport, exports);
+
+  function render() {
+    slot = 0;
+    effects = [];
+    const nodes = [];
+    const hosts = new Set();
+    const text = (node) => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node)
+      ? node.map(text).join('') : node?.props ? text(node.props.children) : '';
+    function visit(node) {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!node?.props) return;
+      if (typeof node.type === 'function') return visit(node.type(node.props));
+      nodes.push(node);
+      const ref = node.props.ref;
+      const host = { name: node.props.label ?? text(node), focus() {
+        document.activeElement = this;
+        focus.push(this.name);
+      }, scrollTo() {} };
+      hosts.add(host);
+      if (typeof ref === 'function') ref(host);
+      else if (ref) ref.current = host;
+      visit(node.props.children);
+    }
+    const tree = exports.HoldingImport({ client: {}, accounts, initialAccount: '0', today: '2026-12-21', visible: true,
+      close: () => { closed++; }, opener: { current: null }, onImported: (...receipt) => imported.push(receipt) });
+    visit(tree);
+    // Detached choices lose focus before the hook's effect runs.
+    if (!hosts.has(document.activeElement)) document.activeElement = body;
+    effects.forEach((run) => run());
+    frames.forEach((run) => run());
+    frames.clear();
+    const find = (predicate) => nodes.find(predicate)?.props;
+    return {
+      text: () => text(tree),
+      close: find(({ type }) => type === 'ModalHeader').onClose,
+      back: find(({ type }) => type === 'SceneModal').onRequestClose,
+      button: (label) => find((node) => node.type === 'Button' && node.props.label === label),
+      choice: (role, prefix) => find((node) => node.props.accessibilityRole === role && text(node).startsWith(prefix)),
+      group: find(({ props }) => props.accessibilityRole === 'radiogroup')?.accessibilityLabel,
+    };
+  }
+
+  return { render, focus, requests, imported, get closed() { return closed; },
+    file: async () => { render().button('Choose CSV').onPress(); await new Promise(setImmediate); },
+    finish: async (insertedCount = 0) => {
+      resolve({ insertedCount, rows: [{ line: 2, status: 'ready' }], revision: 'reviewed', changed: false });
+      await new Promise(setImmediate);
+    },
+  };
+}
+
+test('a chooser closes before the import and returns focus to the control that opened it', async () => {
+  const flow = workflow();
+  await flow.file();
+  flow.render().button('First account · USD').onPress();
+  flow.render().choice('radio', 'Second account').onPress();
+  assert.equal(flow.render().group, undefined);
+  assert.equal(flow.focus.at(-1), 'Second account · USD');
+
+  flow.render().choice('button', 'Ticker').onPress();
+  assert.equal(flow.render().group, 'Ticker column');
+  flow.render().back();
+  assert.equal(flow.render().group, undefined);
+  assert.match(flow.focus.at(-1), /Ticker.*6\. Symbol/);
+  assert.equal(flow.closed, 0);
+
+  flow.render().choice('button', 'Ticker').onPress();
+  flow.render().choice('radio', '7. Alternate symbol').onPress();
+  assert.equal(flow.render().group, undefined);
+  assert.match(flow.focus.at(-1), /Ticker.*7\. Alternate symbol/);
+
+  flow.render().back();
+  assert.match(flow.render().text(), /selected CSV and column mappings.*will be lost/);
+  assert.equal(flow.focus.at(-1), 'Keep editing');
+  flow.render().button('Keep editing').onPress();
+  assert.match(flow.render().text(), /holdings\.csv/);
+  assert.equal(flow.focus.at(-1), 'Match CSV columns');
+  flow.render().button('Review import').onPress();
+  assert.equal(flow.requests[0].accountId, '1');
+  assert.equal(flow.requests[0].rows[0].ticker, 'NEW');
+  await flow.finish();
+});
+
+test('canceling discard preserves review and the pending import blocks dismissal or a duplicate submit', async () => {
+  const flow = workflow();
+  await flow.file();
+  const mapping = flow.render();
+  mapping.button('Review import').onPress();
+  mapping.back();
+  mapping.close();
+  assert.equal(flow.closed, 0);
+  assert.equal(flow.render().button('Keep editing'), undefined);
+  await flow.finish();
+
+  flow.render().close();
+  assert.equal(flow.render().button('Add 1 holding'), undefined);
+  flow.render().back();
+  const review = flow.render();
+  assert.equal(flow.focus.at(-1), 'Review holdings');
+  review.button('Add 1 holding').onPress();
+  review.button('Add 1 holding').onPress();
+  review.back();
+  review.close();
+  assert.equal(flow.closed, 0);
+  assert.equal(flow.requests.length, 2);
+  assert.equal(flow.requests[1].approval.requestId, 'receipt');
+  await flow.finish(1);
+  assert.deepEqual(flow.imported, [[1, 'USD']]);
+  flow.render().button('Done').onPress();
+  assert.equal(flow.closed, 1);
+});
+
+test('native back dismisses an expanded choice and discards a file only on confirmation', async () => {
+  const empty = workflow('android');
+  empty.render().back();
+  assert.equal(empty.closed, 1);
+
+  const flow = workflow('android');
+  await flow.file();
+  flow.render().choice('button', 'Ticker').onPress();
+  flow.render().back();
+  assert.equal(flow.render().group, undefined);
+  assert.match(flow.focus.at(-1), /Ticker.*6\. Symbol/);
+  flow.render().back();
+  flow.render().button('Discard import').onPress();
+  assert.equal(flow.closed, 1);
+});

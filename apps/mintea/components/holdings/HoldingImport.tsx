@@ -14,12 +14,14 @@ import { SceneModal } from '../SceneModal';
 import { pickCsvFile } from '../../lib/pickCsvFile';
 import { saveTextFile } from '../../lib/saveFile';
 import { useTheme } from '../../lib/theme';
+import { useInlineFocus } from '../../lib/useInlineFocus';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Button, Card, ErrorNotice, ModalHeader } from '../ui';
 
 type Source = ReturnType<typeof parseCsvFile> & { name: string };
 type Reviewed = { accountId: string; currency: string; result: HoldingImportReview; requestId: string };
 type Action = 'file' | 'template' | 'preview' | 'confirm';
+type Chooser = 'account' | HoldingImportField;
 const body = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const label = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 const heading = 'text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50';
@@ -29,11 +31,16 @@ const statusLabels: Record<HoldingImportStatus, string> = {
   file_match: 'Conflicting holdings in the file', repeated: 'Repeated row in the file',
 };
 
-function Mapping({ source, mapping, disabled, onChange }: {
-  source: Source; mapping: HoldingImportMapping; disabled: boolean; onChange: (next: HoldingImportMapping) => void;
+function Mapping({ source, mapping, open, disabled, openerRef, onToggle, onChange }: {
+  source: Source;
+  mapping: HoldingImportMapping;
+  open: HoldingImportField | null;
+  disabled: boolean;
+  openerRef: (field: HoldingImportField) => (node: View | null) => void;
+  onToggle: (field: HoldingImportField) => void;
+  onChange: (next: HoldingImportMapping) => void;
 }) {
   const { colors } = useTheme();
-  const [open, setOpen] = useState<HoldingImportField | null>(null);
   const header = source.grid[0] ?? [];
   const sample = source.grid[1] ?? [];
   const column = (index: number) => header[index]?.trim() ? `${index + 1}. ${header[index]!.trim()}` : `Column ${index + 1}`;
@@ -42,15 +49,14 @@ function Mapping({ source, mapping, disabled, onChange }: {
     if (index === undefined) delete next[key];
     else next[key] = index;
     onChange(next);
-    setOpen(null);
   }
   return (
     <View className="gap-2">
       {HOLDING_IMPORT_FIELDS.map((field) => (
         <View key={field.key} className="rounded-xl border border-ink-200 dark:border-ink-700">
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded: open === field.key, disabled }}
+          <Pressable ref={openerRef(field.key)} accessibilityRole="button" accessibilityState={{ expanded: open === field.key, disabled }}
             aria-expanded={open === field.key} disabled={disabled}
-            onPress={() => setOpen(open === field.key ? null : field.key)}
+            onPress={() => onToggle(field.key)}
             className={`min-h-12 flex-row flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 ${focus} hover:bg-ink-50 dark:hover:bg-ink-800`}>
             <Text className={label}>{field.label}{field.required ? '' : ' (optional)'}</Text>
             <View className="min-w-[110px] flex-row items-center justify-end gap-2">
@@ -115,7 +121,8 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   onImported: (count: number, currency: string) => void;
 }) {
   const [accountId, setAccountId] = useState(initialAccount);
-  const [pickingAccount, setPickingAccount] = useState(false);
+  const [chooser, setChooser] = useState<Chooser | null>(null);
+  const [discardAsked, setDiscardAsked] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
   const [mapping, setMapping] = useState<HoldingImportMapping>({});
   const [review, setReview] = useState<Reviewed | null>(null);
@@ -127,6 +134,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   const action = useRef<Action | null>(null);
   const scroll = useRef<ScrollView>(null);
   const stageHeading = useRef<Text>(null);
+  const navigation = useInlineFocus<Chooser | 'keep'>();
   const current = accounts.find(({ id }) => id === accountId);
   const currency = current?.currency;
   const prepared = useMemo(() => source && currency ? prepareHoldingImport(source, mapping, currency, today) : null,
@@ -139,7 +147,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   const stage = completed !== null ? 'done' : confirmed ? 'review' : source ? 'mapping' : 'account';
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || discardAsked) return;
     const frame = requestAnimationFrame(() => {
       const title = stageHeading.current;
       if (!title) return;
@@ -147,23 +155,38 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
       else AccessibilityInfo.sendAccessibilityEvent(title, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [stage, visible]);
+  }, [discardAsked, stage, visible]);
 
-  function back() {
+  function clearReview() {
     setReview(null);
     setError(null);
     setNotice(null);
   }
 
-  useEffect(() => {
-    if (!visible || Platform.OS !== 'web') return;
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !action.current) close(); };
-    window.addEventListener('keydown', escape);
-    return () => window.removeEventListener('keydown', escape);
-  }, [close, visible]);
+  function dismissChooser() {
+    if (!chooser) return;
+    navigation.request(chooser);
+    setChooser(null);
+  }
+
+  function toggleChooser(next: Chooser) {
+    if (action.current) return;
+    if (chooser === next) dismissChooser();
+    else setChooser(next);
+  }
+
+  function requestClose() {
+    if (!visible || action.current) return;
+    if (discardAsked) setDiscardAsked(false);
+    else if (chooser) dismissChooser();
+    else if (source && completed === null) {
+      navigation.request('keep');
+      setDiscardAsked(true);
+    } else close();
+  }
 
   async function run(kind: Action, operation: () => Promise<unknown>) {
-    if (!visible || action.current) return;
+    if (!visible || action.current || discardAsked) return;
     action.current = kind;
     setBusy(kind);
     setError(null);
@@ -182,11 +205,13 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
     }
     setSource({ ...parsed, name: file.name });
     setMapping(detectHoldingImportColumns(parsed.grid[0]));
-    back();
+    setChooser(null);
+    clearReview();
   }
 
   async function submit(approval?: Reviewed) {
     if (!current || !currency || !prepared || !mappingValid) return;
+    setChooser(null);
     const result = await reviewInvestmentHoldingImport(client, {
       accountId: current.id, currency, rows: prepared.rows,
       ...(approval ? { approval: { revision: approval.result.revision, requestId: approval.requestId } } : {}),
@@ -204,17 +229,26 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
 
   if (!visible) return null;
   return (
-    <SceneModal visible transparent animationType="none" onRequestClose={() => { if (!action.current) close(); }}>
+    <SceneModal visible transparent animationType="none" onRequestClose={requestClose}>
       <DialogFocusReturn fallback={opener} />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1 justify-end bg-black/45 p-2 sm:justify-center sm:p-5">
         <View accessibilityViewIsModal className="max-h-[94%] w-full max-w-3xl self-center overflow-hidden rounded-[22px] bg-ink-50 dark:bg-ink-950">
-          <ModalHeader title="Import holdings" headingLevel={2} onClose={close} closeDisabled={Boolean(busy)} />
+          <ModalHeader title={discardAsked ? 'Discard holdings import?' : 'Import holdings'} headingLevel={2}
+            onClose={requestClose} closeDisabled={Boolean(busy)} />
           <ScrollView ref={scroll} className="shrink" contentContainerClassName="gap-4 p-4 sm:p-6" keyboardShouldPersistTaps="handled">
-            {completed !== null ? (
+            {discardAsked ? (
+              <Card className="gap-3 p-4 sm:p-5">
+                <Text className={body}>Your selected CSV and column mappings for this import will be lost.</Text>
+                <View className="flex-row flex-wrap gap-2">
+                  <Button ref={navigation.target('keep')} label="Keep editing" variant="secondary" onPress={requestClose} />
+                  <Button label="Discard import" variant="danger" onPress={() => { if (visible && !action.current) close(); }} />
+                </View>
+              </Card>
+            ) : completed !== null ? (
               <Card className="gap-3 p-4 sm:p-5">
                 <Text ref={stageHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} accessibilityLiveRegion="polite" className={heading}>{completed} {completed === 1 ? 'holding' : 'holdings'} added</Text>
                 <Text className={body}>Account balances and net worth are unchanged.</Text>
-                <Button label="Done" className="self-start" onPress={close} />
+                <Button label="Done" className="self-start" disabled={Boolean(busy)} onPress={requestClose} />
               </Card>
             ) : confirmed ? (
               <>
@@ -235,7 +269,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
                 <View className="flex-row flex-wrap gap-2">
                   <Button label={readyCount ? `Add ${readyCount} ${readyCount === 1 ? 'holding' : 'holdings'}` : 'No new holdings'}
                     loading={busy === 'confirm'} disabled={Boolean(busy) || !readyCount || !mappingValid} onPress={() => void run('confirm', () => submit(confirmed))} />
-                  <Button label="Back to columns" variant="secondary" disabled={Boolean(busy)} onPress={back} />
+                  <Button label="Back to columns" variant="secondary" disabled={Boolean(busy)} onPress={clearReview} />
                 </View>
               </>
             ) : (
@@ -244,13 +278,13 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
                   <Text ref={source ? undefined : stageHeading} tabIndex={source ? undefined : -1} accessibilityRole="header" aria-level={3} className={heading}>Choose a destination</Text>
                   <Text className={body}>Import up to {MAX_HOLDING_IMPORT_ROWS} positions into one investment account you own. All prices and costs must use the account currency.</Text>
                   {!accounts.length ? <Text className={body}>No eligible investment account is available.</Text> : null}
-                  <Button label={current ? `${current.name} · ${current.currency}` : 'Choose an investment account'}
-                    variant="secondary" disabled={Boolean(busy)} className="self-start" onPress={() => setPickingAccount(!pickingAccount)} />
-                  {pickingAccount ? <View accessibilityRole="radiogroup" accessibilityLabel="Destination investment account" className="gap-1">
+                  <Button ref={navigation.target('account')} label={current ? `${current.name} · ${current.currency}` : 'Choose an investment account'}
+                    variant="secondary" disabled={Boolean(busy)} className="self-start" onPress={() => toggleChooser('account')} />
+                  {chooser === 'account' ? <View accessibilityRole="radiogroup" accessibilityLabel="Destination investment account" className="gap-1">
                     {accounts.map((account) => (
                       <Pressable key={account.id} accessibilityRole="radio" aria-checked={account.id === current?.id}
                         accessibilityState={{ checked: account.id === current?.id, disabled: Boolean(busy) }} disabled={Boolean(busy)}
-                        onPress={() => { setAccountId(account.id); setPickingAccount(false); back(); }}
+                        onPress={() => { setAccountId(account.id); dismissChooser(); clearReview(); }}
                         className={`min-h-11 justify-center rounded-lg border border-ink-200 px-3 py-2 dark:border-ink-700 ${focus}`}>
                         <Text className={label}>{account.name} · {account.currency}</Text>
                       </Pressable>
@@ -269,8 +303,9 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
                   <Card className="gap-3 p-4 sm:p-5">
                     <Text ref={stageHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>Match CSV columns</Text>
                     <Text className={body}>{source.name} · {source.grid.length - 1} {source.grid.length === 2 ? 'row' : 'rows'}</Text>
-                    <Mapping key={source.name} source={source} mapping={mapping} disabled={Boolean(busy)}
-                      onChange={(next) => { setMapping(next); back(); }} />
+                    <Mapping source={source} mapping={mapping} open={chooser === 'account' ? null : chooser} disabled={Boolean(busy)}
+                      openerRef={navigation.target} onToggle={toggleChooser}
+                      onChange={(next) => { setMapping(next); dismissChooser(); clearReview(); }} />
                     {prepared?.problem ? <Text accessibilityLiveRegion="polite" className={body}>{prepared.problem}</Text> : null}
                     {prepared?.issues.length ? (
                       <View accessibilityLiveRegion="polite" className="gap-1 rounded-xl bg-amber-50 p-3 dark:bg-amber-950">
