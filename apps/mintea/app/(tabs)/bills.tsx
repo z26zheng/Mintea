@@ -114,6 +114,7 @@ export default function Bills() {
   const { width } = useBreakpoint();
   const { fontScale } = useWindowDimensions();
   const [contentWidth, setContentWidth] = useState(0);
+  const stackHeader = (contentWidth || width) < 400 * fontScale;
   const sideBySide = contentWidth >= 1040 && fontScale <= 1.25;
   const wrapModes = (contentWidth || width) - 32 < 310 * fontScale;
   const [days, setDays] = useState<BillWindowDays>(30);
@@ -539,6 +540,13 @@ export default function Bills() {
     id === dialog.bill.id && plan?.classification === 'subscription' && !plan.cancellation_effective_date) : undefined;
   const staleCancellation = dialog?.kind === 'cancel-subscription' && canShowDialog && !recurring.isSaving &&
     (!latestCancellation || latestCancellation.plan?.updated_at !== dialog.bill.plan?.updated_at || latestCancellation.payeeKey !== dialog.bill.payeeKey);
+  const refresh = (
+    <Pressable accessibilityRole="button" accessibilityLabel="Refresh bills" disabled={recurring.isRefreshing}
+      onPress={() => void recurring.refetch()}
+      className={`h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-white hover:bg-ink-100 disabled:opacity-50 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS}`}>
+      <DecorativeIcon name="refresh" size={18} color={colors.accent} />
+    </Pressable>
+  );
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
@@ -552,23 +560,22 @@ export default function Bills() {
       >
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-5 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
           onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
-          <View className="flex-row flex-wrap items-center justify-between gap-3">
-            <Text accessibilityRole="header" className="min-w-0 max-w-full shrink text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
-              {width < 1024 ? 'Bills' : 'Bills & subscriptions'}
-            </Text>
+          <View className={stackHeader ? 'gap-2' : 'flex-row flex-wrap items-center justify-between gap-3'}>
+            <View className={stackHeader ? 'flex-row items-center justify-between gap-3' : 'min-w-0 max-w-full shrink'}>
+              <Text accessibilityRole="header" className="min-w-0 max-w-full shrink text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+                {width < 1024 ? 'Bills' : 'Bills & subscriptions'}
+              </Text>
+              {stackHeader ? refresh : null}
+            </View>
             <View className="max-w-full flex-row flex-wrap items-center gap-2">
               <FamilyBillSchedules focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
               <Pressable ref={addTrigger} accessibilityRole="button" accessibilityLabel={addLabel} onPress={addBill}
                 disabled={!data || recurring.isError || recurring.isSaving || calendarPhase === 'saving'}
-                className={`min-h-11 shrink flex-row items-center justify-center gap-1.5 rounded-xl bg-[#0A4937] px-3 hover:bg-mint-800 disabled:opacity-50 ${FOCUS}`}>
+                className={`min-h-11 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-xl bg-[#0A4937] px-3 hover:bg-mint-800 disabled:opacity-50 ${FOCUS}`}>
                 <DecorativeIcon name="add" size={19} color="#fff" />
-                <Text className="min-w-0 shrink text-sm font-semibold text-white">{addLabel}</Text>
+                <Text className="min-w-0 shrink text-center text-sm font-semibold text-white web:[overflow-wrap:anywhere]">{addLabel}</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel="Refresh bills" disabled={recurring.isRefreshing}
-                onPress={() => void recurring.refetch()}
-                className={`h-11 w-11 items-center justify-center rounded-xl border border-ink-200 bg-white hover:bg-ink-100 disabled:opacity-50 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS}`}>
-                <DecorativeIcon name="refresh" size={18} color={colors.accent} />
-              </Pressable>
+              {!stackHeader ? refresh : null}
             </View>
           </View>
 
@@ -741,12 +748,13 @@ export default function Bills() {
                               </Text>
                               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                                 {days < 30 && data.upcoming.length ? 'There are payments later in the next 30 days.'
-                                  : 'Set up a schedule or browse dates on the calendar.'}
+                                  : showCalendar ? 'Payments with a due date in this period appear here.'
+                                    : 'Set up a schedule or browse dates on the calendar.'}
                               </Text>
                               <View className="flex-row flex-wrap gap-2">
                                 {days < 30 && data.upcoming.length ? <Button label="See the next 30 days" variant="secondary" onPress={() => setDays(30)} />
                                   : <Button label="Add a bill" onPress={addBill} disabled={recurring.isSaving} />}
-                                <Button label="Open calendar" variant="ghost" onPress={() => setMode('calendar')} />
+                                {!showCalendar ? <Button label="Open calendar" variant="ghost" onPress={() => setMode('calendar')} /> : null}
                               </View>
                             </Card>
                           ) : null}

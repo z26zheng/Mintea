@@ -18,7 +18,8 @@ const plan = { id: 'phone', name: 'Phone', state: 'tracked', classification: 'bi
   anchor_date: '2026-12-23', account_id: null, currency: 'USD', updated_at: 'revision' };
 const bill = { id: plan.id, name: plan.name, plan, accountId: '', currency: 'USD' };
 
-function workspace({ historyStatus = 'checking', bills = [], events = [], initialFocus = true, canSaveFiles = false } = {}) {
+function workspace({ historyStatus = 'checking', bills = [], events = [], initialFocus = true, canSaveFiles = false,
+  width = 393, fontScale = 1, platform = 'android' } = {}) {
   const slots = [];
   const data = { today, defaultCurrency: 'USD', bills, events, tracked: bills, upcoming: events, accounts: [],
     overdue: [], overdueEstimates: [], suggestions: [], hidden: [] };
@@ -55,12 +56,12 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     react,
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { ...elements('Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View'),
-      Platform: { OS: 'android' }, useWindowDimensions: () => ({ fontScale: 1 }) },
+      Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }) },
     '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
     'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => ({}), useRouter: () => ({}) },
     'react-native-safe-area-context': elements('SafeAreaView'),
     '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false },
-    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 393 }) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ width }) },
     '../../lib/billEstimateReview': {},
     '../../lib/recurringBills': { useRecurringBills: () => result },
     '../../lib/saveFile': { canSaveFiles },
@@ -93,25 +94,61 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
       cursor = 0;
       effects = [];
       const nodes = [];
-      function visit(value) {
-        if (Array.isArray(value)) return value.flatMap(visit);
+      function visit(value, parent = null) {
+        if (Array.isArray(value)) return value.flatMap((child) => visit(child, parent));
         if (typeof value === 'string') return [value];
         if (!value?.props) return [];
-        if (typeof value.type === 'function') return visit(value.type(value.props));
-        nodes.push(value);
-        return visit(value.props.children);
+        if (typeof value.type === 'function') return visit(value.type(value.props), parent);
+        nodes.push({ ...value, parent });
+        return visit(value.props.children, value.props);
       }
       const text = visit(exports.default()).join(' ');
       effects.forEach((effect) => effect());
+      const find = (type, label) => nodes.find((item) => item.type === type &&
+        (label === undefined || label === (item.props.label ?? item.props.accessibilityLabel ?? item.props.children)));
       return {
         text,
         all: (type) => nodes.filter((item) => item.type === type).map(({ props }) => props),
-        find: (type, label) => nodes.find((item) => item.type === type &&
-          (label === undefined || label === (item.props.label ?? item.props.accessibilityLabel ?? item.props.children)))?.props,
+        find: (type, label) => find(type, label)?.props,
+        parent: (type, label) => find(type, label)?.parent,
       };
     },
   };
 }
+
+test('the narrow Bills header places refresh with the title and preserves the labeled actions', () => {
+  for (const [width, fontScale] of [[320, 1], [560, 1.8]]) {
+    const ui = workspace({ platform: 'web', width, fontScale, historyStatus: 'ready' });
+    ui.render().find('Pressable', 'Subscriptions').onPress();
+    const page = ui.render();
+    assert.equal(page.parent('Pressable', 'Refresh bills'), page.parent('Text', 'Bills'));
+    assert.equal(page.parent('Pressable', 'Add subscription'), page.parent('FamilyBillSchedules'));
+    assert.notEqual(page.parent('Pressable', 'Refresh bills'), page.parent('FamilyBillSchedules'));
+    const refresh = page.find('Pressable', 'Refresh bills');
+    assert.match(refresh.className, /\bh-11\b.*\bw-11\b/);
+    assert.match(page.find('Pressable', 'Add subscription').className, /\bmin-h-11\b/);
+    refresh.onPress();
+    assert.equal(ui.retries, 1);
+  }
+});
+
+test('Upcoming offers one calendar action in both the compact and side-by-side empty states', () => {
+  for (const [width, contentWidth] of [[320, 320], [1440, 1120]]) {
+    const ui = workspace({ platform: 'web', width, historyStatus: 'ready' });
+    ui.render().all('View').find(({ onLayout }) => onLayout).onLayout({ nativeEvent: { layout: { width: contentWidth } } });
+    const page = ui.render();
+    const inlineCalendar = contentWidth >= 1040;
+    assert.equal(Boolean(page.find('BillCalendar')), inlineCalendar);
+    assert.equal(page.all('Button').filter(({ label }) => label === 'Open calendar').length, 1);
+    if (inlineCalendar) {
+      assert.match(page.text, /Payments with a due date in this period appear here/);
+      assert.equal(page.parent('Pressable', 'Refresh bills'), page.parent('Pressable', 'Add bill'));
+    } else assert.match(page.text, /browse dates on the calendar/);
+    assert.ok(page.find('Button', 'Add a bill'));
+    page.find('Button', 'Open calendar').onPress();
+    assert.equal(ui.render().find('Pressable', 'Calendar').accessibilityState.selected, true);
+  }
+});
 
 test('Calendar with unverified history shows one accessible status and keeps date actions usable', () => {
   const ui = workspace();
