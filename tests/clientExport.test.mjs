@@ -42,6 +42,26 @@ test('a cached Expo transform cannot silently reuse another project, key, push m
   ]) assert.notEqual(cacheVersion(different), version);
 });
 
+test('only the production EAS profile requires the production Supabase target at Metro startup', () => {
+  const store = (env) => cacheVersion({ ...env, EAS_BUILD_PROFILE: 'production' });
+  assert.throws(() => store({}), /both public client values for production/);
+  assert.throws(() => store({ EXPO_PUBLIC_SUPABASE_URL: production.EXPO_PUBLIC_SUPABASE_URL }), /both public client values for production/);
+  for (const url of [local.EXPO_PUBLIC_SUPABASE_URL, hosted.EXPO_PUBLIC_SUPABASE_URL,
+    production.EXPO_PUBLIC_SUPABASE_URL.replace('https:', 'http:'), `${production.EXPO_PUBLIC_SUPABASE_URL}/auth/v1`]) {
+    assert.throws(() => store({ ...production, EXPO_PUBLIC_SUPABASE_URL: url }), /HTTPS root/);
+  }
+  for (const disabled of ['1', 'TRUE']) {
+    assert.throws(() => store({ ...production, EXPO_NO_CLIENT_ENV_VARS: disabled }), /Enable Expo public client values/);
+  }
+  assert.doesNotThrow(() => store(production));
+  assert.doesNotThrow(() => store({ ...production, EXPO_NO_CLIENT_ENV_VARS: 'false' }));
+  assert.doesNotThrow(() => cacheVersion({ EXPO_NO_CLIENT_ENV_VARS: '1' }));
+  for (const profile of ['development', 'preview', 'simulator']) {
+    const build = (env) => cacheVersion({ ...env, EAS_BUILD_PROFILE: profile });
+    for (const env of [{}, local, hosted]) assert.doesNotThrow(() => build(env));
+  }
+});
+
 test('the export check inspects referenced web and Hermes entries, ignoring stale neighbor files', () => {
   const folder = mkdtempSync(join(tmpdir(), 'mintea-bundles-'));
   const contents = (env) => Buffer.from(Object.values(env).join('\0'));
@@ -219,13 +239,15 @@ test('Metro and production reject privileged, wrong-project and personal keys be
     encode({ alg: 'HS256', typ: 'JWT' }), encode({ role, ref }), encode('test-placeholder'),
   ].join('.');
   const withKey = (key) => ({ ...production, EXPO_PUBLIC_SUPABASE_ANON_KEY: key });
+  const productionMetro = (env) => cacheVersion({ ...env, EAS_BUILD_PROFILE: 'production' });
   for (const value of [withKey(legacy('anon')), production]) {
     assert.doesNotThrow(() => checkProductionClientTarget(value));
     assert.doesNotThrow(() => cacheVersion(value));
+    assert.doesNotThrow(() => productionMetro(value));
   }
   for (const key of [legacy('service_role'), legacy('authenticated'), legacy('anon', 'elsewhere'),
     'invalid.private.fixture', 'sb_secret_fixture', 'private-value', 'sb_publishable_']) {
-    for (const check of [checkProductionClientTarget, cacheVersion]) {
+    for (const check of [checkProductionClientTarget, cacheVersion, productionMetro]) {
       assert.throws(() => check(withKey(key)), (error) =>
         /publishable key/.test(error.message) && !error.message.includes(key));
     }

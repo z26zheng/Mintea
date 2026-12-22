@@ -11,10 +11,17 @@ const { createHash } = require('node:crypto');
 const { getDefaultConfig } = require('expo/metro-config');
 const { withNativeWind } = require('nativewind/metro');
 
-const { assertPublicClient } = require('../../scripts/public-client.cjs');
+const { assertPublicClient, checkProductionClientTarget } = require('../../scripts/public-client.cjs');
 
 // Guard the source before Metro transforms any route on web, iOS or Android.
-assertPublicClient(process.env);
+if (process.env.EAS_BUILD_PROFILE === 'production') {
+  if (/^(1|true)$/i.test(process.env.EXPO_NO_CLIENT_ENV_VARS ?? '')) {
+    throw new Error('Enable Expo public client values for production EAS builds.');
+  }
+  checkProductionClientTarget(process.env);
+} else {
+  assertPublicClient(process.env);
+}
 const config = getDefaultConfig(__dirname);
 
 // Expo inlines the public client values during transformation. Switching

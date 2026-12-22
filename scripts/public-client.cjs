@@ -1,5 +1,18 @@
 // This is an export safety check. Authentication and JWT signature validation
 // remain the responsibility of Supabase. Never echo a rejected value.
+const productionSupabase = require('./production-supabase.json');
+
+function checkProductionClientTarget(env) {
+  const { EXPO_PUBLIC_SUPABASE_URL: url, EXPO_PUBLIC_SUPABASE_ANON_KEY: key } = env;
+  if (!url || !key?.trim() || key !== key.trim()) throw new Error('Supply both public client values for production.');
+
+  const target = `https://${productionSupabase.projectRef}.supabase.co`;
+  if (url !== target && url !== `${target}/`) {
+    throw new Error('The production client URL must be the HTTPS root of the Supabase project targeted for deployment.');
+  }
+  assertPublicClient(env, productionSupabase.projectRef);
+}
+
 function assertPublicClient(env, requiredProject) {
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -31,4 +44,4 @@ function assertPublicClient(env, requiredProject) {
   throw new Error('Only a Supabase publishable key or the project’s legacy anon key may be bundled in Mintea.');
 }
 
-module.exports = { assertPublicClient };
+module.exports = { assertPublicClient, checkProductionClientTarget };

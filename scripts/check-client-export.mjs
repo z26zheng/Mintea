@@ -3,19 +3,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assertPublicClient } from './public-client.cjs';
-import productionSupabase from './production-supabase.json' with { type: 'json' };
+import { assertPublicClient, checkProductionClientTarget } from './public-client.cjs';
 
-export function checkProductionClientTarget(env) {
-  const { EXPO_PUBLIC_SUPABASE_URL: url, EXPO_PUBLIC_SUPABASE_ANON_KEY: key } = env;
-  if (!url || !key?.trim() || key !== key.trim()) throw new Error('Supply both public client values for production.');
-
-  const target = `https://${productionSupabase.projectRef}.supabase.co`;
-  if (url !== target && url !== `${target}/`) {
-    throw new Error('The production client URL must be the HTTPS root of the Supabase project targeted for deployment.');
-  }
-  assertPublicClient(env, productionSupabase.projectRef);
-}
+export { checkProductionClientTarget };
 
 export function checkClientExport(platform, directory, env) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
