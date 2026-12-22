@@ -43,7 +43,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
   for (const status of [404, 500, 503]) {
     assert.equal(await ready(env, async () => new Response(null, { status })), false);
   }
-  for (const prior of ['old', '20261222130000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+  for (const prior of ['old', '20261222130000@' + revision, '20261222132000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -254,9 +254,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         // Legacy writes can resume at the compatibility cutover. Later
         // contracts still require the exact deployment revision to publish.
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
-        // Only the final migration of each coordinated release may advance
-        // the contract. The Undo RPCs must leave the service contract in place.
-        const expected = step >= '20261222130000' ? '20261222130000'
+        // Installing the RPCs alone leaves the services contract in place.
+        // Their cutover remains an incomplete upgrade until MFA is in place.
+        const expected = step >= '20261222132000' ? '20261222132000'
+          : step >= '20261222130000' ? '20261222130000'
           : step > '20261221057000' ? '20261221057000' : step;
         assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: expected }]);
         return;

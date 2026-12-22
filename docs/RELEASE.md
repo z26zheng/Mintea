@@ -105,8 +105,10 @@ integration can start a production build before GitHub Actions finishes.
    adds a private ten-minute Undo for qualifying manual transactions. The
    [next cutover](../supabase/migrations/20261222132000_manual_transaction_undo_release.sql)
    checks all three RPCs, advances the contract to `20261222132000` and
-   clears any previous worker revision. Apply the complete sequence before
-   deploying the new workers.
+   clears any previous worker revision. The [MFA policy](../supabase/migrations/20261222133000_manual_transaction_undo_mfa.sql)
+   adds the restrictive authentication check to the private Undo table
+   and advances the contract to `20261222133000`. Apply the complete
+   sequence before deploying the new workers.
 5. The job verifies that the exact schema is present and the guard is gone.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
@@ -118,7 +120,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261222132000@<full commit SHA>` for the exact build.
+   result must equal `20261222133000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -129,8 +131,10 @@ integration can start a production build before GitHub Actions finishes.
 ## Rehearsal and verification
 
 The everyday controls build extended the populated PostgreSQL 17 environment
-to 193 migrations. The final cutover kept all nine accounts, 303 transactions
-and seven memberships. PostgREST rejected another household’s requests and
+to 193 migrations. The first Undo cutover kept all nine accounts, 303 transactions
+and seven memberships. After adding test accounts, the 194th migration
+kept 14 accounts, 304 transactions and seven memberships. PostgREST
+rejected another household’s requests and
 an unrelated removal ID. Two simultaneous sends and two Undo requests
 restored one original private entry. The release tests also check that a
 previous service version with a matching Git SHA cannot promote the client.

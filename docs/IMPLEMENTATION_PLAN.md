@@ -28,8 +28,8 @@ leave the session, recover access, enter a balance and fix a mistake.
 Requests, recovery links and drafts belong to the original reader. If a
 save response is lost, check the original operation before offering a new one.
 
-The release gate requires schema contract `20261222132000` and the matching
-published Edge revision. The populated isolated run reached 193 migrations. Hosted
+The release gate requires schema contract `20261222133000` and the matching
+published Edge revision. The populated isolated run reached 194 migrations. Hosted
 verification, provider connections and signed store review remain pending.
 [Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 
