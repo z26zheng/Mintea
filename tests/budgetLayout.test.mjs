@@ -719,7 +719,10 @@ test('native statement review never turns an invalid planned payment into a blan
   const writes = [];
   const card = { id: 'card', household_id: 'home', currency: 'USD', type: 'credit', is_asset: false, name: 'Credit card' };
   const cash = { ...card, id: 'cash', type: 'depository', is_asset: true, name: 'Checking' };
-  const data = { profile: { id: 'viewer', household_id: 'home' }, accounts: [card, cash], plans: { plans: [] } };
+  const data = { profile: { id: 'viewer', household_id: 'home', timezone: 'America/Los_Angeles' }, accounts: [card, cash], plans: { plans: [] } };
+  let profile = { isSuccess: false, isFetchedAfterMount: false };
+  let instant = '2027-01-01T03:00:00Z';
+  const scopedReads = [];
   let view;
   view = budgetView('statement', {
     'react-native': { Text: pass, View: pass, ScrollView: pass, Platform: { OS: 'ios' }, Pressable: ({ children, onPress, accessibilityLabel }) => {
@@ -728,7 +731,10 @@ test('native statement review never turns an invalid planned payment into a blan
     } },
     'expo-router': { useLocalSearchParams: () => ({ id: 'card' }), useRouter: () => ({}) },
     '@tanstack/react-query': {
-      useQueryClient: () => ({}), useQuery: ({ queryKey: [key] }) => ({ data: data[key], isFetchedAfterMount: true }),
+      useQueryClient: () => ({}), useQuery: ({ queryKey: [key], enabled }) => {
+        if (key === 'plans') scopedReads.push(enabled);
+        return { data: data[key], isFetchedAfterMount: true, ...(key === 'profile' ? profile : {}) };
+      },
       useMutation: ({ mutationFn }) => ({ mutate: mutationFn, reset() {} }),
     },
     '@mintea/core': {
@@ -740,7 +746,7 @@ test('native statement review never turns an invalid planned payment into a blan
     '../../lib/auth': { useClient: () => ({}), useAuth: () => ({ session: { user: { id: 'viewer' } } }) },
     '../../lib/formKeyboard': frenchKeyboard,
     '../../lib/useDismiss': { useDismiss: () => empty },
-    '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
+    '../../lib/useReportingDate': { useReportingDate: (zone) => toIsoDateInTimeZone(new Date(instant), zone) },
     '../../components/BillDateInput': { BillDateInput: (props) => { view.fields.set(props.label, props); return null; } },
     '../../components/RequireAuth': { RequireAuth: pass },
     '../../components/ui': {
@@ -751,7 +757,21 @@ test('native statement review never turns an invalid planned payment into a blan
     },
   }, 'default', '../apps/mintea/app/account/');
   view.render({});
+  assert.equal(view.buttons.has('Plan a statement'), false);
+  assert.equal(scopedReads.at(-1), false);
+  profile = { isSuccess: true, isFetchedAfterMount: true };
+  view.render({});
   view.buttons.get('Plan a statement').onPress();
+  view.render({});
+  assert.equal(view.fields.get('Statement date').value, '2026-12-31');
+  instant = '2027-01-01T09:00:00Z';
+  view.render({});
+  assert.equal(view.fields.get('Statement date').value, '2027-01-01');
+  profile = { isSuccess: false, isFetchedAfterMount: true, isError: true };
+  view.render({});
+  assert.equal(view.fields.has('Statement date'), false);
+  assert.equal(scopedReads.at(-1), false);
+  profile = { isSuccess: true, isFetchedAfterMount: true };
   view.render({});
   view.fields.get('Payment due date').onChange('2027-01-07');
   view.fields.get('Statement balance (USD)').onChangeText('250,00');
@@ -769,8 +789,16 @@ test('native statement review never turns an invalid planned payment into a blan
   view.render({});
   view.buttons.get('Review payment').onPress();
   assert.match(view.render({}), /Review planned payment.*\$40\.82/);
+  instant = '2027-01-02T09:00:00Z';
+  view.render({});
   view.buttons.get('Save statement plan').onPress();
-  assert.deepEqual(writes, [['home', { cardId: 'card', currency: 'USD', paymentAccountId: 'cash', statementDate: '2026-12-21',
+  assert.deepEqual(writes, [], 'a review prepared on the previous household day cannot save');
+  view.buttons.get('Back').onPress();
+  view.render({});
+  view.buttons.get('Review payment').onPress();
+  view.render({});
+  view.buttons.get('Save statement plan').onPress();
+  assert.deepEqual(writes, [['home', { cardId: 'card', currency: 'USD', paymentAccountId: 'cash', statementDate: '2027-01-02',
     dueDate: '2027-01-07', statementCents: 25000, minimumCents: 2000, plannedCents: 4082 }]]);
 });
 

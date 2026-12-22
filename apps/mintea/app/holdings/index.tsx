@@ -1,5 +1,5 @@
 import { useReportingDate } from '../../lib/useReportingDate';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -89,12 +89,27 @@ function Holdings() {
     queryFn: () => fetchProfile(client),
     enabled: !!user,
     staleTime: 5 * 60 * 1000,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
   });
   const household = profile.data?.id === user ? profile.data?.household_id : undefined;
+  const timezone = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPaused && household ? profile.data.timezone : undefined;
+  const observedDay = useReportingDate(timezone ?? 'UTC');
+  const today = timezone ? observedDay : '';
+  // Retain an in-progress dialog through a failed refresh, but keep it hidden
+  // until a current calendar is available for the original viewer and household.
+  const lastCalendar = useRef<{ user: string; household: string; today: string } | null>(null);
+  useLayoutEffect(() => {
+    if (today && user && household) lastCalendar.current = { user, household, today };
+  }, [household, today, user]);
+  const previous = lastCalendar.current;
+  const dialogDay = today || (previous && previous.user === user && previous.household === household ? previous.today : '');
+  const calendarUnavailable = profile.isPaused || profile.isError || (!timezone && profile.isFetchedAfterMount && !profile.isFetching);
   const accountsQuery = useQuery({
     queryKey: [...queryKeys.accounts, 'holdings-scope', user, household],
     queryFn: () => fetchInvestmentAccounts(client, household!),
-    enabled: !!household,
+    enabled: Boolean(timezone && household),
     staleTime: 0,
     refetchOnWindowFocus: 'always',
     refetchInterval: focused ? 60_000 : false,
@@ -104,13 +119,13 @@ function Holdings() {
     setVerifiedHousehold(null);
     setFocused(true);
     let active = true;
-    if (household) {
+    if (household && timezone) {
       void refetchAccounts().then(() => {
         if (active) setVerifiedHousehold(household);
       });
     }
     return () => { active = false; setFocused(false); };
-  }, [household, refetchAccounts]));
+  }, [household, refetchAccounts, timezone]));
 
   const accounts = useMemo(() => accountsQuery.data ?? [], [accountsQuery.data]);
   const selectedId = chosenAccount === undefined ? routeAccount : chosenAccount;
@@ -118,7 +133,7 @@ function Holdings() {
   const scopedAccounts = useMemo(() => selectedId ? accounts.filter(({ id }) => id === selectedId) : accounts, [accounts, selectedId]);
   const scope = useMemo(() => accounts.map((account) => account.id).sort().join(','), [accounts]);
   const holdingsPrefix = ['holdings', user, household] as const;
-  const verified = !!household && verifiedHousehold === household;
+  const verified = Boolean(timezone && household && verifiedHousehold === household);
   const holdingsQuery = useQuery({
     queryKey: [...holdingsPrefix, scope],
     queryFn: () => fetchInvestmentHoldings(client),
@@ -144,7 +159,6 @@ function Holdings() {
   const importAccounts = owners.filter((account) => !account.merged_into_account_id);
   const addAccounts = owners.filter((account) => account.currency === currency);
   const firstAddAccount = addAccounts[0];
-  const today = useReportingDate(profile.data?.timezone ?? 'UTC');
   const loading = profile.isPending || (!verified && !accountsQuery.isError) || (scopedAccounts.length > 0 && holdingsQuery.isPending);
   const loadError = profile.error ?? accountsQuery.error ?? (scopedAccounts.length > 0 ? holdingsQuery.error : null);
   useEffect(() => {
@@ -162,7 +176,7 @@ function Holdings() {
     let portfolio: Portfolio | null = null;
     let exposure: Exposure | null = null;
     let valuationError: string | null = null;
-    if (loading || loadError || !scopedAccounts.length) return { portfolio, exposure, valuationError };
+    if (!today || loading || loadError || !scopedAccounts.length) return { portfolio, exposure, valuationError };
     try {
       portfolio = summarizeInvestmentHoldings(scopedAccounts, scopedHoldings, currency, today);
       if (compare && portfolio.positions.length > 0) exposure = summarizeHoldingExposure(scopedAccounts, portfolio.positions, scopedHoldings, currency, today);
@@ -225,7 +239,7 @@ function Holdings() {
   }
 
   const editorAccounts = editor?.existing ? owners : addAccounts;
-  const dialogsVerified = focused && mfaStatus === 'ready' && !loadError && !loading && !accountsQuery.isPaused && !holdingsQuery.isPaused;
+  const dialogsVerified = Boolean(today) && focused && mfaStatus === 'ready' && !loadError && !loading && !accountsQuery.isPaused && !holdingsQuery.isPaused;
   const editedAccountVisible = editor && editorAccounts.some((account) => account.id === editor.accountId);
   const historyHolding = scopedHoldings.find((row) => row.id === historyOpened?.id && row.currency === currency);
   const history = retainedReview(historyOpened, dialogsVerified, historyHolding);
@@ -302,7 +316,7 @@ function Holdings() {
                 <Text className={muted}>{selectedAccount?.name ?? 'Portfolio and holdings'}</Text>
               </View>
             </View>
-            {!loadError && !loading && !accountUnavailable && accounts.length > 0 ? (
+            {today && !loadError && !loading && !accountUnavailable && accounts.length > 0 ? (
               <View className="flex-row flex-wrap items-center gap-2">
                 <IconButton name="refresh-outline" label="Refresh holdings and account balances"
                   onPress={() => { void refetchAccounts().then(() => Promise.all([
@@ -314,13 +328,15 @@ function Holdings() {
             ) : null}
           </View>
           {notice ? <Text accessibilityLiveRegion="polite" className="text-sm text-mint-700 dark:text-mint-300">{notice}</Text> : null}
-          {loadError ? (
+          {calendarUnavailable ? (
+            <ErrorNotice message={profile.isPaused ? 'Reconnect to check the household calendar.' : 'Could not verify the household calendar.'}
+              onRetry={() => void profile.refetch()} />
+          ) : loadError ? (
             <ErrorNotice message="Holdings couldn’t load. Check your connection and try again." onRetry={() => {
-              if (profile.isError) void profile.refetch();
-              else if (accountsQuery.isError) void refetchAccounts();
+              if (accountsQuery.isError) void refetchAccounts();
               else void holdingsQuery.refetch();
             }} />
-          ) : loading ? (
+          ) : loading || !today ? (
             <View className="gap-4"><Skeleton className="h-44" rounded="2xl" /><Skeleton className="h-56" rounded="2xl" /></View>
           ) : accountUnavailable ? (
             <Card>
@@ -454,32 +470,32 @@ function Holdings() {
           if (pickingAccount === 'return') setReturnOpened(account);
           else pickAccount(account.id);
         }} />
-      {accountReturn && user ? (
+      {dialogDay && accountReturn && user ? (
         <InvestmentReturn key={accountReturn.record.id} client={client} viewer={user} account={accountReturn.record}
-          today={today} visible={accountReturn.visible} close={() => setReturnOpened(null)} />
+          today={dialogDay} visible={accountReturn.visible} close={() => setReturnOpened(null)} />
       ) : null}
-      {salesOpened && salesOpened.owner === user && salesOpened.household === household ? (
+      {dialogDay && salesOpened && salesOpened.owner === user && salesOpened.household === household ? (
         <RecordedInvestmentSales key={`${salesOpened.owner}:${salesOpened.household}`} client={client}
           userId={salesOpened.owner} householdId={salesOpened.household}
           accounts={salesAccounts}
           positions={holdingsQuery.data ?? []} positionsReady={holdingsQuery.isSuccess && holdingsQuery.fetchStatus === 'idle'}
-          selectedId={salesOpened.accountId} today={today} visible={dialogsVerified}
+          selectedId={salesOpened.accountId} today={dialogDay} visible={dialogsVerified}
           close={() => setSalesOpened(null)} refreshAccounts={refetchAccounts} opener={salesButton} />
       ) : null}
-      {history ? (<>
+      {dialogDay && history ? (<>
         <DialogFocusReturn />
         <HoldingPriceHistory key={history.record.id} client={client} holding={history.record} visible={history.visible}
-          cacheKey={[...holdingsPrefix, 'prices', scope, history.record.id]} today={today}
+          cacheKey={[...holdingsPrefix, 'prices', scope, history.record.id]} today={dialogDay}
           canEdit={owners.some(({ id }) => id === history.record.account_id)}
           close={() => setHistoryOpened(null)} refresh={refreshHoldings} />
       </>) : null}
-      {openLots && user && household ? (
+      {dialogDay && openLots && user && household ? (
         <HoldingOpenLots key={`${user}:${household}:${openLots.record.id}`} client={client} ownerId={user} householdId={household}
-          holding={openLots.record} today={today} visible={openLots.visible} close={() => setLotsOpened(null)} refresh={refreshHoldings} />
+          holding={openLots.record} today={dialogDay} visible={openLots.visible} close={() => setLotsOpened(null)} refresh={refreshHoldings} />
       ) : null}
-      {importOpened && importOpened.household === household ? (
+      {dialogDay && importOpened && importOpened.household === household ? (
         <HoldingImport client={client} accounts={importAccounts} initialAccount={importOpened.initialAccount}
-          today={today} visible={dialogsVerified} opener={importButton} close={() => setImportOpened(null)}
+          today={dialogDay} visible={dialogsVerified} opener={importButton} close={() => setImportOpened(null)}
           onImported={(count, unit) => {
             setPickedCurrency(unit);
             setPositionsFilter(null);
@@ -487,10 +503,10 @@ function Holdings() {
             void refreshHoldings();
           }} />
       ) : null}
-      {editor && (!dialogsVerified || editedAccountVisible) ? (<>
+      {dialogDay && editor && (!dialogsVerified || editedAccountVisible) ? (<>
         <DialogFocusReturn fallback={editor.existing ? undefined : addButton} />
         <HoldingEditor key={editor.requestId} visible={dialogsVerified} accounts={editorAccounts}
-          startingAccountId={editor.accountId} existing={editor.existing} today={today}
+          startingAccountId={editor.accountId} existing={editor.existing} today={dialogDay}
           busy={save.isPending || remove.isPending} saveError={save.error?.message ?? remove.error?.message ?? null}
           onSave={(accountId: string, currency: string, fields: HoldingFields) => {
             if (activeMutation.current || !dialogsVerified) return;

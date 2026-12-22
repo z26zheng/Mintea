@@ -1,5 +1,5 @@
 import { useReportingDate } from '../../lib/useReportingDate';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -81,9 +81,11 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   const addButton = useRef<View>(null);
   const snapshotsHeading = useRef<Text>(null);
   const history = useQuery(accountBalanceHistoryQuery(client, viewerId, account));
-  const profile = useQuery(profileQuery(client));
-  const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
-  const today = profile.data ? householdDay : '';
+  const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
+  const timezone = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPaused &&
+    profile.data.id === viewerId && profile.data.household_id === account.household_id ? profile.data.timezone : undefined;
+  const householdDay = useReportingDate(timezone ?? 'UTC');
+  const today = timezone ? householdDay : '';
   const canManage = account.owner_user_id === viewerId && account.is_manual && !account.plaid_item_id
     && account.type !== 'real_estate' && isManualAccountCurrency(account.currency);
   const direction = account.is_asset ? 1 : -1;
@@ -109,8 +111,9 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   const sameDate = editor && !editor.original ? snapshots.find((row) => row.date === editor.date) : undefined;
   const unchangedNew = !!sameDate && entered === sameDate.balanceCents * direction;
 
-  const canEdit = canManage && Boolean(today) && !profile.isError && !profile.isPaused &&
-    history.isSuccess && !history.isPaused && !history.isFetching;
+  const canEdit = canManage && Boolean(today) && history.isSuccess && !history.isPaused && !history.isFetching;
+  const csvContext = useRef({ today, canEdit, snapshots });
+  useLayoutEffect(() => { csvContext.current = { today, canEdit, snapshots }; }, [today, canEdit, snapshots]);
   const save = useMutation({
     networkMode: 'always',
     mutationFn: (changes: BalanceHistoryChange[]) => saveManualBalanceHistory(client, account, changes),
@@ -135,7 +138,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
       : editor.date || editor.amount))),
     busy, dismiss,
     message: preview ? 'The file preview will close. No balances will be imported.' : 'Your unsaved snapshot will be cleared.',
-    onSave: editor && !history.isError ? saveEntry : undefined,
+    onSave: editor && canEdit ? saveEntry : undefined,
   });
 
   useEffect(() => {
@@ -148,7 +151,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   }, [busy, editor, focused, preview]);
 
   function startEditor(original?: BalanceSnapshot, opener?: unknown) {
-    if (!canManage || requestInFlight.current || readingFile) return;
+    if (!canEdit || requestInFlight.current || readingFile) return;
     if (Platform.OS === 'web') {
       returnFocus.current = {
         opener,
@@ -171,6 +174,10 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
 
   function saveChanges(changes: BalanceHistoryChange[]) {
     if (!canEdit || busy || !changes.length || requestInFlight.current) return;
+    if (changes.some(({ date }) => !isHistoricalBalanceDate(date, today))) {
+      setFileError('One or more dates are no longer before today. Review the file again.');
+      return;
+    }
     requestInFlight.current = true;
     setStatus(null);
     save.mutate(changes);
@@ -201,7 +208,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   }
 
   async function chooseFile() {
-    if (!canManage || !today || !history.data || readingFile || requestInFlight.current) return;
+    if (!canEdit || readingFile || requestInFlight.current) return;
     if (Platform.OS === 'web') {
       returnFocus.current = { opener: fileButton.current, fallback: () => fileButton.current ?? snapshotsHeading.current };
     }
@@ -213,8 +220,10 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
     try {
       const picked = await pickCsvFile();
       if (!picked) { page.cancel(); return; }
-      const incoming = readBalanceHistoryCsv(picked.text, account, today);
-      setPreview({ file: picked.name, changes: prepareBalanceHistoryChanges(incoming, history.data) });
+      const latest = csvContext.current;
+      if (!latest.canEdit) throw new Error('Could not verify the calendar and balance history. Try the file again after refreshing.');
+      const incoming = readBalanceHistoryCsv(picked.text, account, latest.today);
+      setPreview({ file: picked.name, changes: prepareBalanceHistoryChanges(incoming, latest.snapshots) });
       setPreviewRevision((revision) => revision + 1);
     } catch (error) {
       page.cancel();
@@ -272,7 +281,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
       {header}
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-16"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
-        {today && !profile.isError && !profile.isPaused && (snapshots.length || (from && to)) ? (
+        {today && (snapshots.length || (from && to)) ? (
           <BalanceDateComparison key={JSON.stringify([account.id, from, to])} account={account} today={today}
             snapshots={snapshots} from={from} to={to} canEdit={canEdit} busy={busy} checking={history.isFetching}
             correct={(source, opener) => exit.confirmReset(() => startEditor(source, opener))} />
@@ -318,7 +327,10 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
               <Card className="gap-3 p-4">
                 <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Record a past balance</Text>
                 <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">Use dates before today. To update the current balance, open the account editor.</Text>
-                {profile.isError ? <ErrorNotice message="Could not load the household time zone." onRetry={() => void profile.refetch()} /> : null}
+                {!today ? profile.isPaused ? <ErrorNotice message="Reconnect to check the household calendar." onRetry={() => void profile.refetch()} />
+                  : profile.isError || (profile.isFetchedAfterMount && !profile.isFetching)
+                    ? <ErrorNotice message="Could not verify the household calendar." onRetry={() => void profile.refetch()} />
+                    : <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">Checking household calendar…</Text> : null}
                 {status ? <Text accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-800 dark:text-mint-300">{status}</Text> : null}
                 {editor ? (
                   <View className="gap-3">
@@ -326,10 +338,10 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
                       ? <Text ref={page.target('replacement')} tabIndex={-1} className="text-sm text-ink-700 dark:text-ink-300">
                           {formatFullDate(editor.date)} already has a recorded balance. Saving replaces that value.
                         </Text>
-                      : <BillDateInput ref={dateInput} label="Snapshot date" returnKeyType="next" submitBehavior="submit"
+                      : today ? <BillDateInput ref={dateInput} label="Snapshot date" returnKeyType="next" submitBehavior="submit"
                           onSubmitEditing={() => amountInput.current?.focus()} value={editor.date} today={today} min="1900-01-01"
-                          max={today ? addBillDays(today, -1) : undefined} editable={!busy}
-                          onChange={(date) => { if (!busy) { setEditorError(null); setEditor({ ...editor, date }); } }} />}
+                          max={addBillDays(today, -1)} editable={!busy}
+                          onChange={(date) => { if (!busy) { setEditorError(null); setEditor({ ...editor, date }); } }} /> : null}
                     {editor.original ? <Money cents={editor.original.balanceCents * direction} currency={account.currency} size="sm" /> : null}
                     <Field ref={amountInput} selectTextOnFocus={!!editor.original} label={balanceLabel + ' (' + account.currency + ')'}
                       onSubmitEditing={editor.original ? undefined : saveEntry} submitBehavior="submit" returnKeyType="done" value={editor.amount}

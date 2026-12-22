@@ -25,7 +25,7 @@ import { BillDateInput } from '../../components/BillDateInput';
 import { RequireAuth } from '../../components/RequireAuth';
 import { NewAccountAudience, useNewAccountAudience } from '../../components/family/NewAccountAudience';
 import { Button, Card, ErrorNotice, Field, IconBadge, ModalHeader, Money, Screen, SegmentedControl } from '../../components/ui';
-import { useClient } from '../../lib/auth';
+import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useDraftExit } from '../../components/useDraftExit';
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
@@ -38,7 +38,7 @@ const SHARING: { value: AccountVisibility; label: string }[] = [
 ];
 
 function NewProperty() {
-  const client = useClient();
+  const { client, session } = useAuth();
   const focused = useIsFocused();
   const { completed, finish, take } = useAccountFormReceipt('new-property');
   const lookup = useRef<View>(null);
@@ -56,9 +56,11 @@ function NewProperty() {
   const dismiss = useDismiss('/(tabs)/accounts');
   const queryClient = useQueryClient();
   const { isLarge } = useBreakpoint();
-  const profile = useQuery(profileQuery(client));
-  const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
-  const today = profile.data ? householdDay : '';
+  const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
+  const household = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPaused && session?.user.id === profile.data.id
+    ? profile.data : undefined;
+  const householdDay = useReportingDate(household?.timezone ?? 'UTC');
+  const today = household ? householdDay : '';
 
   const [name, setName] = useState('');
   const [address, setAddress] = useState({ line: '', city: '', state: '', postalCode: '' });
@@ -66,7 +68,7 @@ function NewProperty() {
   const [purchasePrice, setPurchasePrice] = useState('');
   const [purchaseDate, setPurchaseDate] = useState('');
   const [visibility, setVisibility] = useState<AccountVisibility>('private');
-  const audience = useNewAccountAudience(client, profile.data, visibility);
+  const audience = useNewAccountAudience(client, household, visibility);
   const [propertyType, setPropertyType] = useState<PropertyType>();
   const [bedrooms, setBedrooms] = useState('');
   const [bathrooms, setBathrooms] = useState('');
@@ -117,7 +119,7 @@ function NewProperty() {
       .some((input) => input.trim()) || propertyType || estimate || visibility !== 'private'),
     busy: create.isPending, dismiss,
     onEscape: showLookup ? closeLookup : undefined,
-    onSave: showLookup || gettingEstimate ? undefined : submit,
+    onSave: !today || showLookup || gettingEstimate ? undefined : submit,
     message: 'Your unsaved property details and valuation will be cleared.',
   });
 
@@ -173,7 +175,7 @@ function NewProperty() {
   }
 
   function submit() {
-    if (saving.current || busy || gettingEstimate || !profile.data || profile.isError) return;
+    if (saving.current || busy || gettingEstimate || !household || !today) return;
     if (visibility === 'family' && !audience.expectedReaders) return;
     setAttempted(true);
     if (!purchasePriceValid || !purchaseDateValid || !measurementsValid) setShowOptional(true);
@@ -189,7 +191,7 @@ function NewProperty() {
     setShowLookup(false);
     requestId.current ??= globalThis.crypto?.randomUUID?.() ?? ('property-' + Date.now() + '-' + Math.random().toString(36).slice(2));
     create.mutate({
-      householdId: profile.data.household_id,
+      householdId: household.household_id,
       requestId: requestId.current,
       name: name.trim(),
       addressLine: address.line.trim(),
@@ -216,7 +218,10 @@ function NewProperty() {
       {exit.confirmation}
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-16"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}>
-        {profile.isError ? <ErrorNotice message="Could not load your household settings." onRetry={() => void profile.refetch()} /> : null}
+        {!today ? profile.isPaused ? <ErrorNotice message="Reconnect to check the household calendar." onRetry={() => void profile.refetch()} />
+          : profile.isError || (profile.isFetchedAfterMount && !profile.isFetching)
+            ? <ErrorNotice message="Could not verify the household calendar." onRetry={() => void profile.refetch()} />
+            : <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">Checking household calendar…</Text> : null}
         <View className={isLarge ? 'flex-row items-start gap-4' : 'gap-4'}>
           <View className={isLarge ? 'min-w-0 flex-[1.2] gap-4' : 'gap-4'}>
             <Card className="gap-4 p-4">
@@ -300,9 +305,9 @@ function NewProperty() {
                   <Field {...field('price', 'date')} label="Purchase price (USD)" value={purchasePrice} onChangeText={setPurchasePrice}
                     editable={!busy} inputMode="decimal" maxLength={24}
                     error={!purchasePriceValid ? 'Enter a non-negative amount with up to two decimal places.' : undefined} />
-                  <BillDateInput {...field('date')} label="Purchase date" value={purchaseDate} today={today} min="1900-01-01"
+                  {today ? <BillDateInput {...field('date')} label="Purchase date" value={purchaseDate} today={today} min="1900-01-01"
                     max={today} optional editable={!busy} onChange={(date) => { if (!busy) setPurchaseDate(date); }}
-                    error={!purchaseDateValid ? 'Enter a valid date from 1900 through today.' : undefined} />
+                    error={!purchaseDateValid ? 'Enter a valid date from 1900 through today.' : undefined} /> : null}
                   <Text className="text-xs leading-4 text-ink-600 dark:text-ink-400">A purchase price and date add estimated historical values to Net Worth.</Text>
                   <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">Property type</Text>
                   <View className="flex-row flex-wrap gap-2">
@@ -328,7 +333,7 @@ function NewProperty() {
 
             {create.error ? <ErrorNotice message={create.error.message} /> : null}
             {attempted && !canSave ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">Review the property details and value before saving.</Text> : null}
-            <Button label="Add property" onPress={submit} loading={busy} disabled={profile.isPending || profile.isError || gettingEstimate ||
+            <Button label="Add property" onPress={submit} loading={busy} disabled={!today || gettingEstimate ||
               (visibility === 'family' && !audience.expectedReaders)} />
           </View>
         </View>

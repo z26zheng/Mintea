@@ -5,6 +5,8 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import { ReportingTimeZoneError, reportingTimestampFormatter, tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
+import { addBillDays } from '../packages/core/src/domain/recurring.ts';
+import { parseManualAccountAmount } from '../packages/core/src/domain/manualAccounts.ts';
 
 function load(file, modules, globals = {}) {
   const source = readFileSync(new URL(`../apps/mintea/${file}`, import.meta.url), 'utf8');
@@ -133,4 +135,132 @@ test('optional timestamps preserve the household date or show that it is unavail
   assert.equal(tryToIsoDateInTimeZone(instant, 'America/Los_Angeles'), '2025-12-31');
   assert.equal(reportingTimestampFormatter('Not/A_Time_Zone')(instant), null);
   assert.match(reportingTimestampFormatter('America/Los_Angeles')(instant), /Dec 31, 2025/);
+});
+
+function calendarScreen(file) {
+  const virtual = (type, props) => ({ type, props });
+  const host = new Proxy({}, { get: (_, name) => name });
+  const instant = new Date('2027-01-01T03:00:00Z');
+  const account = { id: 'test', household_id: 'home', owner_user_id: 'viewer', type: 'depository', is_manual: true, is_asset: true, currency: 'USD', name: 'Cash' };
+  const session = { user: { id: 'viewer' } };
+  const profile = { data: { id: 'viewer', household_id: 'home', timezone: 'America/Los_Angeles' }, isSuccess: true, isFetchedAfterMount: false };
+  const reads = [];
+  const calls = [];
+  const layouts = [];
+  let focus;
+  const slots = [];
+  let slot = 0;
+  const empty = () => {};
+  const modules = {
+    react: { useState(initial) {
+      const key = slot++;
+      if (!(key in slots)) slots[key] = typeof initial === 'function' ? initial() : initial;
+      return [slots[key], (next) => { slots[key] = typeof next === 'function' ? next(slots[key]) : next; }];
+    }, useMemo: (read) => read(), useRef: (current) => slots[slot++] ??= { current }, useCallback: (fn) => fn,
+    useEffect: empty, useLayoutEffect: (effect) => layouts.push(effect) },
+    'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
+    'react-native': { ...Object.fromEntries(['Pressable', 'Text', 'ScrollView', 'View'].map((name) => [name, name])), Platform: { OS: 'web' } },
+    'react-native-safe-area-context': host,
+    'expo-router': { useIsFocused: () => true, useFocusEffect: (callback) => { focus = callback; }, useRouter: () => ({}),
+      useLocalSearchParams: () => ({ id: 'test', add: '1', from: '2026-12-01', to: '2026-12-30' }) },
+    '@mintea/core': {
+      profileQuery: () => ({ queryKey: ['profile'] }), accountsQuery: () => ({ queryKey: ['accounts'] }),
+      accountBalanceHistoryQuery: () => ({ queryKey: ['history'] }), recordedBalanceChartSeries: () => [],
+      addBillDays, canReconcileManualAccount: () => true, isManualAccountCurrency: () => true, isInvestmentReturnAccount: () => true,
+      isStatementDate: () => false, parseManualAccountAmount, firstInvalidAddressField: () => null,
+      parsePropertyMeasurement: () => 0, PROPERTY_TYPES: [], queryKeys: { profile: ['profile'], accounts: ['accounts'] },
+      summarizeInvestmentHoldings: (_accounts, _holdings, _currency, date) => { calls.push(['valuation', date]); return { positions: [], coverage: [] }; },
+    },
+    '@tanstack/react-query': {
+      useQuery: ({ queryKey, enabled }) => {
+        reads.push({ queryKey, enabled });
+        if (queryKey[0] === 'profile') return profile;
+        return { data: queryKey[0] === 'accounts' ? [account] : [], isSuccess: true, refetch: () => Promise.resolve() };
+      },
+      useQueryClient: () => ({}), useMutation: () => ({ mutate: (...args) => calls.push(['write', ...args]), reset: empty }),
+    },
+    '../../lib/auth': { useAuth: () => ({ session, client: {}, mfaStatus: 'ready' }) },
+    '../../lib/useReportingDate': { useReportingDate: (zone) => tryToIsoDateInTimeZone(instant, zone) },
+    '../../lib/useDismiss': { useDismiss: () => empty }, '../../components/useDraftExit': { useDraftExit: () => ({ confirmReset: (fn) => fn() }) },
+    '../../lib/formKeyboard': { formKeyboardDismissMode: empty }, '../../lib/routeModal': { useRouteModal: empty, useRememberRouteModal: empty },
+    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({}) }, '../../lib/retainedReview': { retainedReview: () => null },
+    '../../components/WorkspacePage': { WorkspacePage: 'WorkspacePage', useWorkspaceSidebar: () => false },
+    '../../components/family/NewAccountAudience': { useNewAccountAudience: () => ({}) },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: empty }) }, '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
+    '../../lib/manualAccountEntry': { normalizeOpeningBalance: (value) => value },
+  };
+  const { default: Screen } = load(file, new Proxy(modules, { get: (object, key) => object[key] ?? host }));
+  function render() {
+    slot = 0;
+    reads.length = 0;
+    const nodes = [];
+    function visit(node) {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!node?.props) return;
+      if (typeof node.type === 'function') return visit(node.type(node.props));
+      nodes.push(node);
+      visit(node.props.children);
+    }
+    visit(Screen());
+    layouts.splice(0).forEach((effect) => effect());
+    return (label) => nodes.find(({ type, props }) =>
+      (props.label ?? props.children?.props?.children ?? props.children ?? type) === label)?.props;
+  }
+  return { profile, reads, calls, render, focus: () => focus() };
+}
+
+test('account date fields wait for this household rather than exposing the UTC day at New Year', () => {
+  const history = calendarScreen('app/account/history.tsx');
+  assert.equal(history.render()('Snapshot date'), undefined);
+  history.profile.isFetchedAfterMount = true;
+  assert.equal(history.render()('Snapshot date').max, '2026-12-30');
+  history.profile.isPaused = true;
+  assert.equal(history.render()('Snapshot date'), undefined);
+
+  const reconcile = calendarScreen('app/account/reconcile.tsx');
+  assert.equal(reconcile.render()('First statement date'), undefined);
+  reconcile.profile.isFetchedAfterMount = true;
+  reconcile.render()('Month to date').onPress();
+  const review = reconcile.render();
+  assert.equal(review('First statement date').value, '2026-12-01');
+  assert.equal(review('Last statement date').value, '2026-12-31');
+  reconcile.profile.isSuccess = false;
+  reconcile.profile.isError = true;
+  assert.equal(reconcile.render()('Compare statement'), undefined);
+
+  const property = calendarScreen('app/account/new-property.tsx');
+  property.render()('Add purchase and property details').onPress();
+  assert.equal(property.render()('Purchase date'), undefined);
+  assert.equal(property.render()('Add property').disabled, true);
+  property.profile.isFetchedAfterMount = true;
+  assert.equal(property.render()('Purchase date').max, '2026-12-31');
+  property.profile.isPaused = true;
+  property.render()('Add property').onPress();
+  assert.deepEqual(property.calls, []);
+});
+
+test('investment reads and valuations wait for the verified calendar and stop when the profile pauses', async () => {
+  const screen = calendarScreen('app/holdings/index.tsx');
+  const enabled = (key) => screen.reads.find(({ queryKey }) => queryKey[0] === key).enabled;
+  screen.render();
+  assert.equal(enabled('accounts'), false);
+  assert.equal(enabled('holdings'), false);
+  screen.profile.isFetchedAfterMount = true;
+  screen.render();
+  assert.equal(enabled('accounts'), true);
+  screen.focus();
+  await Promise.resolve();
+  const holdings = screen.render();
+  assert.equal(enabled('holdings'), true);
+  assert.deepEqual(screen.calls, [['valuation', '2026-12-31']]);
+  holdings('PortfolioStart').add.run();
+  assert.equal(screen.render()('HoldingEditor').visible, true);
+  screen.profile.isPaused = true;
+  const paused = screen.render();
+  assert.equal(enabled('accounts'), false);
+  assert.equal(enabled('holdings'), false);
+  assert.equal(paused('HoldingEditor').visible, false);
+  assert.equal(paused('HoldingEditor').today, '2026-12-31');
+  paused('HoldingEditor').onSave('test', 'USD', {});
+  assert.equal(screen.calls.some(([action, date]) => action === 'write' || date === '2027-01-01'), false);
 });

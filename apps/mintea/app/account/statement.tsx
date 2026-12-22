@@ -37,7 +37,8 @@ function StatementForm({ card, funding, today, existing, cancel, refresh, saved 
   const { plan, override } = existing;
   const currency = card.currency.trim().toUpperCase();
   const lastDueDate = addBillMonths(today, 12);
-  const [statementDate, setStatementDate] = useState(plan?.statement_date ?? today);
+  const [selectedDate, setStatementDate] = useState(plan?.statement_date);
+  const statementDate = selectedDate ?? today;
   const [dueDate, setDueDate] = useState(override?.moved_date ?? plan?.anchor_date ?? '');
   const [amount, setAmount] = useState(plan ? manualAccountAmountInput(plan.statement_amount_cents, true) : '');
   const [minimum, setMinimum] = useState(plan ? manualAccountAmountInput(plan.statement_minimum_cents, true) : '');
@@ -51,6 +52,7 @@ function StatementForm({ card, funding, today, existing, cancel, refresh, saved 
   const plannedInput = useRef<TextInput>(null);
   const firstAccount = useRef<View>(null);
   const [review, setReview] = useState<CardStatementInput | null>(null);
+  const [reviewDay, setReviewDay] = useState('');
   const inFlight = useRef(false);
   const reviewTitle = useRef<Text>(null);
   const [reload, setReload] = useState(false);
@@ -118,10 +120,12 @@ function StatementForm({ card, funding, today, existing, cancel, refresh, saved 
     }
     setProblem(null);
     setReview(result.input);
+    setReviewDay(today);
     makeSave.reset();
   }
 
   const reviewedAccount = review ? funding.find(({ id }) => id === review.paymentAccountId) : undefined;
+  const calendarChanged = Boolean(review && reviewDay !== today);
   return (
     <Card className="gap-4 p-4 sm:p-5">
       <Text ref={reviewTitle} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-lg font-semibold text-ink-900 dark:text-ink-50">
@@ -148,10 +152,11 @@ function StatementForm({ card, funding, today, existing, cancel, refresh, saved 
             <Text className={detail}>Save a private reminder in Bills and include this amount in your cash forecast. Make the payment with your bank.</Text>
           </View>
           {makeSave.error ? <ErrorNotice message={makeSave.error.message} /> : null}
+          {calendarChanged ? <ErrorNotice message="The household date changed. Go back and review these dates again." /> : null}
           {reload ? <Button label="Reload statements" variant="secondary" onPress={refresh} /> : null}
           <View className="flex-row flex-wrap gap-2">
-            <Button label="Save statement plan" loading={makeSave.isPending} disabled={reload} onPress={() => {
-              if (inFlight.current || reload) return;
+            <Button label="Save statement plan" loading={makeSave.isPending} disabled={reload || calendarChanged} onPress={() => {
+              if (inFlight.current || reload || calendarChanged) return;
               inFlight.current = true;
               makeSave.mutate(review);
             }} />
@@ -222,13 +227,16 @@ function AccountStatements() {
   const router = useRouter();
   const close = useDismiss(id ? { pathname: '/account/[id]', params: { id } } : '/(tabs)/accounts');
   const queryClient = useQueryClient();
-  const profile = useQuery(profileQuery(client));
+  const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
   const accounts = useQuery({
     ...accountsQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: 60_000,
   });
   const userId = session?.user.id ?? '';
-  const householdId = profile.data?.id === userId ? profile.data.household_id : '';
-  const today = useReportingDate(profile.data?.timezone ?? 'UTC');
+  const calendar = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPaused && profile.data.id === userId
+    ? profile.data : undefined;
+  const householdId = calendar?.household_id ?? '';
+  const householdDay = useReportingDate(calendar?.timezone ?? 'UTC');
+  const today = calendar ? householdDay : '';
   const tracked = useQuery({
     ...billPlansQuery(client, { householdId, userId }), enabled: Boolean(householdId && userId),
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: 60_000,
@@ -251,7 +259,7 @@ function AccountStatements() {
   const canPlan = card && isManualAccountCurrency(card.currency.trim().toUpperCase());
   const checked = accounts.isFetchedAfterMount && (!householdId || tracked.isFetchedAfterMount);
   const unavailable = accounts.isError || accounts.isPaused || profile.isError || profile.isPaused || tracked.isError || tracked.isPaused;
-  const ready = canPlan && checked && !unavailable && !accounts.isFetching && !profile.isFetching && !tracked.isFetching;
+  const ready = today && canPlan && checked && !unavailable && !accounts.isFetching && !profile.isFetching && !tracked.isFetching;
   useEffect(() => {
     if (!planId || !ready || requested.current === planId) return;
     requested.current = planId;
@@ -274,7 +282,7 @@ function AccountStatements() {
     setRefreshing(true);
     leaveEditor();
     try {
-      await Promise.all([accounts.refetch(), profile.refetch(), tracked.refetch()]);
+      await Promise.all([accounts.refetch(), profile.refetch(), ...(householdId ? [tracked.refetch()] : [])]);
     } finally {
       setRefreshing(false);
     }
@@ -307,7 +315,8 @@ function AccountStatements() {
           <ErrorNotice message="Could not verify this card or its statements." onRetry={() => {
             void Promise.all([accounts.refetch(), profile.refetch(), ...(householdId ? [tracked.refetch()] : [])]);
           }} />
-        ) : refreshing || !checked || profile.isPending ? <Loading label="Loading card statements" />
+        ) : refreshing || !checked || !profile.isFetchedAfterMount ? <Loading label="Loading card statements" />
+          : !today ? <ErrorNotice message="Could not verify the household calendar." onRetry={() => void profile.refetch()} />
           : !card ? <ErrorNotice message="This credit card is unavailable." />
           : !canPlan ? <Text className={detail}>Manual statement plans support currencies with two decimal places.</Text>
           : editor?.plan && !statements.some(({ id }) => id === editor.plan?.id) ? (

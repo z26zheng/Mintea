@@ -56,13 +56,15 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
   const [search, setSearch] = useState('');
   const [shown, setShown] = useState(PAGE_SIZE);
   const { currency } = account;
-  const profile = useQuery(profileQuery(client));
-  const timezone = profile.data?.id === viewerId && profile.data.household_id === account.household_id ? profile.data.timezone : undefined;
-  const today = useReportingDate(timezone ?? 'UTC');
+  const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
+  const timezone = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPaused &&
+    profile.data.id === viewerId && profile.data.household_id === account.household_id ? profile.data.timezone : undefined;
+  const observedDay = useReportingDate(timezone ?? 'UTC');
+  const today = timezone ? observedDay : '';
   const thisMonth = today.slice(0, 7) + '-01';
 
   useEffect(() => {
-    if (!focused || !request) return;
+    if (!focused || !timezone || !request) return;
     const controller = new AbortController();
     void readStatementLedger(client, account, viewerId, request.range, controller.signal)
       .then((rows) => {
@@ -76,7 +78,7 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
         setRefreshing(false);
       });
     return () => controller.abort();
-  }, [account, client, focused, request, viewerId]);
+  }, [account, client, focused, request, timezone, viewerId]);
 
   const current = result && result.request === request ? result : null;
   const rows = current && 'rows' in current ? current.rows : null;
@@ -95,7 +97,7 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
   const endingCents = parseManualAccountAmount(normalizeOpeningBalance(draft.ending, Platform.OS));
 
   useEffect(() => {
-    if (!focused || !nextFocus.current || (request && !current)) return;
+    if (!focused || !today || !nextFocus.current || (request && !current)) return;
     const frame = requestAnimationFrame(() => {
       const mode = nextFocus.current;
       nextFocus.current = null;
@@ -107,7 +109,7 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [focused, current, request]);
+  }, [focused, current, request, today]);
 
   function resetFilters() {
     setFilter('all');
@@ -121,6 +123,7 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
   }
 
   function setPeriod(previous: boolean) {
+    if (!today) return;
     const end = previous ? addBillDays(thisMonth, -1) : today;
     setDraft((prior) => ({ ...prior, start: end.slice(0, 7) + '-01', end }));
     resetFilters();
@@ -137,7 +140,7 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
 
   function compare() {
     setAttempted(true);
-    if (checking) return;
+    if (!today || checking) return;
     if (!startValid) { startInput.current?.focus(); return; }
     if (!endValid || reversed) { endInput.current?.focus(); return; }
     if (openingCents === null) { openingInput.current?.focus(); return; }
@@ -152,7 +155,7 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
     dirty: !rows && Boolean(draft.start || draft.end || draft.opening || draft.ending),
     dismiss,
     message: 'The statement dates and balances you entered will be cleared. Your account stays unchanged.',
-    onSave: request ? undefined : compare,
+    onSave: request || !today ? undefined : compare,
   });
 
   return (
@@ -161,7 +164,12 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
       {exit.confirmation}
       <ScrollView ref={scroll} contentContainerClassName="gap-4 p-4 pb-16 sm:p-6" keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
-        {!request ? (
+        {!today ? (
+          profile.isPaused ? <ErrorNotice message="Reconnect to check the household calendar." onRetry={() => void profile.refetch()} />
+            : profile.isError || (profile.isFetchedAfterMount && !profile.isFetching)
+              ? <ErrorNotice message="Could not verify the household calendar." onRetry={() => void profile.refetch()} />
+              : <Loading label="Checking household calendar…" />
+        ) : !request ? (
           <Card className="gap-3 p-4 sm:gap-4 sm:p-5">
             <Text className={detail}>Compare your statement with posted activity. These details stay here and won’t change your saved balance.</Text>
             {timezone ? (
