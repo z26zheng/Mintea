@@ -1,0 +1,79 @@
+# Apple App Privacy and Google Play Data safety
+
+Working declarations for the Mintea mobile release. Match the submitted
+binary, enabled backend services, SDK practices, and published policy before
+signing either declaration. A feature available to a small group can still
+belong in the Play declaration, which represents distributed versions and
+regions. Update these answers before enabling any new collection.
+[Apple App Privacy](https://developer.apple.com/app-store/app-privacy-details/) · [Google Play Data safety](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)
+
+## Data and purposes
+
+The fictional sample uses bundled data and resets when the user leaves. The
+account features use Supabase Auth, Postgres, and private receipt storage.
+Data kept against an account, household, or registered device is linked to the
+user for Apple's purposes. Mark the rows used by the release as **App
+Functionality** on Apple and **App functionality** on Play. Add **Account
+management** on Play for account identity, authentication, and account
+maintenance, and **Developer communications** for user-facing reminders and
+account messages where applicable. Use the security/fraud-prevention purposes
+where the deployed service actually uses the relevant data that way. Confirm
+whether account-specific recommendations or views also need Apple's **Product
+Personalization** purpose. The sample uses no personal data to function.
+[App and privacy guide](../../apps/mintea/lib/guideTopics.ts) · [Mobile sign-in](../../apps/mintea/app/(auth)/sign-in.tsx)
+
+| Data flow in the candidate | Apple categories to review | Google Play categories to review |
+| --- | --- | --- |
+| Account authentication and profile. The native app signs in with a Mintea email and password through Supabase Auth. It can store a display name, account and household IDs, roles, and optional authenticator state. Session credentials are kept in OS secure storage on mobile. Google OAuth is web-only in this candidate. | Contact Info → Email Address and Name. Identifiers → User ID. Verify auth-request data retained by Supabase and any additional type it requires. | Personal info → Email address, Name, User IDs. Name is optional. Email/ID are required for account use. Confirm how the form classifies authentication information kept by the provider. |
+| Family invitations, shared accounts, and shared views. An invitee address and membership/access choices can be stored. Monthly category limits are shared within the household. The owner chooses eligible accounts and views to share. Family members with access can see the shared data, including historical activity. | Email Address, User ID and applicable content/financial types. | Email address, User IDs and the applicable content/financial types. Confirm whether any retained membership/invite metadata falls under Contacts or Other info. The app uses manually entered invite addresses. |
+| Manual entries, statement imports, and optional Plaid Link. Synced material can include bank and account names, account identifiers and masks, balances, transaction amounts, dates, categories, merchants, and history. Plaid and the institution handle bank authentication. Mintea's backend keeps a Plaid access token and receives approved account and activity data. An optional returning-user phone can be sent to Plaid and retained as a connection label. | Financial Info → Other Financial Info, Purchases → Purchase History, Contact Info → Phone Number when entered, Identifiers → User ID where account or institution identifiers identify the user. Verify Payment Info for any actual financial account number/payment data retained by the shipped Link SDK or its partners. | Financial info → Other financial info, Purchase history, User payment info for the linked financial account details within the console definition. Personal info → User IDs and optional Phone number. Disclose collection and review the Plaid sharing classification below. |
+| Budget and plan data, bill schedules, goals and contributions, saved reports, net worth, holdings and recorded investment activity. CSV import parses on-device and persists the reviewed records. User-entered labels and notes can be stored. | Other Financial Info and Purchase History where relevant. User Content → Other User Content for custom text. | Other financial info, Purchase history, Other user-generated content. Syncing entered records is intrinsic to account use. Individual entries and imports are optional. |
+| Private credit journal. Users can record a score, bureau, model, date, and report-review date. Official report/dispute/freeze links open the designated external sites. | Financial Info → Credit Info. | Financial info → Credit score. Optional. |
+| Property details, address search, and valuation. Selected property details can be stored. Address lookup sends the entered search to Photon or the U.S. Census Geocoder. A requested RentCast estimate sends property details including address. Each optional provider's request handling must be verified. | Contact Info → Physical Address where an entered address identifies the user. Other Financial Info for values. Review Precise Location if retained coordinates identify the user's location. | Personal info → Address and Financial info → Other financial info. Verify Location classification for coordinates that identify a person or device. Property search and estimates are optional. |
+| Receipt attachment and scan. User-picked photos or PDFs can be saved to private Supabase storage. Stored file metadata includes name, type, and size. The Android and iOS OCR engines read selected photos locally. When the user saves reviewed splits, the financial values sync. Saving the receipt itself is a separate action. | User Content → Photos or Videos and Other User Content for uploaded receipt documents. | Photos and videos → Photos, Files and docs → Files and docs. Optional. On-device OCR itself adds no collected text or image category. |
+| Saved searches, transaction notes, merchant labels, tags, and goal/report names. The user can sync search filters and free-text content. Ask Mintea and Help search perform their analysis on-device. | Search History for saved search text and applicable server search use. Other User Content for free text. | App activity → In-app search history and Other user-generated content as applicable. Optional. Check actual request retention for transient search queries. |
+| Emails and optional push. Auth, security, and configured product messages use the sign-in address. Resend may process the destination, message and delivery status. Enabled native push uses an Expo push token, installation identifier, platform and delivery status through Expo and APNs or FCM. | Email Address. Device ID for enabled push registration or SDK identifiers. App Functionality is the baseline purpose for these flows. | Email address and, when push or the relevant SDK is enabled, Device or other IDs. Add Developer communications where applicable. Optional reminders and push are user-controlled. |
+| Service and SDK logs. The source has no dedicated advertising SDK or first-party behavioral analytics pipeline. Authentication, infrastructure and SDKs may still retain IP addresses, client/device identifiers, diagnostics, or interactions. | Verify Diagnostics, Device ID, Usage Data and location inferred from logs against actual use and provider retention. | Verify App info and performance, Device or other IDs, and relevant location or App activity categories against the generated binary and actual provider settings. |
+
+Use the store console's exact taxonomy. App functionality does not automatically
+make every type **required** on Play. Core sign-in details are required for
+signed-in use. Bank linking, providing a returning-user phone, manual scores,
+property services, receipt uploads and optional push can be omitted. Account
+features can be skipped by using the sample. Confirm the final Console wording
+where collection is conditional by feature. Apple generally counts data kept
+off-device beyond servicing the request. Play also asks about data processed
+ephemerally, so verify a vendor's actual memory-only practices before checking
+that box. [Apple collection definitions](https://developer.apple.com/app-store/app-privacy-details/) · [Play collection, purposes, and optional collection](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)
+
+## Processors and SDK checks
+
+- **Supabase** hosts authentication, financial records, and private receipt files. Confirm the deployment region, logging/backup retention, storage handling, and the deletion process. Verify HTTPS for the signed builds and all providers before claiming encryption in transit. Apple classifies data collected by integrated partners as well as Mintea. On Play, the service-provider sharing exclusion applies only when the recipient processes data on the developer's behalf. Verify contracts and operating configuration. [Supabase and native storage paths](../../README.md) · [Play sharing definitions](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)
+- **Plaid Link**, using the native React Native SDK, connects supported banks with user permission. Check Plaid's current platform data-disclosure guidance for the exact embedded SDK, configuration, and supported products. Confirm identifiers, device/network signals, diagnostics, and independently processed account data before choosing **Shared** or **Not shared** for relevant Play rows. Apply any user-initiated sharing exception only after verifying the notice and the terms of the transfer. Review SDK data access and privacy disclosures even if the user can skip bank linking. [Plaid Link](https://plaid.com/docs/link/) · [Plaid consent configuration](../../supabase/functions/plaid-link-token/index.ts) · [Native dependencies](../../apps/mintea/package.json)
+- **Photon, U.S. Census Geocoder, and RentCast** receive user-requested address information as applicable. Verify logging and sharing terms for each service. **Resend**, and **Expo/APNs/FCM** when enabled, receive delivery data needed for their respective channels. Check that shipped push entitlements/configuration, processors, and public privacy disclosures agree. [Address lookup](../../supabase/functions/_shared/geocode.ts) · [RentCast](../../supabase/functions/_shared/rentcast.ts) · [Email](../../supabase/functions/_shared/email.ts) · [Expo push](../../supabase/functions/_shared/expoPush.ts)
+- **Expo, React Native/Hermes and native libraries** supply platform functionality, secure storage, camera/pickers, sharing and local device auth. Inventory transitive dependencies from the signed files. For Apple, regenerate the Xcode privacy report, check privacy manifests and required-reason APIs for the app and included SDKs, and check Apple-listed binary SDK signatures where applicable. Hermes is on Apple's list. Verify the Android dependency tree, permissions, and Play SDK guidance as well. [Apple third-party SDK requirements](https://developer.apple.com/support/third-party-SDK-requirements/) · [App configuration](../../apps/mintea/app.json)
+- **Device-only flows** include system biometric unlock, the built-in sample, locally stored preferences, and on-device receipt recognition using Apple Vision and the packaged Android engine. Confirm that the final Android permissions do not add broad photo/video access. User-exported files and calendar reminders use export/share paths initiated by the user. [Receipt scanning and permissions](../ANDROID_RECEIPTS.md#privacy-and-play-data-safety) · [Local recognition path](../../apps/mintea/lib/receiptScanData.ts)
+- **Test providers** are Spinwheel Sandbox and Dwolla Sandbox, plus isolated simulators. Confirm the public artifact/server leaves those workflows unavailable to ordinary accounts. If a submission or distributed test track exposes them, account for their test phone, verification, consent, and provider metadata in the applicable review and disclosures. Keep them out of public production descriptions as live features. [Credit provider gate](../../supabase/functions/credit-report/index.ts) · [Savings worker gate](../../supabase/functions/savings-transfer-worker/index.ts)
+
+**Tracking and sale.** First-party code has no identified ad tracking, targeted
+advertising, data-sale path, or advertising SDK. Answer Apple's tracking
+question after verifying the embedded SDKs and partner uses against Apple's
+definition. On Play, assess sharing by type and purpose, including SDK
+collection, and apply only the policy's relevant exceptions. Do not submit
+“no data collected” or a blanket “not shared” before completing that review.
+[Apple tracking definition](https://developer.apple.com/app-store/app-privacy-details/) · [Google SDK and sharing rules](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)
+
+**Deletion and retention.** Confirm the production experience beginning at
+**Settings → Access → Review account deletion** and the public web request
+route. Test a solo account, shared household constraints, provider
+disconnection, receipt cleanup, account-sign-in deletion and interrupted
+resumption. Publish the actual retention policy and explain any legitimately
+retained shared, audit, provider, or backup records. Distinguish user-exported
+copies that already left Mintea. A permanent cloud account deletion is distinct
+from removing the app or revoking a bank connection.
+[Deletion implementation](../../supabase/functions/delete-account/index.ts) · [Apple account deletion](https://developer.apple.com/support/offering-account-deletion-in-your-app/) · [Google account deletion](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en)
+
+For Play, choose **Yes** for an account deletion request after verifying the
+public request path. Disclose in-app removal of individual credit scores and
+receipt attachments as separate controls, with their actual scope. Claim
+encryption in transit only after verifying the signed app and provider
+endpoints. [Play Data safety questions](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)

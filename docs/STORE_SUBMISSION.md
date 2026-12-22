@@ -1,0 +1,81 @@
+# Mintea store submission drafts
+
+These English (U.S.) drafts describe the free personal finance app at source
+revision `88fb1d8a`. The proposed initial public scope is the U.S., where the
+account-link and official credit report materials apply. Confirm the intended
+territories, legal publisher and exact release configuration before creating
+store records. Both app identifiers are `com.mintea.app`; the source marketing
+version is 0.1.0. [App configuration](../apps/mintea/app.json)
+
+| Console work | Draft |
+| --- | --- |
+| App Store Connect listing and review notes | [Apple English copy](store/apple.en-US.md) |
+| Play Console listing, release notes, and App access | [Google Play English copy](store/google-play.en-US.md) |
+| App Store App Privacy and Google Play Data safety | [Privacy and SDK worksheet](store/privacy-worksheet.md) |
+| Play Console Financial features declaration | [Financial features worksheet](store/play-financial-features.md) |
+| Signed production build verification | [Store build procedure](STORE_BUILDS.md) |
+
+Run `node scripts/check-store-listings.mjs` after editing the paste-ready
+English fields. It checks each character or UTF-8 byte budget and Apple
+keyword formatting.
+
+## Review access
+
+The built-in sample opens from **Explore a sample household** on the signed-out
+native welcome screen. It uses fictional records and resets when the reviewer
+leaves. It covers balances, activity, budgets, bills, cash flow and a savings
+goal. Saved personal records, bank connection and account deletion need
+separate review access. The sample is a walkthrough alongside that access.
+[Native welcome](../apps/mintea/components/landing/LandingPage.tsx) · [Native fictional sample](../apps/mintea/components/sample/NativeSampleHousehold.tsx)
+
+Prepare an authorized, already confirmed review account with synthetic records
+only. Keep maintainer test accounts and vault credentials out of the review
+submission. The dedicated account should remain available throughout review
+and avoid an inaccessible email confirmation or MFA challenge. Enter access
+details in the platforms' designated review fields. For bank-link review use
+authorized synthetic access in a household confirmed as Plaid Sandbox before
+any Link session. Use a separate expendable account
+for testing deletion if reviewers need to exercise the complete flow. Keep
+the deployment and reviewer access working until review concludes. Apple
+allows a fully functional built-in demo in lieu of an account for a legal or
+security constraint with prior approval. Google requires access details for
+restricted portions even when public content is available.
+[Apple review, §2.1(a)](https://developer.apple.com/app-store/review/guidelines/#app-completeness) · [Google App access](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
+
+Native sign-in uses Mintea email and password in this candidate. The Google
+button is gated to web. Verify the signed iOS build retains that behavior.
+Adding third-party native sign-in would require reviewing Apple's equivalent
+login options. In the release, Plaid syncs account activity read-only. Credit
+scores are entered manually and savings goals track progress. Spinwheel and
+Dwolla integrations run in restricted test configurations and must stay
+unavailable to ordinary production accounts.
+[Native sign-in guard](../apps/mintea/app/(auth)/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts)
+
+## Public URLs
+
+Use the actual production host. The existing application references
+`https://mintea-seven.vercel.app`. These are candidate routes, to verify while
+signed out on the public deployment before entering URLs in either console.
+
+| Field | Candidate URL | Acceptance check |
+| --- | --- | --- |
+| Apple Support URL and optional Play website | `https://mintea-seven.vercel.app/help` | Public Mintea support page with a working publisher contact method and any legally required postal or phone contact. A search-only help page or link to public issues alone is insufficient for private account support. |
+| Apple marketing URL and optional Play website | `https://mintea-seven.vercel.app/` | Functional Mintea home page that accurately describes the release. |
+| Apple and Play privacy policy | `https://mintea-seven.vercel.app/privacy` | Public, accessible Mintea privacy policy with publisher and privacy contact, data flows and provider roles, sharing, security, retention, and deletion. Verify in-app access. Google requires an active public non-PDF URL. |
+| Play account deletion URL | `https://mintea-seven.vercel.app/delete-account` | Public Mintea page with a prominent, working web route to request deletion without reinstalling the app. Verify identity as needed. A link back to a download or a help article alone is insufficient. |
+
+The in-app path is **Settings → Access → Review account deletion**. Verify
+the web request leads to a usable browser flow even when the app is uninstalled,
+including a support contact if the requester cannot sign in. The review should
+explain what will be deleted, ownership or unresolved provider checks that
+block completion, how to resume, and any legitimately retained records.
+Publish retention periods and support response expectations based on the
+actual deployment.
+[Apple support fields](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/) · [Apple privacy and deletion](https://developer.apple.com/app-store/review/guidelines/#data-collection-and-storage) · [Google privacy policy](https://support.google.com/googleplay/android-developer/answer/13316080?hl=en) · [Google web deletion requirements](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en)
+
+## Publisher setup and remaining gates
+
+- **Apple organization.** Confirm the eligible legal entity and authorized Account Holder, the D-U-N-S record (with Apple's government exception), two-factor Apple Account, domain email, functional public website, and legal authority to sign the agreement. Apple uses the legal entity name as the seller name. Its current standard membership is USD 99 per year or the regional equivalent. Review guidelines 5.1.1(ix) and 3.2.1(viii) on financial services and money-management submissions. Confirm any licensing or publisher obligations for Mintea's actual services with the publisher before claiming an exemption or submitting. [Apple organization enrollment](https://developer.apple.com/programs/enroll/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
+- **Google organization.** Use an Organization account for the proposed financial app. Confirm the legal business name/address, D-U-N-S record, contact and public developer details, linked payments profile and verification. Check which organization details Play will display publicly. The 12 continuously opted-in testers for 14 days requirement is for new personal developer accounts covered by Google's testing rule. Complete the applicable verification and production-access requirements for the account actually used. [Account types](https://support.google.com/googleplay/android-developer/answer/13634885?hl=en) · [Console requirements](https://support.google.com/googleplay/android-developer/answer/10788890?hl=en) · [Personal account testing](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en)
+- **Signed artifacts.** Verify the exact App Store-signed device build and Play-signed release configuration, including package IDs, SDK targets, version/build numbers, production backend binding and required widget signing. At this check Apple requires Xcode 26 and the iOS 26 SDK or later. Play requires Android 16/API 36 for new standard Android submissions, which the source config targets. Confirm requirements and dates again when submitting. Complete exact-build internal review and the deferred physical-device checks before public submission. [Apple submission requirements](https://developer.apple.com/news/upcoming-requirements/) · [Play target API requirements](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en) · [Store build procedure](STORE_BUILDS.md)
+- **Listing and declarations.** Publish and test the URL destinations. Provide the legal copyright and verified publisher/review contact fields privately. Supply accurate phone and iPad screenshots for Apple and the required screenshots and feature graphic for Play. Complete age rating, target audience, encryption/export compliance, and the data and financial declarations. Set distribution to Free and confirm the console has no purchase products attached to this release. A broader territory or enabled financial feature requires another review of the applicable platform and legal obligations. [Apple version fields](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/) · [Play App content](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)

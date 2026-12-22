@@ -1,0 +1,63 @@
+# App Store Connect · English (U.S.)
+
+Initial iPhone and iPad listing. Enter **Finance** as the primary category.
+Set the price to **Free** and leave in-app purchases empty. The version in this
+candidate is 0.1.0. Use the actual reviewed artifact's version at submission.
+[App information](https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/) · [Platform version fields](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/)
+
+## App name
+
+```text
+Mintea
+```
+
+## Subtitle
+
+```text
+Budget and track spending
+```
+
+## Promotional text
+
+```text
+See where your money goes, plan for upcoming bills, and track savings goals. Try the fictional sample household before setting up an account.
+```
+
+## Keywords
+
+```text
+net worth,expenses,bills,subscriptions,savings,goals,cash flow,finance,ledger
+```
+
+## Description
+
+```text
+See where your money went and plan for what comes next. Mintea brings your accounts, spending, bills, and savings goals into one place.
+
+• See balances and net worth across your accounts. Add records manually, import supported CSV statements, or connect a supported U.S. bank to sync account activity.
+• Organize transactions, review spending by category, and set monthly budget limits.
+• See upcoming bills and recurring payments, and mark bills paid as you go.
+• Track savings goals and compare cash-flow scenarios before deciding how much to set aside.
+• Keep a history of the credit scores you enter and find official U.S. credit report resources.
+• Choose which eligible accounts to share with invited household members. Export a copy of your records when you need one.
+
+Explore a fictional household to try Mintea without signing in. Create a Mintea account to save your own records.
+```
+
+## App Review notes
+
+```text
+From the welcome screen, tap Explore a sample household. The sample uses fictional data, opens without sign-in, and resets when you leave. Under Try a change, reviewers can categorize a purchase, adjust a budget limit, mark a bill paid, or try a savings contribution.
+
+For the signed-in experience, choose Sign in and use the dedicated review access supplied in the secure App Review fields. Reviewers can add a manual account, record a transaction, review a budget, and create a savings goal. Settings > Access > Review account deletion opens the deletion review. Use a separate expendable review account for a permanent deletion test.
+
+Bank linking uses Plaid for read-only account and activity sync. The production Credit center lets users record scores they already have and links to official U.S. report resources. Production savings goals are for tracking. Credit report pulls and money movement are limited to restricted test configurations.
+```
+
+The sample covers a representative walkthrough. Sign-in is required for saving
+and syncing personal records. Provide a dedicated, already confirmed synthetic
+review account in App Store Connect and keep the review backend available. If
+using only a fully featured demo in lieu of access because of a legal or security
+constraint, get prior App Review approval. Keep credentials and contact details
+out of this draft. The first version has no **What's New** field.
+[App completeness, §2.1(a)](https://developer.apple.com/app-store/review/guidelines/#app-completeness)
