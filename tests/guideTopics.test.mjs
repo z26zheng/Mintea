@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { guideResults, guides, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
+import { searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
+import { searchWorkspaceCommands, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
+
+test('help finds common tasks, including privacy questions, using only published text', () => {
+  for (const [query, result] of [
+    ['How can I delete my account?', 'delete'], ['forgot password', 'sign-in'],
+    ['refund pending', 'totals'], ['Hidden ACCOUNT', 'restore'], ['cash shortfall', 'forecast'],
+    ['CANCEL sub', 'subscriptions'], ['how do I track NET WÓRTH', 'worth'], ['csv upload', 'import'],
+    ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
+  ]) assert.equal(guideResults('help', query)[0]?.id, result, query);
+  assert.equal(guideResults('privacy', 'net worth').length, 0);
+  assert.deepEqual(guideResults('help', '☕'), []);
+  assert.deepEqual(guideResults('help', 'example@example.test'), []);
+  assert.equal(guideResults('help', '  '), guides.help);
+  assert.equal(guideResults('privacy', '  '), guides.privacy);
+});
+
+test('guide topics and task links are allowlisted and never execute a change', () => {
+  const ids = new Set();
+  for (const kind of ['help', 'privacy']) {
+    for (const entry of guides[kind]) {
+      assert.equal(ids.has(entry.id), false);
+      ids.add(entry.id);
+      assert.equal(guideTopic(kind, entry.id), entry);
+      if (!entry.command) continue;
+      const action = workspaceCommands.find((command) => command.id === entry.command);
+      assert.ok(action, entry.command);
+      const path = typeof action.href === 'string' ? action.href : action.href.pathname;
+      assert.doesNotMatch(path, /\/dev\/|delete-account|family\/accept|\(auth\)/);
+    }
+  }
+  for (const value of ['sign-in', ['delete'], undefined, '__proto__', '/security/delete-account', 'https://example.com']) {
+    assert.equal(guideTopic('privacy', value), undefined);
+  }
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /Review account deletion.*shared history.*cannot be undone/);
+  assert.equal(guideTopic('privacy', 'delete').command, 'access-settings');
+});
+
+test('help and privacy remain discoverable through command and settings searches', () => {
+  for (const [query, href] of [['support', '/help'], ['privacy and data', '/privacy']]) {
+    assert.equal(searchWorkspaceCommands(query)[0].href, href);
+    assert.equal(searchSettings(query, true)[0].path, href);
+    assert.equal(searchSettings(query, false)[0].path, href);
+  }
+  assert.equal(searchSettings('delete account', false)[0].path, '/security/delete-account');
+});

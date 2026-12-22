@@ -3,12 +3,37 @@ import test from 'node:test';
 
 import {
   equityGain,
+  firstInvalidAddressField,
   interpolateValuationHistory,
   isValuationStale,
+  parsePropertyMeasurement,
   propertyAddress,
+  validUsPropertyAddress,
 } from '../packages/core/src/domain/property.ts';
 
 const TODAY = new Date('2026-07-27T12:00:00Z');
+
+test('manual property entry supports US state and ZIP codes without a lookup', () => {
+  const address = { line: '123 Example St', city: 'Austin', state: 'tx', postalCode: '78701-4444' };
+  assert.equal(validUsPropertyAddress(address), true);
+  assert.equal(firstInvalidAddressField(address), null);
+  assert.equal(firstInvalidAddressField({ ...address, state: 'FF', postalCode: '123' }), 'state');
+  for (const patch of [{ line: '' }, { postalCode: '7870' }, { city: ' ' }, { state: 'XX' }]) {
+    assert.equal(validUsPropertyAddress({ ...address, ...patch }), false);
+    assert.equal(firstInvalidAddressField({ ...address, ...patch }), Object.keys(patch)[0]);
+  }
+});
+
+test('optional measurements distinguish blank, zero, malformed and positive values', () => {
+  assert.equal(parsePropertyMeasurement(' '), undefined);
+  assert.equal(parsePropertyMeasurement('0'), 0);
+  assert.equal(parsePropertyMeasurement('1.5'), 1.5);
+  assert.equal(parsePropertyMeasurement('1.51'), null);
+  assert.equal(parsePropertyMeasurement('1e3'), null);
+  assert.equal(parsePropertyMeasurement('1.5', true), null);
+  assert.equal(parsePropertyMeasurement('0', true), null);
+  assert.equal(parsePropertyMeasurement('2000', true), 2000);
+});
 
 test('anchors the curve to the purchase and the current value', () => {
   const points = interpolateValuationHistory({

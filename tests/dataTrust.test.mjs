@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   findDuplicateAccountCandidates,
+  findOwnedDuplicateAccountCandidates,
   normalizeIdentityText,
 } from '../packages/core/src/domain/dataTrust.ts';
 
@@ -100,6 +101,9 @@ test('rejects ambiguous or unsafe account pairs', () => {
   const base = linkedAccount();
   const variants = [
     linkedAccount({ id: 'same-item', plaid_account_id: 'other' }),
+    linkedAccount({ id: 'other-owner', plaid_item_id: 'item-b', owner_user_id: 'partner' }),
+    linkedAccount({ id: 'other-scope', plaid_item_id: 'item-b', visibility: 'family' }),
+    linkedAccount({ id: 'other-household', plaid_item_id: 'item-b', household_id: 'other' }),
     linkedAccount({
       id: 'other-mask',
       plaid_item_id: 'item-b',
@@ -125,6 +129,7 @@ test('rejects ambiguous or unsafe account pairs', () => {
       plaid_item_id: 'item-b',
       deleted_at: '2026-07-28T00:00:00.000Z',
     }),
+    linkedAccount({ id: 'merged', plaid_item_id: 'item-b', merged_into_account_id: 'kept' }),
   ];
 
   for (const variant of variants) {
@@ -134,6 +139,17 @@ test('rejects ambiguous or unsafe account pairs', () => {
       `unexpected candidate ${variant.id}`,
     );
   }
+});
+
+test('only actionable duplicate pairs appear for the owner', () => {
+  const first = linkedAccount({ owner_user_id: 'owner' });
+  const second = linkedAccount({ id: 'account-b', plaid_item_id: 'item-b', owner_user_id: 'owner' });
+  assert.equal(findOwnedDuplicateAccountCandidates([first, second], 'owner').length, 1);
+  assert.deepEqual(findOwnedDuplicateAccountCandidates([first, second], 'family-reader'), []);
+  assert.deepEqual(findOwnedDuplicateAccountCandidates([first, second], undefined), []);
+  const disconnected = [first, second].map((account) => ({ ...account, institution: { ...account.institution, status: 'revoked' } }));
+  assert.deepEqual(findOwnedDuplicateAccountCandidates(disconnected, 'owner'), []);
+  assert.equal(findOwnedDuplicateAccountCandidates([first, disconnected[1]], 'owner')[0].recommendedKeepId, first.id);
 });
 
 test('uses exact normalized institution name only when a provider id is absent', () => {

@@ -34,13 +34,16 @@ const tx = (overrides = {}) => ({
   id: `t${(seq += 1)}`,
   amount_cents: -1000,
   is_hidden: false,
+  is_pending: false,
+  deleted_at: null,
+  has_splits: false,
   parent_id: null,
   transfer_pair_id: null,
   category: CATEGORIES[0],
   ...overrides,
 });
 
-test('income and spending are separated by sign', () => {
+test('income and spending are separated by category type', () => {
   const summary = summarizePeriod(
     [
       tx({ amount_cents: 500_000, category: CATEGORIES[2] }),
@@ -54,6 +57,41 @@ test('income and spending are separated by sign', () => {
   assert.equal(summary.spendingCents, 20_000);
   assert.equal(summary.netCents, 480_000);
   assert.equal(summary.countedTransactions, 3);
+});
+
+test('report totals and breakdowns retain cents after large debits and credits cancel', () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const rows = [tx({ amount_cents: -max }), tx({ amount_cents: -2 }), tx({ amount_cents: max })];
+  assert.equal(summarizePeriod(rows, TYPES).spendingCents, 2);
+  assert.equal(summarizePeriod(rows, TYPES).netCents, -2);
+  assert.equal(breakdownByCategory(rows, TYPES).rows[0].amountCents, 2);
+  assert.equal(monthlyTrend(rows.map((row) => ({ ...row, date: '2026-04-12' })), TYPES)[0].netCents, -2);
+});
+
+test('report figures remain independent, and comparisons never display rounded cents', () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const summary = summarizePeriod([tx({ amount_cents: max, category: CATEGORIES[2] }), tx({ amount_cents: 2, category: CATEGORIES[2] }), tx({ amount_cents: -3 })], TYPES);
+  assert.equal(Number.isNaN(summary.incomeCents), true);
+  assert.equal(summary.netCents, max - 1);
+  assert.equal(summary.spendingCents, 3);
+  assert.equal(summary.savingsRate, null);
+  assert.deepEqual(comparePeriods(max, -max), { deltaCents: Number.NaN, deltaRatio: null });
+
+  const rows = [tx({ amount_cents: -max }), tx({ amount_cents: -2 }), tx({ amount_cents: max, category: CATEGORIES[1] })];
+  const breakdown = breakdownByCategory(rows, TYPES);
+  assert.equal(breakdown.totalCents, 2);
+  assert.equal(Number.isNaN(breakdown.rows[0].amountCents), true);
+  assert.equal(breakdown.rows[0].transactions.length, 2);
+  assert.equal(breakdown.rows[1].amountCents, -max);
+});
+
+test('split eligibility requires the same date, current household, account and currency as its parent', () => {
+  const scope = { date: '2026-09-01', currency: 'USD', household_id: 'readable', account_id: 'cash' };
+  const parent = tx({ ...scope, id: 'parent-scope', has_splits: true, amount_cents: -300 });
+  const child = tx({ ...scope, id: 'child-scope', parent_id: parent.id, amount_cents: -100 });
+  assert.deepEqual(reportableTransactions([parent, child, { ...child, id: 'other-home', household_id: 'other' },
+    { ...child, id: 'other-account', account_id: 'other' }, { ...child, id: 'other-currency', currency: 'CAD' },
+    { ...child, id: 'other-date', date: '2026-09-02' }], TYPES).map(({ id }) => id), [child.id]);
 });
 
 test('transfers between your own accounts are not income or spending', () => {
@@ -136,26 +174,81 @@ test('a split parent is dropped when its children are present', () => {
   assert.equal(summary.countedTransactions, 2);
 });
 
-test('a split parent is kept when its children are not loaded', () => {
-  // Dropping it here would lose the amount entirely, which is worse than
-  // attributing it to the parent's own category.
+test('a split parent is never counted even if its children are unavailable', () => {
   const summary = summarizePeriod(
     [tx({ id: 'parent', amount_cents: -10_000, has_splits: true })],
     TYPES,
   );
-
-  assert.equal(summary.spendingCents, 10_000);
+  assert.equal(summary.spendingCents, 0);
+  assert.equal(summary.countedTransactions, 0);
 });
 
-test('a refund nets against spending rather than counting as income', () => {
+test('children of hidden, pending, removed, matched, or categorized transfers are excluded', () => {
+  const eligible = tx({ id: 'posted', has_splits: true });
+  const excludedParents = [
+    tx({ id: 'hidden', has_splits: true, is_hidden: true }),
+    tx({ id: 'pending', has_splits: true, is_pending: true }),
+    tx({ id: 'removed', has_splits: true, deleted_at: '2026-08-01' }),
+    tx({ id: 'paired', has_splits: true, transfer_pair_id: 'pair' }),
+    tx({ id: 'categorized', has_splits: true, category: CATEGORIES[3] }),
+  ];
+  const kept = reportableTransactions([
+    eligible,
+    ...excludedParents,
+    ...excludedParents.map((parent) => tx({ parent_id: parent.id })),
+    tx({ id: 'split', parent_id: eligible.id }),
+    tx({ parent_id: eligible.id, is_pending: true }),
+    tx({ parent_id: 'not-loaded' }),
+    tx({ is_pending: true }),
+    tx({ deleted_at: '2026-08-01' }),
+  ], TYPES);
+  assert.deepEqual(kept.map(({ id }) => id), ['split']);
+});
+
+test('expense credits reduce spending and income reversals reduce income', () => {
+  const transactions = [
+    tx({ date: '2026-08-01', amount_cents: -10_000 }),
+    tx({ date: '2026-08-02', amount_cents: 2_500 }),
+    tx({ date: '2026-08-03', category: CATEGORIES[2], amount_cents: 20_000 }),
+    tx({ date: '2026-08-04', category: CATEGORIES[2], amount_cents: -5_000 }),
+  ];
+  const summary = summarizePeriod(transactions, TYPES);
+  assert.equal(summary.incomeCents, 15_000);
+  assert.equal(summary.spendingCents, 7_500);
+  assert.equal(summary.netCents, 7_500);
+  assert.equal(summary.savingsRate, 0.5);
+  assert.deepEqual(monthlyTrend(transactions, TYPES), [{ month: '2026-08', ...summary }]);
+});
+
+test('uncategorized activity uses sign, including the seeded Uncategorized category', () => {
+  const uncategorized = {
+    id: 'seeded',
+    name: 'Uncategorized',
+    group_id: 'g-expense',
+    system_key: 'uncategorized',
+  };
+  const types = new Map(TYPES).set(uncategorized.id, 'expense');
+  const transactions = [
+    tx({ category: null, amount_cents: -2_000 }),
+    tx({ category: uncategorized, amount_cents: -1_000 }),
+    tx({ category: uncategorized, amount_cents: 40_000 }),
+  ];
+  const summary = summarizePeriod(transactions, types);
+  const spending = breakdownByCategory(transactions, types);
+  assert.equal(summary.incomeCents, 40_000);
+  assert.equal(summary.spendingCents, 3_000);
+  assert.equal(spending.rows[0].id, 'uncategorized');
+  assert.equal(spending.rows[0].transactionCount, 2);
+  assert.equal(spending.totalCents, summary.spendingCents);
+});
+
+test('savings rate is null when income is fully reversed', () => {
   const summary = summarizePeriod(
-    [tx({ amount_cents: -10_000 }), tx({ amount_cents: 2_500 })],
+    [tx({ amount_cents: 1_000, category: CATEGORIES[2] }), tx({ amount_cents: -1_000, category: CATEGORIES[2] })],
     TYPES,
   );
-
-  // The refund is a positive amount, so it lands in income; net is what the
-  // user actually spent.
-  assert.equal(summary.netCents, -7_500);
+  assert.equal(summary.incomeCents, 0);
+  assert.equal(summary.savingsRate, null);
 });
 
 test('savings rate is null when nothing came in, not zero', () => {
@@ -246,18 +339,24 @@ test('breakdown buckets uncategorized spending rather than dropping it', () => {
   assert.equal(breakdown.rows[0].label, 'Uncategorized');
 });
 
-test('a category refunded to a net credit is dropped, not shown as negative', () => {
-  const breakdown = breakdownByCategory(
-    [
-      tx({ amount_cents: -1_000, category: CATEGORIES[0] }),
-      tx({ amount_cents: -5_000, category: CATEGORIES[1] }),
-    ],
-    TYPES,
-  );
-
-  // Only negative amounts feed the breakdown, so a category with none is absent.
-  assert.equal(breakdown.rows.find((r) => r.label === 'Salary'), undefined);
-  assert.equal(breakdown.rows.length, 2);
+test('credit and fully refunded rows remain available to reconcile the breakdown', () => {
+  const transactions = [
+    tx({ amount_cents: -1_000, category: CATEGORIES[0] }),
+    tx({ amount_cents: 2_000, category: CATEGORIES[0] }),
+    tx({ amount_cents: -5_000, category: CATEGORIES[1] }),
+    tx({ amount_cents: 5_000, category: CATEGORIES[1] }),
+    tx({ amount_cents: -7_000, category: null }),
+    tx({ amount_cents: -5_000, category: CATEGORIES[2] }),
+  ];
+  const report = breakdownByCategory(transactions, TYPES);
+  assert.equal(report.totalCents, 6_000);
+  assert.equal(report.totalCents, summarizePeriod(transactions, TYPES).spendingCents);
+  assert.deepEqual(report.rows.map((row) => [row.amountCents, row.share]), [
+    [7_000, 1], [0, 0], [-1_000, 0],
+  ]);
+  for (const row of report.rows) {
+    assert.equal(row.amountCents, row.transactions.reduce((sum, entry) => sum - entry.amount_cents, 0));
+  }
 });
 
 test('group breakdown rolls categories up to their group', () => {
@@ -298,7 +397,7 @@ test('merchant and account breakdowns share the reportable transaction rules', (
     TYPES,
   );
 
-  assert.deepEqual(breakdown.rows, [
+  assert.deepEqual(breakdown.rows.map(({ transactions, ...row }) => row), [
     {
       id: 'm-coffee',
       label: 'Coffee Shop',

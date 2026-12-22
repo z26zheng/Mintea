@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+
+import { formatMoney } from '../packages/core/src/domain/money.ts';
+import { formSubmitProps } from '../apps/mintea/lib/formKeyboard.ts';
+
+const require = createRequire(import.meta.url);
+const container = ({ children }) => createElement('div', null, children);
+const text = ({ children, accessibilityLabel }) => createElement('span', { 'aria-label': accessibilityLabel }, children);
+const pressable = ({ children, accessibilityRole, accessibilityLabel, className, ...props }) =>
+  createElement('button', {
+    role: accessibilityRole, 'aria-label': accessibilityLabel, 'aria-checked': props['aria-checked'],
+    className, disabled: props.disabled,
+  }, children);
+const reactNative = {
+  Animated: { View: container },
+  Modal: container,
+  Platform: { OS: 'web' },
+  Pressable: pressable,
+  ScrollView: container,
+  SectionList: ({ sections, keyExtractor, renderItem }) => sections.flatMap(({ data }) =>
+    data.map((item) => createElement('div', { key: keyExtractor(item) }, renderItem({ item })))),
+  Text: text,
+  TextInput: ({ accessibilityLabel }) => createElement('input', { 'aria-label': accessibilityLabel }),
+  View: container,
+};
+const theme = { useTheme: () => ({ colors: { accent: 'green', textMuted: 'grey' } }) };
+
+function loadComponent(file, additional = {}) {
+  const modules = {
+    'react-native': reactNative,
+    'react-native-safe-area-context': { SafeAreaView: container },
+    '@expo/vector-icons': { Ionicons: (props) => createElement('span', { 'aria-hidden': props['aria-hidden'] }, '\uE001') },
+    '@mintea/core': { formatMoney },
+    nativewind: { cssInterop: (component) => component },
+    '../lib/theme': theme,
+    '../lib/useMotionAllowed': { useMotionAllowed: () => false },
+    '../lib/formKeyboard': { formSubmitProps },
+    ...additional,
+  };
+  const source = readFileSync(new URL(`../apps/mintea/components/${file}`, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName: file,
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => modules[name] ?? require(name), exports);
+  return exports;
+}
+
+const ui = loadComponent('ui.tsx');
+const { AmountSheet, ChoiceSheet, MultiSelectSheet } = loadComponent('FilterSheet.tsx', { './ui': ui });
+
+test('financial values preserve the exact sign and cents at the largest supported size', () => {
+  for (const [cents, expected] of [[0, '$0.00'], [1, '$0.01'], [-1, '-$0.01'],
+    [Number.MAX_SAFE_INTEGER, '$90,071,992,547,409.91'], [-Number.MAX_SAFE_INTEGER, '-$90,071,992,547,409.91']]) {
+    const { props } = ui.Money({ cents, size: 'xl' });
+    assert.equal(props.children, expected);
+    assert.equal(props.accessibilityLabel, expected);
+    assert.equal(props.numberOfLines, undefined);
+    assert.equal(props.adjustsFontSizeToFit, undefined);
+    assert.match(props.className, /overflow-wrap:anywhere/);
+  }
+
+  const { props } = ui.Money({ cents: -155, hideCents: true });
+  assert.equal(props.children, '-$2');
+  assert.equal(props.accessibilityLabel, '-$1.55');
+  assert.equal(ui.Money({ cents: 0.5 }).props.children, 'Out of range');
+  assert.equal(ui.Money({ cents: Number.MAX_SAFE_INTEGER + 1 }).props.children, 'Out of range');
+});
+
+test('decorative symbols set the web and native accessibility exclusions', () => {
+  const { props } = ui.DecorativeIcon({ name: 'checkmark', size: 16 });
+  assert.equal(props.name, 'checkmark');
+  assert.equal(props['aria-hidden'], true);
+  assert.equal(props.accessible, false);
+  assert.equal(props.accessibilityElementsHidden, true);
+  assert.equal(props.importantForAccessibility, 'no-hide-descendants');
+});
+
+test('filter choices have names and checked state independent of the decorative glyphs', () => {
+  const common = { visible: true, title: 'Accounts', onChange() {}, onClose() {} };
+  const multi = renderToStaticMarkup(createElement(MultiSelectSheet, { ...common, selected: ['one'],
+    options: [{ id: 'one', label: 'Emergency savings', sublabel: 'Account ending 0012' }] }));
+  assert.match(multi, /role="checkbox" aria-label="Emergency savings, Account ending 0012" aria-checked="true"/);
+  assert.match(multi, /aria-hidden="true">\uE001/);
+  assert.match(multi, /focus-visible:ring-inset/);
+
+  const single = renderToStaticMarkup(createElement(ChoiceSheet, { ...common, value: 'one',
+    options: [{ value: 'one', label: 'All transactions', description: 'Spending and income' },
+      { value: 'two', label: 'Income' }] }));
+  assert.match(single, /role="radio" aria-label="All transactions, Spending and income" aria-checked="true"/);
+  assert.match(single, /role="radio" aria-label="Income" aria-checked="false"/);
+  assert.match(single, /aria-hidden="true">\uE001/);
+});
+
+test('amount inputs have distinct names and segments can wrap while retaining focus styles', () => {
+  const amount = renderToStaticMarkup(createElement(AmountSheet, {
+    visible: true, min: '100.01', max: '900.09', onChange() {}, onClose() {},
+  }));
+  assert.match(amount, /<input aria-label="At least"/);
+  assert.match(amount, /<input aria-label="At most"/);
+
+  const selectedRef = { current: null };
+  const control = ui.SegmentedControl({
+    selectedRef,
+    options: [{ value: 'scheduled', label: 'Scheduled payments' }, { value: 'other', label: 'Other' }],
+    onChange() {}, value: 'scheduled',
+  });
+  assert.equal(control.props.children[0].props.ref, selectedRef);
+  assert.equal(control.props.children[1].props.ref, undefined);
+  assert.match(control.props.className, /flex-wrap/);
+  assert.match(control.props.children[0].props.className, /min-h-11 min-w-11/);
+  assert.match(control.props.children[0].props.className, /focus-visible:ring-inset/);
+  assert.equal(control.props.children[0].props.accessibilityLabel, 'Scheduled payments');
+  assert.equal(control.props.children[0].props['aria-pressed'], true);
+});
+
+test('spending evidence names the actual entry, omits unsafe numbers and announces how many remain', () => {
+  const { SpendingTransactions } = loadComponent('SpendingTransactions.tsx', {
+    '../lib/routeModal': { useRouteModal: () => () => {} },
+    './ui': ui,
+    '@mintea/core': { formatMoney, formatFullDate: () => 'December 2, 2026', formatShortDate: () => 'Dec 2' },
+  });
+  const transactions = Array.from({ length: 13 }, (_, index) => ({
+    id: String(index), parent_id: index === 1 ? 'original' : null, description: 'Expense ' + index,
+    category: { name: 'Art' }, account: { name: 'Everyday' }, currency: 'USD',
+    amount_cents: index ? -1905 : Number.MAX_SAFE_INTEGER + 1,
+  }));
+  const result = renderToStaticMarkup(createElement(SpendingTransactions, { transactions, showContext: true }));
+  assert.match(result, /aria-label="View Expense 0, December 2, 2026, Amount outside the supported range, Art, Everyday"/);
+  assert.match(result, /aria-label="View Expense 1, December 2, 2026, -\$19.05 USD, split, Art, Everyday"/);
+  assert.match(result, /Show 1 more transaction\. 12 of 13 shown/);
+  assert.doesNotMatch(result, /90,071,992|Expense 12/);
+});
+
+test('a busy button keeps the same label dimensions and one accessible busy action in every theme', () => {
+  for (const [variant, color] of [['primary', '#fff'], ['danger', '#fff'], ['secondary', 'foreground'], ['ghost', 'accent']]) {
+    const { Button } = loadComponent('ui.tsx', {
+      'react-native': { ...reactNative, ActivityIndicator: () => null },
+      '../lib/theme': { useTheme: () => ({ colors: { text: 'foreground', accent: 'accent' } }) },
+    });
+    const props = { label: 'Save budget changes', variant, onPress() {} };
+    const idle = Button(props).props;
+    const loading = Button({ ...props, loading: true, disabled: true }).props;
+    assert.equal(loading.disabled, true);
+    assert.equal(loading['aria-busy'], true);
+    assert.deepEqual(loading.accessibilityState, { disabled: true, busy: true });
+    assert.equal(loading.accessibilityLabel, props.label);
+    assert.equal(loading.children[0].props.children, idle.children[0].props.children);
+    assert.match(loading.children[0].props.className, /opacity-0/);
+    assert.equal(loading.children[1].props['aria-hidden'], true);
+    assert.match(loading.children[1].props.className, /absolute/);
+    assert.equal(loading.children[1].props.children.props.color, color);
+    assert.doesNotMatch(loading.className, /opacity-50/);
+    assert.equal(idle.disabled, false);
+  }
+});

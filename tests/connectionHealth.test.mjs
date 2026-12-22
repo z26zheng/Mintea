@@ -163,3 +163,9 @@ test('summary counts only what is actually wrong', () => {
   assert.equal(summary.needingAttention, 1);
   assert.doesNotMatch(summary.message, /other connection/);
 });
+
+test('consent remains active until the exact expiry instant', () => {
+  const expiry = new Date(NOW.getTime() + 60 * 60_000);
+  assert.equal(assessConnection(item({ consent_expires_at: expiry.toISOString() }), NOW).label, 'Expiring soon');
+  assert.equal(assessConnection(item({ consent_expires_at: expiry.toISOString() }), expiry).label, 'Access expired');
+});

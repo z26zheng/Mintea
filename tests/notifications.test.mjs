@@ -3,11 +3,16 @@ import test from 'node:test';
 
 import {
   applyNotificationStates,
+  buildAccountAlerts,
+  buildBillDueAlerts,
+  buildBudgetReminder,
+  isAlertEnabled,
   buildBudgetNotifications,
   buildDerivedNotifications,
   buildFamilyMembershipNotification,
   countUnreadNotifications,
 } from '../packages/core/src/domain/notifications.ts';
+import { parseBudgetReminderTarget, resolveBudgetReminderTarget } from '../packages/core/src/domain/budget.ts';
 
 const healthy = {
   severity: 'ok',
@@ -162,4 +167,133 @@ test('family events are durable-looking records with stable, distinct keys', () 
   assert.match(joined.title, /joined/);
   assert.match(left.title, /left/);
   assert.notEqual(joined.key, left.key);
+});
+
+
+test('bill reminders are opt-in and only reflect tracked expected occurrences in the due window', () => {
+  assert.equal(isAlertEnabled('bill-due', []), false);
+  assert.equal(isAlertEnabled('connection-health', []), true);
+  const preferences = [
+    { notification_kind: 'bill-due', in_app_enabled: true, email_enabled: false },
+    { notification_kind: 'connection-health', in_app_enabled: false, email_enabled: true },
+  ];
+  assert.equal(isAlertEnabled('bill-due', preferences), true);
+  assert.equal(isAlertEnabled('connection-health', preferences), false);
+
+  const today = '2026-12-21';
+  const occurrence = (id, date, status = 'expected', state = 'tracked', nominalDate = date) => ({
+    bill: { name: 'Private payee', plan: { id, state } },
+    date, nominalDate, status, amountCents: 5200,
+  });
+  const alerts = buildBillDueAlerts([
+    occurrence('today', today),
+    occurrence('moved', '2026-12-23', 'expected', 'tracked', '2026-12-19'),
+    occurrence('paid', today, 'paid'), occurrence('posted', today, 'posted'), occurrence('skipped', today, 'skipped'),
+    occurrence('hidden', today, 'expected', 'hidden'), occurrence('past', '2026-12-20'), occurrence('late', '2026-12-25'),
+  ], today, '2026-12-24');
+  assert.deepEqual(alerts.map(({ key, title }) => [key, title]), [
+    ['condition:bill-due:today:2026-12-21:2026-12-21', 'Bill due today'],
+    ['condition:bill-due:moved:2026-12-19:2026-12-23', 'Bill due soon'],
+  ]);
+  assert.ok(alerts.every(({ message }) => !message.includes('Private payee') && !message.includes('52')));
+});
+
+test('bill alerts display each plan currency and omit settled or canceled occurrences', () => {
+  const today = '2026-12-21';
+  const occurrence = (id, currency, extra = {}) => ({
+    bill: { plan: { id, name: 'Planned payment', state: 'tracked', currency, amount_cents: 5200 } },
+    date: today, nominalDate: today, status: 'expected', amountCents: 5200, ...extra,
+  });
+  const canceled = occurrence('canceled', 'USD');
+  canceled.bill.plan.cancellation_effective_date = today;
+  const alerts = buildBillDueAlerts([
+    occurrence('manual', 'USD'), occurrence('card', 'CAD'),
+    occurrence('settled', 'CAD', { paymentId: 'paired-payment' }), canceled,
+  ], today, '2026-12-24');
+  assert.deepEqual(alerts.map(({ details }) => [details.currency, details.amountCents, details.date]), [
+    ['USD', 5200, today], ['CAD', 5200, today],
+  ]);
+  const [ambiguous] = buildBillDueAlerts([occurrence('changed', 'USD', { hasPossibleMatch: true })], today, '2026-12-24');
+  assert.equal(ambiguous.title, 'Check a possible bill payment');
+  assert.equal(ambiguous.message, 'A posted charge could match this due date.');
+  assert.equal(ambiguous.details.amountCents, 5200);
+  assert.equal(ambiguous.possibleBillPayment, true);
+});
+
+test('threshold cards include only explicitly authorized display fields', () => {
+  const alerts = buildAccountAlerts([
+    { kind: 'low-balance', source_id: 'account-id', name: 'Private bank', cents: 123 },
+    { kind: 'large-transaction', source_id: 'transaction-id', name: 'Private shop', cents: 321 },
+  ]);
+  assert.deepEqual(alerts.map(({ href }) => href), ['/account/account-id', '/transaction/transaction-id']);
+  assert.ok(!JSON.stringify(alerts).includes('Private'));
+  assert.ok(!JSON.stringify(alerts).includes('123'));
+  assert.ok(!JSON.stringify(alerts).includes('321'));
+});
+
+test('an event stays dismissed while a snoozed condition returns', () => {
+  const event = buildFamilyMembershipNotification('left');
+  const [condition] = buildAccountAlerts([{ kind: 'low-balance', source_id: 'account' }]);
+  const included = applyNotificationStates([event, condition], [
+    { notification_key: event.key, read_at: null, dismissed_until: null, dismissed_at: '2026-08-09T12:00:00Z' },
+    { notification_key: condition.key, read_at: null, dismissed_until: '2026-08-10T12:00:00Z' },
+  ], new Date('2026-09-01T12:00:00Z'));
+  assert.deepEqual(included.map(({ key }) => key), [condition.key]);
+});
+
+test('Budget reminders opt in separately and keep read and snooze state when the topic changes', () => {
+  const funding = 'budget-funding-due';
+  const expense = 'budget-expense-due';
+  const fundingOnly = [{ notification_kind: funding, in_app_enabled: true, email_enabled: false }];
+  assert.equal(isAlertEnabled(funding, []), false);
+  assert.equal(isAlertEnabled(expense, []), false);
+  assert.equal(isAlertEnabled(funding, fundingOnly), true);
+  assert.equal(isAlertEnabled(expense, fundingOnly), false);
+  assert.equal(isAlertEnabled(funding, [{ ...fundingOnly[0], in_app_enabled: false }]), false);
+
+  const target = {
+    targetId: '10000000-0000-4000-8000-000000000001',
+    categoryId: '10000000-0000-4000-8000-000000000002',
+    dueOn: '2028-02-29',
+  };
+  const review = buildBudgetReminder(funding, target, 'Car insurance', 'February 29, 2028');
+  const scheduled = buildBudgetReminder(expense, target, 'Car insurance', 'February 29, 2028');
+  const rescheduled = buildBudgetReminder(expense, { ...target, dueOn: '2028-02-28' }, 'Car insurance', 'February 28, 2028');
+  const nextCycle = buildBudgetReminder(expense, { ...target, targetId: '10000000-0000-4000-8000-000000000003' },
+    'Car insurance', 'February 28, 2029');
+  assert.deepEqual(review.budgetTarget, target);
+  assert.equal(scheduled.href, '/(tabs)/budget');
+  assert.equal(scheduled.message, 'Car insurance is due by February 29, 2028 in your Budget plan.');
+  assert.equal(review.key, scheduled.key);
+  assert.equal(review.key, rescheduled.key);
+  assert.notEqual(scheduled.key, nextCycle.key);
+
+  const now = new Date('2028-02-27T10:00:00Z');
+  const state = { notification_key: review.key, read_at: '2028-02-26T09:00:00Z', dismissed_until: null };
+  assert.equal(applyNotificationStates([scheduled], [state], now)[0].isUnread, false);
+  const snoozed = applyNotificationStates([scheduled], [{ ...state, dismissed_until: '2028-02-28T09:00:00Z' }], now);
+  assert.equal(snoozed.length, 0);
+});
+
+test('Budget reminder links require a valid date and the current household target and category', () => {
+  const targetId = '10000000-0000-4000-8000-000000000001';
+  const categoryId = '10000000-0000-4000-8000-000000000002';
+  const household = 'current-home';
+  const link = { targetId, categoryId, dueOn: '2028-02-29' };
+  const legacyTarget = { id: targetId, category_id: categoryId, household_id: household, due_month: '2028-02-01', due_date: null };
+  const eligible = new Set([categoryId]);
+  assert.deepEqual(parseBudgetReminderTarget(link), link);
+  assert.equal(parseBudgetReminderTarget({ ...link, dueOn: '2027-02-29' }), null);
+  assert.equal(parseBudgetReminderTarget({ ...link, dueOn: '2028-02-29T00:00:00Z' }), null);
+  assert.equal(parseBudgetReminderTarget({ ...link, categoryId: [categoryId] }), null);
+  assert.equal(parseBudgetReminderTarget({ ...link, targetId: '/(tabs)/bills' }), null);
+  assert.equal(resolveBudgetReminderTarget(link, household, [legacyTarget], eligible), legacyTarget);
+  assert.equal(resolveBudgetReminderTarget(link, household, [], eligible), undefined);
+  assert.equal(resolveBudgetReminderTarget(link, 'other-home', [legacyTarget], eligible), undefined);
+  assert.equal(resolveBudgetReminderTarget(link, household, [legacyTarget], new Set()), undefined);
+  assert.equal(resolveBudgetReminderTarget(link, household, [{ ...legacyTarget, category_id: 'moved-category' }], eligible), undefined);
+
+  const exactTarget = { ...legacyTarget, due_date: '2028-02-20' };
+  assert.equal(resolveBudgetReminderTarget(link, household, [exactTarget], eligible), undefined);
+  assert.equal(resolveBudgetReminderTarget({ ...link, dueOn: '2028-02-20' }, household, [exactTarget], eligible), exactTarget);
 });

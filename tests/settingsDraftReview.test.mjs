@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { createClient } from '@supabase/supabase-js';
+import { createElement, Fragment } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+
+import * as commands from '../apps/mintea/lib/workspaceCommands.ts';
+import * as drafts from '../apps/mintea/components/settings/settingsDrafts.ts';
+import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
+
+const require = createRequire(import.meta.url);
+
+function load(path, resolve) {
+  const { outputText } = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('require', 'exports', outputText)(resolve, exports);
+  return exports;
+}
+
+const pass = ({ children }) => children;
+const empty = () => null;
+
+function editor(initial, save) {
+  const current = { profile: initial, online: true };
+  const buttons = new Map();
+  const fields = new Map();
+  const calls = [];
+  const refreshes = [];
+  const settlements = [];
+  const states = [];
+  let index;
+  const state = (initial) => {
+    const slot = index++;
+    if (!(slot in states)) states[slot] = initial;
+    return [states[slot], (value) => { states[slot] = value; }];
+  };
+  const modules = {
+    react: { useMemo: (fn) => fn(), useState: state },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, Pressable: pass },
+    '@expo/vector-icons': { Ionicons: empty },
+    '@tanstack/react-query': {
+      onlineManager: { isOnline: () => current.online },
+      useQuery: () => ({ data: current.profile, isSuccess: true }),
+      useQueryClient: () => ({ async invalidateQueries(filters) { refreshes.push(filters?.queryKey); } }),
+      useIsMutating: () => 0,
+      useMutation: (options) => {
+        const [status, setStatus] = state({});
+        return { ...status, reset: () => setStatus({}), async mutate(input) {
+          assert.equal(options.networkMode, 'always');
+          assert.equal(options.retry, false);
+          try {
+            const data = await options.mutationFn(input);
+            await options.onSuccess(data);
+            setStatus({ data, isSuccess: true });
+          } catch (error) {
+            options.onError(error);
+            setStatus({ error, isError: true });
+          }
+        } };
+      },
+    },
+    '@mintea/core': {
+      getDeviceTimeZone: () => 'UTC', isValidTimeZone: () => true,
+      profileQuery: () => 'profile', queryKeys: { profile: ['profile'], family: ['family'] },
+      updateDisplayName: async (_, reviewed, name) => {
+        calls.push(['name', reviewed, name]);
+        return save('name', reviewed, name);
+      },
+      setReportingTimezone: async (_, reviewed, zone) => {
+        calls.push(['timezone', reviewed, zone]);
+        return save('timezone', reviewed, zone);
+      },
+    },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: current.profile.id } } }) },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../ui': {
+      Button: (props) => { buttons.set(props.label, props); return props.label; },
+      Field: (props) => { fields.set(props.label, props); return null; },
+      Card: pass, Divider: empty, Skeleton: empty, ErrorNotice: ({ message }) => message,
+    },
+    './SettingsLinks': { SettingsDisclosure: ({ children, expanded, label }) => expanded
+      ? typeof children === 'function' ? children(() => settlements.push(label)) : children : null, SettingsLinks: empty },
+    './settingsCatalog': catalog,
+    './settingsDrafts': drafts,
+  };
+  const { ProfileSettings } = load('../apps/mintea/components/settings/ProfileSettings.tsx', (module) => modules[module] ?? require(module));
+  return {
+    current, calls, buttons, fields, refreshes, settlements,
+    render(props) {
+      index = 0;
+      buttons.clear();
+      fields.clear();
+      return renderToStaticMarkup(createElement(ProfileSettings, props));
+    },
+  };
+}
+
+const profile = { id: 'reader', household_id: 'home', display_name: 'Original name', updated_at: 'before', timezone: 'UTC' };
+
+test('a name draft stays open offline, refreshes after conflict, and needs review before saving again', async () => {
+  const view = editor(profile, (_, reviewed) => reviewed.updated_at === 'after');
+  const props = { topic: 'name', nameDraft: { value: 'My draft', profile }, onNameDraft: (next) => { props.nameDraft = next; } };
+  view.current.online = false;
+  view.render(props);
+  await view.buttons.get('Save name').onPress();
+  assert.deepEqual(view.calls, []);
+  assert.match(view.render(props), /Connect to save your name/);
+  assert.equal(view.fields.get('Display name').value, 'My draft');
+
+  view.current.online = true;
+  await view.buttons.get('Save name').onPress();
+  assert.deepEqual(view.calls, [['name', profile, 'My draft']]);
+  assert.deepEqual(view.settlements, []);
+  assert.deepEqual(view.refreshes.at(-1), ['profile']);
+  view.current.profile = { ...profile, display_name: 'Other editor', updated_at: 'after' };
+  assert.match(view.render(props), /The saved name is now “Other editor”/);
+  assert.equal(view.buttons.get('Save name').disabled, true);
+  view.buttons.get('Keep my draft').onPress();
+  view.render(props);
+  assert.equal(view.fields.get('Display name').value, 'My draft');
+  assert.equal(view.buttons.get('Save name').disabled, false);
+  await view.buttons.get('Save name').onPress();
+  assert.equal(view.calls.at(-1)[1].updated_at, 'after');
+  assert.equal(props.nameDraft, undefined);
+  assert.equal(view.settlements.length, 1);
+});
+
+test('a household change with an identical time zone requires discarding the previous household draft', () => {
+  const view = editor({ ...profile, household_id: 'new-household' }, () => assert.fail('Old household draft submitted'));
+  const props = { topic: 'timezone', timeZoneDraft: { value: 'America/Chicago', profile },
+    onTimeZoneDraft: (next) => { props.timeZoneDraft = next; } };
+  assert.match(view.render(props), /draft belongs to your previous household/);
+  assert.equal(view.fields.has('City or time zone'), false);
+  assert.equal(view.buttons.has('Save time zone'), false);
+  view.buttons.get('Discard draft').onPress();
+  assert.equal(props.timeZoneDraft, undefined);
+  view.render(props);
+  assert.equal(view.fields.has('City or time zone'), true);
+});
+
+test('the phone compare-and-set request posts both labels in the body and sanitizes provider errors', async () => {
+  const { updatePlaidItemPhone } = load('../packages/core/src/db/accounts.ts', () => ({}));
+  const prior = '+14155550100';
+  const next = '+14155550101';
+  let request;
+  const client = createClient('https://local.example.test', 'test-key', {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+    global: { fetch: async (url, init) => {
+      request = new Request(url, init);
+      return new Response(JSON.stringify({ code: '22023', message: next }), { status: 400 });
+    } },
+  });
+  await assert.rejects(updatePlaidItemPhone(client,
+    { id: 'bank', owner_user_id: 'reader', household_id: 'home', plaid_phone_number: prior }, next),
+  /^Error: The phone label couldn’t be saved\. Try again\.$/);
+  assert.equal(request.method, 'POST');
+  assert.equal(new URL(request.url).search, '');
+  assert.ok(request.url.endsWith('/rpc/set_reviewed_plaid_phone'));
+  assert.deepEqual(await request.json(), {
+    p_item_id: 'bank', p_owner_id: 'reader', p_household_id: 'home', p_expected_phone: prior, p_phone: next,
+  });
+});
+
+test('Settings scopes the workspace to a verified reader and resumes unsaved tasks without echoing values', () => {
+  const auth = { queryViewer: 'alex' };
+  const params = { section: 'profile' };
+  const fields = new Map();
+  const buttons = new Map();
+  const results = new Map();
+  const panels = {};
+  const slots = [];
+  let hook;
+  let saving = false;
+  function useState(initial) {
+    const n = hook++;
+    if (!(n in slots)) slots[n] = initial;
+    return [slots[n], (update) => { slots[n] = typeof update === 'function' ? update(slots[n]) : update; }];
+  }
+  const modules = {
+    react: { Fragment, useState, useEffect: empty, useId: () => 'results', useCallback: (fn) => fn, useRef: (current) => ({ current }) },
+    'react-native': {
+      Platform: { OS: 'web' }, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+      Text: pass, ScrollView: pass, View: pass,
+      TextInput: (props) => { fields.set(props.accessibilityLabel, props); return null; },
+      Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
+    },
+    'expo-router': {
+      useIsFocused: () => true, useLocalSearchParams: () => params,
+      useRouter: () => ({ setParams: (next) => Object.assign(params, next) }),
+    },
+    '@expo/vector-icons': { Ionicons: empty },
+    '@tanstack/react-query': { useIsMutating: () => Number(saving) },
+    '../../lib/auth': { useAuth: () => auth },
+    '../../lib/workspaceCommands': commands,
+    '../../lib/routeModal': { useRememberRouteModal: empty },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../components/ui': { Screen: pass, Title: pass, Card: pass, Divider: empty },
+    '../../components/settings/settingsCatalog': catalog,
+    '../../components/settings/settingsDrafts': drafts,
+    '../../components/settings/ProfileSettings': { ProfileSettings: (props) => { panels.profile = props; return null; } },
+    '../../components/settings/BankSettings': { BankSettings: (props) => { panels.banks = props; return null; } },
+    '../../components/settings/AccessSettings': { AccessSettings: empty },
+    '../../components/settings/SettingsLinks': { SettingsRow: (props) => { results.set(props.label, props); return props.detail; } },
+  };
+  const { default: Settings } = load('../apps/mintea/app/(tabs)/settings.tsx', (id) => modules[id] ?? require(id));
+  const workspace = Settings();
+  const render = () => {
+    hook = 0;
+    buttons.clear();
+    results.clear();
+    return renderToStaticMarkup(workspace);
+  };
+  render();
+  assert.equal(buttons.has('Review 1 draft'), false);
+  panels.profile.onNameDraft({ value: 'Personal draft', profile });
+  render();
+  buttons.get('Banks').onPress();
+  render();
+  buttons.get('Review 1 draft').onPress();
+  assert.match(render(), /1 draft/);
+  assert.equal(panels.profile.topic, 'name');
+  panels.profile.onTimeZoneDraft({ value: 'Pacific/Auckland', profile });
+  saving = true;
+  render();
+  assert.equal(buttons.get('Review 2 drafts').disabled, true);
+  saving = false;
+  render();
+  buttons.get('Review 2 drafts').onPress();
+  assert.doesNotMatch(render(), /Personal draft|Auckland/);
+  assert.deepEqual([...results.keys()], ['Display name', 'Reporting time zone']);
+  const field = fields.get('Search settings');
+  assert.equal(field.value, 'drafts');
+  field.onSubmitEditing({ nativeEvent: { text: 'drafts' } });
+  render();
+  assert.equal(panels.profile.topic, 'name');
+  assert.equal(panels.profile.nameDraft.value, 'Personal draft');
+  assert.equal(fields.get('Search settings').value, '');
+  assert.equal(Settings().key, workspace.key);
+  auth.queryViewer = 'jules';
+  assert.notEqual(Settings().key, workspace.key);
+  auth.queryViewer = null;
+  assert.equal(Settings(), null);
+});

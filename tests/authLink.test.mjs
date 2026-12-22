@@ -61,6 +61,15 @@ test('ignores an unexpected host on our own scheme', () => {
   });
 });
 
+test('rejects unexpected credentials, ports and mixed return parameters', () => {
+  for (const url of ['mintea://name@auth/callback?code=sample', 'mintea://auth:99/callback?code=sample']) {
+    assert.equal(parse(url).kind, 'none');
+  }
+  for (const params of ['code=one&code=two', 'code=one#code=two', 'code=one#refresh_token=token', 'access_token=token&code=one']) {
+    assert.equal(parse('mintea://auth/callback?' + params).kind, 'error');
+  }
+});
+
 test('ignores links that carry no auth material', () => {
   assert.deepEqual(parse('mintea:///'), { kind: 'none' });
   assert.deepEqual(parse('mintea:///?utm_source=email'), { kind: 'none' });

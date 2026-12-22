@@ -28,7 +28,8 @@ test('brandedEmail escapes user-controlled content and includes a text fallback'
   assert.match(result.text, /Open Mintea: https:\/\/example.com\/\?a=1&b=2/);
 });
 
-test('sendEmail keeps secrets server-side and sends HTML plus plaintext', async () => {
+test('sendEmail keeps secrets server-side and sends HTML plus plaintext', async (t) => {
+  const log = t.mock.method(console, 'info', () => {});
   let request;
   const result = await sendEmail(
     {
@@ -55,6 +56,9 @@ test('sendEmail keeps secrets server-side and sends HTML plus plaintext', async 
   );
 
   assert.deepEqual(result, { id: 'email_123' });
+  assert.deepEqual(log.mock.calls.map((call) => call.arguments), [['[email:provider-accepted]']]);
+  assert.equal(request.init.redirect, 'error');
+  assert.equal(request.init.signal.aborted, false);
   assert.equal(request.url, 'https://api.resend.com/emails');
   assert.equal(request.init.headers.Authorization, 'Bearer server-secret');
   assert.equal(request.init.headers['Idempotency-Key'], 'welcome/user-123');
@@ -122,14 +126,7 @@ test('sendEmail is log-only without contacting Resend when configured for local/
 
     assert.deepEqual(result, { id: 'log-only' });
     assert.equal(requestCount, 0);
-    assert.deepEqual(logCalls, [[
-      '[email:log-only]',
-      {
-        to: 'mintea-e2e@example.com',
-        subject: 'Welcome',
-        idempotencyKey: 'welcome/e2e',
-      },
-    ]]);
+    assert.deepEqual(logCalls, [['[email:log-only]']]);
   } finally {
     console.info = originalInfo;
   }
@@ -221,4 +218,16 @@ test('notification email uses the shared branded template and escapes alert copy
   assert.match(email.html, /\$87\.50 over your plan &lt;now&gt;/);
   assert.match(email.html, /Review budget/);
   assert.match(email.text, /\$87\.50 over your plan <now>/);
+});
+
+test('weekly review email uses a fixed authenticated path and carries no financial data', async () => {
+  const { weeklyReviewEmail } = await import('../supabase/functions/_shared/weeklyReviewEmail.ts');
+  assert.deepEqual(weeklyReviewEmail('https://mintea.example.test/private/?token=secret#fragment'), {
+    title: 'Your Mintea weekly review is ready',
+    message: 'Sign in to Mintea to open your current Weekly Review.',
+    action: { label: 'Open Weekly Review', url: 'https://mintea.example.test/review' },
+  });
+  for (const unsafe of ['javascript:alert(1)', 'https://account:secret@mintea.example.test', 'http://mintea.example.test']) {
+    assert.equal(weeklyReviewEmail(unsafe).action.url, 'https://mintea-seven.vercel.app/review');
+  }
 });

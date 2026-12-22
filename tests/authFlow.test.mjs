@@ -1,17 +1,77 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import productionSupabase from '../scripts/production-supabase.json' with { type: 'json' };
 
 import {
+  AUTH_INTENT_TTL_MS,
+  accountReturnPath,
+  authKeyboardSubmission,
+  authReturnFailureMessage,
+  authenticatorCodeInput,
+  authReturnPath,
+  cleanAuthReturn,
+  completedPasswordReset,
+  createAuthTask,
+  familyInviteDestination,
+  familyInviteFromFragment,
+  hasCompletedAuthReturn,
+  nativeAccountReturnPath,
+  normalizeAuthMode,
+  normalizeInviteToken,
   normalizeSignInStatus,
+  passwordResetPrefill,
+  productionFamilyInviteUrl,
+  readAuthIntent,
+  readAuthReturn,
+  readAuthTaskIntent,
+  signedInDestination,
+  signInDestinationHint,
+  validateAuthEmail,
+  validateAuthPassword,
   signInStatusCopy,
   signOutCurrentDevice,
 } from '../apps/mintea/lib/authFlow.ts';
+
+test('pasted authenticator codes retain leading zeroes and ignore separators before applying the input limit', () => {
+  assert.equal(authenticatorCodeInput(' 012 345 '), '012345');
+  assert.equal(authenticatorCodeInput('012-345'), '012345');
+  assert.equal(authenticatorCodeInput('012'), '012');
+  assert.equal(authenticatorCodeInput('01234567'), '012345');
+});
 
 test('normalizes only supported sign-in status values', () => {
   assert.equal(normalizeSignInStatus('signed-out'), 'signed-out');
   assert.equal(normalizeSignInStatus(['switch-account']), 'switch-account');
   assert.equal(normalizeSignInStatus('unknown'), null);
   assert.equal(normalizeSignInStatus(undefined), null);
+});
+
+test('only the explicit signup route mode opens account creation', () => {
+  assert.equal(normalizeAuthMode('sign-up'), 'sign-up');
+  assert.equal(normalizeAuthMode(['sign-in', 'sign-up']), 'sign-in');
+  assert.equal(normalizeAuthMode('anything-else'), 'sign-in');
+  assert.equal(normalizeAuthMode(undefined), 'sign-in');
+});
+
+test('password reset can prefill a usable email without accepting an incomplete address', () => {
+  assert.equal(passwordResetPrefill(' Person@example.com  '), 'Person@example.com');
+  assert.equal(passwordResetPrefill('person@example'), '');
+  assert.equal(passwordResetPrefill(''), '');
+});
+
+test('return copy offers a Google retry while email returns explain an unavailable link', () => {
+  assert.match(authReturnFailureMessage('oauth'), /try Google again/);
+  assert.match(authReturnFailureMessage('signup'), /expired/);
+  assert.equal(authReturnFailureMessage(null), authReturnFailureMessage('recovery'));
+});
+
+test('password reset completion stays bound to the reader and waits for recovery to clear', () => {
+  const saved = { userId: 'recovery-reader', epoch: 1, invite: null };
+  assert.equal(completedPasswordReset(saved, 'recovery-reader', 1, false), saved);
+  assert.equal(completedPasswordReset(saved, 'recovery-reader', 1, true), null);
+  assert.equal(completedPasswordReset(saved, 'recovery-reader', 2, false), null);
+  assert.equal(completedPasswordReset(saved, 'different-reader', 1, false), null);
+  assert.equal(completedPasswordReset(saved, undefined, 1, false), null);
 });
 
 test('account switching gives the user a clear next step', () => {
@@ -49,4 +109,261 @@ test('sign out surfaces provider errors', async () => {
     () => signOutCurrentDevice(client),
     /Session could not end/,
   );
+});
+
+const invite = 'a'.repeat(64);
+const returnOrigin = 'https://mintea.example';
+
+test('auth returns allow a dashboard or one validated family invitation', () => {
+  assert.deepEqual(signedInDestination([invite]), {
+    pathname: '/family/accept',
+    params: { token: invite },
+  });
+  assert.equal(signedInDestination('//different.example'), '/(tabs)/dashboard');
+  assert.equal(signedInDestination('/reports'), '/(tabs)/dashboard');
+  assert.equal(normalizeInviteToken('a'.repeat(65)), null);
+});
+
+test('return destinations are exact account-wide pages, with billing as an alias for Bills', () => {
+  assert.equal(signedInDestination(null, accountReturnPath('/review')), '/review');
+  assert.equal(signedInDestination(null, accountReturnPath('/notifications')), '/(tabs)/notifications');
+  assert.equal(signedInDestination(null, accountReturnPath('/billing')), '/(tabs)/bills');
+  for (const tab of ['dashboard', 'accounts', 'transactions', 'budget', 'bills', 'plan', 'reports', 'more', 'settings']) {
+    assert.equal(signedInDestination(null, accountReturnPath(`/${tab}/`)), `/(tabs)/${tab}`);
+  }
+  for (const path of ['/', '/preview', '/sign-in', '/verify-mfa', '/reset-password', '/auth/callback',
+    '/family/accept', '/security/delete-account', '/quick-action/bills', '/transaction/new', '/account/opaque-id',
+    '/transaction/opaque-id', '/notifications/opaque-id', '/review?currency=USD', '/bills#item',
+    '//review', '/review/../bills', '%2Freports', 'https://outside.example/review', '/toString']) {
+    assert.equal(accountReturnPath(path), null, path);
+    assert.equal(signedInDestination(null, path), '/(tabs)/dashboard');
+  }
+  assert.deepEqual(signedInDestination(invite, '/review'), { pathname: '/family/accept', params: { token: invite } });
+});
+
+test('native cold and warm links supply a canonical page without retaining URL parameters', () => {
+  assert.equal(nativeAccountReturnPath('mintea://review?currency=USD#ignored'), '/review');
+  assert.equal(nativeAccountReturnPath('mintea:///notifications'), '/notifications');
+  assert.equal(nativeAccountReturnPath('mintea://billing'), '/bills');
+  for (const url of ['https://outside.example/review', 'mintea://some-host/review', 'mintea:////review',
+    'mintea://quick-action/bills', 'mintea://auth/callback?code=sample', 'mintea://reset-password?code=example',
+    'mintea://account/opaque-id', 'mintea:///review/../bills', 'mintea://review@outside.example/bills']) {
+    assert.equal(nativeAccountReturnPath(url), null, url);
+  }
+});
+
+test('signed-out web links keep the initial page while Expo has only mounted the tab layout', () => {
+  for (const [path, title, href] of [
+    ['/budget', 'Budget', '/(tabs)/budget'], ['/reports', 'Reports', '/(tabs)/reports'],
+    ['/holdings', 'Investments', '/holdings'], ['/family', 'Family', '/family'],
+    ['/review', 'Weekly review', '/review'], ['/billing', 'Bills', '/(tabs)/bills'],
+  ]) {
+    const url = new URL(`https://example.test${path}/?entry=private#secret`);
+    const task = createAuthTask(Date.now, accountReturnPath(url.pathname));
+    task.rememberGuarded('/');
+    assert.equal(signInDestinationHint(task.peek()), `Sign in to open ${title}.`);
+    task.setUser('reader');
+    assert.equal(signedInDestination(null, task.take('reader')), href);
+    assert.equal(task.take('reader'), null);
+  }
+  for (const path of ['/transaction/private', '/family/accept', '/budget?email=private', '//outside.test/bills']) {
+    assert.equal(createAuthTask(Date.now, path).peek(), null);
+    assert.equal(signInDestinationHint(path), undefined);
+  }
+});
+
+test('web sign-in destinations expire, yield to newer pages and cannot carry over to another reader', () => {
+  let now = 0;
+  const task = createAuthTask(() => now, '/budget');
+  now += AUTH_INTENT_TTL_MS;
+  assert.equal(task.peek(), null);
+  task.rememberGuarded('/plan');
+  assert.equal(task.peek(), '/plan');
+  task.abandon();
+  assert.equal(task.peek(), null);
+  const restored = createAuthTask(Date.now, '/bills');
+  restored.setUser('reader');
+  restored.arrived('/bills');
+  assert.equal(restored.peek(), null);
+  const changed = createAuthTask(Date.now, '/budget');
+  changed.setUser('reader');
+  changed.setUser('new-reader');
+  assert.equal(changed.take('new-reader'), null);
+});
+
+test('a new auth task survives initial session binding and a token refresh and opens once', () => {
+  let now = 0;
+  const task = createAuthTask(() => now);
+  task.rememberGuarded('/review');
+  assert.equal(task.peekForExternalFlow(), '/review');
+  assert.equal(task.take('anonymous'), null);
+  task.setUser('reader');
+  task.setUser('reader');
+  assert.equal(task.peekForExternalFlow(), null);
+  assert.equal(task.take('different-reader'), null);
+  assert.equal(task.take('reader'), '/review');
+  assert.equal(task.take('reader'), null);
+  task.rememberGuarded('/bills');
+  now = AUTH_INTENT_TTL_MS;
+  assert.equal(task.take('reader'), null);
+});
+
+test('sign-out drops the old screen and expires an in-flight callback, while a new native link starts a new task', () => {
+  const task = createAuthTask();
+  task.setUser('original');
+  task.rememberGuarded('/notifications');
+  const previousEpoch = task.getEpoch();
+  task.setUser(null);
+  task.rememberGuarded('/notifications');
+  assert.equal(task.peek(), null);
+  assert.equal(task.restore('/review', 'different', previousEpoch), false);
+  task.receiveNative('mintea://billing');
+  task.setUser('different');
+  assert.equal(task.take('different'), '/bills');
+
+  task.rememberGuarded('/accounts');
+  task.setUser('another');
+  assert.equal(task.isUser('different'), false);
+  assert.equal(task.isUser('another'), true);
+  assert.equal(task.take('another'), null);
+});
+
+test('a native cold launch already linked by Router retires its fallback task', () => {
+  const task = createAuthTask();
+  task.setUser('reader');
+  task.receiveNative('mintea://review', true);
+  assert.equal(task.peek(), '/review');
+  task.arrived('/review');
+  assert.equal(task.take('reader'), null);
+  task.receiveNative('mintea://notifications');
+  assert.equal(task.peek(), null);
+});
+
+test('a late native launch read never replaces a newer protected page or reopens a consumed page', () => {
+  const task = createAuthTask();
+  task.receiveNative('mintea://bills');
+  task.receiveNative('mintea://review', true);
+  assert.equal(task.peek(), '/bills');
+  task.setUser('reader');
+  assert.equal(task.take('reader'), '/bills');
+  task.receiveNative('mintea://review', true);
+  assert.equal(task.peek(), null);
+
+  const callback = createAuthTask();
+  callback.receiveNative('mintea://auth/callback?flow=oauth&code=sample');
+  callback.receiveNative('mintea://notifications', true);
+  assert.equal(callback.peek(), '/notifications');
+});
+
+test('external auth tasks require the matching flow and unexpired attempt and bind to the resulting reader', () => {
+  const info = { flow: 'recovery', attempt: 'sample-attempt' };
+  const record = JSON.stringify({ ...info, path: '/review', expiresAt: 100 });
+  assert.equal(readAuthTaskIntent(record, info, 99), '/review');
+  assert.equal(readAuthTaskIntent(record, info, 100), null);
+  assert.equal(readAuthTaskIntent(record, { ...info, flow: 'oauth' }, 99), null);
+  assert.equal(readAuthTaskIntent(record, { ...info, attempt: 'other' }, 99), null);
+  assert.equal(readAuthTaskIntent(JSON.stringify({ ...info, path: '/transaction/id', expiresAt: 100 }), info, 99), null);
+  assert.equal(readAuthTaskIntent(JSON.stringify({ ...info, path: '/review#id', expiresAt: 100 }), info, 99), null);
+
+  const task = createAuthTask();
+  const initialEpoch = task.getEpoch();
+  task.setUser('recovery-reader');
+  assert.equal(task.restore(readAuthTaskIntent(record, info, 99), 'recovery-reader', initialEpoch), true);
+  assert.equal(task.restore('/bills', 'another-reader', initialEpoch), false);
+  assert.equal(task.take('recovery-reader'), '/review');
+});
+
+test('OAuth, signup, and recovery redirect URLs contain only a flow and opaque attempt', () => {
+  assert.equal(authReturnPath('oauth'), '/auth/callback?flow=oauth');
+  assert.equal(authReturnPath('signup', 'example-attempt'), '/auth/callback?flow=signup&attempt=example-attempt');
+  assert.equal(authReturnPath('recovery', 'example-attempt'), '/reset-password?flow=recovery&attempt=example-attempt');
+  assert.deepEqual(readAuthReturn(`mintea://auth/callback?flow=signup&attempt=example-attempt&code=sample`), {
+    flow: 'signup', attempt: 'example-attempt', hasCode: true, hasTokens: false, hasError: false,
+  });
+  assert.equal(readAuthReturn('mintea:///reset-password?code=sample').flow, 'recovery');
+  assert.equal(readAuthReturn(`${returnOrigin}/reports?flow=signup&code=sample`).hasCode, false);
+});
+
+test('a callback requires the SDK to consume a code before trusting a current session', () => {
+  const before = readAuthReturn(`${returnOrigin}/auth/callback?flow=oauth&code=sample`);
+  const expired = readAuthReturn(`${returnOrigin}/auth/callback?flow=oauth&error_code=otp_expired`);
+  const after = readAuthReturn(`${returnOrigin}/auth/callback?flow=oauth`);
+  assert.equal(hasCompletedAuthReturn(before, before), false);
+  assert.equal(hasCompletedAuthReturn(expired, after), false);
+  assert.equal(hasCompletedAuthReturn(before, expired), false);
+  assert.equal(hasCompletedAuthReturn(before, after), true);
+  assert.equal(hasCompletedAuthReturn(after, after), false);
+});
+
+test('auth return cleanup drops response parameters and leaves unrelated parameters intact', () => {
+  assert.equal(
+    cleanAuthReturn(`${returnOrigin}/auth/callback?flow=signup&attempt=sample&code=sample&source=test#access_token=sample&refresh_token=sample`),
+    '/auth/callback?flow=signup&source=test',
+  );
+  assert.equal(
+    cleanAuthReturn(`${returnOrigin}/reset-password?error=access_denied&error_description=sample`),
+    '/reset-password',
+  );
+  assert.equal(cleanAuthReturn(`${returnOrigin}/#features`), '/#features');
+});
+
+test('invitation intent must match the return and expire on schedule', () => {
+  const info = { flow: 'signup', attempt: 'example-attempt' };
+  const serialized = JSON.stringify({ ...info, invite, expiresAt: 100 });
+  assert.equal(readAuthIntent(serialized, info, 99), invite);
+  assert.equal(readAuthIntent(serialized, info, 100), null);
+  assert.equal(readAuthIntent(serialized, { ...info, attempt: 'other' }, 99), null);
+  assert.equal(readAuthIntent(serialized, { ...info, flow: 'oauth' }, 99), null);
+  assert.equal(readAuthIntent(JSON.stringify({ ...info, invite: '/reports', expiresAt: 100 }), info, 99), null);
+  assert.equal(readAuthIntent('invalid local storage', info, 99), null);
+});
+
+test('new account and existing account password validation have different requirements', () => {
+  assert.equal(validateAuthEmail('person@example.com '), undefined);
+  assert.equal(validateAuthEmail('  '), 'Enter your email address.');
+  assert.equal(validateAuthEmail('person@example'), 'Enter a valid email address.');
+  assert.equal(validateAuthPassword('short', false), undefined);
+  assert.equal(validateAuthPassword('short', true), 'Use at least 8 characters.');
+  assert.equal(validateAuthPassword('long enough', true), undefined);
+  assert.equal(validateAuthPassword('', true), 'Enter your password.');
+});
+
+test('keyboard submission keeps the field focused until authentication validates it', () => {
+  assert.deepEqual(authKeyboardSubmission('web'), { blurOnSubmit: false });
+  assert.deepEqual(authKeyboardSubmission('ios'), { submitBehavior: 'submit' });
+  assert.deepEqual(authKeyboardSubmission('android'), { submitBehavior: 'submit' });
+});
+
+
+test('native production invitations open the browser review only for the release backend', () => {
+  const token = 'a'.repeat(64);
+  const backend = `https://${productionSupabase.projectRef}.supabase.co`;
+  const url = productionFamilyInviteUrl(token, backend);
+  assert.equal(url, `https://mintea-seven.vercel.app/family/accept#token=${token}`);
+  assert.equal(productionFamilyInviteUrl(token, `${backend}/`), url);
+  assert.equal(new URL(url).search, '');
+  for (const other of [undefined, 'http://localhost:54321', 'https://another.supabase.co', `${backend}/rest/v1`, `${backend}?preview`, `${backend}.example.com`]) {
+    assert.equal(productionFamilyInviteUrl(token, other), null);
+  }
+  assert.equal(productionFamilyInviteUrl('bad', backend), null);
+});
+
+test('browser invite continuations keep invitations in the fragment and separate from auth callbacks', () => {
+  const token = 'b'.repeat(64);
+  const approval = signedInDestination(token, null, true);
+  assert.equal(approval, `/family/accept#token=${token}`);
+  for (const path of ['/family/accept', '/(auth)/sign-in', '/(auth)/verify-mfa']) {
+    const href = familyInviteDestination(path, token, true);
+    const url = new URL(href, 'https://example.test');
+    assert.equal(url.search, '');
+    assert.equal(familyInviteFromFragment(url.hash), token);
+    assert.deepEqual(readAuthReturn(url.href), {
+      flow: null, attempt: null, hasCode: false, hasTokens: false, hasError: false,
+    });
+  }
+  assert.equal(familyInviteFromFragment(`token=${token}`), token);
+  assert.equal(familyInviteFromFragment(`token=${token}&code=other`), null);
+  assert.deepEqual(familyInviteDestination('/(auth)/verify-mfa', token, false), {
+    pathname: '/(auth)/verify-mfa', params: { invite: token },
+  });
 });

@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import ts from 'typescript';
+import { authKeyboardSubmission } from '../apps/mintea/lib/authFlow.ts';
+
+const app = new URL('../apps/mintea/', import.meta.url);
+const require = createRequire(import.meta.url);
+const read = (file) => readFileSync(new URL(file, app), 'utf8');
+
+function load(file, mocks) {
+  const { outputText } = ts.transpileModule(read(file), { fileName: file,
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => mocks[name] ?? require(name), exports);
+  return exports;
+}
+
+function headingLevels(file) {
+  const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const levels = [];
+  function inspect(node) {
+    if (ts.isJsxOpeningElement(node)) {
+      const attribute = (name) => node.attributes.properties.find((property) =>
+        ts.isJsxAttribute(property) && property.name.getText(source) === name)?.initializer?.getText(source);
+      if (attribute('accessibilityRole') === '"header"') levels.push(attribute('aria-level'));
+    }
+    ts.forEachChild(node, inspect);
+  }
+  inspect(source);
+  return levels;
+}
+
+function find(element, predicate) {
+  if (Array.isArray(element)) {
+    for (const child of element) {
+      const match = find(child, predicate);
+      if (match) return match;
+    }
+  } else if (element?.props) {
+    if (predicate(element.props)) return element.props;
+    return find(element.props.children, predicate);
+  }
+}
+
+test('entry and authentication titles are level 1 and the transaction and account sections are level 2', () => {
+  for (const file of ['components/TransactionFormHeader.tsx', 'components/auth/AuthFrame.tsx']) {
+    assert.deepEqual(headingLevels(file), ['{1}'], file);
+  }
+  assert.match(read('components/ui.tsx'), /function ModalHeader\(\{[\s\S]*?headingLevel = 1/);
+  for (const [file, count] of [
+    ['app/transaction/[id].tsx', 2], ['app/transaction/new.tsx', 2],
+    ['app/account/[id].tsx', 2], ['app/account/history.tsx', 3], ['app/account/new-property.tsx', 3],
+    ['app/account/duplicates.tsx', 1], ['app/account/reconcile.tsx', 2], ['app/account/statement.tsx', 2],
+  ]) {
+    assert.deepEqual(headingLevels(file), Array(count).fill('{2}'), file);
+  }
+});
+
+test('a picker backdrop stays pointer-dismissable without taking keyboard or initial trap focus', () => {
+  const Platform = { OS: 'web' };
+  const { PickerBackdrop } = load('components/PickerModal.tsx', {
+    'react-native': { Platform, View: 'view', Pressable: 'pressable' },
+    'react-native-safe-area-context': {},
+    '../lib/modalRouteFocus': {},
+  });
+  let dismissed = 0;
+  const args = { onPress: () => { dismissed++; } };
+  const web = PickerBackdrop(args);
+  assert.equal(web.type, 'view');
+  assert.equal(web.props['aria-hidden'], true);
+  assert.equal(web.props.tabIndex, undefined);
+  web.props.onClick();
+  Platform.OS = 'ios';
+  const native = PickerBackdrop(args);
+  assert.equal(native.props.focusable, false);
+  assert.equal(native.props.accessibilityElementsHidden, true);
+  native.props.onPress();
+  assert.equal(dismissed, 2);
+});
+
+test('transaction confirmation exposes its title as the dialog name and a level 2 heading', () => {
+  const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
+    'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
+    '@expo/vector-icons': { Ionicons: 'icon' },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
+  });
+  const dialog = LedgerActionDialog({ title: 'Remove this transaction?', onClose() {} });
+  assert.equal(dialog.props['aria-label'], 'Remove this transaction?');
+  assert.equal(find(dialog, ({ accessibilityRole }) => accessibilityRole === 'header')['aria-level'], 2);
+});
+
+test('clearing merchant search returns focus to the input and dismissal restores the picker opener', () => {
+  let query = 'grocer';
+  let focused = 0;
+  let restored = 0;
+  const { MerchantPicker } = load('components/SmartTransactions.tsx', {
+    react: { useEffect() {}, useMemo: (derive) => derive(), useState: () => [query, (value) => { query = value; }],
+      useRef: () => ({ current: { focus() { focused++; } } }) },
+    'react-native': { Platform: { OS: 'web' }, useWindowDimensions: () => ({ width: 1024, height: 768 }),
+      View: 'view', Pressable: 'pressable', FlatList: 'flatlist', Text: 'text', TextInput: 'input' },
+    '@expo/vector-icons': { Ionicons: 'icon' },
+    './Switch': {},
+    './ui': { Divider: 'divider' },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal',
+      usePickerReturnFocus: () => () => { restored++; } },
+  });
+  const dialog = MerchantPicker({ visible: true, merchants: [], selectedId: null, onSelect() {}, onClose() {} });
+  assert.equal(dialog.props['aria-label'], 'Choose merchant');
+  find(dialog, ({ accessibilityLabel }) => accessibilityLabel === 'Clear merchant search').onPress();
+  assert.equal(query, '');
+  assert.equal(focused, 1);
+  dialog.props.onDismiss();
+  assert.equal(restored, 1);
+});
+
+test('authentication submissions preserve editable web focus and can dismiss the native keyboard', () => {
+  const Platform = { OS: 'web' };
+  let dismissals = 0;
+  const { dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx', {
+    'react-native': { Platform, Keyboard: { dismiss() { dismissals++; } } },
+    'expo-router': {}, '@expo/vector-icons': {}, 'react-native-safe-area-context': {}, 'react-native-svg': {},
+    '../BrandMark': {}, '../ui': {}, '../../lib/theme': {}, '../../lib/formKeyboard': {},
+    '../../lib/authFlow': { authKeyboardSubmission },
+  });
+  dismissNativeAuthKeyboard();
+  assert.equal(dismissals, 0);
+  Platform.OS = 'android';
+  dismissNativeAuthKeyboard();
+  assert.equal(dismissals, 1);
+  assert.match(read('app/(auth)/sign-in.tsx'), /if \(!start\('password'\)\) return;\s+dismissNativeAuthKeyboard\(\);/);
+});

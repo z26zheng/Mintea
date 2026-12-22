@@ -1,0 +1,563 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+import { formatMoney, formatSignedChange } from '../packages/core/src/domain/money.ts';
+
+test('cash-flow rows disclose inline evidence and chart ribbons disclose evidence beside the diagram', () => {
+  const fileName = 'ReportCashFlow.tsx';
+  const source = readFileSync(new URL(`../apps/mintea/components/reports/${fileName}`, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
+  const state = [];
+  const actions = new Map();
+  let index = 0;
+  let ribbons = [];
+  let layout;
+  const pass = ({ children }) => children;
+  const empty = () => null;
+  const modules = {
+    react: {
+      useEffect() {},
+      useId: () => 'flow-evidence',
+      useState(initial) { const slot = index++; if (!(slot in state)) state[slot] = initial;
+        return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }]; },
+    },
+    'react-native': {
+      Platform: { OS: 'web' },
+      useWindowDimensions: () => ({ fontScale: 1.6 }),
+      View: ({ children, onLayout, nativeID }) => {
+        if (onLayout) layout = onLayout;
+        return createElement('div', { id: nativeID }, children);
+      },
+      Text: pass,
+      Pressable: (props) => {
+        actions.set(props.accessibilityLabel, props.onPress);
+        return createElement('button', {
+          'aria-label': props.accessibilityLabel, 'aria-expanded': props['aria-expanded'], 'aria-controls': props['aria-controls'],
+        }, props.children);
+      },
+    },
+    'react-native-svg': {
+      __esModule: true,
+      default: ({ children }) => { ribbons = children.flat(Infinity).filter(({ type }) => type === 'path'); return null; },
+      Path: empty,
+      Rect: empty,
+    },
+    '@mintea/core': { formatMoney },
+    '../../lib/theme': { useTheme: () => ({ colors: {}, isDark: false }) },
+    '../SpendingTransactions': { SpendingTransactions: ({ transactions, currency }) => `${transactions[0].id} in ${currency}` },
+    '../ui': { Card: pass, DecorativeIcon: empty, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
+  };
+  const require = createRequire(import.meta.url);
+  const exports = {};
+  new Function('require', 'exports', outputText)((module) => modules[module] ?? require(module), exports);
+  const flow = { grossInCents: 0, grossOutCents: 3050, volumeCents: 3050, netCents: -3050,
+    inflows: [{ id: 'deficit', kind: 'deficit', label: 'Cash flow deficit', amountCents: 3050, transactions: [] }],
+    outflows: [{ id: 'expense', kind: 'expense', label: 'Groceries', amountCents: 3050, transactions: [{ id: 'grocery-receipt' }] }],
+  };
+  const render = () => {
+    index = 0;
+    actions.clear();
+    return renderToStaticMarkup(createElement(exports.ReportCashFlow, { flow, currency: 'USD' }));
+  };
+  const closed = render();
+  assert.match(closed, /Gross money in.*\$0\.00/);
+  assert.match(closed, /Outflows exceed inflows by.*\$30\.50/);
+  assert.match(closed, /No posted inflows/);
+  assert.doesNotMatch(closed, /aria-label="Cash flow deficit/);
+  actions.get('Groceries, $30.50 out, 1 posted entry')();
+  assert.match(render(), /Posted outflows.*aria-expanded="true" aria-controls="flow-evidence".*id="flow-evidence">grocery-receipt in USD/);
+
+  layout({ nativeEvent: { layout: { width: 380 } } });
+  render();
+  assert.equal(ribbons[0].props.onClick, undefined);
+  ribbons[1].props.onClick();
+  const chartEvidence = render();
+  assert.match(chartEvidence, /id="flow-evidence".*Groceries.*Money out.*grocery-receipt in USD.*Posted inflows/);
+  assert.equal(chartEvidence.match(/grocery-receipt/g).length, 1);
+  actions.get('Groceries, $30.50 out, 1 posted entry')();
+  assert.doesNotMatch(render(), /grocery-receipt/);
+});
+
+function reportComponent(file, exportName, provided = {}, options = {}) {
+  const require = createRequire(import.meta.url);
+  const virtual = (type, props) => ({ type, props });
+  const slots = [];
+  const frames = [];
+  let cursor = 0;
+  const react = {
+    useCallback: (callback) => callback,
+    useSyncExternalStore: (_subscribe, read) => read(),
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+      return [slots[index], (next) => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }];
+    },
+    useMemo: (read) => read(),
+    useEffect() {},
+    useLayoutEffect() {},
+    useRef(initial) {
+      const index = cursor++;
+      return slots[index] ??= { current: initial };
+    },
+    useId: () => 'chart-test',
+  };
+  const controls = { ReportChoice: 'ReportChoice', reportRangeLabel: ({ start, end }) => start === end ? start : `${start} to ${end}` };
+  const base = {
+    react,
+    'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
+    'react-native': {
+      Platform: { OS: options.platform ?? 'web' }, useWindowDimensions: () => ({ fontScale: options.fontScale ?? 1 }),
+      View: 'View', Text: 'Text', Pressable: 'Pressable',
+      AccessibilityInfo: { sendAccessibilityEvent: ({ role }) => options.focusEvents?.push(role) },
+    },
+    '../ui': Object.fromEntries(['Button', 'Card', 'DecorativeIcon', 'Divider', 'IconButton', 'Money', 'SegmentedControl'].map((name) => [name, name])),
+    '../SpendingTransactions': { SpendingTransactions: 'SpendingTransactions' },
+    './ReportControls': controls,
+  };
+  function load(relative, imports) {
+    const filename = new URL(relative, import.meta.url);
+    const { outputText } = ts.transpileModule(readFileSync(filename, 'utf8'), {
+      fileName: filename.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+    });
+    const exports = {};
+    new Function('require', 'exports', 'requestAnimationFrame', outputText)(
+      (specifier) => imports[specifier] ?? require(specifier), exports, (callback) => frames.push(callback),
+    );
+    return exports;
+  }
+  const spending = load('../apps/mintea/components/reports/spendingDisplay.ts', { '@mintea/core': { formatMoney } });
+  const metrics = load('../apps/mintea/components/reports/reportMetrics.ts', {});
+  const entry = load(file, { ...base, './spendingDisplay': spending, './reportMetrics': metrics, ...provided })[exportName];
+  function render(props) {
+    cursor = 0;
+    const nodes = [];
+    function visit(node) {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!node?.props) return;
+      nodes.push(node);
+      if (options.focusEvents && node.props.ref && 'current' in node.props.ref) {
+        const role = node.props.accessibilityRole;
+        node.props.ref.current = { role, focus: () => options.focusEvents.push(role) };
+      }
+      if (node.type === 'ReportList') node.props.items.forEach((item) => visit(node.props.children(item)));
+      else if (options.expand?.includes(node.type?.name)) visit(node.type(node.props));
+      else visit(node.props.children);
+    }
+    visit(entry(props));
+    frames.splice(0).forEach((callback) => callback());
+    return {
+      headings: nodes.filter(({ props }) => props.accessibilityRole === 'header').map(({ props }) => (
+        [props['aria-level'], [props.children].flat(Infinity).join('')]
+      )),
+      find(type, label) {
+        return nodes.find((node) => (node.type === type || node.type?.name === type) && (label === undefined ||
+          (String(node.props.label ?? node.props.accessibilityLabel ?? '').includes(label) ||
+            node.props.options?.some((option) => option.label === label))))?.props;
+      },
+      text: nodes.flatMap(({ props }) => [props.label, ...[props.children].flat(Infinity)].filter((part) => typeof part === 'string')).join(' ').replace(/\s+/g, ' ').trim(),
+    };
+  }
+  return { render };
+}
+
+test('Ask discovers purchase comparisons and opens scoped evidence for both periods', async () => {
+  const core = await import('../packages/core/src/domain/reports.ts');
+  const askUrl = new URL('../apps/mintea/components/reports/askMinteaEngine.ts', import.meta.url).href;
+  const hook = registerHooks({ resolve(specifier, context, nextResolve) {
+    return nextResolve(context.parentURL === askUrl && specifier === './askMinteaDates' ? './askMinteaDates.ts' : specifier, context);
+  } });
+  let engine;
+  try { engine = await import(askUrl); } finally { hook.deregister(); }
+
+  const currentRange = { start: '2026-12-01', end: '2026-12-15' };
+  const previousRange = { start: '2026-11-01', end: '2026-11-15' };
+  const merchant = { id: 'market', name: 'Corner Market' };
+  const entry = (id, date, overrides = {}) => ({ id, date, merchant, merchant_id: merchant.id,
+    household_id: 'home', account_id: 'visible', amount_cents: -1200, currency: 'USD', ...overrides });
+  const period = (range, key, transactions) => ({ range, queryKey: [key], data: { categories: [], groups: [], transactions } });
+  const current = period(currentRange, 'current', [
+    entry('recent-a', '2026-12-14'), entry('recent-b', '2026-12-13'),
+    entry('hidden', '2026-12-13', { is_hidden: true }), entry('other-account', '2026-12-15', { account_id: 'private' }),
+  ]);
+  const previous = period(previousRange, 'previous', [entry('earlier-a', '2026-11-07')]);
+  const snapshots = new Map([['current', current.data], ['previous', previous.data]]);
+  const { render } = reportComponent('../apps/mintea/components/reports/AskMintea.tsx', 'AskMintea', {
+    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@mintea/core': { ...core, formatMoney, formatSignedChange },
+    '@tanstack/react-query': { useQueryClient: () => ({
+      getQueryState: () => ({ status: 'success', fetchStatus: 'idle', isInvalidated: false }),
+      getQueryData: ([key]) => snapshots.get(key),
+    }) },
+    'expo-router': { useRouter: () => ({}) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './askMinteaEngine': engine,
+    './ReportControls': { ReportDialog: 'ReportDialog', reportRangeLabel: ({ start, end }) => `${start} to ${end}` },
+    '../ui': { Field: 'Field', Button: 'Button', IconButton: 'IconButton' },
+    '../SpendingTransactions': { SpendingTransactions: function Evidence({ transactions }) {
+      return { type: 'Text', props: { children: transactions.map(({ id }) => id).join(', ') } };
+    } },
+  }, { expand: ['AskEntry', 'AskPanel', 'Answer', 'PurchasePatterns', 'ComparisonEvidence', 'Evidence'] });
+  const props = { accessSources: [], period: 'thisMonth', today: currentRange.end, currency: 'USD', availableCurrencies: ['USD'],
+    householdId: 'home', filters: core.EMPTY_REPORT_FILTERS, visibleIds: new Set(['visible']), filterCount: 0, current, previous };
+
+  render(props).find('Pressable', 'Ask Mintea').onPress();
+  render(props).find('Pressable', 'More purchases by merchant').onPress();
+  const answer = render(props);
+  assert.match(answer.text, /Merchants with more purchases.*Corner Market.*1 more.*First 2 · Earlier 1/);
+  assert.doesNotMatch(answer.text, /recent-a|earlier-a/);
+  answer.find('Pressable', 'Corner Market').onPress();
+  const expanded = render(props);
+  assert.equal(expanded.find('Pressable', 'Corner Market')['aria-expanded'], true);
+  assert.match(expanded.text, /First period · 2026-12-01 to 2026-12-15 recent-a, recent-b Earlier period · 2026-11-01 to 2026-11-15 earlier-a/);
+  assert.doesNotMatch(expanded.text, /hidden|other-account/);
+});
+
+test('calendar cross-month navigation moves focus while retaining evidence until the focused date is activated', async () => {
+  const coreUrl = new URL('../packages/core/src/domain/dates.ts', import.meta.url).href;
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === '@mintea/core') return nextResolve(coreUrl, context);
+      if (specifier === '../dateChooser') return nextResolve('../dateChooser.ts', context);
+      return nextResolve(specifier, context);
+    },
+  });
+  let dateChooser, billCalendar, calendarDates;
+  try {
+    dateChooser = await import('../apps/mintea/components/dateChooser.ts');
+    billCalendar = await import('../apps/mintea/components/billCalendarView.ts');
+    calendarDates = await import('../apps/mintea/components/reports/spendingCalendarDates.ts');
+  } finally {
+    hook.deregister();
+  }
+  const { summarizeReportSpending } = await import('../packages/core/src/domain/reports.ts');
+  const { render } = reportComponent('../apps/mintea/components/reports/SpendingCalendar.tsx', 'SpendingCalendar', {
+    '@mintea/core': { formatFullDate: (date) => date, formatMonthLabel: (date) => date.slice(0, 7), summarizeReportSpending },
+    '../billCalendarView': billCalendar,
+    '../dateChooser': dateChooser,
+    './spendingCalendarDates': calendarDates,
+  }, { fontScale: 1.6 });
+  const november = '2026-11-30';
+  const december = '2026-12-01';
+  const props = {
+    days: new Map([[november, { netCents: 500, transactions: [{ id: 'purchase', amount_cents: -500 }] }]]),
+    range: { start: november, end: '2026-12-04' }, currency: 'USD', today: december,
+  };
+  const date = (day) => render(props).find('Pressable', day);
+  assert.equal(date(november).tabIndex, 0);
+  assert.equal(date(november)['aria-pressed'], true);
+  date(november).onKeyDown({ key: 'ArrowRight', preventDefault() {} });
+  assert.equal(date(december).tabIndex, 0);
+  assert.equal(date(december)['aria-pressed'], false);
+  assert.equal(render(props).find('SpendingTransactions').transactions[0].id, 'purchase');
+  date(december).onPress();
+  assert.equal(date(december)['aria-pressed'], true);
+  assert.equal(render(props).find('SpendingTransactions'), undefined);
+  render(props).find('IconButton', 'Previous calendar month').onPress();
+  assert.equal(date(november).tabIndex, 0);
+  assert.equal(date(november)['aria-pressed'], false);
+  render(props).find('IconButton', 'Previous spending day').onPress();
+  assert.equal(date(november)['aria-pressed'], true);
+});
+
+test('business monthly totals disclose contributing transactions and count uncategorized entries separately', () => {
+  const { render } = reportComponent('../apps/mintea/components/reports/BusinessStatement.tsx', 'BusinessStatement', {
+    '@mintea/core': { formatMoney, formatMonthLabel: (date) => date },
+    '../../lib/saveFile': {},
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+  }, { expand: ['CategorySection'] });
+  const income = { id: 'income' };
+  const uncategorized = { id: 'uncategorized' };
+  const totals = { incomeCents: 2000, expenseCents: 0, netCents: 2000 };
+  const zero = { incomeCents: 0, expenseCents: 0, netCents: 0 };
+  const screen = render({
+    currency: 'USD',
+    statement: {
+      ...totals, tags: ['Rental'], activity: [{ transaction: income }, { transaction: uncategorized }],
+      incomeCategories: [], expenseCategories: [], uncategorized: [uncategorized],
+      months: [
+        { date: '2026-10-01', ...zero, transactions: [] },
+        { date: '2026-11-01', ...totals, transactions: [income, uncategorized] },
+        { date: '2026-12-01', ...zero, transactions: [uncategorized] },
+      ],
+    },
+  });
+  assert.deepEqual(screen.headings, [
+    [2, 'Business & rental statement'], [3, 'Income by category'],
+    [3, 'Expenses by category'], [3, 'Months with posted activity'],
+  ]);
+  assert.equal(screen.find('ActivityDisclosure', '2026-10-01'), undefined);
+  assert.deepEqual(screen.find('ActivityDisclosure', '2026-11-01').transactions, [income]);
+  assert.equal(screen.find('ActivityDisclosure', '2026-11-01').outsideTotals, 1);
+  assert.deepEqual(screen.find('ActivityDisclosure', '2026-12-01').transactions, []);
+  assert.equal(screen.find('ActivityDisclosure', '2026-12-01').outsideTotals, 1);
+  assert.deepEqual(screen.find('ActivityDisclosure', 'Needs an income or expense category').transactions, [uncategorized]);
+});
+
+test('summary reveals exact dates and comparison values, with separate net expense evidence', () => {
+  const { render } = reportComponent('../apps/mintea/components/reports/ReportSummary.tsx', 'ReportSummary',
+    { '../overview/MonthlyCards': { LeafContours: 'LeafContours' }, '@mintea/core': { formatMoney, comparePeriods: (current, prior) => ({
+      deltaCents: current - prior, deltaRatio: prior ? (current - prior) / Math.abs(prior) : null,
+    }) } }, { fontScale: 1.6 });
+  const current = { netCents: 12000, incomeCents: 10000, spendingCents: -2000, savingsRate: 1.2, countedTransactions: 3 };
+  const previous = { netCents: 5000, incomeCents: 9000, spendingCents: 4000, savingsRate: 5 / 9, countedTransactions: 4 };
+  const props = {
+    current, previous, currency: 'USD', comparisonStatus: 'ready',
+    currentRange: { start: '2026-12-01', end: '2026-12-20' }, previousRange: { start: '2026-11-01', end: '2026-11-20' },
+    activity: {
+      income: [{ id: 'paycheck', date: '2026-12-03' }],
+      spending: [{ id: 'refund', date: '2026-12-08' }, { id: 'split-purchase', date: '2026-12-02' }],
+    },
+  };
+  assert.match(render(props).text, /\+\$20\.00 credit/);
+  assert.match(render(props).find('Pressable', 'Net cash flow').accessibilityLabel, /Savings rate 120%/);
+  assert.doesNotMatch(render(props).find('Pressable', 'Net spending').className, /flex-1/);
+  render(props).find('View').onLayout({ nativeEvent: { layout: { width: 1024 } } });
+  assert.match(render(props).find('Pressable', 'Net spending').className, /flex-1/);
+  assert.match(render(props).text, /Savings rate 120%/);
+  render(props).find('View').onLayout({ nativeEvent: { layout: { width: 358 } } });
+  render(props).find('Pressable', 'Compare periods').onPress();
+  assert.match(render(props).text, /Previous period 2026-11-01 to 2026-11-20.*\$50\.00.*\$90\.00.*\$40\.00/);
+  render(props).find('Pressable', 'Net spending').onPress();
+  assert.deepEqual(render(props).find('SpendingTransactions').transactions.map(({ id }) => id), ['refund', 'split-purchase']);
+  render(props).find('Pressable', 'Net cash flow').onPress();
+  assert.deepEqual(render(props).find('SpendingTransactions').transactions.map(({ id }) => id), ['refund', 'paycheck', 'split-purchase']);
+  assert.doesNotMatch(render({ ...props, comparisonStatus: 'partial' }).text, /Previous period 2026-11-01/);
+});
+
+test('trend chart, date steps and supporting entries share a selected bucket and metric', () => {
+  const { render } = reportComponent('../apps/mintea/components/reports/ReportTrends.tsx', 'ReportTrends', {
+    '@mintea/core': { formatMoney, reportTrendPointRange: (date) => ({ start: date, end: date }) },
+    '../FinancialChart': { FinancialChart: 'FinancialChart' },
+  });
+  const points = [
+    { date: '2026-12-01', netCents: 10000, incomeCents: 10000, spendingCents: 0 },
+    { date: '2026-12-02', netCents: 1000, incomeCents: 0, spendingCents: -1000 },
+    { date: '2026-12-03', netCents: 0, incomeCents: 0, spendingCents: 0 },
+  ];
+  const props = {
+    currency: 'USD', range: { start: points[0].date, end: points[2].date },
+    trend: { granularity: 'daily', points, activity: new Map([
+      [points[0].date, { income: [{ id: 'pay', date: points[0].date }], spending: [] }],
+      [points[1].date, { income: [], spending: [{ id: 'credit', date: points[1].date }] }],
+    ]) },
+  };
+  assert.equal(render(props).find('IconButton', 'Next day').disabled, true);
+  assert.equal(render(props).find('FinancialChart').valuesHeadingLevel, 3);
+  render(props).find('FinancialChart').pointControl.onSelect(points[1].date);
+  assert.equal(render(props).find('ReportChoice').value, points[1].date);
+  render(props).find('Pressable').onPress();
+  assert.equal(render(props).find('SpendingTransactions').transactions[0].id, 'credit');
+  render(props).find('IconButton', 'Previous day').onPress();
+  assert.equal(render(props).find('FinancialChart').pointControl.date, points[0].date);
+  assert.equal(render(props).find('SpendingTransactions'), undefined);
+  render(props).find('ReportChoice').onChange(points[1].date);
+  render(props).find('SegmentedControl', 'Net spending').onChange('spendingCents');
+  assert.match(render(props).text, /\+\$10\.00 net credit/);
+});
+
+test('breakdown isolates net credits without changing the scoped total or losing their receipts', () => {
+  const { render } = reportComponent('../apps/mintea/components/reports/ReportBreakdown.tsx', 'ReportBreakdown',
+    { './ReportList': { ReportList: 'ReportList' } });
+  const props = { currency: 'USD', breakdown: { totalCents: 4000, rows: [
+    { id: 'food', label: 'Groceries', amountCents: 5000, share: 1, transactionCount: 1, transactions: [{ id: 'bought' }] },
+    { id: 'store', label: 'Returns', amountCents: -1000, share: 0, transactionCount: 1, transactions: [{ id: 'credited' }] },
+  ] } };
+  assert.match(render(props).text, /Net spending across all groups \$40\.00.*Groceries.*100% of positive spending/);
+  render(props).find('SegmentedControl').onChange('credit');
+  assert.doesNotMatch(render(props).text, /Groceries/);
+  assert.match(render(props).text, /\$40\.00.*Returns.*\+\$10\.00.*Net credit/);
+  render(props).find('Pressable', 'Returns').onPress();
+  assert.equal(render(props).find('SpendingTransactions').transactions[0].id, 'credited');
+});
+
+async function chartImports() {
+  const svg = Object.fromEntries(['default', 'Circle', 'ClipPath', 'Defs', 'Line', 'LinearGradient', 'Path', 'Rect', 'Stop'].map((name) => [name, name]));
+  svg.__esModule = true;
+  return {
+    '@mintea/core': {
+      formatMoney, formatMonthLabel: (date) => date, formatShortDate: (date) => date, formatFullDate: (date) => date,
+    },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/plot': await import('../apps/mintea/lib/plot.ts'),
+    'react-native-svg': svg,
+    '@expo/vector-icons': { Ionicons: 'Icon' },
+  };
+}
+
+function chartControl(screen) {
+  const root = screen.find('View');
+  return root.children.flat(Infinity).find((node) => node?.props?.accessibilityRole === 'adjustable').props;
+}
+
+test('report chart commits a selected period on clicks and keyboard actions while default charts still scrub on hover', async () => {
+  const imports = await chartImports();
+  const series = [
+    { date: '2026-12-01', valueCents: 100 },
+    { date: '2026-12-02', valueCents: -200 },
+  ];
+  const props = {
+    series, chartType: 'bar', granularity: 'daily', label: 'Net cash flow',
+    headlineLabel: series[1].date, headlineCents: series[1].valueCents, currency: 'USD', includeZero: true,
+  };
+  const pointer = (clientX) => ({
+    nativeEvent: { pointerType: 'mouse', clientX, button: 0 },
+    currentTarget: { getBoundingClientRect: () => ({ left: 0 }) },
+  });
+  const control = chartControl;
+  const defaultChart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', imports);
+  defaultChart.render(props).find('View').onLayout({ nativeEvent: { layout: { width: 450 } } });
+  control(defaultChart.render(props)).onPointerMove(pointer(12));
+  assert.match(control(defaultChart.render(props)).accessibilityValue.text, /2026-12-01/);
+  control(defaultChart.render(props)).onPointerLeave(pointer(12));
+  assert.match(control(defaultChart.render(props)).accessibilityValue.text, /2026-12-02/);
+
+  for (const [platform, fontScale] of [['ios', 1], ['android', 1], ['ios', 2.3]]) {
+    const native = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', imports, { platform, fontScale });
+    const featured = { ...props, featured: true, headlineCents: 19_737_564 };
+    native.render(featured).find('View').onLayout({ nativeEvent: { layout: { width: 350 } } });
+    const headline = native.render(featured).find('Text', '$197,375.64');
+    assert.equal(headline.children, '$197,375.64');
+    assert.equal(headline.numberOfLines, undefined);
+    assert.ok(!headline.adjustsFontSizeToFit);
+    assert.ok(headline.style.fontSize * fontScale >= 44);
+    assert.ok(headline.style.fontSize * fontScale <= 50);
+  }
+
+  const reportChart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', imports);
+  let selected = series[1].date;
+  const selectedDates = [];
+  function report() {
+    return reportChart.render({ ...props, pointControl: { date: selected, label: ({ date }) => `Selected ${date}`, onSelect: (date) => {
+      selected = date;
+      selectedDates.push(date);
+    } } });
+  }
+  report().find('View').onLayout({ nativeEvent: { layout: { width: 450 } } });
+  control(report()).onPointerMove(pointer(12));
+  assert.deepEqual(selectedDates, []);
+  assert.match(control(report()).accessibilityValue.text, /Selected 2026-12-02/);
+  control(report()).onPointerUp(pointer(12));
+  assert.equal(selected, '2026-12-01');
+  assert.match(control(report()).accessibilityValue.text, /Selected 2026-12-01/);
+  control(report()).onKeyDown({ key: 'ArrowRight', preventDefault() {} });
+  assert.equal(selected, '2026-12-02');
+  report().find('Pressable', 'View values').onPress();
+  report().find('Pressable', 'Selected 2026-12-01, $1.00').onPress();
+  assert.equal(selected, '2026-12-01');
+  assert.equal(report().find('Pressable', 'Selected 2026-12-01, $1.00')['aria-pressed'], true);
+});
+
+test('chart values open at the inspected date and select a row without moving focus', async () => {
+  const series = Array.from({ length: 26 }, (_, index) => index + 1).filter((day) => day !== 12).map((day) => ({
+    date: `2026-12-${String(day).padStart(2, '0')}`, valueCents: day === 2 ? 100 : day * 100,
+    coverage: { eligibleAccounts: 3, coveredAccounts: 2, recordedAccounts: day === 2 ? 0 : 2,
+      lastRecordedDate: day === 2 ? '2026-12-01' : `2026-12-${String(day).padStart(2, '0')}` },
+  }));
+  const props = { series, chartType: 'line', granularity: 'daily', label: 'Recorded account value',
+    headlineLabel: 'Recorded December 26', headlineCents: 2600, recordedOnly: false };
+  const imports = await chartImports();
+  for (const platform of ['web', 'ios', 'android']) {
+    const focusEvents = [];
+    const chart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', imports, { platform, focusEvents });
+    const render = () => chart.render(props);
+    render().find('View').onLayout({ nativeEvent: { layout: { width: 420 } } });
+    assert.equal(chartControl(render()).accessibilityLabel, 'Recorded account value line chart');
+    assert.match(chartControl(render()).accessibilityValue.text, /2026-12-26.*\$26\.00/);
+    render().find('Pressable', 'View values').onPress();
+    assert.deepEqual(render().headings.map(([level]) => level), [2]);
+    assert.deepEqual(chart.render({ ...props, valuesHeadingLevel: 4 }).headings.map(([level]) => level), [4]);
+    assert.equal(render().find('Pressable', '2026-12-26').accessibilityState.selected, true);
+    render().find('Pressable', 'Hide values').onPress();
+
+    if (platform === 'web') {
+      chartControl(render()).onKeyDown({ key: 'Home', preventDefault() {} });
+      assert.match(chartControl(render())['aria-valuetext'], /2026-12-01.*\$1\.00/);
+      chartControl(render()).onKeyDown({ key: 'ArrowRight', preventDefault() {} });
+      chartControl(render()).onBlur();
+    } else {
+      for (let index = 0; index < series.length - 2; index++) {
+        chartControl(render()).onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } });
+      }
+    }
+    const selected = chartControl(render());
+    assert.equal(selected.accessibilityLabel, 'Recorded account value line chart');
+    assert.match(selected.accessibilityValue.text, /2026-12-02 · Carried from 2026-12-01 · 2 of 3 accounts represented, \$1\.00/);
+    render().find('Pressable', 'View values').onPress();
+    const values = render();
+    assert.equal(values.find('Pressable', '2026-12-02').accessibilityState.selected, true);
+    assert.equal(values.find('Pressable', '2026-12-26'), undefined);
+    assert.equal(values.find('Pressable', '2026-12-12'), undefined);
+    assert.deepEqual(focusEvents, ['header', 'header']);
+    values.find('Pressable', '2026-12-03').onPress();
+    assert.match(chartControl(render()).accessibilityValue.text, /2026-12-03.*\$3\.00/);
+    assert.equal(render().find('Pressable', '2026-12-03')['aria-pressed'], true);
+    assert.equal(render().find('Pressable', '2026-12-02')['aria-pressed'], false);
+    assert.deepEqual(focusEvents, ['header', 'header']);
+    render().find('Pressable', 'Show newer values').onPress();
+    assert.ok(render().find('Pressable', '2026-12-26'));
+    assert.deepEqual(focusEvents, ['header', 'header', 'header']);
+  }
+});
+
+test('Overview scrolls over the chart without changing its value and can re-scrub a pinned point', async () => {
+  const imports = await chartImports();
+  const series = [125, -650, 19737564].map((valueCents, index) => ({ date: `2026-12-0${index + 1}`, valueCents }));
+  const props = { featured: true, series, chartType: 'bar', granularity: 'daily', label: 'Net cash flow',
+    headlineLabel: 'Net cash flow for the period', headlineCents: 19737039, includeZero: true };
+  for (const platform of ['web', 'ios', 'android']) {
+    const chart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', imports, { platform });
+    const render = () => chart.render(props);
+    const control = () => chartControl(render());
+    render().find('View').onLayout({ nativeEvent: { layout: { width: 350 } } });
+    const move = (kind, x, y) => {
+      if (platform === 'web') {
+        control()[`onPointer${{ start: 'Down', move: 'Move', end: 'Up', cancel: 'Cancel' }[kind]}`]({
+          nativeEvent: { pointerType: 'touch', isPrimary: true, clientX: x, clientY: y },
+          currentTarget: { getBoundingClientRect: () => ({ left: 0 }) },
+        });
+      } else {
+        control()[`onTouch${{ start: 'Start', move: 'Move', end: 'End', cancel: 'Cancel' }[kind]}`]({
+          nativeEvent: { pageX: x, pageY: y, locationX: x, touches: [{}] },
+        });
+      }
+    };
+    const summary = () => render().find('Text', 'Net cash flow for the period, $197,370.39');
+    const size = summary().style.fontSize;
+    move('start', 35, 20);
+    assert.ok(summary());
+    move('move', 38, 60);
+    move('end', 38, 60);
+    assert.ok(summary());
+
+    move('start', 35, 20);
+    move('end', 35, 20);
+    assert.match(control().accessibilityValue.text, /2026-12-01, \$1\.25/);
+    assert.equal(render().find('Text', '$1.25').style.fontSize, size);
+    move('start', 35, 20);
+    move('move', 175, 26);
+    assert.ok(render().find('Text', '-$6.50'));
+    assert.match(control().accessibilityValue.text, /2026-12-01, \$1\.25/);
+    move('cancel', 175, 26);
+    assert.ok(render().find('Text', '$1.25'));
+
+    move('start', 35, 20);
+    move('move', 175, 26);
+    move('end', 175, 26);
+    assert.match(control().accessibilityValue.text, /2026-12-02, -\$6\.50/);
+    if (platform === 'web') {
+      control().onKeyDown({ key: 'ArrowLeft', preventDefault() {} });
+      assert.match(control()['aria-valuetext'], /2026-12-01, \$1\.25/);
+      control().onKeyDown({ key: 'Escape', preventDefault() {} });
+    } else {
+      control().onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } });
+      assert.match(control().accessibilityValue.text, /2026-12-01, \$1\.25/);
+      render().find('Pressable', 'Clear point').onPress();
+    }
+    assert.ok(summary());
+  }
+});

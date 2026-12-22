@@ -1,0 +1,478 @@
+import { loadMotionHook } from './support/motionHook.mjs';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+
+import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../apps/mintea/components/overview/overviewReadScope.ts';
+import { addBillDays, recurringTotals } from '../packages/core/src/domain/recurring.ts';
+import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
+import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
+import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
+
+const account = (id, extra = {}) => ({ id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
+const pass = ({ children }) => children;
+const empty = () => null;
+
+function loadOverview(file, modules) {
+  const source = readFileSync(new URL(`../apps/mintea/components/overview/${file}`, import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    fileName: file, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const require = createRequire(import.meta.url);
+  const exports = {};
+  if (file === 'TrendPanel.tsx') modules['../../lib/useMotionAllowed'] = loadMotionHook({ react: require('react'), ...modules });
+  new Function('require', 'exports', compiled)((id) => modules[id] ?? require(id), exports);
+  return exports;
+}
+
+test('Overview cash flow with no positive income shows posted entries instead of a misleading savings rate', () => {
+  const { CashSnapshot } = loadOverview('MonthlyCards.tsx', {
+    'react-native': { Pressable: pass, Text: pass, View: pass },
+    'react-native-svg': { default: empty, Path: empty }, '@expo/vector-icons': { Ionicons: empty },
+    '@mintea/core': { formatMoney }, '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/overview': { cashFlowBars }, '../reports/spendingDisplay': {}, '../ui': { Card: pass, Money: empty },
+  });
+  const render = (fields) => renderToStaticMarkup(createElement(CashSnapshot, {
+    month: 'December', currency: 'USD', variant: 'overview',
+    report: { countedTransactions: 2, spendingCents: 200, netCents: -200, incomeCents: 0, savingsRate: null, ...fields },
+  }));
+  assert.match(render({}), /Posted entries2/);
+  assert.doesNotMatch(render({}), /Savings rate/);
+  assert.match(render({ incomeCents: 400, netCents: 200, savingsRate: 0.5 }), /Savings rate50%/);
+  assert.doesNotMatch(render({ countedTransactions: 0 }), /Posted entries|Savings rate/);
+});
+
+test('hidden Overview summarizes only chosen cards in order and the active currency without exposing values or names', () => {
+  let reveal;
+  const { PrivateOverview } = loadOverview('PrivateOverview.tsx', {
+    'react-native': { Text: pass, View: pass, Pressable: ({ children, onPress }) => { reveal = onPress; return children; } },
+    '@expo/vector-icons': { Ionicons: empty }, '../ui': { Card: pass, IconBadge: empty }, './MonthlyCards': { LeafContours: empty },
+  });
+  let clicks = 0;
+  const props = {
+    visible: ['trend', 'cash', 'bills', 'goal', 'budget', 'activity', 'balances'], month: 'December', currency: 'USD',
+    budget: { basis: 'flexible', remainingCents: 483209 }, cash: { countedTransactions: 125, netCents: -23456 },
+    bills: { tracked: true, estimated: true, name: 'Private example' }, width: 1000, reveal: () => { clicks++; },
+  };
+  const render = (more = {}) => renderToStaticMarkup(createElement(PrivateOverview, { ...props, ...more }));
+  const page = render();
+  assert.match(page, /Details hidden.*Other pages still show your details.*Show details/);
+  assert.match(page, /December cash flow · USD.*Net outflow.*Scheduled and estimated.*December budget.*Flexible room left/);
+  assert.doesNotMatch(page, /Private example|125|483|234|\$|%|[0-9][,.][0-9]/);
+  reveal();
+  assert.equal(clicks, 1);
+  const foreign = render({ currency: 'CAD', width: 288, bills: 'checking', cash: 'unavailable' });
+  assert.match(foreign, /cash flow · CAD.*Unavailable.*Checking/);
+  assert.doesNotMatch(foreign, /budget|Net outflow|payments|USD/);
+  assert.doesNotMatch(render({ visible: ['trend', 'spending', 'activity'] }), /December|budget|Bills|cash flow/);
+  assert.match(render({ budget: { basis: 'cap', remainingCents: 0 }, cash: { countedTransactions: 0, netCents: 0 },
+    bills: { tracked: false, estimated: false } }), /No posted activity.*No payments expected.*At the cap/);
+  assert.match(render({ budget: { basis: 'category', remainingCents: -10 }, cash: { countedTransactions: 1, netCents: 0 },
+    bills: { tracked: false, estimated: true } }), /Breaking even.*Estimated payments.*Over planned limits/);
+  const unsafe = render({ budget: 'unavailable', cash: { countedTransactions: 1, netCents: Number.MAX_SAFE_INTEGER + 1 },
+    bills: 'unavailable' });
+  assert.equal(unsafe.match(/Unavailable/g).length, 3);
+  assert.doesNotMatch(unsafe, /No payments|No posted|room left|Net inflow/);
+});
+
+test('Overview chart caches distinguish viewers, household membership, and eligible account scope', () => {
+  const cash = account('cash');
+  const debt = account('debt', { is_asset: false, type: 'credit' });
+  const key = overviewHistoryScope('reader', 'home', [debt, cash]);
+  assert.deepEqual(overviewHistoryScope('reader', 'home', [cash, debt]), key);
+  assert.notDeepEqual(overviewHistoryScope('partner', 'home', [debt, cash]), key);
+  assert.notDeepEqual(overviewHistoryScope('reader', 'former-home', [debt, cash]), key);
+  assert.notDeepEqual(overviewHistoryScope('reader', 'home', [cash]), key);
+  assert.notDeepEqual(overviewHistoryScope('reader', 'home', [cash, { ...debt, include_in_net_worth: false }]), key);
+  assert.notDeepEqual(overviewHistoryScope('reader', 'home', [cash, { ...debt, currency: 'CAD' }]), key);
+});
+
+test('review actions use only a verified count and preserve an open-ended page count', () => {
+  assert.equal(overviewReviewAction({ verified: false, count: 1, hasMore: false }), null);
+  assert.equal(overviewReviewAction({ verified: true, count: 0, hasMore: false }), null);
+  assert.deepEqual(overviewReviewAction({ verified: true, count: 20, hasMore: true }), { count: 20, more: true });
+});
+
+test('the action strip keeps each action once and sends the review count to the queue', () => {
+  const actions = new Map();
+  const clicked = [];
+  const modules = {
+    'react-native': { View: pass, Text: pass, Pressable: ({ children, accessibilityHint, accessibilityLabel, onPress }) => {
+      actions.set(accessibilityLabel, onPress);
+      if (accessibilityHint) actions.set(accessibilityHint, onPress);
+      return children;
+    } },
+    '@expo/vector-icons': { Ionicons: () => null },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../ui': { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; } },
+  };
+  const { OverviewActions } = loadOverview('OverviewActions.tsx', modules);
+  const props = { readableWidth: 920, add: () => clicked.push('add'), weekly: () => clicked.push('weekly'), queue: () => clicked.push('queue'),
+    retry: () => clicked.push('retry'), issue: null };
+  const review = { count: 1, more: true };
+  const markup = renderToStaticMarkup(createElement(OverviewActions, { ...props, review }));
+  assert.equal(markup.match(/Add transaction/g).length, 1);
+  assert.equal(markup.match(/Weekly review/g).length, 1);
+  assert.match(markup, /1\+ transactions to review/);
+  actions.get('Opens transactions marked for review')();
+  assert.deepEqual(clicked, ['queue']);
+  actions.clear();
+  const offline = renderToStaticMarkup(createElement(OverviewActions, { ...props, review: null, issue: 'Review count unavailable.' }));
+  assert.doesNotMatch(offline, /transactions to review/);
+  actions.get('Check review queue')();
+  assert.deepEqual(clicked, ['queue', 'retry']);
+  for (const readableWidth of [288, 344, 512]) {
+    actions.clear();
+    clicked.length = 0;
+    const phone = renderToStaticMarkup(createElement(OverviewActions, { ...props, review, readableWidth }));
+    assert.match(phone, /AddThis week1\+ to review/);
+    actions.get('Add transaction')();
+    actions.get('This week, weekly review')();
+    actions.get('1+ to review, transactions marked for review')();
+    assert.deepEqual(clicked, ['add', 'weekly', 'queue']);
+  }
+  const largeText = renderToStaticMarkup(createElement(OverviewActions, {
+    ...props, review: { count: 1, more: false }, readableWidth: 190,
+  }));
+  assert.match(largeText, /Add transactionWeekly review1 transaction to review/);
+  const firstRun = renderToStaticMarkup(createElement(OverviewActions, {
+    ...props, review: null, firstTransaction: true, readableWidth: 280,
+  }));
+  assert.match(firstRun, /Add your first transaction/);
+  actions.get('Add your first transaction')();
+  assert.equal(clicked.at(-1), 'add');
+  for (const readableWidth of [288, 920]) {
+    actions.clear();
+    const setup = renderToStaticMarkup(createElement(OverviewActions, { ...props, needsAccount: true, readableWidth }));
+    assert.match(setup, /Add (?:manual )?account/);
+    assert.doesNotMatch(setup, /Add transaction/);
+    actions.get('Add manual account')();
+    assert.equal(clicked.at(-1), 'add');
+  }
+});
+
+test('the signed-in welcome offers one manual path and resumes the current Budget tab', () => {
+  const actions = new Map();
+  const modalOpener = { current: {} };
+  const overviewAction = { current: {} };
+  const routes = [];
+  const { OverviewWelcome } = loadOverview('OverviewWelcome.tsx', {
+    react: { useRef: () => modalOpener },
+    'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }) },
+    'react-native': { Text: pass, View: pass },
+    '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
+    '../ui': { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; }, Card: pass, Screen: pass },
+    '../PlaidConnectOptions': { PlaidConnectionFeedback: () => 'Bank sync status' },
+    './FirstBankAction': { FirstBankAction: ({ householdId }) => `Bank option for ${householdId}` },
+    '../BrandMark': { MinteaMark: empty },
+  });
+  const welcome = renderToStaticMarkup(createElement(OverviewWelcome, { householdId: 'home', overviewAction }));
+  assert.match(welcome, /Bank sync status.*Start with one account.*Add manual account.*Bank option for home.*Open Budget/);
+  assert.equal(welcome.match(/Add manual account/g).length, 1);
+  actions.get('Add manual account')();
+  const [target, opener, fallback] = routes[0];
+  assert.equal(target, '/account/new');
+  assert.equal(opener, modalOpener.current);
+  assert.equal(fallback(), modalOpener.current);
+  modalOpener.current = null;
+  assert.equal(fallback(), overviewAction.current);
+  actions.get('Open Budget')();
+  assert.deepEqual(routes[1], { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
+});
+
+test('first-account setup keeps manual and budget actions available while bank access is checked', () => {
+  const actions = new Map();
+  const routes = [];
+  let retries = 0;
+  let bankRead = {};
+  const router = { push: (path) => routes.push(path), navigate: (route) => routes.push(route) };
+  const ui = { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; }, Card: pass, Screen: pass };
+  const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
+    '@tanstack/react-query': { useQuery: () => ({ ...bankRead, refetch: () => { retries++; } }) },
+    '@mintea/core': { plaidItemsQuery: () => ({}) },
+    'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'self' } } }) },
+    '../PlaidLink': { LinkAccountButton: ({ label }) => label }, '../ui': ui,
+  });
+  const { Welcome } = loadOverview('Welcome.tsx', {
+    'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
+    '../PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../BrandMark': { MinteaMark: empty },
+    './FirstBankAction': { FirstBankAction }, '../ui': ui,
+  });
+  const render = (read) => {
+    bankRead = read;
+    return renderToStaticMarkup(createElement(Welcome, { householdId: 'home' }));
+  };
+  assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
+  const failed = render({ data: [], isError: true });
+  assert.match(failed, /Add manual account.*Retry bank connections.*Open Budget/);
+  assert.doesNotMatch(failed, /Connect a bank with Plaid/);
+  actions.get('Retry bank connections')();
+  assert.equal(retries, 1);
+  actions.get('Add manual account')();
+  actions.get('Open Budget')();
+  assert.deepEqual(routes, ['/account/new', { pathname: '/(tabs)/budget', params: { fromOverview: '1' } }]);
+  assert.match(render({ isPaused: true }), /Reconnect to check bank connections/);
+  const connected = render({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true });
+  assert.match(connected, /Review bank connections/);
+  assert.doesNotMatch(connected, /Connect a bank with Plaid/);
+  actions.get('Review bank connections')();
+  assert.deepEqual(routes.at(-1), { pathname: '/(tabs)/settings', params: { section: 'banks' } });
+  assert.doesNotMatch(render({ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }), /Connect a bank with Plaid/);
+  assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Open Budget/);
+});
+
+test('the empty activity prompt needs a settled empty page and a usable manual ledger', () => {
+  const first = account('checking', { is_manual: true, owner_user_id: 'self' });
+  const input = { verified: true, page: { transactions: [], nextPage: null }, accounts: [first], viewer: 'self' };
+  assert.deepEqual(overviewEmptyActivity(input), { canImport: true, hasLinkedLedger: false, firstManualCurrency: 'USD' });
+  assert.equal(overviewEmptyActivity({ ...input, verified: false }), null);
+  assert.equal(overviewEmptyActivity({ ...input, page: undefined }), null);
+  assert.equal(overviewEmptyActivity({ ...input, page: { transactions: [{ id: 'posted' }], nextPage: null } }), null);
+  assert.equal(overviewEmptyActivity({ ...input, page: { transactions: [], nextPage: 1 } }), null);
+  assert.deepEqual(overviewEmptyActivity({ ...input, accounts: [first, account('plaid', { plaid_item_id: 'connection' })] }),
+    { canImport: true, hasLinkedLedger: true, firstManualCurrency: undefined });
+  for (const change of [{ type: 'real_estate' }, { owner_user_id: 'other' }, { is_hidden: true }]) {
+    assert.deepEqual(overviewEmptyActivity({ ...input, accounts: [{ ...first, ...change }] }),
+      { canImport: false, hasLinkedLedger: false, firstManualCurrency: undefined });
+  }
+});
+
+test('the recent activity card omits See all when it has no entries to open', () => {
+  const actions = [];
+  const opened = [];
+  const { Activity } = loadOverview('Activity.tsx', {
+    'react-native': { Pressable: ({ children, onPress }) => { actions.push(onPress); return children; },
+      Text: pass, View: pass, useWindowDimensions: () => ({ width: 375, fontScale: 1.8 }) },
+    '@mintea/core': { formatFullDate: String, formatTransactionDate: String, fromIsoDate: String, formatMoney: String },
+    '../ActivityGlyph': { ActivityGlyph: empty }, '../ui': { Card: pass, Money: empty },
+  });
+  const props = { today: '2026-12-21', onRow: (...target) => opened.push(target) };
+  const noRows = renderToStaticMarkup(createElement(Activity, { ...props, rows: [], fallback: 'No transactions yet' }));
+  assert.match(noRows, /Recent activity.*No transactions yet/);
+  assert.doesNotMatch(noRows, /See all/);
+  const withRows = renderToStaticMarkup(createElement(Activity, { ...props, onAll: () => {}, rows: [
+    { id: 'groceries', name: 'Groceries', category: 'Food', amountCents: -1000, currency: 'USD', date: props.today },
+  ] }));
+  assert.match(withRows, /Recent activity.*See all.*Groceries/);
+  const opener = { name: 'Recent groceries' };
+  actions.at(-1)({ currentTarget: opener });
+  assert.deepEqual(opened, [['groceries', opener]]);
+});
+
+test('a bill total needs the same active accounts, including the card and its payment source', () => {
+  const cash = account('cash', { household_id: 'family' });
+  const card = account('card', { household_id: 'family' });
+  const entries = [{ bill: { accountId: 'cash', plan: { card_account_id: 'card' } } }];
+  assert.ok(overviewBillScopeMatches([card, cash], [cash, card], entries));
+  assert.ok(overviewBillScopeMatches([], [], [{ bill: { accountId: null, plan: {} } }]));
+  assert.ok(!overviewBillScopeMatches([cash], [cash], entries));
+  assert.ok(!overviewBillScopeMatches([card], [card], entries));
+  for (const changed of [{ is_hidden: true }, { deleted_at: 'today' }, { merged_into_account_id: 'cash' },
+    { currency: 'EUR' }, { household_id: 'former' }]) {
+    assert.ok(!overviewBillScopeMatches([cash, { ...card, ...changed }], [cash, card], entries));
+  }
+  assert.ok(!overviewBillScopeMatches([cash, card], [cash], []));
+  assert.ok(!overviewBillScopeMatches([cash, card], [cash, cash], []));
+  assert.ok(overviewBillScopeMatches([cash, { ...card, is_hidden: true }], [cash], []));
+});
+
+test('the 30-day bill card counts hidden preview rows by currency, withholds stale totals and links to every bill', () => {
+  const actions = [];
+  const { ComingUp } = loadOverview('Activity.tsx', {
+    'react-native': {
+      Pressable: ({ children, onPress }) => { actions.push(onPress); return children; },
+      Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.6 }),
+    },
+    '@mintea/core': {
+      addBillDays, recurringTotals, formatFullDate: String, formatShortDate: String,
+      formatMoney: (cents, { currency }) => `${currency} ${(cents / 100).toFixed(2)}`,
+    },
+    '../ActivityGlyph': { ActivityGlyph: empty }, '../ui': { Card: pass, Money: empty },
+  });
+  const entries = ['Cash', 'Light', 'Music', 'Holiday'].map((name, index) => ({
+    date: index === 3 ? '2027-01-19' : `2026-12-2${index + 1}`, amountCents: index === 3 ? 1 : 200,
+    bill: { id: name, name, currency: index === 0 ? 'EUR' : 'USD', plan: index === 3 ? null : {} },
+  }));
+  const visits = [];
+  const props = { today: '2026-12-21', entries, onDay: (day) => visits.push(day), onPress: () => visits.push('agenda') };
+  const render = (other = {}) => renderToStaticMarkup(createElement(ComingUp, { ...props, ...other }));
+  const summary = render();
+  assert.match(summary, /See all.*Next 30 days · 2026-12-21 – 2027-01-19.*EUR 2.00.*USD 4.01.*3 tracked · 1 estimated.*Cash.*Light.*Music/);
+  assert.doesNotMatch(summary, /Holiday|6\.01/);
+  actions[0]();
+  actions[2]();
+  assert.deepEqual(visits, ['agenda', '2026-12-22']);
+  const withheld = render({ fallback: 'Refresh' });
+  assert.match(withheld, /Refresh/);
+  assert.doesNotMatch(withheld, /USD|EUR|Cash|estimated|Next 30/);
+  assert.match(render({ entries: [] }), /No bills expected/);
+  assert.match(render({ entries: [{ ...entries[0], amountCents: Number.MAX_SAFE_INTEGER + 1 }] }), /Out of range/);
+});
+
+test('no included balances is unavailable while zero is still a recorded amount', () => {
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    'react-native': { Platform: { OS: 'web' }, Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1.8 }) },
+    '@expo/vector-icons': { Ionicons: empty },
+    '@mintea/core': {
+      buildFinancialChartSeries: () => [], financialMetricHeadline: () => null, balanceTrendComparison: () => ({ observations: 0 }),
+      FINANCIAL_METRIC_DEFINITIONS: { netWorth: { emptyMessage: 'No balance snapshots yet.' } }, RANGE_PRESETS: ['6M'],
+    },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: () => {} },
+    '../ui': { Card: pass, ErrorNotice: empty, Skeleton: empty, Money: ({ cents }) => cents === 0 ? '$0.00' : `${cents}` },
+    '../FinancialChart': { FinancialChart: empty },
+    './TrendControls': { TrendControls: empty },
+  });
+  const props = { data: [], currency: 'USD', currencies: ['USD'], preset: '6M', openAccounts: () => {} };
+  const excluded = renderToStaticMarkup(createElement(TrendPanel, { ...props, summary: null }));
+  assert.match(excluded, /No USD accounts are included in net worth.*View accounts in USD/);
+  assert.doesNotMatch(excluded, /\$0\.00/);
+  const zero = renderToStaticMarkup(createElement(TrendPanel, { ...props, summary: { netCents: 0, assetsCents: 0, liabilitiesCents: 0 } }));
+  assert.match(zero, /\$0\.00.*No balance snapshots yet/);
+});
+
+test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {
+  const charts = [];
+  const evidence = [];
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    'react-native': { Platform: { OS: 'web' }, Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }) },
+    '@expo/vector-icons': { Ionicons: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: () => {} },
+    '../ui': { Card: pass, ErrorNotice: empty, Skeleton: empty, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
+    '../FinancialChart': { FinancialChart: (props) => { charts.push(props); return props.comparison; }, balancePointStatus: () => null },
+    './TrendControls': { TrendControls: empty },
+  });
+  const row = (date, netCents, coveredAccounts, unverifiedAccounts) => ({
+    date, netCents, balanceCoverage: { netWorth: { eligibleAccounts: 1, coveredAccounts, unverifiedAccounts,
+      recordedAccounts: coveredAccounts, lastRecordedDate: coveredAccounts ? date : null } },
+  });
+  const first = row('2026-12-17', 1250, 1, 0);
+  const last = row('2026-12-20', null, 0, 1);
+  const render = (data) => renderToStaticMarkup(createElement(TrendPanel, {
+    data, preset: '1M', currency: 'USD', currencies: ['USD'], openAccounts() {},
+    summary: { netCents: 888, assetsCents: 888, liabilitiesCents: 5 },
+    balanceDetails: (scope) => { evidence.push(scope); return null; },
+  }));
+
+  assert.match(render([first, last]), /No verified USD balance for December 20, 2026/);
+  assert.match(charts[0].headlineLabel, /December 17, 2026/);
+  assert.deepEqual(charts[0].series.map(({ date, valueCents }) => [date, valueCents]), [[first.date, 1250]]);
+  assert.equal(evidence[0].last.date, last.date);
+  assert.equal(evidence[0].last.valueCents, null);
+  assert.match(render([last]), /No verified USD balance for December 20, 2026/);
+  assert.equal(charts.length, 1);
+});
+
+test('Overview fades only the next requested chart in the same account scope with motion allowed', (context) => {
+  let changed;
+  const preference = {
+    matches: false,
+    addEventListener: (_event, listener) => { changed = listener; },
+    removeEventListener() {},
+  };
+  const previousWindow = globalThis.window;
+  globalThis.window = { matchMedia: () => preference };
+  context.after(() => { globalThis.window = previousWindow; });
+  const slots = [];
+  const effects = [];
+  let hook = 0;
+  let chart;
+  let options;
+  const press = new Map();
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    react: {
+      useState(initial) {
+        const index = hook++;
+        if (!(index in slots)) slots[index] = initial;
+        return [slots[index], (value) => { slots[index] = value; }];
+      },
+      useRef(initial) { const index = hook++; return slots[index] ??= { current: initial }; },
+      useMemo: (read) => read(), useCallback: (callback) => callback,
+      useEffect(effect) { if (!changed) effects.push(effect); },
+      useLayoutEffect(effect) { effects.push(effect); },
+    },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 400, fontScale: 1 }),
+      Pressable: ({ children, accessibilityLabel, onPress }) => { if (accessibilityLabel) press.set(accessibilityLabel, onPress); return children; } },
+    '@expo/vector-icons': { Ionicons: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '3M'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: () => {} },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+    '../FinancialChart': { FinancialChart: (props) => { chart = props; return formatMoney(props.headlineCents); }, balancePointStatus: () => null },
+    './TrendControls': { TrendControls: (props) => { options = props; return null; } },
+  });
+  const data = [{ date: '2026-11-26', netCents: 1200 }, { date: '2026-12-26', netCents: 4500 }];
+  const props = {
+    data, preset: '1M', currency: 'USD', currencies: ['USD', 'CAD'], summary: { netCents: 4500 },
+    historyScope: ['viewer', 'household', [['checking']]], display: { metric: 'netWorth', chart: 'line' },
+    onPreset: (preset) => { props.preset = preset; }, onDisplay: (display) => { props.display = display; },
+    onCurrency: (currency) => { props.currency = currency; }, openAccounts() {},
+  };
+  const render = (overrides = {}) => {
+    hook = 0;
+    chart = undefined;
+    const html = renderToStaticMarkup(createElement(TrendPanel, { ...props, ...overrides }));
+    effects.splice(0).forEach((effect) => effect());
+    return html;
+  };
+
+  render();
+  render();
+  assert.equal(chart.takeTransition(), false);
+  press.get('3M chart range')();
+  const loading = render({ data: undefined });
+  assert.match(loading, /1M3MLoading history/);
+  assert.doesNotMatch(loading, /\$45\.00/);
+  render();
+  assert.equal(chart.takeTransition(), true);
+  assert.equal(chart.takeTransition(), false);
+  render({ data: [...data] });
+  assert.equal(chart.takeTransition(), false);
+
+  options.onDisplay({ metric: 'netWorth', chart: 'bar' });
+  render({ data: undefined });
+  props.historyScope = ['viewer', 'household', [['savings']]];
+  render();
+  assert.equal(chart.takeTransition(), false);
+
+  press.get('1M chart range')();
+  render({ error: true });
+  assert.equal(chart.takeTransition, undefined);
+  render();
+  assert.equal(chart.takeTransition(), false);
+
+  options.onDisplay({ metric: 'netWorth', chart: 'line' });
+  preference.matches = true;
+  changed();
+  render();
+  assert.equal(chart.takeTransition, undefined);
+  preference.matches = false;
+  changed();
+  render();
+  assert.equal(chart.takeTransition(), false);
+
+  options.onDisplay({ metric: 'netWorth', chart: 'bar' });
+  options.onCurrency('CAD');
+  render();
+  assert.equal(chart.takeTransition(), false);
+});
+
+test('dated account snapshots carry their own currency and unknown amounts have no denomination', () => {
+  const { BalanceSnapshotValue } = loadOverview('../accounts/BalanceSnapshotValue.tsx', {
+    'react-native': { Text: ({ children }) => createElement('span', null, children), View: pass },
+    '@mintea/core': { formatExactMoney },
+  });
+  const render = (row, isAsset = true) => renderToStaticMarkup(createElement(BalanceSnapshotValue, { row, isAsset }));
+  const raw = render({ currency: null, balanceCents: -9007199254740992, exactBalanceCents: '-9007199254740993' }, false);
+  assert.match(raw, /90,071,992,547,409\.93.*Currency unverified/);
+  assert.doesNotMatch(raw, /\$|USD|CAD/);
+  assert.match(render({ currency: 'CAD', balanceCents: 500, exactBalanceCents: '500' }), /5\.00.*CAD/);
+});

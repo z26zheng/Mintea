@@ -1,0 +1,844 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
+import test from 'node:test';
+import ts from 'typescript';
+import * as presentation from '../apps/mintea/components/transactionPresentation.ts';
+import * as bulkPicker from '../apps/mintea/lib/bulkPicker.ts';
+import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+
+const coreRoot = new URL('../packages/core/src/', import.meta.url);
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  if (context.parentURL?.startsWith(coreRoot.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+    const source = existsSync(new URL(specifier + '.ts', context.parentURL)) ? specifier + '.ts' : specifier + '/index.ts';
+    return nextResolve(source, context);
+  }
+  return nextResolve(specifier, context);
+} });
+const core = await import(new URL('index.ts', coreRoot));
+hooks.deregister();
+
+const fileName = 'transactions.tsx';
+const source = readFileSync(new URL(`../apps/mintea/app/(tabs)/${fileName}`, import.meta.url), 'utf8');
+const { outputText } = ts.transpileModule(source, {
+  fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+});
+const require = createRequire(import.meta.url);
+const day = '2026-12-21';
+const accountId = 'b0c0f550-3472-4d84-a652-70060c0d8392';
+const transaction = { id: 'row', date: day, currency: 'USD', amount_cents: -123, updated_at: day, is_hidden: true,
+  is_pending: false, has_splits: false, transfer_pair_id: null, parent_id: null, tags: [] };
+
+function* elements(node) {
+  if (Array.isArray(node)) {
+    for (const child of node) yield* elements(child);
+  } else if (node && node.props) {
+    yield node;
+    yield* elements(node.props.children);
+  }
+}
+
+function renderedText(node) {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(renderedText).join('');
+  return node?.props ? renderedText(node.props.children) : '';
+}
+
+function activityScreen({ params = {}, fontScale = 1, online = true, wide = true, width = 390, effects = false } = {}) {
+  const slots = [];
+  let index = 0;
+  let tree;
+  let queryKey;
+  let queryEnabled;
+  let queuedEffects = [];
+  let timerId = 0;
+  const timers = new Map();
+  let viewer = { id: 'reader', household_id: 'household', timezone: 'UTC' };
+  const request = { variables: null, callbacks: null };
+  const opened = [];
+  const reads = [];
+  const accountCatalog = { isSuccess: true, data: [{ id: accountId, name: 'Checking', visibility: 'family', household_id: 'household', currency: 'USD' }],
+    refetch: async () => { reads.push('accounts'); } };
+  const page = { isSuccess: true, hasNextPage: false, refetch: async () => { reads.push('page'); },
+    fetchNextPage: async () => { reads.push('next page'); },
+    data: { pages: [{ transactions: [transaction], merchants: [], tagIdsByTransaction: {} }] } };
+  const sameDependencies = (first, second) => first && second && first.length === second.length &&
+    first.every((value, at) => Object.is(value, second[at]));
+  const navigation = { setParams(next) { Object.assign(params, next); } };
+  function useState(initial) {
+    const slot = index++;
+    if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial;
+    return [slots[slot], (next) => { slots[slot] = typeof next === 'function' ? next(slots[slot]) : next; }];
+  }
+  const modules = {
+    react: {
+      useState,
+      useRef: (value) => useState({ current: value })[0],
+      useReducer(reducer, initial) {
+        const [state, setState] = useState(initial);
+        return [state, (action) => setState((current) => reducer(current, action))];
+      },
+      useEffect(effect, deps) {
+        if (!effects) return;
+        const slot = index++;
+        const existing = slots[slot];
+        if (sameDependencies(existing?.deps, deps)) return;
+        queuedEffects.push(() => {
+          existing?.cleanup?.();
+          slots[slot] = { deps, cleanup: effect() };
+        });
+      },
+      useMemo(calculate, deps) {
+        if (!effects) return calculate();
+        const slot = index++;
+        if (sameDependencies(slots[slot]?.deps, deps)) return slots[slot].value;
+        const value = calculate();
+        slots[slot] = { deps, value };
+        return value;
+      },
+      useSyncExternalStore: (_, read) => read(),
+    },
+    'react-native': {
+      Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput', SectionList: 'SectionList',
+      ScrollView: 'ScrollView', ActivityIndicator: 'ActivityIndicator', Platform: { OS: 'web' },
+      useWindowDimensions: () => ({ width, fontScale, height: 768 }),
+    },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@tanstack/react-query': {
+      onlineManager: { isOnline: () => online },
+      useQuery: ({ queryKey: [key] }) => key === 'accounts' ? accountCatalog : { isSuccess: true, data: key === 'profile' ? viewer : [] },
+      useInfiniteQuery: (options) => { queryKey = options.queryKey; queryEnabled = options.enabled !== false; return page; },
+      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useMutation: (callbacks) => ({ mutate: (variables) => {
+        callbacks.onMutate();
+        Object.assign(request, { variables, callbacks });
+      } }),
+    },
+    '@mintea/core': { ...core, hydrateTransactions: (rows) => rows },
+    '../../lib/useReportingDate': { useReportingDate: () => day },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: viewer.id } } }) },
+    '../../lib/routeModal': { useRouteModal: () => (route) => opened.push(route) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide }) },
+    '../../lib/useInlineFocus': { inlineEscape: (close) => ({ onKeyUp: ({ key }) => { if (key === 'Escape') close(); } }) },
+    '../../lib/modalRouteFocus': modalRouteFocus,
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/bulkPicker': bulkPicker,
+    'expo-router': { useLocalSearchParams: () => params, useNavigation: () => navigation },
+    '../../components/transactionPresentation': presentation,
+    '../../components/LedgerFilters': { LEDGER_PERIODS: [{ value: 'all', label: 'Any time' }] },
+  };
+  const exports = {};
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)((path) => modules[path] ??
+    (path.startsWith('../../components/') ? new Proxy({}, { get: (_, name) => name }) : require(path)), exports,
+  (callback) => { timers.set(++timerId, callback); return timerId; }, (id) => timers.delete(id));
+  return {
+    render({ flushEffects = true } = {}) {
+      index = 0;
+      queuedEffects = [];
+      tree = exports.default();
+      if (flushEffects) this.flushEffects();
+    },
+    flushEffects() { queuedEffects.splice(0).forEach((effect) => effect()); },
+    flushTimers() {
+      const pending = [...timers.values()];
+      timers.clear();
+      pending.forEach((callback) => callback());
+    },
+    find(predicate) { return [...elements(tree)].find(predicate); },
+    action(label) { return this.find(({ props }) => props.accessibilityLabel === label || props.label === label); },
+    list() { return this.find(({ type }) => type === 'SectionList'); },
+    summary() { return this.find(({ props }) => props.testID === 'activity-result-summary'); },
+    measure(width) { this.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } }); },
+    setViewer(id, household_id) { viewer = { ...viewer, id, household_id }; },
+    filters() { return queryKey[1]; },
+    queryEnabled() { return queryEnabled; },
+    page,
+    request,
+    opened,
+    reads,
+    accountCatalog,
+  };
+}
+
+test('Activity offers account setup only for a verified household without a transaction destination', () => {
+  const screen = activityScreen();
+  const [bank] = screen.accountCatalog.data;
+  screen.page.data.pages[0].transactions = [];
+  for (const [data, help] of [[[], /cash, checking/], [[{ ...bank, type: 'real_estate' }], /Properties track/],
+    [[{ ...bank, is_hidden: true }], /Hidden/], [[{ ...bank, currency: 'JPY' }], /two decimal places/]]) {
+    screen.accountCatalog.data = data;
+    screen.render();
+    screen.action('Add manual account').props.onPress({ currentTarget: {} });
+    assert.equal(screen.opened.at(-1), '/account/new');
+    assert.match(renderedText(screen.list().props.ListEmptyComponent), help);
+  }
+  for (const status of [{ data: [bank] }, { data: [], isFetching: true }, { data: [], isPaused: true },
+    { data: [], isSuccess: false, isError: true }, { data: [{ ...bank, household_id: 'previous' }] }]) {
+    Object.assign(screen.accountCatalog, { isSuccess: true, isError: false, isFetching: false, isPaused: false }, status);
+    screen.render();
+    assert.equal(screen.action('Add manual account'), undefined);
+    screen.action('Add transaction').props.onPress({ currentTarget: {} });
+    assert.equal(screen.opened.at(-1), '/transaction/new');
+  }
+});
+
+test('Activity measures the scene, keys results by committed search and keeps text and scope when removing filters', () => {
+  const screen = activityScreen({ params: { accountId, review: '1' } });
+  screen.render();
+  screen.measure(344);
+  screen.render();
+  assert.equal(screen.list().props.renderItem({ item: transaction }).props.children.props.compactLedger, true);
+  screen.measure(385);
+  screen.render();
+  assert.equal(screen.list().props.renderItem({ item: transaction }).props.children.props.compactLedger, false);
+  screen.measure(704);
+  screen.render();
+  const compact = screen.list().props.renderItem({ item: transaction });
+  assert.equal(compact.props.children.props.ledgerColumns, false);
+  screen.measure(1032);
+  screen.render();
+  assert.equal(screen.list().props.renderItem({ item: transaction }).props.children.props.ledgerColumns, true);
+  const largeText = activityScreen({ fontScale: 1.4 });
+  largeText.render();
+  largeText.measure(385);
+  largeText.render();
+  assert.equal(largeText.list().props.renderItem({ item: transaction }).props.children.props.compactLedger, true);
+  largeText.measure(1032);
+  largeText.render();
+  assert.equal(largeText.list().props.renderItem({ item: transaction }).props.children.props.ledgerColumns, false);
+  const initialKey = screen.list().key;
+  let search = screen.action('Search transactions');
+  search.props.onChangeText('coffee');
+  screen.render();
+  assert.equal(screen.list().key, initialKey);
+  search = screen.action('Search transactions');
+  search.props.onSubmitEditing({ nativeEvent: { text: 'coffee' } });
+  screen.render();
+  assert.notEqual(screen.list().key, initialKey);
+  assert.equal(screen.list().props.sections[0].key, day);
+  const committedKey = screen.list().key;
+  screen.page.data.pages.push({ transactions: [], merchants: [], tagIdsByTransaction: {} });
+  screen.render();
+  assert.equal(screen.list().key, committedKey);
+  screen.action('Remove accounts filter: Checking').props.onPress();
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, search: 'coffee', needsReview: true });
+});
+
+test('an invalid Activity link cannot load a broader ledger until the reader clears its filters', () => {
+  for (const params of [
+    { accountId: 'invalid', review: '1' }, { accountId: [accountId, accountId] },
+    { startDate: day }, { startDate: day, endDate: '2026-02-30' }, { startDate: day, endDate: '2026-12-01' },
+    { startDate: '0000-01-01', endDate: day },
+  ]) {
+    const screen = activityScreen({ params });
+    screen.render();
+    assert.equal(screen.queryEnabled(), false);
+    assert.equal(screen.list(), undefined);
+    screen.action('Clear link filters').props.onPress();
+    screen.render();
+    assert.equal(screen.queryEnabled(), true);
+    assert.deepEqual(screen.filters(), { includeRowReferences: true });
+    assert.ok(screen.list());
+  }
+  const valid = activityScreen({ params: { accountId: accountId.toUpperCase(), startDate: day, endDate: day, review: '1' } });
+  valid.render();
+  assert.equal(valid.queryEnabled(), true);
+  assert.deepEqual(valid.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true, startDate: day, endDate: day });
+  const saved = valid.find(({ type }) => type === 'ActivitySavedSearches').props.draft;
+  assert.equal(core.readActivitySearchSettings({ ...saved, startDate: '0000-01-01' }), null);
+  assert.equal(core.readActivitySearchSettings({ ...saved, startDate: '0001-01-01' }).startDate, '0001-01-01');
+});
+
+test('the Weekly review link leaves the selected Activity account and review filter intact at either width', () => {
+  for (const width of [344, 1200]) {
+    const screen = activityScreen({ params: { accountId, review: '1' } });
+    screen.render();
+    screen.measure(width);
+    screen.render();
+    const sectionListKey = screen.list().key;
+    screen.find(({ props }) => props.accessibilityRole === 'link').props.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened, ['/review']);
+    screen.render();
+    assert.equal(screen.list().key, sectionListKey);
+    assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true });
+  }
+});
+
+test('clearing literal search keeps other filters and returns focus to its input', () => {
+  const screen = activityScreen({ params: { accountId, review: '1' } });
+  screen.render();
+  const input = screen.action('Search transactions').props;
+  let focused = false;
+  input.ref.current = { focus() { focused = true; } };
+  input.onChangeText('a.b %_');
+  screen.render();
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'a.b %_' } });
+  screen.render();
+  assert.equal(screen.filters().search, 'a.b %_');
+  screen.action('Clear transaction search').props.onPress();
+  screen.render();
+  assert.equal(focused, true);
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true });
+});
+
+test('a newly opened account and review link withholds the old wider ledger until the new filters apply', () => {
+  const params = {};
+  const screen = activityScreen({ params, effects: true });
+  screen.render();
+  assert.ok(screen.list());
+  assert.deepEqual(screen.filters(), { includeRowReferences: true });
+
+  Object.assign(params, { accountId, review: '1', resetFilters: '1' });
+  screen.render({ flushEffects: false });
+  assert.equal(screen.queryEnabled(), false);
+  assert.equal(screen.list(), undefined);
+  screen.flushEffects();
+  screen.render();
+  assert.equal(screen.queryEnabled(), true);
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true });
+});
+
+test('quick search commits the keyboard value and cancels any older pending query', () => {
+  const screen = activityScreen({ params: { accountId }, wide: false, effects: true });
+  screen.page.data.pages[0].transactions = [];
+  screen.render();
+  screen.measure(324);
+  screen.render();
+  screen.action('Search transactions').props.onChangeText('old draft');
+  screen.render();
+  assert.equal(screen.list().props.ListEmptyComponent.props.children, 'Searching transactions…');
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'checks %_' } });
+  screen.flushTimers();
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], search: 'checks %_' });
+  const empty = [...elements(screen.list().props.ListEmptyComponent)];
+  empty.find(({ props }) => props.label === 'Clear search').props.onPress();
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId] });
+});
+
+test('editing and returning to saved criteria does not reopen the older saved revision', () => {
+  const screen = activityScreen({ effects: true });
+  screen.render();
+  const saved = screen.find(({ type }) => type === 'ActivitySavedSearches').props;
+  saved.onOpen({ id: 'saved', revision: day, name: 'Coffee' }, {
+    ...saved.draft, query: 'coffee', scope: 'review', accountIds: [accountId],
+  });
+  screen.render();
+  assert.equal(screen.filters().savedActivitySearch.id, 'saved');
+
+  screen.action('Search transactions').props.onChangeText('c');
+  screen.render();
+  assert.equal(screen.filters().savedActivitySearch.id, 'saved');
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'tea' } });
+  screen.render();
+  assert.equal(screen.filters().savedActivitySearch, undefined);
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'coffee' } });
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true, search: 'coffee' });
+});
+
+test('empty results offer to remove only verified unavailable filter selections', () => {
+  const unavailable = '178a0138-0d23-46ae-9362-8521ce32a37d';
+  const screen = activityScreen({ params: { review: '1' }, wide: false });
+  screen.page.data.pages[0].transactions = [];
+  screen.render();
+  screen.find(({ props }) => props.testID === 'transaction-filters').props.onPress();
+  screen.render();
+  screen.find(({ props }) => props.testID === 'filter-chip-accounts').props.onPress();
+  screen.render();
+  const picker = screen.find(({ type }) => type === 'MultiSelectSheet').props;
+  picker.onChange([accountId, unavailable]);
+  picker.onClose();
+  screen.render();
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'market' } });
+  screen.render();
+  assert.deepEqual(screen.filters().accountIds, [accountId, unavailable]);
+  function recover() {
+    return [...elements(screen.list().props.ListEmptyComponent)]
+      .find(({ props }) => props.label === 'Remove unavailable filters');
+  }
+  assert.ok(recover());
+  screen.accountCatalog.isFetching = true;
+  screen.render();
+  assert.equal(recover(), undefined);
+  assert.deepEqual(screen.filters().accountIds, [accountId, unavailable]);
+  screen.accountCatalog.isFetching = false;
+  screen.render();
+  recover().props.onPress();
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true, search: 'market' });
+});
+
+test('a failed filter catalog offers retry in the picker instead of an empty list', () => {
+  for (const wide of [false, true]) {
+    const screen = activityScreen({ wide });
+    screen.render();
+    screen.find(({ props }) => props.testID === 'transaction-filters').props.onPress();
+    screen.render();
+    const accounts = screen.find(({ props }) => props.testID === 'filter-chip-accounts').props;
+    if (wide) accounts.ref({ measureInWindow: (receive) => receive(18, 100, 80, 44) });
+    screen.accountCatalog.isError = true;
+    accounts.onPress();
+    screen.render();
+    assert.equal(screen.find(({ type }) => type === 'MultiSelectSheet' || type === 'DesktopMultiSelectDropdown'), undefined);
+    screen.find(({ props }) => props.message === 'Could not load accounts.').props.onRetry();
+    assert.deepEqual(screen.reads, ['accounts']);
+    screen.accountCatalog.isError = false;
+    screen.render();
+    assert.equal(screen.find(({ type }) => type === (wide ? 'DesktopMultiSelectDropdown' : 'MultiSelectSheet')).props.title, 'Accounts');
+  }
+});
+
+test('a failed saved search retries its reviewed query, or explicitly leaves it with the exact filters', () => {
+  const screen = activityScreen();
+  screen.render();
+  const saved = screen.find(({ type }) => type === 'ActivitySavedSearches').props;
+  saved.onOpen({ id: 'saved', revision: day, name: 'Review coffee' }, {
+    ...saved.draft, query: 'coffee %', scope: 'review', accountIds: [accountId],
+  });
+  screen.render();
+  const reviewed = screen.filters();
+  screen.page.isError = true;
+  screen.render();
+  assert.equal(screen.list(), undefined);
+  screen.find(({ props }) => props.message === 'Could not load this saved search.').props.onRetry();
+  assert.deepEqual(screen.reads, ['page']);
+  assert.deepEqual(screen.filters(), reviewed);
+  screen.page.error = Object.assign(new Error('Changed'), { code: '40001' });
+  screen.render();
+  assert.equal(screen.find(({ props }) => props.message?.startsWith('This saved search changed')).props.onRetry, undefined);
+  screen.action('Leave saved search').props.onPress();
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, search: 'coffee %', accountIds: [accountId], needsReview: true });
+});
+
+test('saved Activity retries a failed next page without hiding verified rows unless the revision or access fails', () => {
+  const screen = activityScreen();
+  screen.render();
+  const saved = screen.find(({ type }) => type === 'ActivitySavedSearches').props;
+  saved.onOpen({ id: 'saved', revision: day, name: 'Saved example' }, { ...saved.draft, query: 'example' });
+  Object.assign(screen.page, { hasNextPage: true, isSuccess: false, isError: true, isFetchNextPageError: true,
+    error: new TypeError('Network request failed') });
+  screen.render();
+  assert.ok(screen.list());
+  assert.match(renderedText(screen.summary()), /^1 match loaded/);
+  screen.action('Retry loading more transactions').props.onPress();
+  assert.deepEqual(screen.reads, ['next page']);
+
+  for (const code of ['40001', '42501', 'PGRST301']) {
+    screen.page.error = Object.assign(new Error('Could not verify saved results'), { code });
+    screen.render();
+    assert.equal(screen.list(), undefined);
+    assert.equal(screen.summary(), undefined);
+    assert.equal(screen.action('Retry loading more transactions'), undefined);
+    assert.equal(screen.filters().savedActivitySearch.id, 'saved');
+  }
+});
+
+test('selecting only split allocations exposes individual editing and withholds unsupported bulk actions', () => {
+  const screen = activityScreen({ params: { categoryId: accountId } });
+  const child = { ...transaction, id: 'allocation', parent_id: 'original', is_hidden: false };
+  const original = { ...transaction, id: 'original', is_hidden: false };
+  screen.page.data.pages[0].transactions = [child, original];
+  screen.render();
+  screen.measure(1100);
+  screen.render();
+  screen.action('Select transactions').props.onPress();
+  screen.render();
+  screen.list().props.renderItem({ item: child }).props.children.props.onToggleSelect();
+  screen.render();
+  assert.equal(screen.action('Actions').props.disabled, true);
+  assert.equal(screen.action('Mark reviewed').props.disabled, true);
+  assert.ok(screen.find(({ props }) => props.children === 'Bulk actions apply to original transactions. Open an allocation to edit it individually.'));
+  screen.list().props.renderItem({ item: original }).props.children.props.onToggleSelect();
+  screen.render();
+  assert.equal(screen.action('Actions').props.disabled, false);
+  screen.action('Exit transaction selection').props.onPress();
+  screen.render();
+  screen.list().props.renderItem({ item: child }).props.children.props.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened, [{ pathname: '/transaction/[id]', params: { id: 'allocation' } }]);
+});
+
+test('filtered review opens the split original whose review flag controls inclusion', () => {
+  const allocation = { ...transaction, id: 'allocation', parent_id: 'original', is_hidden: false, needs_review: false };
+  const screen = activityScreen({ params: { categoryId: accountId, review: '1' } });
+  screen.page.data.pages[0].transactions = [allocation];
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, categoryIds: [accountId], needsReview: true });
+  const row = screen.list().props.renderItem({ item: allocation }).props.children.props;
+  row.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened, [{ pathname: '/transaction/[id]', params: { id: 'original' } }]);
+  assert.equal(row.reviewOriginal, true);
+
+  const activity = activityScreen({ params: { categoryId: accountId } });
+  activity.render();
+  const ordinaryRow = activity.list().props.renderItem({ item: allocation }).props.children.props;
+  ordinaryRow.onPress({ currentTarget: {} });
+  assert.deepEqual(activity.opened, [{ pathname: '/transaction/[id]', params: { id: 'allocation' } }]);
+  assert.equal(ordinaryRow.reviewOriginal, false);
+});
+
+test('daily totals never combine currencies, posting states, or unfinished pages', () => {
+  const screen = activityScreen();
+  screen.page.data.pages[0].transactions = [
+    { ...transaction, id: 'usd-part', parent_id: 'original' },
+    { ...transaction, id: 'cad-posted', currency: 'CAD', amount_cents: 450 },
+    { ...transaction, id: 'usd-pending', currency: 'usd', amount_cents: -305, is_pending: true },
+  ];
+  screen.render();
+  assert.deepEqual(screen.list().props.sections[0].totals, [
+    { currency: 'CAD', pending: false, cents: 450n },
+    { currency: 'USD', pending: false, cents: -123n },
+    { currency: 'USD', pending: true, cents: -305n },
+  ]);
+  screen.page.hasNextPage = true;
+  screen.render();
+  assert.deepEqual(screen.list().props.sections[0].totals, []);
+});
+
+test('a committed Activity search summarizes exact matches across days without a summary while typing', () => {
+  for (const wide of [false, true]) {
+    const screen = activityScreen({ wide, fontScale: wide ? 1 : 1.4 });
+    screen.page.data.pages[0].transactions = Array.from({ length: 14 }, (_, index) => ({
+      ...transaction, id: `row-${index}`, date: `2026-12-${String(21 - index).padStart(2, '0')}`,
+      amount_cents: -1001, is_hidden: false,
+    }));
+    screen.render();
+    screen.measure(wide ? 1100 : 320);
+    screen.render();
+    assert.equal(screen.summary(), undefined);
+
+    screen.action('Search transactions').props.onChangeText('test vendor');
+    screen.render();
+    assert.equal(screen.summary(), undefined);
+
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'test vendor' } });
+    screen.render();
+    assert.match(renderedText(screen.summary()), /14 matchesPosted net · USD -\$140\.14/);
+    assert.equal(screen.action('Load more matching transactions'), undefined);
+    assert.doesNotMatch(renderedText(screen.summary()), /test vendor|row-/);
+
+    screen.action('Search transactions').props.onChangeText('different vendor');
+    screen.render();
+    assert.equal(screen.summary(), undefined);
+  }
+});
+
+test('a narrow filtered Activity toolbar gives the query its own row and keeps every action available', () => {
+  const screen = activityScreen({ params: { accountId }, wide: false });
+  screen.render();
+  screen.measure(320);
+  screen.render();
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'Cove Coffee' } });
+  screen.render();
+
+  const toolbar = () => screen.find(({ props }) => props.testID === 'transaction-search-toolbar');
+  assert.doesNotMatch(toolbar().props.className, /\bflex-row\b/);
+  const [searchRow, actionsRow] = toolbar().props.children;
+  assert.ok([...elements(searchRow)].some(({ props }) => props.value === 'Cove Coffee'));
+  assert.deepEqual(actionsRow.props.children.map(({ props }) => props.accessibilityLabel),
+    ['Transaction filters, 1 active', 'Saved searches', 'Select transactions']);
+  assert.deepEqual(actionsRow.props.children.map(renderedText), ['Filters', 'Saved', 'Select']);
+  assert.ok(screen.action('Clear transaction search'));
+  assert.ok(screen.summary());
+
+  screen.measure(390);
+  screen.render();
+  assert.match(toolbar().props.className, /\bflex-row\b/);
+  assert.equal(screen.action('Search transactions').props.value, 'Cove Coffee');
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, search: 'Cove Coffee', accountIds: [accountId] });
+});
+
+test('the filter control stays labeled across phone, tablet and desktop layouts', () => {
+  for (const { viewport, scene, wide, stacked, columns } of [
+    { viewport: 320, scene: 320, wide: false, stacked: true, columns: false },
+    { viewport: 390, scene: 390, wide: false, stacked: false, columns: false },
+    { viewport: 768, scene: 668, wide: true, stacked: false, columns: false },
+    { viewport: 1280, scene: 1044, wide: true, stacked: false, columns: true },
+  ]) {
+    const screen = activityScreen({ wide, width: viewport });
+    const stackedToolbar = () => !/\bflex-row\b/.test(
+      screen.find(({ props }) => props.testID === 'transaction-search-toolbar').props.className);
+    screen.render();
+    if (!wide) assert.equal(stackedToolbar(), stacked);
+    screen.measure(scene);
+    screen.render();
+    assert.equal(stackedToolbar(), stacked);
+    assert.equal(renderedText(screen.action('Transaction filters')), 'Filters');
+    assert.equal(screen.list().props.renderItem({ item: transaction }).props.children.props.ledgerColumns, columns);
+  }
+});
+
+test('an applied filter can be edited or removed directly without clearing the search', () => {
+  for (const wide of [false, true]) {
+    const screen = activityScreen({ params: { accountId }, wide });
+    screen.render();
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'coffee' } });
+    screen.render();
+
+    const chip = screen.action('Edit accounts filter: Checking').props;
+    const anchor = { x: 16, y: 140, width: 84, height: 44 };
+    chip.ref({ measureInWindow: (measure) => measure(anchor.x, anchor.y, anchor.width, anchor.height) });
+    chip.onPress();
+    screen.render();
+    const picker = screen.find(({ type }) => type === (wide ? 'DesktopMultiSelectDropdown' : 'MultiSelectSheet'));
+    assert.ok(picker);
+    assert.deepEqual(picker.props.selected, [accountId]);
+    if (wide) assert.deepEqual(picker.props.anchor, anchor);
+    picker.props.onClose();
+    screen.render();
+
+    screen.action('Remove accounts filter: Checking').props.onPress();
+    screen.render();
+    assert.deepEqual(screen.filters(), { includeRowReferences: true, search: 'coffee' });
+    assert.equal(screen.action('Edit accounts filter: Checking'), undefined);
+  }
+});
+
+test('editing a search keeps the ledger frame and withholds the previous total while the next result loads', () => {
+  const screen = activityScreen({ params: { accountId }, effects: true });
+  screen.page.hasNextPage = true;
+  screen.render();
+  screen.summary().props.onLayout({ nativeEvent: { layout: { height: 58 } } });
+  screen.action('Search transactions').props.onChangeText('coffee');
+  screen.render();
+
+  const pending = () => screen.find(({ props }) => props.testID === 'transaction-summary-pending');
+  const ledger = () => screen.find(({ props }) => props.testID === 'transaction-ledger');
+  assert.equal(screen.summary(), undefined);
+  assert.equal(pending().props.style.minHeight, 58);
+  assert.equal(ledger().props['aria-busy'], true);
+  screen.list().props.onEndReached();
+  assert.deepEqual(screen.reads, []);
+
+  screen.flushTimers();
+  Object.assign(screen.page, { isPending: true, isFetching: true, isSuccess: false, data: undefined });
+  screen.render();
+  assert.equal(screen.filters().search, 'coffee');
+  assert.equal(pending().props.style.minHeight, 58);
+  assert.ok(screen.action('Loading transactions'));
+
+  Object.assign(screen.page, { isPending: false, isFetching: false, isSuccess: true, hasNextPage: false,
+    data: { pages: [{ transactions: [transaction], merchants: [], tagIdsByTransaction: {} }] } });
+  screen.render();
+  assert.equal(pending(), undefined);
+  assert.equal(ledger().props['aria-busy'], false);
+  assert.match(renderedText(screen.summary()), /^1 matchPosted net · USD -\$1\.23$/);
+
+  screen.action('Search transactions').props.onKeyUp({ key: 'Escape' });
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId] });
+});
+
+test('partial Activity results label loaded matches and offer paging and retry through the ledger query', () => {
+  const screen = activityScreen({ params: { categoryId: accountId, review: '1' } });
+  const [first] = screen.page.data.pages;
+  const allocation = { ...transaction, id: 'allocation', parent_id: 'original', amount_cents: -906, is_hidden: false };
+  const pending = { ...transaction, id: 'pending', amount_cents: -305, is_pending: true, is_hidden: false };
+  const credit = { ...transaction, id: 'credit', currency: 'CAD', amount_cents: 450, is_hidden: false };
+  first.transactions = [allocation, pending];
+  screen.page.data.pages.push({ ...first, transactions: [allocation, credit] });
+  screen.page.hasNextPage = true;
+  screen.render();
+  const summary = renderedText(screen.summary());
+  assert.match(summary, /^3 matches loaded/);
+  assert.match(summary, /Posted net · CAD \+CA\$4\.50/);
+  assert.match(summary, /Posted net · USD -\$9\.06/);
+  assert.match(summary, /Pending net · USD -\$3\.05/);
+  assert.equal(screen.filters().needsReview, true);
+  screen.action('Load more matching transactions').props.onPress();
+  assert.deepEqual(screen.reads, ['next page']);
+
+  screen.page.isFetching = true;
+  screen.page.isFetchingNextPage = true;
+  screen.render();
+  assert.match(renderedText(screen.summary()), /^3 matches loaded.*Loading more…$/);
+  assert.equal(screen.action('Load more matching transactions').props.disabled, true);
+
+  Object.assign(screen.page, { isFetching: false, isFetchingNextPage: false, isSuccess: false, isError: true, isFetchNextPageError: true });
+  screen.render();
+  assert.match(renderedText(screen.summary()), /^3 matches loaded.*Retry load$/);
+  screen.action('Retry loading more transactions').props.onPress();
+  assert.deepEqual(screen.reads, ['next page', 'next page']);
+
+  Object.assign(screen.page, { isSuccess: true, isError: false, isFetchNextPageError: false, hasNextPage: false });
+  screen.render();
+  assert.match(renderedText(screen.summary()), /^3 matchesPosted net/);
+  assert.equal(screen.action('Load more matching transactions'), undefined);
+});
+
+test('Activity omits cached totals during verification, offline use, and a failed refresh', () => {
+  const params = { visibility: 'hidden' };
+  const screen = activityScreen({ params });
+  screen.render();
+  assert.equal(screen.filters().hiddenOnly, true);
+  assert.match(renderedText(screen.summary()), /^1 matchPosted net · USD -\$1\.23$/);
+
+  Object.assign(screen.page, { isStale: true, isFetchedAfterMount: false });
+  screen.render();
+  assert.ok(screen.list());
+  assert.equal(screen.summary(), undefined);
+
+  Object.assign(screen.page, { isFetchedAfterMount: true, isFetching: true });
+  screen.render();
+  assert.equal(screen.summary(), undefined);
+
+  Object.assign(screen.page, { isFetching: false, isSuccess: false, isError: true });
+  screen.render();
+  assert.equal(screen.summary(), undefined);
+
+  Object.assign(screen.page, { isSuccess: true, isError: false });
+  screen.render();
+  assert.ok(screen.summary());
+
+  const offline = activityScreen({ params, online: false });
+  offline.render();
+  assert.ok(offline.list());
+  assert.equal(offline.summary(), undefined);
+});
+
+test('overlapping split representations in hidden pages withhold both totals until the ledger refreshes', () => {
+  const screen = activityScreen({ params: { categoryId: accountId, visibility: 'hidden' } });
+  const original = { ...transaction, id: 'original', amount_cents: -1200 };
+  const allocation = { ...transaction, id: 'allocation', parent_id: 'original', amount_cents: -625 };
+  const credit = { ...transaction, id: 'credit', currency: 'CAD', amount_cents: 350 };
+  const [firstPage] = screen.page.data.pages;
+  firstPage.transactions = [original];
+  screen.page.data.pages.push({ ...firstPage, transactions: [allocation, credit] });
+  screen.page.hasNextPage = true;
+  screen.render();
+
+  assert.equal(screen.summary(), undefined);
+  assert.deepEqual(screen.list().props.sections[0].totals, []);
+  assert.equal(screen.list().props.ListFooterComponent, null);
+  screen.list().props.onEndReached();
+  assert.deepEqual(screen.reads, []);
+  screen.find(({ props }) => props.message?.startsWith('A split changed')).props.onRetry();
+  assert.deepEqual(screen.reads, ['page']);
+
+  screen.page.data.pages = [{ ...firstPage, transactions: [allocation, credit] }];
+  screen.page.hasNextPage = false;
+  screen.render();
+  assert.match(renderedText(screen.summary()), /^2 matchesPosted net · CAD \+CA\$3\.50Posted net · USD -\$6\.25$/);
+  assert.equal(screen.find(({ props }) => props.message?.startsWith('A split changed')), undefined);
+});
+
+test('Activity keeps Undo when switching to a reviewed saved search and retries it after an unconfirmed response', async () => {
+  const screen = activityScreen({ params: { visibility: 'hidden' } });
+  screen.render();
+  screen.list().props.renderItem({ item: transaction }).props.children.props.onRestore();
+  const { variables, callbacks } = screen.request;
+  assert.equal(variables.operation.action, 'restore');
+  assert.deepEqual(variables.operation.rows, [{ id: 'row', updated_at: day }]);
+  await callbacks.onSuccess({ changed: [{ id: 'row' }], undo_id: 'receipt' }, variables);
+  callbacks.onSettled();
+  screen.render();
+  screen.list().props.renderItem({ item: transaction }).props.children.props.onRestore();
+  callbacks.onError(new Error('Later update failed'), screen.request.variables);
+  callbacks.onSettled();
+  screen.render();
+  assert.ok(screen.action('Undo'));
+
+  const saved = screen.find(({ type }) => type === 'ActivitySavedSearches');
+  saved.props.onOpen({ id: 'saved', revision: day, name: 'Review coffee' }, {
+    ...saved.props.draft, scope: 'review', query: 'coffee',
+  });
+  screen.render();
+  assert.deepEqual(screen.filters().savedActivitySearch, { id: 'saved', revision: day, householdId: 'household' });
+  assert.equal(screen.filters().search, 'coffee');
+  screen.page.isError = true;
+  screen.render();
+  assert.equal(screen.list(), undefined);
+  assert.ok(screen.action('Undo'));
+
+  screen.action('Undo').props.onPress();
+  assert.equal(screen.request.variables.undoId, 'receipt');
+  screen.request.callbacks.onError(new Error('Request timed out'), screen.request.variables);
+  screen.request.callbacks.onSettled();
+  screen.render();
+  assert.ok(screen.action('Undo'));
+  screen.action('Undo').props.onPress();
+  screen.setViewer('other-reader', 'other-household');
+  screen.render();
+  assert.equal(screen.action('Undo'), undefined);
+  await screen.request.callbacks.onSuccess({ changed: [{ id: 'row' }] }, screen.request.variables);
+  screen.request.callbacks.onSettled();
+  screen.render();
+  assert.equal(screen.action('Dismiss transaction update'), undefined);
+});
+
+test('Hidden opens the original for a split allocation that inherits its visibility', () => {
+  const screen = activityScreen({ params: { visibility: 'hidden' } });
+  screen.render();
+  const independentlyHidden = { ...transaction, id: 'direct-child', parent_id: 'visible-root' };
+  const inherited = { ...transaction, id: 'inherited-child', parent_id: 'hidden-root', is_hidden: false };
+  for (const item of [inherited, independentlyHidden, transaction]) {
+    screen.list().props.renderItem({ item }).props.children.props.onPress({ currentTarget: {} });
+  }
+  assert.deepEqual(screen.opened, ['hidden-root', 'direct-child', 'row']
+    .map((id) => ({ pathname: '/transaction/[id]', params: { id } })));
+});
+
+test('a split original cannot queue a reviewer reassignment after going offline', async () => {
+  const source = readFileSync(new URL('../apps/mintea/components/family/FamilyReviewAssignment.tsx', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName: 'FamilyReviewAssignment.tsx', compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const reviewed = {
+    transaction_id: 'split-original', can_edit: true, reviewer_user_id: 'reader', roster: 'roster', revision: 'selected',
+    transaction_updated_at: day, account_updated_at: day,
+    members: [{ user_id: 'reader', label: 'Reader' }, { user_id: 'partner', label: 'Partner' }],
+  };
+  const observed = { online: true, mutations: [], reads: 0, mutationMode: undefined };
+  const slots = [];
+  let index = 0;
+  function useState(initial) {
+    const slot = index++;
+    if (!(slot in slots)) slots[slot] = initial;
+    return [slots[slot], (value) => { slots[slot] = value; }];
+  }
+  const context = { isSuccess: true, data: reviewed };
+  const modules = {
+    react: { useState, useRef: (value) => useState({ current: value })[0] },
+    'react-native': { Text: 'Text', View: 'View' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@tanstack/react-query': {
+      onlineManager: { isOnline: () => observed.online },
+      useQuery: () => ({ ...context, async refetch() { observed.reads += 1; return context; } }),
+      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useMutation: ({ networkMode }) => {
+        observed.mutationMode = networkMode;
+        return { mutate: (input) => { observed.mutations.push(input); } };
+      },
+    },
+    '@mintea/core': {},
+    '../../lib/useInlineFocus': { inlineEscape: (close) => ({ onKeyUp: ({ key }) => { if (key === 'Escape') close(); } }) },
+    '../../lib/modalRouteFocus': modalRouteFocus,
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog', LedgerActionChoice: 'LedgerActionChoice' },
+    '../ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice' },
+  };
+  const exports = {};
+  new Function('require', 'exports', outputText)((path) => modules[path] ?? require(path), exports);
+  function view() {
+    index = 0;
+    const tree = exports.FamilyReviewAssignment({ transactionId: reviewed.transaction_id, readerId: 'reader' });
+    return (label) => [...elements(tree)].find(({ props }) => props.label === label)?.props;
+  }
+
+  await view()('Change reviewer').onPress();
+  assert.equal(observed.reads, 1);
+  observed.online = false;
+  view()('Partner').onPress();
+  assert.deepEqual(observed.mutations, []);
+  assert.equal(view()('Partner'), undefined);
+  observed.online = true;
+  await view()('Change reviewer').onPress();
+  view()('Partner').onPress();
+  assert.equal(observed.reads, 2);
+  assert.deepEqual(observed.mutations, [{ reviewed, reviewerId: 'partner' }]);
+  assert.equal(observed.mutationMode, 'always');
+});

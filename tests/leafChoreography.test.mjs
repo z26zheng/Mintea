@@ -264,6 +264,26 @@ test('landing assets are served from a path the dev server does not shadow', asy
   assert.ok(shipped.includes('mint-leaf-poster-v1.webp'), 'the poster is missing from public/static/landing');
 });
 
+test('the landing finale has a single async boundary for Three.js', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const landing = new URL('../apps/mintea/components/landing/', import.meta.url);
+  const [scene, runtime, model] = await Promise.all(
+    ['FinalTeaScene.web.tsx', 'finalTeaRuntime.web.ts', 'mintLeafModel.web.ts']
+      .map((file) => readFile(new URL(file, landing), 'utf8')),
+  );
+  const asyncImports = (source) => [...source.matchAll(/\bimport\(['"]([^'"]+)['"]\)/g)]
+    .map((match) => match[1]);
+
+  // Expo Metro hoists dependencies shared between async chunks into an eager
+  // bundle, so separate imports of the renderer and its addons load Three.js
+  // even on routes that never mount the finale.
+  assert.deepEqual(asyncImports(scene), ['./finalTeaRuntime.web']);
+  assert.deepEqual(asyncImports(runtime), []);
+  assert.deepEqual(asyncImports(model), []);
+  const sceneRuntimeImports = scene.replace(/^import type .+;$/gm, '');
+  assert.doesNotMatch(sceneRuntimeImports, /\bfrom ['"](?:three\b|\.\/(?:finalTeaRuntime|mintLeafModel))/);
+});
+
 /**
  * Vercel must not swallow the landing assets into the SPA fallback.
  *

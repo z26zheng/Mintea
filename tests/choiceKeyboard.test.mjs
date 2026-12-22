@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { activateChoiceWithSpace, moveInlineRadio, movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
+
+function fixture(...roles) {
+  const ownerDocument = {};
+  const actions = [];
+  const group = { querySelectorAll: () => items };
+  const items = roles.map((role, index) => ({
+    tagName: 'DIV', ownerDocument,
+    closest(selector) { return selector === '[role="radiogroup"]' || selector === '[role="group"]' ? group : this.disabled ? this : null; },
+    getAttribute(name) { return name === 'role' ? role : name === 'aria-checked' ? String(Boolean(this.checked)) : null; },
+    click() { actions.push(['click', index]); },
+    focus() { ownerDocument.activeElement = this; actions.push(['focus', index]); },
+  }));
+  ownerDocument.activeElement = items[0];
+  function key(key, props = {}) {
+    return {
+      key, currentTarget: group, target: ownerDocument.activeElement, nativeEvent: {}, defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; }, ...props,
+    };
+  }
+  return { items, actions, key };
+}
+
+test('Space activates a focused custom choice once and prevents scrolling during repeat', () => {
+  for (const role of ['checkbox', 'radio', 'switch']) {
+    for (const space of [' ', 'Spacebar']) {
+      const { key, actions } = fixture(role);
+      for (const repeat of [false, true, true]) {
+        const event = key(space, { repeat });
+        activateChoiceWithSpace(event);
+        assert.equal(event.defaultPrevented, true);
+      }
+      assert.deepEqual(actions, [['click', 0]]);
+    }
+  }
+});
+
+test('native controls, editable regions and other keyboard gestures remain untouched', () => {
+  const { key, items, actions } = fixture('checkbox', 'checkbox');
+  const check = (name, options) => {
+    const event = key(name, options);
+    activateChoiceWithSpace(event);
+    assert.equal(event.defaultPrevented, Boolean(options?.defaultPrevented));
+    assert.deepEqual(actions, []);
+  };
+  for (const name of ['Tab', 'Enter', 'ArrowRight', 'Escape']) check(name);
+  for (const flag of ['defaultPrevented', 'metaKey', 'altKey', 'ctrlKey', 'shiftKey', 'isComposing']) check(' ', { [flag]: true });
+  for (const target of [items[1], null, {}]) check(' ', { target });
+  for (const flag of ['isContentEditable', 'disabled']) {
+    items[0][flag] = true;
+    check(' ');
+    items[0][flag] = false;
+  }
+  for (const tag of ['BUTTON', 'INPUT', 'TEXTAREA', 'SELECT', 'A']) {
+    items[0].tagName = tag;
+    check(' ');
+  }
+  for (const role of ['button', 'textbox', 'link', null]) {
+    const other = fixture(role);
+    activateChoiceWithSpace(other.key(' '));
+    assert.deepEqual(other.actions, []);
+  }
+});
+
+test('inline groups wrap and skip disabled choices, including Home and End', () => {
+  const { key, actions, items } = fixture('radio', 'radio', 'radio', 'radio');
+  items[1].disabled = true;
+  for (const [name, expected] of [['ArrowRight', 2], ['ArrowDown', 3], ['ArrowRight', 0], ['ArrowLeft', 3],
+      ['ArrowUp', 2], ['Home', 0], ['End', 3]]) {
+    const event = key(name);
+    moveInlineRadio(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.deepEqual(actions.splice(0), [['focus', expected], ['click', expected]]);
+  }
+  items[3].checked = true;
+  moveInlineRadio(key('End'));
+  assert.deepEqual(actions.splice(0), [['focus', 3]]);
+  for (const event of [key('Tab'), key(' '), key('ArrowUp', { target: items[1] }), key('ArrowRight', { defaultPrevented: true }),
+      key('ArrowDown', { nativeEvent: { metaKey: true } }), key('ArrowRight', { nativeEvent: { isComposing: true } })]) {
+    moveInlineRadio(event);
+  }
+  assert.deepEqual(actions, []);
+});
+
+test('chart picker arrows move focus and leave the current selection in place until confirmation', () => {
+  const { actions, items, key } = fixture('button', 'button', 'button', 'button');
+  items[1].disabled = true;
+  for (const [name, next] of [['ArrowDown', 2], ['End', 3], ['ArrowRight', 0], ['ArrowLeft', 3], ['Home', 0]]) {
+    const event = key(name);
+    movePickerFocus(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.deepEqual(actions.splice(0), [['focus', next]]);
+  }
+  for (const event of [key('Enter'), key(' '), key('Tab'), key('Escape'), key('ArrowUp', { nativeEvent: { altKey: true } })]) {
+    movePickerFocus(event);
+    assert.equal(event.defaultPrevented, false);
+  }
+  assert.deepEqual(actions, []);
+});

@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+
+import { destinations, workspacePages } from '../apps/mintea/lib/appDestinations.ts';
+
+const require = createRequire(import.meta.url);
+function load(file, modules, document) {
+  const source = readFileSync(new URL(`../apps/mintea/components/${file}`, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName: file, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('exports', 'require', 'document', outputText)(exports, (name) => modules[name] ?? require(name), document);
+  return exports;
+}
+
+test('only the focused web tab owns the keyboard target', () => {
+  let focused = false;
+  const { TabScene } = load('TabScene.web.tsx', {
+    'expo-router': { useIsFocused: () => focused }, './tabScene.web.css': {},
+  });
+  const page = () => renderToStaticMarkup(createElement(TabScene, { label: 'Budget' }, createElement('p', null, 'private data')));
+  const hidden = page();
+  assert.match(hidden, /inert=""/);
+  assert.doesNotMatch(hidden, /mintea-content|Opening page/);
+  focused = true;
+  const visible = page();
+  assert.match(visible, /<main .*aria-label="Budget".*id="mintea-content".*tabindex="-1"/i);
+  assert.doesNotMatch(visible, /inert=/);
+});
+
+function browserTitles() {
+  let segments = [];
+  const landingTitle = 'Mintea — Free budgeting and personal finance';
+  const document = { title: landingTitle };
+  const ref = {};
+  const { WebDestinationTitle } = load('WebDestinationTitle.tsx', {
+    'expo-router': { useSegments: () => segments },
+    '../lib/appDestinations': { destinations, workspacePages },
+    react: { useEffect(effect) { effect(); }, useRef: () => ref },
+  }, document);
+  return {
+    landingTitle,
+    open(...route) {
+      segments = route;
+      WebDestinationTitle();
+      return document.title;
+    },
+  };
+}
+
+test('root title follows direct links and the active destination through nested Back', () => {
+  const browser = browserTitles();
+  assert.equal(browser.open('holdings'), 'Investments · Mintea');
+  assert.equal(browser.open('account', 'history'), 'Balance history · Mintea');
+  assert.equal(browser.open('holdings'), 'Investments · Mintea');
+  assert.equal(browser.open('family'), 'Family · Mintea');
+  assert.equal(browser.open('family', 'accept'), 'Join a family · Mintea');
+  assert.equal(browser.open('(tabs)', 'accounts'), 'Accounts · Mintea');
+  assert.equal(browser.open('account', '[id]'), 'Account details · Mintea');
+  assert.equal(browser.open('(tabs)', 'accounts'), 'Accounts · Mintea');
+  assert.equal(browser.open('(tabs)', 'budget'), 'Budget · Mintea');
+  assert.equal(browser.open('transaction', '[id]'), 'Transaction details · Mintea');
+  assert.equal(browser.open('(auth)', 'sign-in'), 'Sign in · Mintea');
+  assert.equal(browser.open('(auth)', 'auth', 'callback'), 'Finish sign-in · Mintea');
+  assert.equal(browser.open('preview'), 'Product preview · Mintea');
+  assert.equal(browser.open(), browser.landingTitle);
+  assert.equal(browser.open('account', 'Sample brokerage (personal)'), browser.landingTitle);
+});
+
+test('Family and Investments keep search, a single main target and the selected desktop destination', () => {
+  let wide = true;
+  let focused = true;
+  const { WorkspacePage } = load('WorkspacePage.web.tsx', {
+    'expo-router': { useIsFocused: () => focused },
+    'react-native': { View: ({ children }) => children },
+    '../lib/appDestinations': { workspacePages },
+    '../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide }) },
+    '../lib/useAdoptDeviceTimezone': { useAdoptDeviceTimezone: () => {} },
+    './AppNavigation': { AppNavigation: ({ current }) => createElement('nav', null, current) },
+    './TabScene': load('TabScene.web.tsx', { 'expo-router': { useIsFocused: () => focused }, './tabScene.web.css': {} }),
+    './navigation/WorkspaceSearch': { WorkspaceSearchProvider: ({ children }) => createElement('section', { 'aria-label': 'Search' }, children) },
+  });
+  for (const [route, { label }] of Object.entries(workspacePages)) {
+    wide = focused = true;
+    const render = () => renderToStaticMarkup(createElement(WorkspacePage, { route }, createElement('p', null, 'page content')));
+    const desktop = render();
+    assert.match(desktop, new RegExp(`<nav>${route}</nav><main .*aria-label="${label}"`));
+    assert.match(desktop, /aria-label="Search"/);
+    assert.equal(desktop.match(/id="mintea-content"/g)?.length, 1);
+    wide = false;
+    assert.doesNotMatch(render(), /<nav>/);
+    assert.match(render(), /id="mintea-content"/);
+    wide = true;
+    focused = false;
+    assert.doesNotMatch(render(), /<nav>|id="mintea-content"/);
+    assert.match(render(), /inert=""/);
+  }
+});
+
+test('the native root pages keep their own sheet navigation', () => {
+  const { WorkspacePage, useWorkspaceSidebar } = load('WorkspacePage.tsx', {});
+  const child = createElement('p', null, 'native content');
+  assert.equal(useWorkspaceSidebar(), false);
+  assert.equal(WorkspacePage({ route: 'family', children: child }), child);
+  assert.equal(WorkspacePage({ route: 'holdings', children: child }), child);
+});
+
+test('every browser destination file has a static title', () => {
+  const browser = browserTitles();
+  const routeFiles = readdirSync(new URL('../apps/mintea/app/', import.meta.url), { recursive: true })
+    .filter((file) => file.endsWith('.tsx') && !file.endsWith('.native.tsx') &&
+      !file.endsWith('_layout.tsx') && !['index.tsx', '+native-intent.tsx'].includes(file));
+  for (const file of routeFiles) {
+    const route = file.replace(/\.tsx$/, '').replace(/\/index$/, '').split('/');
+    assert.match(browser.open(...route), / · Mintea$/, `Missing title for ${file}`);
+  }
+});
+
+test('the skip link precedes the workspace, respects access checks, and avoids adding a URL fragment', () => {
+  let blocked = false;
+  let focused = true;
+  let skip;
+  const calls = [];
+  const runtime = require('react/jsx-runtime');
+  const platform = { OS: 'web' };
+  const { WorkspaceSearchProvider } = load('navigation/WorkspaceSearch.tsx', {
+    'expo-router': { useIsFocused: () => focused, useRouter: () => ({}) },
+    'react-native': { Platform: platform }, '@expo/vector-icons': {},
+    '../../lib/routeModal': { useRememberRouteModal: () => () => {} },
+    '../../lib/theme': {}, '../../lib/accountAccessBoundary': { useTabAccess: () => ({ blocked }) },
+    '../../lib/workspaceCommands': {}, './WorkspaceSearchPanel': {},
+    'react/jsx-runtime': { ...runtime, jsx(type, props, key) {
+      if (type === 'a') skip = props;
+      return runtime.jsx(type, props, key);
+    } },
+  }, { getElementById: (id) => ({ focus: (opts) => calls.push({ id, ...opts }) }) });
+  const render = () => renderToStaticMarkup(createElement(WorkspaceSearchProvider, null, 'Workspace'));
+  assert.match(render(), /href="#mintea-content".*>Skip to content<\/a>Workspace/);
+  skip.onClick({ preventDefault: () => calls.push('cancel') });
+  assert.deepEqual(calls, ['cancel', { id: 'mintea-content', preventScroll: true }]);
+  blocked = true;
+  assert.doesNotMatch(render(), /Skip to content/);
+  blocked = false;
+  focused = false;
+  assert.doesNotMatch(render(), /Skip to content/);
+  focused = true;
+  platform.OS = 'ios';
+  assert.doesNotMatch(render(), /Skip to content/);
+});
