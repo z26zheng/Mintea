@@ -22,6 +22,7 @@ const plan = { route: 'plan', label: 'Plan', icon: 'flag-outline', selectedIcon:
 const reports = { route: 'reports', label: 'Reports', icon: 'stats-chart-outline', selectedIcon: 'stats-chart', detail: 'Spending, income and Ask Mintea' } as const;
 export const inbox = { route: 'notifications', label: 'Notifications', short: 'Alerts', icon: 'notifications-outline', selectedIcon: 'notifications' } as const;
 const settings = { route: 'settings', label: 'Settings', icon: 'settings-outline', selectedIcon: 'settings', detail: 'Banks, categories and security' } as const;
+export const profileIdentityHref = { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } } as const satisfies Href;
 export const more = { route: 'more', label: 'More', icon: 'ellipsis-horizontal', selectedIcon: 'ellipsis-horizontal-circle' } as const;
 
 const investments = { route: 'holdings', label: 'Investments', short: 'Portfolio', modal: '/holdings', icon: 'trending-up-outline',

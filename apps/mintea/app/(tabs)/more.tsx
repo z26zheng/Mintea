@@ -1,7 +1,7 @@
 import { Link, type Href } from 'expo-router';
 import { Fragment, useRef } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { AppearancePicker, useUnreadCount } from '../../components/AppNavigation';
+import { AppearancePicker, ProfileShortcut, useUnreadCount } from '../../components/AppNavigation';
 import { Card, DecorativeIcon, Divider, PageHeader, Screen } from '../../components/ui';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { destinationHref, inbox, moreGroups } from '../../lib/appDestinations';
@@ -39,6 +39,7 @@ export default function More() {
           </Pressable>
         </Link>
       } />
+      <ProfileShortcut placement="more" current="more" />
       <WorkspaceSearchButton placement="more" />
       <Link href="/review" asChild>
         <Pressable onPress={track('/review')} accessibilityRole="link" accessibilityLabel="Weekly review. Check spending changes and upcoming bills."

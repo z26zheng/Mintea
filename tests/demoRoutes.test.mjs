@@ -1355,7 +1355,14 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
   const { default: More } = loadRoute('app/(tabs)/more.tsx', {
     'expo-router': { Link },
     'react-native': { Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ width, fontScale }) },
-    '../../components/AppNavigation': { AppearancePicker: empty, useUnreadCount: () => unread },
+    '../../components/AppNavigation': {
+      AppearancePicker: empty, useUnreadCount: () => unread,
+      ProfileShortcut: ({ placement, current }) => {
+        assert.equal(placement, 'more');
+        assert.equal(current, 'more');
+        return 'profile shortcut';
+      },
+    },
     '../../components/ui': { Card: pass, PageHeader: ({ action }) => action, DecorativeIcon: empty, Divider: empty, Screen: pass },
     '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: empty },
     '../../lib/appDestinations': appDestinations,
@@ -1368,7 +1375,7 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
   for ([width, fontScale, unread] of [[320, 1, 0], [1024, 1, 1], [1024, 2, 105]]) {
     paths.length = 0;
     remembered.length = 0;
-    renderToStaticMarkup(createElement(More));
+    assert.match(renderToStaticMarkup(createElement(More)), /profile shortcut.*Weekly review/);
     assert.deepEqual(remembered, ['/review', '/holdings', '/family', '/import', '/export']);
     assert.deepEqual(paths.filter((path) => !remembered.includes(path)), [
       '/(tabs)/notifications', '/(tabs)/bills', '/(tabs)/plan', '/(tabs)/reports', '/(tabs)/settings',

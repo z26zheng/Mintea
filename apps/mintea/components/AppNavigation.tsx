@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { countUnreadNotifications, notificationsQuery } from '@mintea/core';
 
-import { daily, destinationHref, inbox, more, phone, planning, secondary, tools, type Destination } from '../lib/appDestinations';
+import { daily, destinationHref, inbox, more, phone, planning, profileIdentityHref, secondary, tools, type Destination } from '../lib/appDestinations';
 import { useRememberRouteModal } from '../lib/routeModal';
 import { useAuth } from '../lib/auth';
 import { useBreakpoint } from '../lib/breakpoints';
@@ -83,6 +83,36 @@ export function useUnreadCount() {
   return countUnreadNotifications(notifications.isError ? [] : notifications.data ?? []);
 }
 
+export function ProfileShortcut({ placement, current }: { placement: 'sidebar' | 'rail' | 'more'; current?: string }) {
+  const { session } = useAuth();
+  const { colors } = useTheme();
+  const preparePage = usePageIntent(current);
+  if (!session) return null;
+
+  const rail = placement === 'rail';
+  const more = placement === 'more';
+  return (
+    <View className={more ? 'mx-4 mb-3' : `shrink-0 border-t border-ink-200/70 py-2 dark:border-ink-800/70 ${rail ? 'px-1.5' : 'px-4'}`}>
+      <Link href={profileIdentityHref} asChild>
+        <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel="Profile. Switch account or sign out."
+          className={`min-h-12 rounded-2xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus} ${rail
+            ? 'items-center gap-1 px-1.5 py-2' : 'flex-row items-center gap-2.5 px-3 py-2.5'}`}>
+          <View className={`shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900 ${rail ? 'h-7 w-7' : 'h-9 w-9'}`}>
+            <Ionicons name="person-outline" size={rail ? 15 : 18} color={colors.accent} accessible={false} aria-hidden />
+          </View>
+          <View className={`min-w-0 gap-0.5 ${rail ? 'w-full items-center' : 'flex-1'}`}>
+            <Text className={`font-semibold text-ink-900 dark:text-ink-50 ${rail ? 'text-center text-xs' : 'text-base'}`}>Profile</Text>
+            <Text className={`text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere] ${rail ? 'text-center text-[11px] leading-4' : more ? 'text-sm leading-5' : 'text-xs leading-4'}`}>
+              Switch account or sign out
+            </Text>
+          </View>
+          {!rail ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
+        </Pressable>
+      </Link>
+    </View>
+  );
+}
+
 export function AppNavigation({ current }: { current?: string }) {
   const { colors, isDark } = useTheme();
   const { width, isCompact } = useBreakpoint();
@@ -103,8 +133,7 @@ export function AppNavigation({ current }: { current?: string }) {
   const rail = width < 1060;
   const usableHeight = height - insets.top - insets.bottom;
   const compactHeight = usableHeight < 864;
-  // Keep the entire sidebar in view on short laptop screens without
-  // reducing the 44-point controls or hiding the appearance picker.
+  // Pack the scrollable links on short screens while keeping Profile pinned.
   const short = !rail && usableHeight < 752;
   const rowGap = short ? 'gap-0' : compactHeight ? 'gap-0.5' : 'gap-1';
   const sideItem = rail
@@ -171,7 +200,7 @@ export function AppNavigation({ current }: { current?: string }) {
     <View role="navigation" accessibilityLabel="Main"
       className="border-r border-ink-200/70 bg-white dark:border-ink-800/70 dark:bg-ink-900"
       style={{ width: (rail ? 100 : 236) + insets.left, paddingLeft: insets.left, paddingTop: insets.top, paddingBottom: insets.bottom }}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}
+      <ScrollView className="min-h-0 flex-1" showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}
         contentContainerClassName={rail ? 'px-1.5 py-4' : short ? 'px-4 pb-2' : 'px-4 pb-5'}>
         <Link href="/(tabs)/dashboard" asChild>
           <Pressable accessibilityRole="link" accessibilityLabel="Mintea overview"
@@ -188,6 +217,7 @@ export function AppNavigation({ current }: { current?: string }) {
         <View className={rowGap}>{tools.map(item)}</View>
         {!rail ? <View className={short ? 'mt-2 px-2' : 'mt-4 px-2'}><AppearancePicker /></View> : null}
       </ScrollView>
+      <ProfileShortcut placement={rail ? 'rail' : 'sidebar'} current={current} />
     </View>
   );
 }

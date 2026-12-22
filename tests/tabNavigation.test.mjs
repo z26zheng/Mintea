@@ -26,7 +26,7 @@ function load(file, modules, document, globals = {}) {
   return exports;
 }
 
-function keyboardNavigation(os, compact = true) {
+function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, height = 850, session } = {}) {
   const events = new EventEmitter();
   let keyboardVisible = false;
   let editing = false;
@@ -39,7 +39,7 @@ function keyboardNavigation(os, compact = true) {
   };
   const appState = { currentState: 'active', addEventListener: subscribe };
   const node = (type, props) => ({ type, props });
-  const { AppNavigation } = load('AppNavigation.tsx', {
+  const { AppNavigation, ProfileShortcut } = load('AppNavigation.tsx', {
     react: {
       useState: () => [editing, (value) => { editing = value; }],
       useEffect: (effect) => { commit = effect; },
@@ -51,7 +51,7 @@ function keyboardNavigation(os, compact = true) {
     'react/jsx-runtime': { jsx: node, jsxs: node },
     'react-native': { AppState: appState, Keyboard: { isVisible: () => keyboardVisible, addListener: subscribe },
       Platform: { OS: os }, View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView',
-      useWindowDimensions: () => ({ height: 850 }) },
+      useWindowDimensions: () => ({ height }) },
     'expo-router': { Link: 'Link' },
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
     '@tanstack/react-query': { useQuery: () => ({ data: [] }) },
@@ -60,14 +60,15 @@ function keyboardNavigation(os, compact = true) {
     '../lib/appDestinations': appDestinations,
     '../lib/choiceKeyboard': {},
     '../lib/routeModal': { useRememberRouteModal: () => () => {} },
-    '../lib/auth': { useAuth: () => ({}) },
-    '../lib/breakpoints': { useBreakpoint: () => ({ width: compact ? 390 : 1100, isCompact: compact }) },
+    '../lib/auth': { useAuth: () => ({ session }) },
+    '../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: compact }) },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './BrandMark': { MinteaLockup: 'Brand', MinteaMark: 'Brand' },
     './navigation/usePageIntent': { usePageIntent: () => () => ({}) },
     './navigation/WorkspaceSearch': { WorkspaceSearchButton: 'Search' },
   });
   return {
+    profile(placement = 'more') { return ProfileShortcut({ placement }); },
     render(route = 'dashboard') {
       const tree = AppNavigation({ current: route });
       disconnect ??= commit?.();
@@ -84,6 +85,37 @@ function keyboardNavigation(os, compact = true) {
     get changes() { return changes; },
   };
 }
+
+test('signed-in sidebars pin Profile below the scrolling destinations in narrow rails and short windows', () => {
+  const session = { user: { id: 'private-session', email: 'private-account@example.test' } };
+  for (const [width, expectedPlacement] of [[900, 'rail'], [1280, 'sidebar']]) {
+    const navigation = keyboardNavigation('web', false, { width, height: 480, session });
+    const [scroll, footer] = navigation.render().props.children;
+    assert.equal(scroll.type, 'ScrollView');
+    assert.match(scroll.props.className, /min-h-0 flex-1/);
+    assert.equal(footer.props.placement, expectedPlacement);
+    const shortcut = navigation.profile(expectedPlacement);
+    assert.match(shortcut.props.className, /shrink-0/);
+    assert.doesNotMatch(JSON.stringify(shortcut), /private-session|private-account/);
+  }
+});
+
+test('Profile links only to the signed-in identity panel and provides visible action words on all placements', () => {
+  const session = { user: { id: 'reader' } };
+  for (const [os, placement] of [['web', 'rail'], ['web', 'sidebar'], ['ios', 'more'], ['android', 'more']]) {
+    const nav = keyboardNavigation(os, placement === 'more', { session });
+    const link = nav.profile(placement).props.children;
+    assert.deepEqual(link.props.href, { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } });
+    assert.equal(link.props.asChild, true);
+    const button = link.props.children.props;
+    assert.equal(button.accessibilityRole, 'link');
+    assert.equal(button.accessibilityLabel, 'Profile. Switch account or sign out.');
+    assert.equal(button.onPress, undefined);
+    assert.match(JSON.stringify(button.children), /"children":"Profile".*"children":"Switch account or sign out"/);
+    assert.equal(keyboardNavigation(os).profile(placement), null);
+  }
+  assert.equal(keyboardNavigation('ios', true, { session }).render().props.children.length, appDestinations.phone.length);
+});
 
 for (const os of ['android', 'ios']) {
   test(`${os} restores the bottom bar after the keyboard hides while the scene is suspended`, () => {
