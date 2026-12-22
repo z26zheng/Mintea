@@ -1,5 +1,6 @@
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Platform, Text, View } from 'react-native';
+import { useIsFocused } from 'expo-router';
 import { DisconnectBank } from './DisconnectBank';
 import { PlaidActivityReviews } from './PlaidActivityReviews';
 import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,6 +11,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { bankConnectionIntent } from '../../lib/bankConnectionNavigation';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { PlaidConnectOptions, PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { LinkAccountButton } from '../PlaidLink';
@@ -19,7 +21,7 @@ import { SettingsDisclosure, SettingsHeading, type SettingsPanelProps } from './
 import { settingsTopics } from './settingsCatalog';
 import { sameSettingsConnection, type BankPhoneDraft, type SettingsDrafts } from './settingsDrafts';
 
-function Bank({ item, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft }: {
+function Bank({ item, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef }: {
   expanded: boolean;
   onToggle: () => void;
   busy: boolean;
@@ -29,6 +31,7 @@ function Bank({ item, timeZone, onDisconnected, expanded, onToggle, busy, pendin
   onDisconnected: (message: string) => void;
   phoneDraft?: BankPhoneDraft;
   onPhoneDraft: (draft?: BankPhoneDraft) => void;
+  targetRef?: Ref<View>;
 }) {
   const { client, session } = useAuth();
   const queries = useQueryClient();
@@ -88,7 +91,7 @@ function Bank({ item, timeZone, onDisconnected, expanded, onToggle, busy, pendin
   const refreshedOn = date && timeZone ? tryToIsoDateInTimeZone(date, timeZone) : null;
 
   return (
-    <SettingsDisclosure label={item.institution_name || 'Bank connection'} icon="business-outline"
+    <SettingsDisclosure targetRef={targetRef} label={item.institution_name || 'Bank connection'} icon="business-outline"
       detail={pendingMode ? 'Disconnect pending' : draft ? `${health.label} · Unsaved phone draft` : health.label}
       expanded={expanded} disabled={busy} onToggle={() => { close(); onToggle(); }}>
       <View className="gap-1">
@@ -175,6 +178,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   onPhoneDraft: (id: string, draft?: BankPhoneDraft) => void;
 }) {
   const { client, session } = useAuth();
+  const focused = useIsFocused();
   const connectionsHeading = useRef<Text>(null);
   const items = useQuery(plaidItemsQuery(client));
   const progress = useQuery({
@@ -186,6 +190,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const pendingModes = new Map(progress.data?.map(({ item_id, mode }) => [item_id, mode]));
   const [confirmation, setConfirmation] = useState('');
   const [expandedBank, setExpandedBank] = useState<string | null>(null);
+  const [arrivalBank, setArrivalBank] = useState<string | null>(null);
   const profile = useQuery(profileQuery(client));
   const userId = session?.user.id;
   const householdId = profile.isSuccess && profile.data.id === userId ? profile.data.household_id : undefined;
@@ -195,6 +200,28 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
       draft?.item.owner_user_id === userId && !visibleItems.some((item) => sameSettingsConnection(draft.item, item)) ? [id] : [])
     : [];
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
+  const incoming = focused && topic === 'connections' && userId && !busy ? bankConnectionIntent.read(userId) : undefined;
+  const settled = !!householdId && items.isSuccess && !items.isFetching && !items.isPaused && !items.isPlaceholderData;
+  const unavailable = profile.isError || profile.isPaused || items.isError || items.isPaused;
+  const incomingBank = settled && incoming?.householdId === householdId
+    ? visibleItems?.find((item) => item.id === incoming?.itemId && item.owner_user_id === userId)?.id
+    : undefined;
+  const bankTarget = incomingBank ?? (!incoming && arrivalBank === expandedBank && visibleItems?.some((item) => item.id === arrivalBank)
+    ? arrivalBank : null);
+  // Let Settings focus the selected disclosure after a pending read settles.
+  const waitingForBankTarget = Boolean(incoming && !settled && !unavailable);
+
+  useLayoutEffect(() => {
+    if (!focused || topic !== 'connections') {
+      setArrivalBank(null);
+      return;
+    }
+    if (!incoming || (!settled && !unavailable)) return;
+    bankConnectionIntent.consume(incoming);
+    setArrivalBank(incomingBank ?? null);
+    if (incomingBank) setExpandedBank(incomingBank);
+  }, [focused, incoming, incomingBank, settled, topic, unavailable]);
+
   const canSync = !!visibleItems?.some((item) => item.owner_user_id === userId && !pendingModes.has(item.id));
   const refresh = useAccountRefresh(canSync);
   return (
@@ -216,7 +243,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           </SettingsDisclosure>
         </Card>
       ) : null}
-      <View ref={topic === 'connections' ? targetRef : undefined} tabIndex={-1}
+      <View ref={topic === 'connections' && !bankTarget && !waitingForBankTarget ? targetRef : undefined} tabIndex={-1}
         className="min-h-11 flex-row flex-wrap items-center justify-between gap-2">
         <SettingsHeading ref={connectionsHeading}>Connections</SettingsHeading>
         {canSync ? <Button label={refresh.refreshing ? 'Refreshing banks…' : 'Refresh banks'} variant="ghost"
@@ -238,7 +265,8 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
             {visibleItems.map((item, index) => (
               <Fragment key={item.id}>
                 {index ? <Divider /> : null}
-                <Bank item={item} pendingMode={pendingModes.get(item.id)} expanded={expandedBank === item.id && topic !== 'connect'} busy={busy}
+                <Bank item={item} pendingMode={pendingModes.get(item.id)} expanded={(incomingBank ?? expandedBank) === item.id && topic !== 'connect'} busy={busy}
+                  targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
                   phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft) => onPhoneDraft(item.id, draft)}
                   onToggle={() => {
                     onTopic(null);

@@ -439,6 +439,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   let retries = 0;
   let bankRead = {};
   const router = { navigate: (route) => routes.push(route) };
+  const bankConnectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
   const ui = { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
     Card: pass, Screen: pass, IconBadge: empty };
   const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
@@ -446,6 +447,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     '@mintea/core': { plaidItemsQuery: () => ({}) },
     'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'self' } } }) },
+    '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
     '../PlaidLink': { LinkAccountButton: ({ label }) => label }, '../ui': ui,
   });
   const { Welcome } = loadOverview('Welcome.tsx', {
@@ -459,7 +461,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   });
   const render = (read) => {
     bankRead = read;
-    return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page: 'Accounts' }));
+    return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page: 'Accounts' }, 'Credit center shortcut'));
   };
   assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
   const failed = render({ data: [], isError: true });
@@ -475,9 +477,10 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(connected, /Review bank connections/);
   assert.doesNotMatch(connected, /Connect a bank with Plaid/);
   actions.get('Review bank connections')();
-  assert.deepEqual(routes.at(-1), { pathname: '/(tabs)/settings', params: { section: 'banks' } });
+  assert.deepEqual(routes.at(-1), bankConnectionsHref);
   assert.doesNotMatch(render({ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }), /Connect a bank with Plaid/);
   assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Open Budget/);
+  assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import CSV.*Credit center shortcut/);
 });
 
 test('the first-visit artwork is one static decorative vector with light and dark materials', () => {

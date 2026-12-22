@@ -4,6 +4,7 @@ import { Text, View } from 'react-native';
 import { plaidItemsQuery } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
 import { LinkAccountButton } from '../PlaidLink';
 import { Button } from '../ui';
 
@@ -29,7 +30,7 @@ export function FirstBankAction({ householdId, fitContent = false }: { household
     action = <>
       <Text className={detail}>You have a bank connection. Review it to check whether its accounts finished importing.</Text>
       <Button label="Review bank connections" variant="secondary" className={fitContent ? 'self-start' : undefined}
-        onPress={() => router.navigate({ pathname: '/(tabs)/settings', params: { section: 'banks' } })} />
+        onPress={() => { bankConnectionIntent.clear(); router.navigate(bankConnectionsHref); }} />
     </>;
   } else {
     action = <>

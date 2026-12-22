@@ -48,7 +48,7 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
         return read();
       },
     },
-    'react/jsx-runtime': { jsx: node, jsxs: node },
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { AppState: appState, Keyboard: { isVisible: () => keyboardVisible, addListener: subscribe },
       Platform: { OS: os }, View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView',
       useWindowDimensions: () => ({ height }) },
@@ -93,10 +93,36 @@ test('signed-in sidebars pin Profile below the scrolling destinations in narrow 
     const [scroll, footer] = navigation.render().props.children;
     assert.equal(scroll.type, 'ScrollView');
     assert.match(scroll.props.className, /min-h-0 flex-1/);
+    assert.notEqual(scroll.props.showsVerticalScrollIndicator, false);
     assert.equal(footer.props.placement, expectedPlacement);
     const shortcut = navigation.profile(expectedPlacement);
     assert.match(shortcut.props.className, /shrink-0/);
     assert.doesNotMatch(JSON.stringify(shortcut), /private-session|private-account/);
+  }
+});
+
+test('short sidebars and rails conserve height while keeping Search and every main link reachable', () => {
+  for (const width of [900, 1280]) {
+    const side = keyboardNavigation('web', false, { width, height: 720, session: { user: { id: 'reader' } } });
+    const [scroll, footer] = side.render().props.children;
+    assert.equal(footer.props.placement, width === 900 ? 'rail' : 'sidebar');
+    const [top] = scroll.props.children;
+    const [brand, search] = top.props.children;
+    assert.match(brand.props.children.props.className, /min-h-11/);
+    assert.equal(search.type, 'Search');
+    assert.equal(search.props.short, true);
+    if (width === 1280) assert.match(top.props.className, /flex-row flex-wrap/);
+    const items = [];
+    function visit(node) {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!node?.props) return;
+      if (node.type === 'Link' && node !== brand) items.push(node);
+      visit(node.props.children);
+    }
+    visit(scroll);
+    assert.equal(items.length, 11);
+    assert.equal(items.at(-1).props.href, '/(tabs)/settings');
+    assert.ok(items.every(({ props }) => props.children.props.className.includes('min-h-11')));
   }
 });
 

@@ -6,6 +6,7 @@ import { normalizePlaidPhoneNumber } from '@mintea/core';
 import { LinkAccountButton } from './PlaidLink';
 import { Button, Field } from './ui';
 import { usePlaidConnectionFeedback } from '../lib/usePlaidConnect';
+import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnectionNavigation';
 
 /**
  * New Link sessions normally let Plaid reuse the returning-user profile it
@@ -14,8 +15,10 @@ import { usePlaidConnectionFeedback } from '../lib/usePlaidConnect';
  */
 export function PlaidConnectOptions({
   primaryLabel = 'Connect an account',
+  primaryVariant = 'primary',
 }: {
   primaryLabel?: string;
+  primaryVariant?: 'primary' | 'secondary';
 }) {
   const [showDifferentAccount, setShowDifferentAccount] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -41,7 +44,7 @@ export function PlaidConnectOptions({
 
   return (
     <View className="gap-3">
-      <LinkAccountButton label={primaryLabel} />
+      <LinkAccountButton label={primaryLabel} variant={primaryVariant} />
 
       {showDifferentAccount ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
@@ -121,7 +124,7 @@ export function PlaidConnectionFeedback() {
         {notice.action === 'refresh' ? (
           <Button label="Retry sync" onPress={retry} loading={isPending} variant="secondary" />
         ) : notice.action === 'connections' ? (
-          <Button label="Review connections" onPress={() => router.push({ pathname: '/(tabs)/settings', params: { section: 'banks' } })} variant="secondary" />
+          <Button label="Review connections" onPress={() => { bankConnectionIntent.clear(); router.navigate(bankConnectionsHref); }} variant="secondary" />
         ) : null}
         <Button label="Dismiss" onPress={dismiss} variant="ghost" />
       </View>

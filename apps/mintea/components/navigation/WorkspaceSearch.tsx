@@ -157,13 +157,14 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function WorkspaceSearchButton({ placement }: { placement: 'sidebar' | 'rail' | 'more' }) {
+export function WorkspaceSearchButton({ placement, short = false }: { placement: 'sidebar' | 'rail' | 'more'; short?: boolean }) {
   const search = useContext(SearchContext);
   const launcher = useRef<View>(null);
   const { colors } = useTheme();
   if (!search) return null;
   const compact = placement === 'rail';
   const card = placement === 'more';
+  const shortSidebar = short && placement === 'sidebar';
   const web = Platform.OS === 'web';
   const shortcut = web && typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
 
@@ -174,15 +175,16 @@ export function WorkspaceSearchButton({ placement }: { placement: 'sidebar' | 'r
       {...(web ? { 'aria-haspopup': 'dialog', 'aria-keyshortcuts': 'Meta+K Control+K' } : {})}
       onPress={() => { search.open(launcher); }}
       className={`min-h-11 rounded-xl border border-ink-200 bg-ink-50 dark:border-ink-700 dark:bg-ink-800 hover:bg-ink-100 dark:hover:bg-ink-700 ${focus} ${compact
-        ? 'items-center justify-center gap-0.5 py-1' : 'flex-row items-center gap-2 px-3'} ${card ? 'mx-4 mb-3 min-h-14 bg-white dark:bg-ink-900' : 'mb-4'}`}>
+        ? 'items-center justify-center gap-0.5 py-1' : shortSidebar ? 'shrink-0 flex-row items-center gap-1.5 px-2.5'
+          : 'flex-row items-center gap-2 px-3'} ${card ? 'mx-4 mb-3 min-h-14 bg-white dark:bg-ink-900' : shortSidebar ? '' : short ? 'mb-1' : 'mb-4'}`}>
       <Ionicons name="search-outline" size={20} color={colors.accent} accessible={false} />
       {compact ? <Text className="text-[11px] font-medium text-ink-800 dark:text-ink-100">Search</Text> : (
-        <Text className={`min-w-0 flex-1 font-semibold text-ink-800 dark:text-ink-100 ${card ? 'text-base' : 'text-sm'}`}>
+        <Text className={`min-w-0 font-semibold text-ink-800 dark:text-ink-100 ${shortSidebar ? 'text-xs' : card ? 'flex-1 text-base' : 'flex-1 text-sm'}`}>
           {card ? 'Find pages and tasks' : 'Search'}
         </Text>
       )}
-      {web && compact ? <Text aria-hidden className="text-[10px] text-ink-600 dark:text-ink-300">{shortcut}</Text> : null}
-      {web && placement === 'sidebar' ? (
+      {web && compact && !short ? <Text aria-hidden className="text-[10px] text-ink-600 dark:text-ink-300">{shortcut}</Text> : null}
+      {web && placement === 'sidebar' && !shortSidebar ? (
         <Text aria-hidden className="rounded-md border border-ink-200 px-1.5 py-0.5 text-xs font-medium text-ink-600 dark:border-ink-700 dark:text-ink-300">{shortcut}</Text>
       ) : null}
     </Pressable>

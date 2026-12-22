@@ -35,7 +35,6 @@ export function Welcome({ householdId, page, nextFocus, children }: {
             {page}
           </Text>
           <PlaidConnectionFeedback />
-          {children}
           <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
             <Card className={`overflow-hidden ${illustrated ? 'flex-row items-stretch' : ''}`}>
               <View className={`min-w-0 ${illustrated ? 'flex-[1.2] justify-center gap-5 p-8' : 'gap-4 p-4 sm:p-6'}`}>
@@ -70,6 +69,7 @@ export function Welcome({ householdId, page, nextFocus, children }: {
               You can set spending limits before adding an account.
             </Text>
           </View>
+          {children}
         </View>
       </Screen>
     </SafeAreaView>

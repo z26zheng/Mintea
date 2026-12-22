@@ -134,10 +134,10 @@ export function AppNavigation({ current }: { current?: string }) {
   const usableHeight = height - insets.top - insets.bottom;
   const compactHeight = usableHeight < 864;
   // Pack the scrollable links on short screens while keeping Profile pinned.
-  const short = !rail && usableHeight < 752;
+  const short = usableHeight < 752;
   const rowGap = short ? 'gap-0' : compactHeight ? 'gap-0.5' : 'gap-1';
   const sideItem = rail
-    ? `min-h-12 justify-center gap-1 ${compactHeight ? 'py-1' : 'py-2'}`
+    ? `justify-center ${short ? 'min-h-11 gap-0.5 py-1' : compactHeight ? 'min-h-12 gap-1 py-1' : 'min-h-12 gap-1 py-2'}`
     : `flex-row gap-3 px-3.5 ${compactHeight ? 'min-h-11 py-2' : 'min-h-12 py-3'}`;
   function item(dest: Destination) {
     const href = destinationHref(dest);
@@ -196,26 +196,32 @@ export function AppNavigation({ current }: { current?: string }) {
     </View>
   );
 
+  const brand = (
+    <Link href="/(tabs)/dashboard" asChild>
+      <Pressable accessibilityRole="link" accessibilityLabel="Mintea overview"
+        className={`min-h-11 justify-center rounded-xl ${focus} ${rail
+          ? short ? 'mb-1 items-center' : 'mb-3 items-center py-1'
+          : short ? 'shrink-0 px-1' : compactHeight ? 'my-3 pl-3' : 'mb-6 mt-7 pl-3'}`}>
+        {rail ? <MinteaMark size={34} /> : <MinteaLockup compact />}
+      </Pressable>
+    </Link>
+  );
+  const search = <WorkspaceSearchButton placement={rail ? 'rail' : 'sidebar'} short={short} />;
+
   return (
     <View role="navigation" accessibilityLabel="Main"
       className="border-r border-ink-200/70 bg-white dark:border-ink-800/70 dark:bg-ink-900"
       style={{ width: (rail ? 100 : 236) + insets.left, paddingLeft: insets.left, paddingTop: insets.top, paddingBottom: insets.bottom }}>
-      <ScrollView className="min-h-0 flex-1" showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}
-        contentContainerClassName={rail ? 'px-1.5 py-4' : short ? 'px-4 pb-2' : 'px-4 pb-5'}>
-        <Link href="/(tabs)/dashboard" asChild>
-          <Pressable accessibilityRole="link" accessibilityLabel="Mintea overview"
-            className={`rounded-xl ${focus} ${rail ? 'mb-3 items-center py-1' : short ? 'my-2 pl-3' : compactHeight ? 'my-3 pl-3' : 'mb-6 mt-7 pl-3'}`}>
-            {rail ? <MinteaMark size={34} /> : <MinteaLockup compact />}
-          </Pressable>
-        </Link>
-        <WorkspaceSearchButton placement={rail ? 'rail' : 'sidebar'} />
+      <ScrollView className="min-h-0 flex-1" contentContainerStyle={{ flexGrow: 1 }}
+        contentContainerClassName={rail ? (short ? 'px-1.5 py-2' : 'px-1.5 py-4') : short ? 'px-4 pb-2 pt-1' : 'px-4 pb-5'}>
+        {short && !rail ? <View className="mb-1 flex-row flex-wrap items-center justify-between gap-2">{brand}{search}</View> : <>{brand}{search}</>}
         <View className={rowGap}>{daily.map(item)}</View>
-        <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${compactHeight ? 'my-2' : 'my-5'}`} />
+        <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'my-1' : compactHeight ? 'my-2' : 'my-5'}`} />
         <View className={rowGap}>{planning.map(item)}</View>
-        <View className={short ? 'min-h-2 flex-1' : 'min-h-4 flex-1'} />
-        <View className="mx-3 mb-2 h-px bg-ink-100 dark:bg-ink-800" />
+        <View className={short ? 'min-h-1 flex-1' : 'min-h-4 flex-1'} />
+        <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'mb-1' : 'mb-2'}`} />
         <View className={rowGap}>{tools.map(item)}</View>
-        {!rail ? <View className={short ? 'mt-2 px-2' : 'mt-4 px-2'}><AppearancePicker /></View> : null}
+        {!rail ? <View className={short ? 'mt-1 px-2' : 'mt-4 px-2'}><AppearancePicker /></View> : null}
       </ScrollView>
       <ProfileShortcut placement={rail ? 'rail' : 'sidebar'} current={current} />
     </View>

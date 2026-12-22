@@ -14,6 +14,7 @@ import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useAuth } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { useRouteModal } from '../../lib/routeModal';
 import { accountCurrencies, activeCurrency } from '../../lib/overview';
@@ -114,13 +115,19 @@ function AddAccounts() {
   const openModal = useRouteModal();
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
+  const csv = useRef<View>(null);
   const heading = useRef<Text>(null);
   return (
     <Card className="gap-4 p-5">
       <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Add an account</Text>
-      <PlaidConnectOptions primaryLabel="Connect a bank" />
-      <Button ref={manual} variant="secondary" label="Add manually" onPress={() => openModal('/account/new', manual.current, () => heading.current)} />
-      <Button ref={property} variant="ghost" label="Add real estate" onPress={() => openModal('/account/new-property', property.current, () => heading.current)} />
+      <View className="gap-2">
+        <Button ref={manual} label="Add manual account" onPress={() => openModal('/account/new', manual.current, () => heading.current)} />
+        <Button ref={csv} variant="secondary" label="Import CSV" onPress={() => openModal('/import', csv.current, () => heading.current)} />
+      </View>
+      <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
+        <PlaidConnectOptions primaryLabel="Connect a bank" primaryVariant="secondary" />
+        <Button ref={property} variant="ghost" label="Add real estate" onPress={() => openModal('/account/new-property', property.current, () => heading.current)} />
+      </View>
     </Card>
   );
 }
@@ -178,7 +185,7 @@ export default function Accounts() {
     return (
       <Welcome householdId={householdId} page="Accounts" nextFocus={heading}>
         {recentRemovals}
-        <View className="mb-4"><CreditCenterLink link={creditLink} onPress={openCredit} /></View>
+        <View className="mt-4"><CreditCenterLink link={creditLink} onPress={openCredit} /></View>
       </Welcome>
     );
   }
@@ -241,12 +248,13 @@ export default function Accounts() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center sm:px-3 lg:px-5">
           <PageHeader title="Accounts" titleRef={heading} action={
-            <View className="flex-row gap-2">
+            <View className="max-w-full flex-row flex-wrap items-center gap-2">
+              {!desktop ? <Button label="Add account" variant="secondary" expanded={adding} className="px-3"
+                onPress={() => setAdding((open) => !open)} /> : null}
               <IconButton onPress={refresh} name="refresh" label="Refresh accounts" disabled={refreshing} />
-              {!desktop ? <IconButton label={adding ? 'Close add account' : 'Add account'}
-                name={adding ? 'close' : 'add'} tone="accent" onPress={() => setAdding(!adding)} /> : null}
             </View>
           } />
+          {adding && !desktop ? <View className="mx-4 mb-4"><AddAccounts /></View> : null}
           <View className="mx-4">
             <PendingMergeDisconnects />
             <AccountOutcomeNotice heading={heading} accounts={accounts.isSuccess && !accounts.isPaused ? accounts.data : undefined} viewer={readerId} />
@@ -259,7 +267,6 @@ export default function Accounts() {
           ) : null}
           <View className={`gap-5 px-4 ${desktop ? 'flex-row' : ''}`}>
             <View className={`min-w-0 gap-4 sm:gap-5 ${desktop ? 'flex-[1.9]' : ''}`}>
-              {adding && !desktop ? <AddAccounts /> : null}
               {incomplete ? (
                 <ErrorNotice message="Some accounts have an invalid currency. They’re omitted from the list until the currency can be verified." onRetry={retry} />
               ) : null}
@@ -375,7 +382,12 @@ export default function Accounts() {
                 <Card className="overflow-hidden py-2">
                   <Text accessibilityRole="header" aria-level={2} className="p-4 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Bank connections</Text>
                   {connectionHealth.map(({ item, health }) => (
-                    <Row onPress={() => router.navigate({ pathname: '/(tabs)/settings', params: { section: 'banks' } })} key={item.id}>
+                    <Row onPress={() => {
+                      if (readerId && householdId && item.household_id === householdId && item.owner_user_id === readerId) {
+                        bankConnectionIntent.remember({ userId: readerId, householdId }, item.id);
+                      } else bankConnectionIntent.clear();
+                      router.navigate(bankConnectionsHref);
+                    }} key={item.id}>
                       <View className="min-w-0 flex-1 gap-1">
                         <Text numberOfLines={1} className="text-sm font-semibold text-ink-900 dark:text-ink-50">{item.institution_name || 'Bank connection'}</Text>
                         <Text className="text-xs leading-4 text-ink-500 dark:text-ink-400">{health.detail}</Text>
