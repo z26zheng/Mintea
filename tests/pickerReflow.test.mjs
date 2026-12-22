@@ -10,7 +10,7 @@ import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 
-function renderer(file, { os, width = 320, fontScale = 1 } = {}) {
+function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id: 'food', name: 'Food', categories: [{ id: 'cafes', name: 'Cafes' }] }] } = {}) {
   const source = new URL(`../apps/mintea/components/${file}.tsx`, import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
     fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -32,7 +32,7 @@ function renderer(file, { os, width = 320, fontScale = 1 } = {}) {
     'react/jsx-runtime': { jsx: makeNode, jsxs: makeNode },
     'react-native': { Platform: { OS: os }, FlatList: 'FlatList', Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput' },
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
-    '@tanstack/react-query': { useQuery: () => ({ data: [{ id: 'food', name: 'Food', categories: [{ id: 'cafes', name: 'Cafes' }] }] }) },
+    '@tanstack/react-query': { useQuery: () => ({ data: categoryGroups }) },
     '../lib/auth': { useClient: () => ({}) },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
@@ -58,6 +58,18 @@ function renderer(file, { os, width = 320, fontScale = 1 } = {}) {
     },
   };
 }
+
+test('refund category picking offers only genuine expense categories without changing the full picker', () => {
+  const expense = { id: 'expenses', name: 'Food', type: 'expense', categories: [
+    { id: 'cafes', name: 'Cafes' }, { id: 'none', name: 'Uncategorized', system_key: 'uncategorized' },
+  ] };
+  const categoryGroups = [expense, { id: 'income', name: 'Income', type: 'income', categories: [{ id: 'salary', name: 'Salary' }] },
+    { id: 'transfer', name: 'Transfers', type: 'transfer', categories: [{ id: 'bank', name: 'Bank payments' }] }];
+  const view = renderer('CategoryPicker', { os: 'web', categoryGroups });
+  const render = (expenseOnly) => view.render('CategoryPicker', { visible: true, expenseOnly });
+  assert.deepEqual(find(render(true), 'FlatList').data, [{ ...expense, categories: [expense.categories[0]] }]);
+  assert.deepEqual(find(render(false), 'FlatList').data, categoryGroups);
+});
 
 function nodes(element) {
   if (Array.isArray(element)) return element.flatMap(nodes);

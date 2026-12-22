@@ -164,6 +164,21 @@ test('posted USD activity reconciles across Reports, Overview, Weekly Review, Bu
   assert.equal(budget.cap.remainingCents, 525);
 });
 
+test('categorizing an unclassified credit as a refund reduces spending without changing net cash', async () => {
+  const purchase = entry('purchase', -9116);
+  const credit = entry('credit', 578, null);
+  const refund = { ...credit, category: groceries, category_id: groceries.id };
+  const before = summarizePeriod([purchase, credit], types);
+  const after = summarizePeriod([purchase, refund], types);
+  assert.deepEqual([before.incomeCents, before.spendingCents, before.netCents], [578, 9116, -8538]);
+  assert.deepEqual([after.incomeCents, after.spendingCents, after.netCents, after.savingsRate], [0, 8538, -8538, null]);
+
+  const client = { readAccounts: () => accounts, readPeriod: (range, scope) => activity([purchase, refund], range, scope) };
+  const budget = await fetchBudgetSpending(client, month, today, 'personal', householdId);
+  assert.deepEqual(budget.rows, breakdownByCategory([purchase, refund], types).rows);
+  assert.equal(budget.rows[0].amountCents, 8538);
+});
+
 test('equivalent dates retain the exact net when individual USD aggregates exceed the supported range', () => {
   const max = Number.MAX_SAFE_INTEGER;
   const ledger = [entry('salary', max, salary), entry('tip', 11, salary), entry('goods', -max), entry('fee', -10)];

@@ -33,21 +33,25 @@ export function CategoryPicker({
   onSelect,
   selectedId,
   title = "Choose a category",
+  description,
   returnFocusRef,
   excludeTransfers = false,
+  expenseOnly = false,
 }: {
   visible: boolean;
   onClose: () => void;
   onSelect: (category: CategoryRow) => void;
   selectedId?: string | null;
   title?: string;
+  description?: string;
   returnFocusRef?: RefObject<unknown>;
   excludeTransfers?: boolean;
+  expenseOnly?: boolean;
 }) {
   const client = useClient();
   const { isWide } = useBreakpoint();
   const { colors } = useTheme();
-  const tree = useQuery({ ...categoryTreeQuery(client), enabled: visible });
+  const tree = useQuery({ ...categoryTreeQuery(client), enabled: visible, ...(expenseOnly ? { staleTime: 0 } : {}) });
   const [search, setSearch] = useState("");
   const searchInput = useRef<TextInput>(null);
   const restoreFocus = usePickerReturnFocus(visible, returnFocusRef);
@@ -56,15 +60,18 @@ export function CategoryPicker({
     if (!tree.data) return [];
     const term = search.trim().toLowerCase();
     const available = excludeTransfers ? tree.data.filter((group) => group.type !== 'transfer') : tree.data;
-    if (!term) return available;
-    return available
+    const eligible = expenseOnly ? available.filter((group) => group.type === 'expense').map((group) => ({
+      ...group, categories: group.categories.filter((category) => category.system_key !== 'uncategorized'),
+    })).filter((group) => group.categories.length > 0) : available;
+    if (!term) return eligible;
+    return eligible
       .map((group) => ({
         ...group,
         categories: group.name.toLowerCase().includes(term) ? group.categories
           : group.categories.filter((category) => category.name.toLowerCase().includes(term)),
       }))
       .filter((group) => group.categories.length > 0);
-  }, [tree.data, search, excludeTransfers]);
+  }, [tree.data, search, excludeTransfers, expenseOnly]);
 
   const close = () => {
     setSearch("");
@@ -117,7 +124,7 @@ export function CategoryPicker({
                 {title}
               </Text>
               <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                {excludeTransfers ? "Transfers can’t be used for a split." : "Used in reports, rules, and transaction review"}
+                {description ?? (excludeTransfers ? "Transfers can’t be used for a split." : "Used in reports, rules, and transaction review")}
               </Text>
             </View>
           </View>
@@ -157,7 +164,9 @@ export function CategoryPicker({
             </View>
           </View>
 
-          {tree.isPending ? (
+          {expenseOnly && tree.isPaused ? (
+            <View className="p-4"><ErrorNotice message="Reconnect to check expense categories." /></View>
+          ) : tree.isPending || (expenseOnly && tree.isFetching) ? (
             <Loading />
           ) : tree.isError ? (
             <View className="p-4">

@@ -9,10 +9,11 @@ import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as editor from '../packages/core/src/domain/transactionEditor.ts';
+import { formatMoney } from '../packages/core/src/domain/money.ts';
 
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
-  moveTarget = false, moveError, moveRead = {} } = {}) {
+  moveTarget = false, moveError, moveRead = {}, categoryGroups = [] } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -22,6 +23,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const removals = [];
   const undos = [];
   const moves = [];
+  const saves = [];
   const dismissed = [];
   const mutations = [];
   let pendingAction;
@@ -94,6 +96,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
             refetch: async () => { moveRead.refresh?.(queryKey[0], accountRows, targets); },
           } : {}),
           data: queryKey[0] === 'accounts' ? accountRows
+          : queryKey[0] === 'categories' ? categoryGroups.flatMap(({ categories }) => categories)
+          : queryKey[0] === 'category-tree' ? categoryGroups
           : queryKey[0] === 'transaction-move-preview' ? targets
           : queryKey[0] === 'transaction-removal-preview' ? {
             rows: [{ id: initial.transaction.id, updated_at: initial.transaction.updated_at }],
@@ -107,7 +111,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         if (index === 0) return {
           reset() {},
           mutate(request) {
-            saveRequest = () => options.onSuccess({ ...initial, transaction: { ...initial.transaction, ...request.patch } }, request);
+            saves.push(request);
+            saveRequest = async () => {
+              latest = { ...latest, transaction: { ...latest.transaction, ...request.patch, updated_at: `edited-${saves.length}` } };
+              await options.onSuccess(latest, request);
+              options.onSettled();
+            };
           },
         };
         return {
@@ -131,8 +140,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         };
       },
     },
-    '@mintea/core': { ...accounts, ...editor, isValidIsoDate, formatFullDate: (date) => date, canCalculateReceiptItems: () => receiptScan,
-      accountsQuery: () => ({ queryKey: ['accounts'] }), categoriesQuery: query, categoryTreeQuery: query, profileQuery: query,
+    '@mintea/core': { ...accounts, ...editor, isValidIsoDate, formatFullDate: (date) => date, formatMoney, canCalculateReceiptItems: () => receiptScan,
+      accountsQuery: () => ({ queryKey: ['accounts'] }), categoriesQuery: () => ({ queryKey: ['categories'] }),
+      categoryTreeQuery: () => ({ queryKey: ['category-tree'] }), profileQuery: query,
       tagsQuery: query, transactionQuery: query, transferCandidatesQuery: query,
       applyReviewedTransactionAction: async (_client, id) => { removals.push({ id }); unavailable = true; },
       removeManualTransactionWithUndo: async (_client, request) => {
@@ -187,6 +197,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     removals,
     undos,
     moves,
+    saves,
     dismissed,
     finishAction: () => pendingAction,
     setMotionAllowed(value) { motionAllowed = value; },
@@ -221,7 +232,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         walk(value.props.children);
       }
       walk(tree);
-      return (type, label) => nodes.find((value) => value.type === type &&
+      return (type, label) => nodes.find((value) => (value.type === type || value.type?.name === type) &&
         (typeof label === 'function' ? label(value.props) : label === undefined || value.props.label === label))?.props;
     },
   };
@@ -262,6 +273,76 @@ test('a delayed edit save uses the motion preference at completion', async () =>
   screen.render();
   await save;
   assert.deepEqual(scrolls, [{ y: 0, animated: false }]);
+});
+
+test('a refund previews its expense credit, can be canceled, and uses the regular Save and Undo', async () => {
+  const dining = { id: 'dining', name: 'Dining', system_key: null };
+  const salary = { id: 'salary', name: 'Salary', system_key: null };
+  const expense = { type: 'expense', categories: [dining] };
+  const screen = transactionScreen({ record: { amount_cents: 578, category_overridden: false }, categoryGroups: [
+    expense, { type: 'income', categories: [salary] },
+  ] });
+  screen.render();
+  function chooseRefund() {
+    screen.render()('Button', 'Categorize as refund').onPress();
+    return screen.render()('CategoryPicker', ({ visible, expenseOnly }) => visible && expenseOnly);
+  }
+  let picker = chooseRefund();
+  assert.equal(picker.title, 'Choose a refund category');
+  assert.match(picker.description, /\$5\.78 credit/);
+  picker.onSelect(salary);
+  assert.equal(screen.render()('TransactionFormHeader').disabled, true);
+  picker.onClose();
+  assert.equal(screen.render()('CategoryPicker', ({ visible }) => visible), undefined);
+
+  picker = chooseRefund();
+  picker.onSelect(dining);
+  picker.onClose();
+  let details = screen.render();
+  assert.ok(details('Text', ({ children }) => /\$5\.78 as a credit to Dining spending/.test(children)));
+  assert.equal(screen.saves.length, 0);
+  expense.type = 'income';
+  details = screen.render();
+  assert.equal(details('TransactionFormHeader').disabled, true);
+  details('TransactionFormHeader').onSave();
+  assert.equal(screen.saves.length, 0);
+  details('Button', 'Cancel refund').onPress();
+  assert.equal(screen.render()('TransactionFormHeader').disabled, true);
+
+  expense.type = 'expense';
+  picker = chooseRefund();
+  picker.onSelect(dining);
+  picker.onClose();
+  screen.render()('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.saves[0].patch, { category_id: 'dining' });
+  await screen.finishSave();
+  details = screen.render();
+  assert.equal(details('Button', 'Categorize as refund'), undefined);
+  details('Button', 'Undo last save').onPress();
+  assert.deepEqual(screen.saves[1].patch, { category_id: null, category_overridden: false });
+});
+
+test('the refund shortcut respects posted, private, unsplit activity and keeps the full category chooser', () => {
+  for (const options of [
+    { record: { amount_cents: -578 } }, { record: { is_pending: true } }, { record: { has_splits: true } },
+    { record: { parent_id: 'purchase' } }, { record: { transfer_pair_id: 'paired' } },
+    { record: { plaid_category: { primary: 'TRANSFER_IN' } } }, { record: { is_hidden: true } },
+    { record: { category_id: 'salary' } }, { visibility: 'family' }, { accountOwner: 'partner' }, { unavailable: true },
+  ]) {
+    const screen = transactionScreen({ ...options, record: { amount_cents: 578, ...options.record } });
+    screen.render();
+    assert.equal(screen.render()('Button', 'Categorize as refund'), undefined);
+  }
+  const screen = transactionScreen({ record: { amount_cents: 578, category_id: 'none' }, categoryGroups: [
+    { type: 'expense', categories: [{ id: 'none', system_key: 'uncategorized' }] },
+  ] });
+  screen.render();
+  const form = screen.render();
+  assert.ok(form('Button', 'Categorize as refund'));
+  form('EditorChoice', 'Category').onPress();
+  const picker = screen.render()('CategoryPicker', ({ visible }) => visible);
+  assert.ok(picker);
+  assert.equal(picker.expenseOnly, undefined);
 });
 
 test('scanned receipt items reveal the measured split panel with the latest preference', () => {

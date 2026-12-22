@@ -8,7 +8,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, applyReviewedTransactionAction, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
-  fetchManualTransactionMoveTargets, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate,
+  fetchManualTransactionMoveTargets, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
   inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
   moveManualTransaction, parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, sameTransactionEditorSnapshot, sameTransactionTags,
   saveTransactionEdit, tagsQuery, transactionQuery, transferCandidatesQuery, undoManualTransactionRemoval,
@@ -60,7 +60,7 @@ const DIRECTIONS: { value: Direction; label: string }[] = [
 type Baseline = TransactionEditorSnapshot;
 type Draft = {
   description: string; date: string; amount: string; direction: Direction; notes: string;
-  categoryId: string | null; categorySuggestionCount: number | null; merchantId: string | null; merchantName: string;
+  categoryId: string | null; categorySuggestionCount: number | null; refund: boolean; merchantId: string | null; merchantName: string;
   tags: string[]; hidden: boolean; needsReview: boolean; automation: boolean; updateRule: boolean;
 };
 type EditorForm = { baseline: Baseline; draft: Draft };
@@ -83,6 +83,7 @@ function draftFrom({ transaction, context }: Baseline): Draft {
     notes: transaction.notes ?? '',
     categoryId: transaction.category_id,
     categorySuggestionCount: null,
+    refund: false,
     merchantId: transaction.merchant_id,
     merchantName: '',
     tags: [...context.tag_ids],
@@ -91,6 +92,11 @@ function draftFrom({ transaction, context }: Baseline): Draft {
     automation: context.rule_enabled,
     updateRule: false,
   };
+}
+
+function isProviderTransfer({ plaid_category: category }: Baseline['transaction']) {
+  return category && typeof category === 'object' && !Array.isArray(category) &&
+    (category.primary === 'TRANSFER_IN' || category.primary === 'TRANSFER_OUT');
 }
 
 function reviewDraft({ baseline, draft }: EditorForm, newTags: TagRow[]) {
@@ -103,10 +109,7 @@ function reviewDraft({ baseline, draft }: EditorForm, newTags: TagRow[]) {
     || (!Number.isSafeInteger(current.amount_cents) && draft.amount === '');
   const signedAmount = !lockedAmount && amountInput !== null && amountValid ? amountInput * (draft.direction === 'out' ? -1 : 1) : current.amount_cents;
   const dateValid = isValidIsoDate(draft.date) && (draft.date === current.date || draft.date >= '1900-01-01');
-  const providerCategory = current.plaid_category;
-  const providerTransfer = providerCategory && typeof providerCategory === 'object' && !Array.isArray(providerCategory) &&
-    (providerCategory.primary === 'TRANSFER_IN' || providerCategory.primary === 'TRANSFER_OUT');
-  const canAutomate = Boolean(current.plaid_transaction_id && !current.parent_id && !current.transfer_pair_id && !providerTransfer &&
+  const canAutomate = Boolean(current.plaid_transaction_id && !current.parent_id && !current.transfer_pair_id && !isProviderTransfer(current) &&
     !current.is_pending && !current.is_hidden && !current.has_splits && !draft.hidden && current.original_description?.trim());
   const labelsChanged = draft.categoryId !== current.category_id || draft.merchantId !== current.merchant_id || Boolean(draft.merchantName);
   const hasAutomationAction = Boolean(draft.categoryId || draft.merchantId || draft.merchantName);
@@ -183,6 +186,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const splitEditor = useRef<View>(null);
   const scrollToScannedItems = useRef(false);
   const categoryTrigger = useRef<View>(null);
+  const refundTrigger = useRef<View>(null);
   const originalReceiptsTrigger = useRef<View>(null);
   const pendingOperation = useRef(false);
   const reloadingRef = useRef(false);
@@ -204,7 +208,6 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   });
   const candidate = transaction.data?.transaction;
   const categories = useQuery(categoriesQuery(client));
-  const categoryTree = useQuery({ ...categoryTreeQuery(client), enabled: receiptTextReader.available });
   const tags = useQuery(tagsQuery(client));
   const merchants = useQuery({
     queryKey: ['transactions', 'merchant-options', session?.user.id, id, candidate?.account_id],
@@ -227,7 +230,10 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
 
   const [form, setForm] = useState<EditorForm | null>(null);
   const [newTags, setNewTags] = useState<TagRow[]>([]);
-  const [picker, setPicker] = useState<'category' | 'tags' | 'merchant' | null>(null);
+  const [picker, setPicker] = useState<'category' | 'refund' | 'tags' | 'merchant' | null>(null);
+  const reviewingRefund = picker === 'refund' || Boolean(form?.draft.refund);
+  const categoryTree = useQuery({ ...categoryTreeQuery(client), enabled: receiptTextReader.available || reviewingRefund,
+    ...(reviewingRefund ? { staleTime: 0 } : {}) });
   const [section, setSection] = useState<EditorSection>('details');
   const [dialog, setDialog] = useState<EditorDialog | null>(null);
   const [moveDecision, setMoveDecision] = useState<MoveDecision | null>(null);
@@ -500,6 +506,19 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const review = form ? reviewDraft(form, newTags) : null;
   const baseline = form?.baseline.transaction;
   const staleSnapshot = Boolean(form && transaction.data && !sameTransactionEditorSnapshot(form.baseline, transaction.data));
+  const refundAccount = accounts.data?.find((account) => account.id === baseline?.account_id);
+  const refundAvailable = Boolean(focused && session && baseline && !staleSnapshot && transaction.isSuccess && !transaction.isPaused &&
+    !baseline.is_pending && !baseline.is_hidden && !baseline.deleted_at && !baseline.has_splits && !baseline.parent_id &&
+    !baseline.transfer_pair_id && !baseline.plaid_split_adjustment && !isProviderTransfer(baseline) &&
+    Number.isSafeInteger(baseline.amount_cents) && baseline.amount_cents > 0 &&
+    accounts.isSuccess && !accounts.isPaused && !accounts.isPlaceholderData &&
+    refundAccount?.owner_user_id === session.user.id && refundAccount.household_id === baseline.household_id && refundAccount.visibility === 'private' &&
+    !refundAccount.is_hidden && !refundAccount.deleted_at && !refundAccount.merged_into_account_id &&
+    (baseline.category_id === null || (categories.isSuccess && !categories.isPaused && !categories.isPlaceholderData &&
+      categories.data?.some(({ id, system_key }) => id === baseline.category_id && system_key === 'uncategorized'))));
+  useEffect(() => {
+    if (picker === 'refund' && !refundAvailable) setPicker(null);
+  }, [picker, refundAvailable]);
   useEffect(() => {
     if (!focused || !transaction.isSuccess || transaction.isPaused || transaction.isFetching
       || pendingOperation.current || reloadingRef.current || dialog || picker || splitOpen) return;
@@ -788,6 +807,15 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const record = current;
   const pairedRecord = paired.data?.id === record.transfer_pair_id ? paired.data : undefined;
   const categoryById = new Map((categories.data ?? []).map((entry) => [entry.id, entry]));
+  const refundCategories = reviewingRefund ? categoryTree.data?.flatMap(({ type, categories }) =>
+    type === 'expense' ? categories.filter(({ system_key }) => system_key !== 'uncategorized') : []) : undefined;
+  const refundCategory = draft.refund ? refundCategories?.find(({ id }) => id === draft.categoryId) : undefined;
+  const refundAmount = refundAvailable || draft.refund ? formatMoney(current.amount_cents, { currency: current.currency }) : '';
+  const refundDetailsMatch = amountValid && signedAmount === current.amount_cents && draft.date === current.date && !draft.hidden;
+  const canChooseRefund = refundAvailable && refundDetailsMatch && !busy &&
+    (draft.refund || draft.categoryId === current.category_id);
+  const refundNeedsReview = draft.refund && (!refundAvailable || !refundDetailsMatch || !refundCategory ||
+    !categoryTree.isSuccess || categoryTree.isPaused || categoryTree.isFetching);
   const suggestion = canSuggest && !categorySuggestion.isFetching && !categorySuggestion.isError && !categories.isFetching
     ? categorySuggestion.data : undefined;
   const suggestedCategory = suggestion ? categoryById.get(suggestion.category_id) : undefined;
@@ -802,7 +830,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const staleAction = (action.error as (Error & { code?: string }) | null)?.code === '40001';
 
   function submit(allowUnlink = false) {
-    if (pendingOperation.current || reloadingRef.current || splitOpen) return;
+    if (pendingOperation.current || reloadingRef.current || splitOpen || refundNeedsReview) return;
     if (!dirty || !valid || !form || disposition === 'unavailable') {
       if (!dateValid || !amountValid || !draft.description.trim() || reviewCategory) setSection('details');
       setInvalidAttempts((attempts) => attempts + 1);
@@ -886,7 +914,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const editor = (
     <>
       <TransactionFormHeader title="Edit transaction" subtitle={record.is_pending ? 'Pending activity' : 'Posted activity'}
-        label={save.isPending ? 'Saving…' : reloading ? 'Reloading…' : 'Save'} disabled={!dirty || staleSnapshot} busy={pending} locked={splitOpen} onClose={() => { if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss(); }}
+        label={save.isPending ? 'Saving…' : reloading ? 'Reloading…' : 'Save'} disabled={!dirty || staleSnapshot || refundNeedsReview} busy={pending} locked={splitOpen} onClose={() => { if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss(); }}
         onSave={() => submit()} shortcutEnabled={!picker && !activeDialog && !splitOpen} />
       <ScrollView ref={scroll} innerViewRef={scrollContent as RefObject<View>} keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
@@ -945,6 +973,30 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
         ) : null}
         {undo && !dirty && !staleSnapshot ? <View className="self-start"><Button label="Undo last save" variant="secondary" disabled={busy}
           onPress={() => { if (canCommit(undo.baseline)) { pendingOperation.current = true; save.mutate(undo); } }} /></View> : null}
+        {section === 'details' && (canChooseRefund || draft.refund) ? (
+          <Card className="items-start gap-2 p-4">
+            <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+              {draft.refund ? refundNeedsReview
+                ? !refundDetailsMatch ? 'Cancel the refund category before changing the amount, date, or visibility.'
+                  : 'Review the refund category before saving.'
+                : `Save to apply ${refundAmount} as a credit to ${refundCategory?.name} spending on ${formatFullDate(current.date)}.`
+                : 'Returned money reduces spending in the original purchase category.'}
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Button ref={refundTrigger} label={draft.refund ? 'Change refund category' : 'Categorize as refund'} variant="secondary"
+                disabled={!canChooseRefund} onPress={() => { if (canChooseRefund) setPicker('refund'); }} />
+              {draft.refund ? <Button label="Cancel refund" variant="ghost" disabled={busy} onPress={() => {
+                change({ categoryId: current.category_id, categorySuggestionCount: null, refund: false });
+                requestAnimationFrame(() => {
+                  const target = refundTrigger.current ?? categoryTrigger.current;
+                  if (!target || !navigation.isFocused()) return;
+                  if (Platform.OS === 'web') target.focus();
+                  else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+                });
+              }} /> : null}
+            </View>
+          </Card>
+        ) : null}
 
         {section === 'details' ? (
           <View className={isLarge ? 'flex-row items-start gap-4' : 'gap-4'}>
@@ -1025,7 +1077,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
               ) : null}
               {reviewCategory ? <ErrorNotice message="Choose the category again after changing the transaction details." /> : null}
               {draft.categoryId ? <View className="self-start"><Button label="Clear category" variant="ghost" disabled={busy}
-                onPress={() => change({ categoryId: null, categorySuggestionCount: null })} /></View> : null}
+                onPress={() => change({ categoryId: null, categorySuggestionCount: null, refund: false })} /></View> : null}
               <EditorChoice label="Tags" value={tagLabel}
                 onPress={() => setPicker('tags')} disabled={busy}>
                 {selectedTags.length && selectedTags.length === draft.tags.length ? <TagList tags={selectedTags} size="base" /> : null}
@@ -1255,7 +1307,16 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
           return tag.id;
         }} />
       <CategoryPicker visible={picker === 'category'} onClose={() => setPicker(null)}
-        selectedId={draft.categoryId ?? undefined} onSelect={(entry) => change({ categoryId: entry.id, categorySuggestionCount: null })} returnFocusRef={categoryTrigger} />
+        selectedId={draft.categoryId ?? undefined} onSelect={(entry) => change({ categoryId: entry.id, categorySuggestionCount: null, refund: false })} returnFocusRef={categoryTrigger} />
+      <CategoryPicker visible={picker === 'refund' && refundAvailable} onClose={() => setPicker(null)}
+        title="Choose a refund category" description={`Apply the ${refundAmount} credit to the original purchase category.`}
+        expenseOnly selectedId={draft.categoryId ?? undefined} returnFocusRef={refundTrigger}
+        onSelect={(entry) => {
+          if (canChooseRefund && categoryTree.isSuccess && !categoryTree.isFetching && !categoryTree.isPaused &&
+            refundCategories?.some(({ id }) => id === entry.id)) {
+            change({ categoryId: entry.id, categorySuggestionCount: null, refund: true });
+          }
+        }} />
       <MerchantPicker visible={picker === 'merchant'} merchants={merchants.data ?? []} selectedId={draft.merchantId}
         selectedName={draft.merchantName} loading={!merchants.isSuccess && (merchants.isPending || merchants.isFetching)}
         error={merchants.isPaused ? 'Reconnect to check available merchants.'
