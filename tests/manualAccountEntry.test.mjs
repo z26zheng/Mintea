@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
-import { parseManualAccountAmount, reviewAccountEdits } from '../packages/core/src/domain/manualAccounts.ts';
+import ts from 'typescript';
+import { isManualAccountCurrency, manualAccountContribution, parseManualAccountAmount, reviewAccountEdits } from '../packages/core/src/domain/manualAccounts.ts';
+
+import { formatMoney } from '../packages/core/src/domain/money.ts';
+import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 
 const entryModule = new URL('../apps/mintea/lib/manualAccountEntry.ts', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -70,4 +75,143 @@ test('native balances reject ambiguous grouping and preserve decimal-keyboard ce
     normalizeOpeningBalance('1,234', 'ios', 'fr-FR')), {
     dirty: true, invalidName: false, invalidBalance: true, changes: { name: 'Bay' },
   });
+});
+
+function load(file, modules) {
+  const source = readFileSync(new URL(`../apps/mintea/${file}`, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName: file, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('require', 'exports', outputText)((id) => modules[id], exports);
+  return exports;
+}
+
+function accountEntry(platform) {
+  const virtual = (type, props) => ({ type, props });
+  const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
+  const defaultCurrency = { data: 'USD', isPaused: false };
+  const writes = [];
+  const retries = [];
+  const options = [];
+  const slots = [];
+  let slot = 0;
+  const noop = () => {};
+  const hosts = new Proxy({}, { get: (_, name) => name });
+  const { default: Route } = load('app/account/new.tsx', {
+    react: {
+      useState(initial) {
+        const index = slot++;
+        if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+        return [slots[index], (next) => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }];
+      },
+      useRef(initial) { return slots[slot++] ??= { current: initial }; },
+      useEffect: noop,
+    },
+    'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
+    'react-native': {
+      AccessibilityInfo: { sendAccessibilityEvent: noop }, Keyboard: { dismiss: noop }, Platform: { OS: platform },
+      Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
+      useWindowDimensions: () => ({ fontScale: 1 }),
+    },
+    'expo-router': { useIsFocused: () => true, useRouter: () => ({}) },
+    '@expo/vector-icons': hosts,
+    '@tanstack/react-query': {
+      useQueryClient: () => ({}),
+      useQuery: (query) => {
+        const key = query.queryKey[0];
+        options.push(query);
+        return { ...(key === 'profile' ? profile : defaultCurrency), refetch: () => retries.push(key) };
+      },
+      useMutation: () => ({ mutate: (input) => writes.push(input) }),
+    },
+    '@mintea/core': { formatMoney, isManualAccountCurrency, manualAccountContribution, parseManualAccountAmount,
+      profileQuery: () => ({ queryKey: ['profile'] }) },
+    '../../components/ManualCurrencyPicker': hosts,
+    '../../components/RequireAuth': hosts,
+    '../../components/family/NewAccountAudience': { useNewAccountAudience: () => ({}) },
+    '../../components/ui': hosts,
+    '../../components/useDraftExit': { useDraftExit: () => ({}) },
+    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({}) },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'viewer' } } }) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
+    '../../lib/choiceKeyboard': {},
+    '../../lib/formKeyboard': formKeyboard,
+    '../../lib/manualAccountEntry': { accountTypeColumns, normalizeOpeningBalance },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/useDismiss': { useDismiss: noop },
+  });
+  function render() {
+    slot = 0;
+    options.length = 0;
+    const nodes = [];
+    function visit(node) {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!node?.props) return;
+      if (typeof node.type === 'function') return visit(node.type(node.props));
+      nodes.push(node);
+      visit(node.props.children);
+    }
+    visit(Route());
+    return (label) => nodes.find(({ type, props }) => [props.label, props.accessibilityLabel, type].includes(label))?.props;
+  }
+  return { defaultCurrency, options, profile, render, retries, writes };
+}
+
+for (const platform of ['web', 'ios', 'android']) {
+  test(`${platform} keeps each opening balance with its original currency`, () => {
+    const entry = accountEntry(platform);
+    let screen = entry.render();
+    screen('Account name').onChangeText('My cash');
+    screen('Balance held (USD)').onChangeText('108.27');
+    entry.defaultCurrency.data = 'EUR';
+    screen = entry.render();
+    assert.equal(screen('Balance held (USD)').value, '108.27');
+    assert.equal(screen('ManualCurrencyPicker').household, 'EUR');
+
+    screen('ManualCurrencyPicker').onSelect('CAD');
+    screen = entry.render();
+    assert.equal(screen('Balance held (CAD)').value, '');
+    assert.match(screen('Balance held (CAD)').description, /other currencies are kept/);
+    screen('Balance held (CAD)').onChangeText('12,50');
+    entry.render()('ManualCurrencyPicker').onSelect('USD');
+    assert.equal(entry.render()('Balance held (USD)').value, '108.27');
+    entry.render()('ManualCurrencyPicker').onSelect('CAD');
+    screen = entry.render();
+    assert.equal(screen('Balance held (CAD)').value, '12,50');
+    screen('Add account').onPress();
+    assert.equal(entry.writes.length, 1);
+    assert.deepEqual(entry.writes.map(({ currency, expectedDefaultCurrency, balanceCents }) =>
+      ({ currency, expectedDefaultCurrency, balanceCents })), [{ currency: 'CAD', expectedDefaultCurrency: 'EUR', balanceCents: 1250 }]);
+  });
+}
+
+test('a paused setup offers the correct retry and preserves the opening balance and direction', () => {
+  const entry = accountEntry('ios');
+  const form = entry.render();
+  form('Account name').onChangeText('My cash');
+  form('Balance held (USD)').onChangeText('50');
+  form('SegmentedControl').onChange('reverse');
+  entry.render()('Cash or bank').onPress();
+  entry.defaultCurrency.isPaused = true;
+  const waitingForCurrency = entry.render();
+  assert.equal(waitingForCurrency('Overdrawn balance (USD)').value, '50');
+  assert.equal(waitingForCurrency('Add account').disabled, true);
+  waitingForCurrency('Add account').onPress();
+  assert.deepEqual(entry.writes, []);
+  assert.match(waitingForCurrency('ErrorNotice').message, /Reconnect/);
+  waitingForCurrency('ErrorNotice').onRetry();
+  assert.deepEqual(entry.retries, ['manual-account-currency']);
+
+  entry.defaultCurrency.isPaused = false;
+  entry.profile.isPaused = true;
+  const waitingForProfile = entry.render();
+  assert.equal(entry.options.find(({ queryKey }) => queryKey[0] === 'manual-account-currency').enabled, false);
+  waitingForProfile('ErrorNotice').onRetry();
+  assert.deepEqual(entry.retries, ['manual-account-currency', 'profile']);
+  entry.profile.isPaused = false;
+  const ready = entry.render();
+  assert.equal(ready('Add account').disabled, false);
+  ready('Add account').onPress();
+  assert.equal(entry.writes[0].balanceCents, -5000);
 });

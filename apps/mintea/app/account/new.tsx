@@ -14,7 +14,7 @@ import { ManualCurrencyPicker } from '../../components/ManualCurrencyPicker';
 import { RequireAuth } from '../../components/RequireAuth';
 import { NewAccountAudience, useNewAccountAudience } from '../../components/family/NewAccountAudience';
 import { Button, Card, ErrorNotice, Field, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
-import { useClient } from '../../lib/auth';
+import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDraftExit } from '../../components/useDraftExit';
@@ -38,9 +38,10 @@ const accountTypes: Array<{
   { key: 'debt', type: 'other', isAsset: false, name: 'Other debt', icon: 'receipt-outline' },
 ];
 const cash = accountTypes[0]!;
+type BalanceDraft = { amount: string; touched: boolean };
 
 function NewAccount() {
-  const client = useClient();
+  const { client, session } = useAuth();
   const router = useRouter();
   const focused = useIsFocused();
   const { colors } = useTheme();
@@ -51,22 +52,25 @@ function NewAccount() {
   const [typeWidth, setTypeWidth] = useState(0);
   const columns = accountTypeColumns(typeWidth, fontScale);
   const profile = useQuery(profileQuery(client));
-  const householdId = profile.data?.household_id;
+  const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
   const defaultCurrency = useQuery({
     queryKey: ['manual-account-currency', householdId],
     queryFn: () => fetchManualAccountCurrency(client, householdId!),
-    enabled: Boolean(householdId),
+    enabled: Boolean(householdId) && !profile.isError && !profile.isPaused,
   });
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
   const currency = selectedCurrency ?? defaultCurrency.data;
   const canUseCurrency = Boolean(currency && isManualAccountCurrency(currency));
   const [kind, setKind] = useState(cash);
   const [name, setName] = useState('');
-  const [balance, setBalance] = useState('');
+  const [balanceDrafts, setBalanceDrafts] = useState<Partial<Record<string, BalanceDraft>>>({});
+  const balanceDraft = currency ? balanceDrafts[currency] : undefined;
+  const balance = balanceDraft?.amount ?? '';
+  const balanceTouched = balanceDraft?.touched ?? false;
+  const otherBalanceEntered = Object.entries(balanceDrafts).some(([code, draft]) => code !== currency && draft?.amount.trim());
   const [reverse, setReverse] = useState<'usual' | 'reverse'>('usual');
   const [visibility, setVisibility] = useState<AccountVisibility>('private');
   const audience = useNewAccountAudience(client, profile.data, visibility);
-  const [balanceTouched, setBalanceTouched] = useState(false);
   const [nameTouched, setNameTouched] = useState(false);
   const requestId = useRef<string | null>(null);
   const saving = useRef(false);
@@ -78,8 +82,9 @@ function NewAccount() {
   const balanceValid = magnitude !== null && magnitude >= 0;
   const enteredCents = balanceValid ? (reverse === 'reverse' ? -magnitude : magnitude) : 0;
   const contribution = manualAccountContribution(enteredCents, kind.isAsset);
-  const setupError = profile.isError || defaultCurrency.isError;
-  const householdReady = Boolean(householdId && defaultCurrency.data) && !setupError;
+  const setupError = profile.isError || defaultCurrency.isError || (profile.isSuccess && !householdId);
+  const setupPaused = profile.isPaused || defaultCurrency.isPaused;
+  const householdReady = Boolean(householdId && defaultCurrency.data) && !setupError && !setupPaused;
   const canSave = householdReady && canUseCurrency && Boolean(name.trim()) && balanceValid &&
     (visibility === 'private' || audience.expectedReaders !== undefined);
 
@@ -99,18 +104,28 @@ function NewAccount() {
     onSettled: () => { saving.current = false; },
   });
   const exit = useDraftExit({
-    dirty: !completed && Boolean(name.trim() || balance.trim() || kind !== cash ||
+    dirty: !completed && Boolean(name.trim() || balance.trim() || otherBalanceEntered || kind !== cash ||
       visibility !== 'private' || reverse !== 'usual' || (selectedCurrency && selectedCurrency !== defaultCurrency.data)),
-    busy: create.isPending, dismiss, onSave: save,
+    busy: create.isPending, dismiss, onSave: householdReady ? save : undefined,
     message: 'The new account and its opening balance haven’t been saved.',
   });
   useEffect(() => {
     if (completed && focused && !create.isPending && take()) dismiss();
   }, [completed, create.isPending, focused, dismiss, take]);
 
+  function updateBalance(change: Partial<BalanceDraft>) {
+    if (!currency) return;
+    // A household preference change must not change the units of a typed amount.
+    if (change.amount?.trim()) setSelectedCurrency(currency);
+    setBalanceDrafts((drafts) => ({
+      ...drafts,
+      [currency]: { ...drafts[currency] ?? { amount: '', touched: false }, ...change },
+    }));
+  }
+
   function reviewVisibility() {
     if (saving.current || completed) return;
-    setBalanceTouched(true);
+    updateBalance({ touched: true });
     if (!balanceValid) {
       balanceInput.current?.focus();
       return;
@@ -126,7 +141,7 @@ function NewAccount() {
 
   function save() {
     if (saving.current || completed || !householdReady || !canUseCurrency) return;
-    setBalanceTouched(true);
+    updateBalance({ touched: true });
     setNameTouched(true);
     if (!name.trim()) {
       nameInput.current?.focus();
@@ -157,8 +172,8 @@ function NewAccount() {
 
   function reloadSetup() {
     if (create.isPending) return;
-    if (profile.isError) void profile.refetch();
-    if (householdId) void defaultCurrency.refetch();
+    if (profile.isPaused || profile.isError || !householdId) void profile.refetch();
+    else void defaultCurrency.refetch();
   }
 
   const usualLabel = kind.isAsset ? 'Balance held' : 'Amount owed';
@@ -172,8 +187,9 @@ function NewAccount() {
       <ScrollView contentContainerClassName="gap-3 p-4 pb-16" keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}>
-        {setupError ? (
-          <ErrorNotice message="Could not load your household currency." onRetry={reloadSetup} />
+        {setupError || setupPaused ? (
+          <ErrorNotice message={setupPaused ? 'Reconnect to check your household currency.' : 'Could not load your household currency.'}
+            onRetry={reloadSetup} />
         ) : null}
         {currency && !canUseCurrency ? <ErrorNotice message={`${currency} isn’t supported for manual balances. Choose an account currency with two decimal places.`} /> : null}
         <View className={`gap-4 ${isLarge ? 'flex-row items-start' : ''}`}>
@@ -192,7 +208,11 @@ function NewAccount() {
                   return (
                     <Pressable key={option.key} accessibilityRole="radio" accessibilityLabel={option.name}
                       tabIndex={Platform.OS === 'web' ? (selected && !create.isPending ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: create.isPending }}
-                      disabled={create.isPending} onPress={() => { setKind(option); setReverse('usual'); }}
+                      disabled={create.isPending} onPress={() => {
+                        if (selected) return;
+                        setKind(option);
+                        setReverse('usual');
+                      }}
                       style={{ flexBasis: columns === 3 ? '30%' : columns === 2 ? '45%' : '100%' }}
                       className={`min-w-0 grow gap-2 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 ${columns === 1 ? 'min-h-12 flex-row items-center' : 'min-h-20 justify-center'} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-950'}`}>
                       <Ionicons name={option.icon} size={20} color={colors.accent} accessible={false} aria-hidden />
@@ -204,26 +224,21 @@ function NewAccount() {
             </View>
             {defaultCurrency.data && currency ? (
               <ManualCurrencyPicker value={currency} household={defaultCurrency.data}
-                disabled={create.isPending} onSelect={(code) => {
-                  if (code !== currency) {
-                    setSelectedCurrency(code);
-                    setBalance('');
-                    setBalanceTouched(false);
-                  }
-                }} />
+                disabled={create.isPending} onSelect={(code) => { if (code !== currency) setSelectedCurrency(code); }} />
             ) : null}
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Opening balance</Text>
               <SegmentedControl options={[{ label: usualLabel, value: 'usual' }, { label: reverseLabel, value: 'reverse' }]}
                 value={reverse} disabled={create.isPending} onChange={(value) => { if (!create.isPending) setReverse(value); }} />
               <Field ref={balanceInput} label={`${reverse === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
-                value={balance} onChangeText={setBalance} onBlur={() => setBalanceTouched(true)} placeholder="0.00"
+                value={balance} onChangeText={(amount) => updateBalance({ amount })} onBlur={() => updateBalance({ touched: true })} placeholder="0.00"
                 returnKeyType="next" submitBehavior="submit" onSubmitEditing={reviewVisibility}
                 inputMode="decimal" keyboardType="decimal-pad" editable={!create.isPending && canUseCurrency}
                 error={balanceTouched && !balanceValid ? 'Enter 0 or a positive amount with up to two decimal places.' : undefined}
-                description={canUseCurrency ? 'Enter 0 if you’re starting with an empty account.' : undefined} />
+                description={canUseCurrency ? !balance.trim() && otherBalanceEntered
+                  ? 'Amounts entered in other currencies are kept in this draft.' : 'Enter 0 if you’re starting with an empty account.' : undefined} />
               <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
-                {canUseCurrency ? 'Balance history starts today.' : !setupError && !currency ? 'Loading household currency…' : null}
+                {canUseCurrency ? 'Balance history starts today.' : !setupError && !setupPaused && !currency ? 'Loading household currency…' : null}
               </Text>
             </View>
             <View className="gap-2">
