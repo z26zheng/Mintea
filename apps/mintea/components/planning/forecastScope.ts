@@ -130,7 +130,7 @@ export function forecastLimitations(input: {
     : `${input.overdue} overdue payments are excluded. Review them in Bills.`);
   if (input.possiblePayments) reasons.push('A bill may already be paid. Check the matching entries in Bills.');
   if (input.possibleOverlaps) reasons.push('Some estimated payments may overlap. Check for duplicates in Bills.');
-  if (input.lateEstimates) reasons.push('A past estimated bill is excluded. Review its next date in Bills.');
+  if (input.lateEstimates) reasons.push('A past estimated bill has no confirmed posted match. Review overdue estimates in Bills.');
   if (input.incompleteDebt) reasons.push('Some extra debt payments could not be included. Review your debt plan.');
   if (input.missingSpending) reasons.push('There’s too little history to estimate everyday spending. Turn it off in Forecast inputs to check scheduled payments alone.');
   return reasons;

@@ -47,6 +47,8 @@ test('Overview accepts one named action only when the current editor can yield',
   assert.equal(billOverviewIntent('add', true), 'add');
   assert.equal(billOverviewIntent('calendar', true), 'calendar');
   assert.equal(billOverviewIntent('upcoming', true), 'upcoming');
+  assert.equal(billOverviewIntent('estimate-review', true), 'estimate-review');
+  assert.equal(billOverviewIntent('estimate-review', false), null);
   assert.equal(billOverviewIntent('upcoming', false), null);
   assert.equal(billOverviewIntent(['upcoming', 'calendar'], true), null);
   assert.equal(billOverviewIntent('add', false), null);

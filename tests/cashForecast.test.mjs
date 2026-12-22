@@ -179,6 +179,7 @@ function setupBills({
   const workspace = buildRecurringWorkspace({ detected, plans, overrides, ledger: [], accounts, today });
   return collectForecastBills({
     events: workspace.events, tracked: [...workspace.tracked, ...workspace.hidden], detected, currency: 'USD',
+    overdueEstimates: workspace.overdueEstimates,
     cashIds, detectedCashIds, today, end: through, includeDetected, replacedEstimates: workspace.replacedEstimates, account,
   });
 }
@@ -517,13 +518,13 @@ test('tracked bills with possible posted matches mark projected and recently ove
   assert.deepEqual(result.ambiguousPaymentDates, [late, upcoming]);
 });
 
-test('a recently missed estimated bill stays outside daily totals and makes the estimate provisional', () => {
+test('a missed estimated bill makes the forecast provisional without projecting later charges for that stream', () => {
   const date = '2026-12-19';
   const late = { ...suggestion, nextDate: date };
   const compare = (options = {}) => setupBills({ plans: [], detected: [late], ...options });
   const result = compare();
   assert.deepEqual(result.lateEstimatedDates, [date]);
-  assert.deepEqual(result.events.map(({ date }) => date), ['2027-01-19', '2027-02-19', '2027-03-19']);
+  assert.deepEqual(result.events, []);
   assert.deepEqual(compare({ includeDetected: false }).lateEstimatedDates, []);
   assert.deepEqual(compare({ detectedCashIds: new Set() }).lateEstimatedDates, []);
 

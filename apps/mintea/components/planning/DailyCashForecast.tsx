@@ -37,6 +37,7 @@ import {
   type EnteredPaycheck,
   type ForecastCushion,
   type ForecastDay,
+  type RecurringBill,
   type SavedCashFlowScenario,
 } from '@mintea/core';
 
@@ -350,8 +351,10 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
       plan.household_id === householdId && plan.user_id === userId && reportCurrencyCode(plan.currency) === currency &&
       (!plan.account_id || currentAccountIds.has(plan.account_id)) &&
       (!plan.card_account_id || currentAccountIds.has(plan.card_account_id))).map((plan) => ({ ...plan, currency }));
-    const detected = partialBills ? [] : (bills.data?.bills ?? []).filter((bill) =>
+    const scopedEstimates = (items: RecurringBill[] = []) => items.filter((bill) =>
       reportCurrencyCode(bill.currency) === currency && currentAccountIds.has(bill.accountId)).map((bill) => ({ ...bill, currency }));
+    const detected = partialBills ? [] : scopedEstimates(bills.data?.bills);
+    const overdueEstimates = partialBills ? [] : scopedEstimates(bills.data?.overdueEstimates);
     // A capped bill history is unsafe for pattern inference, but its posted
     // payments can still prevent already-paid bills from being projected.
     const knownPayments = bills.isError || bills.isPaused ? [] : bills.data?.payments ?? [];
@@ -369,11 +372,12 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     const tracking = buildRecurringWorkspace({
       plans: scopedPlans, overrides: schedules.data?.overrides ?? [],
       statementPayments: schedules.data?.statementPayments,
-      accounts: accountRows, detected, ledger: [...paymentById.values()],
+      accounts: accountRows, detected, overdueEstimates, ledger: [...paymentById.values()],
       today,
     });
     const scheduled = collectForecastBills({
       events: tracking.events, tracked: [...tracking.tracked, ...tracking.hidden], detected, currency,
+      overdueEstimates: tracking.overdueEstimates,
       cashIds: useEnteredCash ? availableBillIds : currencyVerifiedIds,
       detectedCashIds: currencyVerifiedIds,
       today, end: lastDay, includeDetected: includeDetected && !partialSchedules, replacedEstimates: tracking.replacedEstimates,
@@ -570,6 +574,11 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
           unavailable={purchaseUnavailable} onEnterCash={!pending && !accountUnavailable && balanceReview ? enterCurrentCash : undefined}
           assumptions={purchaseAssumptions} actions={evidenceActions} budgetPurchase={active ? budgetPurchase : null}
           onRevealBudgetPurchase={onRevealBudgetPurchase} />
+
+        {!pending && !accountUnavailable && hasLateEstimates ? (
+          <Button label="Review overdue estimates" variant="secondary" className="self-start"
+            onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'estimate-review' } })} />
+        ) : null}
         <ForecastShortfallReview key={cushionReviewKey} result={result} beforeCushion={models?.reviewed} cushion={cushion}
             currency={currency} limitations={limitations} actions={evidenceActions} cushionApplied={!!activeCushion}
             onCushion={(value) => {
@@ -777,9 +786,6 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
             ) : null}
             {hasAmbiguousPayments ? (
               <Text className={MUTED}>Some tracked bills have possible posted payments. Confirm their status in Bills to avoid counting a charge twice.</Text>
-            ) : null}
-            {hasLateEstimates ? (
-              <Text className={MUTED}>An estimated bill date has passed. The forecast leaves that payment out until it has a future date.</Text>
             ) : null}
             {!partialBills && !partialSchedules && (estimatedCount > 0 || hasLateEstimates || !includeDetected) ? (
               <FeatureSwitch label={includeDetected ? `Include estimated bills (${estimatedCount})` : 'Include estimated bills'} value={includeDetected} onChange={setIncludeDetected} />

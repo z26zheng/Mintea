@@ -4,6 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  OVERDUE_ESTIMATE_DAYS,
   addBillDays,
   addBillMonths,
   annualSubscriptionReviewKey,
@@ -120,10 +121,12 @@ export default function Bills() {
   const [opened, setOpened] = useState<{ scope: string; dialog: Dialog } | null>(null);
   const openedDialog = opened?.dialog ?? null;
   const scroll = useRef<ScrollView>(null);
+  const scrollContent = useRef<View>(null);
   const addTrigger = useRef<View>(null);
   const savedNotice = useRef<Text>(null);
   const agendaHeading = useRef<Text>(null);
   const upcomingHeading = useRef<Text>(null);
+  const overdueEstimatesHeading = useRef<Text>(null);
   const changing = useRef(false);
   const comparison = openedDialog?.kind === 'compare-prices' ? openedDialog : undefined;
   const recurring = useRecurringBills(mode === 'upcoming' && focused, focused ? comparison : undefined, true, focused);
@@ -145,6 +148,7 @@ export default function Bills() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
   const [showOtherPastDue, setShowOtherPastDue] = useState(false);
+  const [showAllOverdueEstimates, setShowAllOverdueEstimates] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
   const [calendarStatus, setCalendarStatus] = useState<string | null>(null);
   const [calendarPhase, setCalendarPhase] = useState<'checking' | 'saving' | null>(null);
@@ -165,6 +169,7 @@ export default function Bills() {
   const selectedSubscription = requestedSubscription?.scope === reviewScope ? requestedSubscription : undefined;
   const historyChecked = recurring.historyStatus === 'ready' || recurring.historyStatus === 'partial';
   const completeHistory = recurring.historyStatus === 'ready';
+  const overdueEstimates = completeHistory ? data?.overdueEstimates ?? [] : [];
   const reviewedAnnual = annualReviews?.scope === reviewScope ? annualReviews.keys : undefined;
   const reviewedPrices = priceReviews?.scope === reviewScope ? priceReviews.keys : undefined;
   const subscriptionAgenda = useMemo(() => data && (mode === 'upcoming' || mode === 'subscriptions')
@@ -236,7 +241,7 @@ export default function Bills() {
     }
     const intent = billOverviewIntent(fromOverview, ready);
     if (!intent || intent === consumedOverview.current || !today || !defaultCurrency) return;
-    if ((intent === 'upcoming' || (intent === 'calendar' && (billDay !== undefined || forecastDay !== undefined))) &&
+    if ((intent === 'upcoming' || intent === 'estimate-review' || (intent === 'calendar' && (billDay !== undefined || forecastDay !== undefined))) &&
       (!data || recurring.isRefreshing || recurring.historyStatus === 'checking')) return;
     consumedOverview.current = intent;
     router.setParams({ fromOverview: undefined, billDay: undefined, forecastDay: undefined, billPlanId: undefined, billNominalDate: undefined });
@@ -257,19 +262,32 @@ export default function Bills() {
         if (Platform.OS === 'web') agendaHeading.current.focus();
         else AccessibilityInfo.sendAccessibilityEvent(agendaHeading.current, 'focus');
       });
-    } else if (intent === 'upcoming') {
+    } else if (intent === 'upcoming' || intent === 'estimate-review') {
       // A prior visit can leave the seven-day list or a different calendar month open.
       setMode('upcoming');
       setDays(30);
       setMonthChoice(null);
       setSelectedDay(null);
-      setFeedback(null);
+      setFeedback(intent === 'estimate-review' && (!completeHistory || !data?.overdueEstimates?.length)
+        ? completeHistory ? 'No overdue estimates to review.' : 'Could not verify overdue estimates.' : null);
       setReturnSubscription(null);
       scroll.current?.scrollTo({ y: 0, animated: false });
       requestAnimationFrame(() => {
-        if (!upcomingHeading.current) return;
-        if (Platform.OS === 'web') upcomingHeading.current.focus();
-        else AccessibilityInfo.sendAccessibilityEvent(upcomingHeading.current, 'focus');
+        const estimateHeading = intent === 'estimate-review' ? overdueEstimatesHeading.current : null;
+        const title = estimateHeading ?? (intent === 'estimate-review' ? savedNotice.current : null) ?? upcomingHeading.current;
+        if (!title) return;
+        if (Platform.OS === 'web') {
+          const node = title as unknown as HTMLElement;
+          if (node.isConnected && !node.closest('[inert], [aria-hidden="true"]')) {
+            node.focus({ preventScroll: true });
+            node.scrollIntoView({ block: 'center', inline: 'nearest' });
+          }
+        }
+        else if (estimateHeading && scrollContent.current) title.measureLayout(scrollContent.current, (_x, y) => {
+          scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+          AccessibilityInfo.sendAccessibilityEvent(title, 'focus');
+        });
+        else AccessibilityInfo.sendAccessibilityEvent(title, 'focus');
       });
     } else {
       setMode('upcoming');
@@ -507,7 +525,8 @@ export default function Bills() {
       ? `Choose a date before ${formatFullDate(cancellationCutoff)}, when the subscription ends.` : undefined;
   const latestSchedule = dialog?.kind === 'schedule' && dialog.id ? data?.bills.find(({ id }) => id === dialog.id)?.plan : null;
   const source = dialog?.kind === 'schedule' ? dialog.estimate : undefined;
-  const latestEstimate = source && completeHistory ? data?.suggestions.find(({ id }) => id === source.id) : undefined;
+  const latestEstimate = source && completeHistory && data
+    ? [...data.suggestions, ...overdueEstimates].find(({ id }) => id === source.id) : undefined;
   const staleSchedule = Boolean(dialog?.kind === 'schedule' && canShowDialog && !recurring.isSaving &&
     (source ? !sameBillEstimate(source, latestEstimate)
       : dialog.id && billScheduleDraftStatus(dialog.editedAt, latestSchedule?.updated_at) !== 'current'));
@@ -526,7 +545,7 @@ export default function Bills() {
           <RefreshControl refreshing={recurring.isRefreshing} onRefresh={() => void recurring.refetch()} tintColor={colors.accent} />
         }
       >
-        <View className="w-full max-w-[1272px] self-center gap-3 px-4 pt-5 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
+        <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-5 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
           onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
           <View className="flex-row flex-wrap items-center justify-between gap-3">
             <Text accessibilityRole="header" className="min-w-0 max-w-full shrink text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
@@ -648,6 +667,23 @@ export default function Bills() {
                     <View className={sideBySide && mode === 'upcoming' ? 'min-w-0 flex-[1.15] gap-4' : 'w-full gap-4'}>
                       {mode === 'upcoming' ? (
                         <>
+                          {overdueEstimates.length ? (
+                            <Card className={SURFACE}>
+                              <View className="gap-1 px-4 py-3">
+                                <Text ref={overdueEstimatesHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+                                  className="text-base font-semibold text-ink-900 dark:text-ink-50">Overdue estimates</Text>
+                                <Text className="text-sm text-ink-600 dark:text-ink-300">
+                                  No posted payment was confirmed for these estimates from the last {OVERDUE_ESTIMATE_DAYS} days. Track a bill if it’s still due, or hide the estimate.
+                                </Text>
+                              </View>
+                              <BillScheduleRows bills={showAllOverdueEstimates ? overdueEstimates : overdueEstimates.slice(0, 3)} {...actions} />
+                              {overdueEstimates.length > 3 ? (
+                                <Button className="mx-4 mb-3 self-start" variant="ghost"
+                                  label={showAllOverdueEstimates ? 'Show fewer estimates' : `Show all ${overdueEstimates.length} estimates`}
+                                  onPress={() => setShowAllOverdueEstimates(!showAllOverdueEstimates)} />
+                              ) : null}
+                            </Card>
+                          ) : null}
                           {subscriptionAgenda?.review.length ? (
                             <Card className="overflow-hidden">
                               <Pressable accessibilityRole="button" onPress={() => {

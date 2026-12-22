@@ -252,11 +252,12 @@ export function forecastAvailableCash(recorded: number, available: number | null
 }
 
 export function collectForecastBills({
-  events, tracked, detected, currency, cashIds, detectedCashIds, today, end, includeDetected, replacedEstimates, account,
+  events, tracked, detected, overdueEstimates = [], currency, cashIds, detectedCashIds, today, end, includeDetected, replacedEstimates, account,
 }: {
   events: BillEvent[];
   tracked: VisibleBill[];
   detected: RecurringBill[];
+  overdueEstimates?: readonly RecurringBill[];
   currency: string;
   cashIds: ReadonlySet<string>;
   detectedCashIds: ReadonlySet<string>;
@@ -274,8 +275,7 @@ export function collectForecastBills({
   const recentBillStart = shiftForecastDate(today, -30);
   const canUseEstimate = (bill: RecurringBill) => eligible(bill) && detectedCashIds.has(bill.accountId);
   const suggestions = events.filter(({ bill, date, status }) => !bill.plan &&
-    (date >= today || (date === bill.nextDate && date >= recentBillStart)) &&
-    status === 'expected' && canUseEstimate(bill));
+    bill.nextDate >= today && date >= today && status === 'expected' && canUseEstimate(bill));
   const knownSuggestions = new Set(suggestions);
   const coveredDetectedIds = new Set(includeDetected
     ? suggestions.filter(({ date, bill }) => date >= today && inScope(bill)).map(({ bill }) => bill.id) : []);
@@ -284,8 +284,8 @@ export function collectForecastBills({
       if (tracked && date >= today && canUseEstimate(bill)) coveredDetectedIds.add(bill.id);
     }
   }
-  const lateEstimatedDates = includeDetected ? [...new Set(suggestions.filter((event) =>
-    event.date < today && inScope(event.bill)).map(({ date }) => date))].sort() : [];
+  const lateEstimatedDates = includeDetected ? [...new Set(overdueEstimates.filter((bill) =>
+    inScope(bill) && canUseEstimate(bill)).map(({ nextDate }) => nextDate))].sort() : [];
   const modeled: ForecastEvent[] = [];
   const ignored = new Set<string>();
   const ambiguousPaymentDates = new Set<string>();

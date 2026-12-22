@@ -155,6 +155,7 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     ]);
     const { events } = buildRecurringWorkspace({
       ...latestTracking, today, accounts: latestHistory.accounts, ledger: latestHistory.payments, detected: latestHistory.bills,
+      overdueEstimates: latestHistory.overdueEstimates,
     });
     const latest = billsToReview(events, today, latestEvidence, latestHistory.accounts).bills.find((item) =>
       item.bill.id === event.bill.id && item.nominalDate === event.nominalDate);
@@ -175,6 +176,7 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     if (latestHistory.truncated) throw new Error('Complete payment history is needed to confirm this charge.');
     return buildRecurringWorkspace({
       ...latestTracking, today, accounts: latestHistory.accounts, ledger: latestHistory.payments, detected: latestHistory.bills,
+      overdueEstimates: latestHistory.overdueEstimates,
     });
   }
 
@@ -205,8 +207,8 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
             const changed = 'The repeating payments changed. Review the latest estimate before saving.';
             const { estimate } = input;
             if (!estimate || !reviewedBillSource(input.input, estimate)) throw new Error(changed);
-            const { suggestions } = await currentWorkspace(changed);
-            if (!sameBillEstimate(estimate, suggestions.find(({ id }) => id === estimate.id))) throw new Error(changed);
+            const { suggestions, overdueEstimates } = await currentWorkspace(changed);
+            if (!sameBillEstimate(estimate, [...suggestions, ...overdueEstimates].find(({ id }) => id === estimate.id))) throw new Error(changed);
           }
           return saveBillPlan(client, scope, input.input, input.id, input.editedAt);
         case 'delete':
@@ -257,6 +259,7 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     if (!hasScope || !tracking.data || (!verifyHistoryOnFocus && historyStatus === 'checking')) return undefined;
     const workspace = buildRecurringWorkspace({
       detected: currentHistory?.bills ?? [],
+      overdueEstimates: currentHistory?.overdueEstimates,
       ledger: currentHistory?.payments ?? [],
       accounts: currentHistory?.accounts ?? [],
       ...tracking.data,

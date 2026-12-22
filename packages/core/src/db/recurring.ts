@@ -12,6 +12,7 @@ import {
   addBillDays,
   addBillMonths,
   collectBillPayments,
+  detectOverdueEstimates,
   detectRecurringBills,
   isActiveBillAccount,
   type BillPayment,
@@ -52,8 +53,10 @@ export async function fetchRecurringHistory(
   ]);
   const accounts = visibleAccounts.filter((account) => account.household_id === scope.householdId && isActiveBillAccount(account));
   const reference = { accounts, categories, groups, merchants };
+  const bills = detectRecurringBills(rows, reference, scope.today);
   return {
-    bills: detectRecurringBills(rows, reference, scope.today),
+    bills,
+    overdueEstimates: truncated ? [] : detectOverdueEstimates(rows, reference, scope.today, bills),
     payments: collectBillPayments(rows, reference, scope.today),
     accounts,
     truncated,

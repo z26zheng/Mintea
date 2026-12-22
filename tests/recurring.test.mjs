@@ -10,6 +10,8 @@ import {
   addBillMonths,
   billScheduleDates,
   buildRecurringWorkspace,
+  collectBillPayments,
+  detectOverdueEstimates,
   detectRecurringBills,
   isCalendarBillCadence,
   recurringOccurrences,
@@ -247,6 +249,24 @@ test('tracking a subscription checks current scope and payments before every sav
   assert.equal(refreshed.filter((key) => key === 'tracking').length, 13);
   await save();
   assert.deepEqual(saved, [[{ userId: 'reader', householdId: 'family' }, input]]);
+
+  const lateRows = series(['2026-09-24', '2026-10-24', '2026-11-24']);
+  const overdueEstimates = detectOverdueEstimates(lateRows, REFERENCE, today, []);
+  const lateHistory = { ...initial, bills: [], overdueEstimates,
+    payments: collectBillPayments(lateRows, REFERENCE, today) };
+  currentHistory = lateHistory;
+  const overdue = buildRecurringWorkspace({ ...lateHistory, detected: [], ledger: lateHistory.payments,
+    plans: [], overrides: [], today }).overdueEstimates[0];
+  const track = hooks.billInputFromEstimate(overdue);
+  const hide = hooks.billInputFromEstimate(overdue, 'dismissed');
+  await change({ change: 'save', input: track, estimate: overdue });
+  await change({ change: 'save', input: hide, estimate: overdue });
+  assert.deepEqual(saved.slice(1).map(([, input]) => [input.state, input.anchor_date]),
+    [['tracked', '2026-12-24'], ['dismissed', '2026-12-24']]);
+
+  currentHistory = { ...lateHistory, overdueEstimates: [], bills: [] };
+  await assert.rejects(change({ change: 'save', input: hide, estimate: overdue }), /changed/);
+  assert.equal(saved.length, 3);
 });
 
 test('a newer payment can change the amount of an established pattern', () => {
@@ -334,6 +354,42 @@ test('sporadic, stale and high-frequency purchases do not make a reliable schedu
   assert.deepEqual(detect(series(['2026-01-01', '2026-02-01', '2026-03-01']), '2026-05-15'), []);
   const frequent = Array.from({ length: 42 }, (_, day) => addBillDays('2026-05-01', day));
   assert.deepEqual(detect(series(frequent), '2026-06-12'), []);
+});
+
+test('an unmatched estimate remains in a bounded review outside the calendar, even after detection expires', () => {
+  const history = series(['2027-01-15', '2027-02-15', '2027-03-15']);
+  const workspace = (today, rows = history, plans = []) => {
+    const bills = detect(rows, today);
+    return buildRecurringWorkspace({
+      accounts: REFERENCE.accounts, today, detected: bills,
+      overdueEstimates: detectOverdueEstimates(rows, REFERENCE, today, bills),
+      ledger: collectBillPayments(rows, REFERENCE, today), plans, overrides: [],
+    });
+  };
+  for (const today of ['2027-04-16', '2027-04-20', '2027-04-29']) {
+    const result = workspace(today);
+    assert.deepEqual(result.overdueEstimates.map(({ nextDate, estimatedAmountCents }) => [nextDate, estimatedAmountCents]),
+      [['2027-04-15', 1299]]);
+    assert.deepEqual(result.suggestions, []);
+    assert.deepEqual(result.overdue, []);
+    assert.deepEqual(result.totals, []);
+    assert.equal(result.events.length, 3);
+    assert.ok(result.events.every(({ status }) => status === 'posted'));
+  }
+  assert.deepEqual(workspace('2027-04-30').overdueEstimates, []);
+
+  const latePayment = transaction('2027-04-20');
+  assert.deepEqual(workspace('2027-04-20', [...history, latePayment]).overdueEstimates, []);
+  for (const change of [{ is_pending: true }, { amount_cents: 1299 }, { currency: 'CAD' }]) {
+    assert.equal(workspace('2027-04-20', [...history, { ...latePayment, ...change }]).overdueEstimates.length, 1);
+  }
+
+  const schedule = { id: 'tracked', name: 'Hearth', account_id: 'checking', currency: 'USD', cadence: 'monthly',
+    amount_cents: 1299, anchor_date: '2027-04-15', state: 'tracked', evidence_ids: [history[0].id] };
+  assert.deepEqual(workspace('2027-04-20', history, [schedule]).overdue.map(({ bill }) => bill.id), ['tracked']);
+  assert.deepEqual(workspace('2027-04-20', history, [schedule]).overdueEstimates, []);
+  assert.deepEqual(workspace('2027-04-20', history, [{ ...schedule, account_id: null, evidence_ids: [] }]).overdueEstimates, []);
+  assert.deepEqual(workspace('2027-04-20', history, [{ ...schedule, state: 'dismissed' }]).overdueEstimates, []);
 });
 
 test('calendar arithmetic is stable across a leap day and DST boundary', () => {
