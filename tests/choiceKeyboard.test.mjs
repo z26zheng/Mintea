@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activateChoiceWithSpace, moveInlineRadio, movePickerFocus, movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
+import { activateChoiceWithSpace, enterPickerResults, moveInlineRadio, movePickerFocus, movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 
 function fixture(...roles) {
   const ownerDocument = {};
@@ -22,6 +22,36 @@ function fixture(...roles) {
   }
   return { items, actions, key };
 }
+
+test('search arrows enter available picker choices without applying them or changing text input keys', () => {
+  for (const role of ['radio', 'button']) {
+    const { items, key, actions } = fixture(role, role, role, role);
+    items[0].disabled = items[3].disabled = true;
+    const input = { tagName: 'INPUT', closest: () => null };
+    const search = (name, props) => key(name, { target: input, ...props });
+    for (const [name, index] of [['ArrowDown', 1], ['ArrowUp', 2]]) {
+      const event = search(name);
+      enterPickerResults(event);
+      assert.equal(event.defaultPrevented, true);
+      assert.deepEqual(actions.splice(0), [['focus', index]]);
+    }
+    for (const event of [
+      ...['ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End', ' ', 'Enter', 'Escape'].map((name) => search(name)),
+      ...['altKey', 'metaKey', 'shiftKey', 'ctrlKey', 'isComposing'].map((flag) => search('ArrowDown', { nativeEvent: { [flag]: true } })),
+      key('ArrowUp'), search('ArrowDown', { defaultPrevented: true }),
+      search('ArrowDown', { target: { tagName: 'INPUT', closest: () => ({}) } }),
+    ]) {
+      const prevented = event.defaultPrevented;
+      enterPickerResults(event);
+      assert.equal(event.defaultPrevented, prevented);
+    }
+    items[1].disabled = items[2].disabled = true;
+    const empty = search('ArrowDown');
+    enterPickerResults(empty);
+    assert.equal(empty.defaultPrevented, false);
+    assert.deepEqual(actions, []);
+  }
+});
 
 test('Space activates a focused custom choice once and prevents scrolling during repeat', () => {
   for (const role of ['checkbox', 'radio', 'switch']) {

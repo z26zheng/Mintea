@@ -21,7 +21,7 @@ import {
 } from "@mintea/core";
 
 import { useBreakpoint } from "../lib/breakpoints";
-import { movePickerRadioFocus } from "../lib/choiceKeyboard";
+import { enterPickerResults, movePickerRadioFocus } from "../lib/choiceKeyboard";
 import { useTheme } from "../lib/theme";
 import { PickerBackdrop, PickerModal, usePickerReturnFocus } from "./PickerModal";
 import { DecorativeIcon, IconBadge, Money } from "./ui";
@@ -70,7 +70,7 @@ export function AccountPicker({
     if (!term) return accounts;
 
     return accounts.filter((account) =>
-      [account.name, lastFour(account.mask), TYPE_LABELS[account.type]]
+      [account.name, lastFour(account.mask), TYPE_LABELS[account.type], reportCurrencyCode(account.currency)]
         .filter(Boolean)
         .some((value) => value!.toLowerCase().includes(term)),
     );
@@ -102,6 +102,7 @@ export function AccountPicker({
 
         <View
           accessibilityViewIsModal
+          {...(web ? { onKeyDownCapture: enterPickerResults } : {})}
           onLayout={({ nativeEvent }) => setPanelWidth(nativeEvent.layout.width)}
           className={`w-full overflow-hidden bg-ink-50 dark:bg-ink-950 ${
             isWide
@@ -182,7 +183,7 @@ export function AccountPicker({
                   No matching accounts
                 </Text>
                 <Text className="mt-1 text-center text-sm text-ink-500 dark:text-ink-400">
-                  Try another name, type, or last four digits.
+                  Try a name, type, currency or last four digits.
                 </Text>
               </View>
             }

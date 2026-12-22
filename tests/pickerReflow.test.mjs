@@ -29,7 +29,12 @@ function renderer(file, { os, width = 320, fontScale = 1 } = {}) {
     },
     'react/jsx-runtime': { jsx: makeNode, jsxs: makeNode },
     'react-native': { Platform: { OS: os }, FlatList: 'FlatList', Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput' },
-    '@mintea/core': { accountDisplayBalance, formatMoney, MANUAL_ACCOUNT_CURRENCIES, reportCurrencyCode },
+    '@expo/vector-icons/Ionicons': { default: 'Icon' },
+    '@tanstack/react-query': { useQuery: () => ({ data: [{ id: 'food', name: 'Food', categories: [{ id: 'cafes', name: 'Cafes' }] }] }) },
+    '../lib/auth': { useClient: () => ({}) },
+    './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
+    './DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
+    '@mintea/core': { accountDisplayBalance, formatMoney, MANUAL_ACCOUNT_CURRENCIES, reportCurrencyCode, categoryTreeQuery: () => ({}) },
     '../lib/breakpoints': { useBreakpoint: () => ({ width, fontScale, isWide: width >= 768 }) },
     '../lib/choiceKeyboard': choiceKeyboard,
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -102,11 +107,16 @@ test('account options keep distinguishing digits and precise foreign balances at
     assert.equal(find(cardRow, 'Money').cents, Math.abs(card.current_balance_cents));
     assert.equal(cashRow.props.tabIndex, os === 'web' ? 0 : undefined);
     assert.equal(list.onKeyDown, os === 'web' ? choiceKeyboard.movePickerRadioFocus : undefined);
+    assert.equal(find(tree, 'View', (p) => p.accessibilityViewIsModal).onKeyDownCapture,
+      os === 'web' ? choiceKeyboard.enterPickerResults : undefined);
     assert.match(find(tree, 'Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Close account picker').className, /h-12 w-12/);
     find(tree, 'TextInput').onChangeText('7310');
     assert.deepEqual(find(render(), 'FlatList').data, []);
     find(render(), 'TextInput').onChangeText('9244');
     assert.deepEqual(find(render(), 'FlatList').data, [asset]);
+    find(render(), 'TextInput').onChangeText('eur');
+    assert.deepEqual(find(render(), 'FlatList').data, [card]);
+    find(render(), 'TextInput').onChangeText('');
     cashRow.props.onPress();
     assert.deepEqual(calls, ['cash', 'close']);
   }
@@ -134,6 +144,7 @@ test('currency choices give the code a flexible row and preserve selected, keybo
     const choices = renderer('ManualCurrencyPicker', { os, fontScale: 2 });
     const tree = choices.render('CurrencyList', { value: 'CAD', household: 'USD', onSelect: list.onSelect });
     const group = find(tree, 'View', ({ role }) => role === 'group');
+    assert.equal(tree.props.onKeyDownCapture, os === 'web' ? choiceKeyboard.enterPickerResults : undefined);
     assert.equal(group.onKeyDown, os === 'web' ? choiceKeyboard.movePickerFocus : undefined);
     const cad = nodes(tree).find(({ props }) => props.accessibilityLabel?.startsWith('CAD,'));
     const usd = nodes(tree).find(({ props }) => props.accessibilityLabel?.startsWith('USD,'));
@@ -149,5 +160,29 @@ test('currency choices give the code a flexible row and preserve selected, keybo
     usd.props.onPress();
     assert.deepEqual(selected, ['USD']);
     assert.deepEqual(view.focus, ['trigger']);
+  }
+});
+
+test('category and statement searches share web keyboard navigation and skip ambiguous sources', () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const web = os === 'web';
+    const category = renderer('CategoryPicker', { os }).render('CategoryPicker', { visible: true });
+    const results = find(category, 'FlatList');
+    assert.equal(find(category, 'View', (p) => p.accessibilityViewIsModal).onKeyDownCapture,
+      web ? choiceKeyboard.enterPickerResults : undefined);
+    assert.equal(results.onKeyDown, web ? choiceKeyboard.movePickerRadioFocus : undefined);
+    assert.equal(find(results.renderItem({ item: results.data[0] }), 'Pressable').tabIndex, web ? 0 : undefined);
+    const groups = Array.from({ length: 13 }, (_, i) => ({
+      label: 'Account ' + i, value: 'Account ' + i, count: 1, ambiguous: i === 0,
+    }));
+    const source = renderer('CsvSourceAccountPicker', { os }).render('CsvSourceAccountPicker', { groups });
+    assert.ok(find(source, 'Field'));
+    assert.equal(find(source, 'View').onKeyDownCapture, web ? choiceKeyboard.enterPickerResults : undefined);
+    assert.equal(find(source, 'View', (p) => p.role === 'radiogroup').onKeyDown, web ? choiceKeyboard.movePickerRadioFocus : undefined);
+    const radios = nodes(source).filter((n) => n.props.accessibilityRole === 'radio');
+    assert.equal(radios.length, 12);
+    assert.equal(radios[0].props.disabled, true);
+    assert.equal(radios[0].props.tabIndex, undefined);
+    assert.equal(radios[1].props.tabIndex, web ? 0 : undefined);
   }
 });

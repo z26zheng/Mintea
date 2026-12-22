@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { MANUAL_ACCOUNT_CURRENCIES } from '@mintea/core';
 
-import { movePickerFocus } from '../lib/choiceKeyboard';
+import { enterPickerResults, movePickerFocus } from '../lib/choiceKeyboard';
 import { useTheme } from '../lib/theme';
 import { useInlineFocus } from '../lib/useInlineFocus';
 import { DecorativeIcon, Field } from './ui';
@@ -89,7 +89,8 @@ export function CurrencyList({
   const text = search.trim().toLowerCase();
   const matches = options.filter(({ code, name }) => `${code} ${name}`.toLowerCase().includes(text));
   return (
-    <View className="gap-1 rounded-2xl bg-ink-50 p-2 dark:bg-ink-950">
+    <View className="gap-1 rounded-2xl bg-ink-50 p-2 dark:bg-ink-950"
+      {...(Platform.OS === 'web' ? { onKeyDownCapture: enterPickerResults } : {})}>
       <Field autoFocus={Platform.OS === 'web'} accessibilityLabel="Search currencies" placeholder="Search by name or code"
         value={search} onChangeText={(input) => { setSearch(input); setLimit(6); }} autoCorrect={false}
         autoCapitalize="none" editable={!disabled} blurOnSubmit={false} submitBehavior="submit"

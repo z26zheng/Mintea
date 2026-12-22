@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import type { CsvSourceAccount } from '@mintea/core';
 
+import { enterPickerResults, movePickerRadioFocus } from '../lib/choiceKeyboard';
 import { DialogFocusReturn } from './DialogFocusReturn';
 import { LedgerActionDialog } from './LedgerActionDialog';
 import { Button, Field } from './ui';
@@ -40,24 +41,28 @@ export function CsvSourceAccountPicker({ groups, selected, onSelect, onClose }: 
   return (
     <LedgerActionDialog title="Choose a source account" onClose={onClose}>
       <DialogFocusReturn />
-      {groups.length > PAGE_SIZE ? <Field label="Find a source account" value={query}
-        onChangeText={(value) => { setQuery(value); setPage(0); }} /> : null}
-      <View role="radiogroup" accessibilityLabel="Source accounts in the CSV" className="gap-2">
-        {matches.slice(start, start + PAGE_SIZE).map(({ group, label, index }) => (
-          <Pressable key={index} accessibilityRole="radio" aria-checked={selected === group.value}
-            accessibilityState={{ checked: selected === group.value, disabled: group.ambiguous }}
-            disabled={group.ambiguous} onPress={() => onSelect(group)}
-            className="min-h-12 justify-center gap-0.5 rounded-lg border border-ink-200 px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700">
-            <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50" numberOfLines={2}>{label}</Text>
-            <Text className="text-sm text-ink-600 dark:text-ink-300">
-              {group.count.toLocaleString()} {group.count === 1 ? 'row' : 'rows'} · Source {index + 1}
-              {selected === group.value ? ' · Selected' : ''}
-            </Text>
-            {group.ambiguous ? <Text className="text-sm text-ink-600 dark:text-ink-300">
-              This value combines different account details. Change the source column or split the CSV by account.
-            </Text> : null}
-          </Pressable>
-        ))}
+      <View className="gap-2" {...(Platform.OS === 'web' ? { onKeyDownCapture: enterPickerResults } : {})}>
+        {groups.length > PAGE_SIZE ? <Field label="Find a source account" value={query}
+          onChangeText={(value) => { setQuery(value); setPage(0); }} /> : null}
+        <View role="radiogroup" accessibilityLabel="Source accounts in the CSV" className="gap-2"
+          {...(Platform.OS === 'web' ? { onKeyDown: movePickerRadioFocus } : {})}>
+          {matches.slice(start, start + PAGE_SIZE).map(({ group, label, index }) => (
+            <Pressable key={index} accessibilityRole="radio" aria-checked={selected === group.value}
+              accessibilityState={{ checked: selected === group.value, disabled: group.ambiguous }}
+              tabIndex={Platform.OS === 'web' && !group.ambiguous ? 0 : undefined}
+              disabled={group.ambiguous} onPress={() => onSelect(group)}
+              className="min-h-12 justify-center gap-0.5 rounded-lg border border-ink-200 px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700">
+              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50" numberOfLines={2}>{label}</Text>
+              <Text className="text-sm text-ink-600 dark:text-ink-300">
+                {group.count.toLocaleString()} {group.count === 1 ? 'row' : 'rows'} · Source {index + 1}
+                {selected === group.value ? ' · Selected' : ''}
+              </Text>
+              {group.ambiguous ? <Text className="text-sm text-ink-600 dark:text-ink-300">
+                This value combines different account details. Change the source column or split the CSV by account.
+              </Text> : null}
+            </Pressable>
+          ))}
+        </View>
       </View>
       {matches.length === 0 ? <Text className="text-sm text-ink-600 dark:text-ink-300">No source accounts match.</Text> : null}
       {matches.length > PAGE_SIZE ? (

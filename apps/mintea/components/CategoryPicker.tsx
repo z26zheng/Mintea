@@ -18,6 +18,7 @@ import { categoryTreeQuery, type CategoryRow } from "@mintea/core";
 
 import { useClient } from "../lib/auth";
 import { useBreakpoint } from "../lib/breakpoints";
+import { enterPickerResults, movePickerRadioFocus } from "../lib/choiceKeyboard";
 import { useTheme } from "../lib/theme";
 import { ErrorNotice, IconBadge, Loading } from "./ui";
 import { PickerBackdrop, PickerModal, usePickerReturnFocus } from "./PickerModal";
@@ -91,6 +92,7 @@ export function CategoryPicker({
 
         <View
           accessibilityViewIsModal
+          {...(Platform.OS === "web" ? { onKeyDownCapture: enterPickerResults } : {})}
           className={`w-full overflow-hidden bg-ink-50 dark:bg-ink-950 ${
             isWide
               ? "max-h-[720px] max-w-xl rounded-3xl border border-ink-200 shadow-2xl dark:border-ink-800"
@@ -102,7 +104,7 @@ export function CategoryPicker({
               onPress={close}
               accessibilityRole="button"
               accessibilityLabel="Close category picker"
-              className="h-10 w-10 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700"
+              className="h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700"
             >
               <Ionicons name="close" size={20} color={colors.textMuted} />
             </Pressable>
@@ -121,7 +123,7 @@ export function CategoryPicker({
           </View>
 
           <View className="p-4 pb-3">
-            <View className="h-12 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white px-3 focus-within:border-mint-500 focus-within:ring-2 focus-within:ring-mint-500/20 dark:border-ink-700 dark:bg-ink-900">
+            <View className="min-h-12 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white px-3 focus-within:border-mint-500 focus-within:ring-2 focus-within:ring-mint-500/20 dark:border-ink-700 dark:bg-ink-900">
               <Ionicons name="search" size={18} color={colors.textMuted} />
               <TextInput
                 ref={searchInput}
@@ -133,7 +135,7 @@ export function CategoryPicker({
                 autoCorrect={false}
                 autoFocus={isWide && Platform.OS === "web"}
                 accessibilityLabel="Search categories"
-                className="min-w-0 flex-1 text-base text-ink-900 outline-none dark:text-ink-50"
+                className="min-h-11 min-w-0 flex-1 py-2 text-base text-ink-900 outline-none dark:text-ink-50"
               />
               {search ? (
                 <Pressable
@@ -143,7 +145,7 @@ export function CategoryPicker({
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Clear category search"
-                  className="h-9 w-9 items-center justify-center rounded-lg"
+                  className="h-12 w-12 shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
                 >
                   <Ionicons
                     name="close-circle"
@@ -167,6 +169,8 @@ export function CategoryPicker({
               keyExtractor={(group) => group.id}
               keyboardShouldPersistTaps="handled"
               accessibilityRole="radiogroup"
+              accessibilityLabel="Available categories"
+              {...(Platform.OS === "web" ? { onKeyDown: movePickerRadioFocus } : {})}
               contentContainerClassName="px-4 pb-8"
               ListEmptyComponent={
                 <View className="items-center px-6 py-12">
@@ -199,6 +203,7 @@ export function CategoryPicker({
                         accessibilityLabel={category.name}
                         accessibilityState={{ checked: active }}
                         aria-checked={active}
+                        tabIndex={Platform.OS === "web" ? 0 : undefined}
                         className={`mb-2 min-h-14 flex-row items-center gap-3 rounded-xl border px-3 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
                           active
                             ? "border-mint-500 bg-mint-50 dark:bg-mint-950/50"
