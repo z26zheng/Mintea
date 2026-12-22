@@ -43,7 +43,8 @@ test('web promotion verifies the exact schema and all client endpoints without s
   for (const status of [404, 500, 503]) {
     assert.equal(await ready(env, async () => new Response(null, { status })), false);
   }
-  for (const prior of ['old', '20261222130000@' + revision, '20261222132000@' + revision, '20261222133000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+  for (const prior of ['old', '20261222130000@' + revision, '20261222132000@' + revision, '20261222133000@' + revision,
+    '20261222140000@' + revision, '20261222142000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -256,7 +257,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= '20261222140000' ? '20261222140000'
+        const expected = step >= '20261222142000' ? '20261222142000'
+          : step >= '20261222140000' ? '20261222140000'
           : step >= '20261222133000' ? '20261222133000'
           : step >= '20261222132000' ? '20261222132000'
           : step >= '20261222130000' ? '20261222130000'
