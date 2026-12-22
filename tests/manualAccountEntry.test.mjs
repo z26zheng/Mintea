@@ -502,29 +502,48 @@ test('the owner’s credit-limit field saves together with a balance and other v
   assert.equal(manualCardEditor('viewer', { is_manual: false, plaid_item_id: 'bank' }).render()(limit), undefined);
 });
 
-test('visibility switches announce their own writes and use the latest revision without enabling manual Save', async () => {
+test('web visibility switches stay focusable and announce their own writes while every write is locked', async () => {
   const editor = manualCardEditor('viewer', {}, 'web');
   let find = editor.render();
+  const element = (type, props) => ({ type, props });
+  const { Switch } = load('components/Switch.web.tsx', { 'react/jsx-runtime': { jsx: element, jsxs: element } });
+  const hide = 'Hide account from Accounts';
+  const netWorth = 'Include account in net worth';
+  const group = 'Automatically saved account settings';
+  const input = (label) => Switch(find(label)).props.children[0];
+  const change = (label, checked) => input(label).props.onChange({ currentTarget: { checked } });
   assert.equal(find('These two switches save automatically.')['aria-live'], 'polite');
   assert.equal(find('ModalHeader').action.disabled, true);
-  const hide = find('Hide account from Accounts');
-  const netWorth = find('Include account in net worth');
-  hide.onValueChange(true);
-  netWorth.onValueChange(false);
+  change(hide, true);
+  change(netWorth, false);
   find = editor.render();
   assert.equal(find('Saving “Hide from Accounts”…').accessibilityLiveRegion, 'polite');
-  assert.equal(find('Hide account from Accounts').disabled, true);
-  assert.equal(find('Include account in net worth').disabled, true);
+  assert.equal(find(group)['aria-disabled'], true);
+  assert.equal(find(group)['aria-busy'], true);
   assert.equal(find('AccountVisibilityReview').disabled, true);
+  assert.equal(find('Name').editable, false);
+  assert.equal(find('Amount owed or credit (CAD)').editable, false);
+  assert.equal(find('ModalHeader').action.disabled, true);
+  for (const label of [hide, netWorth]) {
+    const { type, props } = input(label);
+    assert.equal(type, 'input');
+    assert.equal(props.role, 'switch');
+    assert.equal(props.disabled, false);
+  }
+  change(hide, true);
+  change(netWorth, false);
   assert.deepEqual(editor.switchWrites, [{ id: 'card', patch: { is_hidden: true }, expectedUpdatedAt: 'revision' }]);
 
   await editor.finishSwitch('hidden-revision');
   find = editor.render();
   assert.ok(find('Account hidden from Accounts.'));
-  assert.equal(find('Hide account from Accounts').value, true);
+  assert.equal(input(hide).props.disabled, false);
+  assert.equal(input(hide).props.checked, true);
+  assert.equal(find(group)['aria-disabled'], undefined);
+  assert.equal(find(group)['aria-busy'], undefined);
   assert.equal(find('ModalHeader').action.disabled, true);
   assert.equal(find('AccountVisibilityReview').expectedVersion, 'hidden-revision');
-  find('Include account in net worth').onValueChange(false);
+  change(netWorth, false);
   assert.equal(editor.render()('Account hidden from Accounts.'), undefined);
   await editor.finishSwitch('net-worth-revision');
   find = editor.render();
@@ -539,6 +558,21 @@ test('visibility switches announce their own writes and use the latest revision 
   find = editor.render();
   assert.equal(find('Excluded from net worth.'), undefined);
   assert.equal(find('ModalHeader').action.disabled, true);
+});
+
+test('iOS and Android visibility switches stay disabled during pending writes', async () => {
+  for (const platform of ['ios', 'android']) {
+    const editor = manualCardEditor('viewer', {}, platform);
+    editor.render()('Hide account from Accounts').onValueChange(true);
+    const find = editor.render();
+    assert.equal(find('Hide account from Accounts').disabled, true);
+    assert.equal(find('Include account in net worth').disabled, true);
+    assert.equal(find('AccountVisibilityReview').disabled, true);
+    find('Include account in net worth').onValueChange(false);
+    assert.equal(editor.switchWrites.length, 1);
+    await editor.finishSwitch('hidden-revision');
+    assert.equal(editor.render()('Hide account from Accounts').disabled, false);
+  }
 });
 
 test('the switch status rejects superseded results and offers recovery when the account revision changes', async () => {
@@ -556,13 +590,17 @@ test('the switch status rejects superseded results and offers recovery when the 
   find = editor.render();
   assert.equal(find(`Couldn’t save “Include in net worth”. ${failure}`)['aria-live'], 'polite');
   assert.equal(find('Include account in net worth').value, true);
-  assert.equal(find('Include account in net worth').disabled, true);
+  assert.equal(find('Include account in net worth').disabled, false);
+  assert.equal(find('Automatically saved account settings')['aria-disabled'], true);
+  find('Include account in net worth').onValueChange(false);
+  assert.equal(editor.switchWrites.length, 2);
   editor.refreshAccount({ updated_at: 'reloaded-revision' });
   find('Reload account').onPress();
   await Promise.resolve();
   find = editor.render();
   assert.ok(find('These two switches save automatically.'));
   assert.equal(find('Include account in net worth').disabled, false);
+  assert.equal(find('Automatically saved account settings')['aria-disabled'], undefined);
   find('Include account in net worth').onValueChange(false);
   assert.equal(editor.switchWrites.at(-1).expectedUpdatedAt, 'reloaded-revision');
   await editor.failSwitch('No connection.');

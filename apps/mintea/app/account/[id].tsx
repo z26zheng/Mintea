@@ -382,6 +382,12 @@ function AccountDetail({ id }: { id: string }) {
     account.institution?.status === 'revoked';
   const shortcutsLocked = settingsBusy || editing;
   const switchFailed = Boolean(switchChange && toggle.isError);
+  // Disabling a focused HTML checkbox blurs it. Keep both web switches in the
+  // tab order during their own write and conflict recovery. changeSwitch still
+  // rejects edits while the settings are locked.
+  const isWeb = Platform.OS === 'web';
+  const retainSwitchFocus = isWeb && (toggle.isPending || (switchFailed && reloadNeeded));
+  const switchesDisabled = shortcutsLocked && !retainSwitchFocus;
   let switchNotice = 'These two switches save automatically.';
   if (switchChange) {
     if (toggle.isPending) switchNotice = `Saving “${switchLabels[switchChange.field]}”…`;
@@ -579,35 +585,40 @@ function AccountDetail({ id }: { id: string }) {
             }
           />
           <Divider />
-          <SettingRow
-            label={switchLabels.is_hidden}
-            description={`${account.visibility === 'family' ? 'For everyone. ' : ''}Hide in lists, Bills${account.type === 'investment' ? ', Holdings' : ''} and forecasts. Reports keep the activity. Use Show hidden to find it.`}
-            right={
-              <Switch
-                accessibilityLabel="Hide account from Accounts"
-                disabled={shortcutsLocked}
-                value={account.is_hidden}
-                onValueChange={(value) => changeSwitch('is_hidden', value)}
-                trackColor={{ true: colors.accent }}
-              />
-            }
-          />
-          <Divider />
-          <SettingRow
-            label={switchLabels.include_in_net_worth}
-            description={account.visibility === 'family'
-              ? 'Counts for your Family even when hidden.'
-              : 'Counts this balance even when the account is hidden.'}
-            right={
-              <Switch
-                accessibilityLabel="Include account in net worth"
-                disabled={shortcutsLocked}
-                value={account.include_in_net_worth}
-                onValueChange={(value) => changeSwitch('include_in_net_worth', value)}
-                trackColor={{ true: colors.accent }}
-              />
-            }
-          />
+          <View role={isWeb ? 'group' : undefined}
+            accessibilityLabel={isWeb ? 'Automatically saved account settings' : undefined}
+            aria-disabled={retainSwitchFocus || undefined}
+            aria-busy={retainSwitchFocus ? toggle.isPending || refreshing : undefined}>
+            <SettingRow
+              label={switchLabels.is_hidden}
+              description={`${account.visibility === 'family' ? 'For everyone. ' : ''}Hide in lists, Bills${account.type === 'investment' ? ', Holdings' : ''} and forecasts. Reports keep the activity. Use Show hidden to find it.`}
+              right={
+                <Switch
+                  accessibilityLabel="Hide account from Accounts"
+                  disabled={switchesDisabled}
+                  value={account.is_hidden}
+                  onValueChange={(value) => changeSwitch('is_hidden', value)}
+                  trackColor={{ true: colors.accent }}
+                />
+              }
+            />
+            <Divider />
+            <SettingRow
+              label={switchLabels.include_in_net_worth}
+              description={account.visibility === 'family'
+                ? 'Counts for your Family even when hidden.'
+                : 'Counts this balance even when the account is hidden.'}
+              right={
+                <Switch
+                  accessibilityLabel="Include account in net worth"
+                  disabled={switchesDisabled}
+                  value={account.include_in_net_worth}
+                  onValueChange={(value) => changeSwitch('include_in_net_worth', value)}
+                  trackColor={{ true: colors.accent }}
+                />
+              }
+            />
+          </View>
           <View className="gap-1 px-4 pb-3">
             <Text accessibilityLiveRegion="polite" aria-live="polite" aria-atomic={true}
               className={`text-xs leading-5 ${switchFailed ? 'text-red-700 dark:text-red-300'
