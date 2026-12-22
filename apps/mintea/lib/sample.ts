@@ -123,15 +123,15 @@ export function sampleBillSummary(paid: readonly string[]) {
 
 /** Landing links carry only named fictional choices. No arbitrary amount, ID
  * or category supplied by the address bar becomes part of a sample statement. */
-export function sampleStoryLink(section: SampleStory, edits: SampleEdits): string {
-  let href = `/preview?section=${section}`;
-  if (edits.assignments[samplePurchase.id] === 'Groceries') href += '&basket=1';
+export function sampleStoryLink(section: SampleStory, edits: SampleEdits): `/preview?${string}` {
+  let query = `section=${section}`;
+  if (edits.assignments[samplePurchase.id] === 'Groceries') query += '&basket=1';
   const paid = sampleBills.filter(({ bill }) => edits.paid.includes(bill.id)).map(({ bill }) => bill.id);
-  if (paid.length) href += `&paid=${paid.join(',')}`;
+  if (paid.length) query += `&paid=${paid.join(',')}`;
   if (section === 'goal' || edits.monthlyCents !== sampleGoal.monthlyCents) {
-    href += `&monthly=${sampleContribution(String(edits.monthlyCents))}`;
+    query += `&monthly=${sampleContribution(String(edits.monthlyCents))}`;
   }
-  return href;
+  return `/preview?${query}`;
 }
 
 export function sampleStoryEdits({ section, monthly, basket, paid }: {
