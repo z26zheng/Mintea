@@ -1,6 +1,9 @@
 /**
  * Opt-in auth integration check using the real Supabase client and Mintea
  * provider. See CONTRIBUTING.md for the isolated fixture contract.
+ * Set MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1 to test signup confirmation instead.
+ * This mode requires email autoconfirm off, an empty SMTP capture queue, and
+ * the fixture's minimum SMTP frequency set to 1 second or less.
  */
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -205,7 +208,7 @@ async function run() {
     return data.session.user.id;
   }
 
-  async function consumeEmail() {
+  async function captureEmail() {
     for (let index = 0; index < 25; index++) {
       const response = await localFetch(mail);
       if (response.ok) {
@@ -213,15 +216,69 @@ async function run() {
         const verification = loopback(link);
         check(verification.origin === base && ['/verify', '/auth/v1/verify'].includes(verification.pathname),
           'The captured email must contain a verification URL on the isolated GoTrue origin.');
-        const result = await localFetch(verification);
-        check(result.status >= 300 && result.status < 400, 'GoTrue should verify the emailed link.');
-        const redirect = loopback(result.headers.get('Location'));
-        check(redirect.origin === base, 'GoTrue should return to the isolated origin.');
-        return redirect;
+        return verification;
       }
       await sleep(100);
     }
     throw new CheckFailure('The isolated SMTP capture did not return a verification email.');
+  }
+
+  async function verifyEmail(verification) {
+    const result = await localFetch(verification);
+    check(result.status >= 300 && result.status < 400, 'GoTrue should verify the emailed link.');
+    const redirect = loopback(result.headers.get('Location'));
+    check(redirect.origin === base, 'GoTrue should return to the isolated origin.');
+    return redirect;
+  }
+
+  async function verifyConfirmationResend() {
+    const user = fixtureUser();
+    const invite = randomBytes(32).toString('hex');
+    const original = createDevice();
+    const replacement = createDevice();
+    const mount = (device, href) => mountProvider({ ...device, storageKey, href, makeSdk, env });
+    const originalView = mount(original, `${base}/sign-in`);
+    const replacementView = mount(replacement, `${base}/auth/callback`);
+    const verifierKey = `${storageKey}-code-verifier`;
+    let callbackView;
+
+    try {
+      const signup = await untilState(originalView, (state) => !state.isLoading, 'The signup view should finish loading.');
+      const created = await signup.signUp(user.email, user.password, invite);
+      check(created.status === 'confirmation-required', 'GoTrue should require email confirmation for the fixture account.');
+      const originalLink = await captureEmail();
+      const resend = await untilState(replacementView, (state) => !state.isLoading, 'The replacement device should finish loading.');
+      check(!resend.session && !replacement.shared.has(verifierKey), 'The replacement device should start without a session or verifier.');
+
+      // Let the isolated fixture's one-second SMTP interval expire after signup.
+      await sleep(1100);
+      await resend.resendConfirmation(user.email, invite);
+      check(replacement.shared.has(verifierKey), 'The real SDK should store a verifier for the resend on the replacement device.');
+      const newLink = await captureEmail();
+      check(newLink.href !== originalLink.href, 'The SMTP sink should receive a different confirmation link after resend.');
+      const callback = await verifyEmail(newLink);
+      check(authFlow.webAuthCode(callback.href) && authFlow.readAuthReturn(callback.href).flow === 'signup',
+        'The replacement link should return a signup authorization code.');
+      replacementView.dispose();
+
+      callbackView = mount(replacement, callback.href);
+      const signedIn = await untilState(callbackView, (state) => state.queryViewer && state.authReturn?.outcome === 'success',
+        'The replacement device should sign in using the new confirmation link.');
+      check(signedIn.session.user.email === user.email && signedIn.authReturn.invite === invite,
+        'The callback should sign in the fixture user and preserve the family invitation.');
+      check(!callbackView.location.searchParams.has('code') && !replacement.shared.has(verifierKey),
+        'The callback should scrub the authorization code and consume the verifier.');
+      process.stdout.write('Passed local GoTrue confirmation resend, SMTP delivery, and fresh-device PKCE redemption.\n');
+    } finally {
+      originalView.dispose();
+      replacementView.dispose();
+      callbackView?.dispose();
+    }
+  }
+
+  if (process.env.MINTEA_LOCAL_AUTH_CONFIRM_RESEND === '1') {
+    await verifyConfirmationResend();
+    return;
   }
 
   const first = fixtureUser();
@@ -252,7 +309,7 @@ async function run() {
     try { await settings.requestPasswordReset(second.email); } catch { wrongEmailRejected = true; }
     check(wrongEmailRejected, 'Signed-in Settings should reject a reset request for another email.');
     await settings.requestPasswordReset(first.email);
-    const callback = await consumeEmail();
+    const callback = await verifyEmail(await captureEmail());
     check(authFlow.webAuthCode(callback.href) && authFlow.readAuthReturn(callback.href).attempt?.startsWith(authFlow.SIGNED_IN_RESET_PREFIX),
       'The real GoTrue return should preserve the provider’s signed-in reset attempt.');
     browser.dispose();
