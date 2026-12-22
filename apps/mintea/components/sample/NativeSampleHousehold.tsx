@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   AccessibilityInfo, Animated, BackHandler, Easing, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, useWindowDimensions, View,
 } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRoute, useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
@@ -15,6 +15,7 @@ import {
   sampleLimits, sampleRows, sampleSpending, sampleStoryEdits, sampleSummary, toggleSampleBill,
 } from '../../lib/sample';
 import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../../lib/sampleBudget';
+import { previewPanel, type PreviewPage } from '../../lib/samplePreviewNavigation';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
@@ -28,8 +29,7 @@ import { Button, Card, Field, Money } from '../ui';
 const pages = {
   overview: 'Sample household', budget: 'June budget', bills: 'Upcoming bills', goal: 'Savings goal',
   accounts: 'Account balances', activity: 'June activity', review: 'Review a transaction', report: 'June cash flow',
-};
-type Page = keyof typeof pages;
+} satisfies Record<PreviewPage, string>;
 type Icon = ComponentProps<typeof Ionicons>['name'];
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const title = 'text-base font-semibold text-ink-950 dark:text-ink-50';
@@ -157,7 +157,12 @@ function Task({ label, description, icon, onPress, expanded, value, stackValue }
 
 export function NativeSampleHousehold({ configured, signedIn }: { configured: boolean; signedIn: boolean }) {
   const router = useRouter();
-  const params = useLocalSearchParams<{ section?: string; monthly?: string; basket?: string; paid?: string; from?: string }>();
+  const { params: routeParams } = useRoute();
+  const { section, entry, limit, monthly, basket, paid: linkedPaid, from } = useLocalSearchParams<
+    Partial<Record<'section' | 'entry' | 'limit' | 'monthly' | 'basket' | 'paid' | 'from', string | string[]>>
+  >();
+  const { page: linkedPage, entry: linkedEntry, limit: linkedLimit } = previewPanel({ section, entry, limit });
+  const hasLinkParams = [section, entry, limit, basket, monthly, linkedPaid].some((value) => value !== undefined);
   const { width, fontScale } = useWindowDimensions();
   const { left, right } = useSafeAreaInsets();
   const { colors } = useTheme();
@@ -165,22 +170,49 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   const motion = useMotionAllowed();
   const split = readableWidth >= 660;
   const tight = readableWidth < 345;
-  const section = params.section;
-  const startedAtAuth = configured && (params.from === 'sign-in' || params.from === 'sign-up') ? params.from : null;
-  const [page, setPage] = useState<Page>(() => typeof section === 'string' && Object.hasOwn(pages, section) ? section as Page : 'overview');
-  const [edits, setEdits] = useState(() => sampleStoryEdits(params));
+  const [startedAtAuth] = useState(() => configured && (from === 'sign-in' || from === 'sign-up') ? from : null);
+  const [page, setPage] = useState(linkedPage);
+  const [edits, setEdits] = useState(() => sampleStoryEdits({ section, basket, monthly, paid: linkedPaid }));
   const { assignments, limits, paid, monthlyCents } = edits;
   const [preset, setPreset] = useState<RangePreset>(defaultSamplePeriod);
-  const [editing, edit] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
+  const [editing, edit] = useState(linkedLimit);
+  const [draftOverride, setDraft] = useState<string>();
   const [notice, setNotice] = useState('');
-  const [transactionId, select] = useState('1');
-  const [reviewFrom, setReviewFrom] = useState<Page>('overview');
+  const [transactionId, select] = useState(linkedEntry);
+  const [reviewFrom, setReviewFrom] = useState<PreviewPage>('overview');
   const scroll = useRef<ScrollView>(null);
   const heading = useRef<Text>(null);
   const accountsHeading = useRef<Text>(null);
   const accountsOffset = useRef(0);
   const [headingUpdate, setHeadingUpdate] = useState({ announcement: '' });
+  const lastRouteParams = useRef(routeParams);
+  const clearingLink = useRef(false);
+  useLayoutEffect(() => {
+    // A warm link can update the focused preview route without remounting it.
+    if (lastRouteParams.current === routeParams) return;
+    lastRouteParams.current = routeParams;
+    const wasClearing = clearingLink.current;
+    clearingLink.current = false;
+    if (wasClearing && !hasLinkParams) return;
+
+    const seed = sampleStoryEdits({ section, basket, monthly, paid: linkedPaid });
+    const useMonthly = (linkedPage === 'goal' || linkedPage === 'budget' || linkedPage === 'bills') && monthly === String(seed.monthlyCents);
+    setEdits((current) => ({
+      assignments: { ...current.assignments, ...seed.assignments },
+      limits: current.limits,
+      paid: seed.paid.length ? seed.paid : current.paid,
+      monthlyCents: useMonthly ? seed.monthlyCents : current.monthlyCents,
+    }));
+    if (editing !== linkedLimit) Keyboard.dismiss();
+    scroll.current?.scrollTo({ y: 0, animated: false });
+    setPage(linkedPage);
+    select(linkedEntry);
+    setReviewFrom('overview');
+    edit(linkedLimit);
+    setDraft(undefined);
+    setNotice('');
+    setHeadingUpdate({ announcement: '' });
+  }, [basket, editing, hasLinkParams, linkedEntry, linkedLimit, linkedPage, linkedPaid, monthly, routeParams, section]);
   useEffect(() => {
     if (!heading.current) return;
     AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
@@ -209,18 +241,20 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   }, [billResult]);
   const reportScale = Math.max(report.incomeCents, Math.abs(report.spendingCents), 1);
   const selected = rows.find(({ id }) => id === transactionId) ?? rows[0]!;
+  const draft = draftOverride ?? (selectedPlan ? formatBudgetAmount(selectedPlan.plannedCents) : '');
   const entered = parseBudgetAmount(decimalFormAmount(draft) ?? '');
   const validLimit = entered !== null && entered <= 1_000_000;
   const changed = Object.keys(assignments).length > 0 || Object.keys(limits).length > 0 || paid.length > 0 || monthlyCents !== sampleGoal.monthlyCents;
   const chart = useSamplePeriod(preset);
 
-  const go = useCallback((next: Page, message = '') => {
+  const go = useCallback((next: PreviewPage, message = '') => {
     if (next !== page || message || editing) {
       setHeadingUpdate({ announcement: message });
       scroll.current?.scrollTo({ y: 0, animated: false });
     }
     Keyboard.dismiss();
     edit(null);
+    setDraft(undefined);
     setPage(next);
     setNotice(message);
   }, [page, editing]);
@@ -234,9 +268,9 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
     return () => listener.remove();
   }, [go, page, previous]));
 
-  function editLimit(category: string, amount: number) {
+  function editLimit(category: string) {
     setNotice('');
-    setDraft(formatBudgetAmount(amount));
+    setDraft(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
     edit(category);
   }
@@ -281,8 +315,9 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
 
   function reset() {
     setEdits(createSampleEdits());
-    if (params.section || params.basket || params.monthly || params.paid) {
-      router.setParams({ section: undefined, basket: undefined, monthly: undefined, paid: undefined });
+    if (hasLinkParams) {
+      clearingLink.current = true;
+      router.setParams({ section: undefined, entry: undefined, limit: undefined, basket: undefined, monthly: undefined, paid: undefined });
     }
     setPreset(defaultSamplePeriod);
     select('1');
@@ -311,7 +346,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView ref={scroll} key={selectedPlan ? 'editor' : 'browse'} className="flex-1" contentContainerClassName="pb-6" contentInsetAdjustmentBehavior="never"
+        <ScrollView ref={scroll} key={selectedPlan?.category ?? 'browse'} className="flex-1" contentContainerClassName="pb-6" contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
           <View className={`w-full self-center gap-3.5 px-4 pt-1 ${split && page === 'overview' ? 'max-w-[1080px] sm:px-7' : 'max-w-[690px]'}`}>
             <View className="flex-row flex-wrap items-center justify-between gap-2">
@@ -481,7 +516,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
                   <Task label={category} icon={categoryIcons[category] ?? 'pricetag-outline'}
                     description={sampleSpentAgainstLimit(spentCents, plannedCents) + (spentCents > plannedCents
                       ? ` · ${formatMoney(spentCents - plannedCents)} over limit` : '')}
-                    onPress={() => editLimit(category, plannedCents)} />
+                    onPress={() => editLimit(category)} />
                   <View className="mx-2 mb-1.5">
                     <Progress ratio={budgetProgress(plannedCents, spentCents).spentShare ?? 0} />
                   </View>

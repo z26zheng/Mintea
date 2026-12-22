@@ -72,6 +72,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     },
     'expo-router': {
       useFocusEffect: empty, useLocalSearchParams: () => params,
+      useRoute: () => ({ params }),
       Link: ({ href, dismissTo, asChild, children }) => {
         links.push({ href, dismissTo, asChild });
         return children;
@@ -79,7 +80,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       Redirect: ({ href }) => { calls.push(['redirect', href]); return null; },
       useRouter: () => ({ canGoBack: () => canGoBack, back: () => calls.push(['back']), push: (href) => calls.push(['push', href]),
         replace: (href) => calls.push(['replace', href]), dismissTo: (href) => calls.push(['dismissTo', href]),
-        setParams: (next) => calls.push(['setParams', next]) }),
+        setParams: (next) => { calls.push(['setParams', next]); params = { ...params, ...next }; } }),
     },
     'react-native': {
       useWindowDimensions: () => ({ width, height, fontScale }), Platform: { OS: platform }, Image: (props) => { images.push(props); return null; },
@@ -168,6 +169,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   if (path === 'components/sample/NativeSampleHousehold.tsx') {
     module['../../lib/sampleBudget'] = load('lib/sampleBudget.ts');
+    module['../../lib/samplePreviewNavigation'] = load('lib/samplePreviewNavigation.ts', { './sample': sample });
     const billCalendar = load('components/BillCalendar.tsx', {
       ...module, './billCalendarView': billCalendarView, './ui': module['../ui'], '../lib/theme': module['../../lib/theme'],
     });
@@ -178,6 +180,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const exports = load(path);
   return {
     actions, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls,
+    receiveLink(next) { params = next; this.render(); return this.render(); },
     setReduceMotion(reduced) { motionListener(reduced); },
     render() {
       cursor = 0;
@@ -644,7 +647,65 @@ test('resetting a native sample clears the deep-linked choices and preserves its
   screen.render();
   screen.actions.get('Reset sample').onPress();
   assert.match(screen.render(), /Back to sign in.*Sample restored/);
-  assert.deepEqual(screen.calls, [['setParams', { section: undefined, basket: undefined, monthly: undefined, paid: undefined }]]);
+  assert.match(screen.render(), /Back to sign in.*Sample restored/);
+  assert.deepEqual(screen.calls, [['setParams', { section: undefined, entry: undefined, limit: undefined, basket: undefined, monthly: undefined, paid: undefined }]]);
+});
+
+test('native preview links open the requested transaction or category editor immediately', () => {
+  const transaction = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'review', entry: '2' } });
+  assert.match(transaction.render(), /Review a transaction.*Maple Coffee.*\$6\.25.*Current category · Dining/);
+  assert.doesNotMatch(transaction.render(), /Cove Market/);
+
+  const limit = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'budget', limit: 'Groceries', basket: '1' } });
+  assert.match(limit.render(), /Edit June limit.*\$429\.58 of \$550\.00/);
+  assert.equal(limit.fields.get('Groceries limit (USD)').value, '550.00');
+  limit.actions.get('Back to June budget').onPress();
+  assert.match(limit.render(), /June budget.*Category limits/);
+});
+
+test('warm native preview links replace the panel and its draft while keeping the sample visit and its origin', () => {
+  const screen = view('components/sample/NativeSampleHousehold.tsx', { params: { from: 'sign-up' } });
+  screen.render();
+  assert.match(screen.receiveLink({ section: 'budget', limit: 'Groceries', basket: '1' }), /Edit June limit/);
+  screen.fields.get('Groceries limit (USD)').onChangeText('600');
+  screen.render();
+  screen.actions.get('Apply limit').onPress();
+  screen.render();
+  assert.match(screen.receiveLink({ section: 'budget', limit: 'Groceries' }), /\$429\.58 of \$600\.00/);
+  assert.equal(screen.fields.get('Groceries limit (USD)').value, '600.00');
+  screen.fields.get('Groceries limit (USD)').onChangeText('999');
+  assert.match(screen.receiveLink({ section: 'budget', limit: 'Dining' }), /Edit June limit/);
+  assert.equal(screen.fields.has('Groceries limit (USD)'), false);
+  assert.equal(screen.fields.get('Dining limit (USD)').value, '240.00');
+  assert.match(screen.receiveLink({ section: 'review', entry: '2' }), /Review a transaction.*Maple Coffee/);
+  assert.match(screen.receiveLink({ section: 'review', entry: '4' }), /Review a transaction.*Northstar Studio.*counts toward June income/);
+  screen.actions.get('Back to Sample household').onPress();
+  assert.match(screen.render(), /Back to account setup/);
+  assert.match(screen.receiveLink({ section: 'review', entry: '4' }), /Review a transaction.*Northstar Studio/);
+  screen.actions.get('Back to Sample household').onPress();
+  screen.render();
+  screen.actions.get('Reset sample').onPress();
+  screen.render();
+  assert.match(screen.render(), /Back to account setup.*Sample restored.*Categorize a purchase/);
+  assert.deepEqual(screen.calls, [['setParams', { section: undefined, entry: undefined, limit: undefined, basket: undefined, monthly: undefined, paid: undefined }]]);
+});
+
+test('invalid or repeated native preview parameters use the same defaults as the web preview', () => {
+  const screen = view('components/sample/NativeSampleHousehold.tsx', {
+    params: { section: ['review', 'budget'], entry: '2', from: ['sign-in', 'sign-up'] },
+  });
+  assert.match(screen.render(), /Exit sample.*Sample household/);
+  for (const entry of ['invalid', ['2', '4']]) {
+    assert.match(screen.receiveLink({ section: 'review', entry }), /Review a transaction.*Cove Market/);
+  }
+  for (const limit of ['invalid', ['Dining', 'Groceries']]) {
+    assert.match(screen.receiveLink({ section: 'budget', limit }), /June budget.*Category limits/);
+    assert.equal(screen.fields.size, 0);
+  }
+  const goal = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'goal', monthly: ['20000', '40000'] } });
+  assert.match(goal.render(), /4 months at this pace/);
+  assert.match(goal.receiveLink({ section: 'goal', monthly: '80000' }), /2 months at this pace/);
+  assert.match(goal.receiveLink({ section: 'goal', monthly: ['20000', '40000'] }), /2 months at this pace/);
 });
 
 test('native category review previews a refund against the current limits, without counting it twice or changing cash flow', () => {

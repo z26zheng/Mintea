@@ -28,6 +28,8 @@ test('native launch routing keeps auth callbacks and ordinary links intact while
     'mintea://family/accept?token=example',
     'mintea://transactions?q=coffee',
     'mintea://account/example',
+    'mintea://preview?section=review&entry=2',
+    'mintea:///preview?section=budget&limit=Groceries',
   ]) {
     cachedLaunchUrl = url;
     assert.equal(route(url), url);
