@@ -4,6 +4,7 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { buildImportRows, detectColumns, parseTransactionCsvFile } from '../packages/core/src/domain/csvImport.ts';
 import { prepareCsvImport } from '../packages/core/src/db/import.ts';
+import { release } from '../scripts/verify-production-readiness.mjs';
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
 const overlapMigrations = [
@@ -38,7 +39,7 @@ async function withDb(run, { staged = false } = {}) {
       $$;
     `);
     for (const file of (await readdir(dir)).filter((path) => path.endsWith('.sql')).sort()) {
-      if (staged && (overlapMigrations.includes(file) || file === activeHouseholdMigration)) continue;
+      if (staged && (overlapMigrations.includes(file) || file >= activeHouseholdMigration)) continue;
       let sql = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -202,7 +203,7 @@ test('reviewed category imports reject stale destination and category scope, nam
   await assert.rejects(applyV4(db, [{ line: 3, ...choice }]), /Verify your authenticator/);
   await db.exec('reset role');
   assert.equal((await db.query('select count(*)::int as count from transactions')).rows[0].count, 7);
-  assert.equal((await db.query('select mintea_release_version() as version')).rows[0].version, '20261221052000');
+  assert.equal((await db.query('select mintea_release_version() as version')).rows[0].version, release);
 }));
 
 test('every CSV import RPC rejects a stale active household even when the destination is still readable', () => withDb(async (db) => {
@@ -510,6 +511,7 @@ test('upgrading a populated account can review an expired-hold import after a la
       where original_description = 'Hardware store' and plaid_transaction_id is null;
   `);
   for (const file of [...overlapMigrations, activeHouseholdMigration]) await db.exec(await readFile(new URL(file, dir), 'utf8'));
+  assert.equal((await db.query('select mintea_release_version() as version')).rows[0].version, '20261221052000');
 
   await db.query('select * from public.apply_plaid_transaction_sync($1, $2, $3, $4, $5, $6, $7, $8)',
     [item, household, null, 'late-posting-cursor', new Date().toISOString(), '[]', JSON.stringify([{

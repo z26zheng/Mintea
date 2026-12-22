@@ -33,7 +33,7 @@ import { BalanceSnapshotValue } from '../../components/accounts/BalanceSnapshotV
 import { BillDateInput } from '../../components/BillDateInput';
 import { CsvNumberFormat } from '../../components/CsvNumberFormat';
 import { RequireAuth } from '../../components/RequireAuth';
-import { Button, Card, EmptyState, ErrorNotice, Field, Loading, ModalHeader, Money, Screen } from '../../components/ui';
+import { Button, Card, EmptyState, ErrorNotice, Field, Loading, ModalHeader, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { focusReturnedControl, type FocusTargets } from '../../lib/modalRouteFocus';
@@ -47,6 +47,11 @@ const PAGE_SIZE = 20;
 
 type Editor = { date: string; amount: string; original?: BalanceSnapshot };
 type PendingFile = { file: PickedCsvFile; sample: CsvNumberChoice; format?: CsvAmountFormat };
+
+function originalInput(original: BalanceSnapshot, account: AccountRow) {
+  return original.currency && original.currency !== account.currency
+    ? '' : manualAccountAmountInput(original.balanceCents, account.is_asset);
+}
 
 function AccountHistoryScreen() {
   const { id, add } = useLocalSearchParams<{ id?: string; add?: string }>();
@@ -89,7 +94,8 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
     profile.data.id === viewerId && profile.data.household_id === account.household_id ? profile.data.timezone : undefined;
   const householdDay = useReportingDate(timezone ?? 'UTC');
   const today = timezone ? householdDay : '';
-  const canManage = account.owner_user_id === viewerId && account.is_manual && !account.plaid_item_id
+  const canManage = account.owner_user_id === viewerId && account.is_manual && !account.plaid_item_id && !account.plaid_account_id
+    && !account.is_hidden && !account.merged_into_account_id && !account.deleted_at
     && account.type !== 'real_estate' && isManualAccountCurrency(account.currency);
   const direction = account.is_asset ? 1 : -1;
   const balanceLabel = account.is_asset ? 'Balance' : 'Amount owed';
@@ -108,9 +114,10 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   const snapshots = history.data ?? [];
   const { from, to } = useLocalSearchParams<{ from?: string; to?: string }>();
   const entered = editor ? parseManualAccountAmount(normalizeOpeningBalance(editor.amount)) : null;
-  const unchanged = !!editor?.original && entered === editor.original.balanceCents * direction;
+  const currencyChange = !!editor?.original && editor.original.currency !== account.currency;
+  const unchanged = !!editor?.original && !currencyChange && entered === editor.original.balanceCents * direction;
   const sameDate = editor && !editor.original ? snapshots.find((row) => row.date === editor.date) : undefined;
-  const unchangedNew = !!sameDate && entered === sameDate.balanceCents * direction;
+  const unchangedNew = !!sameDate && sameDate.currency === account.currency && entered === sameDate.balanceCents * direction;
 
   const canEdit = canManage && Boolean(today) && history.isSuccess && !history.isPaused && !history.isFetching;
   const csvContext = useRef({ today, canEdit, snapshots });
@@ -135,11 +142,11 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   const busy = save.isPending || readingFile || reloading;
   const exit = useDraftExit({
     dirty: Boolean(preview || pendingFile || (editor && (editor.original
-      ? !unchanged
+      ? editor.amount !== originalInput(editor.original, account) && !unchanged
       : editor.date || editor.amount))),
     busy, dismiss,
     message: preview || pendingFile ? 'The file preview will close. No balances will be imported.' : 'Your unsaved snapshot will be cleared.',
-    onSave: editor && canEdit ? saveEntry : undefined,
+    onSave: editor && canEdit && !currencyChange ? saveEntry : undefined,
   });
 
   useEffect(() => {
@@ -166,7 +173,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
     setStatus(null);
     save.reset();
     setEditor(original ? {
-      original, date: original.date, amount: manualAccountAmountInput(original.balanceCents, account.is_asset),
+      original, date: original.date, amount: originalInput(original, account),
     } : { date: '', amount: '' });
     revealEditor.current = true;
     requestAnimationFrame(() => {
@@ -195,6 +202,10 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
       return;
     }
     const expected = editor.original ?? snapshots.find((row) => row.date === editor.date);
+    if (expected && !Number.isSafeInteger(expected.balanceCents)) {
+      setEditorError('The saved balance is outside the range supported for corrections.');
+      return;
+    }
     if (expected && !editor.original) {
       page.request('replacement');
       setEditor({ ...editor, original: expected });
@@ -205,7 +216,9 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
     saveChanges([{
       date: editor.date,
       balanceCents: manualAccountContribution(amount, account.is_asset),
+      currency: account.currency,
       expectedBalanceCents: expected?.balanceCents ?? null,
+      expectedCurrency: expected?.currency ?? null,
     }]);
   }
 
@@ -319,7 +332,12 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
                           onSubmitEditing={() => amountInput.current?.focus()} value={editor.date} today={today} min="1900-01-01"
                           max={addBillDays(today, -1)} editable={!busy}
                           onChange={(date) => { if (!busy) { setEditorError(null); setEditor({ ...editor, date }); } }} /> : null}
-                    {editor.original ? <Money cents={editor.original.balanceCents * direction} currency={account.currency} size="sm" /> : null}
+                    {editor.original ? <BalanceSnapshotValue row={editor.original} isAsset={account.is_asset} /> : null}
+                    {currencyChange ? (
+                      <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                        Check your statement before confirming this amount in {account.currency}. Mintea will update the saved currency without converting the amount.
+                      </Text>
+                    ) : null}
                     <Field ref={amountInput} selectTextOnFocus={!!editor.original} label={balanceLabel + ' (' + account.currency + ')'}
                       onSubmitEditing={editor.original ? undefined : saveEntry} submitBehavior="submit" returnKeyType="done" value={editor.amount}
                       onChangeText={(amount) => { setEditorError(null); setEditor({ ...editor, amount }); }} placeholder="0.00"
@@ -329,8 +347,8 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
                     </Text>
                     {editorError ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">{editorError}</Text> : null}
                     {unchangedNew ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">This balance is already recorded for that date.</Text> : null}
-                    <Button label={editor.original ? 'Save correction' : sameDate ? 'Review correction' : 'Save snapshot'}
-                      onPress={saveEntry} loading={save.isPending} disabled={!canEdit || busy || unchanged || unchangedNew} />
+                    <Button label={currencyChange ? 'Confirm balance in ' + account.currency : editor.original ? 'Save correction' : sameDate ? 'Review correction' : 'Save snapshot'}
+                      onPress={saveEntry} loading={save.isPending} disabled={!canEdit || busy || unchanged || unchangedNew || (currencyChange && entered === null)} />
                     <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => exit.confirmReset(() => { setEditor(null); save.reset(); })} />
                   </View>
                 ) : pendingFile ? (

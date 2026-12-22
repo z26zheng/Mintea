@@ -10,7 +10,7 @@ export const accountBalanceHistoryKey = ['account-balance-history'] as const;
 export function accountBalanceHistoryQuery(
   client: MinteaClient,
   viewerId: string,
-  account: Pick<AccountRow, 'id' | 'household_id' | 'updated_at'> & Partial<Pick<AccountRow, 'type'>>,
+  account: Pick<AccountRow, 'id' | 'household_id' | 'updated_at'> & Partial<Pick<AccountRow, 'type' | 'is_manual'>>,
   investmentCurrency?: string,
 ) {
   return queryOptions({
@@ -20,7 +20,9 @@ export function accountBalanceHistoryQuery(
     gcTime: 0, retry: false,
     queryFn: async ({ signal }): Promise<BalanceSnapshot[]> => {
       const snapshots: BalanceSnapshot[] = [];
-      const investment = Boolean(investmentCurrency) || account.type === 'investment';
+      // A portfolio trend may use its legacy investment annotation. The
+      // editable history must compare the actual balance_currency on disk.
+      const investment = Boolean(investmentCurrency) || (account.type === 'investment' && !account.is_manual);
       const pageSize = 500;
       let before: string | undefined;
       let rowsRead = 0;
@@ -85,6 +87,10 @@ export async function saveManualBalanceHistory(
   account: Pick<AccountRow, 'id' | 'currency'>,
   changes: readonly BalanceHistoryChange[],
 ) {
+  if (changes.some((change) => change.currency !== account.currency ||
+    (change.expectedBalanceCents !== null && !Number.isSafeInteger(change.expectedBalanceCents)))) {
+    throw new Error('Check the account currency and the saved amounts before importing.');
+  }
   return unwrap(await client.rpc('save_manual_balance_history', {
     p_account_id: account.id,
     p_currency: account.currency,
@@ -92,6 +98,7 @@ export async function saveManualBalanceHistory(
       date: change.date,
       balance_cents: change.balanceCents,
       expected_balance_cents: change.expectedBalanceCents,
+      expected_currency: change.expectedCurrency,
     })),
   }).single());
 }

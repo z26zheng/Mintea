@@ -8,6 +8,7 @@ import { chooseSnapshotDate, reviewSnapshots } from '../../lib/snapshotReview';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { Switch } from '../Switch';
 import { Button, Card, ErrorNotice, Money } from '../ui';
+import { BalanceSnapshotValue } from './BalanceSnapshotValue';
 
 const pageSize = 12;
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
@@ -40,6 +41,7 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
   const different = mode === 'differences' && model.different.length > 0 && !blocked;
   const visible = reviewing ? model.selected : different ? model.different : model.rows;
   const hasChanges = model.changes.length > 0;
+  const needsCurrencyReview = model.different.some((row) => row.currencyChange);
   function show(next: Mode) {
     step.request('step');
     setLimit(pageSize);
@@ -64,6 +66,7 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
           <Text selectable className="text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{preview.file}</Text>
           {!blocked ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={muted}>
             {model.added} new · {model.different.length} different · {model.recorded} already recorded
+            {model.unsupported ? ' · ' + model.unsupported + ' outside the correction range' : ''}
           </Text> : null}
         </View>
         {blocked ? (
@@ -72,7 +75,9 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
           <Text className={muted}>Check each selected date before importing. The current account balance stays the same.</Text>
         ) : model.different.length ? (
           <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
-            <Text className={muted}>Your saved balances stay as they are unless you choose the CSV amount below.</Text>
+            <Text className={muted}>{needsCurrencyReview
+              ? 'Verify the currency against your statement for each date. Choosing a CSV balance replaces the saved amount and currency without converting it.'
+              : 'Your saved balances stay as they are unless you choose the CSV amount below.'}</Text>
             <View className="flex-row flex-wrap items-center justify-between gap-x-2">
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => show(different ? 'all' : 'differences')}
                 className={`min-h-11 justify-center rounded-lg px-1.5 ${focus}`}>
@@ -80,7 +85,7 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
                   {different ? 'Show all dates' : `Show differences (${model.different.length})`}
                 </Text>
               </Pressable>
-              {model.different.length > 1 ? (
+              {model.different.length > 1 && !needsCurrencyReview ? (
                 <View className="flex-row items-center gap-2">
                   <Text className={muted}>Replace all</Text>
                   <Switch accessibilityLabel="Replace all different balances" value={model.replaced === model.different.length}
@@ -90,33 +95,42 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
             </View>
           </View>
         ) : null}
-        {visible.slice(0, limit).map(({ change, latest, state }) => {
+        {visible.slice(0, limit).map(({ change, saved, state, currencyChange }) => {
           const date = formatFullDate(change.date);
           const conflict = state === 'keep' || state === 'replace';
-          const caption = state === 'new' ? 'New' : state === 'recorded' ? 'Already recorded' : state === 'stale'
-            ? 'Changed since preview' : state === 'replace' ? 'Replace saved balance' : 'Keep saved balance';
+          const caption = {
+            unsupported: 'Saved amount outside the correction range',
+            new: 'New',
+            recorded: 'Already recorded',
+            stale: 'Changed since preview',
+            replace: currencyChange ? 'Replace balance and confirm ' + change.currency : 'Replace saved balance',
+            keep: 'Keep saved balance',
+          }[state];
+          const action = currencyChange ? 'Use CSV balance and confirm ' + change.currency : 'Use CSV balance';
           return (
             <View key={change.date} className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
               <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-                <View className="min-w-[140px] flex-1 gap-0.5">
+                <View className="min-w-[140px] basis-full gap-0.5 sm:basis-auto sm:flex-1">
                   <Text ref={step.target(change.date)} tabIndex={-1} className="text-sm font-medium text-ink-900 dark:text-ink-100">{date}</Text>
                   <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{caption}</Text>
                 </View>
-                {latest !== null && state !== 'recorded' ? (
-                  <View className="max-w-full gap-0.5">
-                    <Text className="text-xs text-ink-600 dark:text-ink-300">Saved</Text>
-                    <Money cents={latest * direction} currency={account.currency} size="sm" />
+                <View className="w-full flex-row flex-wrap items-start gap-x-5 gap-y-1.5 sm:w-auto sm:max-w-full">
+                  {saved && state !== 'recorded' ? (
+                    <View className="min-w-[120px] max-w-full gap-0.5">
+                      <Text className="text-xs text-ink-600 dark:text-ink-300">Saved</Text>
+                      <BalanceSnapshotValue row={saved} isAsset={account.is_asset} />
+                    </View>
+                  ) : null}
+                  <View className="min-w-[100px] max-w-full gap-0.5">
+                    <Text className="text-xs text-ink-600 dark:text-ink-300">CSV · {change.currency}</Text>
+                    <Money cents={change.balanceCents * direction} currency={account.currency} size="sm" />
                   </View>
-                ) : null}
-                <View className="max-w-full gap-0.5">
-                  <Text className="text-xs text-ink-600 dark:text-ink-300">CSV</Text>
-                  <Money cents={change.balanceCents * direction} currency={account.currency} size="sm" />
                 </View>
               </View>
               {conflict && !reviewing && !blocked ? (
                 <View className="flex-row items-center justify-between gap-3 rounded-xl bg-ink-50 px-3 dark:bg-ink-950">
-                  <Text className={`min-w-0 flex-1 ${muted}`}>Use CSV balance</Text>
-                  <Switch accessibilityLabel={`Use CSV balance for ${date}`} value={state === 'replace'} disabled={busy}
+                  <Text className={`min-w-0 flex-1 ${muted}`}>{action}</Text>
+                  <Switch accessibilityLabel={`${action} for ${date}`} value={state === 'replace'} disabled={busy}
                     onValueChange={(on) => setReplacements((previous) => chooseSnapshotDate(previous, change.date, on))} />
                 </View>
               ) : null}
@@ -134,7 +148,7 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
         ) : (
           <>
             <Text accessibilityLiveRegion="polite" aria-live="polite" className={muted}>
-              {hasChanges ? `${model.added} to add · ${model.replaced} to replace · ${model.different.length - model.replaced + model.recorded} unchanged`
+              {hasChanges ? `${model.added} to add · ${model.replaced} to replace · ${model.different.length - model.replaced + model.recorded + model.unsupported} unchanged`
                 : 'No changes selected.'}
             </Text>
             {error ? <ErrorNotice message={error.message} /> : null}

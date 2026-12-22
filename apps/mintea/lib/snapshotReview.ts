@@ -7,13 +7,18 @@ export function reviewSnapshots(
   current: readonly BalanceSnapshot[],
   replacements: ReadonlySet<string>,
 ) {
-  const recorded = new Map(current.map(({ date, balanceCents }) => [date, balanceCents]));
+  const recorded = new Map(current.map((row) => [row.date, row]));
   const rows = changes.map((change) => {
     const { date, balanceCents, expectedBalanceCents } = change;
-    const latest = recorded.get(date) ?? null;
-    const state = latest === balanceCents ? 'recorded' : latest !== expectedBalanceCents ? 'stale'
+    const saved = recorded.get(date);
+    const latest = saved?.balanceCents ?? null;
+    const currency = saved?.currency ?? null;
+    const currencyChange = !!saved && currency !== change.currency;
+    const matches = latest === balanceCents && !currencyChange;
+    const changed = latest !== expectedBalanceCents || currency !== change.expectedCurrency;
+    const state = latest !== null && !Number.isSafeInteger(latest) ? 'unsupported' : matches ? 'recorded' : changed ? 'stale'
       : latest === null ? 'new' : replacements.has(date) ? 'replace' : 'keep';
-    return { change, state, latest } as const;
+    return { change, state, saved, currencyChange } as const;
   });
   const different = rows.filter(({ state }) => state === 'replace' || state === 'keep');
   const selected = rows.filter(({ state }) => state === 'new' || state === 'replace');
@@ -21,6 +26,7 @@ export function reviewSnapshots(
   const added = selected.filter(({ state }) => state === 'new').length;
   return {
     rows, different, stale, added, selected,
+    unsupported: rows.filter(({ state }) => state === 'unsupported').length,
     replaced: selected.length - added,
     recorded: rows.filter(({ state }) => state === 'recorded').length,
     changes: stale ? [] : selected.map(({ change }) => change),

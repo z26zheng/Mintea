@@ -22,9 +22,9 @@ const csv = 'Date,Balance,Currency\n2026-10-11,22.48,CAD\n2026-10-12,0,CAD\n2026
 const account = { is_asset: false, currency: 'CAD' };
 const today = '2026-10-15';
 const snapshots = [
-  { date: '2026-10-11', balanceCents: -2248 },
-  { date: '2026-10-12', balanceCents: -109 },
-  { date: '2026-10-14', balanceCents: -2000 },
+  { date: '2026-10-11', balanceCents: -2248, currency: 'CAD' },
+  { date: '2026-10-12', balanceCents: -109, currency: 'CAD' },
+  { date: '2026-10-14', balanceCents: -2000, currency: 'CAD' },
 ];
 const preview = { file: 'card.csv', changes: prepareBalanceHistoryChanges(readBalanceHistoryCsv(csv, account, today), snapshots) };
 
@@ -51,11 +51,13 @@ test('history parsing and selection preserve signed debt, credit and zero, and l
   assert.equal(base.recorded, 1);
   assert.equal(base.different.length, 2);
   assert.equal(base.replaced, 0);
-  assert.deepEqual(base.changes, [{ date: '2026-10-13', balanceCents: 125, expectedBalanceCents: null }]);
+  assert.deepEqual(base.changes, [{ date: '2026-10-13', currency: 'CAD', balanceCents: 125, expectedBalanceCents: null, expectedCurrency: null }]);
   const zero = chooseSnapshotDate(initial, '2026-10-12', true);
   assert.equal(initial.size, 0);
   const reviewed = reviewSnapshots(preview.changes, snapshots, zero);
-  assert.deepEqual(reviewed.changes, [...base.changes, { date: '2026-10-12', balanceCents: 0, expectedBalanceCents: -109 }]);
+  assert.deepEqual(reviewed.changes, [...base.changes, {
+    date: '2026-10-12', currency: 'CAD', balanceCents: 0, expectedBalanceCents: -109, expectedCurrency: 'CAD',
+  }]);
   assert.deepEqual(chooseSnapshotDate(zero, '2026-10-12', false), initial);
   assert.equal(reviewed.replaced, 1);
 });
@@ -119,6 +121,8 @@ function reviewView() {
       request: (key) => focused.push(key), target: () => () => {},
     }) },
     '../../lib/snapshotReview': { reviewSnapshots, chooseSnapshotDate },
+    './BalanceSnapshotValue': { BalanceSnapshotValue: ({ row, isAsset }) =>
+      (row.currency ?? 'Currency unverified') + ' ' + row.balanceCents * (isAsset ? 1 : -1) },
     '../Switch': { Switch: (props) => { actions.set(props.accessibilityLabel, props.onValueChange); return null; } },
     '../ui': {
       Button: ({ label, onPress, disabled }) => { if (!disabled) actions.set(label, onPress); return label; },
@@ -163,10 +167,50 @@ test('reviewing differences, undoing one replacement and confirming imports only
   assert.equal(view.actions.has('Import 2 snapshots'), false);
 });
 
+test('equal cents with an unverified or foreign denomination need explicit per-date currency confirmation', () => {
+  const view = reviewView();
+  const incoming = readBalanceHistoryCsv(csv, account, today).slice(0, 2);
+  const previous = [{ ...incoming[0], currency: null }, { ...incoming[1], currency: 'USD' }];
+  const changes = prepareBalanceHistoryChanges(incoming, previous);
+  const props = { snapshots: previous, preview: { file: 'legacy.csv', changes } };
+  const initial = view.render(props);
+  assert.match(initial, /0 new · 2 different · 0 already recorded/);
+  assert.match(initial, /Currency unverified 1109/);
+  assert.match(initial, /USD -125/);
+  assert.equal(view.actions.has('Replace all different balances'), false);
+  assert.equal(view.actions.has('Review changes'), false);
+  view.actions.get('Use CSV balance and confirm CAD for 2026-10-14')(true);
+  view.render(props);
+  view.actions.get('Review changes')();
+  const confirmation = view.render(props);
+  assert.match(confirmation, /Replace balance and confirm CAD/);
+  assert.doesNotMatch(confirmation, /2026-10-13/);
+  view.actions.get('Import 1 snapshot')();
+  assert.deepEqual(view.writes, [[{ ...incoming[0], expectedBalanceCents: -1109, expectedCurrency: null }]]);
+
+  const selected = new Set(incoming.map((row) => row.date));
+  const stale = reviewSnapshots(changes, [{ ...previous[0], currency: 'EUR' }, previous[1]], selected);
+  assert.equal(stale.stale, true);
+  assert.deepEqual(stale.changes, []);
+  const retry = reviewSnapshots(changes, incoming, selected);
+  assert.equal(retry.recorded, 2);
+  assert.deepEqual(retry.changes, []);
+});
+
+test('out-of-range history stays visible without offering a rounded replacement', () => {
+  const incoming = readBalanceHistoryCsv(csv, account, today);
+  const latest = [{ ...incoming[0], balanceCents: Number.MAX_SAFE_INTEGER + 1, exactBalanceCents: '9007199254740993' }];
+  const changes = prepareBalanceHistoryChanges(incoming, latest);
+  const model = reviewSnapshots(changes, latest, new Set([incoming[0].date]));
+  assert.equal(model.unsupported, 1);
+  assert.equal(model.changes.length, 3);
+  assert.equal(model.changes.some(({ date }) => date === latest[0].date), false);
+});
+
 test('paging the file review focuses the first newly revealed date', () => {
   const view = reviewView();
   const changes = Array.from({ length: 15 }, (_, index) => ({
-    date: '2026-09-' + String(30 - index), balanceCents: index, expectedBalanceCents: null,
+    date: '2026-09-' + String(30 - index), balanceCents: index, currency: 'CAD', expectedBalanceCents: null, expectedCurrency: null,
   }));
   const props = { preview: { file: 'past.csv', changes } };
   assert.doesNotMatch(view.render(props), /2026-09-18/);
