@@ -1,0 +1,384 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
+import {
+  ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths,
+  type BillEvent, type SubscriptionReviewReason, type VisibleBill, type subscriptionReviewAgenda,
+} from '@mintea/core';
+
+import { useTheme } from '../lib/theme';
+import { useInlineFocus } from '../lib/useInlineFocus';
+import { BILL_CADENCE_LABELS, BillScheduleRows, canOpenBillSavings, type BillActions } from './RecurringBills';
+import { DialogFocusReturn } from './DialogFocusReturn';
+import { SubscriptionTimeline } from './SubscriptionTimeline';
+import { SubscriptionSavingsDialog } from './SubscriptionSavingsDialog';
+import { subscriptionSavingsOptions, type SubscriptionSavingsScope } from './subscriptionSavingsComparison';
+import { Switch } from './Switch';
+import { Button, Card, DecorativeIcon, IconBadge, Money, SegmentedControl } from './ui';
+
+type Agenda = ReturnType<typeof subscriptionReviewAgenda>;
+type SubscriptionFilter = 'review' | 'active' | 'ended';
+type ReviewActions = {
+  onEdit: (bill: VisibleBill) => void;
+  onComparePrices: (bill: VisibleBill) => void;
+  onSetReview: (bill: VisibleBill, enabled: boolean) => void;
+  onMarkReviewed: (bill: VisibleBill) => void;
+  onUseAmount: (bill: VisibleBill, amount: number) => void;
+  onRecordCancellation: (bill: VisibleBill) => void;
+  onUndoCancellation: (bill: VisibleBill) => void;
+  onOpenPayment: (id: string) => void;
+};
+
+const reasonLabels: Record<SubscriptionReviewReason, string> = {
+  'later-charge': 'Check charges after cancellation',
+  'possible-overlap': 'Check overlapping schedules',
+  'price-change': 'Review a changed amount',
+  'possible-payment': 'Check a possible payment',
+  flagged: 'Renewal flagged for review',
+  'annual-renewal': 'Annual renewal ahead',
+};
+const subdued = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
+
+export function SubscriptionReview({
+  agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
+  savingsScope, savingsReady = false, savingsFocused = false,
+  onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, ...actions
+}: { agenda: Agenda; today: string; busy: boolean; completeHistory: boolean; initialExpanded?: string;
+  estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void };
+  initialCharge?: { date: string; nominalDate: string };
+  canRestoreAnnual: boolean; onRestoreAnnual: () => void; onReviewAnnual: (bill: VisibleBill, event: BillEvent) => void;
+  savingsScope?: SubscriptionSavingsScope | undefined; savingsReady?: boolean; savingsFocused?: boolean;
+  onRestorePrices: () => void; onKeepPrice: (key: string) => void;
+  onShowRenewalDate: (bill: VisibleBill, date: string, nominalDate?: string) => void; onExplore: () => void } & ReviewActions) {
+  const { colors } = useTheme();
+  const [expanded, setExpanded] = useState<string | null>(initialExpanded ?? null);
+  const [filter, setFilter] = useState<SubscriptionFilter>(() => initialExpanded
+    ? agenda.rows.find(({ bill }) => bill.id === initialExpanded)?.ended ? 'ended' : 'active'
+    : agenda.review.length ? 'review' : 'active');
+  const [confirmAmount, setConfirmAmount] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState<string | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const [showEstimates, setShowEstimates] = useState<boolean | null>(null);
+  const savingsTrigger = useRef<View>(null);
+  const scheduleTrigger = useRef<View>(null);
+  const chargeTrigger = useRef<View>(null);
+  const focusedTarget = useRef(false);
+  const userId = savingsScope?.userId;
+  const householdId = savingsScope?.householdId;
+  const timeline = useMemo(() => completeHistory && savingsFocused && savingsReady && userId && householdId
+    ? subscriptionCalendarMonths(agenda, today, { userId, householdId }) : [],
+  [agenda, completeHistory, householdId, savingsFocused, savingsReady, today, userId]);
+  const restoreCharge = initialCharge && initialExpanded && !focusedTarget.current
+    ? agenda.upcoming.find((event) => event.bill.id === initialExpanded && event.date === initialCharge.date &&
+      event.nominalDate === initialCharge.nominalDate) : undefined;
+  useEffect(() => {
+    if (!initialExpanded || !savingsFocused || !savingsReady || focusedTarget.current) return;
+    const frame = requestAnimationFrame(() => {
+      const target = chargeTrigger.current ?? scheduleTrigger.current;
+      focusedTarget.current = true;
+      if (!target) return;
+      if (Platform.OS === 'web') {
+        if (document.activeElement === document.body) target.focus();
+      } else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialExpanded, savingsFocused, savingsReady]);
+  const savingsOptions = useMemo(() => completeHistory && userId && householdId
+    ? subscriptionSavingsOptions(agenda, { userId, householdId }, today) : [], [agenda, completeHistory, householdId, today, userId]);
+  useEffect(() => { if (!savingsFocused || !userId || !householdId) setPlanning(false); }, [householdId, savingsFocused, userId]);
+  const reviewFocus = useInlineFocus<'restore-prices' | 'heading'>();
+  const savingsDialog = planning && savingsFocused && userId && householdId ? (
+    <>
+      <DialogFocusReturn fallback={savingsTrigger} />
+      <SubscriptionSavingsDialog options={savingsOptions} today={today} through={agenda.through}
+        ready={savingsReady && completeHistory} close={() => {
+          if (!savingsOptions.length || !savingsReady) reviewFocus.request('heading');
+          setPlanning(false);
+        }} />
+    </>
+  ) : null;
+  const active = agenda.rows.filter(({ ended }) => !ended);
+  const ended = agenda.rows.filter((row) => row.ended);
+  const ending = active.filter(({ bill }) => bill.plan?.cancellation_effective_date).length;
+  const visible = filter === 'review' ? agenda.review : filter === 'ended' ? ended : active;
+  const filters: { value: SubscriptionFilter; label: string }[] = [
+    { value: 'review', label: `Review · ${agenda.review.length}` },
+    { value: 'active', label: `Active · ${active.length}` },
+    { value: 'ended', label: `Ended · ${ended.length}` },
+  ];
+
+  const firstVisit = !agenda.rows.length;
+  const exploring = showEstimates ?? firstVisit;
+  const count = completeHistory && savingsReady && savingsFocused ? estimates?.bills.length ?? 0 : 0;
+  const repeats = count && estimates ? (
+    <Card className="overflow-hidden">
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: exploring }} aria-expanded={exploring}
+        accessibilityLabel={`Review ${count.toLocaleString()} repeating ${count === 1 ? 'payment' : 'payments'}`}
+        onPress={() => setShowEstimates(!exploring)}
+        className={`min-h-14 flex-row items-center gap-3 px-4 py-3 hover:bg-ink-50 dark:hover:bg-ink-800 sm:px-5 ${focus}`}>
+        <IconBadge name="repeat-outline" size={38} />
+        <View className="min-w-0 flex-1">
+          <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
+            {count.toLocaleString()} repeating {count === 1 ? 'payment' : 'payments'}
+          </Text>
+          <Text className={subdued}>{exploring
+            ? count === 1 ? 'Check whether this is a subscription.' : 'Choose which to track as subscriptions.'
+            : 'Review estimates from posted charges.'}</Text>
+        </View>
+        <DecorativeIcon name={exploring ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textMuted} />
+      </Pressable>
+      {exploring ? (
+        <View className="border-t border-ink-100 dark:border-ink-800">
+          <BillScheduleRows bills={estimates.bills} {...estimates.actions} onTrackSubscription={estimates.onTrackSubscription} />
+        </View>
+      ) : null}
+    </Card>
+  ) : null;
+
+  if (firstVisit) return (<>
+    {repeats ?? (
+      <Card className="items-start gap-3 p-4 sm:p-6">
+        <IconBadge name="repeat-outline" size={42} />
+        <Text ref={reviewFocus.target('heading')} tabIndex={-1} accessibilityRole="header" aria-level={2}
+          className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+          {completeHistory && savingsReady ? 'No subscriptions tracked' : 'No subscriptions shown'}
+        </Text>
+        {completeHistory && savingsReady ? <Text className={subdued}>Add a subscription to review renewal dates and scheduled charges.</Text> : null}
+        <Button label="Manage existing bills" variant="secondary" onPress={onExplore} />
+      </Card>
+    )}
+    {savingsDialog}
+  </>);
+
+  return (
+    <View className="gap-4">
+      <View className="flex-row flex-wrap items-start gap-x-10 gap-y-5 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 sm:p-6">
+        <View className="min-w-0 max-w-full grow basis-[274px] gap-1">
+          <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-white">Next 12 months</Text>
+          <Text className="text-sm leading-5 text-mint-100">Through {formatFullDate(addBillDays(agenda.through, -1))}</Text>
+          {completeHistory ? (
+            <>
+              <View className="mt-2 flex-row flex-wrap items-end gap-x-6 gap-y-3">
+                {agenda.totals.length ? agenda.totals.map(({ currency, amountCents, hasOverlap }) => (
+                  <View key={currency} className="min-w-0 max-w-full flex-row flex-wrap items-baseline gap-x-2">
+                    <Text className="max-w-full text-[32px] font-semibold leading-10 tracking-[-1px] tabular-nums text-white sm:text-[38px] sm:leading-[46px] web:[overflow-wrap:anywhere]">
+                      {hasOverlap ? 'Review overlap' : Number.isSafeInteger(amountCents) ? formatMoney(amountCents, { currency }) : 'Out of range'}
+                    </Text>
+                    <Text className="text-sm font-semibold text-mint-100">{currency}</Text>
+                  </View>
+                )) : <Text className="text-lg font-semibold text-white">No scheduled charges</Text>}
+              </View>
+              <Text className="text-sm leading-5 text-mint-100">
+                {active.length.toLocaleString()} active{ending ? ` · ${ending} ending` : ''}
+                {agenda.upcoming.length ? ` · ${agenda.upcoming.length.toLocaleString()} expected ${agenda.upcoming.length === 1 ? 'charge' : 'charges'}` : ''}
+              </Text>
+              {agenda.possiblePayments ? <Text className="text-sm leading-5 text-mint-100">
+                {agenda.possiblePayments.toLocaleString()} with possible posted matches
+              </Text> : null}
+              {savingsOptions.length ? <Button ref={savingsTrigger} label="Compare potential savings" variant="secondary" className="mt-3 self-start"
+                disabled={!savingsReady || !savingsFocused} onPress={() => setPlanning(true)} /> : null}
+            </>
+          ) : (
+            <Text className="mt-4 text-sm leading-5 text-mint-100">Complete payment history is needed to show upcoming charges and flag reviews.</Text>
+          )}
+        </View>
+        {timeline.length ? <SubscriptionTimeline key={today} series={timeline} initialCharge={restoreCharge}
+          chargeTrigger={chargeTrigger} onOpen={onShowRenewalDate} /> : null}
+      </View>
+
+      {repeats}
+      <Card className="overflow-hidden">
+        <View className="gap-2 px-4 pb-3 pt-4 sm:px-5">
+          <Text ref={reviewFocus.target('heading')} tabIndex={-1} accessibilityRole="header" aria-level={2}
+            className="text-lg font-semibold text-ink-900 dark:text-ink-50">Review subscriptions</Text>
+          <SegmentedControl options={filters} value={filter} onChange={(next) => {
+            setFilter(next);
+            setExpanded(null);
+            setConfirmAmount(null);
+            setConfirmClear(null);
+          }} />
+          {filter === 'review' && completeHistory ? (
+            <Text className={subdued}>Check changed charges, flagged dates, and annual renewals in the next {ANNUAL_RENEWAL_REVIEW_DAYS} days.</Text>
+          ) : null}
+        </View>
+        {filter === 'review' && canRestoreAnnual ? (
+          <Button label="Restore reviewed annual dates" variant="ghost" className="ml-4 self-start" onPress={onRestoreAnnual} />
+        ) : null}
+        {filter === 'review' && agenda.rows.some(({ priceReviewed }) => priceReviewed) ? (
+          <Button ref={reviewFocus.target('restore-prices')} label="Restore reviewed amount changes" variant="ghost" className="ml-4 self-start"
+            onPress={() => { reviewFocus.request('heading'); onRestorePrices(); }} />
+        ) : null}
+        {!visible.length ? (
+          <View className="items-start gap-2 px-4 pb-4 sm:px-5">
+            <Text className={subdued}>
+              {filter === 'review' ? completeHistory ? 'No subscriptions need review.' : 'Refresh payment history to review subscriptions.'
+                : filter === 'ended' ? 'No subscriptions have ended.' : 'No active subscriptions.'}
+            </Text>
+            {filter === 'review' && active.length ? <Button label="View active subscriptions" variant="secondary" onPress={() => setFilter('active')} /> : null}
+          </View>
+        ) : null}
+        {visible.map(({ bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed }) => {
+          const plan = bill.plan!;
+          const effectiveDate = plan.cancellation_effective_date;
+          const due = reasons.includes('flagged');
+          const open = expanded === bill.id;
+          const laterCharges = completeHistory ? bill.possibleChargesAfterCancellation : undefined;
+          const latestPayment = completeHistory ? bill.payments[0] : undefined;
+          const proposed = priceChange?.payment;
+          const reviewingAmount = priceChange !== undefined && priceChange.key === confirmAmount;
+          const clearKey = effectiveDate ? JSON.stringify([bill.id, plan.updated_at, effectiveDate]) : null;
+          const clearingCancellation = clearKey !== null && clearKey === confirmClear;
+          const perChargeChange = proposed ? proposed.amountCents - bill.estimatedAmountCents : 0;
+          const projectedChange = perChargeChange * unambiguousUpcoming;
+          const direction = perChargeChange > 0 ? 'more' : 'less';
+          const priceLabel = perChargeChange > 0
+            ? priceChange?.possible ? 'Check a possible price increase' : 'Review a higher charge'
+            : reasonLabels['price-change'];
+          return (
+            <View key={bill.id} className="border-t border-ink-100 dark:border-ink-800">
+              <Pressable ref={initialExpanded === bill.id ? scheduleTrigger : undefined}
+                accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }}
+                onPress={() => { setExpanded(open ? null : bill.id); setConfirmAmount(null); setConfirmClear(null); }}
+                className={`min-h-[64px] flex-row flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 sm:px-5 ${focus} ${open
+                  ? 'bg-mint-50 dark:bg-mint-950/60' : 'hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
+                <View className="min-w-[110px] flex-1">
+                  <Text className="font-semibold text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]">{bill.name}</Text>
+                  <Text className="mt-0.5 text-xs text-ink-600 dark:text-ink-300">
+                    {BILL_CADENCE_LABELS[bill.cadence]}{bill.accountName ? ` · ${bill.accountName}` : ''}
+                  </Text>
+                  {reasons.map((reason) => (
+                    <Text key={reason} className="mt-1 text-xs font-semibold text-[#4E5DB0] dark:text-[#B3BEFF]">
+                      {reason === 'price-change' ? priceLabel : reasonLabels[reason]}
+                    </Text>
+                  ))}
+                </View>
+                <View className="max-w-[47%] items-end">
+                  {!effectiveDate || next ? <Money cents={bill.estimatedAmountCents} currency={bill.currency} size="sm" /> : null}
+                  {next ? <Text className="mt-0.5 text-right text-xs text-ink-600 dark:text-ink-300">{completeHistory ? 'Due' : 'Scheduled'} {formatShortDate(next.date)}</Text> : null}
+                  {effectiveDate ? <Text className="text-right text-xs text-ink-600 dark:text-ink-300">
+                    {effectiveDate > today ? 'Ends' : 'Ended'} {formatShortDate(effectiveDate)}
+                  </Text> : null}
+                </View>
+                <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} />
+              </Pressable>
+              {open ? (
+                <View className="gap-3 bg-ink-50 px-4 py-4 dark:bg-ink-950 sm:px-5">
+                  {next ? <Text className={subdued}>
+                    Next scheduled payment {formatFullDate(next.date)}
+                    {next.nominalDate !== next.date ? ` · moved from ${formatShortDate(next.nominalDate)}` : ''}
+                  </Text> : null}
+                  {effectiveDate ? <Text className={subdued}>Cancellation recorded for {formatFullDate(effectiveDate)}.</Text> : null}
+                  {laterCharges ? (
+                    <View className="items-start gap-2 rounded-xl border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-900">
+                      <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+                        {laterCharges.count === 1 ? 'Possible charge after cancellation' : 'Possible charges after cancellation'}
+                      </Text>
+                      <Text className={subdued}>Check against your final bill or cancellation confirmation.</Text>
+                      {laterCharges.payments.map((payment) => (
+                        <Button key={payment.id} label={`Open ${formatMoney(payment.amountCents, { currency: bill.currency })} charge from ${formatFullDate(payment.date)}`}
+                          variant="secondary" onPress={() => actions.onOpenPayment(payment.id)} />
+                      ))}
+                      {bill.accountName || laterCharges.count > laterCharges.payments.length ? (
+                        <Text className={subdued}>{[
+                          bill.accountName,
+                          laterCharges.count > laterCharges.payments.length ? `Showing the latest ${laterCharges.payments.length} of ${laterCharges.count}` : '',
+                        ].filter(Boolean).join(' · ')}</Text>
+                      ) : null}
+                    </View>
+                  ) : null}
+                  {overlap ? (
+                    <View className="items-start gap-2">
+                      <Text className={subdued}>{sharedPayment
+                        ? 'Another active schedule uses the same posted payment as evidence.'
+                        : 'Another active schedule has the same name, account, frequency, next date and amount.'} Review both schedules before changing either.</Text>
+                      {sharedPayment ? <Button label="Open shared payment" variant="secondary" onPress={() => actions.onOpenPayment(sharedPayment.id)} /> : null}
+                    </View>
+                  ) : null}
+                  {!effectiveDate || next ? (
+                    <>
+                      {latestPayment && latestPayment.id !== proposed?.id && latestPayment.id !== sharedPayment?.id ? (
+                        <Button label={`Latest matched charge · ${formatMoney(latestPayment.amountCents, { currency: bill.currency })} · ${formatShortDate(latestPayment.date)}`}
+                          variant="ghost" className="self-start" onPress={() => actions.onOpenPayment(latestPayment.id)} />
+                      ) : null}
+                      {proposed && priceChange ? (
+                        <View className="items-start gap-2 rounded-xl border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-900">
+                          <Text className={subdued}>
+                            {priceChange.possible ? 'Possible charge' : 'Latest matched charge'} of {formatMoney(proposed.amountCents, { currency: bill.currency })}
+                            {' on '}{formatFullDate(proposed.date)}. Scheduled payment {formatMoney(bill.estimatedAmountCents, { currency: bill.currency })}.
+                          </Text>
+                          {!overlap && perChargeChange !== 0 && Number.isSafeInteger(perChargeChange) ? (
+                            <Text className={subdued}>
+                              {formatMoney(Math.abs(perChargeChange), { currency: bill.currency })} {direction} per charge.
+                              {unambiguousUpcoming > 1 && Number.isSafeInteger(projectedChange)
+                                ? ` If the amount repeats on ${unambiguousUpcoming} scheduled dates without possible payment matches, that’s ${formatMoney(Math.abs(projectedChange), { currency: bill.currency })} ${direction} over the next 12 months.`
+                                : ''}
+                            </Text>
+                          ) : null}
+                          <View className="flex-row flex-wrap gap-2">
+                            <Button label="Open charge" variant="secondary" onPress={() => actions.onOpenPayment(proposed.id)} />
+                            {!overlap && !priceReviewed ? <Button label={reviewingAmount ? 'Confirm new scheduled amount' : 'Review new amount'}
+                              variant={reviewingAmount ? 'primary' : 'ghost'} disabled={busy} onPress={() => {
+                                if (!reviewingAmount) { setConfirmAmount(priceChange.key); return; }
+                                setConfirmAmount(null);
+                                actions.onUseAmount(bill, proposed.amountCents);
+                              }} /> : null}
+                            {!overlap && !priceReviewed ? <Button label="Keep scheduled amount" variant="ghost" disabled={busy} onPress={() => {
+                              reviewFocus.request('restore-prices');
+                              setFilter('review');
+                              setExpanded(null);
+                              setConfirmAmount(null);
+                              onKeepPrice(priceChange.key);
+                            }} /> : null}
+                          </View>
+                          {priceReviewed ? <Text className={subdued}>Scheduled amount kept for this session.</Text>
+                            : reviewingAmount ? <Text className={subdued}>The new amount applies to future due dates.</Text> : null}
+                        </View>
+                      ) : null}
+                      <View className="flex-row items-center justify-between gap-3">
+                        <Text className="min-w-0 flex-1 text-sm text-ink-800 dark:text-ink-200">
+                          Flag {SUBSCRIPTION_REVIEW_DAYS} days before renewal
+                        </Text>
+                        <Switch accessibilityLabel={`Flag ${bill.name} before renewal`} value={plan.review_renewal}
+                          onValueChange={(enabled) => actions.onSetReview(bill, enabled)} disabled={busy} trackColor={{ true: colors.accent }} />
+                      </View>
+                      <View className="flex-row flex-wrap gap-2">
+                        {due ? <Button label="Mark renewal reviewed" variant="secondary" disabled={busy} onPress={() => actions.onMarkReviewed(bill)} /> : null}
+                        {!due && next && reasons.includes('annual-renewal') ? (
+                          <Button label="Review complete for this session" variant="ghost" disabled={busy}
+                            onPress={() => { onReviewAnnual(bill, next); setExpanded(null); }} />
+                        ) : null}
+                        {next ? <Button label={next.hasPossibleMatch ? 'Check due date and matches' : 'View due date on calendar'} variant="ghost"
+                          disabled={busy} onPress={() => onShowRenewalDate(bill, next.date)} /> : null}
+                        {canOpenBillSavings(bill) ? <Button label="Compare prices" variant="secondary" disabled={busy} onPress={() => actions.onComparePrices(bill)} /> : null}
+                        {!effectiveDate ? (
+                          <>
+                            <Button label="Edit schedule" variant="ghost" disabled={busy} onPress={() => actions.onEdit(bill)} />
+                            <Button label="Cancellation options" variant="ghost" disabled={busy} onPress={() => actions.onRecordCancellation(bill)} />
+                          </>
+                        ) : null}
+                      </View>
+                    </>
+                  ) : null}
+                  {clearingCancellation ? (
+                    <View className="items-start gap-2">
+                      <Text className={subdued}>Mintea will resume projecting charges and due reminders for this schedule. Contact the billing service to restart the subscription.</Text>
+                      <View className="flex-row flex-wrap gap-2">
+                        <Button label="Keep record" variant="ghost" disabled={busy} onPress={() => setConfirmClear(null)} />
+                        <Button label="Confirm clear record" variant="secondary" disabled={busy} onPress={() => {
+                          setConfirmClear(null);
+                          actions.onUndoCancellation(bill);
+                        }} />
+                      </View>
+                    </View>
+                  ) : effectiveDate ? <Button label="Clear cancellation record" variant="ghost" className="self-start"
+                    disabled={busy} onPress={() => setConfirmClear(clearKey)} /> : null}
+                </View>
+              ) : null}
+            </View>
+          );
+        })}
+      </Card>
+      {savingsDialog}
+    </View>
+  );
+}

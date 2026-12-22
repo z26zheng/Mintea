@@ -1,0 +1,60 @@
+import { useEffect, useState } from 'react';
+import { View } from 'react-native';
+import type { CashDebtForecastPlan, SavedCashFlowScenario } from '@mintea/core';
+
+import { SegmentedControl } from '../ui';
+import { CashFlowPlan } from './CashFlowPlan';
+import { DailyCashForecast } from './DailyCashForecast';
+
+type Mode = 'daily' | 'monthly';
+const MODES: { value: Mode; label: string }[] = [
+  { value: 'daily', label: 'Daily forecast' },
+  { value: 'monthly', label: 'Monthly scenarios' },
+];
+
+export function CashFlowWorkspace({
+  today, scenarios, saving, onSave, onRemove, active, remembered, canKeep, debtPlan, onClearDebtPlan, onEditDebtPlan,
+}: {
+  today: string;
+  scenarios: readonly SavedCashFlowScenario[];
+  saving: boolean;
+  onSave: (scenario: SavedCashFlowScenario, replacing: boolean) => Promise<unknown>;
+  onRemove: (id: string) => Promise<unknown>;
+  active: boolean;
+  remembered: boolean;
+  canKeep: boolean;
+  debtPlan: CashDebtForecastPlan | null;
+  onClearDebtPlan: () => void;
+  onEditDebtPlan: () => void;
+}) {
+  const [mode, setMode] = useState<Mode>('daily');
+  const [monthlyVisited, setMonthlyVisited] = useState(false);
+  const [scenarioToReview, setScenarioToReview] = useState<{ id: string }>();
+  const daily = mode === 'daily';
+  useEffect(() => { if (debtPlan?.id) setMode('daily'); }, [debtPlan?.id]);
+
+  return (
+    <View className="gap-4">
+      <SegmentedControl
+        options={MODES}
+        value={mode}
+        onChange={(next) => {
+          if (next === 'monthly') setMonthlyVisited(true);
+          setMode(next);
+        }}
+        className="w-full sm:max-w-[350px]"
+      />
+      <View className={daily ? '' : 'hidden'} accessibilityElementsHidden={!daily} importantForAccessibility={daily ? 'auto' : 'no-hide-descendants'}>
+        <DailyCashForecast today={today} scenarios={scenarios} active={active && daily}
+          debtPlan={debtPlan} onClearDebtPlan={onClearDebtPlan} onEditDebtPlan={onEditDebtPlan}
+          onReviewScenario={(id) => { if (id) setScenarioToReview({ id }); setMonthlyVisited(true); setMode('monthly'); }} />
+      </View>
+      {monthlyVisited ? (
+        <View className={daily ? 'hidden' : ''} accessibilityElementsHidden={daily} importantForAccessibility={daily ? 'no-hide-descendants' : 'auto'}>
+          <CashFlowPlan today={today} scenarios={scenarios} saving={saving} onSave={onSave} onRemove={onRemove}
+            active={active && !daily} remembered={remembered} canKeep={canKeep} scenarioToReview={scenarioToReview} />
+        </View>
+      ) : null}
+    </View>
+  );
+}

@@ -1,0 +1,226 @@
+import { useEffect, useRef, useState } from 'react';
+import { Keyboard, Platform, Pressable, Text, View, type TextInput } from 'react-native';
+import { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount, formatFullDate, formatMoney, type ForecastDay } from '@mintea/core';
+
+import { useTheme } from '../../lib/theme';
+import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
+import { DateInput } from '../DateInput';
+import { Button, DecorativeIcon, ErrorNotice, Money } from '../ui';
+import { ForecastDayReview, type ForecastEvidenceActions } from './ForecastDayReview';
+import { MoneyField, readPlanMoney } from './fields';
+
+type Draft = { scope: string; amount: string; date: string; minimum: string; checked: boolean };
+type Comparison = NonNullable<ReturnType<typeof compareForecastPurchase>>;
+const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const heading = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
+
+function FloorSummary({ label, summary, currency }: { label: string; summary: Comparison['before']; currency: string }) {
+  const { lowest, firstBelow } = summary;
+  return (
+    <View className="min-w-0 sm:flex-1 gap-2 rounded-xl bg-white p-3 dark:bg-ink-900">
+      <Text accessibilityRole="header" aria-level={4} className={heading}>{label}</Text>
+      <View className="gap-0.5">
+        <Text className={detail}>Lowest closing cash · {formatFullDate(lowest.date)}</Text>
+        <Money cents={lowest.balanceCents} currency={currency} size="base" />
+        <Text className={detail}>{lowest.marginCents === 0 ? 'At your minimum'
+          : `${formatMoney(Math.abs(lowest.marginCents), { currency })} ${lowest.marginCents < 0 ? 'below' : 'above'} your minimum`}</Text>
+      </View>
+      <View className="gap-0.5 border-t border-ink-100 pt-2 dark:border-ink-800">
+        <Text className={detail}>{firstBelow ? `First below minimum · ${formatFullDate(firstBelow.date)}`
+          : 'No modeled day below minimum'}</Text>
+        {firstBelow ? <Text className={heading}>
+          {formatMoney(firstBelow.balanceCents, { currency })} closing cash · {formatMoney(-firstBelow.marginCents, { currency })} short
+        </Text> : null}
+      </View>
+    </View>
+  );
+}
+
+export function ForecastPurchaseCheck({
+  scope, days, today, through, currency, unavailable, assumptions, actions, onEnterCash,
+}: {
+  scope: string | undefined;
+  days: readonly ForecastDay[] | undefined;
+  today: string;
+  through: string;
+  currency: string;
+  unavailable: string;
+  assumptions: string;
+  actions: ForecastEvidenceActions;
+  onEnterCash?: () => void;
+}) {
+  const { colors } = useTheme();
+  const focus = useInlineFocus<'toggle' | 'amount' | 'minimum' | 'date' | 'result'>();
+  const amountInput = useRef<TextInput>(null);
+  const minimumInput = useRef<TextInput>(null);
+  const dateInput = useRef<TextInput>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [showDay, setShowDay] = useState(false);
+  useEffect(() => {
+    if (!scope) return;
+    setDraft((saved) => saved && saved.scope !== scope ? null : saved);
+    setShowDay(false);
+  }, [scope]);
+  const current = scope && draft?.scope === scope ? draft : null;
+  const form = current ?? (scope ? { scope, amount: '', date: today, minimum: '0.00', checked: false } : null);
+  const amountCents = form ? readPlanMoney(form.amount) : null;
+  const minimumCents = form ? readPlanMoney(form.minimum, true) : null;
+  const date = form?.date.trim() ?? '';
+  const dateInForecast = days?.some((day) => day.date === date) ?? false;
+  const amountValid = amountCents !== null && amountCents > 0;
+  const purchase = amountValid && minimumCents !== null && dateInForecast ? { date, amountCents, minimumCents } : null;
+  const result = form?.checked && days && purchase ? compareForecastPurchase(days, purchase) : null;
+  const firstDate = result?.after.firstBelow?.date;
+  const originalFirstDate = result?.before.firstBelow?.date;
+  const daysEarlier = firstDate && originalFirstDate ? forecastDaysBetween(firstDate, originalFirstDate) : 0;
+
+  function change(field: 'amount' | 'date' | 'minimum', value: string) {
+    if (!form || !days) return;
+    setDraft({ ...form, [field]: value, checked: false });
+    setShowDay(false);
+  }
+
+  function check() {
+    if (!form || !days) return;
+    if (!amountValid) focus.request('amount');
+    else if (minimumCents === null) focus.request('minimum');
+    else if (!dateInForecast) focus.request('date');
+    else {
+      if (Platform.OS !== 'web') Keyboard.dismiss();
+      focus.request('result');
+    }
+    setDraft({ ...form, checked: true });
+    setShowDay(false);
+  }
+
+  function reset() {
+    focus.request(form && days ? 'amount' : 'toggle');
+    setDraft(null);
+    setShowDay(false);
+  }
+
+  function tryAlternative(edit: { amount: string } | { date: string }) {
+    if (!form || !result) return;
+    focus.request('result');
+    setDraft({ ...form, ...edit, checked: true });
+    setShowDay(false);
+  }
+
+  const room = result?.roomOnDateCents;
+  const later = result?.firstLaterDate;
+  const paycheckOnPurchaseDay = result?.purchaseDay.events.some((event) => event.kind === 'paycheck');
+  const paycheckOnLaterDay = later && days?.some((day) => day.date === later && day.events.some((event) => event.kind === 'paycheck'));
+  const shortfall = result?.after.firstBelow;
+  const belowWithoutPurchase = result?.before.firstBelow;
+
+  return (
+    <View className="gap-2 rounded-xl border border-ink-200 px-3 py-1 dark:border-ink-800">
+      <Pressable ref={focus.target('toggle')} accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}
+        onPress={() => setExpanded((open) => !open)}
+        className="min-h-11 flex-row items-center justify-between gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
+        <View className="min-w-0 flex-1 flex-row items-center gap-2">
+          <DecorativeIcon name="calculator-outline" size={16} color={colors.accent} />
+          <Text className={heading}>Test a purchase</Text>
+        </View>
+        <DecorativeIcon name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
+      </Pressable>
+      {expanded ? (
+        <View className="gap-3 pb-3" {...inlineEscape(() => { focus.request('toggle'); setExpanded(false); })}>
+          <Text className={detail}>Try a cost you haven’t already counted in your balance, bills or spending. This preview won’t change your forecast.</Text>
+          {form && days ? (
+            <>
+              <View className="gap-3 sm:flex-row">
+                <MoneyField stackOnPhone ref={focus.target('amount', amountInput)}
+                  label={`Purchase amount (${currency})`} value={form.amount} onChange={(value) => change('amount', value)}
+                  returnKeyType="next" onSubmitEditing={() => minimumInput.current?.focus()}
+                  error={form.checked && !amountValid ? 'Enter a purchase amount above zero with up to two decimal places.' : undefined} />
+                <MoneyField stackOnPhone ref={focus.target('minimum', minimumInput)}
+                  label={`Minimum closing cash (${currency})`} value={form.minimum} onChange={(value) => change('minimum', value)} signed
+                  returnKeyType="next" onSubmitEditing={() => dateInput.current?.focus()}
+                  error={form.checked && minimumCents === null ? 'Enter a minimum balance with up to two decimal places.' : undefined} />
+              </View>
+              <DateInput ref={focus.target('date', dateInput)} label="Purchase date" value={form.date} today={today} min={today} max={through}
+                error={form.checked && !dateInForecast ? `Choose a date from ${formatFullDate(today)} through ${formatFullDate(through)}.` : undefined}
+                onChange={(value) => change('date', value)} returnKeyType="done" submitBehavior="submit" onSubmitEditing={check} />
+              <View className="flex-row flex-wrap gap-2">
+                <Button label="Check purchase" variant="secondary" onPress={check} />
+                {current ? <Button label="Reset purchase" variant="ghost" onPress={reset} /> : null}
+              </View>
+              {form.checked && purchase && !result ? (
+                <View ref={focus.target('result')} tabIndex={-1}>
+                  <ErrorNotice message="Check the amounts and refresh the forecast to compare these dates." />
+                </View>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <Text className={detail} accessibilityLiveRegion="polite">{unavailable}</Text>
+              {onEnterCash ? <Button label="Enter current starting cash" variant="secondary" className="self-start" onPress={onEnterCash} /> : null}
+              {current ? <Button label="Reset purchase" variant="ghost" className="self-start" onPress={reset} /> : null}
+            </>
+          )}
+          {result && amountCents !== null && minimumCents !== null ? (
+            <View className="gap-3 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+              <View className="gap-1">
+                <Text ref={focus.target('result')} tabIndex={-1} accessibilityRole="header" aria-level={3}
+                  className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+                  {belowWithoutPurchase ? 'Cash already falls below your minimum'
+                    : shortfall ? 'This purchase takes cash below your minimum'
+                    : 'Cash stays at or above your minimum'}
+                </Text>
+                <Text className={detail}>{formatMoney(amountCents, { currency })} on {formatFullDate(date)} · {formatMoney(minimumCents, { currency })} minimum</Text>
+                {minimumCents < 0 ? <Text className={detail}>This minimum allows a negative closing balance.</Text> : null}
+                <Text className={detail}>Change in lowest cash {formatMoney(result.lowestDifferenceCents, { currency, signDisplay: 'exceptZero' })}.</Text>
+                {daysEarlier > 0 ? <Text className={detail}>
+                  Cash first falls below the minimum {daysEarlier} {daysEarlier === 1 ? 'day' : 'days'} earlier with the purchase.
+                </Text> : null}
+                {firstDate && firstDate === originalFirstDate && firstDate < date ? (
+                  <Text className={detail}>Both projections first fall below the minimum before the purchase date.</Text>
+                ) : null}
+                <Text className={detail}>{assumptions}</Text>
+                {paycheckOnPurchaseDay ? <Text className={detail}>A paycheck is expected on the purchase date. Check when the deposit will be available.</Text> : null}
+              </View>
+              <View className="gap-2 sm:flex-row">
+                <FloorSummary label="Without purchase" summary={result.before} currency={currency} />
+                <FloorSummary label="With purchase" summary={result.after} currency={currency} />
+              </View>
+              {shortfall && room != null ? (
+                <View className="gap-2 rounded-xl bg-mint-50 p-3 dark:bg-mint-950">
+                  <Text accessibilityRole="header" aria-level={4} className={heading}>What fits through {formatFullDate(through)}?</Text>
+                  <Text className={detail}>
+                    {room > 0
+                      ? `Up to ${formatMoney(room, { currency })} on ${formatFullDate(date)} keeps every closing balance at or above your minimum.`
+                      : `There’s no room for an extra payment on ${formatFullDate(date)} at this minimum.`}
+                    {' '}{later ? `The full amount first fits on ${formatFullDate(later)}.` : 'The full amount won’t fit on a later date in this forecast.'}
+                  </Text>
+                  {paycheckOnLaterDay ? <Text className={detail}>A paycheck is expected on that date. Check when the deposit will be available.</Text> : null}
+                  {room > 0 || later ? (
+                    <View className="flex-row flex-wrap gap-2">
+                      {room > 0 ? <Button label={`Try ${formatMoney(room, { currency })}`} variant="secondary"
+                        className="max-w-full" onPress={() => tryAlternative({ amount: formatBudgetAmount(room) })} /> : null}
+                      {later ? <Button label={`Try ${formatFullDate(later)}`} variant="secondary"
+                        className="max-w-full" onPress={() => tryAlternative({ date: later })} /> : null}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+              <Button label={showDay ? 'Hide purchase day' : 'Review purchase day'} variant="ghost" className="self-start"
+                onPress={() => setShowDay((open) => !open)} />
+              {showDay ? (
+                <View className="gap-2">
+                  <Text accessibilityRole="header" aria-level={4} className={heading}>{formatFullDate(result.purchaseDay.date)} · Original forecast</Text>
+                  <ForecastDayReview key={date} day={result.purchaseDay} currency={currency} actions={actions} />
+                  <Text className={detail}>
+                    {formatMoney(result.purchaseDay.balanceCents, { currency })} closing cash, minus {formatMoney(amountCents, { currency })} for the purchase.
+                  </Text>
+                  <Text className={heading}>Closing cash with purchase {formatMoney(result.closingAfterPurchaseCents, { currency })}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}

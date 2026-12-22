@@ -1,0 +1,206 @@
+import { useId, useState, type Ref } from 'react';
+import { Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { formatMoney, type BudgetProgress, type TransactionView, type budgetDailyAllowance, type budgetFlexibleRoom, type budgetHeadline } from '@mintea/core';
+
+import { useTheme } from '../../lib/theme';
+import { LeafContours } from '../overview/MonthlyCards';
+import { SpendingTransactions } from '../SpendingTransactions';
+import { Card } from '../ui';
+
+type Headline = ReturnType<typeof budgetHeadline>;
+type Room = ReturnType<typeof budgetFlexibleRoom>;
+const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
+const control = `min-h-11 max-w-full justify-center rounded-lg px-3 hover:bg-ink-100 dark:hover:bg-ink-800 ${focus}`;
+const figure = 'max-w-full text-base font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]';
+
+function remainingLabel(cents: number) {
+  return cents < 0 ? `${formatMoney(-cents)} short` : cents === 0 ? 'At the limit' : `${formatMoney(cents)} left`;
+}
+
+function postedLabel(cents: number, qualifier: string) {
+  if (qualifier) return `${qualifier} ${cents < 0 ? 'net credit' : 'net posted'}`;
+  return cents < 0 ? 'Net credit' : 'Net posted';
+}
+
+function AmountLine({ label, value, short = false }: { label: string; value: string; short?: boolean }) {
+  return <View className="flex-row flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+    <Text className={muted}>{label}</Text>
+    <Text className={`text-sm font-semibold tabular-nums ${short ? 'text-negative dark:text-red-300' : 'text-ink-900 dark:text-ink-50'}`}>{value}</Text>
+  </View>;
+}
+
+export function BudgetSummary({
+  summary, room, cap, limits, unplannedCents, overCount, incomplete, partialActivity, cachedActivity = false, loadingRoom, capLoading, capError,
+  future, postedThrough, transactions, onCap, capTrigger, canAdd, onAdd, allowance, starter = false,
+}: {
+  summary: Headline; room: Room; cap: BudgetProgress; limits: BudgetProgress; unplannedCents: number; overCount: number;
+  incomplete: boolean; partialActivity: boolean; cachedActivity?: boolean; loadingRoom: boolean; capLoading: boolean; capError: boolean;
+  future: boolean; postedThrough?: string; transactions: TransactionView[];
+  onCap: () => void; capTrigger: Ref<View>; canAdd: boolean; onAdd: () => void;
+  allowance: ReturnType<typeof budgetDailyAllowance>; starter?: boolean;
+}) {
+  const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const [summaryWidth, setSummaryWidth] = useState(0);
+  const [amountWidth, setAmountWidth] = useState(0);
+  const [open, setOpen] = useState<'activity' | 'calculation' | null>(null);
+  const activityId = useId();
+  const calculationId = useId();
+  const hasCap = cap.status !== 'unplanned';
+  const capStatus = capError ? 'Unavailable' : capLoading ? 'Loading…' : hasCap ? formatMoney(cap.plannedCents) : 'Not set';
+  const planned = limits.status === 'unplanned' ? 'None set' : formatMoney(limits.plannedCents);
+  const activityQualifier = partialActivity ? 'Partial' : cachedActivity ? 'Last loaded' : '';
+  const verifiedActivity = !partialActivity && !cachedActivity;
+  const activityValue = future ? 'Upcoming' : formatMoney(Math.abs(cap.spentCents));
+  const amount = summary ? Math.abs(summary.remainingCents) : null;
+  const formatted = amount === null ? '' : formatMoney(amount);
+  // Fit the actual card, including on tablets where the navigation rail
+  // consumes some of the screen. Never ellipsize the cents of a balance.
+  const scale = Math.max(1, fontScale);
+  const available = summaryWidth || Math.max(0, width - 32);
+  const heroWidth = amountWidth || Math.max(0, available - 32);
+  const fontSize = Math.max(16, Math.min(width >= 640 ? 44 : 34,
+    Math.floor(heroWidth / (Math.max(1, formatted.length) * 0.6 * scale))));
+  const longest = Math.max(activityValue.length, capStatus.length, planned.length);
+  const rowLayout = available < (width >= 640 ? 96 : 56) + 3 * Math.max(108, longest * 10.5) * scale;
+  const cell = rowLayout ? 'flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5' : 'min-w-0 flex-1 gap-0.5';
+  const deficit = summary !== null && summary.remainingCents < 0;
+  const daily = verifiedActivity && !future && !incomplete && !loadingRoom && summary && room?.remainingCents != null ? allowance : null;
+  const dailyChange = daily && daily.plannedDailyCents !== null ? daily.dailyCents - daily.plannedDailyCents : null;
+  const hasReserves = Boolean(room && (room.fixedReserveCents > 0 || room.irregularReserveCents > 0));
+  const basis = summary?.basis === 'cap' ? 'Monthly cap after posted activity and reserves'
+    : summary?.basis === 'flexible' ? 'Flexible limits after posted flexible activity'
+      : 'Only categories with monthly limits';
+  const toggle = (panel: 'activity' | 'calculation') => setOpen((current) => current === panel ? null : panel);
+
+  return (
+    <Card className="overflow-hidden rounded-[22px]">
+      <View onLayout={(event) => setSummaryWidth(event.nativeEvent.layout.width)}
+        className="flex-row flex-wrap items-start gap-x-8 gap-y-3 overflow-hidden bg-[#0A4937] px-4 py-3.5 dark:bg-[#104734] sm:px-6 sm:py-5">
+        <LeafContours />
+        <View className="min-w-0 w-full gap-1 sm:w-auto sm:flex-1">
+          <Text accessibilityRole="header" aria-level={2} className="text-sm font-semibold text-mint-100">
+            {summary?.basis === 'category' ? 'Planned category room' : 'Flexible spending room'}
+          </Text>
+          {summary && amount !== null ? <>
+            <View onLayout={(event) => setAmountWidth(event.nativeEvent.layout.width)}
+              className="flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <Text style={{ fontSize, lineHeight: Math.ceil(fontSize * 1.22), letterSpacing: -fontSize * 0.035 }}
+                className={`max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere] ${deficit ? 'text-[#FED0A8]' : 'text-white'}`}>
+                {formatted}
+              </Text>
+              <Text className={`text-base font-semibold ${deficit ? 'text-[#FED0A8]' : 'text-mint-100'}`}>
+                {deficit ? 'short' : amount === 0 ? 'left · At the limit' : 'left'}
+              </Text>
+            </View>
+            <Text className="text-sm leading-5 text-mint-100">{basis}</Text>
+          </> : <>
+            <Text className="text-2xl font-semibold tracking-tight text-white">
+              {loadingRoom ? 'Checking limits…' : incomplete ? 'Room unavailable' : starter ? 'Start with one limit' : 'No spending limit yet'}
+            </Text>
+            {!loadingRoom ? <Text className="text-sm leading-5 text-mint-100">
+              {partialActivity ? 'The posted activity shown below is incomplete.' : cachedActivity ? 'Reconnect to refresh activity and remaining amounts.' : incomplete
+                ? 'Room depends on complete activity, caps, and targets.' : starter
+                  ? 'Set a cap for the month or a limit for one category. If you have balances or expenses recorded, use Accounts and Reports as a guide.'
+                  : 'Add a monthly cap or a category limit to plan this month.'}
+            </Text> : null}
+          </>}
+        </View>
+        {daily ? (
+          <View className="min-w-0 w-full gap-1 border-t border-mint-100/30 pt-3 sm:w-auto sm:flex-1 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
+            <Text accessibilityRole="header" aria-level={2} className="text-sm font-semibold text-mint-100">Daily room through month end</Text>
+            <Text className="max-w-full text-2xl font-semibold tabular-nums text-white web:[overflow-wrap:anywhere]">
+              {formatMoney(daily.dailyCents)} per day
+            </Text>
+            <Text className="text-sm leading-5 text-mint-100">
+              {daily.daysLeft === 1 ? 'Today' : `${daily.daysLeft} days including today`}
+              {dailyChange === null ? '' : dailyChange === 0 ? ' · Same as full-month pace'
+                : ` · ${formatMoney(Math.abs(dailyChange))} a day ${dailyChange > 0 ? 'above' : 'below'} full-month pace`}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      <View className={`gap-y-2 px-4 pt-3 sm:px-6 ${rowLayout ? '' : 'flex-row gap-x-3 sm:gap-x-6'}`}>
+        <View className={cell}>
+          <View className="max-w-full gap-0.5">
+            <Text className={muted}>{future ? 'Posted activity' : postedLabel(cap.spentCents, activityQualifier)}</Text>
+            {postedThrough && !future && rowLayout ? <Text className="text-xs text-ink-600 dark:text-ink-400">Through {postedThrough}</Text> : null}
+          </View>
+          <Text className={figure}>{activityValue}</Text>
+          {postedThrough && !future && !rowLayout ? <Text className="text-xs text-ink-600 dark:text-ink-400">Through {postedThrough}</Text> : null}
+        </View>
+        <View className={cell}>
+          <Text className={muted}>Monthly cap</Text>
+          <Text className={figure}>{capStatus}</Text>
+        </View>
+        <View className={cell}>
+          <Text className={muted}>Category limits</Text>
+          <Text className={figure}>{planned}</Text>
+        </View>
+      </View>
+
+      <View className="flex-row flex-wrap gap-1 px-2 py-2 sm:px-4">
+        {transactions.length > 0 ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: open === 'activity' }}
+          aria-expanded={open === 'activity'} aria-controls={activityId} onPress={() => toggle('activity')} className={control}>
+          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
+            {open === 'activity' ? 'Hide transactions' : `View transactions (${transactions.length})`}
+          </Text>
+        </Pressable> : null}
+        <Pressable ref={capTrigger} accessibilityRole="button"
+          accessibilityLabel={capError ? 'Retry loading the monthly cap' : `${hasCap ? 'Edit' : 'Set'} monthly cap`}
+          accessibilityState={{ disabled: capLoading }} disabled={capLoading} onPress={onCap} className={`${control} disabled:opacity-50`}>
+          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{capError ? 'Retry cap' : hasCap ? 'Edit cap' : 'Set cap'}</Text>
+        </Pressable>
+        {canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd} className={control}>
+          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Add limit</Text>
+        </Pressable> : null}
+        <Pressable accessibilityRole="button" accessibilityLabel="Budget calculation" accessibilityState={{ expanded: open === 'calculation' }}
+          aria-expanded={open === 'calculation'} aria-controls={calculationId} onPress={() => toggle('calculation')}
+          className={`${control} flex-row items-center gap-1.5`}>
+          <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Calculation</Text>
+          <Ionicons name={open === 'calculation' ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} />
+        </Pressable>
+      </View>
+
+      <View nativeID={activityId} className={open === 'activity' ? undefined : 'hidden'}>
+        {open === 'activity' && transactions.length > 0 ? <>
+          <Text className={`${muted} border-t border-ink-100 px-4 py-2 dark:border-ink-800 sm:px-6`}>
+            Posted USD entries in budget categories and uncategorized spending.
+          </Text>
+          <SpendingTransactions transactions={transactions} showContext currency="USD" />
+        </> : null}
+      </View>
+      <View nativeID={calculationId} className={open === 'calculation' ? 'gap-2 border-t border-ink-100 px-4 py-3 dark:border-ink-800 sm:px-6' : 'hidden'}>
+        {open === 'calculation' ? <>
+          {!verifiedActivity ? <Text className={muted}>Remaining amounts need a complete, current activity read.</Text> : null}
+          {verifiedActivity && hasCap && !capError && !capLoading && (hasReserves || !room) ? (
+            <AmountLine label="Cap room before reserves" value={remainingLabel(cap.remainingCents)} short={cap.remainingCents < 0} />
+          ) : null}
+          {room?.capRemainingCents !== null && room?.capRemainingCents !== undefined ? <>
+            {room.fixedReserveCents > 0 ? <AmountLine label="Fixed reserves" value={formatMoney(room.fixedReserveCents)} /> : null}
+            {room.irregularReserveCents > 0 ? <AmountLine label="Irregular reserves" value={formatMoney(room.irregularReserveCents)} /> : null}
+            <AmountLine label={hasReserves ? 'Cap room after reserves' : 'Cap room'}
+              value={remainingLabel(room.capRemainingCents)} short={room.capRemainingCents < 0} />
+          </> : null}
+          {room?.planRemainingCents !== null && room?.planRemainingCents !== undefined ? <>
+            <AmountLine label="Flexible category limits" value={formatMoney(room.flexiblePlannedCents ?? 0)} />
+            <AmountLine label={room.flexibleSpentCents < 0 ? 'Flexible net credit' : 'Flexible net posted'} value={formatMoney(Math.abs(room.flexibleSpentCents))} />
+            <AmountLine label="Room under flexible limits" value={remainingLabel(room.planRemainingCents)} short={room.planRemainingCents < 0} />
+          </> : null}
+          {daily ? <>
+            {daily.plannedDailyCents !== null ? <AmountLine label="Full-month pace before posted activity"
+              value={`${formatMoney(daily.plannedDailyCents)} per day`} /> : null}
+            <Text className={muted}>Daily room spreads any positive flexible room across the remaining days, including today, and rounds down to the cent. Pending activity counts once it posts and qualifies.</Text>
+          </> : null}
+          {verifiedActivity && overCount > 0 ? <Text className="text-sm text-negative dark:text-red-300">{overCount} {overCount === 1 ? 'category over its limit' : 'categories over their limits'}</Text> : null}
+          {!future && unplannedCents !== 0 ? <AmountLine
+            label={`${postedLabel(unplannedCents, activityQualifier)} outside category limits`}
+            value={formatMoney(Math.abs(unplannedCents))} /> : null}
+        </> : null}
+      </View>
+    </Card>
+  );
+}

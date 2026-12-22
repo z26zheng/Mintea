@@ -1,0 +1,94 @@
+import { formKeyboardDismissMode } from '../../lib/formKeyboard';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { AccessibilityInfo, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+
+import { PickerModal } from '../PickerModal';
+import { IconButton } from '../ui';
+import { focusBudgetDialogTarget } from './budgetDialogFocus';
+
+export function BudgetDialog({
+  title, subtitle, close, busy = false, children, focusTarget, focusTargetId, focusKey, visible = true, onDismiss, headingLevel = 2,
+}: {
+  title: string;
+  subtitle?: string;
+  close: () => void;
+  busy?: boolean;
+  children: ReactNode;
+  focusTarget?: RefObject<TextInput | Text | View | null> | undefined;
+  focusTargetId?: string | undefined;
+  focusKey?: string | undefined;
+  visible?: boolean | undefined;
+  onDismiss?: (() => void) | undefined;
+  headingLevel?: 2 | 3;
+}) {
+  const heading = useRef<Text>(null);
+  const panelId = useId();
+  const headingId = useId();
+  const scroll = useRef<ScrollView>(null);
+  const [shown, setShown] = useState(false);
+  const didShow = useCallback(() => setShown(true), []);
+
+  useEffect(() => {
+    if (!visible) { setShown(false); return; }
+    if (!shown) return;
+    if (Platform.OS !== 'web') {
+      const frame = requestAnimationFrame(() => {
+        const target = focusTarget?.current ?? heading.current;
+        if (!target) return;
+        if (target === heading.current) scroll.current?.scrollTo({ y: 0, animated: false });
+        AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+
+    function focusStep(allowFallback: boolean) {
+      const panel = document.getElementById(panelId);
+      if (!panel) return false;
+      if ((focusTargetId || focusTarget) && focusBudgetDialogTarget(panel, focusTarget?.current, focusTargetId)) return true;
+      if ((focusTargetId || focusTarget) && !allowFallback) return false;
+      if (!focusBudgetDialogTarget(panel, heading.current, headingId)) return false;
+      scroll.current?.scrollTo({ y: 0, animated: false });
+      return true;
+    }
+
+    let retry: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      const focused = focusStep(false);
+      // A portal or focus trap may finish committing after the first frame.
+      // Retry only if focus is still missing from this step or returned to body.
+      retry = requestAnimationFrame(() => {
+        if (!focused || document.activeElement === document.body) focusStep(true);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (retry !== undefined) cancelAnimationFrame(retry);
+    };
+  }, [focusKey, focusTarget, focusTargetId, headingId, panelId, shown, title, visible]);
+
+  return (
+    <PickerModal visible={visible} transparent surface="bg-black/40" accessibilityLabel={title}
+      animationType={Platform.OS === 'web' ? 'none' : 'fade'} onShow={didShow} onDismiss={onDismiss}
+      onRequestClose={() => { if (!busy) close(); }}>
+      <View className={`min-h-0 flex-1 justify-end p-2 sm:justify-center sm:p-4 ${Platform.OS === 'web' ? 'bg-black/40' : ''}`}>
+        <View nativeID={panelId} accessibilityViewIsModal
+          className="min-h-0 max-h-full w-full max-w-xl self-center overflow-hidden rounded-[22px] bg-white shadow-xl dark:bg-ink-900">
+          <View className="flex-row items-center justify-between gap-3 border-b border-ink-100 px-4 py-3 dark:border-ink-800 sm:px-6">
+            <View className="min-w-0 flex-1">
+              {subtitle ? <Text className="text-sm text-ink-600 dark:text-ink-400">{subtitle}</Text> : null}
+              <Text ref={heading} nativeID={headingId} tabIndex={-1} accessibilityRole="header" aria-level={headingLevel}
+                className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>
+            </View>
+            <IconButton name="close" label={`Close ${title.toLowerCase()}`} onPress={close} disabled={busy} />
+          </View>
+          <ScrollView ref={scroll} style={{ flexGrow: 0, flexShrink: 1 }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
+            contentContainerClassName="gap-4 p-4 sm:p-6">
+            {children}
+          </ScrollView>
+        </View>
+      </View>
+    </PickerModal>
+  );
+}

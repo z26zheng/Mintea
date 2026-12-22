@@ -1,0 +1,493 @@
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Platform, Pressable, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  estimateSavingsGoal,
+  formatBudgetAmount,
+  formatFullDate,
+  formatMoney,
+  formatMonthLabel,
+  isPlanningAmount,
+  MAX_PAYOFF_MONTHS,
+  isCashFlowDate,
+  reviewSavingsDeadline,
+  savingsGoalForProjection,
+  savingsGoalTrajectory,
+  type EditableSavingsGoal,
+  type SavingsEstimateChange,
+} from '@mintea/core';
+
+import { BudgetDialog } from '../budget/BudgetDialog';
+import { ContributionHistory } from './ContributionHistory';
+import { DateInput } from '../DateInput';
+import { DialogFocusReturn } from '../DialogFocusReturn';
+import { FinancialChart } from '../FinancialChart';
+import { Button, Card, DecorativeIcon, ErrorNotice, Field, IconBadge } from '../ui';
+import { useTheme } from '../../lib/theme';
+import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
+import { GoalProgress } from './GoalProgress';
+import { MoneyField, readPlanMoney } from './fields';
+import { SavingsContributionPlan } from './SavingsContributionPlan';
+import { SavingsGoalAction } from './SavingsGoalAction';
+import { SavingsTransferEvidence } from './SavingsTransferEvidence';
+import { SAVINGS_DEADLINE_LABELS, SavingsDeadlineDialog } from './SavingsDeadlineDialog';
+
+type Draft = {
+  id: string;
+  revision?: number;
+  editing: boolean;
+  name: string;
+  target: string;
+  saved: string;
+  monthly: string;
+  targetDate: string;
+  linked?: boolean;
+};
+
+type EditorErrors = Partial<Record<'name' | 'target' | 'saved' | 'monthly' | 'targetDate', string>>;
+type PendingContribution = { request: string; cents: number };
+const GOAL_DETAIL = 'min-w-0 max-w-full shrink text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
+
+function requestId(prefix: 'goal' | 'contribution'): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function newDraft(): Draft {
+  return { id: requestId('goal'), editing: false, name: '', target: '', saved: '', monthly: '', targetDate: '' };
+}
+
+function GoalCard({
+  goal, today, active, disabled, contributionScope, onEdit, onSaveEstimate, onContribution, onManageFunding,
+}: {
+  goal: EditableSavingsGoal;
+  today: string;
+  active: boolean;
+  disabled: boolean;
+  contributionScope?: string;
+  onEdit: (trigger: RefObject<View | null>) => void;
+  onSaveEstimate: (goal: EditableSavingsGoal, change: SavingsEstimateChange) => Promise<unknown>;
+  onContribution: (cents: number, request: string) => Promise<void>;
+  onManageFunding?: () => void;
+}) {
+  const router = useRouter();
+  const { colors } = useTheme();
+  const queryClient = useQueryClient();
+  const pendingKey = ['pending-private-contribution', contributionScope, goal.id] as const;
+  // Keep unresolved requests with the verified workspace when the editor or
+  // route remounts. This query is local memory and never fetches or persists.
+  const pendingQuery = useQuery<PendingContribution | null>({ queryKey: pendingKey, queryFn: skipToken, gcTime: Infinity });
+  const pendingContribution = contributionScope ? pendingQuery.data : undefined;
+  const [contributionRequest, setContributionRequest] = useState<string | null>(null);
+  const [amount, setAmount] = useState('');
+  const [error, setError] = useState<string | undefined>();
+  const [contributionNotice, setContributionNotice] = useState<string>();
+  const contributing = useRef(false);
+  const [showTrajectory, setShowTrajectory] = useState(false);
+  const [showOptions, setShowOptions] = useState(false);
+  const optionsId = useId();
+  const [deadlineOpen, setDeadlineOpen] = useState(false);
+  const deadlineTrigger = useRef<View>(null);
+  const actionFocus = useInlineFocus<'record' | 'pace'>();
+  const editTrigger = useRef<View>(null);
+  const funding = goal.funding;
+  const projected = savingsGoalForProjection(goal, funding);
+  const estimate = projected ? estimateSavingsGoal(projected, today) : null;
+  const trajectory = showOptions && showTrajectory && projected ? savingsGoalTrajectory(projected, today) : [];
+  const dateLabel = estimate?.completionDate && estimate.remainingCents > 0
+    ? `Estimated ${formatMonthLabel(estimate.completionDate)}`
+    : estimate?.months ? estimate.months > MAX_PAYOFF_MONTHS ? 'Beyond 50 years at this rate' : 'Completion date is outside the supported calendar'
+    : null;
+
+  const deadline = projected && goal.targetDate ? reviewSavingsDeadline(projected, today, goal.targetDate) : null;
+  const targetReview = deadline?.status === 'behind' && deadline.monthlyRequiredCents !== null
+    ? `Below target pace · ${formatMoney(deadline.monthlyRequiredCents)} per month needed`
+    : deadline && deadline.status !== 'complete' ? SAVINGS_DEADLINE_LABELS[deadline.status] : null;
+  const deadlineTone = deadline?.status === 'on-track' ? 'text-mint-800 dark:text-mint-200' : 'text-amber-800 dark:text-amber-200';
+
+  useEffect(() => {
+    if (!active) setDeadlineOpen(false);
+  }, [active]);
+
+  function closeContribution() {
+    actionFocus.request('record');
+    setContributionRequest(null);
+  }
+
+  function closeDeadline() {
+    if (Platform.OS !== 'web') actionFocus.request('pace');
+    setDeadlineOpen(false);
+  }
+
+  async function addContribution() {
+    const pending = contributionScope ? queryClient.getQueryData<PendingContribution | null>(pendingKey) : undefined;
+    const request = contributionRequest;
+    if (!request || !active || disabled || (funding && !pending) || contributing.current ||
+        (pending && pending.request !== request)) return;
+    const cents = pending?.cents ?? readPlanMoney(amount);
+    if (cents === null || cents <= 0) {
+      setError('Enter a contribution greater than $0.');
+      return;
+    }
+    if (!pending && !isPlanningAmount(goal.savedCents + cents)) {
+      setError('This amount exceeds the supported savings total.');
+      return;
+    }
+    contributing.current = true;
+    setError(undefined);
+    if (contributionScope && !pending) queryClient.setQueryData(pendingKey, { request, cents });
+    const dismissPending = () => {
+      if (contributionScope) queryClient.setQueryData<PendingContribution | null>(pendingKey, (current) =>
+        current?.request === request ? null : current);
+    };
+    try {
+      await onContribution(cents, request);
+      dismissPending();
+      setAmount('');
+      setError(undefined);
+      setContributionNotice(`${formatMoney(cents)} contribution recorded.`);
+      closeContribution();
+    } catch (cause) {
+      // The write checks the request key before its business validations. A
+      // validation error can therefore release even a previously uncertain request.
+      const definite = !contributionScope || (cause instanceof Error && 'code' in cause &&
+        (cause.code === '22023' || (!pending && cause.code === '42501')));
+      if (definite) dismissPending();
+      setError(definite && cause instanceof Error ? cause.message
+        : 'Couldn’t confirm whether this contribution was recorded. Retry this same request.');
+    } finally {
+      contributing.current = false;
+    }
+  }
+
+  const editingContribution = Boolean(contributionRequest && (!funding || pendingContribution));
+  const renderActions = (separateFromPlan: boolean, setupPlan?: ReactNode) => (
+    editingContribution ? (
+      <View role="group" accessibilityLabel={`Record a contribution for ${goal.name}`}
+        {...inlineEscape(() => { if (!disabled && !contributing.current) closeContribution(); })} className="gap-2">
+        <MoneyField autoFocus
+          label="Amount added to savings"
+          accessibilityLabel={`Amount added to ${goal.name} savings`}
+          value={pendingContribution ? formatBudgetAmount(pendingContribution.cents) : amount}
+          onChange={(value) => { setAmount(value); setError(undefined); }}
+          editable={!disabled && !pendingContribution}
+          returnKeyType="done" onSubmitEditing={() => { void addContribution(); }}
+        />
+        {error ? <ErrorNotice message={error} /> : null}
+        <View className="flex-row flex-wrap gap-2">
+          <Button label={pendingContribution ? 'Retry same contribution' : 'Save contribution'}
+            onPress={() => { void addContribution(); }} loading={disabled} />
+          <Button label={pendingContribution ? 'Close' : 'Cancel'} variant="ghost" disabled={disabled} onPress={closeContribution} />
+        </View>
+      </View>
+    ) : (
+      <View className="flex-row flex-wrap gap-x-1 gap-y-0.5">
+        {!funding || pendingContribution ? (
+          <SavingsGoalAction ref={actionFocus.target('record')} goalName={goal.name}
+            label={pendingContribution ? 'Review pending contribution' : separateFromPlan ? 'Record separately' : 'Add contribution'}
+            prominent={Boolean(pendingContribution) || !separateFromPlan} disabled={disabled} onPress={() => {
+            setContributionNotice(undefined);
+            setAmount(pendingContribution ? formatBudgetAmount(pendingContribution.cents) : '');
+            setError(pendingContribution ? 'Couldn’t confirm whether this contribution was recorded. Retry this same request.' : undefined);
+            setContributionRequest(pendingContribution?.request ?? requestId('contribution'));
+          }} />
+        ) : null}
+        {funding && onManageFunding ? <SavingsGoalAction goalName={goal.name}
+          label={funding.status === 'available' ? 'Manage account link' : 'Review account link'}
+          prominent={!pendingContribution} disabled={disabled} onPress={onManageFunding} /> : null}
+        {setupPlan}
+        {funding?.status === 'balance-unavailable' && funding.accountId ? (
+          <SavingsGoalAction goalName={goal.name} label="Review account" onPress={() => {
+            if (funding.accountId) router.push({ pathname: '/account/[id]', params: { id: funding.accountId } });
+          }} />
+        ) : null}
+      </View>
+    )
+  );
+
+  return (
+    <Card className="min-w-0 gap-2.5 p-3.5 sm:p-4">
+      <View className="min-w-0 gap-1">
+        <Text accessibilityRole="header" aria-level={3} className="min-w-0 text-lg font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{goal.name}</Text>
+        {funding?.status === 'available' ? (
+          <Text className={GOAL_DETAIL}>
+            {funding.accountName} · {funding.basis === 'recorded' ? 'Recorded account balance' : 'Linked cash balance'}{funding.observedOn ? ` as of ${formatFullDate(funding.observedOn)}` : ''}
+          </Text>
+        ) : funding ? (
+          <Text accessibilityLiveRegion="polite" className={GOAL_DETAIL}>
+            {funding.status === 'account-unavailable' ? 'Tracking paused · Linked account unavailable' : 'Tracking paused · Balance needs an update'}
+          </Text>
+        ) : <Text className={GOAL_DETAIL}>Manual tracking</Text>}
+      </View>
+      <View className="min-w-0 gap-2 rounded-xl bg-mint-50 px-3 py-2.5 dark:bg-mint-950/60">
+        {projected && estimate ? (
+          <>
+            <View className="flex-row flex-wrap items-end justify-between gap-x-3 gap-y-1">
+              <View className="min-w-0 max-w-full">
+                <Text className={GOAL_DETAIL}>{funding ? 'Counted toward goal' : 'Saved'}</Text>
+                <Text selectable className="min-w-0 max-w-full text-xl font-semibold tracking-tight tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                  {formatMoney(projected.savedCents)}
+                </Text>
+              </View>
+              <View className="min-w-0 max-w-full">
+                <Text className={GOAL_DETAIL}>Target savings</Text>
+                <Text className="min-w-0 text-base font-semibold tabular-nums text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">
+                  {formatMoney(goal.targetCents)}
+                </Text>
+              </View>
+            </View>
+            <GoalProgress name={goal.name} progress={estimate.progress} />
+            <Text className={`min-w-0 text-sm font-semibold ${estimate.remainingCents === 0
+              ? 'text-mint-800 dark:text-mint-200' : 'text-ink-800 dark:text-ink-200'}`}>
+              {estimate.remainingCents === 0 ? 'Goal reached' : `${formatMoney(estimate.remainingCents)} still needed`}
+            </Text>
+          </>
+        ) : <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">Target savings {formatMoney(goal.targetCents)}</Text>}
+      </View>
+      <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <View className="min-w-[128px] max-w-full flex-1">
+          <Text className="min-w-0 text-sm font-semibold text-ink-900 dark:text-ink-50">
+            {goal.targetDate ? `Target ${formatFullDate(goal.targetDate)}` : 'No target date'}
+          </Text>
+          {targetReview ? <Text className={`min-w-0 max-w-full text-sm font-semibold ${deadlineTone}`}>{targetReview}</Text> : null}
+          {dateLabel ? <Text className={GOAL_DETAIL}>{dateLabel} at {formatMoney(goal.monthlyCents)} per month</Text> : null}
+        </View>
+        <SavingsGoalAction ref={actionFocus.target('pace', deadlineTrigger)} goalName={goal.name}
+          label={goal.targetDate || dateLabel ? 'Review pace' : 'Plan by date'} disabled={disabled || editingContribution}
+          onPress={() => setDeadlineOpen(true)} />
+      </View>
+      <View className="min-w-0 gap-2">
+        {goal.revision != null ? <SavingsContributionPlan goal={goal} revision={goal.revision} today={today}
+          active={active} disabled={disabled} renderActions={renderActions} /> : renderActions(false)}
+        {contributionNotice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-800 dark:text-mint-200">
+          {contributionNotice}
+        </Text> : null}
+      </View>
+      <View className="min-w-0 flex-row flex-wrap items-start gap-x-4 border-t border-ink-200 dark:border-ink-800">
+        {goal.revision != null ? <ContributionHistory id={goal.id} name={goal.name} revision={goal.revision}
+          linked={Boolean(funding)} active={active} /> : null}
+        {goal.revision != null && funding ? <SavingsTransferEvidence id={goal.id} name={goal.name} revision={goal.revision}
+          canFindTransfers={!!funding.accountId} active={active} /> : null}
+        <View className={showOptions ? 'w-full min-w-0' : 'max-w-full'}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Goal options for ${goal.name}`} aria-expanded={showOptions}
+            aria-controls={showOptions ? optionsId : undefined} accessibilityState={{ expanded: showOptions }} onPress={() => setShowOptions(!showOptions)}
+            className="min-h-11 flex-row items-center justify-between gap-2 rounded-lg text-ink-900 hover:bg-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:hover:bg-ink-800 dark:focus-visible:ring-mint-300">
+            <Text className="min-w-0 shrink text-sm font-medium text-ink-700 dark:text-ink-200">Goal options</Text>
+            <DecorativeIcon name={showOptions ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
+          </Pressable>
+          {showOptions ? (
+            <View nativeID={optionsId} className="gap-2 pb-2">
+              <View className="flex-row flex-wrap gap-1">
+                <SavingsGoalAction ref={editTrigger} goalName={goal.name} label="Edit goal" disabled={disabled} onPress={() => onEdit(editTrigger)} />
+                {!funding && onManageFunding ? <SavingsGoalAction goalName={goal.name} label="Link account" disabled={disabled} onPress={onManageFunding} /> : null}
+                {estimate?.completionDate && estimate.remainingCents > 0 ? <SavingsGoalAction goalName={goal.name} label={showTrajectory ? 'Hide projection' : 'View projection'}
+                  onPress={() => setShowTrajectory(!showTrajectory)} /> : null}
+              </View>
+              {showTrajectory && trajectory.length ? <FinancialChart series={trajectory} valuesHeadingLevel={4} chartType="line" granularity="daily" height={120} includeZero
+                label="Projected savings trajectory" headlineLabel="Projected savings at completion" headlineCents={goal.targetCents} /> : null}
+            </View>
+          ) : null}
+        </View>
+      </View>
+      {active && deadlineOpen ? <>
+        <DialogFocusReturn fallback={deadlineTrigger} />
+        <SavingsDeadlineDialog goal={goal} today={today} saving={disabled} onSave={onSaveEstimate} onClose={closeDeadline} />
+      </> : null}
+    </Card>
+  );
+}
+
+export function SavingsGoals({
+  goals, today, active, saving, maxGoals, synced = false, contributionScope, storageLabel, onSave, onSaveEstimate, onContribution, onRemove, onManageFunding,
+}: {
+  goals: EditableSavingsGoal[];
+  today: string;
+  active: boolean;
+  saving: boolean;
+  maxGoals?: number;
+  synced?: boolean;
+  contributionScope?: string;
+  storageLabel?: string;
+  onSave: (goal: EditableSavingsGoal) => Promise<unknown>;
+  onSaveEstimate: (goal: EditableSavingsGoal, change: SavingsEstimateChange) => Promise<unknown>;
+  onContribution: (id: string, cents: number, requestId: string) => Promise<unknown>;
+  onRemove: (id: string, revision?: number) => Promise<unknown>;
+  onManageFunding?: (goal: EditableSavingsGoal) => void;
+}) {
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [errors, setErrors] = useState<EditorErrors>({});
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const [writeError, setWriteError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const addTrigger = useRef<View>(null);
+  const editTrigger = useRef<RefObject<View | null>>(null);
+
+  const latest = draft?.editing ? goals.find((goal) => goal.id === draft.id) : undefined;
+  const conflict = Boolean(synced && draft?.editing && latest?.revision !== draft.revision);
+  const canAdd = maxGoals === undefined || goals.length < maxGoals;
+
+  function begin(goal?: EditableSavingsGoal, trigger?: RefObject<View | null>) {
+    if (trigger) editTrigger.current = trigger;
+    else if (!goal) editTrigger.current = addTrigger;
+    setErrors({});
+    setConfirmRemoval(false);
+    setWriteError(undefined);
+    setNotice(undefined);
+    setDraft(goal ? {
+      id: goal.id,
+      revision: goal.revision,
+      editing: true,
+      name: goal.name,
+      target: formatBudgetAmount(goal.targetCents),
+      saved: formatBudgetAmount(goal.savedCents),
+      monthly: formatBudgetAmount(goal.monthlyCents),
+      targetDate: goal.targetDate ?? '',
+      linked: Boolean(goal.funding),
+    } : newDraft());
+  }
+
+  function update(key: keyof EditorErrors, value: string) {
+    setDraft((previous) => previous ? { ...previous, [key]: value } : null);
+    setErrors((previous) => ({ ...previous, [key]: undefined }));
+  }
+
+  async function submit() {
+    if (!draft || saving || conflict) return;
+    setWriteError(undefined);
+    const name = draft.name.trim();
+    const targetCents = readPlanMoney(draft.target);
+    const savedCents = draft.linked && latest ? latest.savedCents : readPlanMoney(draft.saved || '0');
+    const monthlyCents = readPlanMoney(draft.monthly || '0');
+    const targetDate = draft.targetDate.trim() || null;
+    const nextErrors: EditorErrors = {};
+    if (!name) nextErrors.name = 'Give your goal a name.';
+    if (targetCents === null || targetCents === 0) nextErrors.target = 'Enter an amount greater than $0.';
+    if (savedCents === null) nextErrors.saved = 'Enter a dollar amount with up to two decimals.';
+    if (monthlyCents === null) nextErrors.monthly = 'Enter a dollar amount with up to two decimals.';
+    if (targetDate && !isCashFlowDate(targetDate)) nextErrors.targetDate = 'Use YYYY-MM-DD, for example 2027-06-30.';
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length || targetCents === null || savedCents === null || monthlyCents === null) return;
+
+    try {
+      await onSave({
+        id: draft.id,
+        revision: draft.revision,
+        name, targetCents, savedCents, monthlyCents, targetDate,
+      });
+      setNotice(draft.editing ? 'Goal updated.' : 'Goal created.');
+      setDraft(null);
+    } catch (cause) {
+      setWriteError(cause instanceof Error ? cause.message : 'Could not save this goal. Try again.');
+    }
+  }
+
+  async function remove() {
+    if (!draft?.editing || conflict || saving) return;
+    setWriteError(undefined);
+    try {
+      await onRemove(draft.id, draft.revision);
+      setNotice('Goal removed.');
+      setDraft(null);
+    } catch (cause) {
+      setWriteError(cause instanceof Error ? cause.message : 'Could not remove this goal. Try again.');
+    }
+  }
+
+  return (
+    <View className="gap-4">
+      <View className="flex-row flex-wrap items-center justify-between gap-2">
+        <Text accessibilityRole="header" aria-level={2} className="min-w-0 shrink text-lg font-semibold text-ink-900 dark:text-ink-50">
+          {synced ? 'Private savings goals' : 'Local savings goals'}
+        </Text>
+        {canAdd && goals.length > 0 ? <Button ref={addTrigger} label="New goal" onPress={() => begin()} disabled={saving} /> : null}
+      </View>
+      {!goals.length ? (
+        <Card className="items-start gap-3 rounded-[22px] p-5 sm:p-6">
+          <IconBadge name="flag-outline" size={46} />
+          <View className="gap-1">
+            <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-900 dark:text-ink-50">
+              {synced ? 'No synced goals yet' : 'No local goals yet'}
+            </Text>
+            <Text className={GOAL_DETAIL}>
+              {synced ? 'Set a target and add what you’ve saved. You can link an eligible account after saving the goal.' : 'Add a target and record what you’ve already saved.'}
+            </Text>
+          </View>
+          <Button ref={addTrigger} label="New goal" onPress={() => begin()} disabled={saving} />
+        </Card>
+      ) : null}
+      {draft && active ? (
+        <>
+          <DialogFocusReturn fallback={editTrigger.current ?? addTrigger} />
+          <BudgetDialog headingLevel={2} title={draft.editing ? 'Edit savings goal' : synced ? 'New synced goal' : 'New local goal'}
+            subtitle={`${synced ? 'Private sync' : storageLabel ?? 'Local goal'} · USD`} busy={saving}
+            close={() => { if (!saving) setDraft(null); }}>
+            {writeError ? <ErrorNotice message={writeError} /> : null}
+            {conflict ? (
+              <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+                <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
+                  {latest ? 'This goal changed on another device. Load the latest version to continue.' : 'This goal was removed or is no longer available.'}
+                </Text>
+                {latest ? <Button label="Load latest goal" variant="secondary" disabled={saving} onPress={() => begin(latest)} className="self-start" /> : null}
+              </View>
+            ) : null}
+            <Field label="Goal name" accessibilityLabel="Goal name" value={draft.name} onChangeText={(value) => update('name', value)} error={errors.name} maxLength={40} placeholder="Emergency fund" editable={!saving} />
+            <View className="flex-row flex-wrap gap-3">
+              <MoneyField label="Target amount" value={draft.target} onChange={(value) => update('target', value)} error={errors.target} editable={!saving} />
+              {!draft.linked ? <MoneyField label="Current savings" value={draft.saved} onChange={(value) => update('saved', value)} error={errors.saved} editable={!saving} /> : null}
+            </View>
+            <View className="flex-row flex-wrap gap-3">
+              <MoneyField label="Monthly amount for estimate" value={draft.monthly} onChange={(value) => update('monthly', value)} error={errors.monthly} editable={!saving} />
+              <View className="min-w-[172px] flex-1">
+                <DateInput label="Target date (optional)" value={draft.targetDate} onChange={(value) => update('targetDate', value)}
+                  today={today} optional editable={!saving} error={errors.targetDate} />
+              </View>
+            </View>
+            <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
+              {draft.linked ? 'Your linked account supplies the current savings amount.' : 'Enter your current savings. You can update this amount after a withdrawal.'}
+              {' The monthly amount is used for the goal’s completion estimate.'}
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Button label={synced ? "Save synced goal" : "Save goal"} disabled={conflict} loading={saving} onPress={() => { void submit(); }} />
+              <Button label="Cancel" variant="ghost" disabled={saving} onPress={() => setDraft(null)} />
+              {draft.editing ? <Button label="Remove goal" variant="ghost" disabled={saving || conflict} onPress={() => setConfirmRemoval(true)} /> : null}
+            </View>
+            {confirmRemoval && draft.editing && !conflict ? (
+              <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+                <Text className="text-sm text-ink-600 dark:text-ink-300">{synced ? 'Remove this goal and release any account link on all synced devices?' : 'Remove this local goal and its tracked savings?'}</Text>
+                <View className="flex-row flex-wrap gap-2">
+                  <Button label="Remove" variant="danger" disabled={saving} onPress={() => { void remove(); }} />
+                  <Button label="Keep goal" variant="ghost" disabled={saving} onPress={() => setConfirmRemoval(false)} />
+                </View>
+              </View>
+            ) : null}
+          </BudgetDialog>
+        </>
+      ) : null}
+      {notice ? <Text accessibilityLiveRegion="polite" className="text-sm text-mint-800 dark:text-mint-200">{notice}</Text> : null}
+      <View className="items-stretch gap-4 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between">
+        {goals.map((goal) => (
+          <View key={goal.id} className={`min-w-0 w-full ${goals.length > 1 ? 'lg:w-[48.5%]' : 'lg:max-w-[680px]'}`}>
+            <GoalCard
+              key={synced ? contributionScope : 'local'}
+              goal={goal}
+              today={today}
+              active={active}
+              disabled={saving}
+              contributionScope={synced ? contributionScope : undefined}
+              onEdit={(trigger) => begin(goal, trigger)}
+              onSaveEstimate={onSaveEstimate}
+              onContribution={async (cents, request) => { await onContribution(goal.id, cents, request); }}
+              onManageFunding={onManageFunding ? () => onManageFunding(goal) : undefined}
+            />
+          </View>
+        ))}
+      </View>
+      {maxGoals !== undefined && !canAdd ? <Text className="text-xs text-ink-500 dark:text-ink-400">Up to {maxGoals} goals fit in this workspace.</Text> : null}
+      {goals.length || draft ? (
+        <Text className="text-xs leading-5 text-ink-500 dark:text-ink-400">
+          Estimates assume contributions at the end of each month, starting next month, with no interest.
+        </Text>
+      ) : null}
+    </View>
+  );
+}

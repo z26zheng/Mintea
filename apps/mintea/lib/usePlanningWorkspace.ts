@@ -1,0 +1,239 @@
+import { onlineManager, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useCallback, useSyncExternalStore } from 'react';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+import {
+  deleteSyncedSavingsGoal,
+  fetchProfile,
+  fetchSyncedSavingsGoals,
+  isPlanningAmount,
+  isSavingsSyncUnavailable,
+  isValidIsoDate,
+  queryKeys,
+  readCashFlowScenarios,
+  recordSyncedSavingsContribution,
+  saveSyncedSavingsGoal,
+  syncedSavingsGoalsKey,
+  type EditableSavingsGoal,
+  type SavingsGoal,
+  type SavedCashFlowScenario,
+} from '@mintea/core';
+
+import { useAuth } from './auth';
+import { readDevicePlanningValue, removeDevicePlanningValue, writeDevicePlanningValue, type PlanStorage } from './planningStorage';
+
+export const MAX_LOCAL_GOALS = 5;
+
+type PlanningWorkspace = {
+  goals: SavingsGoal[];
+  scenarios: SavedCashFlowScenario[];
+  remember: boolean;
+};
+
+type SavingsChange =
+  | { kind: 'save'; goal: EditableSavingsGoal }
+  | { kind: 'contribution'; id: string; cents: number; requestId: string }
+  | { kind: 'remove'; id: string; revision: number };
+
+const EMPTY_WORKSPACE: PlanningWorkspace = { goals: [], scenarios: [], remember: false };
+const KEYCHAIN_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+const deviceStorage: PlanStorage = {
+  read: (key) => SecureStore.getItemAsync(key, KEYCHAIN_OPTIONS),
+  write: (key, value) => SecureStore.setItemAsync(key, value, KEYCHAIN_OPTIONS),
+  remove: (key) => SecureStore.deleteItemAsync(key, KEYCHAIN_OPTIONS),
+};
+
+function readGoal(value: unknown): value is SavingsGoal {
+  if (!value || typeof value !== 'object') return false;
+  const goal = value as Partial<SavingsGoal>;
+  return typeof goal.id === 'string' && goal.id.length <= 40 &&
+    typeof goal.name === 'string' && goal.name.trim().length > 0 && goal.name.length <= 40 &&
+    isPlanningAmount(goal.targetCents ?? -1) && (goal.targetCents ?? 0) > 0 &&
+    isPlanningAmount(goal.savedCents ?? -1) && isPlanningAmount(goal.monthlyCents ?? -1) &&
+    (goal.targetDate === null || (typeof goal.targetDate === 'string' && isValidIsoDate(goal.targetDate)));
+}
+
+const planningKey = (userId?: string) => ['personal-plans', userId] as const;
+const personalStorageKey = (userId: string) => `mintea.plans.v2.${userId}`;
+const oldStorageKey = (userId: string, householdId: string) => `mintea.plans.v1.${userId}.${householdId}`;
+
+export async function removeDevicePlans(userId: string, householdId?: string) {
+  if (Platform.OS === 'web') return;
+  await Promise.all([
+    removeDevicePlanningValue(deviceStorage, personalStorageKey(userId)),
+    ...(householdId ? [deviceStorage.remove(oldStorageKey(userId, householdId))] : []),
+  ]);
+}
+
+async function loadWorkspace(userId: string, householdId: string, migrate = true): Promise<PlanningWorkspace> {
+  if (Platform.OS === 'web') return EMPTY_WORKSPACE;
+  const storageKey = personalStorageKey(userId);
+  const previousKey = oldStorageKey(userId, householdId);
+  const storedPersonal = await readDevicePlanningValue(deviceStorage, storageKey);
+  const raw = storedPersonal ?? await deviceStorage.read(previousKey);
+  if (!raw) return EMPTY_WORKSPACE;
+
+  let stored: PlanningWorkspace;
+  try {
+    const decoded = JSON.parse(raw) as Partial<PlanningWorkspace> & { scenario?: unknown };
+    const scenarios = readCashFlowScenarios(decoded.scenarios, decoded.scenario);
+    if (decoded.remember !== true || !Array.isArray(decoded.goals)
+        || decoded.goals.length > MAX_LOCAL_GOALS || !decoded.goals.every(readGoal) || !scenarios) {
+      throw new Error('Invalid plan');
+    }
+    stored = { goals: decoded.goals, scenarios, remember: true };
+  } catch {
+    throw new Error('Saved plans could not be read.');
+  }
+
+  if (storedPersonal === null && migrate) {
+    // Persist the copy before removing the old household key. If writing
+    // fails, invite acceptance stops while the original plans remain readable.
+    await writeDevicePlanningValue(deviceStorage, storageKey, raw);
+    await deviceStorage.remove(previousKey);
+  }
+  return stored;
+}
+
+/** Read the active session or the device copy without migrating or saving anything. */
+export function useBudgetDeviceGoals(userId: string, householdId: string) {
+  const client = useQueryClient();
+  const subscribe = useCallback((onChange: () => void) => client.getQueryCache().subscribe(onChange), [client]);
+  const snapshot = useCallback(() => client.getQueryData<PlanningWorkspace>(planningKey(userId)), [client, userId]);
+  const active = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const stored = useQuery({
+    queryKey: ['budget-device-goals', userId, householdId],
+    queryFn: async () => (await loadWorkspace(userId, householdId, false)).goals,
+    enabled: !active,
+    networkMode: 'always',
+    gcTime: 0,
+  });
+  return active ? { goals: active.goals, loading: false, error: null, retry: stored.refetch }
+    : { goals: stored.data, loading: stored.isPending, error: stored.error, retry: stored.refetch };
+}
+
+/** Preserve only this user's device plans when the household query cache is cleared. */
+export async function preparePlanningForFamilyJoin(
+  queryClient: QueryClient,
+  userId: string,
+  householdId: string,
+): Promise<() => void> {
+  const key = planningKey(userId);
+  const workspace = queryClient.getQueryData<PlanningWorkspace>(key)
+    ?? await loadWorkspace(userId, householdId);
+  return () => queryClient.setQueryData(key, workspace);
+}
+
+/**
+ * Device-only plans belong to the user. Synced goals remain household scoped.
+ * The browser uses memory only and native writes require an explicit opt-in.
+ */
+export function usePlanningWorkspace() {
+  const { client, session } = useAuth();
+
+  const userId = session?.user.id;
+  const profile = useQuery({
+    queryKey: [...queryKeys.profile, userId],
+    queryFn: () => fetchProfile(client),
+    enabled: !!userId,
+    staleTime: 5 * 60 * 1000,
+  });
+  const householdId = userId && profile.data?.id === userId ? profile.data.household_id : undefined;
+  const key = planningKey(userId);
+  const storageKey = userId && householdId ? personalStorageKey(userId) : undefined;
+  const workspace = useQuery({
+    queryKey: key,
+    queryFn: () => loadWorkspace(userId!, householdId!),
+    enabled: !!storageKey,
+    staleTime: 'static',
+    // Category edits and other shell-wide invalidations should never reset an
+    // active in-memory workspace. Native data is loaded at first access.
+    refetchOnMount: false,
+    refetchOnReconnect: false,
+    // This is the only copy of unsaved web plans. The session cache is
+    // destroyed at sign-out, a change of user or a failed assurance check.
+    gcTime: Infinity,
+  });
+
+  const queryClient = useQueryClient();
+  const change = useMutation({
+    meta: { shareChanges: false },
+    scope: { id: storageKey ?? 'unscoped-plans' },
+    mutationFn: async (update: (previous: PlanningWorkspace) => PlanningWorkspace) => {
+      if (!storageKey) throw new Error('Your workspace is still loading.');
+      const previous = queryClient.getQueryData<PlanningWorkspace>(key) ?? EMPTY_WORKSPACE;
+      const next = update(previous);
+      if (Platform.OS !== 'web') {
+        if (next.remember) {
+          const compatible = { ...next, scenario: next.scenarios[0]?.assumptions ?? null };
+          await writeDevicePlanningValue(deviceStorage, storageKey, JSON.stringify(compatible));
+        }
+        else if (previous.remember) {
+          await deviceStorage.remove(oldStorageKey(userId!, householdId!));
+          await removeDevicePlanningValue(deviceStorage, storageKey);
+        }
+      }
+      queryClient.setQueryData<PlanningWorkspace>(key, next);
+      return next;
+    },
+  });
+
+  const syncedKey = syncedSavingsGoalsKey(userId, householdId);
+  const syncScope = userId && householdId && profile.isSuccess && !profile.isPaused ? `${userId}:${householdId}` : null;
+  const synced = useQuery({
+    queryKey: syncedKey,
+    queryFn: ({ signal }) => fetchSyncedSavingsGoals(client, householdId!, signal),
+    enabled: !!syncScope,
+    retry: (attempt, error) => attempt < 1 && !isSavingsSyncUnavailable(error),
+    refetchOnWindowFocus: true,
+  });
+  const syncChange = useMutation({
+    networkMode: 'always',
+    scope: { id: `${storageKey}.synced-goals` },
+    mutationFn: async (change: SavingsChange) => {
+      if (!syncScope) throw new Error('Your workspace is still loading.');
+      if (!onlineManager.isOnline()) throw new Error('Connect to update your synced savings goals.');
+      if (change.kind === 'save') return saveSyncedSavingsGoal(client, change.goal);
+      if (change.kind === 'contribution') {
+        return recordSyncedSavingsContribution(client, change.id, change.cents, change.requestId);
+      }
+      await deleteSyncedSavingsGoal(client, change.id, change.revision);
+      return null;
+    },
+    onMutate: () => queryClient.cancelQueries({ queryKey: syncedKey }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: syncedKey }),
+  });
+  const localGoals = workspace.data?.goals ?? [];
+  const syncedGoals = synced.data ?? [];
+
+  return {
+    ...workspace,
+    data: workspace.data ? {
+      ...workspace.data,
+      goals: [...localGoals, ...syncedGoals],
+      scenario: workspace.data.scenarios[0]?.assumptions ?? null,
+    } : undefined,
+    localGoals,
+    sync: {
+      goals: syncedGoals,
+      scope: syncScope,
+      available: !!syncScope && synced.data !== undefined,
+      loading: !!userId && (profile.isPending || (!!syncScope && synced.isPending)),
+      paused: profile.isPaused || synced.isPaused,
+      loadError: profile.error ?? synced.error,
+      reload: synced.refetch,
+      mutate: syncChange.mutateAsync,
+      saving: syncChange.isPending,
+    },
+    isPending: !!session && (profile.isPending || workspace.isPending),
+    error: profile.error ?? workspace.error,
+    retry: () => profile.isError ? profile.refetch() : workspace.refetch(),
+    todayTimezone: profile.data?.timezone ?? 'UTC',
+    canRemember: Platform.OS !== 'web',
+    update: change.mutateAsync,
+    isSaving: change.isPending,
+    saveError: change.error,
+  };
+}
