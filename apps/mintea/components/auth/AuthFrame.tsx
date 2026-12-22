@@ -257,6 +257,28 @@ export function AuthTextButton({ label, onPress, disabled = false }: {
   );
 }
 
+export function AuthResourceLinks({ disabled = false }: { disabled?: boolean }) {
+  return (
+    <View className="flex-row flex-wrap justify-center gap-x-3">
+      <AuthResourceLink href="/help" label="Help" disabled={disabled} />
+      <AuthResourceLink href="/privacy" label="Privacy and data" disabled={disabled} />
+    </View>
+  );
+}
+
+function AuthResourceLink({ href, label, disabled }: { href: '/help' | '/privacy'; label: string; disabled: boolean }) {
+  const control = (
+    <Pressable accessibilityRole="link" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled}
+      onPress={dismissNativeAuthKeyboard}
+      className="min-h-11 min-w-11 max-w-full justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300">
+      <Text className={`text-center text-sm font-semibold ${disabled ? 'text-ink-600 dark:text-ink-300' : 'text-mint-800 dark:text-mint-300'}`}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+  return disabled ? control : <Link href={href} push asChild>{control}</Link>;
+}
+
 export function AuthNotice({ children, error = false, readWithHeading = false }: {
   children: ReactNode;
   error?: boolean;

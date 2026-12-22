@@ -2,7 +2,7 @@ import { useRouter } from 'expo-router';
 
 import { profileIdentityHref } from '../../lib/appDestinations';
 import { useAuth } from '../../lib/auth';
-import { AuthButton, AuthFrame, AuthNotice } from './AuthFrame';
+import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks } from './AuthFrame';
 
 // An expired link may open while another account is signed in. Let the
 // reader choose a verified Settings destination without disclosing the
@@ -30,6 +30,7 @@ export function SignedInAccountHelp({ password = false, linkError }: {
         clearLinkError();
         router.replace(profileIdentityHref);
       }} />
+      <AuthResourceLinks />
     </AuthFrame>
   );
 }

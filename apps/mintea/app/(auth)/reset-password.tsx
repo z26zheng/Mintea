@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 
-import { AuthButton, AuthFrame, AuthNotice, AuthTextButton, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
+import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
 import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { AuthPasswordField } from '../../components/auth/AuthPasswordField';
 import { SignedInAccountHelp } from '../../components/auth/SignedInAccountHelp';
@@ -86,6 +86,7 @@ function PasswordResetForm() {
         <View className="items-center">
           <AuthTextButton label="Back to sign in" onPress={backToSignIn} />
         </View>
+        <AuthResourceLinks />
       </AuthFrame>
     );
   }

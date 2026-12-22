@@ -196,12 +196,12 @@ function AccessRecovery({ access }: { access: AccessContext }) {
   const leaving = useRef(false);
   const heading = useRef<Text>(null);
   const signOutButton = useRef<View>(null);
-  const previous = useRef(step);
+  const previous = useRef<typeof step | null>(null);
   useEffect(() => {
     const prior = previous.current;
     previous.current = step;
     if (step === prior || step === 'pending' || step === 'failed') return;
-    const target = step === 'retry' ? signOutButton.current : heading.current;
+    const target = step === 'retry' && prior !== null ? signOutButton.current : heading.current;
     if (!target) return;
     if (Platform.OS === 'web') target.focus();
     else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');

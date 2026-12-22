@@ -4,7 +4,7 @@ import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-
 
 import { useAuth } from '../../lib/auth';
 import { validateAuthEmail } from '../../lib/authFlow';
-import { AuthButton, AuthFrame, AuthNotice, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
+import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
 import { SignedInAccountHelp } from '../../components/auth/SignedInAccountHelp';
 import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
 import { Field, Loading } from '../../components/ui';
@@ -99,6 +99,7 @@ function ResetRequest() {
           />
           <AuthTextButton label="Back to sign in" onPress={backToSignIn} disabled={busy} />
         </View>
+        <AuthResourceLinks disabled={busy} />
       </AuthFrame>
     );
   }
@@ -133,6 +134,7 @@ function ResetRequest() {
       <View className="items-center">
         <AuthTextButton label="Back to sign in" onPress={backToSignIn} disabled={busy} />
       </View>
+      <AuthResourceLinks disabled={busy} />
     </AuthFrame>
   );
 }

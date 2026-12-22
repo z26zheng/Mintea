@@ -19,7 +19,7 @@ import {
   validateAuthPassword,
   type AuthMode,
 } from '../../lib/authFlow';
-import { AuthButton, AuthDivider, AuthFrame, AuthNotice, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
+import { AuthButton, AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
 import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { AuthPasswordField } from '../../components/auth/AuthPasswordField';
 import { FinishSignIn } from '../../components/auth/FinishSignIn';
@@ -240,6 +240,7 @@ export default function SignIn() {
           <AuthTextButton label="Change email" onPress={() => openForm(mode)} disabled={Boolean(busy)} />
           <AuthTextButton label="Back to sign in" onPress={() => openForm('sign-in')} disabled={Boolean(busy)} />
         </View>
+        <AuthResourceLinks disabled={Boolean(busy)} />
       </AuthFrame>
     );
   }
@@ -344,10 +345,7 @@ export default function SignIn() {
       </View>
       {!providersFirst && providerButtons ? <><AuthDivider />{providerButtons}</> : null}
 
-      <View className="flex-row flex-wrap justify-center gap-x-3">
-        <AuthTextButton label="Help" disabled={Boolean(busy)} onPress={() => router.push('/help')} />
-        <AuthTextButton label="Privacy and data" disabled={Boolean(busy)} onPress={() => router.push('/privacy')} />
-      </View>
+      <AuthResourceLinks disabled={Boolean(busy)} />
       {Platform.OS !== 'web' && !invite && !linkError ? (
         <View className="items-start gap-0.5 border-t border-ink-200 pt-2 dark:border-ink-800">
           <AuthTextButton label="Explore a sample household" disabled={Boolean(busy)} onPress={() => {

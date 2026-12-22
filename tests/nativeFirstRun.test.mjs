@@ -180,8 +180,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     return exports;
   }
   if (path.startsWith('app/(auth)/')) {
-    const { AuthFrame, AuthNotice } = load('components/auth/AuthFrame.tsx');
-    Object.assign(module['../../components/auth/AuthFrame'], { AuthFrame, AuthNotice });
+    const { AuthFrame, AuthNotice, AuthResourceLinks } = load('components/auth/AuthFrame.tsx');
+    Object.assign(module['../../components/auth/AuthFrame'], { AuthFrame, AuthNotice, AuthResourceLinks });
   }
   if (['app/(auth)/forgot-password.tsx', 'app/(auth)/reset-password.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
     module['../../components/auth/SignedInAccountHelp'] = load('components/auth/SignedInAccountHelp.tsx', {
@@ -237,6 +237,15 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       return markup;
     },
   };
+}
+
+function assertAuthResources(screen, enabled = true) {
+  for (const [label, href] of [['Help', '/help'], ['Privacy and data', '/privacy']]) {
+    const control = screen.actions.get(label);
+    assert.equal(control.accessibilityRole, 'link');
+    assert.equal(control.disabled, !enabled);
+    assert.equal(screen.links.some((link) => link.href === href && link.asChild), enabled);
+  }
 }
 
 test('Expo Router selects the native sample route on iOS and Android and the current route on web', () => {
@@ -454,8 +463,9 @@ test('invitation, failed-auth and web forms retain their existing navigation', (
     const screen = view('app/(auth)/sign-in.tsx', options);
     screen.render();
     assert.equal(screen.actions.has('Explore a sample household'), false);
+    assertAuthResources(screen);
     if (options.platform === 'web') {
-      assert.deepEqual(screen.links, [{ href: '/', dismissTo: false, asChild: true }]);
+      assert.deepEqual(screen.links.find(({ href }) => href === '/'), { href: '/', dismissTo: false, asChild: true });
     } else {
       assert.equal(screen.actions.has('Home'), false);
     }
@@ -467,7 +477,7 @@ test('native sign-in and signup offer an accessible link back to welcome', () =>
     for (const mode of ['sign-in', 'sign-up']) {
       const screen = view('app/(auth)/sign-in.tsx', { params: { mode }, platform });
       assert.match(screen.render(), /Home.*(?:Sign in to Mintea|Create your account)/);
-      assert.deepEqual(screen.links, [{ href: '/', dismissTo: true, asChild: true }]);
+      assert.deepEqual(screen.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
       const home = screen.actions.get('Home');
       assert.equal(home.accessibilityRole, 'link');
       assert.equal(home.accessibilityState.disabled, false);
@@ -562,10 +572,12 @@ test('native Home is disabled while submitting signup and returns on email confi
   const pending = screen.actions.get('Create account').onPress();
   screen.render();
   assert.equal(screen.actions.get('Home').accessibilityState.disabled, true);
+  assertAuthResources(screen, false);
   finishSignup({ status: 'confirmation-required' });
   await pending;
   assert.match(screen.render(), /Home.*Check your inbox/);
   assert.equal(screen.actions.get('Home').accessibilityState.disabled, false);
+  assertAuthResources(screen);
 });
 
 test('an expired signup link can be resent by email with its family invitation intact', async () => {
@@ -590,6 +602,7 @@ test('an expired signup link can be resent by email with its family invitation i
   });
 
   assert.match(screen.render(), /Confirmation link unavailable.*This link has expired/);
+  assertAuthResources(screen);
   assert.deepEqual([...screen.fields.keys()], ['Email address']);
   assert.deepEqual(requests, []);
   await screen.actions.get('Send confirmation email').onPress();
@@ -611,6 +624,7 @@ test('an expired signup link can be resent by email with its family invitation i
   screen.render();
   assert.equal(screen.fields.get('Email address').editable, false);
   assert.equal(screen.actions.get('Go to sign in').disabled, true);
+  assertAuthResources(screen, false);
   assert.deepEqual(requests, [['reader@example.test', invite]]);
   pending.resolve();
   await request;
@@ -619,6 +633,7 @@ test('an expired signup link can be resent by email with its family invitation i
   assert.match(inbox, /If this address still needs confirmation, a new link is on its way\. Open it in this browser\./);
   assert.doesNotMatch(inbox, /This link has expired/);
   assert.equal(screen.actions.get('Resend in 60s').disabled, true);
+  assertAuthResources(screen);
   await screen.fields.get('Email address').onSubmitEditing();
   assert.equal(requests.length, 1);
   emailCooldown.seconds = 0;
@@ -662,6 +677,7 @@ test('a failed signed-out provider callback returns to sign-in without a signup 
   assert.equal(screen.fields.size, 0);
   assert.equal(screen.actions.has('Send confirmation email'), false);
   assert.equal(screen.actions.has('Go to sign in'), true);
+  assertAuthResources(screen);
 });
 
 test('inactive links with a session offer a deliberate account choice instead of a misleading sign-in or email form', () => {
@@ -678,6 +694,7 @@ test('inactive links with a session offer a deliberate account choice instead of
     assert.doesNotMatch(text, /private@example|Back to sign in|Go to sign in|Send confirmation email/);
     assert.equal(screen.fields.size, 0);
     assert.deepEqual(screen.calls, []);
+    assertAuthResources(screen);
     screen.actions.get('Open Profile to switch').onPress();
     assert.deepEqual(screen.calls.pop(), ['replace', { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } }]);
     screen.actions.get(signup ? 'Continue to Mintea' : 'Open password settings').onPress();
@@ -690,21 +707,30 @@ test('inactive links with a session offer a deliberate account choice instead of
   }
 });
 
-test('a signed-out recovery retains email entry, invitation context and a way back', () => {
+test('a signed-out recovery retains email entry, invitation context, public guides and a way back', async () => {
   const invite = 'f'.repeat(64);
   const calls = [];
   const route = view('app/(auth)/reset-password.tsx', { auth: {
     authReturn: { flow: 'recovery', outcome: 'failed', invite }, resumeInvite: (token) => calls.push(token),
   } });
   route.render();
+  assertAuthResources(route);
   route.actions.get('Request a reset link').onPress();
   assert.deepEqual(calls, [invite]);
   assert.deepEqual(route.calls, [['replace', { pathname: '/(auth)/forgot-password', params: { resume: 'family' } }]]);
   const form = view('app/(auth)/forgot-password.tsx', {
-    auth: { resumedInvite: invite, passwordResetDraft: '' }, params: { resume: 'family' },
+    auth: { resumedInvite: invite, passwordResetDraft: '', requestPasswordReset: async (...args) => calls.push(args) },
+    params: { resume: 'family' },
   });
   form.render();
   assert.equal(form.fields.get('Email address').value, '');
+  assertAuthResources(form);
+  form.fields.get('Email address').onChangeText('reader@example.test');
+  form.render();
+  await form.fields.get('Email address').onSubmitEditing();
+  assert.match(form.render(), /Check your inbox/);
+  assert.deepEqual(calls, [invite, ['reader@example.test', invite]]);
+  assertAuthResources(form);
   form.actions.get('Back to sign in').onPress();
   assert.deepEqual(form.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { resume: 'family' } }]]);
 });

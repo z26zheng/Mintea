@@ -463,6 +463,71 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   }
 });
 
+test('the account-access failure focuses recovery and requires an explicit sign-out confirmation', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const events = [];
+    const controls = new Map();
+    const state = [];
+    const effects = [];
+    let cursor = 0;
+    const access = { managed: true, revision: 0, status: 'unavailable', cache: { clear: () => events.push('clear') } };
+    function target(label) { return { focus: () => events.push(['focus', label]), label }; }
+    const { AccountAccessScene } = loadRoute('lib/accountAccessBoundary.tsx', {
+      react: {
+        Activity: pass, createContext: () => ({ Provider: pass }), useCallback: (callback) => callback,
+        useContext: () => access, useEffect: (effect) => effects.push(effect), useMemo: (make) => make(),
+        useRef: (initial) => state[cursor++] ??= { current: initial },
+        useState: (initial) => {
+          const index = cursor++;
+          state[index] ??= initial;
+          return [state[index], (next) => { state[index] = next; }];
+        },
+      },
+      'expo-router': {
+        useIsFocused: () => true, useFocusEffect: empty, useRouter: () => ({ replace: (href) => events.push(href) }),
+      },
+      'react-native': {
+        Platform: { OS: platform }, View: pass, ScrollView: pass,
+        AccessibilityInfo: { sendAccessibilityEvent: (node, event) => events.push([event, node.label]) },
+        Text: ({ ref, children }) => { if (ref) ref.current = target(children); return children; },
+      },
+      '@tanstack/react-query': {}, './tabRefresh': {}, './routeModal': {},
+      './accountAccess': { createAccountFormReceipt },
+      './auth': { useAuth: () => ({
+        signOut: async () => { events.push('sign out'); },
+        authTask: { endSession: async (status, signOut) => { assert.equal(status, 'signed-out'); await signOut(); } },
+      }) },
+      '../components/ui': {
+        Button: ({ ref, label, onPress }) => { if (ref) ref.current = target(label); controls.set(label, onPress); return label; },
+      },
+    });
+    const scene = AccountAccessScene({ children: 'private data', keepTabs: platform === 'web' });
+    const recovery = scene.props.children[1].props.children;
+    effects.length = 0;
+    function render() {
+      cursor = 0;
+      controls.clear();
+      const text = renderToStaticMarkup(recovery);
+      for (const effect of effects.splice(0)) effect();
+      return text;
+    }
+    assert.doesNotMatch(render(), /private data/);
+    assert.deepEqual(events, [['focus', 'Could not verify account access.']]);
+    controls.get('Sign out on this device')();
+    render();
+    assert.deepEqual(events.at(-1), ['focus', 'Sign out of Mintea?']);
+    assert.equal(events.includes('sign out'), false);
+    controls.get('Cancel')();
+    render();
+    assert.deepEqual(events.at(-1), ['focus', 'Sign out on this device']);
+    controls.get('Sign out on this device')();
+    render();
+    controls.get('Sign out')();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(events.slice(-3), ['sign out', 'clear', { pathname: '/(auth)/sign-in', params: { status: 'signed-out' } }]);
+  }
+});
+
 test('a guarded web entry returns to a blank transaction form after sign-in without copying the old address', () => {
   const href = new URL('https://example.test/transaction/new?accountId=old&amount=500&returnTo=https%3A%2F%2Fother.test#secret');
   const id = '14e14691-77c0-4955-a858-f7c588015922';
