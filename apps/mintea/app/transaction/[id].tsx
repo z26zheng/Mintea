@@ -815,7 +815,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const canChooseRefund = refundAvailable && refundDetailsMatch && !busy &&
     (draft.refund || draft.categoryId === current.category_id);
   const refundNeedsReview = draft.refund && (!refundAvailable || !refundDetailsMatch || !refundCategory ||
-    !categoryTree.isSuccess || categoryTree.isPaused || categoryTree.isFetching);
+    !categoryTree.isSuccess || categoryTree.isPaused || categoryTree.isPlaceholderData || categoryTree.isFetching);
   const suggestion = canSuggest && !categorySuggestion.isFetching && !categorySuggestion.isError && !categories.isFetching
     ? categorySuggestion.data : undefined;
   const suggestedCategory = suggestion ? categoryById.get(suggestion.category_id) : undefined;
@@ -984,7 +984,11 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
             </Text>
             <View className="flex-row flex-wrap gap-2">
               <Button ref={refundTrigger} label={draft.refund ? 'Change refund category' : 'Categorize as refund'} variant="secondary"
-                disabled={!canChooseRefund} onPress={() => { if (canChooseRefund) setPicker('refund'); }} />
+                disabled={!canChooseRefund} onPress={() => {
+                  if (!canChooseRefund) return;
+                  if (reviewingRefund || receiptTextReader.available) void categoryTree.refetch({ cancelRefetch: false });
+                  setPicker('refund');
+                }} />
               {draft.refund ? <Button label="Cancel refund" variant="ghost" disabled={busy} onPress={() => {
                 change({ categoryId: current.category_id, categorySuggestionCount: null, refund: false });
                 requestAnimationFrame(() => {
@@ -1310,12 +1314,12 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
         selectedId={draft.categoryId ?? undefined} onSelect={(entry) => change({ categoryId: entry.id, categorySuggestionCount: null, refund: false })} returnFocusRef={categoryTrigger} />
       <CategoryPicker visible={picker === 'refund' && refundAvailable} onClose={() => setPicker(null)}
         title="Choose a refund category" description={`Apply the ${refundAmount} credit to the original purchase category.`}
-        expenseOnly selectedId={draft.categoryId ?? undefined} returnFocusRef={refundTrigger}
+        expenseOnly categoryTree={categoryTree} selectedId={draft.categoryId ?? undefined} returnFocusRef={refundTrigger}
         onSelect={(entry) => {
-          if (canChooseRefund && categoryTree.isSuccess && !categoryTree.isFetching && !categoryTree.isPaused &&
-            refundCategories?.some(({ id }) => id === entry.id)) {
-            change({ categoryId: entry.id, categorySuggestionCount: null, refund: true });
-          }
+          if (picker !== 'refund' || !canChooseRefund || !categoryTree.isSuccess || categoryTree.isFetching ||
+            categoryTree.isPaused || categoryTree.isPlaceholderData ||
+            !refundCategories?.some(({ id }) => id === entry.id)) return false;
+          change({ categoryId: entry.id, categorySuggestionCount: null, refund: true });
         }} />
       <MerchantPicker visible={picker === 'merchant'} merchants={merchants.data ?? []} selectedId={draft.merchantId}
         selectedName={draft.merchantName} loading={!merchants.isSuccess && (merchants.isPending || merchants.isFetching)}

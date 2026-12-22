@@ -17,6 +17,7 @@ function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id
   });
   const state = [];
   const focus = [];
+  const queries = [];
   let cursor = 0;
   const makeNode = (type, props) => ({ type, props });
   const modules = {
@@ -32,7 +33,7 @@ function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id
     'react/jsx-runtime': { jsx: makeNode, jsxs: makeNode },
     'react-native': { Platform: { OS: os }, FlatList: 'FlatList', Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput' },
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
-    '@tanstack/react-query': { useQuery: () => ({ data: categoryGroups }) },
+    '@tanstack/react-query': { useQuery: (query) => { queries.push(query); return { data: categoryGroups }; } },
     '../lib/auth': { useClient: () => ({}) },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
@@ -43,7 +44,7 @@ function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/useInlineFocus': { useInlineFocus: () => ({ request: (target) => focus.push(target), target: () => undefined }) },
     './PickerModal': { PickerModal: 'PickerModal', PickerBackdrop: 'PickerBackdrop', usePickerReturnFocus: () => () => {} },
-    './ui': { Field: 'Field', IconBadge: 'IconBadge', DecorativeIcon: 'DecorativeIcon', Money: 'Money' },
+    './ui': { Loading: 'Loading', ErrorNotice: 'ErrorNotice', Field: 'Field', IconBadge: 'IconBadge', DecorativeIcon: 'DecorativeIcon', Money: 'Money' },
   };
   const exports = {};
   new Function('require', 'exports', outputText)((name) => {
@@ -51,7 +52,7 @@ function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id
     return modules[name];
   }, exports);
   return {
-    focus,
+    focus, queries,
     render(name, props) {
       cursor = 0;
       return exports[name](props);
@@ -69,6 +70,42 @@ test('refund category picking offers only genuine expense categories without cha
   const render = (expenseOnly) => view.render('CategoryPicker', { visible: true, expenseOnly });
   assert.deepEqual(find(render(true), 'FlatList').data, [{ ...expense, categories: [expense.categories[0]] }]);
   assert.deepEqual(find(render(false), 'FlatList').data, categoryGroups);
+});
+
+test('a fast refund tap uses the editor snapshot and keeps the search open when rejected', () => {
+  const dining = { id: 'dining', name: 'Dining' };
+  const data = [{ id: 'food', name: 'Food', type: 'expense', categories: [dining] }];
+  for (const os of ['web', 'ios', 'android']) {
+    const view = renderer('CategoryPicker', { os });
+    const calls = [];
+    let accepted = false;
+    const render = (status = {}) => view.render('CategoryPicker', {
+      visible: true, expenseOnly: true, categoryTree: { data, isSuccess: true, ...status },
+      onSelect: (entry) => { calls.push(entry); if (!accepted) return false; },
+      onClose: () => calls.push('closed'),
+    });
+    for (const state of ['isFetching', 'isPaused', 'isPending', 'isPlaceholderData', 'isError']) {
+      const pending = render({ [state]: true });
+      assert.equal(find(pending, 'FlatList'), undefined);
+      assert.ok(find(pending, 'Loading') || find(pending, 'ErrorNotice'));
+    }
+    find(render(), 'TextInput').onChangeText('dini');
+    const choose = () => {
+      const list = find(render(), 'FlatList');
+      assert.deepEqual(list.data, data);
+      find(list.renderItem({ item: list.data[0] }), 'Pressable').onPress();
+    };
+    choose();
+    assert.deepEqual(calls, [dining]);
+    assert.ok(find(render(), 'Text', ({ accessibilityRole }) => accessibilityRole === 'alert'));
+    assert.equal(find(render(), 'TextInput').value, 'dini');
+    accepted = true;
+    choose();
+    assert.deepEqual(calls, [dining, dining, 'closed']);
+    assert.equal(find(render(), 'TextInput').value, '');
+    assert.equal(find(render(), 'Text', ({ accessibilityRole }) => accessibilityRole === 'alert'), undefined);
+    assert.ok(view.queries.every(({ enabled, subscribed }) => !enabled && !subscribed));
+  }
 });
 
 function nodes(element) {

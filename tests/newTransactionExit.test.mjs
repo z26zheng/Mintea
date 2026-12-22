@@ -800,6 +800,37 @@ test('a narrow Refund form previews the incoming credit and requires a verified 
   });
 });
 
+test('the first refund choice after a category refresh uses the same result that the picker renders', () => {
+  const dining = { id: 'dining', name: 'Dining', system_key: null };
+  const screen = draftScreen('web', { link: 'checking', categoryGroups: [{ type: 'expense', categories: [dining] }] });
+  screen.render()('SegmentedControl').onChange('refund');
+  fillRecording(screen)('Header').onSave();
+  screen.render()('PickerField', 'Original expense category (required)').onPress();
+  for (const state of ['isFetching', 'isPaused', 'isPlaceholderData']) {
+    screen.categories[state] = true;
+    const waiting = screen.render()('CategoryPicker');
+    assert.equal(waiting.categoryTree, screen.categories);
+    assert.equal(waiting.onSelect(dining), false);
+    assert.equal(screen.render()('PickerField', 'Original expense category (required)').value, 'Choose a category');
+    screen.categories[state] = false;
+  }
+  const available = screen.render()('CategoryPicker');
+  assert.notEqual(available.onSelect(dining), false);
+  available.onClose();
+  assert.equal(screen.render()('PickerField', 'Original expense category (required)').value, 'Dining');
+  let refresh = 0;
+  screen.categories.refetch = () => { refresh++; };
+  screen.render()('PickerField', 'Original expense category (required)').onPress();
+  assert.equal(refresh, 1);
+  screen.render()('CategoryPicker').onClose();
+  screen.categories.isFetching = true;
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests.length, 0);
+  screen.categories.isFetching = false;
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests[0].input.categoryId, 'dining');
+});
+
 test('entry type switches keep compatible categories, clear mismatches, and preserve refund receipt handoff', async () => {
   const dining = { id: 'dining', name: 'Dining', system_key: null };
   const salary = { id: 'salary', name: 'Paycheck', system_key: null };

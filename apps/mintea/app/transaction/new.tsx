@@ -398,6 +398,7 @@ function NewTransaction() {
   function openPicker(next: NonNullable<typeof picker>) {
     if (saving.current || pendingRequest.current || create.isSuccess || picker || exit.confirmation) return;
     if (native) Keyboard.dismiss();
+    if (next === 'category' && isRefund && category) void categoryTree.refetch({ cancelRefetch: false });
     setPicker(next);
   }
 
@@ -674,12 +675,13 @@ function NewTransaction() {
         returnFocusRef={picker === 'destination' ? destinationTrigger : accountTrigger}
       />
       <CategoryPicker visible={picker === 'category'} onClose={() => setPicker(null)} expenseOnly={isRefund}
+        categoryTree={categoryTree}
         title={isRefund ? 'Choose the original expense category' : undefined}
         description={isRefund ? 'Apply the refund to the category used for the original purchase.' : undefined}
         selectedId={category?.id} onSelect={(choice) => {
-          if (picker !== 'category' || busy) return;
+          if (picker !== 'category' || busy) return false;
           if (isRefund && (!verifiedCategories || categoryTree.isFetching || !categoryTree.data?.some(({ type, categories }) =>
-            type === 'expense' && categories.some(({ id, system_key }) => id === choice.id && system_key !== 'uncategorized')))) return;
+            type === 'expense' && categories.some(({ id, system_key }) => id === choice.id && system_key !== 'uncategorized')))) return false;
           setCategory(choice);
           setCategoryNotice(null);
         }} returnFocusRef={categoryTrigger} />

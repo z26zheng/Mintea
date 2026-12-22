@@ -13,8 +13,8 @@ import {
   View,
 } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useQuery } from "@tanstack/react-query";
-import { categoryTreeQuery, type CategoryRow } from "@mintea/core";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { categoryTreeQuery, type CategoryRow, type CategoryTreeNode } from "@mintea/core";
 
 import { useClient } from "../lib/auth";
 import { useBreakpoint } from "../lib/breakpoints";
@@ -37,21 +37,33 @@ export function CategoryPicker({
   returnFocusRef,
   excludeTransfers = false,
   expenseOnly = false,
+  categoryTree,
 }: {
   visible: boolean;
   onClose: () => void;
-  onSelect: (category: CategoryRow) => void;
+  /** Return false to keep the picker open when a choice has become unavailable. */
+  onSelect: (category: CategoryRow) => void | false;
   selectedId?: string | null;
   title?: string;
   description?: string;
   returnFocusRef?: RefObject<unknown>;
   excludeTransfers?: boolean;
   expenseOnly?: boolean;
+  categoryTree?: UseQueryResult<CategoryTreeNode[]>;
 }) {
   const client = useClient();
   const { isWide } = useBreakpoint();
   const { colors } = useTheme();
-  const tree = useQuery({ ...categoryTreeQuery(client), enabled: visible, ...(expenseOnly ? { staleTime: 0 } : {}) });
+  // A refund must render the same snapshot the editor uses to validate a tap.
+  // Separate query observers can finish a render apart, losing the first choice.
+  const ownTree = useQuery({
+    ...categoryTreeQuery(client),
+    enabled: visible && !categoryTree,
+    subscribed: !categoryTree,
+    ...(expenseOnly ? { staleTime: 0 } : {}),
+  });
+  const tree = categoryTree ?? ownTree;
+  const [choiceUnavailable, setChoiceUnavailable] = useState(false);
   const [search, setSearch] = useState("");
   const searchInput = useRef<TextInput>(null);
   const restoreFocus = usePickerReturnFocus(visible, returnFocusRef);
@@ -74,6 +86,7 @@ export function CategoryPicker({
   }, [tree.data, search, excludeTransfers, expenseOnly]);
 
   const close = () => {
+    setChoiceUnavailable(false);
     setSearch("");
     onClose();
   };
@@ -164,9 +177,14 @@ export function CategoryPicker({
             </View>
           </View>
 
+          {choiceUnavailable ? (
+            <Text accessibilityRole="alert" className="px-4 pb-2 text-sm text-ink-700 dark:text-ink-200">
+              That choice is no longer available. Check the list and try again.
+            </Text>
+          ) : null}
           {expenseOnly && tree.isPaused ? (
             <View className="p-4"><ErrorNotice message="Reconnect to check expense categories." /></View>
-          ) : tree.isPending || (expenseOnly && tree.isFetching) ? (
+          ) : tree.isPending || (expenseOnly && (tree.isFetching || tree.isPlaceholderData)) ? (
             <Loading />
           ) : tree.isError ? (
             <View className="p-4">
@@ -205,7 +223,10 @@ export function CategoryPicker({
                       <Pressable
                         key={category.id}
                         onPress={() => {
-                          onSelect(category);
+                          if (onSelect(category) === false) {
+                            setChoiceUnavailable(true);
+                            return;
+                          }
                           close();
                         }}
                         accessibilityRole="radio"

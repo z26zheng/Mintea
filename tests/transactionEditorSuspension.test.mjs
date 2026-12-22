@@ -14,7 +14,7 @@ import { formatMoney } from '../packages/core/src/domain/money.ts';
 
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
-  moveTarget = false, moveError, moveRead = {}, categoryGroups = [] } = {}) {
+  moveTarget = false, moveError, moveRead = {}, categoryGroups = [], treeStatus = {} } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -91,7 +91,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => true },
       useQuery: ({ queryKey }) => queryKey[1] === 'editor' ? editorResult()
-        : ({ isSuccess: true, ...(queryKey[0] === 'transaction-removal-preview' ? previewStatus : {}),
+        : ({ isSuccess: true, ...(queryKey[0] === 'category-tree' ? treeStatus : {}),
+          ...(queryKey[0] === 'transaction-removal-preview' ? previewStatus : {}),
           ...(['accounts', 'transaction-move-preview'].includes(queryKey[0]) ? {
             ...moveRead[queryKey[0]],
             refetch: async () => { moveRead.refresh?.(queryKey[0], accountRows, targets); },
@@ -322,6 +323,34 @@ test('a refund previews its expense credit, can be canceled, and uses the regula
   assert.equal(details('Button', 'Categorize as refund'), undefined);
   details('Button', 'Undo last save').onPress();
   assert.deepEqual(screen.saves[1].patch, { category_id: null, category_overridden: false });
+});
+
+test('receipt-enabled editors refresh when choosing a refund and reject unverified choices without closing', () => {
+  const dining = { id: 'dining', name: 'Dining' };
+  const categoryGroups = [{ type: 'expense', categories: [dining] }];
+  const requests = [];
+  const treeStatus = { refetch: (options) => requests.push(options) };
+  const screen = transactionScreen({ record: { amount_cents: 578 }, receiptScan: true, categoryGroups, treeStatus });
+  screen.render();
+  screen.render()('Button', 'Categorize as refund').onPress();
+  assert.deepEqual(requests, [{ cancelRefetch: false }]);
+  const currentPicker = () => screen.render()('CategoryPicker', ({ visible, expenseOnly }) => visible && expenseOnly);
+  for (const state of ['isFetching', 'isPaused', 'isPlaceholderData']) {
+    treeStatus[state] = true;
+    const picker = currentPicker();
+    assert.equal(picker.categoryTree[state], true);
+    assert.equal(picker.onSelect(dining), false);
+    treeStatus[state] = false;
+  }
+  const picker = currentPicker();
+  assert.notEqual(picker.onSelect(dining), false);
+  picker.onClose();
+  treeStatus.isPlaceholderData = true;
+  screen.render()('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.saves, []);
+  treeStatus.isPlaceholderData = false;
+  screen.render()('TransactionFormHeader').onSave();
+  assert.equal(screen.saves[0].patch.category_id, 'dining');
 });
 
 test('the refund shortcut respects posted, private, unsplit activity and keeps the full category chooser', () => {
