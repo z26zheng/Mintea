@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Link, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Link, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView,
   Text, TextInput, useWindowDimensions, View,
@@ -9,17 +9,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../lib/auth';
 import { formKeyboardDismissMode, formSubmitProps } from '../lib/formKeyboard';
 import { guideResults, guideTopic, type GuideKind, type GuideTopic } from '../lib/guideTopics';
+import { publicIssueScope, publicIssueTracker, publicResources } from '../lib/publicResources';
 import { useRememberRouteModal } from '../lib/routeModal';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useTheme } from '../lib/theme';
 import { useDismiss } from '../lib/useDismiss';
 import { workspaceCommands } from '../lib/workspaceCommands';
-import { MinteaLockup } from './BrandMark';
+import { PublicResourceHeader, PublicResourceLink, publicFocus as focus, publicMuted as muted, publicAccent as accent } from './PublicResources';
 import { DecorativeIcon } from './ui';
-
-const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
-const muted = 'text-ink-600 dark:text-ink-300';
-const accent = 'text-mint-800 dark:text-mint-300';
 
 export function Guide({ kind }: { kind: GuideKind }) {
   const { topic } = useLocalSearchParams<{ topic?: string | string[] }>();
@@ -40,7 +37,6 @@ function ConfiguredGuide(props: GuideProps) {
 }
 
 function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAccount: boolean }) {
-  const router = useRouter();
   const dismiss = useDismiss('/');
   const remember = useRememberRouteModal();
   const { colors } = useTheme();
@@ -125,6 +121,9 @@ function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAcco
             {entry.paragraphs.map((paragraph) => (
               <Text selectable key={paragraph} className={`text-base leading-6 ${muted}`}>{paragraph}</Text>
             ))}
+            {entry.id === 'sign-in' && isSupabaseConfigured && !canOpenAccount ? (
+              <PublicResourceLink href="/(auth)/forgot-password" label="Reset your password" />
+            ) : null}
             {action ? (
               <Link href={action.href} asChild>
                 <Pressable accessibilityRole="link" accessibilityLabel={action.label}
@@ -147,26 +146,23 @@ function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAcco
   return (
     <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950">
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View className="border-b border-ink-200 dark:border-ink-800">
-          <View className="w-full max-w-[1136px] flex-row flex-wrap items-center justify-between gap-2 self-center px-4 py-3 sm:px-8">
-            <MinteaLockup compact />
-            <Pressable accessibilityRole="button" accessibilityLabel={privacy ? 'Close privacy and data' : 'Close help'}
-              onPress={dismiss} className={`min-h-11 min-w-11 items-center justify-center rounded-full bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700 ${focus}`}>
-              <DecorativeIcon name="close" color={colors.textMuted} size={21} />
-            </Pressable>
-          </View>
-        </View>
+        <PublicResourceHeader label={privacy ? 'Close privacy and data' : 'Close help'} onClose={dismiss} />
         <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
           contentContainerClassName="pb-12">
           <View className={`w-full max-w-[1136px] self-center px-4 sm:px-8 ${desktop ? 'flex-row items-start gap-14 pt-14' : 'max-w-[740px] gap-5 pt-6'}`}>
             <View className={desktop ? 'w-[36%] gap-4' : 'gap-3'}>
               <Text ref={title} accessibilityRole="header" aria-level={1} tabIndex={-1}
                 className={`font-semibold tracking-tight text-ink-950 dark:text-ink-50 ${desktop ? 'text-[54px] leading-[57px]' : 'text-[34px] leading-[39px]'}`}>
-                {privacy ? 'Privacy and ' : 'How can we '}<Text className={accent}>{privacy ? 'data' : 'help?'}</Text>
+                {privacy ? 'Privacy and ' : 'Mintea '}<Text className={accent}>{privacy ? 'data' : 'support'}</Text>
               </Text>
               <Text className={`text-base leading-6 ${muted}`}>
-                {privacy ? 'See who can view your records and how to change what you share.' : 'Find a task, check a number or get back into your account.'}
+                {publicResources[kind].description}
               </Text>
+              <View className="flex-row flex-wrap gap-x-2">
+                {!privacy && initial?.id !== 'sign-in' ? <PublicResourceLink href={{ pathname: '/help', params: { topic: 'sign-in' } }} label="Sign-in help" /> : null}
+                <PublicResourceLink href={privacy ? '/help' : '/privacy'} label={privacy ? 'Mintea support' : 'Privacy and data'} />
+                <PublicResourceLink href="/delete-account" label="Delete account" />
+              </View>
               <View className="mt-1 min-h-14 flex-row items-center gap-2 rounded-2xl border border-ink-200 bg-white pl-4 pr-1 dark:border-ink-700 dark:bg-ink-900">
                 <DecorativeIcon name="search-outline" size={20} color={colors.accent} />
                 <TextInput accessibilityLabel={privacy ? 'Search privacy and data' : 'Search help'} ref={search}
@@ -188,16 +184,9 @@ function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAcco
                   </Pressable>
                 ) : null}
               </View>
-              <View className="flex-row flex-wrap items-center justify-between gap-x-4">
-                <Text accessibilityLiveRegion="polite" className={`text-sm leading-5 ${muted}`}>
-                  {query.trim() ? entries.length + (entries.length === 1 ? ' answer' : ' answers') : 'Searches stay on this device.'}
-                </Text>
-                <Pressable accessibilityRole="link" onPress={() => router.replace(privacy ? '/help' : '/privacy')}
-                  className={`min-h-11 flex-row items-center gap-1 self-start rounded-lg px-1 ${focus}`}>
-                  <Text className={`text-sm font-semibold ${accent}`}>{privacy ? 'All help' : 'Privacy and data'}</Text>
-                  <DecorativeIcon name="arrow-forward" size={15} color={colors.accent} />
-                </Pressable>
-              </View>
+              <Text accessibilityLiveRegion="polite" aria-live="polite" className={`text-sm leading-5 ${muted}`}>
+                {query.trim() ? entries.length + (entries.length === 1 ? ' answer' : ' answers') : 'Searches stay on this device.'}
+              </Text>
             </View>
             <View className={`gap-7 ${desktop ? 'min-w-0 flex-1' : ''}`}>
               {!entries.length ? (
@@ -219,9 +208,9 @@ function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAcco
               ))}
               {!privacy ? (
                 <View className="gap-2">
-                  <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Something isn’t working?</Text>
-                  <Text className={`text-base leading-6 ${muted}`}>You can check for known issues on GitHub. The discussion is public. Keep financial details, screenshots, email addresses and sign-in links out of public reports.</Text>
-                  <Link href="https://github.com/z26zheng/Mintea/issues" target="_blank" rel="noopener noreferrer"
+                  <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Known issues</Text>
+                  <Text className={`text-base leading-6 ${muted}`}>{publicIssueScope}</Text>
+                  <Link href={publicIssueTracker} target="_blank" rel="noopener noreferrer"
                     className={`self-start rounded-lg py-3 text-base font-semibold ${accent} ${focus}`}>View public issues ↗</Link>
                 </View>
               ) : null}

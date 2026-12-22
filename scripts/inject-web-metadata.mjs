@@ -1,22 +1,30 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { guides } from '../apps/mintea/lib/guideTopics.ts';
+import { deletionSections, landingSiteTitle, publicIssueScope, publicIssueTracker, publicResources } from '../apps/mintea/lib/publicResources.ts';
 
 const indexPath = path.resolve(process.cwd(), 'dist/index.html');
-const title = 'Mintea — Free budgeting and personal finance';
 const description =
   'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
 const siteUrl = 'https://mintea-seven.vercel.app/';
 const socialImage = `${siteUrl}og.png`;
 const socialImageAlt = 'Mintea — Your whole financial life, in focus.';
 
-const metadata = `
+function escapeHtml(text) {
+  return text.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+}
+
+function pageMetadata(pageTitle, pageDescription, url) {
+  const title = escapeHtml(pageTitle);
+  const description = escapeHtml(pageDescription);
+  return `
     <title>${title}</title>
     <meta name="description" content="${description}" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Mintea" />
     <meta property="og:title" content="${title}" />
     <meta property="og:description" content="${description}" />
-    <meta property="og:url" content="${siteUrl}" />
+    <meta property="og:url" content="${url}" />
     <meta property="og:image" content="${socialImage}" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -26,6 +34,7 @@ const metadata = `
     <meta name="twitter:description" content="${description}" />
     <meta name="twitter:image" content="${socialImage}" />
     <meta name="twitter:image:alt" content="${socialImageAlt}" />`;
+}
 
 function isPageMetadata(tag) {
   if (/^<title(?=[\s>])/i.test(tag)) return true;
@@ -41,7 +50,7 @@ function isPageMetadata(tag) {
 
 const headOpen = /<head(?=[\s>])(?:"[^"]*"|'[^']*'|[^"'>])*>/i;
 
-function normalizeMetadata(html) {
+function normalizeMetadata(html, metadata) {
   const opening = headOpen.exec(html);
   if (!opening) throw new Error('Missing Expo web head.');
   const start = opening.index + opening[0].length;
@@ -66,7 +75,7 @@ function normalizeMetadata(html) {
   throw new Error('Missing closing Expo web head tag.');
 }
 
-let html = normalizeMetadata(await readFile(indexPath, 'utf8'));
+let html = normalizeMetadata(await readFile(indexPath, 'utf8'), pageMetadata(landingSiteTitle, description, siteUrl));
 
 // Keep the initial state usable even if the network drops before the router
 // loads. A manual reload preserves the current path and query. Never replay
@@ -119,3 +128,44 @@ if (!html.includes('id="mintea-opening"')) {
 }
 
 await writeFile(indexPath, html);
+
+function section({ title, paragraphs }) {
+  return `<section><h2>${escapeHtml(title)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}</section>`;
+}
+
+function resourceFallback(route, page) {
+  const topics = route === 'delete-account' ? deletionSections : guides[route];
+  const related = Object.entries(publicResources).filter(([slug]) => slug !== route)
+    .map(([slug, resource]) => `<a href="/${slug}">${escapeHtml(resource.heading)}</a>`).join('');
+  return `<noscript>
+    <style>
+      .mintea-resource { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem; font: 1rem/1.55 system-ui, sans-serif; color: #172d24; }
+      .mintea-resource nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+      .mintea-resource a { color: #0a674a; }
+      .mintea-resource a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+      .mintea-resource h2 { margin-top: 1.8rem; font-size: 1.25rem; }
+      @media (prefers-color-scheme: dark) {
+        body { background: #0d1411; }
+        .mintea-resource { color: #edfaf3; }
+        .mintea-resource a { color: #9ceac8; }
+      }
+    </style>
+    <main class="mintea-resource">
+      <nav aria-label="Mintea resources"><a href="/">Mintea</a>${related}</nav>
+      <h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.description)}</p>
+      ${route === 'delete-account' ? '<p>Use the Mintea app or enable JavaScript to <a href="/security/delete-account">open the signed-in deletion review</a>.</p>' : ''}
+      ${topics.map(section).join('\n')}
+      ${route === 'help' ? `<section><h2>Known issues</h2><p>${escapeHtml(publicIssueScope)}</p><a href="${publicIssueTracker}">View public issues</a></section>` : ''}
+    </main>
+  </noscript>`;
+}
+
+// Keep the Expo SPA and its client navigation. Each public URL also gets
+// accurate metadata and readable content when JavaScript is disabled.
+const resourceDir = path.join(path.dirname(indexPath), 'static/resources');
+await mkdir(resourceDir, { recursive: true });
+await Promise.all(Object.entries(publicResources).map(([route, page]) => {
+  const metadata = pageMetadata(`${page.title} · Mintea`, page.description, new URL(route, siteUrl).href);
+  const resource = normalizeMetadata(html, metadata).replace('<div id="root">', `${resourceFallback(route, page)}\n    <div id="root">`);
+  return writeFile(path.join(resourceDir, `${route}.html`), resource);
+}));

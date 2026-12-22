@@ -142,6 +142,7 @@ const accountDestinations = {
   '/settings': { href: '/(tabs)/settings', label: 'Settings' },
   '/holdings': { href: '/holdings', label: 'Investments' },
   '/family': { href: '/family', label: 'Family' },
+  '/security/delete-account': { href: '/security/delete-account', label: 'your account deletion review' },
 } as const;
 
 type AccountPath = keyof typeof accountDestinations;
@@ -153,7 +154,7 @@ export function accountReturnPath(pathname: string): AccountPath | null {
 }
 
 export function nativeAccountReturnPath(url: string | null): AccountPath | null {
-  const match = url?.match(/^mintea:\/\/\/?([a-z-]+)\/?(?:[?#].*)?$/);
+  const match = url?.match(/^mintea:\/\/\/?(security\/delete-account|[a-z-]+)\/?(?:[?#].*)?$/);
   return match ? accountReturnPath(`/${match[1]}`) : null;
 }
 
@@ -211,6 +212,12 @@ export function createAuthTask(now = Date.now, initialWebPath: AccountPath | nul
     rememberGuarded(pathname: string) {
       const path = accountReturnPath(pathname);
       if (!blocked && path) remember(path);
+    },
+    requestDeletionReview() {
+      if (userId || !blocked) return;
+      // This is a deliberate new task even after an earlier sign-out.
+      abandon();
+      blocked = false;
     },
     receiveNative(url: string | null, initial = false) {
       const path = nativeAccountReturnPath(url);

@@ -87,8 +87,8 @@ const help: readonly GuideTopic[] = [
     id: 'subscriptions', group: 'Bills and planning', title: 'Can Mintea cancel a subscription for me?',
     aliases: 'unsubscribe stop payment charge renewal recurring bill saving price',
     paragraphs: [
-      'Cancel with the provider and keep its confirmation. In Bills, record what happened and check the next expected charge. A later payment may still need a review.',
-      'Marking a bill paid or canceled only updates your records in Mintea. It never sends money, contacts the provider or stops a bank payment.',
+      'Open an eligible bill and choose Cancellation options. Use its provider guide to find the right account or app store, then confirm the effective date with the provider and save their confirmation.',
+      'Where available, bill concierge requests provide a next step or quote. Complete cancellation or accept an offer yourself. Recording a result updates your Mintea schedule after you review it. A later charge can still need review.',
     ], command: 'bills',
   },
   {
@@ -170,8 +170,8 @@ const privacy: readonly GuideTopic[] = [
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
     aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in',
     paragraphs: [
-      'The website is hosted on Vercel. Mintea uses Supabase for sign-in, account records, transactions, saved plans and uploaded receipt files. Your email identifies your sign-in. A profile name can be visible to your Family.',
-      'Your browser stores sign-in information locally. The mobile apps use device secure storage for the session. Settings such as appearance and Overview layout can stay on this device. Sign out from Settings → Access.',
+      'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. Your email identifies your sign-in. A profile name can be visible to your Family. If you choose Google sign-in on the web, Google handles that step.',
+      'Your browser stores your sign-in session locally. The mobile apps keep the session in device secure storage. You can sign out under Settings → Access.',
     ], command: 'session',
   },
   {
@@ -184,11 +184,44 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'device', group: 'Data and services', title: 'What stays on my device?',
-    aliases: 'ask mintea ai ocr images search receipt camera photos csv',
+    aliases: 'ask mintea ai local private search scenarios plan savings goals',
     paragraphs: [
       'Ask Mintea works with the activity the app loads for you. Its supported questions are answered on this device. Help searches also run here.',
-      'Receipt scanning on Android and iPhone is optional. When you choose Read item prices on this device, Mintea processes the selected picture and recognized text locally. Add reviewed prices to a draft, then save the split to store the category totals. Choose Save receipt separately to upload the file to Mintea’s private receipt storage.',
+      'Appearance and Overview preferences stay on this device. Device-only planning uses a temporary workspace, with an option to remember it in secure storage in the mobile apps. Synced goals are stored online. A goal is visible to Family only if you share it.',
     ], command: 'reports',
+  },
+  {
+    id: 'receipt-storage', group: 'Data and services', title: 'How are receipts scanned and stored?',
+    aliases: 'ocr image jpeg png file camera photo attachment split',
+    paragraphs: [
+      'Receipt scanning is optional on iOS and Android. The selected image and recognized text stay on the device during scanning. If you save a split, Mintea stores the reviewed category amounts with your transaction.',
+      'Save receipt separately uploads a selected file to private Supabase storage. You can remove saved files from the transaction. Your device or file provider can keep the original image, and copies you download or share remain outside Mintea.',
+    ],
+  },
+  {
+    id: 'credit', group: 'Data and services', title: 'Who can see my credit scores?',
+    aliases: 'credit center bureau journal vantagescore fico spinwheel consent test pdf',
+    paragraphs: [
+      'Scores you enter and report review dates are synced in your private Credit center. Family members cannot see them. They’re excluded from shared reports, regular CSV and portable archives. You can remove entries or download a separate credit history from Credit center.',
+      'Eligible sandbox testers can authorize one fictional credit report for 15 minutes, using a simulator or Spinwheel Sandbox. Mintea does not save the report or automatically add its score to your journal. A PDF you download remains wherever you save it.',
+      'The test consent record expires 30 days after provider cleanup. If cleanup is unresolved after 30 days, Mintea keeps only what it needs to finish it.',
+    ],
+  },
+  {
+    id: 'bill-requests', group: 'Data and services', title: 'What can a bill concierge see?',
+    aliases: 'advisory support private request cancellation negotiation contact handoff',
+    paragraphs: [
+      'If you authorize an eligible request, assigned Mintea staff see the provider, request type, currency, a handoff reference and limited request details. Staff access is time-limited. Mintea keeps private request history, and you can withdraw permission.',
+      'A handoff or quote helps you speak with your provider. You confirm cancellation or accept a quote yourself. Mintea collects no provider passwords, payment details or customer numbers in this flow.',
+    ],
+  },
+  {
+    id: 'test-transfers', group: 'Data and services', title: 'What is stored for test savings transfers?',
+    aliases: 'sandbox dwolla simulated schedule automated savings funding accounts',
+    paragraphs: [
+      'Automated savings schedules are limited to enrolled test households using synthetic accounts. The simulator and Dwolla Sandbox use test references, schedule authorization and transfer activity. No real funds move.',
+      'Pause or revoke a schedule to stop future authorization. A test transfer already authorized can take longer to resolve, and account deletion waits for a pending outcome.',
+    ],
   },
   {
     id: 'alerts', group: 'Data and services', title: 'How do alerts reach me?',
@@ -203,7 +236,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'export backup download csv archive json portability data receipts',
     paragraphs: [
       'Open Settings → Tools → Export data. Use CSV for selected account or transaction data. Review the portable JSON archive for a broader copy of the records you can access.',
-      'The archive includes receipt details. Download the files separately from each transaction. Exports can contain names, notes and amounts in plain text. Choose a private destination before saving or sharing.',
+      'The archive includes receipt details. Download the files separately from each transaction and any credit entries separately from Credit center. Exports can contain names, notes and amounts in plain text. Choose a private destination before saving or sharing.',
     ], command: 'export',
   },
   {
@@ -211,7 +244,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'deletion erase remove sign in close permanently data recovery retention',
     paragraphs: [
       'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. Check the list of accounts and bank connections. You can cancel before confirming.',
-      'In a solo household, deletion removes your sign-in and household records. If others remain, your sign-in, private accounts, personal records and bank connections are removed. The Family keeps its shared history and other members’ data. The review explains any ownership issues to resolve first.',
+      'In a solo household, deletion removes your sign-in and household records. If others remain, the Family keeps its shared history and other members’ data. Mintea removes your own private records, including private credit history, bill requests and uploaded receipts, and disconnects your bank connections.',
       'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If interrupted, sign back in with the same account and use Check account deletion status when shown. Deleting the app alone leaves your account in place.',
     ], command: 'access-settings',
   },

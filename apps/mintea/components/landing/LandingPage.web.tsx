@@ -296,6 +296,7 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
           <LandingLink href="/preview">Demo</LandingLink>
           <LandingLink href="/help">Help</LandingLink>
           <LandingLink href="/privacy">Privacy</LandingLink>
+          <LandingLink href="/delete-account">Delete account</LandingLink>
           {configured ? (
             <LandingLink href={signedIn ? '/dashboard' : '/sign-in'}>{signedIn ? 'Overview' : 'Sign in'}</LandingLink>
           ) : null}

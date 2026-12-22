@@ -21,6 +21,15 @@ test('help finds common tasks, including privacy questions, using only published
   assert.equal(guideResults('privacy', '  '), guides.privacy);
 });
 
+test('public disclosures describe private scores, device-only receipt scans, and sandbox services', () => {
+  const text = (id) => guideTopic('privacy', id).paragraphs.join(' ');
+  assert.match(text('credit'), /private Credit center.*excluded from shared reports.*expires 30 days after provider cleanup/);
+  assert.match(text('receipt-storage'), /iOS and Android.*stay on the device.*Save receipt separately.*private Supabase storage/);
+  assert.match(text('device'), /temporary workspace.*secure storage.*Synced goals are stored online/);
+  assert.match(text('bill-requests'), /time-limited.*confirm cancellation or accept a quote yourself/);
+  assert.match(text('test-transfers'), /synthetic accounts.*Dwolla Sandbox.*No real funds move/);
+});
+
 test('guide topics and task links are allowlisted and never execute a change', () => {
   const ids = new Set();
   for (const kind of ['help', 'privacy']) {

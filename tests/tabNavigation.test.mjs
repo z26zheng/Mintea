@@ -9,6 +9,7 @@ import ts from 'typescript';
 import { dismissalHarness } from './support/iosDismissal.mjs';
 
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
+import * as publicResources from '../apps/mintea/lib/publicResources.ts';
 
 const { destinations, workspacePages } = appDestinations;
 
@@ -192,15 +193,16 @@ test('only the focused web tab owns the keyboard target', () => {
   assert.doesNotMatch(hidden, /Opening Budget/);
 });
 
-function browserTitles(loadFont = async () => {}, fonts) {
+function browserTitles(loadFont = async () => {}, fonts, initialTitle = publicResources.landingSiteTitle) {
   let segments = [];
   const landingTitle = 'Mintea — Free budgeting and personal finance';
-  const document = { title: landingTitle, fonts };
+  const document = { title: initialTitle, fonts };
   const ref = {};
   const { WebDestinationTitle } = load('WebDestinationTitle.tsx', {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: { loadFont, getFontFamily: () => 'ionicons' } },
     'expo-router': { useSegments: () => segments },
     '../lib/appDestinations': { destinations, workspacePages },
+    '../lib/publicResources': publicResources,
     react: { useEffect(effect) { effect(); }, useRef: () => ref },
   }, document);
   return {
@@ -216,7 +218,7 @@ function browserTitles(loadFont = async () => {}, fonts) {
 test('web starts the workspace font on direct app links and skips public reading pages', async () => {
   const calls = [];
   const browser = browserTitles(async () => { calls.push('register'); }, { load: (name) => calls.push(name) });
-  for (const route of [[], ['help'], ['privacy'], ['+not-found']]) browser.open(...route);
+  for (const route of [[], ['help'], ['privacy'], ['delete-account'], ['+not-found']]) browser.open(...route);
   assert.deepEqual(calls, []);
   assert.equal(browser.open('(tabs)', 'dashboard'), 'Overview · Mintea');
   assert.deepEqual(calls, ['register']);
@@ -224,6 +226,15 @@ test('web starts the workspace font on direct app links and skips public reading
   assert.deepEqual(calls, ['register', '16px "ionicons"']);
   const offline = browserTitles(async () => { throw new Error('offline'); });
   assert.equal(offline.open('preview'), 'Product preview · Mintea');
+});
+
+test('a direct public resource keeps its own title and restores the homepage title after navigation', () => {
+  for (const [route, page] of Object.entries(publicResources.publicResources)) {
+    const initial = `${page.title} · Mintea`;
+    const browser = browserTitles(undefined, undefined, initial);
+    assert.equal(browser.open(route), initial);
+    assert.equal(browser.open(), publicResources.landingSiteTitle);
+  }
 });
 
 test('app imports select icon families directly so Expo does not bundle every font', () => {

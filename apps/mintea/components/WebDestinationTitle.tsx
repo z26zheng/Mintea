@@ -3,6 +3,7 @@ import { useSegments } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { destinations, workspacePages } from '../lib/appDestinations';
+import { landingSiteTitle, publicResources } from '../lib/publicResources';
 
 const titles = new Map<string, string>([
   ...destinations.map(({ route, label }): [string, string] => [`(tabs)/${route}`, label]),
@@ -13,8 +14,7 @@ const titles = new Map<string, string>([
   ['(auth)/verify-mfa', 'Verify your sign-in'],
   ['(auth)/auth/callback', 'Finish sign-in'],
   ['preview', 'Product preview'],
-  ['help', 'Help'],
-  ['privacy', 'Privacy and data'],
+  ...Object.entries(publicResources).map(([route, { title }]): [string, string] => [route, title]),
   ['account/[id]', 'Account details'],
   ['account/new', 'Add manual account'],
   ['account/new-property', 'Add property'],
@@ -52,7 +52,7 @@ export function WebDestinationTitle() {
   // Only the labels in this map are shown, even for parameterized routes.
   const route = useSegments().join('/');
   const label = webDestinationTitle(route);
-  const needsIcons = Boolean(label) && route !== 'help' && route !== 'privacy' && route !== '+not-found';
+  const needsIcons = Boolean(label) && !['help', 'privacy', 'delete-account', '+not-found'].includes(route);
   const landingTitle = useRef<string>(undefined);
 
   useEffect(() => {
@@ -65,8 +65,9 @@ export function WebDestinationTitle() {
   }, [needsIcons]);
 
   useEffect(() => {
-    landingTitle.current ??= document.title || 'Mintea';
-    document.title = label ? `${label} · Mintea` : landingTitle.current;
+    const title = label ? `${label} · Mintea` : null;
+    landingTitle.current ??= document.title === title ? landingSiteTitle : document.title || 'Mintea';
+    document.title = title ?? landingTitle.current;
   }, [label]);
 
   return null;

@@ -15,6 +15,7 @@ import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
+import * as publicResources from '../apps/mintea/lib/publicResources.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
@@ -140,9 +141,9 @@ test('without a Supabase client, only welcome, guides and preview can mount on w
   for (const platform of ['web', 'ios', 'android']) {
     const { layout, Redirect, WebDetailScene } = loadRoot(platform, null);
     const screen = createElement(unexpected);
-    for (const name of ['index', 'preview', 'help', 'privacy']) {
+    for (const name of ['index', 'preview', 'help', 'privacy', 'delete-account']) {
       const scene = layout({ children: screen, route: { name } });
-      if (platform === 'web' && (name === 'help' || name === 'privacy')) {
+      if (platform === 'web' && !['index', 'preview'].includes(name)) {
         assert.equal(scene.type, WebDetailScene);
         assert.equal(scene.props.children, screen);
       } else assert.equal(scene, screen);
@@ -153,6 +154,50 @@ test('without a Supabase client, only welcome, guides and preview can mount on w
       assert.equal(redirect.type, Redirect, `${platform} ${name}`);
       assert.equal(redirect.props.href, '/');
     }
+  }
+});
+
+test('deletion information renders with accessible headings and routes only into account review', () => {
+  const { layout, AccountAccessScene, ReportingTimeZoneBoundary } = loadRoot('web', {});
+  const route = layout({ children: createElement('p', null, 'public resource'), route: { name: 'delete-account' } });
+  assert.equal(findElement(route, AccountAccessScene), undefined);
+  assert.equal(findElement(route, ReportingTimeZoneBoundary), undefined);
+
+  for (const platform of ['web', 'ios', 'android']) for (const configured of [true, false]) {
+    const links = [];
+    const authTask = authFlow.createAuthTask();
+    authTask.suppress();
+    const { default: DeletionInformation } = loadRoute('app/delete-account.tsx', {
+      'expo-router': { useFocusEffect: empty },
+      'react-native': { Platform: { OS: platform }, ScrollView: pass, View: pass,
+        useWindowDimensions: () => ({ width: 320, fontScale: 2 }), Text: ({ accessibilityRole, 'aria-level': level, children }) =>
+          createElement(accessibilityRole === 'header' ? `h${level}` : 'p', null, children) },
+      'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: configured ? () => ({ authTask }) : unexpected },
+      '../lib/publicResources': publicResources,
+      '../lib/supabase': { isSupabaseConfigured: configured },
+      '../lib/useDismiss': { useDismiss: () => empty },
+      '../components/PublicResources': {
+        PublicResourceHeader: ({ label }) => createElement('button', { 'aria-label': label }),
+        PublicResourceLink: ({ href, label, onPress }) => {
+          links.push({ href, onPress });
+          return createElement('a', { href: typeof href === 'string' ? href : `${href.pathname}?${new URLSearchParams(href.params)}` }, label);
+        },
+      },
+    });
+    const html = renderToStaticMarkup(createElement(DeletionInformation));
+    assert.match(html, /<h1>Delete your Mintea account<\/h1>.*<h2>What Mintea removes<\/h2>/);
+    assert.match(html, /href="\/help\?topic=sign-in">Sign-in help/);
+    assert.match(html, /href="\/privacy">Privacy and data/);
+    assert.doesNotMatch(html, /<form|<input|confirm=true|mailto:/);
+    const review = links.find(({ href }) => href === '/security/delete-account');
+    assert.equal(Boolean(review), configured);
+    assert.equal(authTask.peek(), null);
+    if (review) {
+      review.onPress();
+      authTask.rememberGuarded(review.href);
+      assert.equal(authTask.peek(), '/security/delete-account');
+    } else assert.match(html, /use the Mintea app or website where you created your account/);
   }
 });
 

@@ -132,11 +132,12 @@ test('return destinations are exact account-wide pages, with billing as an alias
   assert.equal(signedInDestination(null, accountReturnPath('/review')), '/review');
   assert.equal(signedInDestination(null, accountReturnPath('/notifications')), '/(tabs)/notifications');
   assert.equal(signedInDestination(null, accountReturnPath('/billing')), '/(tabs)/bills');
+  assert.equal(signedInDestination(null, accountReturnPath('/security/delete-account')), '/security/delete-account');
   for (const tab of ['dashboard', 'accounts', 'transactions', 'budget', 'bills', 'plan', 'reports', 'more', 'settings']) {
     assert.equal(signedInDestination(null, accountReturnPath(`/${tab}/`)), `/(tabs)/${tab}`);
   }
   for (const path of ['/', '/preview', '/sign-in', '/verify-mfa', '/reset-password', '/auth/callback',
-    '/family/accept', '/security/delete-account', '/quick-action/bills', '/transaction/new', '/account/opaque-id',
+    '/family/accept', '/delete-account', '/security/delete-account?confirm=true', '/quick-action/bills', '/transaction/new', '/account/opaque-id',
     '/transaction/opaque-id', '/notifications/opaque-id', '/review?currency=USD', '/bills#item',
     '//review', '/review/../bills', '%2Freports', 'https://outside.example/review', '/toString']) {
     assert.equal(accountReturnPath(path), null, path);
@@ -149,6 +150,7 @@ test('native cold and warm links supply a canonical page without retaining URL p
   assert.equal(nativeAccountReturnPath('mintea://review?currency=USD#ignored'), '/review');
   assert.equal(nativeAccountReturnPath('mintea:///notifications'), '/notifications');
   assert.equal(nativeAccountReturnPath('mintea://billing'), '/bills');
+  assert.equal(nativeAccountReturnPath('mintea://security/delete-account?resume=1'), '/security/delete-account');
   for (const url of ['https://outside.example/review', 'mintea://some-host/review', 'mintea:////review',
     'mintea://quick-action/bills', 'mintea://auth/callback?code=sample', 'mintea://reset-password?code=example',
     'mintea://account/opaque-id', 'mintea:///review/../bills', 'mintea://review@outside.example/bills']) {
@@ -209,6 +211,23 @@ test('a new auth task survives initial session binding and a token refresh and o
   assert.equal(task.take('reader'), null);
   task.rememberGuarded('/bills');
   now = AUTH_INTENT_TTL_MS;
+  assert.equal(task.take('reader'), null);
+});
+
+test('an explicit deletion review opens once after sign-in, including after signing out of another account', () => {
+  const task = createAuthTask(Date.now, accountReturnPath('/security/delete-account'));
+  assert.equal(signInDestinationHint(task.peek()), 'Sign in to open your account deletion review.');
+  task.setUser('original');
+  assert.equal(task.take('original'), '/security/delete-account');
+  task.setUser(null);
+  task.rememberGuarded('/security/delete-account');
+  assert.equal(task.peek(), null);
+  task.requestDeletionReview();
+  task.rememberGuarded('/security/delete-account');
+  assert.equal(task.peekForExternalFlow(), '/security/delete-account');
+  task.setUser('reader');
+  assert.equal(task.take('original'), null);
+  assert.equal(signedInDestination(null, task.take('reader')), '/security/delete-account');
   assert.equal(task.take('reader'), null);
 });
 

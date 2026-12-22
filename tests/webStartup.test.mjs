@@ -25,7 +25,7 @@ test('web release splitting is opt-in only for production web and the generated 
     mkdirSync(join(cwd, 'dist'));
     const page = join(cwd, 'dist/index.html');
     writeFileSync(page, '<html><head><title>Mintea</title></head><body><div id="root"></div><script src="/entry.js" defer></script></body></html>');
-    const decorate = () => execFileSync(process.execPath, [metadataInjector], { cwd });
+    const decorate = () => execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd });
     decorate();
     const first = readFileSync(page, 'utf8');
     decorate();
@@ -105,7 +105,7 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
   ];
   for (const { open, close, tags } of fixtures) {
     writeFileSync(file, `<!doctype html><html lang="en">${open}${base}${inline}${unrelated}${tags}${close}<body>${bodyEnd}`);
-    execFileSync(process.execPath, [metadataInjector], { cwd });
+    execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd });
     const output = readFileSync(file, 'utf8');
     const head = output.slice(output.indexOf(open), output.lastIndexOf(close));
     assert.doesNotMatch(head, /stale/);
@@ -118,8 +118,34 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
     assert.ok(head.includes(unrelated));
     assert.ok(head.includes('<script id="mintea-startup-theme">'));
     assert.ok(output.endsWith(bodyEnd));
-    execFileSync(process.execPath, [metadataInjector], { cwd });
+    execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd });
     assert.equal(readFileSync(file, 'utf8'), output);
+  }
+});
+
+test('production public URLs get independent metadata and readable content without JavaScript', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mintea-public-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'dist'));
+  writeFileSync(join(cwd, 'dist/index.html'), '<!doctype html><html lang="en"><head></head><body><div id="root"></div><script src="/entry.js" defer></script></body></html>');
+  execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd });
+
+  const { rewrites } = JSON.parse(read('vercel.json'));
+  for (const [index, [slug, title, heading, expected]] of [
+    ['help', 'Help', 'Mintea support', /Forgot your password.*Known issues.*public issues/s],
+    ['privacy', 'Privacy and data', 'Privacy and data', /private Supabase storage.*expires 30 days after provider cleanup.*No real funds move/s],
+    ['delete-account', 'Delete your Mintea account', 'Delete your Mintea account', /href="\/security\/delete-account".*type DELETE.*keeps its shared history.*Check account deletion status/s],
+  ].entries()) {
+    const { source, destination } = rewrites[index];
+    assert.equal(source, `/${slug}`);
+    assert.equal(destination, `/static/resources/${slug}.html`);
+    const html = readFileSync(join(cwd, 'dist', destination), 'utf8');
+    assert.ok(html.includes(`<title>${title} · Mintea</title>`));
+    assert.ok(html.includes(`<meta property="og:url" content="https://mintea-seven.vercel.app/${slug}" />`));
+    assert.ok(html.includes(`<h1>${heading}</h1>`));
+    assert.match(html, expected);
+    assert.doesNotMatch(html, /<form|mailto:|api\/delete-account|confirm=true/i);
+    assert.match(html, /<div id="root"><\/div><script src="\/entry.js" defer>/);
   }
 });
 
