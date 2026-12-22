@@ -174,6 +174,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   const buttons = new Map();
   const results = new Map();
   const panels = {};
+  const dimensions = { width: 320, height: 530, fontScale: 1 };
   const slots = [];
   let hook;
   let saving = false;
@@ -185,7 +186,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   const modules = {
     react: { Fragment, useState, useEffect: empty, useId: () => 'results', useCallback: (fn) => fn, useRef: (current) => ({ current }) },
     'react-native': {
-      Platform: { OS: 'web' }, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+      Platform: { OS: 'web' }, useWindowDimensions: () => dimensions,
       Text: pass, ScrollView: pass, View: pass,
       TextInput: (props) => { fields.set(props.accessibilityLabel, props); return null; },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
@@ -205,7 +206,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
     '../../components/settings/settingsDrafts': drafts,
     '../../components/settings/ProfileSettings': { ProfileSettings: (props) => { panels.profile = props; return null; } },
     '../../components/settings/BankSettings': { BankSettings: (props) => { panels.banks = props; return null; } },
-    '../../components/settings/AccessSettings': { AccessSettings: empty },
+    '../../components/settings/AccessSettings': { AccessSettings: (props) => { panels.access = props; return null; } },
     '../../components/settings/SettingsLinks': { SettingsRow: (props) => { results.set(props.label, props); return props.detail; } },
   };
   const { default: Settings } = load('../apps/mintea/app/(tabs)/settings.tsx', (id) => modules[id] ?? require(id));
@@ -219,6 +220,16 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   render();
   assert.equal(buttons.has('Review 1 draft'), false);
   assert.equal(panels.profile.hasDrafts, false);
+  const scrolls = [];
+  const decision = { scrollIntoView: (options) => scrolls.push(options) };
+  panels.profile.revealSession(decision);
+  buttons.get('Access').onPress();
+  Object.assign(dimensions, { width: 667, height: 375 });
+  render();
+  panels.access.revealSession(decision);
+  assert.deepEqual(scrolls, Array(2).fill({ block: 'nearest', inline: 'nearest' }));
+  buttons.get('Profile').onPress();
+  render();
   panels.profile.onNameDraft({ value: 'Personal draft', profile });
   render();
   buttons.get('Banks').onPress();
@@ -242,6 +253,9 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   assert.equal(panels.profile.topic, 'name');
   assert.equal(panels.profile.nameDraft.value, 'Personal draft');
   assert.equal(panels.profile.hasDrafts, true);
+  assert.equal(fields.get('Search settings').value, '');
+  Object.assign(dimensions, { fontScale: 2 });
+  assert.match(render(), /2 drafts/);
   assert.equal(fields.get('Search settings').value, '');
   assert.equal(Settings().key, workspace.key);
   auth.queryViewer = 'jules';

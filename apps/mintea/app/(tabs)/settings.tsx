@@ -36,8 +36,9 @@ function SettingsWorkspace() {
   const router = useRouter();
   const remember = useRememberRouteModal();
   const { colors } = useTheme();
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const wide = width / fontScale >= 1060;
+  const compact = !wide && height / fontScale < 510 && width / fontScale >= 520;
   const wrapSections = !wide && width / fontScale < 340;
   const current = resolveSettingsSection(section);
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
@@ -149,8 +150,31 @@ function SettingsWorkspace() {
     else Keyboard.dismiss();
   }
 
+  const revealSession = useCallback((node: View) => {
+    // The header and bottom tabs stay fixed. Reveal the entire decision
+    // within the scrollable panel, including any error above the actions.
+    if (isWeb) {
+      (node as unknown as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
+    const viewport = panel.current;
+    const content = panelContent.current;
+    if (!viewport || !content) return;
+    viewport.getNativeScrollRef()?.measureInWindow((_x, top, _width, height) => {
+      node.measureInWindow((_left, y, _w, blockHeight) => {
+        if (height <= 0 || blockHeight <= 0 || (y >= top && y + blockHeight <= top + height)) return;
+        node.measureLayout(content, (_x, offset) => {
+          if (viewport !== panel.current || content !== panelContent.current) return;
+          const inset = Math.max(8, height - blockHeight - 8);
+          viewport.scrollTo({ y: Math.max(0, offset - (y < top ? 8 : inset)), animated: false });
+        });
+      });
+    });
+  }, [isWeb]);
+
   const panelProps = {
     targetRef: captureTarget,
+    revealSession,
     topic: currentTopic,
     onTopic: (next: SettingsTopic | null) => {
       setRequestedFocus(null);
@@ -227,23 +251,30 @@ function SettingsWorkspace() {
     </View>
   );
 
+  const title = (
+    <View className={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 ${compact ? '' : 'pb-3 pt-4 sm:pb-5 sm:pt-8'}`}>
+      <Title>Settings</Title>
+      {dirty ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={`Review ${draftLabel}`}
+          accessibilityHint={draftLinks.length === 1 ? draftLinks[0]!.detail : 'Choose an unsaved setting to review.'}
+          disabled={busy} onPress={resumeDraft}
+          className={`min-h-11 flex-row items-center gap-1.5 rounded-xl px-2 hover:bg-mint-50 dark:hover:bg-mint-950 ${focus}`}>
+          <Ionicons name="create-outline" color={colors.accent} size={17} accessible={false} />
+          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{draftLabel}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+
   return (
     <Screen maxWidth="5xl">
-      <View className="min-h-11 flex-row flex-wrap items-center justify-between gap-2 px-4 pb-3 pt-4 sm:px-7 sm:pb-5 sm:pt-8">
-        <Title>Settings</Title>
-        {dirty ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Review ${draftLabel}`}
-            accessibilityHint={draftLinks.length === 1 ? draftLinks[0]!.detail : 'Choose an unsaved setting to review.'}
-            disabled={busy} onPress={resumeDraft}
-            className={`min-h-11 flex-row items-center gap-1.5 rounded-xl px-2 hover:bg-mint-50 dark:hover:bg-mint-950 ${focus}`}>
-            <Ionicons name="create-outline" color={colors.accent} size={17} accessible={false} />
-            <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{draftLabel}</Text>
-          </Pressable>
-        ) : null}
-      </View>
-      <View className={`min-h-0 flex-1 px-4 sm:px-7 ${wide ? 'flex-row gap-7' : 'gap-3'}`}>
-        <View className={wide ? 'w-56 gap-3' : 'gap-2'}>
-          {search}
+      {wide ? <View className="px-4 sm:px-7">{title}</View> : null}
+      <View className={`min-h-0 flex-1 px-4 sm:px-7 ${wide ? 'flex-row gap-7' : compact ? 'gap-1.5 pt-1.5' : 'gap-3'}`}>
+        <View className={wide ? 'w-56 gap-3' : compact ? 'gap-1.5' : 'gap-2'}>
+          <View className={compact ? 'flex-row items-center gap-4' : ''}>
+            {wide ? null : title}
+            <View className={compact ? 'min-w-0 flex-1' : ''}>{search}</View>
+          </View>
           {wide || !searching ? navigation : null}
         </View>
         {searching ? (

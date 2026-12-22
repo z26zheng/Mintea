@@ -9,7 +9,7 @@ import { DeviceLockSettings } from './DeviceLockSettings';
 import { PushNotificationSettings } from './PushNotificationSettings';
 import { exitLinks, securityLinks, settingsTopics } from './settingsCatalog';
 
-export function AccessSettings({ topic, onTopic, targetRef, hasDrafts }: SettingsPanelProps & { hasDrafts: boolean }) {
+export function AccessSettings({ topic, onTopic, targetRef, revealSession, hasDrafts }: SettingsPanelProps & { hasDrafts: boolean }) {
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   return (
     <View className="gap-4">
@@ -21,7 +21,7 @@ export function AccessSettings({ topic, onTopic, targetRef, hasDrafts }: Setting
         <SettingsDisclosure targetRef={topic === 'session' ? targetRef : undefined} label={settingsTopics.session.label} detail={settingsTopics.session.detail}
           icon={settingsTopics.session.icon} expanded={topic === 'session'} disabled={busy}
           onToggle={() => onTopic(topic === 'session' ? null : 'session')}>
-          <SessionSettings hasDrafts={hasDrafts} />
+          <SessionSettings hasDrafts={hasDrafts} revealSession={revealSession} />
         </SettingsDisclosure>
       </Card>
       <View className="gap-2">

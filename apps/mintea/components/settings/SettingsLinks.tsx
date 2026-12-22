@@ -13,6 +13,7 @@ import { dataLinks, organizeLinks, type SettingsDestination, type SettingsTopic 
 export type SettingsPanelProps = {
   topic: SettingsTopic | null;
   targetRef?: Ref<View>;
+  revealSession?: (node: View) => void;
   onTopic: (topic: SettingsTopic | null) => void;
 };
 

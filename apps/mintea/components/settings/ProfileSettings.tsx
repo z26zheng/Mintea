@@ -234,7 +234,7 @@ function Appearance({ topic, onTopic, busy, targetRef }: SettingsPanelProps & { 
   );
 }
 
-export function ProfileSettings({ topic, onTopic, targetRef, hasDrafts, nameDraft, timeZoneDraft, onNameDraft, onTimeZoneDraft }: SettingsPanelProps & {
+export function ProfileSettings({ topic, onTopic, targetRef, revealSession, hasDrafts, nameDraft, timeZoneDraft, onNameDraft, onTimeZoneDraft }: SettingsPanelProps & {
   hasDrafts: boolean;
   nameDraft?: NameDraft;
   timeZoneDraft?: TimeZoneDraft;
@@ -253,7 +253,7 @@ export function ProfileSettings({ topic, onTopic, targetRef, hasDrafts, nameDraf
   return (
     <View className="gap-3">
       <Card className="p-4 sm:p-5">
-        <SessionSettings hasDrafts={hasDrafts} targetRef={topic === 'identity' ? targetRef : undefined} onStart={() => onTopic(null)}>
+        <SessionSettings hasDrafts={hasDrafts} revealSession={revealSession} targetRef={topic === 'identity' ? targetRef : undefined} onStart={() => onTopic(null)}>
           <Identity name={name} email={session?.user.email || 'Signed in'} />
         </SessionSettings>
       </Card>

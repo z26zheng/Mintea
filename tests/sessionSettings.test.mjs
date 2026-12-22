@@ -48,7 +48,11 @@ function setup() {
     },
     'react-native': {
       Platform: { OS: 'web' }, Text: pass,
-      View: (props) => { if (props.onKeyDown) screen.key = props.onKeyDown; return props.children; },
+      View: (props) => {
+        if (props.onKeyDown) screen.key = props.onKeyDown;
+        if (props.onLayout) screen.layout = props;
+        return props.children;
+      },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
     },
     'expo-router': { useIsFocused: () => screen.focused },
@@ -108,8 +112,9 @@ function setup() {
       position = 0;
       buttons.clear();
       screen.key = undefined;
+      screen.layout = undefined;
       return renderToStaticMarkup(createElement(access ? Access : Profile, {
-        hasDrafts, topic: topic ?? (access ? 'session' : 'identity'), onTopic: (topic) => { screen.topic = topic; },
+        hasDrafts, revealSession: (node) => { screen.revealed = node; }, topic: topic ?? (access ? 'session' : 'identity'), onTopic: (topic) => { screen.topic = topic; },
       }));
     },
   };
@@ -187,6 +192,27 @@ test('Profile always offers both actions once, including pending, failed and sta
   ui.render();
   assert.equal(ui.buttons.get('Sign out').disabled, true);
   assert.equal(ui.buttons.get('Switch account').disabled, true);
+});
+
+test('Profile and Access reveal the entire decision on layout, including when its height changes', () => {
+  for (const access of [false, true]) {
+    const ui = setup();
+    ui.render({ access });
+    assert.equal(ui.screen.layout, undefined);
+    ui.press('Switch account');
+    ui.render({ access });
+    const decision = ui.screen.layout;
+    decision.ref.current = { height: 140 };
+    decision.onLayout();
+    assert.equal(ui.screen.revealed, decision.ref.current);
+    decision.ref.current = { height: 200 };
+    decision.onLayout();
+    assert.equal(ui.screen.revealed, decision.ref.current);
+    ui.press('Cancel');
+    ui.render({ access });
+    assert.equal(ui.screen.layout, undefined);
+    assert.deepEqual(ui.events, []);
+  }
 });
 
 test('switching accounts requires confirmation and cancels with Escape or loss of focus', () => {
