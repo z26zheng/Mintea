@@ -49,6 +49,33 @@ test('monthly payroll preserves end-of-month timing and excludes the posted payd
   ]);
 });
 
+test('monthly payroll keeps a fixed 30th when two observed dates are month ends', () => {
+  const deposits = ['2026-04-30', '2026-05-30', '2026-06-30'].map((date) => payroll(date));
+  assert.deepEqual(forecastPaychecks(deposits, '2026-07-01', '2026-08-31').map(({ date }) => date),
+    ['2026-07-30', '2026-08-30']);
+});
+
+test('twice-monthly deposits across February cannot create an early payday without biweekly evidence', () => {
+  for (const year of ['2024', '2025']) {
+    const dates = ['02-01', '02-15', '03-01', '03-15'].map((date) => `${year}-${date}`);
+    const deposits = dates.map((date) => payroll(date));
+    const today = `${year}-03-16`;
+    const end = `${year}-04-14`;
+    assert.deepEqual(forecastPaychecks(deposits, today, end), []);
+    const februaryEnd = year === '2024' ? '02-29' : '02-28';
+    const monthEndDeposits = ['01-31', '02-15', februaryEnd, '03-15'].map((date) => payroll(`${year}-${date}`));
+    assert.deepEqual(forecastPaychecks(monthEndDeposits, today, end), []);
+
+    // In a 28-day February, the same four days can also be genuine biweekly
+    // deposits. Prior evidence that falls off the two dates distinguishes them.
+    if (year === '2025') {
+      const verified = forecastPaychecks([payroll('2025-01-18'), ...deposits], today, end);
+      assert.deepEqual(verified.map(({ date }) => date), ['2025-03-29', '2025-04-12']);
+      assert.equal(verified[0].paycheckEvidence.at(-1).date, '2025-01-18');
+    }
+  }
+});
+
 test('an actual same-account payroll deposit with a changed category replaces its projected date only', () => {
   const deposits = ['2026-05-31', '2026-06-30', '2026-07-31'].map((date) => payroll(date));
   const early = payroll('2026-08-29', { paycheck: false, income: false });
@@ -167,6 +194,52 @@ test('manual bill takes precedence over a detected stream and follows moved, pai
     amountCents: -5000, kind: 'tracked-bill',
   }]);
   assert.deepEqual([...result.coveredPayments], ['internet-november']);
+});
+
+test('a moved subscription keeps the cents due on its original date after a price decrease', () => {
+  const subscription = {
+    ...plan, account_id: 'cash', classification: 'subscription', anchor_date: '2026-11-30',
+    amount_cents: 1001, subscription_price_history: [{ before: '2026-12-01', amount_cents: 1501 }],
+  };
+  const scheduled = setupBills({
+    plans: [subscription], detected: [], through: '2027-01-19',
+    overrides: [overridden('2026-11-30', 'expected', '2026-12-31')],
+  });
+  assert.deepEqual(scheduled.events.map(({ date, amountCents }) => [date, amountCents]), [
+    ['2026-12-30', -1001], ['2026-12-31', -1501],
+  ]);
+  const forecast = projectDailyCash({ today, horizon: 30, startingCents: 3000, everydayCents: 0, events: scheduled.events });
+  const purchase = compareForecastPurchase(forecast.days, { date: today, amountCents: 600, minimumCents: 0 });
+  assert.equal(purchase.roomOnDateCents, 498);
+  assert.equal(purchase.after.firstBelow.date, '2026-12-31');
+  assert.equal(purchase.after.firstBelow.balanceCents, -102);
+});
+
+test('a refund never settles a rescheduled leap-day bill, and a posted debit settles it once', () => {
+  const subscription = {
+    ...plan, account_id: 'cash', classification: 'subscription', anchor_date: '2028-02-29', month_anchor_day: 31,
+    amount_cents: 1001, subscription_price_history: [{ before: '2028-03-01', amount_cents: 1501 }],
+  };
+  const today = '2028-03-02';
+  const overrides = [overridden('2028-02-29', 'expected', '2028-03-01')];
+  const accounts = [{ id: 'cash', name: 'Checking' }];
+  const payment = { id: 'posted', account_id: 'cash', date: '2028-03-01', amount_cents: -1501,
+    currency: 'USD', description: 'Internet', original_description: 'Internet', is_pending: false, is_hidden: false };
+  const refund = { ...payment, id: 'refund', amount_cents: 1501 };
+  function build(rows) {
+    const ledger = collectBillPayments(rows, { accounts, categories: [], groups: [], merchants: [] }, today);
+    return buildRecurringWorkspace({ plans: [subscription], detected: [], ledger, overrides, accounts, today });
+  }
+  const refundOnly = build([refund, { ...payment, is_pending: true }]);
+  assert.deepEqual(refundOnly.overdue.map(({ nominalDate, date, amountCents }) => [nominalDate, date, amountCents]),
+    [['2028-02-29', '2028-03-01', 1501]]);
+  const settled = build([refund, payment]);
+  assert.deepEqual(settled.overdue, []);
+  assert.deepEqual(settled.events.filter(({ paymentId }) => paymentId)
+    .map(({ nominalDate, date, amountCents }) => [nominalDate, date, amountCents]), [
+    ['2028-02-29', '2028-03-01', 1501],
+  ]);
+  assert.deepEqual(settled.upcoming.map(({ date, amountCents }) => [date, amountCents]), [['2028-03-31', 1001]]);
 });
 
 test('a one-time manual bill replaces only the matching suggested occurrence', () => {

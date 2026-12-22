@@ -912,9 +912,10 @@ export function buildRecurringWorkspace({
       const date = override?.moved_date ?? nominalDate;
       const olderUnresolvedOneTime = plan.cadence === 'once' && (override?.status ?? 'expected') === 'expected';
       if (date > range.end || (date < range.start && !olderUnresolvedOneTime)) continue;
+      const expectedAmount = occurrenceMatchAmount(plan, nominalDate);
       const event: BillEvent = {
         bill, nominalDate, date, override,
-        amountCents: plan.amount_cents, status: override?.status ?? 'expected',
+        amountCents: expectedAmount, status: override?.status ?? 'expected',
       };
       if (event.status === 'skipped') {
         events.push(event);
@@ -931,7 +932,6 @@ export function buildRecurringWorkspace({
         events.push(event);
         continue;
       }
-      const expectedAmount = occurrenceMatchAmount(plan, nominalDate);
       const matches = relatedPayments.filter((payment) =>
         !override?.ignored_payment_ids?.includes(payment.id) &&
         Math.abs(dayNumber(payment.date) - dayNumber(date)) <= paymentTolerance(plan.cadence),

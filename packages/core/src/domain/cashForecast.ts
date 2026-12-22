@@ -105,6 +105,11 @@ type PaycheckPattern = {
   advance: (cycles: number) => string;
 };
 
+function sameAnchorInNextMonth(first: string, next: string) {
+  const anchor = Math.max(Number(first.slice(8)), Number(next.slice(8)));
+  return shiftMonth(first, 1, anchor) === next && shiftMonth(next, -1, anchor) === first;
+}
+
 function matchPaycheckPattern(rows: CashActivity[]): PaycheckPattern | null {
   const ordered = [...rows].sort((a, b) => a.date.localeCompare(b.date));
   const last = ordered.at(-1);
@@ -121,20 +126,30 @@ function matchPaycheckPattern(rows: CashActivity[]): PaycheckPattern | null {
     return { label: last.payee || 'Paycheck', amountCents, evidence: sample, advance };
   };
 
-  // Tight tolerance keeps twice-monthly or undated credits from being
-  // promoted to a 14-day cycle. Timing can still move for bank holidays.
+  // Tight tolerance accounts for a deposit moving for a bank holiday.
   for (const days of [7, 14]) {
     const advance = (cycles: number) => shiftForecastDate(last.date, cycles * days);
-    const weekly = match(4, advance, 1);
-    if (!weekly) continue;
+    let pattern = match(4, advance, 1);
+    if (!pattern) continue;
+    const [first, second, third, fourth] = pattern.evidence;
+    // February can make two deposits on fixed monthly dates look biweekly.
+    if (days === 14 && sameAnchorInNextMonth(first!.date, third!.date) &&
+        sameAnchorInNextMonth(second!.date, fourth!.date)) {
+      pattern = match(5, advance, 1);
+      if (!pattern) return null;
+    }
     // An early or late deposit in the last cycle should not shift all future dates.
-    const offset = median(weekly.evidence.map(({ date }, index) => forecastDaysBetween(advance(index - 3), date)));
-    return offset ? match(4, (cycles) => shiftForecastDate(last.date, cycles * days + offset), 1) ?? weekly : weekly;
+    const count = pattern.evidence.length;
+    const offset = median(pattern.evidence.map(({ date }, index) => forecastDaysBetween(advance(index - count + 1), date)));
+    return offset ? match(count, (cycles) => shiftForecastDate(last.date, cycles * days + offset), 1) ?? pattern : pattern;
   }
 
   const recent = ordered.slice(-3);
-  const endOfMonth = recent.filter(({ date }) => shiftForecastDate(date, 1).slice(0, 7) !== date.slice(0, 7)).length >= 2;
-  const anchorDay = endOfMonth ? 31 : median(recent.map(({ date }) => Number(date.slice(8))));
+  const days = recent.map(({ date }) => Number(date.slice(8)));
+  const monthEnds = recent.map(({ date }) => shiftForecastDate(date, 1).slice(0, 7) !== date.slice(0, 7));
+  const fixedDay = days[monthEnds.indexOf(false)];
+  const fitsFixedDay = fixedDay !== undefined && recent.every(({ date }) => shiftMonth(date, 0, fixedDay) === date);
+  const anchorDay = fitsFixedDay ? fixedDay : monthEnds.filter(Boolean).length >= 2 ? 31 : median(days);
   return match(3, (cycles) => shiftMonth(last.date, cycles, anchorDay), 2);
 }
 
