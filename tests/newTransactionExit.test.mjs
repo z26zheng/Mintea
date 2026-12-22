@@ -837,6 +837,26 @@ test('a definitive initial rejection leaves the draft editable and the corrected
   assert.notEqual(screen.requests[1].input.requestId, screen.requests[0].input.requestId);
 });
 
+test('leaving an unanswered submission never offers to discard a transaction that may have posted', async () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const screen = draftScreen(platform, { link: 'checking' });
+    fillRecording(screen)('Header').onSave();
+    await screen.dispatchCapture();
+    screen.failed(new Error('Confirmation was lost'));
+    screen.render()('Button', 'Close').onPress();
+    let get = screen.render();
+    assert.equal(get('LedgerActionDialog').title, 'Close this entry?');
+    assert.match(get('LedgerActionDialog').children[0].props.children, /may already be recorded.*Check Transactions/);
+    assert.equal(get('Button', 'Discard changes'), undefined);
+    assert.equal(get('Button', 'Close entry').variant, 'primary');
+    get('Button', 'Stay here').onPress();
+    get = screen.render();
+    assert.ok(get('Button', 'Retry recording'));
+    assert.equal(screen.requests.length, 1);
+    assert.deepEqual(screen.cleared, []);
+  }
+});
+
 test('a failed replay cannot free the original request or offer to record a second entry', () => {
   const screen = draftScreen('web', { link: 'checking' });
   fillRecording(screen)('Header').onSave();
@@ -855,7 +875,8 @@ test('a failed replay cannot free the original request or offer to record a seco
   get('Button', 'Close').onPress();
   get = screen.render();
   assert.equal(get('LedgerActionDialog').visible, true);
-  get('Button', 'Discard changes').onPress();
+  assert.equal(get('LedgerActionDialog').title, 'Close this entry?');
+  get('Button', 'Close entry').onPress();
   screen.render();
   assert.deepEqual(screen.commands.at(-1), ['dismiss']);
 });

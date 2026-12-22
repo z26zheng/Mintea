@@ -22,6 +22,8 @@ type DraftOptions = {
   busy?: boolean;
   dismiss: () => void;
   message: string;
+  /** When a save may already be committed, leaving only closes the form. */
+  pendingSave?: { title: string; leaveLabel: string };
   onEscape?: () => void;
   onSave?: () => void;
 };
@@ -31,7 +33,7 @@ type DraftOptions = {
  * form can intercept browser history or keyboard events. Never replay a browser
  * traversal while the current entry is still guarded.
  */
-export function useDraftExit({ dirty, busy = false, dismiss, message, onEscape, onSave }: DraftOptions) {
+export function useDraftExit({ dirty, busy = false, dismiss, message, pendingSave, onEscape, onSave }: DraftOptions) {
   const navigation = useNavigation();
   const route = useRoute();
   const focused = useIsFocused();
@@ -157,15 +159,16 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, onEscape, 
   }
 
   const confirmation = intent && intent.phase !== 'proceed' ? (
-    <LedgerActionDialog key={intent.attempt} title="Discard changes?" visible={intent.phase !== 'closing'} onClose={cancel}
+    <LedgerActionDialog key={intent.attempt} title={pendingSave?.title ?? 'Discard changes?'} visible={intent.phase !== 'closing'} onClose={cancel}
       onDismiss={() => {
         if (closing.current !== intent) return;
         closing.current = null;
         setIntent((current) => current === intent ? { ...intent, phase: 'proceed' } : current);
       }}>
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{message}</Text>
-      <Button ref={keepEditing} label="Keep editing" variant="secondary" onPress={cancel} />
-      <Button label="Discard changes" variant="danger" disabled={busy || intent.phase === 'closing'}
+      <Button ref={keepEditing} label={pendingSave ? 'Stay here' : 'Keep editing'} variant="secondary" onPress={cancel} />
+      <Button label={pendingSave?.leaveLabel ?? 'Discard changes'} variant={pendingSave ? 'primary' : 'danger'}
+        disabled={busy || intent.phase === 'closing'}
         onPress={() => setIntent((current) => current === intent
           ? { ...intent, phase: Platform.OS === 'ios' ? 'closing' : 'proceed' } : current)} />
     </LedgerActionDialog>

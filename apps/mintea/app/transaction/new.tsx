@@ -281,7 +281,10 @@ function NewTransaction() {
     busy: recording || returningFromSetup || picker !== null,
     dismiss,
     onSave: !recordDisabled && !picker && !busy ? submit : undefined,
-    message: recordingIssue ? 'Check Transactions before recording this entry again.' : 'Your unsaved activity will be cleared.',
+    pendingSave: recordingIssue ? { title: 'Close this entry?', leaveLabel: 'Close entry' } : undefined,
+    message: recordingIssue
+      ? 'This transaction may already be recorded. Closing the form won’t undo it. Check Transactions before entering it again.'
+      : 'Your unsaved activity will be cleared.',
   });
   const accountEditorBlocked = busy || Boolean(picker || exit.confirmation);
   const recorded = create.data?.transaction_id;
