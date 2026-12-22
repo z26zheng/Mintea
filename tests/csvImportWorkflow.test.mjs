@@ -689,7 +689,7 @@ test('a statement needs a separate choice before sending numbers in either descr
   const family = { ...account, visibility: 'family' };
   const file = [
     'Date,Description,Original Description,Account,Amount',
-    '2026-12-16,Market,Account 1234 5678 9000,Checking,-19.27',
+    '2026-12-16,Market,Account 1234.5678.9000,Checking,-19.27',
     '2026-12-17,Bistro 4444-1234-9012,Bistro,Checking,-2.30',
     '2026-12-18,Gym membership,December,Checking,-15.85',
   ].join('\n');

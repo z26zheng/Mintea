@@ -116,12 +116,7 @@ export type ColumnRole = 'date' | 'description' | 'amount' | 'debit' | 'credit' 
   | 'pending' | 'status' | 'hidden' | 'splitOf' | 'accountId' | 'sourceAccount' | 'originalDescription';
 
 const POSTED_DATE_HEADERS = ['posted date', 'post date', 'posting date', 'date posted', 'clearing date'];
-const ACCOUNT_NUMBER_HEADERS = [
-  'account number', 'account mask', 'account #', 'account no', 'account no.',
-  'card number', 'card #', 'card no', 'card no.',
-  'credit card number', 'credit card #', 'credit card no', 'credit card no.',
-  'debit card number', 'debit card #', 'debit card no', 'debit card no.',
-];
+const ACCOUNT_NUMBER_HEADERS = ['account number', 'account mask', 'account #', 'account no', 'account no.'];
 const ACCOUNT_NAME_HEADERS = ['source account', 'account name', 'account', 'bank account', 'financial account'];
 const INSTITUTION_HEADERS = ['institution name', 'financial institution', 'institution', 'bank name'];
 // A baseline of ISO codes gives consistent results across runtimes with different
@@ -203,8 +198,16 @@ const SAFETY_COLUMN_NAMES = {
 } as const;
 const normalizedHeader = (cell: string) => cell.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
 
+function isCardNumberHeader(heading: string) {
+  const label = heading.replace(/[()[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+  return /^(?:masked )?(?:(?:credit|debit) )?card (?:number|no\.?|#|mask|suffix)(?: (?:last )?(?:4|four)(?: digits)?)?$/.test(label) ||
+    /^(?:(?:credit|debit) )?card (?:last |ending (?:in )?)?(?:4|four)(?: digits)?$/.test(label) ||
+    /^last (?:4|four)(?: digits)? of (?:the )?(?:(?:credit|debit) )?card$/.test(label);
+}
+
 export function isCsvAccountNumberHeader(heading: string) {
-  return ACCOUNT_NUMBER_HEADERS.includes(normalizedHeader(heading));
+  const label = normalizedHeader(heading);
+  return ACCOUNT_NUMBER_HEADERS.includes(label) || isCardNumberHeader(label);
 }
 
 /** Only a single, recognized currency annotation may qualify an exact field name. */
@@ -256,12 +259,15 @@ export function detectColumns(header: string[]): ColumnMapping {
       index = role === 'sourceAccount' ? hints.map((hint) => normalized.indexOf(hint)).find((position) => position !== -1) ?? -1
         : normalized.findIndex((cell) => hints.includes(cell));
     }
+    // A card column can identify a card statement. It may also be blank or vary by purchase in a ledger export.
+    if (index === -1 && role === 'sourceAccount') index = normalized.findIndex(isCardNumberHeader);
     if (index === -1 && ['date', 'description', 'amount', 'debit', 'credit'].includes(role)) {
       index = normalized.findIndex((cell) =>
+        !isCsvAccountNumberHeader(cell) &&
         (role !== 'amount' || !/\b(debit|credit|withdrawal|deposit|outflow|inflow|available|balance|ledger|limit|original|rate)\b/.test(cell)) &&
         (role !== 'description' || !/\b(date|original|account|currency|status|category|pending|institution)\b/.test(cell)) &&
         (role !== 'debit' && role !== 'credit' ||
-          (!isCsvAccountNumberHeader(cell) && !/\b(account|type|direction|available|balance|limit|date|rate|number)\b|\//.test(cell))) &&
+          !/\b(account|card|type|direction|available|balance|limit|date|rate|number)\b|\//.test(cell)) &&
         hints.some((hint) => cell.includes(hint)),
       );
     }
@@ -322,11 +328,11 @@ export function maskCsvAccountNumber(value: string) {
 /** Mask numeric account or card references in displayed CSV text. Keep date-shaped values readable. */
 export function maskCsvAccountText(text: string, knownNumber?: string) {
   const knownDigits = accountDigits(knownNumber ?? '');
-  return text.replace(/\p{Nd}(?:[\s\p{Pd}\u200B-\u200F\u2060−]*\p{Nd})+/gu, (value) => {
+  return text.replace(/\p{Nd}(?:[\s\p{Pd}\u200B-\u200F\u2060−./]*\p{Nd})+/gu, (value) => {
     const digits = accountDigits(value);
     if (digits.length <= 4) return value;
     if (digits === knownDigits) return maskCsvAccountNumber(value);
-    if (digits.length < 8 || parseCsvDate(value, 'mdy') || parseCsvDate(value, 'dmy')) return value;
+    if (digits.length < 8 || parseCsvDate(value, 'mdy') || parseCsvDate(value, 'dmy') || /^\p{Nd}+\.\p{Nd}{1,2}$/u.test(value)) return value;
     return maskCsvAccountNumber(value);
   });
 }
@@ -383,7 +389,7 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
   // A protected ID already identifies the account. Other selections must
   // agree with every available name, masked number and institution.
   const identityHeaders = new Set([...ACCOUNT_NAME_HEADERS, ...ACCOUNT_NUMBER_HEADERS, ...INSTITUTION_HEADERS]);
-  const qualifiers = headings.flatMap((name, index) => identityHeaders.has(name) ? [index] : []);
+  const qualifiers = headings.flatMap((name, index) => identityHeaders.has(name) || isCardNumberHeader(name) ? [index] : []);
   const values = new Map<string, { labels: Map<number, Set<string>>; count: number }>();
   let unassigned = 0;
   for (const cells of body) {

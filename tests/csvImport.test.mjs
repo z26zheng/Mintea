@@ -102,7 +102,11 @@ test('available credit and balances are never suggested as transaction amounts',
 });
 
 test('card-number and balance headers cannot stand in for the transaction amount', () => {
-  for (const heading of ['Credit Card Number', 'Debit Card Number', 'Credit Card #', 'Debit Card No.', 'Available Balance', 'Balance after debit']) {
+  const cardHeadings = [
+    'Credit Card Number', 'Debit Card Number', 'Credit Card #', 'Debit Card No.', 'Credit Card Last 4', 'Credit Card Suffix',
+    'Last 4 Digits of Credit Card', 'Credit Card Number (Last Four Digits)', 'Debit Card Mask',
+  ];
+  for (const heading of [...cardHeadings, 'Available Balance', 'Balance after debit']) {
     const header = ['Posting Date', 'Text Description', heading];
     const columns = detectColumns(header);
     assert.equal(columns.description, 1);
@@ -112,6 +116,18 @@ test('card-number and balance headers cannot stand in for the transaction amount
     const withAmount = [...header, 'Transaction Amount'];
     const parsed = buildImportRows([withAmount, ['12/19/2026', 'Market', '1234567890', '-38.19']], detectColumns(withAmount));
     assert.deepEqual(parsed.rows.map(({ amountCents }) => amountCents), [-3819]);
+  }
+
+  for (const heading of cardHeadings) {
+    const header = ['Posting Date', 'Description', 'Account Name', heading, 'Debit Amount', 'Credit Amount'];
+    const grid = [header, ['2026-12-19', 'Market', 'Checking', '1284', '5.00', ''],
+      ['2026-12-20', 'Adjustment without amount', 'Checking', '1284', '', ''],
+      ['2026-12-21', 'Refund', 'Checking', '1284', '', '2.50']];
+    const columns = detectColumns(header);
+    assert.deepEqual(columns, { date: 0, description: 1, sourceAccount: 2, debit: 4, credit: 5 });
+    assert.deepEqual(buildImportRows(grid, columns).rows.map(({ line, amountCents }) => [line, amountCents]), [[2, -500], [4, 250]]);
+    const withoutCredit = grid.map((row) => row.slice(0, -1));
+    assert.deepEqual(buildImportRows(withoutCredit, detectColumns(withoutCredit[0])).rows.map(({ amountCents }) => amountCents), [-500]);
   }
 });
 
@@ -1323,7 +1339,7 @@ test('CSV account labels mask repeated identifiers while preserving normalized l
     '2026-12-20,Refund,My 360 Card 6481 01,Example Bank,648-101,7.45',
     '2026-12-21,Purchase,Primary checking,Example Bank,2200 3300 9981,-18.15',
   ].join('\n'));
-  const { groups } = csvSourceAccounts(grid, detectColumns(grid[0]));
+  const { groups } = csvSourceAccounts(grid, { ...detectColumns(grid[0]), sourceAccount: 4 });
   assert.deepEqual(groups.map(({ value }) => value), ['1234-5678-9981', '648-101', '2200 3300 9981']);
   assert.deepEqual(groups.map(csvSourceAccountLabel), [
     'My 360 Card •••• 9981 · Example Bank •••• 9981',
@@ -1332,6 +1348,31 @@ test('CSV account labels mask repeated identifiers while preserving normalized l
   ]);
   assert.equal(maskCsvAccountText('Paid 2026-12-21 at Corner 360 from 1122\t33\u200b4455'), 'Paid 2026-12-21 at Corner 360 from •••• 4455');
   assert.equal(maskCsvAccountText('Account 12-34-56-78'), 'Account •••• 5678');
+  assert.equal(maskCsvAccountText('Card 1234.5678.9012.3456'), 'Card •••• 3456');
+  assert.equal(maskCsvAccountText('Account 64/81/01', '648-101'), 'Account •••• 8101');
+  assert.equal(maskCsvAccountText('Paid 123456.78 for a 12/21/2026 reservation'), 'Paid 123456.78 for a 12/21/2026 reservation');
+});
+
+test('card metadata leaves blank-card transactions in the ledger and holds conflicting card identities', () => {
+  const header = ['Date', 'Description', 'Account Name', 'Debit Card Number', 'Amount'];
+  const ledger = [header,
+    ['2026-12-16', 'Grocery', 'Checking', '1111222233334444', '-20.00'],
+    ['2026-12-17', 'Payroll', 'Checking', '', '200.00']];
+  const columns = detectColumns(header);
+  assert.equal(columns.sourceAccount, 2);
+  const scope = csvSourceAccounts(ledger, columns);
+  assert.equal(scope.unassigned, 0);
+  assert.equal(defaultCsvSourceAccount(scope), 'Checking');
+  assert.deepEqual(buildImportRows(ledger, columns).rows.map(({ amountCents }) => amountCents), [-2000, 20000]);
+
+  const conflicting = [...ledger, ['2026-12-18', 'Coffee', 'Checking', '5555666677778888', '-4.00']];
+  assert.equal(defaultCsvSourceAccount(csvSourceAccounts(conflicting, columns)), undefined);
+  assert.match(buildImportRows(conflicting, columns, { sourceAccountValue: 'Checking' }).fileProblem, /multiple account names/);
+
+  const identified = conflicting.map((row, index) => [...row, index ? 'ledger1' : 'Account ID']);
+  const identifiedColumns = detectColumns(identified[0]);
+  assert.equal(defaultCsvSourceAccount(csvSourceAccounts(identified, identifiedColumns)), 'ledger1');
+  assert.deepEqual(buildImportRows(identified, identifiedColumns).rows.map(({ amountCents }) => amountCents), [-2000, 20000, -400]);
 });
 
 test('a second recognized account-name column prevents combining distinct source accounts', () => {
