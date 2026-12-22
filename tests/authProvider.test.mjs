@@ -9,7 +9,10 @@ import * as assurance from '../apps/mintea/lib/assuranceState.ts';
 import * as native from '../apps/mintea/lib/nativeAuth.ts';
 import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
 
-const knownSession = (id) => ({ user: { id, email: `${id}@example.test` }, access_token: `header.${Buffer.from(JSON.stringify({ sub: id, session_id: `${id}-session` })).toString('base64url')}.signature` });
+const knownSession = (id, issuedAt = 0) => ({
+  user: { id, email: `${id}@example.test` },
+  access_token: `header.${Buffer.from(JSON.stringify({ sub: id, session_id: `${id}-session`, iat: issuedAt })).toString('base64url')}.signature`,
+});
 const source = new URL('../apps/mintea/lib/auth.tsx', import.meta.url);
 const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
   fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -24,6 +27,7 @@ function authProvider(path, first, callback, {
   const listeners = new Map();
   const slots = [];
   const calls = [];
+  const passwordUpdates = [];
   const authorizations = [];
   const browserOpen = Promise.withResolvers();
   let linkingListener;
@@ -52,6 +56,10 @@ function authProvider(path, first, callback, {
       return { error: null, data: { session: callback } };
     },
     resetPasswordForEmail: async (email, options) => { calls.push([email, options.redirectTo]); return { error: null }; },
+    updateUser: async ({ password }) => {
+      passwordUpdates.push([JSON.parse(items.get(key)).user.id, password]);
+      return { error: null };
+    },
     signInWithOAuth: async (credentials) => {
       authorizations.push(credentials);
       items.set(`${key}-code-verifier`, 'fixture-verifier');
@@ -127,9 +135,10 @@ function authProvider(path, first, callback, {
     return modules[specifier];
   }, exports, browser, { env: { EXPO_PUBLIC_SUPABASE_URL: 'https://example.test' } });
   return {
-    calls, items, key, store, authorizations, browserOpen,
+    calls, items, key, store, authorizations, browserOpen, passwordUpdates,
     link(url) { linkingListener({ url }); },
     signIn(next) { store(next); authEvent('SIGNED_IN', next); },
+    receive(event, next) { store(next); authEvent(event, next); },
     disconnect() { offline = true; },
     render() {
       index = 0;
@@ -142,6 +151,115 @@ function authProvider(path, first, callback, {
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function passwordResetRoute() {
+  const file = new URL('../apps/mintea/app/(auth)/reset-password.tsx', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  let auth, cursor, slots, formKey;
+  const routeState = [];
+  let formState = [];
+  let needsRender;
+  const jsx = (type, props, key) => ({ type, props, key });
+  const modules = {
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    react: {
+      useState(initial) {
+        const slot = cursor++;
+        if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial;
+        const currentSlots = slots;
+        return [slots[slot], (next) => { currentSlots[slot] = next; needsRender = true; }];
+      },
+      useRef: (current) => slots[cursor++] ??= { current },
+      useEffect() {},
+    },
+    'react-native': { View: 'View' }, 'expo-router': { useRouter: () => ({}) },
+    '../../lib/auth': { useAuth: () => auth }, '../../lib/authFlow': flow,
+    '../../components/auth/AuthFrame': {
+      AuthFrame: 'AuthFrame', AuthButton: 'Button', AuthNotice: 'Notice', AuthTextButton: 'Button',
+      dismissNativeAuthKeyboard() {},
+    },
+    '../../components/auth/AuthPasswordField': { AuthPasswordField: 'PasswordField' },
+    '../../components/auth/FinishSignIn': { FinishSignIn: 'FinishSignIn' },
+    // Both windows stay visible, and the route stays focused.
+    '../../components/auth/useClearOnLeave': { useClearOnLeave() {} },
+    '../../components/ui': { Loading: 'Loading' },
+  };
+  const exports = {};
+  new Function('require', 'exports', outputText)((id) => modules[id], exports);
+  function renderComponent(component, state) {
+    let result;
+    do {
+      cursor = 0;
+      slots = state;
+      needsRender = false;
+      result = component();
+    } while (needsRender);
+    return result;
+  }
+  function* children(element) {
+    if (!element?.props) return;
+    yield element;
+    const nested = element.props.children;
+    for (const child of Array.isArray(nested) ? nested : [nested]) yield* children(child);
+  }
+  return (context) => {
+    auth = context;
+    let tree = renderComponent(exports.default, routeState);
+    if (typeof tree?.type === 'function') {
+      if (formKey !== tree.key) { formKey = tree.key; formState = []; }
+      tree = renderComponent(tree.type, formState);
+    }
+    const nodes = [...children(tree)];
+    return {
+      type: tree?.type,
+      passwords: nodes.filter(({ type }) => type === 'PasswordField').map(({ props }) => props),
+      save: nodes.find(({ props }) => props.label === 'Save password')?.props.onPress,
+    };
+  };
+}
+
+test('a reset draft survives token refresh but cannot cross a recovery event on the same route', async () => {
+  const first = knownSession('first');
+  const draft = 'First-draft-fixture!';
+  for (const replacement of [knownSession('second'), knownSession('first', 1)]) {
+    const auth = authProvider('/reset-password', first);
+    const route = passwordResetRoute();
+    auth.render();
+    await tick();
+    auth.receive('PASSWORD_RECOVERY', first);
+    auth.render();
+    await tick();
+    const initial = auth.render();
+    assert.equal(initial.isRecoveringPassword, true);
+    for (const field of route(initial).passwords) field.onChangeText(draft);
+    assert.deepEqual(route(initial).passwords.map(({ value }) => value), [draft, draft]);
+
+    const refresh = knownSession('first', 1);
+    auth.receive('TOKEN_REFRESHED', refresh);
+    assert.equal(route(auth.render()).type, 'Loading');
+    await tick();
+    assert.deepEqual(route(auth.render()).passwords.map(({ value }) => value), [draft, draft]);
+
+    // The other tab can open a second reset even for the same account.
+    auth.receive('PASSWORD_RECOVERY', replacement);
+    assert.equal(route(auth.render()).type, 'Loading');
+    await tick();
+    const current = auth.render();
+    assert.equal(current.session.user.id, replacement.user.id);
+    assert.equal(current.isRecoveringPassword, true);
+    await route(current).save();
+    assert.deepEqual(auth.passwordUpdates, [], 'the new recovery must never submit the previous draft');
+    assert.deepEqual(route(current).passwords.map(({ value }) => value), ['', '']);
+
+    const newPassword = 'New-draft-fixture!';
+    for (const field of route(current).passwords) field.onChangeText(newPassword);
+    await route(current).save();
+    assert.deepEqual(auth.passwordUpdates, [[replacement.user.id, newPassword]]);
+    assert.equal(route(auth.render()).type, 'FinishSignIn');
+  }
+});
 
 test('browser recovery removes the code before exchange and keeps financial requests blocked', async () => {
   const first = knownSession('first');

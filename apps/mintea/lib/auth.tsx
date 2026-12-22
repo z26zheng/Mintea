@@ -67,6 +67,7 @@ type AuthReturnState = {
 type AuthState = {
   client: MinteaClient;
   session: Session | null;
+  sessionScope: object;
   credentialScope: object | null;
   isLoading: boolean;
   isRecoveringPassword: boolean;
@@ -614,6 +615,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const value = useMemo<AuthState>(() => ({
     client: dataClient,
     session,
+    sessionScope: dataScope,
     credentialScope,
     isLoading: isLoading || pendingNativeLinks > 0,
     isRecoveringPassword,

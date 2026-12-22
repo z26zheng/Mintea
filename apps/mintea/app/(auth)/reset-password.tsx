@@ -16,6 +16,18 @@ function validateConfirmation(password: string, confirmation: string): string | 
 }
 
 export default function ResetPassword() {
+  const { sessionScope } = useAuth();
+  const [form, setForm] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  // A different recovery can arrive while this route stays focused in another
+  // browser window. Retire the old form before rendering the replacement.
+  if (form.scope !== sessionScope) {
+    setForm({ scope: sessionScope, revision: form.revision + 1 });
+    return null;
+  }
+  return <PasswordResetForm key={form.revision} />;
+}
+
+function PasswordResetForm() {
   const { session, isLoading, isRecoveringPassword, mfaStatus, updatePassword, signOut, authReturn, authTask, linkError, resumeInvite } = useAuth();
   const router = useRouter();
   const passwordInput = useRef<TextInput>(null);
