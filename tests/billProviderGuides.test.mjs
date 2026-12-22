@@ -29,6 +29,7 @@ function directory(platform, { fail = false } = {}) {
       },
     } },
     '@mintea/core': guideCatalog,
+    '../lib/choiceKeyboard': { moveInlineRadio() {} },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './ui': { Button: 'Button', DecorativeIcon: 'DecorativeIcon', ErrorNotice: 'ErrorNotice', Field: 'Field' },
   };
@@ -102,7 +103,11 @@ test('a web search exposes the official guide link only after choosing the match
   assert.match(screen().text, /Google Fi Wireless/);
   assert.equal(screen().get('Pressable', 'link'), undefined);
 
+  assert.equal(screen().get('View', 'radiogroup').onKeyDown.name, 'moveInlineRadio');
+  assert.equal(screen().get('Pressable', 'All categories').tabIndex, 0);
+  assert.equal(screen().get('Pressable', 'App stores and devices').tabIndex, -1);
   screen().get('Pressable', 'App stores and devices').onPress();
+  assert.equal(screen().get('Pressable', 'App stores and devices').tabIndex, 0);
   assert.doesNotMatch(screen().text, /Google Fi Wireless/);
   screen().get('Pressable', 'Google Play').onPress();
   const link = screen().get('Pressable', 'link');

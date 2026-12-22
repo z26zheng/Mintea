@@ -15,11 +15,13 @@ const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const heading = 'text-base font-semibold text-ink-900 dark:text-ink-50';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
 
-export function AssistedBillIntake({ target, name, currency, current, close, history }: {
+export function AssistedBillIntake({ target, name, currency, current, close, history, visible = true, backLabel }: {
   target: AssistedBillTarget;
   name: string;
   currency: string;
   current: boolean;
+  visible?: boolean;
+  backLabel?: string | undefined;
   close: () => void;
   history: (id?: string) => void;
 }) {
@@ -28,7 +30,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   const options = useQuery({
     queryKey: ['assisted-bill-options', queryViewer, target.billId, target.revision, target.kind],
     queryFn: ({ signal }) => assistedBillOptions(client, target, signal),
-    enabled: current && Boolean(session && queryViewer),
+    enabled: visible && current && Boolean(session && queryViewer),
     gcTime: 0,
     retry: false,
   });
@@ -77,7 +79,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
 
   return (
     <BudgetDialog title={selected ? 'Authorize concierge help' : cancellation ? 'Get cancellation help' : 'Get a lower price'}
-      subtitle={name} close={close} busy={submitting} focusKey={selected ? 'authorization' : 'options'}>
+      subtitle={name} close={close} busy={submitting} visible={visible} focusKey={selected ? 'authorization' : 'options'}>
       <View className="gap-2 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
         <Text accessibilityRole="header" aria-level={3} className={heading}>Free concierge</Text>
         <Text className={detail}>{cancellation
@@ -137,6 +139,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
           <Button label="View my bill requests" variant="ghost" className="self-start" onPress={() => history()} />
         </>
       )}
+      {backLabel ? <Button label={backLabel} variant="secondary" className="self-start" disabled={submitting} onPress={close} /> : null}
     </BudgetDialog>
   );
 }

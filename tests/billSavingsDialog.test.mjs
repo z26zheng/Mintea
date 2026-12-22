@@ -160,3 +160,18 @@ test('a comparison hides during calendar recovery and resumes at the same step',
   screen.props.visible = true;
   assert.match(screen.render(), /Ask about a lower price/);
 });
+
+test('canceling negotiation help restores the current offer and all quoted fees', () => {
+  const screen = dialog();
+  screen.props.onConcierge = () => { screen.props.visible = false; };
+  screen.render();
+  screen.enter('Offer price per charge', '18.00');
+  screen.enter('One-time fees (optional)', '10.00');
+  screen.press('Get free negotiation help');
+  assert.equal(screen.render(), '');
+
+  screen.props.visible = true;
+  screen.render();
+  screen.press('Review comparison');
+  assert.match(screen.render(), /\$62\.00 less with the offer/);
+});

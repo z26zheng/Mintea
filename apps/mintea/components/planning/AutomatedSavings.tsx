@@ -91,6 +91,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   const [consent, setConsent] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [change, setChange] = useState<{ action: AutomatedSavingsAction; rule: AutomatedSavingsRule }>();
+  const [returnAction, setReturnAction] = useState<AutomatedSavingsAction>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -98,6 +99,8 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   const viewVersion = useRef(0);
   const mainTrigger = useRef<View>(null);
   const historyTrigger = useRef<View>(null);
+  const manageTrigger = useRef<View>(null);
+  const sectionHeading = useRef<Text>(null);
 
   useEffect(() => {
     if (!active || !visible || !householdId) {
@@ -148,6 +151,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
     setAttempted(false);
     setConsent(false);
     setChange(undefined);
+    setReturnAction(undefined);
     setOffer(undefined);
     setError('');
     setNotice('');
@@ -200,6 +204,13 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
     );
   }
 
+  function backToSchedule() {
+    if (!change || working.current) return;
+    setReturnAction(change.action);
+    setChange(undefined);
+    setError('');
+  }
+
   function confirmChange() {
     if (!change) return;
     void perform(
@@ -213,14 +224,14 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   if (isSavingsSyncUnavailable(snapshot.error) || (!goal.funding && !setup && !hasHistory && !canLink) || !householdId) return null;
 
   const title = dialog === 'setup' ? 'Schedule automated savings' : dialog === 'review' ? 'Review transfer authorization'
-    : dialog === 'history' ? 'Automated savings history' : 'Manage automated savings';
+    : dialog === 'history' ? 'Automated savings history' : change ? ACTION[change.action].title : 'Manage automated savings';
 
   return (
     <View className="min-w-0 gap-2 rounded-2xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950/70 sm:p-4">
       <View className="flex-row items-start gap-3">
         <IconBadge name="repeat-outline" size={38} tone={program ? 'accent' : 'neutral'} />
         <View className="min-w-0 flex-1 gap-1">
-          <Text accessibilityRole="header" aria-level={4} className={TRANSFER_HEADING}>Automated savings</Text>
+          <Text ref={sectionHeading} tabIndex={-1} accessibilityRole="header" aria-level={4} className={TRANSFER_HEADING}>Automated savings</Text>
           {program ? <Text className="text-xs font-semibold text-mint-800 dark:text-mint-200">
             {SAVINGS_TRANSFER_PROGRAM[program]}{rule ? ` · ${RULE_STATUS[rule.status]}` : ''}
           </Text> : null}
@@ -255,8 +266,15 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
 
       {active && dialog ? (
         <>
-          <DialogFocusReturn fallback={dialog === 'history' ? historyTrigger : mainTrigger} />
-          <BudgetDialog title={title} subtitle={goal.name} visible={visible} busy={busy} close={() => { if (!working.current) setDialog(undefined); }}>
+          <DialogFocusReturn fallback={dialog === 'history' ? historyTrigger : mainTrigger} section={sectionHeading} />
+          <BudgetDialog title={title} subtitle={goal.name} visible={visible} busy={busy}
+            focusTarget={dialog === 'manage' && !change && returnAction ? manageTrigger : undefined}
+            focusKey={change?.action ?? dialog}
+            close={() => {
+              if (working.current) return;
+              if (dialog === 'manage' && change) backToSchedule();
+              else setDialog(undefined);
+            }}>
             {changed && dialog !== 'history' ? <ErrorNotice message="This goal changed. Close this dialog and review the latest goal." /> : null}
             {!online ? <ErrorNotice message="Connect to check the current schedule." /> : null}
             {error ? <ErrorNotice message={error} /> : null}
@@ -278,17 +296,17 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
                     <View className="flex-row flex-wrap gap-2">
                       <Button label={ACTION[change.action].title} loading={busy} disabled={actionBlocked || changed || change.rule.revision !== rule.revision}
                         variant={change.action === 'revoke' ? 'danger' : 'primary'} onPress={confirmChange} />
-                      <Button label="Back to schedule" variant="ghost" disabled={busy} onPress={() => { setChange(undefined); setError(''); }} />
+                      <Button label="Back to schedule" variant="ghost" disabled={busy} onPress={backToSchedule} />
                     </View>
                     {change.rule.revision !== rule.revision ? <ErrorNotice message="This schedule changed. Go back to review its current status." /> : null}
                   </View>
                 ) : canManage ? (
                   <View className="flex-row flex-wrap gap-2">
-                    {rule.status === 'active' ? <Button label="Pause…" variant="secondary" disabled={actionBlocked || changed}
+                    {rule.status === 'active' ? <Button {...(returnAction === 'pause' ? { ref: manageTrigger } : {})} label="Pause…" variant="secondary" disabled={actionBlocked || changed}
                       onPress={() => setChange({ action: 'pause', rule })} /> : null}
-                    {rule.status === 'paused' ? <Button label="Resume…" variant="secondary" disabled={actionBlocked || changed || rule.ready === false || !setup}
+                    {rule.status === 'paused' ? <Button {...(returnAction === 'resume' ? { ref: manageTrigger } : {})} label="Resume…" variant="secondary" disabled={actionBlocked || changed || rule.ready === false || !setup}
                       onPress={() => setChange({ action: 'resume', rule })} /> : null}
-                    <Button label="Revoke…" variant="ghost" disabled={actionBlocked || changed}
+                    <Button {...(returnAction === 'revoke' ? { ref: manageTrigger } : {})} label="Revoke…" variant="ghost" disabled={actionBlocked || changed}
                       onPress={() => setChange({ action: 'revoke', rule })} />
                   </View>
                 ) : null}

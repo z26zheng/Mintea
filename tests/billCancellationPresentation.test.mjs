@@ -26,6 +26,7 @@ function cancellation() {
     'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View', Pressable: 'Pressable' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '@mintea/core': { formatFullDate, isValidIsoDate },
+    '../lib/choiceKeyboard': { moveInlineRadio() {} },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './BillDateInput': { BillDateInput: 'BillDateInput' },
     './BillEditor': { BillDialog: 'BillDialog' },

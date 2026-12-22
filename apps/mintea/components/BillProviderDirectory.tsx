@@ -8,11 +8,12 @@ import {
   type BillProviderGuideGroup,
 } from '@mintea/core';
 
+import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { useTheme } from '../lib/theme';
 import { Button, DecorativeIcon, ErrorNotice, Field } from './ui';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
-const strong = 'text-sm font-semibold text-ink-900 dark:text-ink-100';
+const strong = 'text-sm font-semibold text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
 const pageSize = 6;
 
@@ -61,7 +62,7 @@ export function BillProviderDirectory({ kind }: { kind: AssistedBillKind }) {
   return (
     <View className="items-start gap-2">
       <Pressable accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }}
-        className={`min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-200 px-3 py-2 dark:border-ink-800 ${focus}`}
+        className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-xl border border-ink-200 px-3 py-2 dark:border-ink-800 ${focus}`}
         onPress={() => setOpen(!open)}>
         <Text className={`min-w-0 shrink ${strong}`}>{open ? 'Hide provider guides' : cancellation ? 'Find official cancellation guides' : 'Find official billing support'}</Text>
         <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} />
@@ -72,9 +73,11 @@ export function BillProviderDirectory({ kind }: { kind: AssistedBillKind }) {
           {!cancellation ? <Text className={detail}>Use official billing support to ask about your current price and available plans.</Text> : null}
           <Field label="Search billers" inputMode="search" value={search} autoCorrect={false} autoCapitalize="none" maxLength={100}
             onChangeText={(text) => { setSearch(text); setSelected(undefined); setLimit(pageSize); }} />
-          <View accessibilityRole="radiogroup" accessibilityLabel="Provider category" className="flex-row flex-wrap gap-2">
+          <View accessibilityRole="radiogroup" accessibilityLabel="Provider category" className="flex-row flex-wrap gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
             {[{ id: undefined, label: 'All categories' }, ...groups].map(({ id, label }) => (
               <Pressable key={id ?? 'all'} accessibilityRole="radio" aria-checked={id === group} accessibilityState={{ checked: id === group }}
+                tabIndex={Platform.OS === 'web' ? (id === group ? 0 : -1) : undefined}
                 className={`min-h-11 max-w-full justify-center rounded-lg border px-3 py-2 ${focus} ${id === group
                   ? 'border-mint-500 bg-mint-50 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-800'}`}
                 onPress={() => selectGroup(id)}>

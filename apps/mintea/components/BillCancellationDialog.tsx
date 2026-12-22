@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatFullDate, isValidIsoDate, type VisibleBill } from '@mintea/core';
+import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { useTheme } from '../lib/theme';
 import { BillDateInput } from './BillDateInput';
 import { BillDialog } from './BillEditor';
@@ -94,17 +95,18 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
             Next scheduled charge {formatFullDate(bill.nextTrackedDue)}. Check the billing service’s last charge and notice deadline.
           </Text> : null}
           <Text className="text-sm font-medium text-ink-800 dark:text-ink-100">Who bills you?</Text>
-          <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-2">
+          <View accessibilityRole="radiogroup" accessibilityLabel="Who bills you?" className="flex-row flex-wrap gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
             {BILL_CANCELLATION_CHANNELS.map(({ label }) => (
               <Pressable key={label} accessibilityRole="radio" accessibilityState={{ checked: channel === label }}
-                aria-checked={channel === label} onPress={() => {
+                aria-checked={channel === label} tabIndex={Platform.OS === 'web' ? (channel === label ? 0 : -1) : undefined} onPress={() => {
                   if (channel !== label) setConfirmation(null);
                   setChannel(label);
                 }}
-                className={`min-h-11 justify-center rounded-xl border px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${channel === label
+                className={`min-h-11 max-w-full justify-center rounded-xl border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${channel === label
                   ? 'border-mint-400 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
                   : 'border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900'}`}>
-                <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">{label}</Text>
+                <Text className="min-w-0 text-sm font-semibold text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">{label}</Text>
               </Pressable>
             ))}
           </View>

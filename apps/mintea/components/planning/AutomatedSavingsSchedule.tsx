@@ -1,9 +1,10 @@
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import {
   formatFullDate, formatMoney, isCashFlowDate, type AutomatedSavingsProvider, type AutomatedSavingsReview,
   type AutomatedSavingsSetup, type SavingsContributionCadence,
 } from '@mintea/core';
 
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useTheme } from '../../lib/theme';
 import { DateInput } from '../DateInput';
 import { Button, DecorativeIcon } from '../ui';
@@ -86,6 +87,8 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
   submit: () => void;
 }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const compact = Math.min(width, 576) / Math.max(1, fontScale) < 460;
   const { errors, minStart, maxStart, endLimit } = getSavingsSchedule(draft, setup);
   const update = (patch: Partial<SavingsScheduleDraft>) => setDraft({ ...draft, ...patch });
   const editable = !disabled && !busy;
@@ -95,15 +98,17 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
       <Text className={TRANSFER_DETAIL}>{SAVINGS_TRANSFER_PROGRAM[setup.provider]} uses test funds and reports outcomes in this goal’s transfer history.</Text>
       <View className="gap-2">
         <Text className={TRANSFER_HEADING}>From checking</Text>
-        <View role="radiogroup" accessibilityLabel="Checking account" className="gap-1.5">
-          {setup.sources.map(({ id, name }) => {
+        <View accessibilityRole="radiogroup" accessibilityLabel="Checking account" className="gap-1.5"
+          {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+          {setup.sources.map(({ id, name }, index) => {
             const selected = draft.sourceId === id;
             return (
-              <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: !editable }}
+              <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: !editable }} aria-checked={selected}
+                tabIndex={Platform.OS === 'web' ? (selected || (!draft.sourceId && index === 0) ? 0 : -1) : undefined}
                 disabled={!editable} onPress={() => update({ sourceId: id })}
                 className={`${fieldButton} ${optionSurface(selected)} flex-row items-center gap-2`}>
                 <DecorativeIcon name={selected ? 'radio-button-on' : 'radio-button-off'} size={18} color={selected ? colors.accent : colors.textMuted} />
-                <Text className={TRANSFER_DETAIL}>{name}</Text>
+                <Text className={`${TRANSFER_DETAIL} flex-1`}>{name}</Text>
               </Pressable>
             );
           })}
@@ -117,7 +122,7 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
           <Text className={TRANSFER_HEADING}>{setup.destination}</Text>
         </View>
       </View>
-      <View className="flex-row flex-wrap gap-3">
+      <View className={compact ? 'gap-3' : 'flex-row flex-wrap gap-3'}>
         <MoneyField label="Amount per transfer" value={draft.amount} onChange={(amount) => update({ amount })}
           editable={editable} error={attempted ? errors.amount : undefined} />
         <MoneyField label="Maximum total" value={draft.cap} onChange={(cap) => update({ cap })}
@@ -130,23 +135,25 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
       </View>
       <View className="gap-1.5">
         <Text className={TRANSFER_HEADING}>Frequency</Text>
-        <View role="radiogroup" accessibilityLabel="Transfer frequency" className="flex-row flex-wrap gap-2">
+        <View accessibilityRole="radiogroup" accessibilityLabel="Transfer frequency" className="flex-row flex-wrap gap-2"
+          {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
           {(Object.entries(FREQUENCY) as [SavingsContributionCadence, string][]).map(([value, label]) => (
             <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: draft.cadence === value, disabled: !editable }}
+              aria-checked={draft.cadence === value} tabIndex={Platform.OS === 'web' ? (draft.cadence === value ? 0 : -1) : undefined}
               disabled={!editable} onPress={() => update({ cadence: value })}
-              className={`${fieldButton} ${optionSurface(draft.cadence === value)} justify-center`}>
+              className={`${fieldButton} ${optionSurface(draft.cadence === value)} max-w-full justify-center`}>
               <Text className={TRANSFER_DETAIL}>{label}</Text>
             </Pressable>
           ))}
         </View>
         {draft.cadence === 'monthly' ? <Text className={TRANSFER_DETAIL}>Shorter months use their last day.</Text> : null}
       </View>
-      <View className="flex-row flex-wrap gap-3">
-        <View className="min-w-[164px] flex-1">
+      <View className={compact ? 'gap-3' : 'flex-row flex-wrap gap-3'}>
+        <View className={compact ? 'min-w-0' : 'min-w-[164px] flex-1'}>
           <DateInput label="First transfer" value={draft.startOn} onChange={(startOn) => update({ startOn })}
             today={setup.today} min={minStart} max={maxStart} editable={editable} error={attempted ? errors.startOn : undefined} />
         </View>
-        <View className="min-w-[164px] flex-1">
+        <View className={compact ? 'min-w-0' : 'min-w-[164px] flex-1'}>
           <DateInput label="End date" value={draft.endOn} onChange={(endOn) => update({ endOn })}
             today={setup.today} min={isCashFlowDate(draft.startOn) ? draft.startOn : minStart} max={endLimit}
             editable={editable} error={attempted ? errors.endOn : undefined} />

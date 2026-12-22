@@ -122,8 +122,11 @@ function CaseSummary({ item, name }: { item: AssistedBillCase; name?: string | u
 type Confirmation = { caseId: string; revision: number; action: AssistedBillResolution };
 const confirmsWithDate = (action: AssistedBillResolution) => action === 'confirmed_cancelled' || action === 'confirmed_offer';
 
-export function AssistedBillHistory({ initialId, close, titleFor, canReviewSchedule, reviewSchedule }: {
+export function AssistedBillHistory({ initialId, close, titleFor, canReviewSchedule, reviewSchedule, visible = true, backLabel, notice }: {
   initialId?: string | undefined;
+  visible?: boolean;
+  backLabel?: string | undefined;
+  notice?: string | null;
   close: () => void;
   titleFor: (billId: string) => string | undefined;
   canReviewSchedule: (item: AssistedBillCase) => boolean;
@@ -151,10 +154,10 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) => assistedBillHistory(client, pageParam ?? undefined, signal),
     getNextPageParam: (page) => page.length === 20 ? page.at(-1)?.id : undefined,
-    enabled: Boolean(session && queryViewer),
+    enabled: visible && Boolean(session && queryViewer),
     gcTime: 0,
     retry: false,
-    refetchInterval: 30_000,
+    refetchInterval: visible ? 30_000 : false,
   });
   const items = history.data?.pages.flat() ?? [];
   const item = items.find(({ id }) => id === selectedId);
@@ -213,10 +216,11 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
   }
 
   return (
-    <BudgetDialog title={currentConfirmation ? 'Review your decision' : item ? 'Bill request' : 'Bill requests'} close={close} busy={updating}
+    <BudgetDialog title={currentConfirmation ? 'Review your decision' : item ? 'Bill request' : 'Bill requests'} close={close} busy={updating} visible={visible}
       focusKey={currentConfirmation?.action ?? item?.id ?? 'list'}>
       {history.isPending ? <Loading label="Loading private bill requests…" /> : null}
       {history.isError ? <ErrorNotice message="Could not refresh your private requests." onRetry={() => void history.refetch()} /> : null}
+      {notice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={strong}>{notice}</Text> : null}
       {feedback ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={strong}>{feedback}</Text> : null}
       {error ? <ErrorNotice message={error} /> : null}
       {!item && selectedId && !history.isPending && !history.isError ? (
@@ -309,6 +313,7 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
           </View>
         </>
       ) : null}
+      {backLabel && !currentConfirmation ? <Button label={backLabel} variant="secondary" className="self-start" onPress={close} /> : null}
     </BudgetDialog>
   );
 }
