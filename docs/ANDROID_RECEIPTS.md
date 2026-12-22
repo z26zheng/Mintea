@@ -34,7 +34,8 @@ Every Android build checks the SHA-256 of both artifacts. If updating either,
 verify and update the corresponding hash in the receipt module's
 `build.gradle`, repeat the native tests, check the updated runtime
 dependencies and licenses, and change the private model directory when
-changing the model. The packaged notices are in
+changing the model. Update the expected model byte count in the recognizer
+and its installation test. The packaged notices are in
 `assets/mintea-receipt-ocr/licenses`.
 
 | Artifact | SHA-256 |
@@ -111,7 +112,8 @@ cd android
 
 The Android tests generate a fictional receipt, run real OCR against a
 transparent PNG and an EXIF-rotated JPEG, and check the exact printed item
-prices. The module's instrumentation host checks that its scanner can run
+prices. They also exercise recovery from an interrupted first install with a
+truncated model and stale staging file. The instrumentation host runs
 without the Android Internet permission. The JavaScript receipt gallery and
 parser tests cover explicit reading, review, cancellation and parsing. See the
 [Android Release build guide](IOS_ANDROID_PLAN.md#check-an-android-release-build)

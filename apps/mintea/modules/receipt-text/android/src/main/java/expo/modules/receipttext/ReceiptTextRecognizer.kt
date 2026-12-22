@@ -7,7 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.media.ExifInterface
-import android.util.AtomicFile
+import android.system.Os
 import com.googlecode.tesseract.android.TessBaseAPI
 import com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
 import java.io.ByteArrayInputStream
@@ -21,6 +21,7 @@ internal object ReceiptTextRecognizer {
   private const val maxLines = 300
   private const val maxCharacters = 16_000
   private const val modelAsset = "mintea-receipt-ocr/eng.traineddata"
+  private const val modelBytes = 4_113_088L
   // Use a different directory whenever the bundled model changes.
   private const val modelDirectory = "mintea-receipt-ocr-eng-4.1.0"
   private val running = AtomicBoolean(false)
@@ -43,15 +44,21 @@ internal object ReceiptTextRecognizer {
     val root = File(context.noBackupFilesDir, modelDirectory)
     val directory = File(root, "tessdata")
     check(directory.isDirectory || directory.mkdirs())
-    val model = AtomicFile(File(directory, "eng.traineddata"))
-    if (!model.baseFile.isFile) {
-      val output = model.startWrite()
+    val model = File(directory, "eng.traineddata")
+    // On API 26–29, AtomicFile's first write can expose a truncated base file.
+    // Recover those installs too. The process-wide scan lock serializes copies.
+    if (!model.isFile || model.length() != modelBytes) {
+      val staging = File(directory, "eng.traineddata.partial")
       try {
-        context.assets.open(modelAsset).use { it.copyTo(output) }
-        model.finishWrite(output)
-      } catch (error: Exception) {
-        model.failWrite(output)
-        throw error
+        staging.outputStream().use { output ->
+          val copied = context.assets.open(modelAsset).use { it.copyTo(output) }
+          check(copied == modelBytes)
+          output.fd.sync()
+        }
+        // Both paths live in the same directory. Never publish a partial copy.
+        Os.rename(staging.absolutePath, model.absolutePath)
+      } finally {
+        staging.delete()
       }
     }
     return root

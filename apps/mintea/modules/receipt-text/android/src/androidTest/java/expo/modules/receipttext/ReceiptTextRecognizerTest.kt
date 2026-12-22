@@ -57,6 +57,19 @@ class ReceiptTextRecognizerTest {
   }
 
   @Test
+  fun replacesAnInterruptedFirstInstallBeforeReading() {
+    val directory = File(context.noBackupFilesDir, "mintea-receipt-ocr-eng-4.1.0/tessdata")
+    assertTrue(directory.isDirectory || directory.mkdirs())
+    val base = File(directory, "eng.traineddata")
+    val staging = File(directory, "eng.traineddata.partial")
+    base.writeBytes(byteArrayOf(1, 2))
+    staging.writeBytes(byteArrayOf(3, 4, 5))
+    readsPricesFromPngWithoutInternetPermission()
+    assertEquals(4_113_088L, base.length())
+    assertTrue(!staging.exists())
+  }
+
+  @Test
   fun rejectsInvalidInputAndCanRetry() {
     assertThrows(IllegalArgumentException::class.java) { ReceiptTextRecognizer.recognize(context, byteArrayOf()) }
     assertThrows(IllegalArgumentException::class.java) {
