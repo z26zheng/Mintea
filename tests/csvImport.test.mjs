@@ -765,6 +765,29 @@ test('a Monarch-shaped export can fall back to the original statement and flags 
   assert.deepEqual(result.sourceScope, { selected: 2, otherAccounts: 1, unassigned: 0 });
 });
 
+test('source field review records only populated field markers for readable rows in the selected account', () => {
+  const grid = parseCsv([
+    'Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Ignored From,Pending,Split of,Currency',
+    '2026-12-16,Market,Groceries,Checking,BANK MARKET,private memo,-20.00,Private tag,Budgets,no,,USD',
+    '2026-12-17,Market,,Checking,BANK MARKET,,4.70,,None,no,,USD',
+    '2026-12-18,Market,Groceries,Savings,BANK MARKET,other memo,-20.00,Other tag,Budgets,no,,USD',
+    '2026-12-19,Market,Groceries,Checking,BANK MARKET,,20.00,Pending tag,Budgets,yes,,USD',
+    '2026-12-20,Market,Groceries,Checking,BANK MARKET,,20.00,Split tag,Budgets,no,parent,USD',
+    '2026-12-21,Market,Groceries,Checking,BANK MARKET,,20.00,Foreign tag,Budgets,no,,CAD',
+  ].join('\n'));
+  const result = buildImportRows(grid, detectColumns(grid[0]), { sourceAccountValue: 'Checking', currency: 'USD' });
+  assert.deepEqual(result.sourceReview, {
+    fieldsByLine: new Map([[2, new Set(['category', 'note', 'tag', 'reportExclusion'])]]), skippedAllocations: 1,
+  });
+  assert.deepEqual(result.rows.map(({ line }) => line), [2, 3]);
+  assert.doesNotMatch(JSON.stringify(result.rows), /private memo|Private tag|Groceries|Budgets/);
+
+  const generic = parseCsv('Date,Memo,Amount\n2026-12-16,Kept as the description,-20.00');
+  const preservedMemo = buildImportRows(generic, detectColumns(generic[0]));
+  assert.equal(preservedMemo.rows[0].description, 'Kept as the description');
+  assert.equal(preservedMemo.sourceReview, undefined);
+});
+
 test('matching names and last four digits at different institutions never collapse into one inferred account', () => {
   const grid = parseCsv([
     'Date,Account Name,Account Number,Institution Name,Name,Description,Amount',

@@ -509,6 +509,8 @@ export type ParsedRow = {
 
 export type RowProblem = { line: number; reason: string };
 
+export type CsvSourceField = 'category' | 'note' | 'tag' | 'reportExclusion';
+
 export type ParseResult = {
   rows: ParsedRow[];
   problems: RowProblem[];
@@ -519,7 +521,8 @@ export type ParseResult = {
   amountFormat?: CsvAmountFormat;
   amountFormatAssumed?: boolean;
   declaredCurrency?: string;
-  hasSourceCategories?: boolean;
+  /** Review markers only. Source field values stay in the selected file. */
+  sourceReview?: { fieldsByLine: ReadonlyMap<number, ReadonlySet<CsvSourceField>>; skippedAllocations: number };
   sourceScope?: { selected: number; otherAccounts: number; unassigned: number };
 };
 
@@ -530,10 +533,12 @@ function csvFlag(raw: string | undefined) {
   return null;
 }
 
-function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hidden: boolean; skip?: string } {
+function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hidden: boolean; skip?: string; allocation?: true } {
   const read = (column?: number) => column === undefined ? undefined : cells[column];
   const hidden = csvFlag(read(mapping.hidden));
-  if (read(mapping.splitOf)?.trim()) return { hidden: false, skip: 'Split allocation skipped. Import the original transaction instead' };
+  if (read(mapping.splitOf)?.trim()) {
+    return { hidden: false, allocation: true, skip: 'Split allocation skipped. Import the original transaction instead' };
+  }
   const pendingText = read(mapping.pending)?.trim().toLowerCase();
   const pending = pendingText === 'pending' ? true : pendingText === 'posted' ? false : csvFlag(pendingText);
   if (pending === null || hidden === null) return { hidden: false, skip: 'Could not read the pending or hidden flag' };
@@ -552,6 +557,13 @@ function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hi
 }
 
 const transferCategories = new Set(['transfer', 'transfers', 'internal transfer', 'account transfer', 'credit card payment', 'credit card payments']);
+const sourceFieldHeaders: Record<string, CsvSourceField> = {
+  category: 'category', 'transaction category': 'category',
+  note: 'note', notes: 'note', memo: 'note',
+  tag: 'tag', tags: 'tag', labels: 'tag', 'transaction tags': 'tag',
+  'ignored from': 'reportExclusion',
+};
+const emptyReportExclusions = new Set(['', 'no', 'false', 'none', '[]', '0', 'n/a', '-']);
 
 /**
  * Turns a parsed grid into transaction rows.
@@ -608,6 +620,9 @@ export function buildImportRows(
   const normalized = (header ?? []).map(normalizedHeader);
   const names = statementNames(normalized);
   const categoryColumn = normalized.findIndex((name) => ['category', 'transaction category'].includes(name));
+  const sourceFields = normalized.flatMap((heading, column) =>
+    Object.hasOwn(sourceFieldHeaders, heading) && column !== mapping.description && column !== mapping.originalDescription
+      ? [{ column, field: sourceFieldHeaders[heading]! }] : []);
   const linkedTransferColumn = isMinteaExport ? normalized.indexOf('linked transfer') : -1;
   const descriptionText = (raw: string) => (isMinteaExport && raw.startsWith("'") ? raw.slice(1) : raw).trim();
   const scopedRows = body.flatMap((cells, index) => !accountScope ||
@@ -715,8 +730,9 @@ export function buildImportRows(
   }
 
   const scopedBody = scopedRows.map((row) => {
-    const { hidden, skip } = readCsvRowState(row.cells, mapping);
-    return { ...row, hidden, skip: minteaLedgerProblem(row.cells) ?? skip };
+    const { hidden, skip, allocation } = readCsvRowState(row.cells, mapping);
+    const ledgerProblem = minteaLedgerProblem(row.cells);
+    return { ...row, hidden, skip: ledgerProblem ?? skip, allocation: allocation && !ledgerProblem };
   });
   const fixedFormat = isMinteaExport ? 'decimal-point' : options.amountFormat;
   const usesDirection = mapping.amount !== undefined && options.amountSign === 'direction-column' && !isMinteaExport;
@@ -738,13 +754,16 @@ export function buildImportRows(
 
   const rows: ParsedRow[] = [];
   const problems: RowProblem[] = [];
+  const fieldsByLine = new Map<number, ReadonlySet<CsvSourceField>>();
+  let skippedAllocations = 0;
 
-  scopedBody.forEach(({ cells, line, hidden, skip }) => {
+  scopedBody.forEach(({ cells, line, hidden, skip, allocation }) => {
     if (hasHeader && cells.length !== grid[0]?.length) {
       problems.push({ line, reason: 'This row has a different number of columns from the header' });
       return;
     }
     if (skip) {
+      if (allocation) skippedAllocations++;
       problems.push({ line, reason: skip });
       return;
     }
@@ -789,10 +808,17 @@ export function buildImportRows(
       transferCategories.has((cells[categoryColumn] ?? '').trim().toLowerCase());
     rows.push({ line, date, description, amountCents, ...(hidden ? { hidden: true } : {}),
       ...(originalDescription ? { originalDescription } : {}), ...(transferCandidate ? { transferCandidate: true } : {}) });
+    const fields = new Set<CsvSourceField>();
+    for (const { column, field } of sourceFields) {
+      const value = read(cells, column);
+      if (value && (field !== 'reportExclusion' || !emptyReportExclusions.has(value.toLowerCase()))) fields.add(field);
+    }
+    if (fields.size) fieldsByLine.set(line, fields);
   });
 
   return { rows, problems, dateOrder, dateOrderAssumed, amountFormat, amountFormatAssumed, sourceScope,
-    ...(declaredCurrency ? { declaredCurrency } : {}), ...(categoryColumn >= 0 ? { hasSourceCategories: true } : {}) };
+    ...(declaredCurrency ? { declaredCurrency } : {}),
+    ...(fieldsByLine.size || skippedAllocations ? { sourceReview: { fieldsByLine, skippedAllocations } } : {}) };
 }
 
 export function sumImportAmounts(rows: readonly Pick<ParsedRow, 'amountCents'>[]) {

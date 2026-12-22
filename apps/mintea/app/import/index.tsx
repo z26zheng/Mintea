@@ -7,7 +7,7 @@ import {
   fetchActiveAccountsForExport, fetchProfile, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
   manualActivityAccounts, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
-  type CsvSourceAccount, type DateOrder, type ImportPlan,
+  type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
   type MinteaClient,
   type ParsedRow, type RowProblem,
 } from '@mintea/core';
@@ -39,6 +39,9 @@ const amountFormats: Array<{ value: CsvAmountFormat; label: string }> = [
   { value: 'decimal-comma', label: 'Comma (1,23)' },
 ];
 const detailText = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const sourceFieldLabels: Record<CsvSourceField, string> = {
+  category: 'Categories', note: 'Notes', tag: 'Tags', reportExclusion: 'Report exclusions',
+};
 
 function SectionHeading({ title, detail }: { title: string; detail?: string }) {
   return (
@@ -126,7 +129,6 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const fromMintea = header ? isMinteaTransactionExport(header) : false;
   const suggestedSign = header && !fromMintea ? suggestedCsvAmountSign(header, columns) : undefined;
   const selectedAmountSign = amountSign ?? suggestedSign?.sign;
-  const hasSourceExclusions = header?.some((column) => column.trim().toLowerCase() === 'ignored from');
   const needsSign = columns.amount !== undefined && !fromMintea &&
     (!selectedAmountSign || (selectedAmountSign === 'direction-column' && columns.direction === undefined));
   const destinationIdentity = selected ? csvImportDestinationIdentity(selected) : undefined;
@@ -148,6 +150,18 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   }) : null, [columnError, columns, currency, dateOrder, selectedAmountSign, amountFormat, source, sourceConfirmed, resolvedSourceValue]);
   const limitExceeded = (parsed?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
   const formatConfirmed = parsed && !parsed.dateOrderAssumed && !parsed.amountFormatAssumed && !needsSign;
+  const sourceReview = useMemo(() => {
+    if (!parsed || (!formatConfirmed && parsed.rows.length > 0)) return null;
+    const counts: Record<CsvSourceField, number> = { category: 0, note: 0, tag: 0, reportExclusion: 0 };
+    const rows = plan ? approvedRows : parsed.rows;
+    for (const { line } of rows) {
+      for (const field of parsed.sourceReview?.fieldsByLine.get(line) ?? []) counts[field]++;
+    }
+    const fields = (Object.keys(sourceFieldLabels) as CsvSourceField[]).filter((field) => counts[field] > 0);
+    const allocations = parsed.sourceReview?.skippedAllocations ?? 0;
+    const transfers = rows.some((row) => row.transferCandidate);
+    return fields.length || allocations || transfers ? { counts, fields, allocations, transfers } : null;
+  }, [approvedRows, formatConfirmed, parsed, plan]);
   const overlappingSources = selected ? [...mappings].flatMap(([sourceKey, progress]) =>
     sourceKey !== resolvedSourceValue && progress.destination.id === selected.id ? [sourceKey] : []) : [];
   const overlapKey = overlappingSources.length ? JSON.stringify([reviewKey, overlappingSources.sort()]) : null;
@@ -366,6 +380,11 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
               </Text> : null}
               <View className="flex-row flex-wrap gap-2">
                 <Button label="Done" onPress={dismiss} />
+                {done.count > 0 ? (
+                  <Button label="Review account in Activity" variant="secondary" onPress={() => router.replace({
+                    pathname: '/(tabs)/transactions', params: { accountId: done.scope.destination.id, review: '1' },
+                  })} />
+                ) : null}
                 {!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0 ? <Button label="Preview again" variant="secondary"
                   onPress={() => submit(false)} loading={run.isPending} disabled={!canPreview || busy} /> : null}
                 {multiSource ? (
@@ -541,15 +560,39 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                     </Text>
                   ) : null}
                   {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
-                  {parsed.hasSourceCategories ? (
-                    <Text className={detailText}>CSV categories, notes, and tags stay in the file. Link transfer pairs in Activity after importing the relevant accounts.</Text>
-                  ) : null}
-                  {hasSourceExclusions ? <Text className={detailText}>Source report exclusions stay in the CSV. Hide any imported entries you want to exclude in Activity.</Text> : null}
                   {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
                     <ImportPreview key={reviewRevision} rows={parsed.rows} skipped={parsed.problems} plan={plan}
                       approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy}
                       onOverride={(line) => setOverrides((current) => current.includes(line)
                         ? current.filter((value) => value !== line) : [...current, line])} />
+                  ) : null}
+                  {sourceReview ? (
+                    <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
+                      <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-100">
+                        What stays in the CSV
+                      </Text>
+                      {sourceReview.fields.length ? (
+                        <View className="flex-row flex-wrap gap-x-4 gap-y-1">
+                          {sourceReview.fields.map((field) => (
+                            <Text key={field} className={`max-w-full ${detailText}`}>
+                              {`${sourceFieldLabels[field]} · ${sourceReview.counts[field].toLocaleString()} ${sourceReview.counts[field] === 1 ? 'row' : 'rows'}`}
+                            </Text>
+                          ))}
+                        </View>
+                      ) : null}
+                      {sourceReview.fields.some((field) => field !== 'reportExclusion') ? (
+                        <Text className={detailText}>Keep the CSV for reference when adding these details in Activity.</Text>
+                      ) : null}
+                      {sourceReview.counts.reportExclusion ? (
+                        <Text className={detailText}>To exclude an imported entry from Mintea reports, hide it in Activity.</Text>
+                      ) : null}
+                      {sourceReview.allocations ? (
+                        <Text className={detailText}>
+                          {`${sourceReview.allocations.toLocaleString()} split ${sourceReview.allocations === 1 ? 'allocation stays' : 'allocations stay'} in the CSV. You can recreate splits from the original charges in Activity.`}
+                        </Text>
+                      ) : null}
+                      {sourceReview.transfers ? <Text className={detailText}>Link transfers in Activity after both entries appear there.</Text> : null}
+                    </View>
                   ) : null}
                   {plan ? (
                     approvedRows.length ? (

@@ -27,6 +27,7 @@ function workflow(accounts = [account], csvText = statement) {
   const slots = [];
   let cursor;
   const requests = [];
+  const destinations = [];
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' }, refetch() {} };
   const render = (type, props) => ({ type, props });
   let handlers;
@@ -44,7 +45,7 @@ function workflow(accounts = [account], csvText = statement) {
     react,
     'react/jsx-runtime': { jsx: render, jsxs: render, Fragment: 'Fragment' },
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    'expo-router': { useRouter: () => ({}) },
+    'expo-router': { useRouter: () => ({ replace: (target) => destinations.push(target) }) },
     '@tanstack/react-query': {
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : { isSuccess: true, data: accounts },
       useQueryClient: () => ({ invalidateQueries: async () => {} }),
@@ -80,6 +81,7 @@ function workflow(accounts = [account], csvText = statement) {
   }
   return {
     requests,
+    destinations,
     profile,
     async complete(result) {
       await handlers.onSuccess(result, requests.at(-1));
@@ -183,6 +185,8 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
     assert.equal(current.control(direction).value, direction);
     assert.equal(current.button('Preview import').disabled, false);
     assert.equal(current.button('Import 2 transactions'), undefined);
+    assert.match(current.text, /What stays in the CSV.*Categories · 2 rows.*Notes · 1 row.*Tags · 1 row/);
+    assert.doesNotMatch(current.text, /personal note/);
     current.button('Preview import').onPress();
     const [preview] = view.requests;
     assert.deepEqual(preview.input.rows, [
@@ -192,8 +196,16 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
     const [duplicate, fresh] = preview.input.rows;
     await view.complete({ plan: { toImport: [fresh], duplicates: [duplicate], possibleMatches: [], pendingMatches: [], rows: preview.input.rows },
       imported: 0, changed: false });
-    view.show().button('Import 1 transaction').onPress();
+    const reviewed = view.show();
+    assert.match(reviewed.text, /Categories · 1 row/);
+    assert.doesNotMatch(reviewed.text, /Notes ·|Tags ·/);
+    assert.equal(view.requests.length, 1);
+    reviewed.button('Import 1 transaction').onPress();
     assert.deepEqual(view.requests[1].approval.approved, [3]);
+    await view.complete({ plan: { toImport: [fresh], duplicates: [duplicate], possibleMatches: [], pendingMatches: [], rows: preview.input.rows },
+      imported: 1, changed: false });
+    view.show().button('Review account in Activity').onPress();
+    assert.deepEqual(view.destinations, [{ pathname: '/(tabs)/transactions', params: { accountId: account.id, review: '1' } }]);
   }
 });
 
@@ -209,11 +221,33 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   checklist.onSelect(checklist.groups[0]);
   view.show().accountPicker.onSelect(account);
   const current = view.show();
-  assert.match(current.text, /Source report exclusions stay in the CSV/);
   assert.equal(current.button('Preview import').disabled, true);
   current.control('positive-outflow').onChange('positive-outflow');
-  view.show().button('Preview import').onPress();
+  const formatted = view.show();
+  assert.match(formatted.text, /Report exclusions · 1 row/);
+  assert.match(formatted.text, /hide it in Activity/);
+  assert.doesNotMatch(formatted.text, /private note|Budgets/);
+  assert.equal(view.requests.length, 0);
+  formatted.button('Preview import').onPress();
   assert.deepEqual(view.requests[0].input.rows, [
     { line: 2, date: '2026-12-16', amountCents: -1927, description: 'Groceries', originalDescription: 'POS MARKET' },
   ]);
+});
+
+test('split review identifies allocations without showing their metadata or writing on cancel', async () => {
+  const view = workflow([account], [
+    'Date,Description,Account,Amount,Split of,Note',
+    '2026-12-16,Market,Checking,-12.00,,',
+    '2026-12-16,Market part,Checking,-5.00,parent,private split note',
+  ].join('\r\n'));
+  await view.show().button('Choose CSV file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  const formatted = view.show();
+  assert.match(formatted.text, /1 split allocation stays in the CSV/);
+  assert.match(formatted.text, /recreate splits/);
+  assert.doesNotMatch(formatted.text, /Notes ·|private split note/);
+  await formatted.button('Choose another file').onPress();
+  assert.equal(view.requests.length, 0);
+  assert.doesNotMatch(view.show().text, /1 split allocation stays in the CSV/);
 });
