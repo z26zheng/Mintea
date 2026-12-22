@@ -830,23 +830,17 @@ export function FinalTeaScene({
         ...style,
       }}
     >
-      <div className="landing-final-tea-poster-clip">
-        <div className="landing-final-tea-poster">
-          <div className="landing-final-poster-glow" />
-          <div className="landing-final-poster-saucer" />
-          <div className="landing-final-poster-cup">
-            <div className="landing-final-poster-handle" />
-            <div className="landing-final-poster-tea" />
-          </div>
-          <img
-            alt=""
-            className="landing-final-poster-leaf"
-            decoding="async"
-            loading="lazy"
-            src="/static/landing/mint-leaf-poster-v1.webp"
-          />
-        </div>
-      </div>
+      {/* This is the settled frame of this scene. Swap the two layers in one
+          paint so the leaf cannot appear both in the tea and in midair. */}
+      <img
+        alt=""
+        className="landing-final-tea-poster"
+        decoding="async"
+        loading="lazy"
+        src="/static/landing/tea-still-v1.webp"
+        width={960}
+        height={960}
+      />
       {canRenderScene ? (
         <canvas
           key={canvasGeneration}
@@ -855,7 +849,6 @@ export function FinalTeaScene({
             display: 'block',
             height: '100%',
             opacity: ready ? 1 : 0,
-            transition: 'opacity 500ms ease',
             width: '100%',
           }}
         />

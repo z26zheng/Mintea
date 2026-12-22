@@ -552,6 +552,7 @@
 .mt-foot .mt-brand svg { width: 32px; height: 32px; }
 
 .landing-final-tea-scene {
+  container-type: inline-size;
   grid-column: 1 / -1;
   height: 100%;
   inset: 0;
@@ -561,114 +562,25 @@
   z-index: 0;
 }
 
-.landing-final-tea-poster-clip {
-  clip-path: inset(
-    var(--tea-finale-clip-top, 0px) 0
-      var(--tea-finale-clip-bottom, 0px) 0
-  );
-  inset: 0;
-  pointer-events: none;
-  position: absolute;
-}
-
+/* The still uses the same framing as sceneLayout in leafChoreography.
+   Its square is centered on the cup and sized to the camera's field of view. */
 .landing-final-tea-poster {
-  height: min(33vw, 410px);
-  left: 72%;
+  background: radial-gradient(ellipse, rgba(195, 255, 200, .06), transparent 68%);
+  height: 100%;
+  width: auto;
+  max-width: none;
+  left: 65.5%;
+  top: 50%;
   position: absolute;
-  top: 59%;
   transform: translate(-50%, -50%);
-  width: min(42vw, 520px);
+  mask-image: linear-gradient(transparent, #000 10%);
 }
-
-.landing-final-tea-scene[data-ready="true"] .landing-final-tea-poster-clip {
-  opacity: 0;
-  transition: opacity 500ms ease;
+.landing-final-tea-scene[data-ready="true"] .landing-final-tea-poster { visibility: hidden; }
+@container (max-width: 1120px) {
+  .landing-final-tea-poster { height: 73.6%; left: 69%; }
 }
-
-.landing-final-poster-glow {
-  background: radial-gradient(circle, rgba(255, 244, 214, 0.2), transparent 66%);
-  filter: blur(28px);
-  inset: -24%;
-  position: absolute;
-}
-
-.landing-final-poster-saucer {
-  background:
-    radial-gradient(ellipse at 50% 30%, rgba(18, 56, 47, 0.15) 0 30%, transparent 31%),
-    linear-gradient(180deg, #fffaf0, #ded4c2);
-  border: 1px solid #b79a63;
-  border-radius: 50%;
-  bottom: 8%;
-  box-shadow:
-    inset 0 2px 4px rgba(255, 255, 255, 0.85),
-    0 24px 44px rgba(4, 35, 25, 0.18);
-  height: 16%;
-  left: 9%;
-  position: absolute;
-  width: 82%;
-}
-
-.landing-final-poster-cup {
-  background:
-    linear-gradient(90deg, rgba(18, 56, 47, 0.98) 0 100%) 0 17% / 100% 8% no-repeat,
-    linear-gradient(110deg, #ded4c1 0%, #fffaf0 32%, #f4ecde 62%, #d3c5ae 100%);
-  border: 1px solid rgba(183, 154, 99, 0.9);
-  border-radius: 8% 8% 34% 34% / 10% 10% 22% 22%;
-  bottom: 15%;
-  box-shadow:
-    inset 12px 4px 20px rgba(255, 255, 255, 0.68),
-    inset -10px -4px 18px rgba(115, 92, 54, 0.12),
-    0 22px 38px rgba(4, 35, 25, 0.18);
-  height: 55%;
-  left: 22%;
-  position: absolute;
-  width: 56%;
-}
-
-.landing-final-poster-cup::after {
-  border-top: 2px solid #b79a63;
-  content: "";
-  inset: 0 -1px auto;
-  position: absolute;
-}
-
-.landing-final-poster-handle {
-  border: clamp(7px, 0.8vw, 11px) solid #eee5d5;
-  box-shadow:
-    inset 0 0 0 1px #b79a63,
-    2px 5px 10px rgba(4, 35, 25, 0.1);
-  border-left: 0;
-  border-radius: 0 50% 50% 0;
-  height: 52%;
-  left: 98%;
-  position: absolute;
-  top: 24%;
-  width: 32%;
-}
-
-.landing-final-poster-tea {
-  background:
-    radial-gradient(ellipse at 58% 28%, rgba(255, 221, 165, 0.48), transparent 21%),
-    radial-gradient(ellipse at center, #9a5423, #68280b 72%, #351003);
-  border: 1px solid rgba(245, 221, 184, 0.48);
-  border-radius: 50%;
-  height: 13%;
-  left: 3%;
-  opacity: 0.96;
-  position: absolute;
-  top: -4%;
-  width: 94%;
-}
-
-.landing-final-poster-leaf {
-  filter: drop-shadow(0 12px 18px rgba(5, 63, 42, 0.24));
-  height: 38%;
-  left: 50%;
-  object-fit: contain;
-  position: absolute;
-  top: 4%;
-  transform: translateX(-50%) rotate(-52deg);
-  width: 38%;
+@container (max-width: 820px) {
+  .landing-final-tea-poster { height: 56.4%; left: 64.5%; top: 58%; }
 }
 
 @keyframes mt-settle { from { opacity: .65; transform: translateY(5px); } to { opacity: 1; transform: none; } }
@@ -758,7 +670,7 @@
   .landing-final-cta { align-items: start; padding: 36px 26px 176px; }
   .mt-last-copy { width: 100%; }
   .mintea-landing .mt-bright { min-height: 48px; font-size: 16px; margin-top: 22px; }
-  .landing-final-tea-poster { width: 246px; height: 190px; left: 63%; bottom: 0; top: auto; transform: translateX(-50%); }
+  .landing-final-tea-poster { height: 288px; left: 59%; bottom: -48px; top: auto; transform: translateX(-50%); }
   .mt-foot { flex-wrap: wrap; row-gap: 10px; padding-block: 26px; }
   .mt-foot nav { gap: 17px; }
 }

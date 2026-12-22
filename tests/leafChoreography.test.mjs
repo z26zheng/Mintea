@@ -261,7 +261,12 @@ test('landing assets are served from a path the dev server does not shadow', asy
   // And the files really are where the code now points.
   const shipped = await readdir(new URL('../apps/mintea/public/static/landing', import.meta.url));
   assert.ok(shipped.includes('mint-leaf-v1.glb'), 'the leaf model is missing from public/static/landing');
-  assert.ok(shipped.includes('mint-leaf-poster-v1.webp'), 'the poster is missing from public/static/landing');
+  const url = '/static/landing/tea-still-v1.webp';
+  const source = await readFile(new URL('../apps/mintea/components/landing/FinalTeaScene.web.tsx', import.meta.url), 'utf8');
+  assert.ok(source.includes(url), 'the fallback must use the rendered scene');
+  const still = await readFile(new URL('../apps/mintea/public' + url, import.meta.url));
+  assert.equal(still.toString('ascii', 8, 12), 'WEBP');
+  assert.ok(still.length < 48 * 1024, 'the static alternative should stay lightweight on Save Data');
 });
 
 test('the landing finale has a single async boundary for Three.js', async () => {
@@ -310,7 +315,7 @@ test('the SPA rewrite excludes the directory the landing assets live in', async 
       'answer 200 with index.html instead of the asset',
   );
   assert.equal(
-    pattern.test('/static/landing/mint-leaf-poster-v1.webp'),
+    pattern.test('/static/landing/tea-still-v1.webp'),
     false,
     'the SPA rewrite swallows the poster',
   );
