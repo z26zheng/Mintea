@@ -41,11 +41,15 @@ const titles = new Map<string, string>([
   ['+not-found', 'Page not found'],
 ]);
 
+export function webDestinationTitle(route: string): string | undefined {
+  return titles.get(route.replace(/\/index$/, ''));
+}
+
 export function WebDestinationTitle() {
   // Segments identify the active route file, including on Back and direct links.
   // Only the labels in this map are shown, even for parameterized routes.
   const route = useSegments().join('/');
-  const label = titles.get(route);
+  const label = webDestinationTitle(route);
   const needsIcons = Boolean(label) && route !== 'help' && route !== 'privacy' && route !== '+not-found';
   const landingTitle = useRef<string>(undefined);
 

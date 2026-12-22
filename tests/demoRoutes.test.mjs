@@ -55,6 +55,7 @@ function loadRoot(platform, client, onShortcut = unexpected) {
   const Redirect = () => null;
   const AccountAccessScene = client ? Wrapper : unexpected;
   const ReportingTimeZoneBoundary = client ? ({ children }) => children : unexpected;
+  const WebDetailScene = ({ children }) => children;
   const { default: Root } = loadRoute('app/_layout.tsx', {
     'expo-router': { Stack, Redirect },
     'expo-status-bar': { StatusBar: empty },
@@ -69,6 +70,7 @@ function loadRoot(platform, client, onShortcut = unexpected) {
     '../lib/auth': { AuthProvider: client ? pass : unexpected },
     '../lib/accountAccessBoundary': { AccountAccessQueries: client ? pass : unexpected, AccountAccessScene },
     '../components/ReportingTimeZoneBoundary': { ReportingTimeZoneBoundary },
+    '../components/WebDetailScene': { WebDetailScene },
     '../components/WebDestinationTitle': { WebDestinationTitle: () => { titleWriters++; return null; } },
     '../components/WebRouteRecovery': { WebScreenError: empty, WebRouteRecovery: empty, finishWebStartup: empty },
     '../lib/deviceLock': { DeviceLockProvider: client ? pass : unexpected, DeviceLockScene: client ? pass : unexpected },
@@ -82,7 +84,7 @@ function loadRoot(platform, client, onShortcut = unexpected) {
   renderToStaticMarkup(createElement(Root));
   assert.equal(titleWriters, platform === 'web' ? 1 : 0, platform);
   assert.equal(typeof layout, 'function');
-  return { layout, Redirect, AccountAccessScene, ReportingTimeZoneBoundary };
+  return { layout, Redirect, AccountAccessScene, ReportingTimeZoneBoundary, WebDetailScene };
 }
 
 test('a second Family link on an existing route starts a new review without exposing tokens in keys', () => {
@@ -124,10 +126,14 @@ test('a second Family link on an existing route starts a new review without expo
 
 test('without a Supabase client, only welcome, guides and preview can mount on web or native', () => {
   for (const platform of ['web', 'ios', 'android']) {
-    const { layout, Redirect } = loadRoot(platform, null);
+    const { layout, Redirect, WebDetailScene } = loadRoot(platform, null);
     const screen = createElement(unexpected);
     for (const name of ['index', 'preview', 'help', 'privacy']) {
-      assert.equal(layout({ children: screen, route: { name } }), screen);
+      const scene = layout({ children: screen, route: { name } });
+      if (platform === 'web' && (name === 'help' || name === 'privacy')) {
+        assert.equal(scene.type, WebDetailScene);
+        assert.equal(scene.props.children, screen);
+      } else assert.equal(scene, screen);
     }
     for (const name of ['(tabs)', '(auth)', 'account/[id]', 'transaction/[id]', 'holdings/index',
       'security/mfa', 'security/delete-account', 'family/accept', 'export/archive', 'dev/data-trust', '+not-found']) {
@@ -142,16 +148,23 @@ test('configured preview keeps the existing platform-specific account access beh
   const screen = createElement(empty);
   for (const platform of ['web', 'ios', 'android']) {
     let shortcutListeners = 0;
-    const { layout, AccountAccessScene, ReportingTimeZoneBoundary } = loadRoot(platform, {}, () => { shortcutListeners++; });
+    const { layout, AccountAccessScene, ReportingTimeZoneBoundary, WebDetailScene } = loadRoot(platform, {}, () => { shortcutListeners++; });
     assert.equal(shortcutListeners, platform === 'web' ? 0 : 1, platform);
     const scene = layout({ children: screen, route: { name: 'preview' } });
     assert.equal(Boolean(findElement(scene, AccountAccessScene)), platform === 'web');
     assert.equal(findElement(scene, ReportingTimeZoneBoundary), undefined);
     const privateScene = layout({ children: screen, route: { name: '(tabs)' } });
     assert.equal(findElement(privateScene, AccountAccessScene).props.keepTabs, platform === 'web');
+    assert.equal(findElement(privateScene, WebDetailScene), undefined);
     const detail = layout({ children: screen, route: { name: 'transaction/[id]' } });
     assert.equal(findElement(detail, AccountAccessScene).props.keepTabs, false);
-    assert.equal(findElement(detail, ReportingTimeZoneBoundary).props.modal, true);
+    const boundary = findElement(detail, ReportingTimeZoneBoundary);
+    assert.equal(boundary.props.modal, true);
+    const loading = findElement(boundary, WebDetailScene);
+    if (platform === 'web') {
+      assert.equal(loading.props.route, 'transaction/[id]');
+      assert.equal(loading.props.children, screen);
+    } else assert.equal(loading, undefined);
   }
 });
 

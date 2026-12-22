@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import type { ErrorBoundaryProps } from 'expo-router';
+import { useRouter, type ErrorBoundaryProps } from 'expo-router';
 
 // The startup message lives outside React so that a failed initial script
 // still leaves a way to reload. It contains no URL or account data.
@@ -9,12 +9,15 @@ export function finishWebStartup() {
 
 /** Keep the other tabs and their drafts mounted when just one route fails. */
 export function WebScreenError(props: ErrorBoundaryProps) {
+  const router = useRouter();
   // The surrounding calendar boundary can take the reader directly to Settings.
   if (props.error?.name === 'ReportingTimeZoneError') throw props.error;
-  return <WebRouteRecovery {...props} />;
+  return <WebRouteRecovery {...props} onBack={router.canGoBack() ? () => {
+    if (router.canGoBack()) router.back();
+  } : undefined} />;
 }
 
-export function WebRouteRecovery({ error, retry }: ErrorBoundaryProps) {
+export function WebRouteRecovery({ error, retry, onBack }: ErrorBoundaryProps & { onBack?: () => void }) {
   useEffect(finishWebStartup, []);
   // React.lazy retains a rejected import. Retrying the same component cannot
   // fetch a new version of its script after a deployment.
@@ -31,6 +34,7 @@ export function WebRouteRecovery({ error, retry }: ErrorBoundaryProps) {
         <p>Reloading can discard unsaved changes in this tab.</p>
         <div className="mintea-recovery-actions">
           {!missingScript ? <button type="button" onClick={() => { void retry(); }}>Try again</button> : null}
+          {onBack ? <button type="button" onClick={onBack}>Go back</button> : null}
           <button type="button" onClick={() => window.location.reload()}>Reload Mintea</button>
         </div>
       </div>

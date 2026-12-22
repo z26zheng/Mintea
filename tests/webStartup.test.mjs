@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { createElement, Suspense } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
@@ -38,7 +39,7 @@ test('web release splitting is opt-in only for production web and the generated 
   }
 });
 
-function loadRecovery() {
+function loadRecovery(canGoBack = false) {
   const events = [];
   const { outputText } = ts.transpileModule(read('apps/mintea/components/WebRouteRecovery.tsx'), {
     fileName: 'WebRouteRecovery.tsx',
@@ -48,7 +49,9 @@ function loadRecovery() {
   let opening = { remove() { events.push('removed'); opening = null; } };
   const document = { getElementById(id) { assert.equal(id, 'mintea-opening'); return opening; } };
   const window = { location: { reload() { events.push('reload'); } } };
-  const resolve = (name) => name === 'react' ? { useEffect: (effect) => effect() } : require(name);
+  const resolve = (name) => name === 'react' ? { useEffect: (effect) => effect() }
+    : name === 'expo-router' ? { useRouter: () => ({ canGoBack: () => canGoBack, back: () => events.push('back') }) }
+      : require(name);
   new Function('require', 'exports', 'document', 'window', outputText)(resolve, ui, document, window);
   const render = (name) => ui.WebRouteRecovery({
     error: { name, message: 'mock-private-value', request: '/private?mock-secret' },
@@ -81,4 +84,63 @@ test('a recoverable screen can retry in place and the existing calendar recovery
   const error = Object.assign(new RangeError('unavailable'), { name: 'ReportingTimeZoneError' });
   assert.throws(() => ui.WebScreenError({ error }), (cause) => cause === error);
   assert.equal(ui.WebScreenError({ error: new Error() }).type, ui.WebRouteRecovery);
+  assert.equal(ui.WebScreenError({ error: new Error() }).props.onBack, undefined);
+});
+
+test('a standalone route chunk failure can return to the previous page without reloading', () => {
+  const { ui, events } = loadRecovery(true);
+  const wrap = ui.WebScreenError({ error: { name: 'ChunkLoadError' }, retry: () => events.push('retry') });
+  const screen = wrap.type(wrap.props);
+  assert.match(renderToStaticMarkup(screen), /This page couldn’t load.*Go back.*Reload Mintea/);
+  const actions = screen.props.children.props.children.at(-1).props.children;
+  actions.find((action) => action?.props.children === 'Go back').props.onClick();
+  assert.deepEqual(events, ['removed', 'back']);
+});
+
+test('a cold standalone web route gets a delayed status while the route Suspense fallback is empty', () => {
+  const { outputText } = ts.transpileModule(read('apps/mintea/components/WebDetailScene.web.tsx'), {
+    fileName: 'WebDetailScene.web.tsx', compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const ui = {};
+  let waiting = false;
+  let focused = true;
+  let effect;
+  const timers = new Map();
+  const resolve = (name) => {
+    if (name === 'react') return { useState: () => [waiting, (value) => { waiting = value; }], useEffect: (fn) => { effect = fn; } };
+    if (name === 'expo-router') return { useIsFocused: () => focused };
+    if (name === './WebDestinationTitle') return { webDestinationTitle: (route) => route === 'account/new' ? 'Add manual account' : undefined };
+    if (name === './webDetailScene.css') return {};
+    return require(name);
+  };
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)(resolve, ui, (fn, delay) => {
+    assert.equal(delay, 120);
+    timers.set(1, fn);
+    return 1;
+  }, (id) => timers.delete(id));
+
+  const pending = new Promise(() => {});
+  const LazyAccount = () => { throw pending; };
+  const cold = createElement(Suspense, { fallback: null }, createElement(LazyAccount));
+  const show = (children = cold, route = 'account/new') => renderToStaticMarkup(ui.WebDetailScene({ route, children }));
+
+  assert.equal(show(), '<div class="mintea-detail-scene"><div class="mintea-detail-loading" role="status"></div></div>');
+  const cleanup = effect();
+  assert.equal(timers.size, 1);
+  timers.get(1)();
+  assert.match(show(), /role="status".*Add manual account.*Opening page…/);
+  const content = '<main>Account form</main>';
+  assert.ok(show(createElement('main', null, 'Account form')).includes(`${content}<div class="mintea-detail-loading"`));
+  assert.doesNotMatch(show(cold, 'unrecognized-private-string'), /unrecognized-private-string/);
+  const css = read('apps/mintea/components/webDetailScene.css');
+  assert.match(css, /\.mintea-detail-loading\s*\{\s*display: none;/);
+  assert.match(css, /\.mintea-detail-loading:only-child\s*\{\s*display: grid;/);
+  assert.doesNotMatch(css, /animation|transition/);
+
+  focused = false;
+  assert.doesNotMatch(show(), /role="status"/);
+  cleanup();
+  effect();
+  assert.equal(timers.size, 0);
+  assert.equal(waiting, false);
 });

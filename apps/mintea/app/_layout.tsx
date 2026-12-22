@@ -8,6 +8,7 @@ import { KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClient } from "@tanstack/react-query";
 import { ReportingTimeZoneBoundary } from "../components/ReportingTimeZoneBoundary";
+import { WebDetailScene } from "../components/WebDetailScene";
 import { WebDestinationTitle } from "../components/WebDestinationTitle";
 import { finishWebStartup, WebRouteRecovery, WebScreenError } from "../components/WebRouteRecovery";
 
@@ -67,10 +68,12 @@ export default function RootLayout() {
     <Stack
       screenLayout={({ children, route }) => {
         const guide = route.name === "help" || route.name === "privacy";
+        const detail = Platform.OS === "web" && !["index", "(tabs)", "(auth)", "preview"].includes(route.name);
+        const scene = detail ? <WebDetailScene route={route.name}>{children}</WebDetailScene> : children;
         // All other scenes may depend on providers that are absent in a demo-only build.
         if (!supabase) {
           return guide || route.name === "index" || route.name === "preview"
-            ? children
+            ? scene
             : <Redirect href="/" />;
         }
 
@@ -78,10 +81,10 @@ export default function RootLayout() {
           <DeviceLockScene sensitive={["(auth)", "security/mfa", "family/accept"].includes(route.name)}>
             {(guide || ["index", "(auth)", "security/mfa", "security/delete-account", "family/accept"].includes(route.name)
               || (Platform.OS !== "web" && route.name === "preview"))
-              ? children
+              ? scene
               : <AccountAccessScene keepTabs={Platform.OS === "web" && route.name === "(tabs)"}>
                   {route.name === "(tabs)" || route.name === "preview"
-                    ? children : <ReportingTimeZoneBoundary modal>{children}</ReportingTimeZoneBoundary>}
+                    ? scene : <ReportingTimeZoneBoundary modal>{scene}</ReportingTimeZoneBoundary>}
                 </AccountAccessScene>}
           </DeviceLockScene>
         );
