@@ -297,6 +297,23 @@ test('Activity offers account setup only for a verified household without a tran
   }
 });
 
+test('adding from a single eligible account view starts a transaction in that account', () => {
+  const screen = activityScreen({ params: { accountId } });
+  const [checking] = screen.accountCatalog.data;
+  screen.accountCatalog.data = [checking, { ...checking, id: 'other', name: 'Savings' }];
+  const openAdd = () => {
+    screen.render();
+    screen.action('Add transaction').props.onPress({ currentTarget: {} });
+    return screen.opened.at(-1);
+  };
+  assert.deepEqual(openAdd(), { pathname: '/transaction/new', params: { accountId } });
+  checking.is_hidden = true;
+  assert.equal(openAdd(), '/transaction/new');
+  checking.is_hidden = false;
+  screen.accountCatalog.isPaused = true;
+  assert.equal(openAdd(), '/transaction/new');
+});
+
 test('Transactions offers a named import action and keeps Add one click away on desktop and small phones', () => {
   for (const [platform, width, fontScale, label] of [
     ['web', 1040, 1, 'Import transactions'], ['web', 320, 1, 'Import'],

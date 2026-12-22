@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Switch } from '../../components/Switch';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -80,6 +80,7 @@ function Categories() {
   const [replacementSearch, setReplacementSearch] = useState('');
   const [shownReplacements, setShownReplacements] = useState(12);
   const [search, setSearch] = useState('');
+  const searchInput = useRef<TextInput>(null);
   const [shownByGroup, setShownByGroup] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -128,11 +129,13 @@ function Categories() {
           allGroups.reduce((max, group) => Math.max(max, group.display_order), -1) + 1,
       });
     },
-    onSuccess: async () => {
+    onMutate: () => search,
+    onSuccess: async (group, _variables, startedSearch) => {
       setAddingGroup(false);
       setNewGroupName('');
       setNewGroupType('expense');
       setError(null);
+      revealCreated(group.name, startedSearch);
       await refreshAll();
     },
     onError: (caught) =>
@@ -217,10 +220,13 @@ function Categories() {
         name: newName.trim(),
       });
     },
-    onSuccess: async () => {
+    onMutate: () => search,
+    onSuccess: async (category, _groupId, startedSearch) => {
       setAddingToGroup(null);
       setNewName('');
-      await queryClient.invalidateQueries();
+      setError(null);
+      revealCreated(category.name, startedSearch);
+      await refreshAll();
     },
     onError: (caught) =>
       setError(caught instanceof Error ? caught.message : 'Could not add'),
@@ -243,6 +249,16 @@ function Categories() {
     onError: (caught) =>
       setError(caught instanceof Error ? caught.message : 'Could not delete'),
   });
+
+  function updateSearch(value: string) {
+    setSearch(value);
+    setShownByGroup({});
+  }
+
+  function revealCreated(name: string, startedSearch: string | undefined) {
+    setSearch((current) => current === startedSearch && current.trim() ? name : current);
+    setNotice(`Added ${name}.`);
+  }
 
   const busy = addGroup.isPending || renameGroup.isPending || removeGroup.isPending || reorder.isPending ||
     rename.isPending || add.isPending || remove.isPending;
@@ -469,8 +485,113 @@ function Categories() {
           </LedgerActionDialog>
         ) : null}
 
-        <Field className="mx-4 mt-4" label="Search categories and groups" value={search}
-          autoCorrect={false} onChangeText={(value) => { setSearch(value); setShownByGroup({}); }} />
+        <Field ref={searchInput} className="mx-4 mt-4" label="Search categories and groups" role="searchbox" value={search}
+          autoCorrect={false} returnKeyType="search" onChangeText={updateSearch}
+          accessory={search ? <IconButton label="Clear category search" name="close" onPress={() => {
+            updateSearch('');
+            searchInput.current?.focus();
+          }} /> : undefined} />
+        {addingGroup ? (
+          <Card className="mx-4 mt-3 overflow-hidden p-4">
+            <View className="mb-4 flex-row items-center gap-3">
+              <IconBadge name="add-circle-outline" size={40} />
+              <View className="min-w-0 flex-1">
+                <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
+                  New group
+                </Text>
+                <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
+                  Choose how its categories should count in reports.
+                </Text>
+              </View>
+            </View>
+            <TextInput
+              value={newGroupName}
+              onChangeText={setNewGroupName}
+              autoFocus
+              editable={!busy}
+              onSubmitEditing={() => { if (normalizeGroupName(newGroupName) && !newGroupProblem && !busy && profile.data) addGroup.mutate(); }}
+              placeholder="Subscriptions"
+              placeholderTextColor="#A4ADB8"
+              accessibilityLabel="New group name"
+              className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
+            />
+
+            {newGroupProblem ? (
+              <Text className="text-sm text-negative mt-2">
+                {describeGroupNameProblem(newGroupProblem, newGroupName)}
+              </Text>
+            ) : null}
+
+            <View
+              className="mt-4 flex-row flex-wrap gap-2"
+              accessibilityRole="radiogroup"
+              accessibilityLabel="New group reporting type"
+            >
+              {GROUP_TYPES.map((option) => (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setNewGroupType(option.value)}
+                  accessibilityRole="radio"
+                  accessibilityState={{
+                    checked: newGroupType === option.value,
+                  }}
+                  aria-checked={newGroupType === option.value}
+                  className={`rounded-full border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+                    newGroupType === option.value
+                      ? 'border-mint-600 bg-mint-600'
+                      : 'border-ink-300 bg-white hover:border-mint-300 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-800'
+                  }`}
+                >
+                  <Text
+                    className={`text-sm font-medium ${
+                      newGroupType === option.value
+                        ? 'text-white'
+                        : 'text-ink-600 dark:text-ink-300'
+                    }`}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View className="mt-4 flex-row gap-3">
+              <Button
+                label="Cancel"
+                variant="secondary"
+                onPress={() => {
+                  setAddingGroup(false);
+                  setNewGroupName('');
+                }}
+                className="flex-1"
+              />
+              <Button
+                label={addGroup.isPending ? 'Adding…' : 'Add group'}
+                disabled={
+                  normalizeGroupName(newGroupName) === null ||
+                  newGroupProblem !== null ||
+                  busy || !profile.data
+                }
+                onPress={() => addGroup.mutate()}
+                className="flex-1"
+              />
+            </View>
+          </Card>
+        ) : (
+          <View className="mt-3 px-4">
+            <Button
+              label="New group"
+              className="self-start"
+              disabled={busy || !profile.data}
+              onPress={() => {
+                setAddingGroup(true);
+                setEditingGroup(null);
+                setError(null);
+              }}
+            />
+          </View>
+        )}
+
         {matchingGroups.length === 0 ? <Text className="px-4 py-5 text-sm text-ink-500 dark:text-ink-400">
           {term ? 'No categories or groups match your search.' : 'Add a group to create your first category.'}
         </Text> : null}
@@ -794,105 +915,6 @@ function Categories() {
           ))}
         </View>
 
-        {addingGroup ? (
-          <Card className="mx-4 mt-6 overflow-hidden p-4">
-            <View className="mb-4 flex-row items-center gap-3">
-              <IconBadge name="add-circle-outline" size={40} />
-              <View className="min-w-0 flex-1">
-                <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                  New group
-                </Text>
-                <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                  Choose how its categories should count in reports.
-                </Text>
-              </View>
-            </View>
-            <TextInput
-              value={newGroupName}
-              onChangeText={setNewGroupName}
-              autoFocus
-              editable={!busy}
-              onSubmitEditing={() => { if (normalizeGroupName(newGroupName) && !newGroupProblem && !busy && profile.data) addGroup.mutate(); }}
-              placeholder="Subscriptions"
-              placeholderTextColor="#A4ADB8"
-              accessibilityLabel="New group name"
-              className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
-            />
-
-            {newGroupProblem ? (
-              <Text className="text-sm text-negative mt-2">
-                {describeGroupNameProblem(newGroupProblem, newGroupName)}
-              </Text>
-            ) : null}
-
-            <View
-              className="mt-4 flex-row flex-wrap gap-2"
-              accessibilityRole="radiogroup"
-              accessibilityLabel="New group reporting type"
-            >
-              {GROUP_TYPES.map((option) => (
-                <Pressable
-                  key={option.value}
-                  onPress={() => setNewGroupType(option.value)}
-                  accessibilityRole="radio"
-                  accessibilityState={{
-                    checked: newGroupType === option.value,
-                  }}
-                  aria-checked={newGroupType === option.value}
-                  className={`rounded-full border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                    newGroupType === option.value
-                      ? 'border-mint-600 bg-mint-600'
-                      : 'border-ink-300 bg-white hover:border-mint-300 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-800'
-                  }`}
-                >
-                  <Text
-                    className={`text-sm font-medium ${
-                      newGroupType === option.value
-                        ? 'text-white'
-                        : 'text-ink-600 dark:text-ink-300'
-                    }`}
-                  >
-                    {option.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <View className="mt-4 flex-row gap-3">
-              <Button
-                label="Cancel"
-                variant="secondary"
-                onPress={() => {
-                  setAddingGroup(false);
-                  setNewGroupName('');
-                }}
-                className="flex-1"
-              />
-              <Button
-                label={addGroup.isPending ? 'Adding…' : 'Add group'}
-                disabled={
-                  normalizeGroupName(newGroupName) === null ||
-                  newGroupProblem !== null ||
-                  busy || !profile.data
-                }
-                onPress={() => addGroup.mutate()}
-                className="flex-1"
-              />
-            </View>
-          </Card>
-        ) : (
-          <View className="px-4 mt-6">
-            <Button
-              label="New group"
-              disabled={busy || !profile.data}
-              onPress={() => {
-                setAddingGroup(true);
-                setEditingGroup(null);
-                setError(null);
-              }}
-            />
-          </View>
-        )}
         </>}
       </ScrollView>
 

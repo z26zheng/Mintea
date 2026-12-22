@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, Pressable, RefreshControl, ScrollView, Text, View, useWindowDimensions, type ViewProps } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, RefreshControl, ScrollView, Text, View, useWindowDimensions, type TextInput, type ViewProps } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -56,7 +56,7 @@ import { billOverviewIntent, billScheduleDraftStatus, fallsBeforeCancellation, o
 import { MissedBillReview, billReviewKey } from '../../components/MissedBillReview';
 import { SubscriptionReview } from '../../components/SubscriptionReview';
 import { subscriptionReviewQueue } from '../../components/subscriptionSavingsComparison';
-import { Button, Card, DecorativeIcon, ErrorNotice, Loading } from '../../components/ui';
+import { Button, Card, DecorativeIcon, ErrorNotice, Field, IconButton, Loading } from '../../components/ui';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 
 const SURFACE = 'overflow-hidden rounded-[22px]';
@@ -73,6 +73,7 @@ const GROUPS = [
   { value: 'suggestions', label: 'Estimates' },
   { value: 'hidden', label: 'Hidden' },
 ] as const;
+type BillGroup = (typeof GROUPS)[number]['value'];
 type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; nominalDate: string } };
 type Dialog =
   | { kind: 'schedule'; title: string; input: BillPlanInput; id?: string; editedAt?: string; estimate?: VisibleBill; draftVersion?: number }
@@ -146,7 +147,9 @@ export default function Bills() {
   const comparison = opened?.layers.map(({ dialog }) => dialog).find((entry) => entry.kind === 'compare-prices');
   const recurring = useRecurringBills(mode === 'upcoming' && focused, focused ? comparison : undefined, true, focused);
   const refetchTracking = recurring.refetchTracking;
-  const [group, setGroup] = useState<(typeof GROUPS)[number]['value']>('tracked');
+  const [group, setGroup] = useState<BillGroup>('tracked');
+  const [manageSearch, setManageSearch] = useState<{ scope: string; value: string } | null>(null);
+  const manageSearchInput = useRef<TextInput>(null);
   const [monthChoice, setMonthChoice] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [requestedSubscription, setRequestedSubscription] = useState<SubscriptionTarget>();
@@ -184,6 +187,17 @@ export default function Bills() {
 
   const data = recurring.data;
   const reviewScope = recurring.reviewScope;
+  const manageSearchValue = manageSearch?.scope === reviewScope ? manageSearch.value : '';
+  const manageSearchTerm = manageSearchValue.trim().normalize('NFKC').toLowerCase();
+  const matchesBillName = (bills: VisibleBill[]) => manageSearchTerm
+    ? bills.filter(({ name }) => name.normalize('NFKC').toLowerCase().includes(manageSearchTerm))
+    : bills;
+  const manageResults = mode === 'manage' && data ? {
+    tracked: matchesBillName(data.tracked),
+    suggestions: matchesBillName(data.suggestions),
+    hidden: matchesBillName(data.hidden),
+  } : null;
+  const managedBills = manageResults?.[group] ?? [];
   const dialogLayers = opened?.scope === reviewScope ? opened.layers : [];
   const activeDialog = dialogLayers.at(-1);
   const dialog = activeDialog?.dialog ?? null;
@@ -852,12 +866,21 @@ export default function Bills() {
                         </>
                       ) : null}
 
-                      {mode === 'manage' ? (
+                      {manageResults ? (
                         <Card className={SURFACE}>
                           <View className="gap-3 px-4 pb-2 pt-3">
                             <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
                               Manage bills
                             </Text>
+                            <Field ref={manageSearchInput} label="Search bills" role="searchbox" value={manageSearchValue}
+                              autoCapitalize="none" autoCorrect={false} maxLength={120} returnKeyType="search"
+                              onChangeText={(value) => setManageSearch({ scope: reviewScope, value })}
+                              accessory={manageSearchValue ? (
+                                <IconButton name="close" label="Clear bill search" onPress={() => {
+                                  setManageSearch(null);
+                                  manageSearchInput.current?.focus();
+                                }} />
+                              ) : undefined} />
                             <View className="flex-row flex-wrap gap-1.5">
                               {GROUPS.map(({ value, label }) => (
                                 <Pressable
@@ -871,13 +894,14 @@ export default function Bills() {
                                     : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
                                 >
                                   <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
-                                    {completeHistory ? `${label} (${data[value].length})` : label}
+                                    {completeHistory ? `${label} (${manageResults[value].length})` : label}
                                   </Text>
                                 </Pressable>
                               ))}
                             </View>
                           </View>
-                          {data[group].length ? <BillScheduleRows bills={data[group]} completeHistory={completeHistory} {...actions} /> : (
+                          {managedBills.length ? <BillScheduleRows bills={managedBills} completeHistory={completeHistory} {...actions} />
+                            : manageSearchTerm ? <EmptyMessage>No matching bills in this list.</EmptyMessage> : (
                             <>
                               {completeHistory ? <EmptyMessage>{group === 'tracked' ? 'Add a bill or track an estimate to manage its schedule.'
                                 : group === 'suggestions' ? 'Estimates appear when posted payments form a regular pattern.'

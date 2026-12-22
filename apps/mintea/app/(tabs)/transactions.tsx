@@ -13,7 +13,7 @@ import {
   useWindowDimensions,
   type View as NativeView,
 } from 'react-native';
-import { useLocalSearchParams, useNavigation } from 'expo-router';
+import { useLocalSearchParams, useNavigation, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -377,6 +377,10 @@ export default function Transactions() {
   const canImport = Boolean(entryAccounts?.eligible.length) ||
     Boolean(setup && (setup !== 'empty' || accounts.data?.length === 0));
   const addLabel = setup ? 'Add manual account' : 'Add transaction';
+  const filteredAccountId = state.accounts.length === 1
+    ? entryAccounts?.eligible.find(({ id }) => id === state.accounts[0])?.id : undefined;
+  const addRoute: Href = setup ? '/account/new' : filteredAccountId
+    ? { pathname: '/transaction/new', params: { accountId: filteredAccountId } } : '/transaction/new';
   const workspace = session && householdId ? `${session.user.id}:${householdId}` : null;
   const currentWorkspace = useRef(workspace);
   currentWorkspace.current = workspace;
@@ -968,7 +972,7 @@ export default function Transactions() {
                 </Text>
               </Pressable>
             ) : null}
-            <Pressable onPress={(event) => openModal(setup ? '/account/new' : '/transaction/new', event.currentTarget, () => heading.current)}
+            <Pressable onPress={(event) => openModal(addRoute, event.currentTarget, () => heading.current)}
               accessibilityRole="button" accessibilityLabel={addLabel}
               className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] px-2.5 py-2 hover:bg-mint-800 ${FOCUS}`}>
               <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden />

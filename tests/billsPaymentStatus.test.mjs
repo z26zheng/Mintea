@@ -91,7 +91,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/MissedBillReview': { ...elements('MissedBillReview'), billReviewKey: (event) => event.bill.id },
     '../../components/SubscriptionReview': elements('SubscriptionReview'),
     '../../components/subscriptionSavingsComparison': subscriptions,
-    '../../components/ui': elements('Button', 'Card', 'DecorativeIcon', 'ErrorNotice', 'Loading'),
+    '../../components/ui': elements('Button', 'Card', 'DecorativeIcon', 'ErrorNotice', 'Field', 'IconButton', 'Loading'),
   };
   const exports = {};
   new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((name) => {
@@ -151,6 +151,32 @@ test('the narrow Bills header places refresh with the title and preserves the la
     refresh.onPress();
     assert.equal(ui.retries, 1);
   }
+});
+
+test('Manage search finds bills across status counts and keeps hidden schedules in their own list', () => {
+  const hidden = { ...bill, id: 'hidden-phone', name: 'Second phone', plan: { ...plan, id: 'hidden-phone', state: 'dismissed' } };
+  const estimate = { ...bill, id: 'phone-estimate', name: 'Third phone', plan: null };
+  const unrelated = { ...bill, id: 'internet', name: 'Internet' };
+  const ui = workspace({ historyStatus: 'ready', bills: [bill, unrelated] });
+  ui.data.suggestions = [estimate];
+  ui.data.hidden = [hidden];
+  ui.render().find('Pressable', 'Manage').onPress();
+  ui.render().find('Field', 'Search bills').onChangeText('  PHONE ');
+  const tracked = ui.render();
+  assert.deepEqual(tracked.find('BillScheduleRows').bills, [bill]);
+  assert.match(tracked.text, /Tracked \(1\).*Estimates \(1\).*Hidden \(1\)/);
+  tracked.all('Pressable').find(({ children }) => children?.props?.children === 'Hidden (1)').onPress();
+  const hiddenMatches = ui.render();
+  assert.deepEqual(hiddenMatches.find('BillScheduleRows').bills, [hidden]);
+  assert.equal(typeof hiddenMatches.find('BillScheduleRows').onRestore, 'function');
+  hiddenMatches.find('Field', 'Search bills').onChangeText('internet');
+  const noMatches = ui.render();
+  assert.match(noMatches.text, /No matching bills in this list/);
+  noMatches.find('Field', 'Search bills').accessory.props.onPress();
+  assert.deepEqual(ui.render().find('BillScheduleRows').bills, [hidden]);
+  ui.render().find('Field', 'Search bills').onChangeText('phone');
+  ui.result.reviewScope = 'other.home';
+  assert.equal(ui.render().find('Field', 'Search bills').value, '');
 });
 
 test('Upcoming and Subscriptions agree on duplicate counts for the verified reader', () => {
