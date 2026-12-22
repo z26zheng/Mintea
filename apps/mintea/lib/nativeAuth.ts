@@ -86,10 +86,53 @@ export function readNativeOAuthReturn(url: string) {
   return { attempt: attempts[0]!, code: valid ? codes[0]! : null };
 }
 
-/** Android can report Activity activation before delivering the URL event. */
-export function waitForAndroidAuthReturn(platform: string, type: string, wait = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms))) {
-  if (platform === 'android' && type === 'dismiss') return wait(750);
+/** Expo reports an Android Activity resume as dismissal before its URL event can arrive. */
+export function watchAndroidAuthReturn(attempt: string, readCached: () => string | null) {
+  let received: string | null = null;
+  let stopWaiting: ((url: string | null) => void) | undefined;
+  let deadline: number | undefined;
+  let canceled = false;
+  const matches = (url: string | null) => Boolean(url && readNativeOAuthReturn(url)?.attempt === attempt);
+  const cached = () => {
+    const url = readCached();
+    return matches(url) ? url : null;
+  };
+
+  return {
+    receive(url: string) {
+      if (!matches(url)) return true;
+      // Android can suspend JS timers when the app stops being active again.
+      if (canceled || (deadline !== undefined && Date.now() >= deadline)) {
+        stopWaiting?.(null);
+        return false;
+      }
+      if (!received) {
+        received = url;
+        stopWaiting?.(url);
+      }
+      return true;
+    },
+    afterDismiss() {
+      if (canceled) return Promise.resolve(null);
+      const known = received ?? cached();
+      if (known) return Promise.resolve(known);
+      const waitMs = 750;
+      deadline = Date.now() + waitMs;
+      return new Promise<string | null>((resolve) => {
+        const timer = setTimeout(() => stopWaiting?.(null), waitMs);
+        stopWaiting = (url) => {
+          clearTimeout(timer);
+          stopWaiting = undefined;
+          resolve(url);
+        };
+      });
+    },
+    cancel() {
+      canceled = true;
+      received = null;
+      stopWaiting?.(null);
+    },
+  };
 }
 
 type MobileCrypto = {

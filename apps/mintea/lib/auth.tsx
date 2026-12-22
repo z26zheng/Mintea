@@ -17,7 +17,7 @@ import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, 
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
   createNativeLinkQueue, initialNativeUrl, isNativeOAuthPath, NATIVE_OAUTH_CALLBACK, NATIVE_OAUTH_TTL_MS,
-  readNativeOAuthReturn, socialProviders, waitForAndroidAuthReturn, watchNativeTokenRefresh, type SocialProvider,
+  readNativeOAuthReturn, socialProviders, watchAndroidAuthReturn, watchNativeTokenRefresh, type SocialProvider,
 } from './nativeAuth';
 import { homeShortcutInbox } from './homeShortcuts';
 import { sessionAccess, transitionAssurance, transitionCredential, type Assurance, type CredentialState } from './assuranceState';
@@ -302,6 +302,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const [pendingNativeLinks, setPendingNativeLinks] = useState(0);
   const nativeLinkSession = useRef(0);
   const callbackEpoch = useRef(0);
+  const androidAuthReturn = useRef<ReturnType<typeof watchAndroidAuthReturn> | null>(null);
+  const canceledNativeOAuth = useRef<string | null>(null);
   const receiveSession = useRef<((event: AuthChangeEvent, session: Session | null) => void) | null>(null);
   const webReturn = useRef(initialWebReturn);
   const webExchange = useRef<Promise<Awaited<ReturnType<MinteaClient['auth']['exchangeCodeForSession']>> | null> | null>(null);
@@ -394,24 +396,25 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (isNativeOAuthPath(url)) {
       const callback = readNativeOAuthReturn(url);
       if (!callback || !PROVIDERS.length || !authSessionKey) return;
+      const canceled = () => canceledNativeOAuth.current === callback.attempt || expectedCallback !== callbackEpoch.current;
       return runAuthCommand(async () => {
-        if (expectedCallback !== callbackEpoch.current || boundary.snapshot().session) return;
+        if (canceled() || boundary.snapshot().session) return;
         const attempt = readNativeOAuthAttempt(await sessionStorage.getItem(NATIVE_OAUTH_KEY));
         if (!attempt || attempt.id !== callback.attempt || !PROVIDERS.includes(attempt.provider)) return;
         const { data: restored, error } = await client.auth.getSession();
-        if (error || restored.session || expectedCallback !== callbackEpoch.current) return;
+        if (error || restored.session || canceled()) return;
         const taskEpoch = authTask.getEpoch();
         // Consume the attempt before exchanging. The app and the browser can
         // both deliver the same URL, including while the network is slow.
         await sessionStorage.removeItem(NATIVE_OAUTH_KEY);
         let next: Session | null = null;
-        if (callback.code && attempt.expiresAt > Date.now() && expectedCallback === callbackEpoch.current) {
+        if (callback.code && attempt.expiresAt > Date.now() && !canceled()) {
           const result = await client.auth.exchangeCodeForSession(callback.code).catch(() => null);
           if (result && !result.error) next = result.data.session;
         } else {
           await sessionStorage.removeItem(NATIVE_VERIFIER_KEY);
         }
-        if (next && expectedCallback !== callbackEpoch.current && boundary.snapshot().session?.access_token === next.access_token) {
+        if (next && canceled() && boundary.snapshot().session?.access_token === next.access_token) {
           // Sign-out can be requested while the SDK is finishing its exchange.
           // Retire only that result before releasing the queue or loading gate.
           const token = next.access_token;
@@ -422,6 +425,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           });
           return;
         }
+        if (canceled()) return;
         await finishLink({ flow: 'oauth', attempt: attempt.id, hasCode: Boolean(callback.code), hasTokens: false, hasError: !callback.code },
           next, taskEpoch, expectedCallback, attempt);
       });
@@ -456,6 +460,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   }, [authTask, boundary, client, finishLink, queueLink, runAuthCommand]);
 
   const receiveNativeLink = useCallback((url: string) => {
+    if (androidAuthReturn.current?.receive(url) === false) return;
     const pending = handleNativeLink(url);
     if (!pending) return;
     setPendingNativeLinks((count) => count + 1);
@@ -737,6 +742,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const failed = `Could not open ${providerName} sign-in. Try again.`;
       const id = Crypto.randomUUID();
       const expectedCallback = callbackEpoch.current;
+      const androidReturn = Platform.OS === 'android' ? watchAndroidAuthReturn(id, Linking.getLinkingURL) : null;
       try {
         const authorizeUrl = await runAuthCommand(async () => {
           if (!authSessionKey || boundary.snapshot().session || expectedCallback !== callbackEpoch.current) {
@@ -767,6 +773,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           return url.href;
         });
         if (expectedCallback !== callbackEpoch.current) return;
+        if (androidReturn) androidAuthReturn.current = androidReturn;
 
         // Release the auth queue while the system browser is open. Its URL
         // event needs that same queue to complete the PKCE exchange.
@@ -776,18 +783,24 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (result.type === 'success') {
           if (readNativeOAuthReturn(result.url)?.attempt !== id) throw new AuthActionError(failed);
           await receiveNativeLink(result.url);
-        } else if (result.type === 'cancel' || result.type === 'dismiss') {
-          await waitForAndroidAuthReturn(Platform.OS, result.type);
-          if (Platform.OS === 'android' && result.type === 'dismiss') {
-            const cached = Linking.getLinkingURL();
-            if (cached && readNativeOAuthReturn(cached)?.attempt === id) await receiveNativeLink(cached);
+        } else if (result.type === 'dismiss' && androidReturn) {
+          const url = await androidReturn.afterDismiss();
+          if (expectedCallback !== callbackEpoch.current || boundary.snapshot().session) return;
+          if (url) await receiveNativeLink(url);
+          else {
+            throw new AuthActionError('Google sign-in didn’t finish. Try again and wait for Mintea to reopen.');
           }
+        } else if (result.type === 'cancel' || result.type === 'dismiss') {
+          canceledNativeOAuth.current = id;
         } else {
           throw new AuthActionError(failed);
         }
       } catch (error) {
+        canceledNativeOAuth.current = id;
         throw error instanceof AuthActionError ? error : new AuthActionError(failed);
       } finally {
+        androidReturn?.cancel();
+        if (androidAuthReturn.current === androidReturn) androidAuthReturn.current = null;
         await runAuthCommand(() => clearNativeOAuth(id)).catch(() => {});
       }
     },
@@ -799,6 +812,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // Invalidate a queued callback as soon as the user confirms sign-out.
       nativeLinkSession.current += 1;
       callbackEpoch.current++;
+      androidAuthReturn.current?.cancel();
       const endSession = () => runAuthCommand(async () => {
         // An in-flight provider exchange or another tab can finish signing
         // out before this queued command starts. Never apply it to a new login.

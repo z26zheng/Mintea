@@ -20,7 +20,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 }).outputText;
 
 function authProvider(path, first, callback, {
-  platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferAndroidReturn, deferExchange, revokeSession, beforeStorageWrite,
+  platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange, revokeSession, beforeStorageWrite,
   beforePasswordRequest, passwordResult,
 } = {}) {
   const key = 'sb-project-auth-token';
@@ -34,6 +34,7 @@ function authProvider(path, first, callback, {
   const authorizations = [];
   const browserOpen = Promise.withResolvers();
   let linkingListener;
+  let cachedUrl = initialUrl;
   const location = new URL(`https://example.test${path}`);
   const browser = {
     location,
@@ -120,7 +121,7 @@ function authProvider(path, first, callback, {
     '@tanstack/react-query': { onlineManager: { isOnline: () => !offline } },
     'expo-constants': { __esModule: true, default: { expoConfig: { scheme: 'mintea', extra: { nativeSignIn: flags } } } },
     'expo-linking': {
-      getLinkingURL: () => initialUrl, getInitialURL: async () => null,
+      getLinkingURL: () => cachedUrl, getInitialURL: async () => null,
       addEventListener(_event, listener) { linkingListener = listener; return { remove() {} }; },
     },
     'expo-crypto': { randomUUID },
@@ -132,12 +133,7 @@ function authProvider(path, first, callback, {
     } },
     '@mintea/core': { parseAuthLink, readMfaStatus: async () => mfaStatus },
     './authFlow': flow, './authSession': boundaries, './assuranceState': assurance,
-    './nativeAuth': {
-      ...native,
-      waitForAndroidAuthReturn: deferAndroidReturn
-        ? (os, result) => native.waitForAndroidAuthReturn(os, result, () => deferAndroidReturn)
-        : native.waitForAndroidAuthReturn,
-    },
+    './nativeAuth': native,
     './homeShortcuts': { homeShortcutInbox: { receive() {}, duringSignOut: (endSession) => endSession() } },
     './pushEnrollment': { revokeNativePushForSignOut: async () => {} },
     './sessionStorage': { sessionStorage: platform === 'web' ? createWebAuthStorage(() => ({
@@ -179,6 +175,7 @@ function authProvider(path, first, callback, {
     calls, items, tabItems, key, store, authorizations, browserOpen, passwordUpdates,
     visit(path) { browser.location = new URL(`https://example.test${path}`); },
     setPasswordSession(next) { passwordSession = next; },
+    cacheLink(url) { cachedUrl = url; },
     link(url) { linkingListener({ url }); },
     signIn(next) { store(next); authEvent('SIGNED_IN', next); },
     receive(event, next) { store(next); authEvent(event, next); },
@@ -690,9 +687,9 @@ test('native provider sign-in accepts an iOS browser result without a Linking ev
   assert.equal(signedIn.session.user.id, 'apple-reader');
 });
 
-test('Google sign-in accepts a delayed Android URL after browser dismissal and exchanges it once', async () => {
-  const grace = Promise.withResolvers();
-  const view = authProvider('/', null, knownSession('google-reader'), { ...android, deferAndroidReturn: grace.promise });
+test('Google sign-in completes as soon as the matching Android URL arrives after dismissal', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = authProvider('/', null, knownSession('google-reader'), android);
   view.render();
   await tick();
   const opened = view.render().signInWithProvider('google', null, true);
@@ -704,11 +701,83 @@ test('Google sign-in accepts a delayed Android URL after browser dismissal and e
   const result = `${options.redirectTo}&code=fixture-google`;
   view.link(result);
   view.link(result);
-  grace.resolve();
-  await opened;
+  assert.equal(await Promise.race([opened.then(() => true), tick().then(() => false)]), true);
   await tick();
   assert.deepEqual(view.calls.map(([code]) => code), ['fixture-google']);
   assert.equal(view.render().session.user.id, 'google-reader');
+});
+
+test('Google uses the Android native URL cache when resume arrives before the JS event', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = authProvider('/', null, knownSession('google-reader'), android);
+  view.render();
+  await tick();
+  const opened = view.render().signInWithProvider('google', null, false);
+  await tick();
+  view.cacheLink(`${view.authorizations[0].options.redirectTo}&code=cached-return`);
+  view.browserOpen.resolve({ type: 'dismiss' });
+  assert.equal(await Promise.race([opened.then(() => true), tick().then(() => false)]), true);
+  assert.deepEqual(view.calls.map(([code]) => code), ['cached-return']);
+});
+
+test('Android dismissal without a matching callback gives retry guidance and rejects late returns', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = authProvider('/', null, knownSession('unexpected'), android);
+  view.render();
+  await tick();
+  const opened = view.render().signInWithProvider('google', null, true);
+  const failed = assert.rejects(opened, /Google sign-in didn’t finish.*wait for Mintea to reopen/);
+  await tick();
+  const lateReturn = `${view.authorizations[0].options.redirectTo}&code=late`;
+  const staleReturn = `${native.NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${randomUUID()}&code=stale`;
+  view.cacheLink(staleReturn);
+  view.browserOpen.resolve({ type: 'dismiss' });
+  await tick();
+  view.link(staleReturn);
+  assert.deepEqual(view.calls, []);
+  t.mock.timers.tick(750);
+  await failed;
+  assert.equal(view.items.has(`${view.key}-native-oauth`), false);
+  assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+  view.link(lateReturn);
+  await tick();
+  assert.deepEqual(view.calls, []);
+  assert.equal(view.render().session, null);
+});
+
+test('an explicit Android browser cancellation immediately retires the attempt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = authProvider('/', null, knownSession('unexpected'), android);
+  view.render();
+  await tick();
+  const opened = view.render().signInWithProvider('google', null, false);
+  await tick();
+  const lateReturn = `${view.authorizations[0].options.redirectTo}&code=late`;
+  view.cacheLink(lateReturn);
+  view.browserOpen.resolve({ type: 'cancel' });
+  assert.equal(await Promise.race([opened.then(() => true), tick().then(() => false)]), true);
+  assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+  view.link(lateReturn);
+  await tick();
+  assert.deepEqual(view.calls, []);
+  assert.equal(view.render().session, null);
+});
+
+test('Android rejects a callback beyond its wall-clock window even if JS did not run the timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 });
+  const view = authProvider('/', null, knownSession('unexpected'), android);
+  view.render();
+  await tick();
+  const opening = view.render().signInWithProvider('google', null, true);
+  const failed = assert.rejects(opening, /Google sign-in didn’t finish/);
+  await tick();
+  view.browserOpen.resolve({ type: 'dismiss' });
+  await tick();
+  t.mock.timers.setTime(1_751);
+  view.link(`${view.authorizations[0].options.redirectTo}&code=late`);
+  await failed;
+  assert.deepEqual(view.calls, []);
+  assert.equal(view.items.has(`${view.key}-code-verifier`), false);
 });
 
 test('cancel and sign-out retire the attempt and reject old native returns during a retry', async () => {
