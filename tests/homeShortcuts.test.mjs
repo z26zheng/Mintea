@@ -192,6 +192,50 @@ test('queued navigation expires, is consumed once, and cannot survive an account
   assert.equal(inbox.getSnapshot(), null);
 });
 
+test('pending sign-out drops queued shortcuts and prevents a cached iOS event from opening for the next reader', async () => {
+  const inbox = createHomeShortcutInbox();
+  inbox.setAccess('reader', home);
+  inbox.receive(link('add-transaction'));
+  const oldIntent = inbox.getSnapshot();
+  const { promise, resolve } = Promise.withResolvers();
+  const signingOut = inbox.duringSignOut(() => promise);
+  assert.equal(inbox.getSnapshot(), null);
+  assert.equal(inbox.take(oldIntent, 'reader', home), null);
+
+  // The auth state has not read a signed-out session yet.
+  inbox.receive(link('bills', nonce), { initial: true });
+  inbox.receive(link('activity'));
+  assert.equal(inbox.getSnapshot(), null);
+  resolve();
+  await signingOut;
+
+  // A fresh tap after successful sign-out is unsigned even before React rebinds the session.
+  inbox.receive(link('activity'));
+  assert.equal(inbox.getSnapshot().userId, null);
+
+  inbox.setAccess('other', otherHome);
+  inbox.receive(link('bills', nonce));
+  assert.equal(inbox.take(inbox.getSnapshot(), 'other', otherHome), 'activity');
+  assert.equal(inbox.getSnapshot(), null);
+});
+
+test('a failed sign-out can resume shortcut handling once all attempts settle', async () => {
+  const inbox = createHomeShortcutInbox();
+  inbox.setAccess('reader', home);
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const signingOutFirst = inbox.duringSignOut(() => first.promise);
+  const signingOutSecond = inbox.duringSignOut(() => second.promise);
+  first.reject(new Error('Could not sign out'));
+  await assert.rejects(signingOutFirst, /Could not sign out/);
+  inbox.receive(link('activity'));
+  assert.equal(inbox.getSnapshot(), null);
+  second.reject(new Error('Could not sign out'));
+  await assert.rejects(signingOutSecond, /Could not sign out/);
+  inbox.receive(link('activity'));
+  assert.equal(inbox.take(inbox.getSnapshot(), 'reader', home), 'activity');
+});
+
 test('verified foreground sessions receive static route targets rather than launch-supplied data', () => {
   const input = { action: 'activity', expiresAt: 123, userId: 'person', workspace: home };
   const state = { userId: 'person', loading: false, foreground: true, routerReady: true, accountFlow: false, workspace: home, mayOpen: true };

@@ -24,6 +24,7 @@ export function createHomeShortcutInbox(now = Date.now) {
   const listeners = new Set<() => void>();
   const seenEvents = new Set<string>();
   let receivedAction = false;
+  let signingOut = 0;
 
   function update(next: ShortcutIntent | null) {
     if (intent === next) return;
@@ -36,7 +37,7 @@ export function createHomeShortcutInbox(now = Date.now) {
       const match = shortcutUrl.exec(url);
       // Router and auth startup can both observe the cold launch. A late
       // initial read must never replay an action or replace a newer tap.
-      if (!match || (initial && receivedAction)) return;
+      if (!match || (initial && receivedAction && signingOut === 0)) return;
       const nonce = match[2]?.toLowerCase();
       if (nonce) {
         if (seenEvents.has(nonce)) return;
@@ -44,7 +45,24 @@ export function createHomeShortcutInbox(now = Date.now) {
         seenEvents.add(nonce);
       }
       receivedAction = true;
+      // Remember a delivered nonce even during sign-out so the native cache
+      // cannot replay that tap into the next session.
+      if (signingOut > 0) return;
       update({ action: match[1].toLowerCase() as HomeShortcut, userId, workspace, expiresAt: now() + lifetime });
+    },
+    async duringSignOut(endSession: () => Promise<void>) {
+      const departingUser = userId;
+      signingOut++;
+      update(null);
+      try {
+        await endSession();
+        if (userId === departingUser) {
+          userId = null;
+          workspace = null;
+        }
+      } finally {
+        signingOut--;
+      }
     },
     setAccess(nextUser: string | null, verifiedWorkspace: Workspace | null) {
       if (userId !== nextUser) workspace = null;

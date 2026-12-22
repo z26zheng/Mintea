@@ -452,14 +452,17 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
     },
 
-    signOut: async () => {
-      // Invalidate callbacks received before sign-out, including ones waiting
-      // for an earlier exchange or a slower native fingerprint operation.
-      nativeLinkSession.current += 1;
-      authTask.suppress();
-      await writeAuthTaskIntent(null);
-      await revokeNativePushForSignOut();
-      await signOutCurrentDevice(client);
+    signOut: () => {
+      async function endSession() {
+        // Invalidate callbacks received before sign-out, including ones waiting
+        // for an earlier exchange or a slower native fingerprint operation.
+        nativeLinkSession.current += 1;
+        authTask.suppress();
+        await writeAuthTaskIntent(null);
+        await revokeNativePushForSignOut();
+        await signOutCurrentDevice(client);
+      }
+      return Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
     },
 
     requestPasswordReset: async (email, invite) => {
