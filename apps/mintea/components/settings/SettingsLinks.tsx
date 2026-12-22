@@ -1,0 +1,120 @@
+import { Fragment, useId, useImperativeHandle, useRef, type ComponentProps, type ReactNode, type Ref } from 'react';
+import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
+import { Link } from 'expo-router';
+
+import { useRememberRouteModal } from '../../lib/routeModal';
+import { useTheme } from '../../lib/theme';
+import { Card, DecorativeIcon, Divider } from '../ui';
+import { dataLinks, organizeLinks, type SettingsDestination, type SettingsTopic } from './settingsCatalog';
+
+export type SettingsPanelProps = {
+  topic: SettingsTopic | null;
+  targetRef?: Ref<View>;
+  onTopic: (topic: SettingsTopic | null) => void;
+};
+
+type RowContent = {
+  label: string;
+  detail: string;
+  icon: ComponentProps<typeof DecorativeIcon>['name'];
+};
+
+export function SettingsRow({ label, detail, icon, disabled, expanded, disclosureId, kind, highlighted, ...props }: RowContent & ComponentProps<typeof Pressable> & {
+  expanded?: boolean;
+  disclosureId?: string;
+  kind?: 'link' | 'button';
+  highlighted?: boolean;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable {...props} accessibilityRole={kind ?? 'button'} accessibilityLabel={label} accessibilityHint={detail}
+      {...(highlighted === undefined ? {} : { role: 'option', 'aria-selected': highlighted, tabIndex: -1 } as const)}
+      accessibilityState={{ expanded, disabled: Boolean(disabled) }} aria-expanded={expanded} aria-controls={disclosureId} disabled={disabled}
+      className={`min-h-[60px] flex-row items-center gap-3 px-3.5 py-2.5 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:active:bg-ink-700 sm:px-4 ${
+        highlighted ? 'bg-mint-50 dark:bg-mint-950' : 'hover:bg-ink-50 dark:hover:bg-ink-800'
+      }`}>
+      <View className="h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-ink-100 dark:bg-ink-800">
+        <DecorativeIcon name={icon} size={17} color={colors.textMuted} />
+      </View>
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text className="text-base font-medium tracking-tight text-ink-900 dark:text-ink-50">{label}</Text>
+        {detail ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">{detail}</Text> : null}
+      </View>
+      <DecorativeIcon name={expanded ? 'chevron-down' : 'chevron-forward'} size={16} color={colors.textMuted} />
+    </Pressable>
+  );
+}
+
+export function SettingsLinks({ items, disabled }: { items: readonly SettingsDestination[]; disabled?: boolean }) {
+  const remember = useRememberRouteModal();
+  return (
+    <Card className="overflow-hidden">
+      {items.map(({ id, label, detail, path, icon }, index) => (
+        <Fragment key={id}>
+          {index ? <Divider /> : null}
+          {disabled ? <SettingsRow kind="link" label={label} detail={detail} icon={icon} disabled /> : (
+            <Link href={path} push asChild>
+              <SettingsRow kind="link" label={label} detail={detail} icon={icon} testID={`settings-link-${id}`}
+                onPress={(event) => {
+                  if (typeof path === 'string' && path.startsWith('/(tabs)/')) return;
+                  remember(path, event.currentTarget, () => document.getElementById('settings-search-input'));
+                }} />
+            </Link>
+          )}
+        </Fragment>
+      ))}
+    </Card>
+  );
+}
+
+export function SettingsDisclosure({ children, expanded, onToggle, disabled, targetRef, ...row }: RowContent & {
+  children: ReactNode | ((close: () => void) => ReactNode);
+  expanded: boolean;
+  targetRef?: Ref<View>;
+  onToggle: () => void;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const container = useRef<View>(null);
+  const trigger = useRef<View>(null);
+  useImperativeHandle(targetRef, () => (Platform.OS === 'web' ? container.current : trigger.current)!, []);
+  const close = () => {
+    onToggle();
+    requestAnimationFrame(() => {
+      if (!trigger.current) return;
+      if (Platform.OS === 'web') trigger.current.focus();
+      else AccessibilityInfo.sendAccessibilityEvent(trigger.current, 'focus');
+    });
+  };
+  return (
+    <View ref={container} collapsable={false} tabIndex={-1}>
+      <SettingsRow {...row} expanded={expanded} disabled={disabled} onPress={onToggle} ref={trigger}
+        disclosureId={expanded ? id : undefined} />
+      {expanded ? <View nativeID={id} className="gap-3 border-t border-ink-200/70 px-4 py-4 dark:border-ink-800 sm:px-5">
+        {typeof children === 'function' ? children(close) : children}
+      </View> : null}
+    </View>
+  );
+}
+
+export function SettingsHeading({ children, ref }: { children: string; ref?: Ref<Text> }) {
+  return (
+    <Text ref={ref} tabIndex={ref ? -1 : undefined} accessibilityRole="header" aria-level={3}
+      className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{children}</Text>
+  );
+}
+
+export function OrganizeSettings() {
+  return (
+    <View className="gap-5">
+      <View className="gap-2">
+        <SettingsHeading>Organize activity</SettingsHeading>
+        <SettingsLinks items={organizeLinks} />
+      </View>
+      <View className="gap-2">
+        <SettingsHeading>Accounts and data</SettingsHeading>
+        <SettingsLinks items={dataLinks} />
+      </View>
+    </View>
+  );
+}

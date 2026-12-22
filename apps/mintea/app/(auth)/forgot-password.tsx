@@ -1,108 +1,131 @@
-import { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
-
-import { useDismiss } from '../../lib/useDismiss';
+import { useCallback, useRef, useState } from 'react';
+import { Platform, Text, TextInput, View } from 'react-native';
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { useAuth } from '../../lib/auth';
-import { Button, Field, Screen, Title } from '../../components/ui';
+import { validateAuthEmail } from '../../lib/authFlow';
+import { AuthButton, AuthFrame, AuthNotice, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
+import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
+import { Field, Loading } from '../../components/ui';
 
 export default function ForgotPassword() {
-  const { requestPasswordReset } = useAuth();
+  const { isLoading, isRecoveringPassword, requestPasswordReset, resumedInvite,
+    passwordResetDraft, setPasswordResetDraft } = useAuth();
   const router = useRouter();
-  const dismiss = useDismiss('/(auth)/sign-in');
-
-  const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
+  const { resume } = useLocalSearchParams<{ resume?: string }>();
+  const invite = resume === 'family' ? resumedInvite : null;
+  const input = useRef<TextInput>(null);
+  const submitting = useRef(false);
+  const [email, setEmail] = useState(passwordResetDraft);
+  const [touched, setTouched] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const cooldown = useEmailCooldown();
 
-  const submit = async () => {
+  useFocusEffect(useCallback(() => {
+    if (!passwordResetDraft) return;
+    setEmail(passwordResetDraft);
+    setSentTo(null);
+    setNotice(null);
     setError(null);
+    setTouched(false);
+    setPasswordResetDraft('');
+  }, [passwordResetDraft, setPasswordResetDraft]));
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError('Enter a valid email address.');
+  if (isLoading) return <Loading label="Opening Mintea…" />;
+  if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
+
+  function backToSignIn() {
+    router.dismissTo({
+      pathname: '/(auth)/sign-in',
+      ...(invite ? { params: { resume: 'family' } } : {}),
+    });
+  }
+
+  async function submit() {
+    if (submitting.current || (sentTo && !cooldown.canResend())) return;
+    setTouched(true);
+    const address = sentTo ?? email.trim();
+    if (validateAuthEmail(address)) {
+      input.current?.focus();
       return;
     }
-
+    submitting.current = true;
+    setError(null);
+    setNotice(null);
     setBusy(true);
-
+    dismissNativeAuthKeyboard();
     try {
-      await requestPasswordReset(email);
-      setSent(true);
+      await requestPasswordReset(address, invite);
+      setSentTo(address);
+      if (sentTo) setNotice('If a Mintea account uses this address, a new link is on its way.');
+      cooldown.start();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Something went wrong.');
+      setError(caught instanceof Error ? caught.message : 'Could not send a reset link. Try again.');
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
-  };
+  }
 
-  return (
-    <Screen>
-      <ScrollView
-        contentContainerClassName="flex-grow justify-center px-6 py-10"
-        keyboardShouldPersistTaps="handled"
+  if (sentTo) {
+    return (
+      <AuthFrame
+        title="Check your inbox"
+        glyph="mail-outline"
       >
-        <View className="w-full max-w-sm self-center">
-          {sent ? (
-            <>
-              <Text className="text-5xl mb-3">📬</Text>
-              <Title>Check your email</Title>
-              <Text className="text-base text-ink-500 dark:text-ink-400 mt-2">
-                If an account exists for {email.trim()}, a reset link is on its
-                way. The link opens Mintea and lets you set a new password.
-              </Text>
-
-              <Button
-                label="Back to sign in"
-                variant="secondary"
-                onPress={() => router.replace('/(auth)/sign-in')}
-                className="mt-8"
-              />
-            </>
-          ) : (
-            <>
-              <Text className="text-5xl mb-3">🔑</Text>
-              <Title>Reset your password</Title>
-              <Text className="text-base text-ink-500 dark:text-ink-400 mt-1.5 mb-6">
-                We'll email you a link to set a new one.
-              </Text>
-
-              <Field
-                label="Email"
-                value={email}
-                onChangeText={setEmail}
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="email"
-                keyboardType="email-address"
-                textContentType="emailAddress"
-                placeholder="you@example.com"
-                onSubmitEditing={submit}
-                returnKeyType="go"
-                error={error ?? undefined}
-              />
-
-              <Button
-                label="Send reset link"
-                onPress={submit}
-                loading={busy}
-                className="mt-6"
-              />
-
-              <Pressable
-                onPress={() => dismiss()}
-                accessibilityRole="button"
-                className="mt-5 self-center py-1"
-              >
-                <Text className="text-sm font-semibold text-mint-600 dark:text-mint-400">
-                  Back to sign in
-                </Text>
-              </Pressable>
-            </>
-          )}
+        <Text className="text-base leading-6 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
+          If a Mintea account uses <Text className="font-semibold text-ink-950 dark:text-ink-50">{sentTo}</Text>, a reset link is on its way.
+          Open it {Platform.OS === 'web' ? 'in this browser' : 'on this device'}.
+        </Text>
+        {error ? <AuthNotice error>{error}</AuthNotice> : null}
+        {notice ? <AuthNotice>{notice}</AuthNotice> : null}
+        <AuthButton label={cooldown.seconds ? `Resend in ${cooldown.seconds}s` : 'Resend reset link'}
+          onPress={submit} loading={busy} disabled={cooldown.seconds > 0} secondary />
+        <View className="flex-row flex-wrap justify-between gap-x-2">
+          <AuthTextButton
+            label="Use a different email"
+            disabled={busy}
+            onPress={() => { setSentTo(null); setEmail(''); setTouched(false); setError(null); setNotice(null); cooldown.clear(); }}
+          />
+          <AuthTextButton label="Back to sign in" onPress={backToSignIn} disabled={busy} />
         </View>
-      </ScrollView>
-    </Screen>
+      </AuthFrame>
+    );
+  }
+
+  const emailError = touched ? validateAuthEmail(email) : undefined;
+  return (
+    <AuthFrame
+      title="Reset your password"
+      description="Enter your email address and we’ll send you a link to choose a new password."
+      glyph="key-outline"
+    >
+      <Field
+        ref={input}
+        label="Email address"
+        value={email}
+        onChangeText={(value) => { setEmail(value); setError(null); }}
+        onBlur={() => { if (email) setTouched(true); }}
+        autoCapitalize="none"
+        autoCorrect={false}
+        spellCheck={false}
+        autoComplete="email"
+        textContentType="emailAddress"
+        keyboardType="email-address"
+        editable={!busy}
+        {...authKeyboardSubmit}
+        onSubmitEditing={submit}
+        returnKeyType="go"
+        {...(emailError ? { error: emailError } : {})}
+      />
+      {error ? <AuthNotice error>{error}</AuthNotice> : null}
+      <AuthButton label="Send reset link" onPress={submit} loading={busy} />
+      <View className="items-center">
+        <AuthTextButton label="Back to sign in" onPress={backToSignIn} disabled={busy} />
+      </View>
+    </AuthFrame>
   );
 }

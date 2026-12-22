@@ -1,0 +1,31 @@
+import type { PlaidActivityReview } from '@mintea/core';
+
+export type BankReviewAction = 'approve' | 'revoke' | 'sync' | 'restore';
+
+export function bankReviewStatus(review: Pick<PlaidActivityReview, 'state' | 'kind' | 'can_restore'>) {
+  const split = review.kind === 'split_currency';
+  switch (review.state) {
+    case 'pending':
+      return {
+        label: 'Needs review',
+        message: split
+          ? 'The currency changed. Approving replaces this split on the next refresh. The original amounts stay in history.'
+          : 'The new amount no longer matches the transfer. Approving unlinks the pair on the next refresh.',
+      };
+    case 'approved':
+      return {
+        label: 'Approved',
+        message: 'The change will take effect on the next refresh. You can withdraw approval until then.',
+      };
+    case 'applied':
+      return {
+        label: 'Applied',
+        message: review.can_restore
+          ? 'The original amount and currency now match again. You can put the saved split back on this transaction.'
+          : split ? 'The original split is saved here. You can split the corrected amount in the transaction.'
+            : 'The bank correction was applied and the transfer was unlinked.',
+      };
+    case 'restored':
+      return { label: 'Split restored', message: 'The original allocations are back on this transaction.' };
+  }
+}

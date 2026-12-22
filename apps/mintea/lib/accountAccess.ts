@@ -1,0 +1,200 @@
+import type { MinteaClient } from '@mintea/core';
+import type { QueryClient } from '@tanstack/react-query';
+
+type MemberAccess = { household_id: string; user_id: string; role: string };
+type AccountAccess = { household_id: string; id: string; owner_user_id: string; plaid_item_id: string | null; visibility: string };
+
+export function accountAccessFingerprint(viewer: string, members: MemberAccess[], accounts: AccountAccess[]): string {
+  const ownMembership = members.filter(({ user_id }) => user_id === viewer);
+  if (ownMembership.length !== 1) throw new Error('Could not verify your current household.');
+  const household = ownMembership[0].household_id;
+  if (members.some((row) => row.household_id !== household) || accounts.some((row) => row.household_id !== household)) {
+    throw new Error('Your household changed while checking account access.');
+  }
+  const roster = members.map(({ user_id, role }) => [user_id, role]).sort(([first], [second]) => first.localeCompare(second));
+  const visibleAccounts = accounts.map(({ id, owner_user_id, plaid_item_id, visibility }) => [id, owner_user_id, plaid_item_id, visibility] as const)
+    .sort(([first], [second]) => first.localeCompare(second));
+  return JSON.stringify([household, roster, visibleAccounts]);
+}
+
+const PAGE_SIZE = 500;
+
+async function readPages<Row>(read: (start: number, end: number) => PromiseLike<{
+  data: Row[] | null; error: unknown;
+}>): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const page = await read(offset, offset + PAGE_SIZE - 1);
+    if (page.error || !page.data) throw new Error('Could not verify account access.');
+    rows.push(...page.data);
+    if (page.data.length < PAGE_SIZE) return rows;
+  }
+}
+
+/** Both reads use the caller's RLS and carry no names, amounts, or bank details. */
+export async function readAccountAccess(client: MinteaClient, viewer: string, signal: AbortSignal): Promise<string> {
+  const [members, accounts] = await Promise.all([
+    readPages<MemberAccess>((start, end) => client.from('household_members').select('household_id,user_id,role')
+      .order('household_id').order('user_id').range(start, end).abortSignal(signal)),
+    readPages<AccountAccess>((start, end) => client.from('accounts').select('household_id,id,owner_user_id,plaid_item_id,visibility')
+      .is('deleted_at', null).order('id').range(start, end).abortSignal(signal)),
+  ]);
+  return accountAccessFingerprint(viewer, members, accounts);
+}
+
+export function keepPersonalPlans(prior: QueryClient, next: QueryClient, viewer: string | null): QueryClient {
+  // Web’s unsaved personal plans exist only in memory and belong to the
+  // viewer across households. Everything else is read again in the new scope.
+  const key = ['personal-plans', viewer] as const;
+  const personalPlans = prior.getQueryData(key);
+  if (viewer && personalPlans !== undefined) next.setQueryData(key, personalPlans);
+  return next;
+}
+
+type AccessState<Cache> = {
+  cache: Cache;
+  revision: number;
+  status: 'checking' | 'ready' | 'unavailable';
+};
+
+type CheckOptions = { block?: boolean; maxAgeMs?: number; blockAfterMs?: number };
+
+export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceCache, now = Date.now, timeoutMs = 10_000 }: {
+  initialCache: Cache;
+  read: (signal: AbortSignal) => Promise<string>;
+  replaceCache: (prior: Cache) => Cache;
+  now?: () => number;
+  timeoutMs?: number;
+}) {
+  let state: AccessState<Cache> = { cache: initialCache, revision: 0, status: 'checking' };
+  let lastFingerprint: string | undefined;
+  let lastCheckedAt = 0;
+  let active = false;
+  let pending: { controller: AbortController; result: Promise<void> } | undefined;
+  const listeners = new Set<() => void>();
+
+  function publish(next: AccessState<Cache>) {
+    if (next.cache === state.cache && next.status === state.status && next.revision === state.revision) return;
+    state = next;
+    for (const listener of listeners) listener();
+  }
+
+  function verify({ block = false, maxAgeMs = 0, blockAfterMs }: CheckOptions = {}): Promise<void> {
+    if (!active) return Promise.resolve();
+    const age = now() - lastCheckedAt;
+    const mustBlock = block || lastFingerprint === undefined ||
+      (blockAfterMs !== undefined && (age < 0 || age >= blockAfterMs));
+    if (pending) {
+      const current = pending.result;
+      if (mustBlock) publish({ ...state, status: 'checking' });
+      return current;
+    }
+    if (state.status === 'ready' && age >= 0 && age < maxAgeMs) return Promise.resolve();
+
+    const controller = new AbortController();
+    const interrupted = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(new Error('Account access check interrupted.')), { once: true });
+    });
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const response = Promise.resolve().then(() => read(controller.signal));
+    const result = Promise.race([response, interrupted]).then((fingerprint) => {
+      if (pending?.controller !== controller) return;
+      const changed = lastFingerprint !== undefined && lastFingerprint !== fingerprint;
+      const cache = changed ? replaceCache(state.cache) : state.cache;
+      lastFingerprint = fingerprint;
+      lastCheckedAt = now();
+      // React can synchronously run a newly visible screen’s focus effect
+      // inside publish. It must see a completed read, or it can put the
+      // scene back into checking with no request left to wake it.
+      pending = undefined;
+      publish({
+        cache,
+        revision: changed ? state.revision + 1 : state.revision,
+        status: 'ready',
+      });
+    }).catch(() => {
+      if (pending?.controller !== controller) return;
+      pending = undefined;
+      publish({ ...state, status: 'unavailable' });
+    }).finally(() => { clearTimeout(timer); });
+    pending = { controller, result };
+    if (mustBlock) publish({ ...state, status: 'checking' });
+    return result;
+  }
+
+  return {
+    getSnapshot: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    activate() {
+      if (active) return Promise.resolve();
+      active = true;
+      return verify({ block: true });
+    },
+    pause() {
+      active = false;
+      const previous = pending;
+      pending = undefined;
+      previous?.controller.abort();
+      publish({ ...state, status: 'checking' });
+    },
+    verify,
+  };
+}
+
+// Acknowledgements live only in the current route. Resolve the name and
+// visibility from the latest verified account read after a cache rotation.
+export type AccountOutcome = {
+  accountId: string;
+  householdId: string;
+  viewer: string;
+  revision: number;
+} & (
+  | { kind: 'recovery' }
+  | { kind: 'merge'; moved: number; archived: number; bank: 'disconnected' | 'pending' | null }
+);
+
+export function verifiedOutcomeAccount<T extends AccountAccess & { deleted_at: string | null; merged_into_account_id: string | null }>(
+  outcome: AccountOutcome | null, accounts: readonly T[] | undefined, viewer: string | undefined, revision: number,
+) {
+  if (!outcome || outcome.viewer !== viewer || revision < outcome.revision || revision > outcome.revision + 1) return;
+  return accounts?.find((row) => row.id === outcome.accountId && row.household_id === outcome.householdId &&
+    row.owner_user_id === viewer && !row.deleted_at && !row.merged_into_account_id &&
+    (outcome.kind !== 'recovery' || row.visibility === 'private'));
+}
+
+/** The account list can change between a successful write and its invalidation.
+ * Keep only the originating form's completion across the resulting screen
+ * remount. The route and authenticated reader each own a separate instance. */
+export function createAccountFormReceipt() {
+  let saved: string | null = null;
+  let outcome: AccountOutcome | null = null;
+  let handled = false;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => saved,
+    getOutcome: () => outcome,
+    report(next: AccountOutcome | null) {
+      if (next === outcome) return;
+      outcome = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    complete(form: string) {
+      if (saved === form) return;
+      saved = form;
+      handled = false;
+      for (const listener of listeners) listener();
+    },
+    take(form: string) {
+      if (handled || form !== saved) return false;
+      handled = true;
+      return true;
+    },
+  };
+}

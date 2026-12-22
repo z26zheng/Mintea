@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react';
-import { Redirect } from 'expo-router';
+import { Activity, useCallback, type ReactNode } from 'react';
+import { Redirect, useFocusEffect, usePathname, useRouter } from 'expo-router';
 
 import { useAuth } from '../lib/auth';
+import { useTabAccess } from '../lib/accountAccessBoundary';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { Loading } from './ui';
 
 /**
@@ -17,10 +19,44 @@ import { Loading } from './ui';
  * `return` inside the screen would call hooks conditionally.
  */
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { session, isLoading } = useAuth();
+  return isSupabaseConfigured ? <Guard>{children}</Guard> : <Redirect href="/" />;
+}
+
+function Guard({ children }: { children: ReactNode }) {
+  const { session, isLoading, isRecoveringPassword, mfaStatus, retainingSession, authTask } = useAuth();
+  const tabAccess = useTabAccess();
+  const router = useRouter();
+  const pathname = usePathname();
+  const checking = isLoading || (mfaStatus === 'checking' && !retainingSession);
+  const next = checking ? null
+    : !session ? '/(auth)/sign-in'
+    : mfaStatus !== 'ready' && !retainingSession ? '/(auth)/verify-mfa'
+    : isRecoveringPassword ? '/(auth)/reset-password'
+    : null;
+
+  useFocusEffect(useCallback(() => {
+    if (checking || retainingSession) return;
+    if (next) {
+      if (!isRecoveringPassword) authTask.rememberGuarded(pathname);
+      router.replace(next);
+    } else {
+      authTask.arrived(pathname);
+    }
+  }, [authTask, checking, isRecoveringPassword, next, pathname, retainingSession, router]));
 
   if (isLoading) return <Loading />;
-  if (!session) return <Redirect href="/(auth)/sign-in" />;
+  if (checking || next || !session) return <Loading label="Checking your sign-in…" />;
 
-  return <>{children}</>;
+  // On web the shared tab gate covers the retained session inside the
+  // navigator. Never disconnect the active address while rechecking it.
+  if (tabAccess) return <Activity key={session.user.id}>{children}</Activity>;
+
+  // Activity hides financial content and disconnects effects while the
+  // refreshed token is being checked. Mounted editors keep their drafts.
+  return (
+    <>
+      <Activity key={session.user.id} mode={retainingSession ? 'hidden' : 'visible'}>{children}</Activity>
+      {retainingSession ? <Loading label="Checking your sign-in…" /> : null}
+    </>
+  );
 }

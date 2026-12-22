@@ -1,20 +1,26 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { useQueryClient } from '@tanstack/react-query';
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import {
   createLinkToken,
   exchangePublicToken,
+  plaidConnectionRefreshFeedback,
+  profileQuery,
+  syncPlaidItem,
+  type ExchangeResponse,
   type LinkTokenOptions,
   type PlaidLinkPlatform,
-  syncPlaidItem,
+  type PlaidSyncNotice,
 } from '@mintea/core';
 
-import { useClient } from './auth';
+import { useAuth } from './auth';
 
-/**
- * Everything that isn't iOS or Android opens Link in a browser, which is the
- * web configuration as far as Plaid is concerned.
- */
 const LINK_PLATFORM: PlaidLinkPlatform =
   Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
 
@@ -27,98 +33,228 @@ export type ConnectStatus =
   | 'done'
   | 'error';
 
+type ConnectionFeedback = {
+  itemId: string;
+  notice: PlaidSyncNotice;
+  linked: boolean;
+  afterReconnect?: boolean;
+};
+
+function usePlaidScope() {
+  const { client, session } = useAuth();
+  const profile = useQuery({ ...profileQuery(client), enabled: Boolean(session) });
+  const userId = session?.user.id;
+  const householdId = profile.data?.id === userId ? profile.data?.household_id : undefined;
+  return { client, userId, householdId, scopeReady: Boolean(userId && householdId) };
+}
+
+const feedbackKey = (userId?: string, householdId?: string) =>
+  ['plaid-connection-feedback', userId, householdId] as const;
+
+async function invalidateBankData(queryClient: QueryClient) {
+  // A newly discovered account can also affect planning, saved reports,
+  // alerts and recurring estimates. Include derived and viewer-scoped keys.
+  await queryClient.invalidateQueries({
+    predicate: (query) => query.queryKey[0] !== 'plaid-connection-feedback',
+  });
+}
+
+async function refreshConnection(
+  client: ReturnType<typeof useAuth>['client'],
+  itemId: string,
+  previous?: PlaidSyncNotice,
+  transactionsOnly = false,
+  afterReconnect = false,
+  accessToken?: string,
+) {
+  try {
+    const result = await syncPlaidItem(client, itemId, { transactionsOnly, ...(afterReconnect ? { afterReconnect } : {}) }, accessToken);
+    return plaidConnectionRefreshFeedback(result, { previous, afterReconnect });
+  } catch {
+    return {
+      afterReconnect,
+      notice: {
+        kind: 'transactions', severity: 'warning', action: 'refresh',
+        message: 'Transaction history could not refresh. Try again without reopening Plaid Link.',
+      } satisfies PlaidSyncNotice,
+    };
+  }
+}
+
+/** Per-user, per-household feedback survives navigation after a successful Link. */
+export function usePlaidConnectionFeedback() {
+  const { client, userId, householdId, scopeReady } = usePlaidScope();
+  const queryClient = useQueryClient();
+  const queryKey = feedbackKey(userId, householdId);
+  const mutationKey = ['retry-plaid-connection', userId, householdId];
+  const feedback = useQuery({
+    queryKey,
+    queryFn: () => Promise.resolve<ConnectionFeedback | null>(null),
+    initialData: null,
+    enabled: false,
+  });
+  const retry = useMutation({
+    mutationKey,
+    mutationFn: async (current: ConnectionFeedback) => ({
+      current,
+      ...await refreshConnection(client, current.itemId, current.notice, false, current.afterReconnect),
+    }),
+    onSuccess: async ({ current, notice, afterReconnect }) => {
+      queryClient.setQueryData<ConnectionFeedback | null>(queryKey, (existing) =>
+        existing === current ? (notice ? { ...current, notice, afterReconnect } : null) : existing,
+      );
+      await invalidateBankData(queryClient);
+    },
+  });
+  const isPending = useIsMutating({ mutationKey }) > 0;
+  return {
+    feedback: scopeReady ? feedback.data : null,
+    isPending,
+    dismiss: () => queryClient.setQueryData(queryKey, null),
+    retry: () => {
+      if (scopeReady && feedback.data && !queryClient.isMutating({ mutationKey })) {
+        retry.mutate(feedback.data);
+      }
+    },
+  };
+}
+
 /**
- * The platform-independent half of linking a bank: fetch a Link token, then
- * exchange whatever Plaid Link hands back and pull the first batch of data.
- *
- * Opening Link itself differs per platform (a modal iframe on web, a native
- * SDK on device), so that part lives in PlaidLink.tsx / PlaidLink.web.tsx.
+ * Obtain a Link token, connect or re-authenticate the bank, and import what is
+ * available. A failed first import leaves a successfully connected Item intact.
  */
 export function usePlaidConnect() {
-  const client = useClient();
+  const { client, userId, householdId, scopeReady } = usePlaidScope();
   const queryClient = useQueryClient();
-
-  const [linkToken, setLinkToken] = useState<string | null>(null);
+  const setupRevision = useRef(0);
   const [status, setStatus] = useState<ConnectStatus>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<PlaidSyncNotice | null>(null);
+
+  const readActiveToken = useCallback(async (checkHousehold: boolean) => {
+    const { data, error: sessionError } = await client.auth.getSession();
+    const session = data.session;
+    if (!userId || !householdId || sessionError || !session || session.user.id !== userId) {
+      throw new Error('Your sign-in changed. Start a new bank connection.');
+    }
+    const accessToken = session.access_token;
+    if (checkHousehold) {
+      const { data: profile, error: profileError } = await client.from('profiles').select('household_id')
+        .eq('id', userId).setHeader('Authorization', `Bearer ${accessToken}`).single();
+      if (profileError || profile?.household_id !== householdId) {
+        throw new Error('Could not verify your household. Start a new bank connection.');
+      }
+    }
+    return accessToken;
+  }, [client, householdId, userId]);
 
   const reset = useCallback(() => {
-    setLinkToken(null);
+    setupRevision.current++;
     setStatus('idle');
     setError(null);
+    setNotice(null);
   }, []);
 
-  /**
-   * Fetches a Link token. `itemId` re-authenticates a broken connection;
-   * `phoneNumber` explicitly selects another Plaid returning-user profile.
-   */
-  const begin = useCallback(
-    async (options: LinkTokenOptions = {}) => {
-      setError(null);
-      setStatus('creating-token');
+  const failToOpen = useCallback((message = 'Plaid Link could not open. Try again.') => {
+    setupRevision.current++;
+    setStatus('error');
+    setError(message);
+  }, []);
 
-      try {
-        const { linkToken: token } = await createLinkToken(client, {
-          ...options,
-          platform: LINK_PLATFORM,
-        });
-        setLinkToken(token);
-        setStatus('awaiting-user');
-      } catch (caught) {
+  const begin = useCallback(async (options: LinkTokenOptions = {}, authorize?: () => Promise<string>) => {
+    const revision = ++setupRevision.current;
+    setError(null);
+    setNotice(null);
+    if (!scopeReady) {
+      setStatus('error');
+      setError('Your household could not load. Try again in a moment.');
+      return null;
+    }
+
+    setStatus('creating-token');
+    try {
+      const accessToken = authorize ? await authorize() : undefined;
+      if (revision !== setupRevision.current) return null;
+      const { linkToken: token } = await createLinkToken(client, {
+        ...options,
+        platform: LINK_PLATFORM,
+      }, accessToken);
+      if (revision !== setupRevision.current) return null;
+      setStatus('awaiting-user');
+      return token;
+    } catch {
+      if (revision === setupRevision.current) failToOpen();
+      return null;
+    }
+  }, [client, failToOpen, scopeReady]);
+
+  const complete = useCallback(async (
+    publicToken: string | null,
+    options: { itemId?: string; phoneNumber?: string } = {},
+    authorize?: () => Promise<string>,
+  ) => {
+    let accessToken: string | undefined;
+    try {
+      accessToken = authorize ? await authorize() : undefined;
+    } catch (caught) {
+      setStatus('error');
+      setError(caught instanceof Error ? caught.message : 'Could not verify this bank connection.');
+      return null;
+    }
+    let result: ExchangeResponse;
+    if (options.itemId) {
+      // Plaid update mode uses the existing access token. It can return null
+      // instead of a public token, and no second exchange is needed.
+      result = { itemId: options.itemId, institutionName: null, accountsLinked: 0 };
+    } else {
+      if (!publicToken) {
         setStatus('error');
-        setError(
-          caught instanceof Error ? caught.message : 'Could not start Plaid Link',
-        );
-      }
-    },
-    [client],
-  );
-
-  /** Called with the public token once the user finishes in Link. */
-  const complete = useCallback(
-    async (publicToken: string, phoneNumber?: string) => {
-      setStatus('exchanging');
-
-      try {
-        const result = await exchangePublicToken(client, {
-          publicToken,
-          ...(phoneNumber ? { phoneNumber } : {}),
-        });
-
-        setStatus('syncing');
-
-        // The first sync can take a few seconds; a failure here isn't fatal
-        // since the webhook will deliver the data shortly anyway.
-        try {
-          await syncPlaidItem(client, result.itemId);
-        } catch (syncError) {
-          console.warn('Initial sync failed; webhook will retry', syncError);
-        }
-
-        await queryClient.invalidateQueries();
-
-        setStatus('done');
-        setLinkToken(null);
-
-        return result;
-      } catch (caught) {
-        setStatus('error');
-        setError(
-          caught instanceof Error
-            ? caught.message
-            : 'Could not finish connecting that institution',
-        );
-        setLinkToken(null);
+        setError('Plaid did not finish connecting this bank. Try again.');
         return null;
       }
-    },
-    [client, queryClient],
-  );
+      setStatus('exchanging');
+      try {
+        result = await exchangePublicToken(client, {
+          publicToken,
+          ...(options.phoneNumber ? { phoneNumber: options.phoneNumber } : {}),
+        }, accessToken);
+      } catch {
+        setStatus('error');
+        setError('Could not finish connecting this bank. Check Settings for an existing connection before trying again.');
+        return null;
+      }
+    }
 
-  const isBusy =
-    status === 'creating-token' ||
-    status === 'exchanging' ||
-    status === 'syncing';
+    setStatus('syncing');
+    if (authorize && !options.itemId) {
+      try {
+        accessToken = await authorize();
+      } catch {
+        setStatus('error');
+        setError('Check Settings for the saved bank connection and retry sync there.');
+        return null;
+      }
+    }
+    // Link setup already obtained cached amounts. Reserve billable, real-time
+    // balances for an explicit refresh instead of pulling them a second time.
+    const { notice: progress, afterReconnect } = await refreshConnection(client, result.itemId, undefined, true, Boolean(options.itemId), accessToken);
+    const issue = result.setupPending && progress?.kind === 'history'
+      ? { ...progress, message: 'Some accounts or activity are still being prepared. Refresh to finish importing this bank.' }
+      : progress;
+    setNotice(issue);
+    queryClient.setQueryData<ConnectionFeedback | null>(
+      feedbackKey(userId, householdId),
+      (current) => issue
+        ? { itemId: result.itemId, notice: issue, linked: !options.itemId, afterReconnect }
+        : current?.itemId === result.itemId ? null : current,
+    );
+    await invalidateBankData(queryClient);
+    setStatus('done');
+    return result;
+  }, [client, householdId, queryClient, userId]);
 
-  return { linkToken, status, error, isBusy, begin, complete, reset };
+  const isBusy = status === 'creating-token' || status === 'awaiting-user' ||
+    status === 'exchanging' || status === 'syncing';
+
+  return { error, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken };
 }

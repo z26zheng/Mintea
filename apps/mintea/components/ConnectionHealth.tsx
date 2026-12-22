@@ -89,7 +89,7 @@ export function ConnectionsBanner({ now }: { now?: Date }) {
 
         <Text
           accessibilityRole="button"
-          onPress={() => router.push('/(tabs)/settings')}
+          onPress={() => router.push({ pathname: '/(tabs)/settings', params: { section: 'banks' } })}
           className={`mt-1 text-sm font-semibold ${
             critical
               ? 'text-red-700 dark:text-red-300'

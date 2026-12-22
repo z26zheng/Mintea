@@ -1,6 +1,22 @@
 import type { MinteaClient } from '@mintea/core';
+import productionSupabase from '../../../scripts/production-supabase.json' with { type: 'json' };
 
 export type SignInStatus = 'signed-out' | 'switch-account';
+export type AuthMode = 'sign-in' | 'sign-up';
+
+export function normalizeAuthMode(value: string | string[] | undefined): AuthMode {
+  return (Array.isArray(value) ? value[0] : value) === 'sign-up' ? 'sign-up' : 'sign-in';
+}
+
+// React Native Web still schedules an input blur unless blurOnSubmit is false.
+// Native uses submitBehavior; valid requests dismiss the keyboard explicitly.
+export function authKeyboardSubmission(platform: string) {
+  return platform === 'web' ? { blurOnSubmit: false } : { submitBehavior: 'submit' as const };
+}
+
+export function authenticatorCodeInput(value: string): string {
+  return value.replace(/\D/g, '').slice(0, 6);
+}
 
 export type SignInStatusCopy = {
   googleLabel: string;
@@ -46,4 +62,309 @@ export function signInStatusCopy(
 export async function signOutCurrentDevice(client: MinteaClient): Promise<void> {
   const { error } = await client.auth.signOut({ scope: 'local' });
   if (error) throw new Error(error.message);
+}
+
+export const MIN_PASSWORD_LENGTH = 8;
+export const CONFIRMATION_RESEND_DELAY_MS = 60_000;
+export const AUTH_INTENT_TTL_MS = 60 * 60 * 1000;
+export const RECOVERY_INVITE_TTL_MS = 15 * 60 * 1000;
+
+export type AuthFlow = 'signup' | 'oauth' | 'recovery';
+
+export function authReturnFailureMessage(flow: AuthFlow | null): string {
+  return flow === 'oauth' ? 'You can return to sign in and try Google again.'
+    : 'This link has expired, was already used, or was opened on a different device.';
+}
+
+/** The reset screen can reuse a valid sign-in email without putting it in a URL. */
+export function passwordResetPrefill(email: string): string {
+  return validateAuthEmail(email) ? '' : email.trim();
+}
+
+export type PasswordResetCompletion = { userId: string; epoch: number; invite: string | null };
+
+export function completedPasswordReset(result: PasswordResetCompletion | null, userId: string | undefined, epoch: number, recovering: boolean) {
+  return result && result.userId === userId && result.epoch === epoch && !recovering ? result : null;
+}
+type Param = string | string[] | null | undefined;
+
+type AuthReturn = {
+  flow: AuthFlow | null;
+  attempt: string | null;
+  hasCode: boolean;
+  hasTokens: boolean;
+  hasError: boolean;
+};
+
+function firstParam(value: Param): string | null {
+  return (Array.isArray(value) ? value[0] : value) ?? null;
+}
+
+export function normalizeInviteToken(value: Param): string | null {
+  const token = firstParam(value);
+  return token && /^[a-f0-9]{64}$/i.test(token) ? token : null;
+}
+
+export function familyInviteFromFragment(fragment: Param): string | null {
+  return firstParam(fragment)?.match(/^#?token=([a-f0-9]{64})$/i)?.[1] ?? null;
+}
+
+export function familyInviteDestination<Path extends '/family/accept' | '/(auth)/sign-in' | '/(auth)/verify-mfa'>(
+  pathname: Path, invite: string | null, web: boolean,
+) {
+  if (web && invite) return `${pathname}#token=${invite}` as const;
+  if (pathname === '/family/accept') return { pathname, params: invite ? { token: invite } : {} };
+  return { pathname, params: invite ? { invite } : {} };
+}
+
+export function productionFamilyInviteUrl(token: string, supabaseUrl: string | undefined): string | null {
+  const backend = `https://${productionSupabase.projectRef}.supabase.co`;
+  const invite = normalizeInviteToken(token);
+  if (!invite || (supabaseUrl !== backend && supabaseUrl !== `${backend}/`)) return null;
+  // The browser can read the invitation without including it in HTTP request URLs.
+  return `https://mintea-seven.vercel.app/family/accept#token=${invite}`;
+}
+
+const accountDestinations = {
+  '/review': { href: '/review', label: 'Weekly review' },
+  '/notifications': { href: '/(tabs)/notifications', label: 'Notifications' },
+  '/dashboard': { href: '/(tabs)/dashboard', label: 'Overview' },
+  '/accounts': { href: '/(tabs)/accounts', label: 'Accounts' },
+  '/transactions': { href: '/(tabs)/transactions', label: 'Transactions' },
+  '/budget': { href: '/(tabs)/budget', label: 'Budget' },
+  '/bills': { href: '/(tabs)/bills', label: 'Bills' },
+  '/plan': { href: '/(tabs)/plan', label: 'Plan' },
+  '/reports': { href: '/(tabs)/reports', label: 'Reports' },
+  '/more': { href: '/(tabs)/more', label: 'More' },
+  '/settings': { href: '/(tabs)/settings', label: 'Settings' },
+  '/holdings': { href: '/holdings', label: 'Investments' },
+  '/family': { href: '/family', label: 'Family' },
+} as const;
+
+type AccountPath = keyof typeof accountDestinations;
+
+export function accountReturnPath(pathname: string): AccountPath | null {
+  const path = pathname.replace(/\/$/, '');
+  if (path === '/billing') return '/bills';
+  return Object.hasOwn(accountDestinations, path) ? path as AccountPath : null;
+}
+
+export function nativeAccountReturnPath(url: string | null): AccountPath | null {
+  const match = url?.match(/^mintea:\/\/\/?([a-z-]+)\/?(?:[?#].*)?$/);
+  return match ? accountReturnPath(`/${match[1]}`) : null;
+}
+
+export function signedInDestination(invite: Param, destination: AccountPath | null = null, web = false) {
+  const token = normalizeInviteToken(invite);
+  const path = destination && accountReturnPath(destination);
+  return token
+    ? familyInviteDestination('/family/accept', token, web)
+    : path ? accountDestinations[path].href : accountDestinations['/dashboard'].href;
+}
+
+export function signInDestinationHint(destination: AccountPath | null) {
+  const path = destination && accountReturnPath(destination);
+  return path && path !== '/dashboard' ? `Sign in to open ${accountDestinations[path].label}.` : undefined;
+}
+
+export function createAuthTask(now = Date.now, initialWebPath: AccountPath | null = null) {
+  let userId: string | null = null;
+  let epoch = 0;
+  let blocked = false;
+  let pending: { path: AccountPath; expiresAt: number } | null = null;
+  let receivedNativeDestination = false;
+
+  function remember(path: AccountPath) {
+    pending = { path, expiresAt: now() + AUTH_INTENT_TTL_MS };
+  }
+
+  // A protected tab's navigator may not have mounted when its layout
+  // redirects to sign-in. Only an allowlisted page survives that transition.
+  const initial = initialWebPath && accountReturnPath(initialWebPath);
+  if (initial) remember(initial);
+
+  function abandon() {
+    pending = null;
+    epoch++;
+  }
+
+  function suppress() {
+    abandon();
+    // The old protected screen may still be focused while sign-out commits.
+    blocked = true;
+  }
+
+  function peek() {
+    return pending && pending.expiresAt > now() ? pending.path : null;
+  }
+
+  return {
+    setUser(next: string | null) {
+      const changed = Boolean(userId && userId !== next);
+      if (changed) suppress();
+      userId = next;
+      return changed;
+    },
+    rememberGuarded(pathname: string) {
+      const path = accountReturnPath(pathname);
+      if (!blocked && path) remember(path);
+    },
+    receiveNative(url: string | null, initial = false) {
+      const path = nativeAccountReturnPath(url);
+      if (!path || (initial && receivedNativeDestination)) return;
+      receivedNativeDestination = true;
+      if (initial || !userId) {
+        blocked = false;
+        remember(path);
+      }
+    },
+    arrived(pathname: string) {
+      if (pending?.path === accountReturnPath(pathname)) abandon();
+    },
+    getEpoch: () => epoch,
+    restore(path: AccountPath | null, expectedUser: string | null, expectedEpoch: number) {
+      if (blocked || expectedEpoch !== epoch || (userId && userId !== expectedUser)) return false;
+      if (path) remember(path);
+      else pending = null;
+      return true;
+    },
+    peek,
+    peekForExternalFlow: () => userId ? null : peek(),
+    isUser: (expectedUser: string) => expectedUser === userId,
+    abandon,
+    suppress,
+    take(expectedUser: string) {
+      if (expectedUser !== userId) return null;
+      const path = peek();
+      abandon();
+      blocked = false;
+      return path;
+    },
+  };
+}
+
+export function authReturnPath(flow: AuthFlow, attempt?: string): string {
+  const params = new URLSearchParams({ flow });
+  if (attempt) params.set('attempt', attempt);
+  const path = flow === 'recovery' ? '/reset-password' : '/auth/callback';
+  return `${path}?${params}`;
+}
+
+const authResponseParameters = [
+  'code',
+  'error',
+  'error_code',
+  'error_description',
+  'access_token',
+  'refresh_token',
+  'provider_token',
+  'provider_refresh_token',
+  'expires_in',
+  'expires_at',
+  'token_type',
+  'type',
+];
+
+/** Callback metadata only. Supabase handles the credentials and code verifier. */
+export function readAuthReturn(href: string): AuthReturn {
+  const url = new URL(href);
+  const host = url.protocol === 'https:' || url.protocol === 'http:' ? '' : url.host;
+  const route = `${host}/${url.pathname}`.replace(/\/+/g, '/').replace(/^\/|\/$/g, '');
+  if (route !== '' && route !== 'auth/callback' && route !== 'reset-password') {
+    return { flow: null, attempt: null, hasCode: false, hasTokens: false, hasError: false };
+  }
+  const query = url.searchParams;
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  const has = (name: string) => query.has(name) || fragment.has(name);
+  const flowParam = query.get('flow');
+  const flow = route === 'reset-password' || query.get('type') === 'recovery' || fragment.get('type') === 'recovery'
+    ? 'recovery'
+    : route === 'auth/callback' && (flowParam === 'signup' || flowParam === 'oauth')
+      ? flowParam
+      : null;
+
+  return {
+    flow,
+    attempt: query.get('attempt'),
+    hasCode: has('code'),
+    hasTokens: has('access_token') && has('refresh_token'),
+    hasError: has('error') || has('error_code') || has('error_description'),
+  };
+}
+
+export function cleanAuthReturn(href: string): string {
+  const url = new URL(href);
+  for (const name of [...authResponseParameters, 'attempt']) {
+    url.searchParams.delete(name);
+  }
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  if (authResponseParameters.some((name) => fragment.has(name))) url.hash = '';
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+export function hasCompletedAuthReturn(before: AuthReturn, after: AuthReturn): boolean {
+  // On web the SDK removes a successfully exchanged code, but leaves it in
+  // place when it cannot exchange it or the PKCE verifier is missing.
+  return !before.hasError && !after.hasError && (
+    (before.hasCode && !after.hasCode) ||
+    (before.hasTokens && !after.hasTokens)
+  );
+}
+
+export type AuthIntent = { flow: AuthFlow; attempt: string; invite: string; expiresAt: number };
+
+export type AuthTaskIntent = { flow: AuthFlow; attempt: string; path: AccountPath; expiresAt: number };
+
+export function readAuthTaskIntent(
+  serialized: string | null,
+  { flow, attempt }: Pick<AuthReturn, 'flow' | 'attempt'>,
+  now: number,
+): AccountPath | null {
+  if (!serialized || !flow || !attempt) return null;
+  try {
+    const stored: Partial<AuthTaskIntent> | null = JSON.parse(serialized);
+    if (stored?.flow === flow && stored.attempt === attempt &&
+        typeof stored.expiresAt === 'number' && stored.expiresAt > now &&
+        typeof stored.path === 'string') return accountReturnPath(stored.path);
+  } catch {
+    // An inaccessible or malformed record cannot prevent authentication.
+  }
+  return null;
+}
+
+export function readAuthIntent(
+  serialized: string | null,
+  { flow, attempt }: Pick<AuthReturn, 'flow' | 'attempt'>,
+  now: number,
+): string | null {
+  if (!serialized || !flow || !attempt) return null;
+  try {
+    const intent: Partial<AuthIntent> | null = JSON.parse(serialized);
+    if (
+      intent?.flow === flow &&
+      intent.attempt === attempt &&
+      typeof intent.expiresAt === 'number' &&
+      intent.expiresAt > now &&
+      typeof intent.invite === 'string'
+    ) {
+      return normalizeInviteToken(intent.invite);
+    }
+  } catch {
+    // Private browsing or corrupt local state must not block sign-in.
+  }
+  return null;
+}
+
+export function validateAuthEmail(email: string): string | undefined {
+  if (!email.trim()) return 'Enter your email address.';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    return 'Enter a valid email address.';
+  }
+}
+
+export function validateAuthPassword(password: string, isNew: boolean): string | undefined {
+  if (!password) return 'Enter your password.';
+  if (isNew && password.length < MIN_PASSWORD_LENGTH) {
+    return `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
+  }
 }

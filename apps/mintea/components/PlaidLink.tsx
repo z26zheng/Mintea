@@ -1,13 +1,17 @@
-import { useEffect } from 'react';
-import { Text, View } from 'react-native';
-import {
-  createPlaidLinkSession,
-  type LinkExit,
-  type LinkSuccess,
-} from 'react-native-plaid-link-sdk';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useNavigation } from 'expo-router';
+import { AppState, Text, View } from 'react-native';
+import PlaidSdk from 'react-native-plaid-link-sdk';
 
 import { usePlaidConnect } from '../lib/usePlaidConnect';
+import { useAccountAccess } from '../lib/accountAccessBoundary';
+import { useAuth } from '../lib/auth';
+import { useDeviceLock } from '../lib/deviceLock';
+import { deviceLockCoversSession } from '../lib/deviceLockState';
+import { createNativePlaidLauncher, PLAID_RESTART_REQUIRED } from '../lib/nativePlaidLink';
 import { Button } from './ui';
+
+const plaid = createNativePlaidLauncher(PlaidSdk, AppState);
 
 /**
  * Native implementation — iOS and Android. Metro loads `PlaidLink.web.tsx`
@@ -33,41 +37,62 @@ export function LinkAccountButton({
   disabled?: boolean;
   onLinked?: () => void;
 }) {
-  const { linkToken, error, isBusy, begin, complete, reset } = usePlaidConnect();
+  const { client, session } = useAuth();
+  const navigation = useNavigation();
+  const lock = useDeviceLock();
+  const access = useAccountAccess();
+  const monitor = access?.monitor;
+  const accessRevision = access?.revision;
+  useEffect(() => plaid.resume(), [access, lock]);
+  const { error, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect();
+  const phase = useSyncExternalStore(plaid.subscribe, plaid.getSnapshot, plaid.getSnapshot);
+  const [showRecovery, setShowRecovery] = useState(false);
 
-  useEffect(() => {
-    if (!linkToken) return;
-
-    // Guards against opening Link twice if the effect re-runs after the token
-    // arrives but before the session finishes presenting.
-    let cancelled = false;
-
-    createPlaidLinkSession({
-      token: linkToken,
-      onSuccess: async (success: LinkSuccess) => {
-        const result = await complete(success.publicToken, phoneNumber);
-        if (result) onLinked?.();
-      },
-      onExit: (exit: LinkExit) => {
-        if (exit.error) {
-          console.warn('Plaid Link exited with an error', exit.error);
-        }
-        reset();
-      },
-      onEvent: () => {},
-    })
-      .then((session) => {
-        if (!cancelled) return session.open();
-      })
-      .catch((caught) => {
-        console.warn('Could not open Plaid Link', caught);
-        reset();
-      });
-
-    return () => {
-      cancelled = true;
+  function start() {
+    const userId = session?.user.id;
+    if (disabled || isBusy || !userId || !monitor || !lock) return;
+    setShowRecovery(true);
+    if (phase !== 'idle') return;
+    const options = { itemId, phoneNumber };
+    const { getSnapshot: getLock } = lock;
+    let signedOut = false;
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, next) => {
+      if (event === 'SIGNED_OUT' || next?.user.id !== userId) signedOut = true;
+    });
+    async function authorize() {
+      if (signedOut) throw new Error('Your sign-in changed. Start a new bank connection.');
+      const token = await readActiveToken(true);
+      if (signedOut) throw new Error('Your sign-in changed. Start a new bank connection.');
+      return token;
+    }
+    const presentation = () => {
+      const current = monitor.getSnapshot();
+      if (signedOut || !navigation.isFocused() || current.revision !== accessRevision) return 'cancel';
+      if (current.status !== 'ready' || deviceLockCoversSession(getLock(), userId)) return 'wait';
+      return 'ready';
     };
-  }, [linkToken, complete, reset, onLinked, phoneNumber]);
+    const started = plaid.start({
+      requestToken: () => begin(options, authorize),
+      presentation: async () => {
+        const state = presentation();
+        if (state !== 'ready') return state;
+        await readActiveToken(false);
+        return presentation();
+      },
+      complete: async (publicToken) => {
+        if (signedOut) {
+          reset();
+          return;
+        }
+        const result = await complete(publicToken, options, authorize);
+        if (result && !signedOut) onLinked?.();
+      },
+      reset,
+      fail: failToOpen,
+      settled: () => { subscription.unsubscribe(); setShowRecovery(false); },
+    });
+    if (!started) subscription.unsubscribe();
+  }
 
   return (
     <View>
@@ -76,10 +101,19 @@ export function LinkAccountButton({
         variant={variant}
         loading={isBusy}
         disabled={disabled}
-        onPress={() => begin({ itemId, phoneNumber })}
+        onPress={start}
       />
+      {showRecovery && (phase === 'preparing' || phase === 'open') ? (
+        <Button label="Cancel bank connection attempt" variant="ghost" onPress={() => { setShowRecovery(false); plaid.cancel(); }} />
+      ) : null}
+      {phase === 'restart' && showRecovery && !error ? (
+        <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{PLAID_RESTART_REQUIRED}</Text>
+      ) : null}
       {error ? (
-        <Text className="text-sm text-negative mt-2 text-center">{error}</Text>
+        <Text accessibilityLiveRegion="polite" className="mt-2 text-center text-sm text-negative">{error}</Text>
+      ) : null}
+      {itemId && notice ? (
+        <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-700 dark:text-ink-200">{notice.message}</Text>
       ) : null}
     </View>
   );

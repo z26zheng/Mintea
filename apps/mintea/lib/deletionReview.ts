@@ -1,0 +1,26 @@
+import type { DeleteAccountPreview } from '@mintea/core';
+
+export const deletionBlocked = {
+  'last-owner': 'Make another family member an owner before you delete this account.',
+  'shared-owned-history': 'You own shared account history. Resolve ownership of those accounts before deleting your sign-in.',
+  'another-deletion': 'Someone in your household is already deleting their account. Try again when they finish.',
+  'inconsistent-ownership': 'Mintea couldn’t confirm which records belong to you. Deletion is paused to protect the household.',
+} satisfies Record<NonNullable<DeleteAccountPreview['blockedReason']>, string>;
+
+export function canConfirmDeletion(
+  preview: DeleteAccountPreview | undefined,
+  confirmation: string,
+  resumeOnly = false,
+) {
+  return confirmation === 'DELETE' && preview?.blockedReason === null
+    && (!resumeOnly || preview.inProgress === true)
+    && (preview.outcome === 'left-household' || preview.outcome === 'household-deleted')
+    && Number.isSafeInteger(preview.ownedAccounts) && preview.ownedAccounts >= 0
+    && Number.isSafeInteger(preview.connections) && preview.connections >= 0;
+}
+
+export function deletionScopeMatches(reviewed: DeleteAccountPreview, fresh: DeleteAccountPreview) {
+  return fresh.outcome === reviewed.outcome && fresh.connections === reviewed.connections
+    && fresh.ownedAccounts === reviewed.ownedAccounts && fresh.inProgress === reviewed.inProgress
+    && fresh.blockedReason === null;
+}

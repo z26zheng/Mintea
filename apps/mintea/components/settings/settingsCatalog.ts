@@ -1,0 +1,138 @@
+import type { ComponentProps } from 'react';
+import type { Ionicons } from '@expo/vector-icons';
+import type { Href } from 'expo-router';
+import type { SettingsDrafts } from './settingsDrafts';
+
+export const settingsSections = [
+  { key: 'profile', title: 'Profile', description: 'Name, appearance and family', icon: 'person-outline' },
+  { key: 'banks', title: 'Banks', description: 'Connections and sync', icon: 'business-outline' },
+  { key: 'tools', title: 'Tools', description: 'Categories, rules and files', icon: 'options-outline' },
+  { key: 'access', title: 'Access', description: 'Security and sign-out', icon: 'shield-checkmark-outline' },
+] as const;
+
+export type SettingsSection = typeof settingsSections[number]['key'];
+
+export const settingsTopics = {
+  name: { label: 'Display name', detail: 'Choose the name your family sees.', section: 'profile', icon: 'person-outline', keywords: 'edit profile identity' },
+  timezone: { label: 'Reporting time zone', detail: 'Set the reporting day for your household.', section: 'profile', icon: 'time-outline', keywords: 'timezone calendar day city location' },
+  appearance: { label: 'Appearance', detail: 'Choose a theme for this device.', section: 'profile', icon: 'contrast-outline', keywords: 'theme dark light mode system display' },
+  connect: { label: 'Connect a bank', detail: 'Link through Plaid.', section: 'banks', icon: 'add-circle-outline', keywords: 'add link plaid institution account different phone' },
+  connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
+  device: { label: 'Device app lock', detail: 'Use your device biometrics or passcode.', section: 'access', icon: 'lock-closed-outline', keywords: 'screen privacy face id touch fingerprint biometrics', nativeOnly: true },
+  session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline', keywords: 'logout log off signout change accounts' },
+} as const satisfies Record<string, {
+  label: string;
+  detail: string;
+  section: SettingsSection;
+  icon: ComponentProps<typeof Ionicons>['name'];
+  keywords: string;
+  nativeOnly?: boolean;
+}>;
+
+export type SettingsTopic = keyof typeof settingsTopics;
+export type SettingsDestination = {
+  id: string;
+  label: string;
+  detail: string;
+  path: Href;
+  icon: ComponentProps<typeof Ionicons>['name'];
+  keywords: string;
+};
+
+export const familyLinks = [
+  { id: 'family', label: 'Family sharing', detail: 'Invite members and choose which accounts to share.', path: '/family', icon: 'people-outline', keywords: 'household partner invite account visibility permissions' },
+  { id: 'notifications', label: 'Notifications', detail: 'Review alerts and choose how you hear from Mintea.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'alerts emails reminders inbox' },
+] as const satisfies readonly SettingsDestination[];
+export const organizeLinks = [
+  { id: 'categories', label: 'Categories', detail: 'Group income, expenses and transfers.', path: '/categories', icon: 'shapes-outline', keywords: 'category groups uncategorized' },
+  { id: 'tags', label: 'Tags', detail: 'Follow a project or trip across categories.', path: '/tags', icon: 'pricetags-outline', keywords: 'labels organize' },
+  { id: 'rules', label: 'Rules', detail: 'Assign a merchant, category or tag to matching entries.', path: '/rules', icon: 'git-branch-outline', keywords: 'automation merchant automatic categorization tags' },
+] as const satisfies readonly SettingsDestination[];
+const exportLink = {
+  id: 'export', label: 'Export data', detail: 'Save a copy of your accounts or transactions.',
+  path: '/export', icon: 'download-outline', keywords: 'download csv json backup archive copy your',
+} as const satisfies SettingsDestination;
+export const dataLinks = [
+  { id: 'holdings', label: 'Investment holdings', detail: 'Track quantities, prices and cost basis.', path: '/holdings', icon: 'bar-chart-outline', keywords: 'portfolio investing positions stocks returns performance time weighted dietz external cash flows' },
+  { id: 'duplicates', label: 'Review duplicate accounts', detail: 'Compare possible matches and review merge history.', path: '/account/duplicates', icon: 'copy-outline', keywords: 'merge history duplicate' },
+  { id: 'import', label: 'Import transactions', detail: 'Preview a statement and review possible duplicates.', path: '/import', icon: 'cloud-upload-outline', keywords: 'csv upload statement file' },
+  exportLink,
+] as const satisfies readonly SettingsDestination[];
+
+export const securityLinks = [
+  { id: 'mfa', label: 'Two-factor sign-in', detail: 'Manage authenticator apps and backup access.', path: '/security/mfa', icon: 'key-outline', keywords: 'security 2fa mfa authentication authenticator login' },
+  { id: 'privacy', label: 'Privacy and data', detail: 'See what’s stored and who can see it.', path: '/privacy', icon: 'lock-closed-outline', keywords: 'family sharing permissions retention storage controls' },
+  { id: 'help', label: 'Help', detail: 'Find answers about accounts, totals and sign-in.', path: '/help', icon: 'help-circle-outline', keywords: 'support questions guide troubleshooting faq' },
+] as const satisfies readonly SettingsDestination[];
+export const exitLinks = [
+  { ...exportLink, label: 'Export your data', detail: 'Download accounts and activity before you leave.' },
+  { id: 'delete', label: 'Review account deletion', detail: 'See which records and connections will be removed before you confirm.', path: '/security/delete-account', icon: 'trash-outline', keywords: 'delete close remove permanently erase privacy' },
+] as const satisfies readonly SettingsDestination[];
+
+export type SettingsResult = {
+  id: string;
+  label: string;
+  detail: string;
+  section: SettingsSection;
+  keywords: string;
+  icon: SettingsDestination['icon'];
+  nativeOnly?: boolean;
+} & ({ topic: SettingsTopic } | { path: Href });
+
+const destinations = (section: SettingsSection, links: readonly SettingsDestination[]): SettingsResult[] =>
+  links.map(({ id, icon, keywords, label, detail, path }) => ({ id, icon, keywords, label, detail, path, section }));
+
+const searchIndex: SettingsResult[] = [
+  ...(Object.keys(settingsTopics) as SettingsTopic[]).map((topic) => ({
+    ...settingsTopics[topic], id: topic, topic,
+  })),
+  ...destinations('profile', familyLinks),
+  ...destinations('tools', [...organizeLinks, ...dataLinks]),
+  ...destinations('access', [...securityLinks, exitLinks[1]]),
+];
+
+const normalize = (text: string) => text.toLowerCase().normalize('NFKD')
+  .replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Search and navigation only need the destination. Keep draft content, identifiers
+// and previous values out of labels, live regions, search strings and routes.
+export function draftDestinations(drafts: SettingsDrafts) {
+  const results: SettingsResult[] = [];
+  const phones = Object.keys(drafts.bankPhones).length;
+  function add(topic: 'name' | 'timezone' | 'connections', detail: string) {
+    results.push({ ...settingsTopics[topic], id: topic, topic, detail });
+  }
+  if (drafts.name) add('name', 'Review your unsaved name.');
+  if (drafts.timezone) add('timezone', 'Review the unsaved time zone.');
+  if (phones) add('connections', phones === 1 ? 'Review one phone draft.' : `Review ${phones} phone drafts.`);
+  return results;
+}
+
+export function searchSettings(query: string, native: boolean, drafts?: SettingsDrafts): SettingsResult[] {
+  const text = normalize(query);
+  if (!text) return [];
+  if (drafts && /^(?:unsaved(?: drafts?)?|drafts?)$/.test(text)) return draftDestinations(drafts);
+  const words = text.split(' ');
+  return searchIndex.flatMap((entry) => {
+    if (entry.nativeOnly && !native) return [];
+    const title = normalize(entry.label);
+    const titleWords = title.split(' ');
+    const matches = (terms: string[]) => words.every((word) => terms.some((term) => term.startsWith(word)));
+    if (!matches([...titleWords, ...normalize(entry.keywords).split(' ')])) return [];
+    const rank = title === text ? 0 : title.startsWith(text) ? 1 : matches(titleWords) ? 2 : 3;
+    return [{ entry, rank }];
+  }).sort((a, b) => a.rank - b.rank).map(({ entry }) => entry);
+}
+
+export function resolveSettingsSection(value: string | string[] | undefined) {
+  return settingsSections.find(({ key }) => key === value) ?? settingsSections[0];
+}
+
+/** Only expand a known, platform-appropriate control inside the requested section. */
+export function resolveSettingsTask(section: SettingsSection, task: unknown, native: boolean): SettingsTopic | null {
+  if (typeof task !== 'string' || !Object.hasOwn(settingsTopics, task)) return null;
+  const key = task as SettingsTopic;
+  const entry = settingsTopics[key];
+  if (entry.section !== section || ('nativeOnly' in entry && !native)) return null;
+  return key;
+}

@@ -4,7 +4,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { colorScheme, useColorScheme } from 'nativewind';
 import {
   findDuplicateAccountCandidates,
-  type AccountMergePreviewRow,
+  type AccountMergeReview,
   type AccountWithInstitution,
   type TransactionRow,
   type TransferCandidateRow,
@@ -77,13 +77,20 @@ const duplicateCandidate = findDuplicateAccountCandidates([
   secondAccount,
 ])[0]!;
 
-const mergePreview: AccountMergePreviewRow = {
+const mergePreview: AccountMergeReview = {
   source_transaction_count: 186,
   overlapping_transaction_count: 172,
   transaction_count_to_move: 14,
   source_balance_count: 94,
   balance_dates_to_copy: 8,
   source_item_will_be_empty: true,
+  revision: 'fixture',
+  receipts_to_move: 2,
+  transfers_to_unlink: 1,
+  source_rules: 1,
+  source_bills: 0,
+  source_savings_links: 0,
+  source_alerts: 0,
 };
 
 const baseTransaction: TransactionRow = {
@@ -105,6 +112,8 @@ const baseTransaction: TransactionRow = {
   needs_review: false,
   date_overridden: false,
   amount_overridden: false,
+  category_overridden: false,
+  review_overridden: false,
   merchant_overridden: false,
   deleted_at: null,
   parent_id: null,
@@ -141,7 +150,7 @@ const pairedTransaction: TransactionRow = {
 function DataTrustFixture() {
   const { colorScheme: activeColorScheme } = useColorScheme();
   const [keepId, setKeepId] = useState(duplicateCandidate.recommendedKeepId);
-  const [preview, setPreview] = useState<AccountMergePreviewRow | null>(null);
+  const [preview, setPreview] = useState<AccountMergeReview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [merging, setMerging] = useState(false);
   const [mergeState, setMergeState] = useState<
@@ -239,7 +248,7 @@ function DataTrustFixture() {
         ) : mergeState === 'empty' ? (
           <Card>
             <EmptyState
-              icon="✓"
+              icon="checkmark-circle-outline"
               title="No likely duplicates"
               message="Your active linked accounts do not share the strong identity signals Mintea requires before suggesting a merge."
             />
@@ -269,6 +278,7 @@ function DataTrustFixture() {
               setPreview(null);
               setDuplicateError(null);
             }}
+            onBackup={() => setPreview(null)}
             onMerge={() => {
               setMerging(true);
               setTimeout(() => {

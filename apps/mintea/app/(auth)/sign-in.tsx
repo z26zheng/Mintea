@@ -1,275 +1,328 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Platform, Text, TextInput, View } from 'react-native';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+
+import { AuthActionError, useAuth } from '../../lib/auth';
 import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from 'react-native';
-import {
-  Redirect,
-  useLocalSearchParams,
-  useRouter,
-  type Href,
-} from 'expo-router';
+  MIN_PASSWORD_LENGTH,
+  familyInviteDestination,
+  familyInviteFromFragment,
+  normalizeAuthMode,
+  normalizeInviteToken,
+  normalizeSignInStatus,
+  passwordResetPrefill,
+  signInDestinationHint,
+  signInStatusCopy,
+  validateAuthEmail,
+  validateAuthPassword,
+  type AuthMode,
+} from '../../lib/authFlow';
+import { AuthButton, AuthDivider, AuthFrame, AuthNotice, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
+import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
+import { AuthPasswordField } from '../../components/auth/AuthPasswordField';
+import { FinishSignIn } from '../../components/auth/FinishSignIn';
+import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
+import { Field, Loading } from '../../components/ui';
 
-import { useAuth } from '../../lib/auth';
-import { normalizeSignInStatus, signInStatusCopy } from '../../lib/authFlow';
-import { MinteaLockup } from '../../components/BrandMark';
-import { Button, Field, Screen, Title } from '../../components/ui';
-
-type Mode = 'sign-in' | 'sign-up';
-
-const MIN_PASSWORD_LENGTH = 8;
+type Action = 'password' | 'google' | 'resend';
 
 export default function SignIn() {
-  const { session, signIn, signUp, signInWithGoogle, linkError, clearLinkError } =
-    useAuth();
+  const {
+    session, isLoading, isRecoveringPassword, mfaStatus, signIn, signUp,
+    resendConfirmation, signInWithGoogle, linkError, clearLinkError, resumedInvite, resumeInvite, authTask, setPasswordResetDraft,
+  } = useAuth();
   const router = useRouter();
-  const { mode: requestedMode, status: requestedStatus, invite: requestedInvite } =
-    useLocalSearchParams<{
-      mode?: string | string[];
-      status?: string | string[];
-      invite?: string | string[];
-    }>();
-  const inviteToken = Array.isArray(requestedInvite)
-    ? requestedInvite[0] ?? ""
-    : requestedInvite ?? "";
-  const startsInSignUpMode = Array.isArray(requestedMode)
-    ? requestedMode[0] === 'sign-up'
-    : requestedMode === 'sign-up';
-  const status = normalizeSignInStatus(requestedStatus);
-  const statusCopy = signInStatusCopy(status);
-
-  const [mode, setMode] = useState<Mode>(
-    startsInSignUpMode ? 'sign-up' : 'sign-in',
-  );
+  const params = useLocalSearchParams<{
+    mode?: string | string[];
+    status?: string | string[];
+    invite?: string | string[];
+    '#'?: string;
+    resume?: string;
+  }>();
+  const invite = familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite) ??
+    (params.resume === 'family' ? resumedInvite : null);
+  const mode = normalizeAuthMode(params.mode);
+  const isSignUp = mode === 'sign-up';
+  const statusKey = normalizeSignInStatus(params.status);
+  const status = isSignUp ? null : signInStatusCopy(statusKey);
+  const emailInput = useRef<TextInput>(null);
+  const passwordInput = useRef<TextInput>(null);
+  const activeAction = useRef<Action | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [emailTouched, setEmailTouched] = useState(false);
+  const [passwordTouched, setPasswordTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(statusCopy?.notice ?? null);
-  const [busy, setBusy] = useState(false);
+  const [googleError, setGoogleError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(status?.notice ?? null);
+  const [busy, setBusy] = useState<Action | null>(null);
+  const [confirmation, setConfirmation] = useState<{ email: string; sent: boolean } | null>(null);
+  const cooldown = useEmailCooldown();
 
-  if (session) {
-    return inviteToken ? (
-      <Redirect
-        href={
-          {
-            pathname: "/family/accept",
-            params: { token: inviteToken },
-          } as unknown as Href
-        }
-      />
-    ) : (
-      <Redirect href="/(tabs)/dashboard" />
-    );
+  function clearPassword() {
+    setPassword('');
+    setPasswordTouched(false);
   }
 
-  const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  useClearOnLeave(clearPassword);
 
-  const submit = async () => {
+  useLayoutEffect(() => {
+    setPassword('');
+    setPasswordTouched(false);
+    setConfirmation(null);
+    setEmailTouched(false);
+    setError(null);
+    setGoogleError(null);
+    setNotice(status?.notice ?? null);
+  }, [mode, status?.notice]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    // The browser can restore this page with its React state intact if the
+    // user navigates back from the Google account picker.
+    const restore = () => {
+      if (activeAction.current === 'google') {
+        activeAction.current = null;
+        setBusy(null);
+      }
+    };
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
+
+  if (isLoading || mfaStatus === 'checking') return <Loading label="Opening Mintea…" />;
+  if (session && mfaStatus !== 'ready') {
+    return <Redirect href={familyInviteDestination('/(auth)/verify-mfa', invite, Platform.OS === 'web')} />;
+  }
+  if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
+  if (session) return <FinishSignIn invite={invite} />;
+
+  const emailError = emailTouched ? validateAuthEmail(email) : undefined;
+  const passwordError = passwordTouched ? validateAuthPassword(password, isSignUp) : undefined;
+
+  function start(action: Action): boolean {
+    if (activeAction.current) return false;
+    activeAction.current = action;
+    setBusy(action);
+    setError(null);
+    setGoogleError(null);
+    setNotice(null);
+    clearLinkError();
+    return true;
+  }
+
+  function finish() {
+    activeAction.current = null;
+    setBusy(null);
+  }
+
+  function showConfirmation(sent: boolean) {
+    setConfirmation({ email: email.trim(), sent });
+    clearPassword();
+    if (sent) cooldown.start();
+  }
+
+  function openForm(nextMode: AuthMode) {
+    if (activeAction.current) return;
+    if (nextMode !== mode) router.setParams({ mode: nextMode, status: undefined });
+    setConfirmation(null);
+    cooldown.clear();
+    clearPassword();
+    setEmailTouched(false);
     setError(null);
     setNotice(null);
     clearLinkError();
+  }
 
-    if (!looksLikeEmail) {
-      setError('Enter a valid email address.');
+  async function submit() {
+    if (activeAction.current) return;
+    setEmailTouched(true);
+    setPasswordTouched(true);
+    if (validateAuthEmail(email)) {
+      emailInput.current?.focus();
       return;
     }
-
-    if (password.length === 0) {
-      setError('Enter your password.');
+    if (validateAuthPassword(password, isSignUp)) {
+      passwordInput.current?.focus();
       return;
     }
-
-    if (mode === 'sign-up' && password.length < MIN_PASSWORD_LENGTH) {
-      setError(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
-      return;
-    }
-
-    setBusy(true);
+    if (!start('password')) return;
+    dismissNativeAuthKeyboard();
 
     try {
-      if (mode === 'sign-in') {
-        await signIn(email, password);
-        // The auth listener flips `session`, and the redirect above takes over.
+      if (isSignUp) {
+        const result = await signUp(email, password, invite);
+        if (result.status === 'confirmation-required') showConfirmation(true);
+        else clearPassword();
       } else {
-        const result = await signUp(email, password);
-
-        if (result.status === 'confirmation-required') {
-          setNotice(
-            `We sent a confirmation link to ${email.trim()}. Click it, then sign in.`,
-          );
-          setMode('sign-in');
-          setPassword('');
-        }
+        await signIn(email, password);
+        clearPassword();
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Something went wrong.');
+      if (caught instanceof AuthActionError && caught.needsConfirmation) showConfirmation(false);
+      else setError(caught instanceof Error ? caught.message : 'Could not continue. Try again.');
     } finally {
-      setBusy(false);
+      finish();
     }
-  };
+  }
 
-  const switchMode = () => {
-    setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in');
-    setError(null);
-    setNotice(null);
-  };
+  async function resend() {
+    if (!confirmation || !cooldown.canResend() || !start('resend')) return;
+    try {
+      await resendConfirmation(confirmation.email, invite);
+      setConfirmation({ ...confirmation, sent: true });
+      cooldown.start();
+      setNotice('If your address still needs confirmation, a new link is on its way.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not send the email. Try again.');
+    } finally {
+      finish();
+    }
+  }
+
+  async function continueWithGoogle() {
+    if (!start('google')) return;
+    clearPassword();
+    try {
+      await signInWithGoogle(invite);
+    } catch (caught) {
+      setGoogleError(caught instanceof AuthActionError ? caught.message : 'Could not open Google sign-in. Try again.');
+      finish();
+    }
+  }
+
+  if (confirmation) {
+    return (
+      <AuthFrame title={confirmation.sent ? 'Check your inbox' : 'Confirm your email'} glyph="mail-outline">
+        <Text className="text-base leading-6 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
+          {confirmation.sent ? 'Open the confirmation link for ' : 'Confirm the address '}
+          <Text className="font-semibold text-ink-950 dark:text-ink-50">{confirmation.email}</Text>
+          {confirmation.sent ? ` ${Platform.OS === 'web' ? 'in this browser' : 'on this device'}.` : ' to sign in.'}
+        </Text>
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          {confirmation.sent ? 'Check your spam folder if the email doesn’t appear.' : 'You can request a new confirmation link below.'}
+        </Text>
+        {error ? <AuthNotice error>{error}</AuthNotice> : null}
+        {notice ? <AuthNotice>{notice}</AuthNotice> : null}
+        <AuthButton
+          label={cooldown.seconds > 0 ? `Resend in ${cooldown.seconds}s` : confirmation.sent ? 'Resend confirmation email' : 'Send confirmation email'}
+          onPress={resend}
+          loading={busy === 'resend'}
+          disabled={cooldown.seconds > 0}
+        />
+        <View className="flex-row flex-wrap justify-between gap-x-2">
+          <AuthTextButton label="Change email" onPress={() => openForm(mode)} disabled={Boolean(busy)} />
+          <AuthTextButton label="Back to sign in" onPress={() => openForm('sign-in')} disabled={Boolean(busy)} />
+        </View>
+      </AuthFrame>
+    );
+  }
+
+  const googleFirst = statusKey === 'switch-account' && !isSignUp;
+  const google = Platform.OS === 'web' ? (
+    <View className="gap-2">
+      {googleError ? <AuthNotice error>{googleError}</AuthNotice> : null}
+      <AuthButton label={status?.googleLabel ?? 'Continue with Google'} icon="logo-google" onPress={continueWithGoogle}
+        secondary loading={busy === 'google'} disabled={Boolean(busy && busy !== 'google')} />
+    </View>
+  ) : null;
 
   return (
-    <Screen>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        className="flex-1"
-      >
-        <ScrollView
-          contentContainerClassName="flex-grow justify-center px-6 py-10"
-          keyboardShouldPersistTaps="handled"
-        >
-          {/* Capped so the form doesn't stretch across a desktop window. */}
-          <View className="w-full max-w-sm self-center">
-            <View className="mb-10">
-              <MinteaLockup subtitle="A calmer view of your money" />
-            </View>
+    <AuthFrame
+      title={isSignUp ? 'Create your account' : 'Sign in to Mintea'}
+      description={invite ? 'Use the email address your family invitation was sent to.'
+        : status?.subtitle ?? (isSignUp ? undefined : signInDestinationHint(authTask.peek()))}
+    >
+      {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
+      {notice ? <AuthNotice>{notice}</AuthNotice> : null}
+      {googleFirst && google ? <>{google}<AuthDivider /></> : null}
+      <Field
+        ref={emailInput}
+        label="Email address"
+        value={email}
+        onChangeText={(value) => { setEmail(value); setError(null); }}
+        onBlur={() => { if (email) setEmailTouched(true); }}
+        autoCapitalize="none"
+        autoCorrect={false}
+        spellCheck={false}
+        autoComplete={isSignUp ? 'email' : 'username'}
+        textContentType={isSignUp ? 'emailAddress' : 'username'}
+        keyboardType="email-address"
+        editable={!busy}
+        {...authKeyboardSubmit}
+        onSubmitEditing={() => {
+          setEmailTouched(true);
+          if (!validateAuthEmail(email)) passwordInput.current?.focus();
+        }}
+        returnKeyType="next"
+        {...(emailError ? { error: emailError } : {})}
+      />
+      <AuthPasswordField
+        key={mode}
+        ref={passwordInput}
+        label={isSignUp ? 'Create password' : 'Password'}
+        value={password}
+        onChangeText={(value) => { setPassword(value); setError(null); }}
+        onBlur={() => { if (password) setPasswordTouched(true); }}
+        autoComplete={isSignUp ? 'new-password' : 'current-password'}
+        textContentType={isSignUp ? 'newPassword' : 'password'}
+        editable={!busy}
+        onSubmitEditing={submit}
+        returnKeyType="go"
+        error={passwordError}
+        {...(isSignUp ? { description: `At least ${MIN_PASSWORD_LENGTH} characters.` } : {})}
+      />
+      {error ? <AuthNotice error>{error}</AuthNotice> : null}
+      <AuthButton
+        label={isSignUp ? 'Create account' : 'Sign in'}
+        onPress={submit}
+        loading={busy === 'password'}
+        disabled={Boolean(busy && busy !== 'password')}
+      />
+      {!isSignUp ? (
+        <View className="items-center">
+          <AuthTextButton
+            label="Forgot your password?"
+            onPress={() => {
+              resumeInvite(invite);
+              setPasswordResetDraft(passwordResetPrefill(email));
+              router.push({
+                pathname: '/(auth)/forgot-password',
+                ...(invite ? { params: { resume: 'family' } } : {}),
+              });
+            }}
+            disabled={Boolean(busy)}
+          />
+        </View>
+      ) : null}
+      <View className="flex-row flex-wrap items-center justify-center">
+        <Text className="text-sm text-ink-600 dark:text-ink-300">
+          {isSignUp ? 'Already have an account?' : 'New to Mintea?'}
+        </Text>
+        <AuthTextButton
+          label={isSignUp ? 'Sign in' : 'Create an account'}
+          onPress={() => openForm(isSignUp ? 'sign-in' : 'sign-up')}
+          disabled={Boolean(busy)}
+        />
+      </View>
+      {!googleFirst && google ? <><AuthDivider />{google}</> : null}
 
-            <View className="mb-7">
-              <Title>
-                {mode === 'sign-in' ? 'Welcome back' : 'Create your account'}
-              </Title>
-              <Text className="text-base text-ink-500 dark:text-ink-400 mt-1.5">
-                {mode === 'sign-in'
-                  ? (statusCopy?.subtitle ??
-                    'Sign in to see where your money went.')
-                  : 'Track every account in one place.'}
-              </Text>
-            </View>
-
-            <Field
-              label="Email"
-              value={email}
-              onChangeText={setEmail}
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="email"
-              keyboardType="email-address"
-              textContentType="emailAddress"
-              placeholder="you@example.com"
-              className="mb-4"
-            />
-
-            <Field
-              label="Password"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              autoCapitalize="none"
-              autoComplete={
-                mode === 'sign-in' ? 'current-password' : 'new-password'
-              }
-              textContentType={mode === 'sign-in' ? 'password' : 'newPassword'}
-              placeholder="••••••••"
-              onSubmitEditing={submit}
-              returnKeyType="go"
-              error={error ?? undefined}
-            />
-
-            {mode === 'sign-up' ? (
-              <Text className="text-xs text-ink-400 dark:text-ink-500 mt-1.5">
-                At least {MIN_PASSWORD_LENGTH} characters.
-              </Text>
-            ) : null}
-
-            {/* A dead confirmation or reset link fails outside any form, so
-                say so here rather than leaving the user staring at a sign-in
-                screen wondering whether the tap registered. */}
-            {linkError ? (
-              <View className="mt-4 p-3 rounded-xl border border-negative/40 bg-negative/10">
-                <Text className="text-sm text-negative">{linkError}</Text>
-              </View>
-            ) : null}
-
-            {notice ? (
-              <View className="mt-4 p-3 rounded-xl bg-mint-50 dark:bg-mint-950 border border-mint-200 dark:border-mint-800">
-                <Text className="text-sm text-mint-800 dark:text-mint-200">
-                  {notice}
-                </Text>
-              </View>
-            ) : null}
-
-            <Button
-              label={mode === 'sign-in' ? 'Sign in' : 'Create account'}
-              onPress={submit}
-              loading={busy}
-              className="mt-6"
-            />
-
-            {/* Native needs an in-app browser session and a deep link back,
-                which is a dependency and a rebuild away; hidden rather than
-                offered and broken. */}
-            {Platform.OS === 'web' ? (
-              <>
-                <View className="my-5 flex-row items-center gap-3">
-                  <View className="h-px flex-1 bg-ink-200 dark:bg-ink-800" />
-                  <Text className="text-xs text-ink-400 dark:text-ink-500">or</Text>
-                  <View className="h-px flex-1 bg-ink-200 dark:bg-ink-800" />
-                </View>
-
-                <Button
-                  label={statusCopy?.googleLabel ?? 'Continue with Google'}
-                  variant="secondary"
-                  loading={busy}
-                  onPress={async () => {
-                    setError(null);
-                    setNotice(null);
-                    setBusy(true);
-                    try {
-                      // Resolves by navigating away, so `busy` is only ever
-                      // cleared on failure.
-                      await signInWithGoogle();
-                    } catch (caught) {
-                      setError(
-                        caught instanceof Error
-                          ? caught.message
-                          : 'Could not reach Google',
-                      );
-                      setBusy(false);
-                    }
-                  }}
-                />
-              </>
-            ) : null}
-
-            {mode === 'sign-in' ? (
-              <Pressable
-                onPress={() => router.push('/(auth)/forgot-password')}
-                accessibilityRole="link"
-                className="mt-4 self-center py-1"
-              >
-                <Text className="text-sm text-ink-500 dark:text-ink-400">
-                  Forgot your password?
-                </Text>
-              </Pressable>
-            ) : null}
-
-            <Pressable
-              onPress={switchMode}
-              className="mt-5 self-center py-1"
-              accessibilityRole="button"
-            >
-              <Text className="text-sm text-ink-500 dark:text-ink-400">
-                {mode === 'sign-in'
-                  ? "Don't have an account? "
-                  : 'Already have an account? '}
-                <Text className="font-semibold text-mint-600 dark:text-mint-400">
-                  {mode === 'sign-in' ? 'Sign up' : 'Sign in'}
-                </Text>
-              </Text>
-            </Pressable>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </Screen>
+      <View className="flex-row flex-wrap justify-center gap-x-3">
+        <AuthTextButton label="Help" disabled={Boolean(busy)} onPress={() => router.push('/help')} />
+        <AuthTextButton label="Privacy and data" disabled={Boolean(busy)} onPress={() => router.push('/privacy')} />
+      </View>
+      {Platform.OS !== 'web' && !invite && !linkError ? (
+        <View className="items-start gap-0.5 border-t border-ink-200 pt-2 dark:border-ink-800">
+          <AuthTextButton label="Explore a sample household" disabled={Boolean(busy)} onPress={() => {
+            if (activeAction.current) return;
+            dismissNativeAuthKeyboard();
+            // This is a detour from sign-in. Keep the existing protected destination
+            // in the auth task and pass only the form mode to the sample.
+            router.push({ pathname: '/preview', params: { from: mode } });
+          }} />
+          <Text className="px-2 text-sm leading-5 text-ink-600 dark:text-ink-300">Try Mintea with fictional data.</Text>
+        </View>
+      ) : null}
+    </AuthFrame>
   );
 }

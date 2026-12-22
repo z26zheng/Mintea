@@ -21,6 +21,7 @@ const merchant = (
 ): MerchantRow => ({
   id,
   household_id: householdId,
+  account_id: householdId,
   name,
   logo_url: logoUrl,
   default_category_id: null,
@@ -39,11 +40,18 @@ const merchants = [
 const initialRule: TransactionRuleRow = {
   id: '77777777-7777-4777-8777-777777777777',
   household_id: householdId,
+  account_id: householdId,
   name: 'Merchant: Blue Bottle Coffee and Category: Coffee Shops',
   match_description: 'BLUE BOTTLE COFFEE #1842',
   match_description_normalized: 'blue bottle coffee #1842',
+  match_direction: 'outflow',
+  match_min_cents: null,
+  match_max_cents: null,
+  match_currency: null,
   merchant_id: merchants[0]!.id,
   category_id: '88888888-8888-4888-8888-888888888888',
+  tag_id: null,
+  flag_for_review: false,
   enabled: true,
   historical_application_count: 8,
   last_applied_at: '2026-07-28T18:00:00.000Z',
@@ -62,6 +70,8 @@ function SmartTransactionsFixture() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [rule, setRule] = useState<TransactionRuleRow | null>(initialRule);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showConditions, setShowConditions] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busyRule, setBusyRule] = useState(false);
   const [automationError, setAutomationError] = useState<string | null>(null);
@@ -82,6 +92,7 @@ function SmartTransactionsFixture() {
     setSaved(false);
     setRule(initialRule);
     setConfirmingDelete(false);
+    setShowHistory(false);
     setBusyRule(false);
     setAutomationError(null);
   };
@@ -191,7 +202,7 @@ function SmartTransactionsFixture() {
 
         <TransactionAutomationCard
           matchDescription="BLUE BOTTLE COFFEE #1842"
-          matchCount={8}
+          accountName="Everyday Checking"
           enabled={automationEnabled}
           existingRule={saved}
           error={automationError}
@@ -208,8 +219,7 @@ function SmartTransactionsFixture() {
               Rule saved
             </Text>
             <Text className="mt-1 text-sm text-mint-700 dark:text-mint-300">
-              Eight historical matches were cleaned up. Future exact matches
-              will use this merchant and category.
+              Future exact matches on Everyday Checking will use this merchant and category.
             </Text>
           </View>
         ) : null}
@@ -245,6 +255,25 @@ function SmartTransactionsFixture() {
           <TransactionRuleCard
             rule={rule}
             merchantName="Blue Bottle Coffee"
+            accountName="Everyday Checking"
+            conditionLabel={rule.match_direction === 'outflow' ? 'Money out' : 'Any amount'}
+            onEditConditions={() => setShowConditions(true)}
+            onPreviewHistory={() => setShowHistory(true)}
+            panel={showHistory ? (
+              <View className="gap-3 p-4">
+                <Text>8 past matches on Everyday Checking</Text>
+                <Button label="Close review" variant="secondary" onPress={() => setShowHistory(false)} />
+                <Button label="Apply to 8 past transactions" onPress={() => setShowHistory(false)} />
+              </View>
+            ) : showConditions ? (
+              <View className="gap-3 p-4">
+                <Button label="Allow either direction" onPress={() => {
+                  setRule((current) => current && { ...current, match_direction: 'any' });
+                  setShowConditions(false);
+                }} />
+                <Button label="Cancel" variant="secondary" onPress={() => setShowConditions(false)} />
+              </View>
+            ) : undefined}
             categoryLabel="☕ Coffee Shops"
             confirmingDelete={confirmingDelete}
             busy={busyRule}

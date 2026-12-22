@@ -1,9 +1,19 @@
 import 'react-native-url-polyfill/auto';
 
 import { Platform } from 'react-native';
+import * as Crypto from 'expo-crypto';
 import { createMinteaClient, type MinteaClient } from '@mintea/core';
 
 import { sessionStorage } from './sessionStorage';
+import { installNativeAuthPrimitives } from './nativeAuth';
+
+if (Platform.OS !== 'web') {
+  installNativeAuthPrimitives(globalThis, {
+    getRandomValues: Crypto.getRandomValues,
+    randomUUID: Crypto.randomUUID,
+    sha256: (data) => Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, data),
+  });
+}
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
@@ -22,8 +32,8 @@ export const supabase: MinteaClient | null = isSupabaseConfigured
       url,
       anonKey,
       storage: sessionStorage,
-      // Only the web build receives the session in a URL fragment. Native gets
-      // it through the `mintea://` deep link, which `AuthProvider` consumes.
+      // The browser SDK handles its return. Native exchanges the code from
+      // the app's own deep link in AuthProvider.
       detectSessionInUrl: Platform.OS === 'web',
     })
   : null;

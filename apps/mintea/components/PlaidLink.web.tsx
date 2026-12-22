@@ -1,9 +1,14 @@
-import { useEffect } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Text, View } from 'react-native';
-import { usePlaidLink } from 'react-plaid-link';
+import { useNavigation } from 'expo-router';
 
+import { useAccountAccess } from '../lib/accountAccessBoundary';
+import { useAuth } from '../lib/auth';
+import { createWebPlaidLauncher } from '../lib/webPlaidLink';
 import { usePlaidConnect } from '../lib/usePlaidConnect';
 import { Button } from './ui';
+
+const plaid = createWebPlaidLauncher();
 
 /**
  * Web implementation. Metro picks this over `PlaidLink.tsx` for the web
@@ -26,25 +31,56 @@ export function LinkAccountButton({
   disabled?: boolean;
   onLinked?: () => void;
 }) {
-  const { linkToken, error, isBusy, begin, complete, reset } = usePlaidConnect();
+  const { client, session } = useAuth();
+  const { error, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect();
+  const phase = useSyncExternalStore(plaid.subscribe, plaid.getSnapshot, plaid.getSnapshot);
+  const [showRecovery, setShowRecovery] = useState(false);
+  const navigation = useNavigation();
+  const access = useAccountAccess();
+  const monitor = access?.monitor;
+  const accessRevision = access?.revision;
 
-  const { open, ready } = usePlaidLink({
-    // `usePlaidLink` accepts a null token and simply stays un-ready until one
-    // arrives, which is exactly the two-step flow we want.
-    token: linkToken,
-    onSuccess: async (publicToken) => {
-      // Typed as nullable by react-plaid-link, but always present on success.
-      if (!publicToken) return;
-      const result = await complete(publicToken, phoneNumber);
-      if (result) onLinked?.();
-    },
-    onExit: () => reset(),
-  });
-
-  // Link is opened as soon as the token lands, so the user sees one click.
-  useEffect(() => {
-    if (linkToken && ready) open();
-  }, [linkToken, ready, open]);
+  function start() {
+    const userId = session?.user.id;
+    if (disabled || isBusy || !userId || !monitor) return;
+    setShowRecovery(true);
+    if (phase !== 'idle') return;
+    const options = { itemId, phoneNumber };
+    let signedOut = false;
+    let ownsLink = false;
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, next) => {
+      if (event !== 'SIGNED_OUT' && next?.user.id === userId) return;
+      signedOut = true;
+      if (ownsLink) plaid.cancel();
+    });
+    async function authorize() {
+      if (signedOut) throw new Error('Your sign-in changed. Start a new bank connection.');
+      const token = await readActiveToken(true);
+      if (signedOut) throw new Error('Your sign-in changed. Start a new bank connection.');
+      return token;
+    }
+    const canPresent = () => {
+      const current = monitor.getSnapshot();
+      return !signedOut && navigation.isFocused() && current.revision === accessRevision && current.status === 'ready';
+    };
+    ownsLink = plaid.start({
+      requestToken: () => begin(options, authorize),
+      presentation: async () => {
+        if (!canPresent()) return false;
+        await authorize();
+        return canPresent();
+      },
+      complete: async (publicToken) => {
+        if (signedOut) return reset();
+        const result = await complete(publicToken, options, authorize);
+        if (result && !signedOut) onLinked?.();
+      },
+      reset,
+      fail: failToOpen,
+      settled: () => { ownsLink = false; subscription.unsubscribe(); setShowRecovery(false); },
+    });
+    if (!ownsLink) subscription.unsubscribe();
+  }
 
   return (
     <View>
@@ -53,10 +89,16 @@ export function LinkAccountButton({
         variant={variant}
         loading={isBusy}
         disabled={disabled}
-        onPress={() => begin({ itemId, phoneNumber })}
+        onPress={start}
       />
+      {showRecovery && (phase === 'preparing' || phase === 'open') ? (
+        <Button label="Cancel bank connection attempt" variant="ghost" onPress={() => { setShowRecovery(false); plaid.cancel(); }} />
+      ) : null}
       {error ? (
-        <Text className="text-sm text-negative mt-2 text-center">{error}</Text>
+        <Text accessibilityLiveRegion="polite" className="mt-2 text-center text-sm text-negative">{error}</Text>
+      ) : null}
+      {itemId && notice ? (
+        <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-700 dark:text-ink-200">{notice.message}</Text>
       ) : null}
     </View>
   );

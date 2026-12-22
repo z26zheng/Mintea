@@ -1,0 +1,59 @@
+import { useEffect, useState, type Ref } from 'react';
+import { AppState, Pressable, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { DecorativeIcon, Field } from '../ui';
+import { useTheme } from '../../lib/theme';
+import { authKeyboardSubmit } from './AuthFrame';
+import { useClearOnLeave } from './useClearOnLeave';
+
+export function AuthPasswordField({ label, error, description, ref, ...props }: TextInputProps & {
+  label: string;
+  error?: string | undefined;
+  description?: string;
+  ref?: Ref<TextInput>;
+}) {
+  const [visible, setVisible] = useState(false);
+  const { colors } = useTheme();
+  const disabled = props.editable === false;
+  const revealed = visible && !disabled;
+  useClearOnLeave(() => setVisible(false));
+  useEffect(() => {
+    if (!props.value || disabled) setVisible(false);
+  }, [props.value, disabled]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') setVisible(false);
+    });
+    return () => subscription.remove();
+  }, []);
+
+  return (
+    <Field
+      {...authKeyboardSubmit}
+      {...props}
+      {...(error ? { error } : {})}
+      {...(description ? { description } : {})}
+      ref={ref}
+      label={label}
+      secureTextEntry={!revealed}
+      autoCapitalize="none"
+      autoCorrect={false}
+      spellCheck={false}
+      accessory={(
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${revealed ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
+          accessibilityState={{ disabled }} disabled={disabled}
+          onPress={() => setVisible((current) => !current)}
+          className="min-h-12 min-w-12 flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-300 bg-white px-2.5 hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:focus-visible:ring-mint-300"
+        >
+          <View className="hidden sm:flex">
+            <DecorativeIcon name={revealed ? 'eye-off-outline' : 'eye-outline'} size={17} color={colors.textMuted} />
+          </View>
+          <Text className="text-sm font-semibold text-ink-600 dark:text-ink-300">
+            {revealed ? 'Hide' : 'Show'}
+          </Text>
+        </Pressable>
+      )}
+    />
+  );
+}

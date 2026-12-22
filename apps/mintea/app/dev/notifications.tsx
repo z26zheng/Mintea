@@ -299,7 +299,7 @@ function NotificationsFixture() {
 
         {notifications.length === 0 ? (
           <EmptyState
-            icon="✓"
+            icon="checkmark-circle-outline"
             title="Everything is current"
             message="Reset the fixture to restore the mock conditions."
           />
