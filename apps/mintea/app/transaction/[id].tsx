@@ -698,13 +698,17 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     </>
   );
   if (removalOutcome) {
-    const title = removalOutcome.status === 'restored' ? 'Transaction restored'
-      : removalOutcome.status === 'checking' || removalOutcome.status === 'unconfirmed'
-        ? 'Removal unconfirmed' : 'Transaction removed';
+    const title = {
+      restored: 'Transaction restored',
+      removed: undoRemoval.isPending ? 'Checking Undo…' : undoRemoval.isError ? 'Undo unconfirmed' : 'Transaction removed',
+      expired: 'Undo unavailable',
+      checking: 'Removal unconfirmed',
+      unconfirmed: 'Removal unconfirmed',
+    }[removalOutcome.status];
     const message = {
       restored: 'The original transaction is back in your ledger.',
       removed: 'You can undo the removal while this screen is open.',
-      expired: 'Undo for this removal is no longer available.',
+      expired: 'Return to Activity to check whether the transaction is in your ledger.',
       checking: 'Check whether the removal went through.',
       unconfirmed: 'Return to Activity to check whether the transaction is still there.',
     }[removalOutcome.status];

@@ -10,7 +10,7 @@ import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as editor from '../packages/core/src/domain/transactionEditor.ts';
 
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
-  canUndoRemoval = false, loseRemovalResponse = false, visibility = 'private', preview = {}, previewStatus = {} } = {}) {
+  canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {} } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -127,7 +127,11 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         if (loseRemovalResponse && removals.length === 1) throw new Error('Connection lost');
         return { status: 'removed', expires_at: new Date(Date.now() + 600_000).toISOString() };
       },
-      undoManualTransactionRemoval: async (_client, id, requestId) => { undos.push({ id, requestId }); unavailable = false; },
+      undoManualTransactionRemoval: async (_client, id, requestId) => {
+        undos.push({ id, requestId });
+        unavailable = false;
+        if (loseUndoResponse) throw new Error('Connection lost');
+      },
     },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
@@ -471,6 +475,28 @@ test('a lost remove response can be checked with the same operation and expiry c
   assert.equal(get('Button', 'Check removal'), undefined);
   assert.ok(get('Button', 'Done'));
   assert.deepEqual(screen.undos, []);
+});
+
+test('expiry after a lost Undo response leaves the transaction status unconfirmed', async () => {
+  const screen = transactionScreen({ canUndoRemoval: true, loseUndoResponse: true });
+  await confirmRemoval(screen);
+  screen.render()('Button', 'Undo removal').onPress();
+  const pendingTitle = screen.render()('ModalHeader').title;
+  await screen.finishAction();
+  const beforeExpiry = screen.render();
+  assert.match(beforeExpiry('ErrorNotice').message, /Could not confirm Undo/);
+  assert.ok(beforeExpiry('Button', 'Undo removal'));
+  screen.expireTimers();
+  const expired = screen.render();
+  assert.equal(expired('ModalHeader').title, 'Undo unavailable');
+  assert.ok(expired('Text', (props) => /Return to Activity to check/.test(String(props.children))));
+  assert.equal(pendingTitle, 'Checking Undo…');
+  assert.equal(beforeExpiry('ModalHeader').title, 'Undo unconfirmed');
+  assert.equal(expired('Button', 'Undo removal'), undefined);
+  assert.equal(expired('Button', 'Check removal'), undefined);
+  expired('Button', 'Done').onPress();
+  assert.deepEqual(screen.dismissed, [true]);
+  assert.deepEqual(screen.undos, [{ id: 'transaction', requestId: 'fixed-removal-id' }]);
 });
 
 test('an unsupported transaction uses legacy reviewed removal and dismisses without an Undo offer', async () => {
