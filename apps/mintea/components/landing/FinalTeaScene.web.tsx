@@ -8,6 +8,7 @@ import {
 import type * as ThreeNamespace from 'three';
 
 import type { MintLeafModel } from './mintLeafModel.web';
+import { watchTeaContext } from './teaContextLifecycle';
 import {
   clamp01,
   JOURNEY_LEAF_OPACITY,
@@ -76,7 +77,9 @@ export function FinalTeaScene({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
+  const [canvasGeneration, setCanvasGeneration] = useState(0);
   const [staticMode, setStaticMode] = useState(true);
+  const canRenderScene = !staticMode && !reducedMotion;
 
   useEffect(() => {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce), (max-width: 700px)');
@@ -97,10 +100,10 @@ export function FinalTeaScene({
     const canvas = canvasRef.current;
     const container = containerRef.current;
     setReady(false);
-    if (!canvas || !container || staticMode || reducedMotion ||
+    if (!canvas || !container || !canRenderScene ||
         typeof IntersectionObserver !== 'function' || typeof ResizeObserver !== 'function') return;
 
-    let cancelled = false;
+    const context = watchTeaContext(canvas, () => setReady(false), () => setCanvasGeneration((value) => value + 1));
     let started = false;
     const cleanups: (() => void)[] = [];
     const disposeScene = () => {
@@ -108,12 +111,12 @@ export function FinalTeaScene({
     };
 
     const startScene = () => {
-      if (cancelled || started) return;
+      if (!context.isActive() || started) return;
       started = true;
 
       void import('./finalTeaRuntime.web')
       .then(({ THREE, RoomEnvironment, loadMintLeafModel }) => {
-        if (cancelled) return;
+        if (!context.isActive()) return;
 
         const renderer = new THREE.WebGLRenderer({
           alpha: true,
@@ -579,6 +582,7 @@ export function FinalTeaScene({
         let frame = 0;
         cleanups.push(() => window.cancelAnimationFrame(frame));
         const renderScene = () => {
+          if (!context.isActive()) return;
           const mobile = width <= 560;
           const tablet = width <= 1120;
           const sceneProgress = clamp01(getProgress());
@@ -690,6 +694,7 @@ export function FinalTeaScene({
           renderer.render(scene, camera);
         };
         const resize = () => {
+          if (!context.isActive()) return;
           const rect = container.getBoundingClientRect();
           width = Math.max(rect.width, 1);
           height = Math.max(rect.height, 1);
@@ -730,7 +735,7 @@ export function FinalTeaScene({
         resizeObserver.observe(container);
 
         const scheduleRender = () => {
-          if (!visible || frame) return;
+          if (!context.isActive() || !visible || frame) return;
           frame = window.requestAnimationFrame(() => {
             frame = 0;
             renderScene();
@@ -741,6 +746,7 @@ export function FinalTeaScene({
 
         const visibilityObserver = new IntersectionObserver(
           ([entry]) => {
+            if (!context.isActive()) return;
             visible = entry?.isIntersecting ?? false;
             if (visible) {
               scheduleRender();
@@ -774,18 +780,18 @@ export function FinalTeaScene({
 
         return loadMintLeafModel(THREE)
           .then((model) => {
-            if (cancelled) {
+            if (!context.isActive() || renderer.getContext().isContextLost()) {
               model.dispose();
               return;
             }
             mintLeaf = model;
             leafRig.add(model.object);
             renderScene();
-            setReady(true);
+            if (!renderer.getContext().isContextLost()) setReady(true);
           });
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
+        if (context.isActive()) {
           disposeScene();
           console.warn('The final tea scene could not be initialized.', error);
         }
@@ -803,18 +809,18 @@ export function FinalTeaScene({
     bootstrapObserver.observe(container.closest('.landing-leaf-journey') ?? container);
 
     return () => {
-      cancelled = true;
+      context.dispose();
       bootstrapObserver.disconnect();
       disposeScene();
     };
-  }, [getProgress, journeyProgressRef, reducedMotion, staticMode]);
+  }, [canRenderScene, canvasGeneration, getProgress, journeyProgressRef]);
 
   return (
     <div
       ref={containerRef}
       aria-hidden="true"
       className={className}
-      data-ready={ready ? 'true' : 'false'}
+      data-ready={canRenderScene && ready ? 'true' : 'false'}
       style={{
         minHeight: 420,
         overflow: 'hidden',
@@ -841,16 +847,19 @@ export function FinalTeaScene({
           />
         </div>
       </div>
-      <canvas
-        ref={canvasRef}
-        style={{
-          display: 'block',
-          height: '100%',
-          opacity: ready ? 1 : 0,
-          transition: 'opacity 500ms ease',
-          width: '100%',
-        }}
-      />
+      {canRenderScene ? (
+        <canvas
+          key={canvasGeneration}
+          ref={canvasRef}
+          style={{
+            display: 'block',
+            height: '100%',
+            opacity: ready ? 1 : 0,
+            transition: 'opacity 500ms ease',
+            width: '100%',
+          }}
+        />
+      ) : null}
     </div>
   );
 }
