@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import * as React from 'react';
 import * as runtime from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -9,6 +10,7 @@ import ts from 'typescript';
 
 import * as budget from '../packages/core/src/domain/budget.ts';
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
+import { formatMoney } from '../packages/core/src/domain/money.ts';
 
 const require = createRequire(import.meta.url);
 const { QueryClient, QueryObserver } = require('@tanstack/react-query');
@@ -19,7 +21,7 @@ const empty = () => null;
 const noop = () => {};
 const query = (name) => (...args) => ({ queryKey: [name, ...args] });
 
-function screen(name) {
+function screen(name, limitStore) {
   let online = true;
   let budgetResults = {};
   const purchasePreviews = [];
@@ -35,12 +37,25 @@ function screen(name) {
   const queries = [];
   const queryOptions = new Map();
   const plans = [];
+  const state = [];
+  const limitControls = new Map();
+  let slot;
   const currentProfile = () => ({ error: null, refetch: noop, dataUpdatedAt: 1, ...profile });
   const ui = {
     Screen: pass, Loading: ({ label }) => label, ErrorNotice: ({ message }) => message,
-    Card: pass, Button: empty, IconButton: empty, IconBadge: empty, DecorativeIcon: empty, EmptyState: empty, Skeleton: empty,
+    Card: pass, Button: (props) => { limitControls.set(props.label, props); return null; },
+    Field: (props) => { limitControls.set(props.label, props); return null; },
+    IconButton: empty, IconBadge: empty, DecorativeIcon: empty, EmptyState: empty, Money: empty, Skeleton: empty,
   };
   const module = {
+    ...(limitStore ? { react: {
+      ...React,
+      useState(initial) {
+        const index = slot++;
+        if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+        return [state[index], (next) => { state[index] = typeof next === 'function' ? next(state[index]) : next; }];
+      },
+    } } : {}),
     'react/jsx-runtime': {
       ...runtime,
       jsxs(type, props, key) {
@@ -57,7 +72,16 @@ function screen(name) {
       useRouter: () => ({}), useLocalSearchParams: () => ({ section: 'cashflow' }) },
     '@tanstack/react-query': {
       onlineManager: { subscribe: () => noop, isOnline: () => online },
-      useQueryClient: () => ({}), useMutation: () => ({}),
+      useQueryClient: () => limitStore ?? {},
+      useMutation(options) {
+        if (!limitStore) return {};
+        return { async mutate(input) {
+          try {
+            const result = await options.mutationFn(input);
+            await options.onSuccess?.(result, input);
+          } catch (error) { await options.onError?.(error, input); }
+        } };
+      },
       useQuery(options) {
         const [key] = options.queryKey;
         queryOptions.set(key, options);
@@ -75,9 +99,12 @@ function screen(name) {
     },
     '@mintea/core': {
       ...budget, profileQuery: () => query('profile')(),
-      budgetMonthCapQuery: query('cap'), budgetPlansQuery: query('plans'), budgetIrregularTargetsQuery: query('targets'),
-      categoryTreeQuery: query('categories'), queryKeys: { budgetSpending: (month) => ['spending', month] },
-      formatShortDate: (date) => date,
+      budgetPlansQuery: (_, month, household) => query('plans')(month, household),
+      budgetMonthCapQuery: query('cap'), budgetIrregularTargetsQuery: query('targets'),
+      categoryTreeQuery: query('categories'), queryKeys: { budgetSpending: (month) => ['spending', month], budgetPlans: (month) => ['plans', month] },
+      formatMoney, formatShortDate: (date) => date,
+      saveBudgetPlan: (_, input) => limitStore.save(input),
+      deleteBudgetPlan: (_, id, revision) => limitStore.remove(id, revision),
       fetchBudgetSpending: (_, month, date, __, household) => spending.push({ month, date, household }),
     },
     '../../components/RequireAuth': { RequireAuth: pass },
@@ -85,7 +112,7 @@ function screen(name) {
     '../../lib/auth': { useAuth: () => ({ client: {}, session: viewer ? { user: { id: viewer } } : null, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width: 800 }) },
-    '../../lib/formKeyboard': { formKeyboardDismissMode: () => 'none' },
+    '../../lib/formKeyboard': { formKeyboardDismissMode: () => 'none', decimalFormAmount: (value) => value },
     '../../lib/useReportingDate': {
       reportingProfileRefresh: (active) => active ? { refetchOnReconnect: 'always', refetchOnWindowFocus: 'always' } : {},
       useReportingDate(timezone) {
@@ -94,13 +121,22 @@ function screen(name) {
         return date;
       },
     },
-    '../../components/budget/BudgetMonthNavigation': { BudgetMonthNavigation: ({ month }) => `Budget month ${month}` },
+    '../../components/budget/BudgetMonthNavigation': {
+      BudgetMonthNavigation: (props) => { limitControls.set('month navigation', props); return `Budget month ${props.month}`; },
+      budgetMonthLabel: (month) => month,
+    },
     '../../components/budget/BudgetSummary': { BudgetSummary: empty },
     '../../components/budget/BudgetPlanToolbar': { BudgetPlanToolbar: empty },
     '../../components/budget/BudgetTools': {
       BudgetTools: (props) => { purchasePreviews.push(props); return null; },
     },
     '../../components/budget/BudgetWeeklyPace': { BudgetWeeklyPace: empty },
+    '../../components/budget/BudgetSpendingRow': {
+      BudgetSpendingRow: (props) => { limitControls.set(props.label, props); return null; },
+    },
+    '../../components/budget/BudgetDialog': { BudgetDialog: pass },
+    '../../components/Switch': { Switch: empty },
+    '../../components/DialogFocusReturn': { DialogFocusReturn: empty },
     '../../components/budget/budgetStarter': { showBudgetStarter: () => false },
     '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff: noop },
     '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({}) },
@@ -140,6 +176,7 @@ function screen(name) {
   const instrumentedReact = {
     ...React, Activity,
     useState: () => [retainedScope, (next) => { retainedScope = next; }],
+    ...(limitStore ? { useLayoutEffect(effect) { effect(); } } : {}),
   };
   const instrumentedRuntime = {
     ...runtime,
@@ -153,10 +190,12 @@ function screen(name) {
       : key === '../components/ui' ? ui : require(key));
   const exports = load(`app/(tabs)/${name}`, (key) => module[key] ?? (key.startsWith('.') ? {} : require(key)));
   return {
-    activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews, purchaseReveals, siblingKeys,
+    activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews, purchaseReveals, siblingKeys, limitControls,
     setBudgetResults(results) { budgetResults = results; },
     setOnline(value) { online = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
+      slot = 0;
+      limitControls.clear();
       profile = nextProfile;
       viewer = nextViewer;
       return renderToStaticMarkup(React.createElement(exports.default));
@@ -299,4 +338,101 @@ test('current Budget reads reverify even a fresh cache after reconnect or scene 
     assert.equal(observer.getOptimisticResult(observer.options).isFetching, true, name);
   }
   client.clear();
+});
+
+function sharedLimitFixture() {
+  const month = '2026-11-01';
+  const category = { id: 'groceries', name: 'Groceries', system_key: null, exclude_from_budget: false };
+  const plan = { id: 'plan', month, household_id: reader.household_id, category_id: category.id,
+    planned_cents: 1200, bucket_type: 'flexible', updated_at: 'original' };
+  const changed = () => new Error('This limit changed. Close the editor and open the latest plan.');
+  const writes = [];
+  const reads = [];
+  const invalidations = [];
+  let current = plan;
+  let readError = false;
+  const view = screen('budget', {
+    async invalidateQueries({ queryKey }) { invalidations.push(queryKey); },
+    async fetchQuery({ queryKey }) {
+      reads.push(queryKey);
+      if (readError) throw new Error('Network unavailable');
+      return current ? [current] : [];
+    },
+    async save(input) {
+      writes.push(input);
+      if (input.expectedPlan?.updated_at !== current?.updated_at) throw changed();
+    },
+    async remove(id, revision) {
+      writes.push({ id, revision });
+      if (revision !== current?.updated_at) throw changed();
+    },
+  });
+  const control = (label) => view.limitControls.get(label);
+  const render = () => view.render({ isSuccess: true, data: reader });
+  view.setBudgetResults({
+    plans: { data: [plan] },
+    budget: { data: new Map() },
+    categories: { data: [{ id: 'food', name: 'Food', household_id: reader.household_id, type: 'expense', categories: [category] }] },
+  });
+  render();
+  control('month navigation').onPick(month);
+  render();
+  control(category.name).onEdit();
+  render();
+  return { month, plan, writes, reads, invalidations, control, render,
+    changePlan(value) { current = value; },
+    failReads(value) { readError = value; },
+  };
+}
+
+test('Budget keeps a historical limit draft and requires a fresh revision after a shared edit', async () => {
+  const view = sharedLimitFixture();
+  const { plan, control, render, writes, month } = view;
+  control('Monthly limit (USD)').onChangeText('18.52');
+  render();
+  const latest = { ...plan, planned_cents: 1430, bucket_type: 'fixed', updated_at: 'partner-edit' };
+  view.changePlan(latest);
+  control('Save limit').onPress();
+  await setImmediate();
+
+  assert.match(render(), /This shared limit changed/);
+  assert.deepEqual(view.invalidations, [['plans', month]]);
+  assert.equal(control('Save limit').disabled, true);
+  assert.equal(control('Remove limit').disabled, true);
+  control('Monthly limit (USD)').onSubmitEditing();
+  assert.equal(writes.length, 1);
+
+  view.failReads(true);
+  control('Load latest limit').onPress();
+  await setImmediate();
+  assert.match(render(), /Could not load the latest limit/);
+  assert.equal(control('Save limit').disabled, true);
+  assert.equal(control('Monthly limit (USD)').value, '18.52');
+
+  view.failReads(false);
+  control('Load latest limit').onPress();
+  await setImmediate();
+  assert.match(render(), /Current shared limit: \$14\.30 \(fixed\)/);
+  assert.deepEqual(view.reads, [['plans', month, reader.household_id], ['plans', month, reader.household_id]]);
+  assert.equal(control('Monthly limit (USD)').value, '18.52');
+  assert.equal(writes.length, 1);
+  control('Save limit').onPress();
+  await setImmediate();
+  assert.match(render(), /Limit saved/);
+  assert.deepEqual(writes.map(({ expectedPlan, plannedCents, bucketType }) => [expectedPlan.updated_at, plannedCents, bucketType]), [
+    ['original', 1852, 'flexible'], ['partner-edit', 1852, 'fixed'],
+  ]);
+});
+
+test('Budget stops offering removal when the latest shared limit has already been removed', async () => {
+  const view = sharedLimitFixture();
+  const { control, render, plan, writes } = view;
+  view.changePlan(null);
+  await control('Remove limit').onPress();
+  assert.match(render(), /This shared limit changed/);
+  control('Load latest limit').onPress();
+  await setImmediate();
+  assert.match(render(), /This category no longer has a shared limit/);
+  assert.equal(control('Remove limit'), undefined);
+  assert.deepEqual(writes, [{ id: plan.id, revision: plan.updated_at }]);
 });

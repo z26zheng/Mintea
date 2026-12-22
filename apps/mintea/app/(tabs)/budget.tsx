@@ -87,7 +87,11 @@ type PlanEditor = {
   draft: string;
   bucket: MonthlyBudgetBucket;
   error?: string;
+  revision?: 'stale' | 'loading' | 'reviewed';
 };
+
+// Category-plan writes report a failed revision check as a regular Error.
+const LIMIT_CHANGED = 'This limit changed. Close the editor and open the latest plan.';
 
 type CategoryFilter = 'all' | BudgetBucket;
 const EDITOR_TYPES: { value: BudgetBucket; label: string }[] = [
@@ -171,6 +175,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const targetHeading = useRef<Text>(null);
   const limitInput = useRef<TextInput>(null);
   const limitInputId = useId();
+  const latestLimit = useRef<Text>(null);
+  const latestLimitId = useId();
   const { handoff, didDismiss, dismissing } = useBudgetDialogHandoff();
 
   useEffect(() => {
@@ -279,6 +285,13 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   }));
 
   const refreshPlans = (targetMonth: string) => queryClient.invalidateQueries({ queryKey: queryKeys.budgetPlans(targetMonth) });
+  function showLimitError(error: Error, targetMonth: string) {
+    if (error.message === LIMIT_CHANGED) {
+      setEditor((value) => value ? { ...value, error: undefined, revision: 'stale' } : null);
+      void refreshPlans(targetMonth);
+    } else setEditor((value) => value ? { ...value, error: error.message } : null);
+  }
+
   const save = useMutation({
     mutationFn: (input: Parameters<typeof saveBudgetPlan>[1]) => {
       requireCalendar();
@@ -289,7 +302,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       setEditor(null);
       setNotice({ month: input.month, message: 'Limit saved.' });
     },
-    onError: (error) => setEditor((value) => value ? { ...value, error: error.message } : null),
+    onError: (error, input) => showLimitError(error, input.month),
   });
   const remove = useMutation({
     mutationFn: ({ id, updatedAt }: { id: string; month: string; updatedAt: string }) => {
@@ -302,8 +315,11 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       setNotice({ month: input.month, message: 'Limit removed.' });
     },
     onError: (error, input) => {
-      if (editor) setEditor({ ...editor, error: error.message });
-      else setNotice({ month: input.month, message: error.message });
+      if (editor) showLimitError(error, input.month);
+      else if (error.message === LIMIT_CHANGED) {
+        setNotice({ month: input.month, message: 'This limit changed. Review the latest limits before removing it.' });
+        void refreshPlans(input.month);
+      } else setNotice({ month: input.month, message: error.message });
     },
   });
   const rollover = useMutation({
@@ -319,6 +335,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     onError: (error) => setEditor((value) => value ? { ...value, error: error.message } : null),
   });
   const changing = save.isPending || remove.isPending || rollover.isPending;
+  const needsLatestLimit = editor?.revision === 'stale' || editor?.revision === 'loading';
+  const limitBusy = changing || editor?.revision === 'loading';
 
   const goToMonth = useCallback((next: string) => {
     setSelectedMonth(next === currentMonth ? null : next);
@@ -385,7 +403,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   });
 
   function submitPlan() {
-    if (!editor || !profile.data || changing) return;
+    if (!editor || limitBusy || needsLatestLimit) return;
     const plannedCents = parseBudgetAmount(decimalFormAmount(editor.draft) ?? '');
     if (plannedCents === null) {
       setEditor({ ...editor, error: 'Enter a dollar amount with up to two decimal places.' });
@@ -400,6 +418,27 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       categoryId: editor.category.id, householdId: profile.data.household_id, month: editor.month,
       plannedCents, bucketType: editor.bucket, expectedPlan: editor.plan ?? null,
     });
+  }
+
+  async function loadLatestLimit() {
+    if (editor?.revision !== 'stale' || limitBusy || !online) return;
+    const request: PlanEditor = { ...editor, revision: 'loading', error: undefined };
+    setEditor(request);
+    try {
+      requireCalendar();
+      const rows = await queryClient.fetchQuery({
+        ...budgetPlansQuery(client, request.month, householdId), staleTime: 0, retry: false, networkMode: 'always',
+      });
+      requireCalendar();
+      const plan = rows.find((row) => row.category_id === request.category.id);
+      const unchangedAmount = request.plan?.planned_cents === parseBudgetAmount(decimalFormAmount(request.draft) ?? '');
+      const unchangedType = request.plan?.bucket_type === request.bucket;
+      const draft = plan && unchangedAmount ? formatBudgetAmount(plan.planned_cents) : request.draft;
+      const bucket = plan && unchangedType ? plan.bucket_type : request.bucket;
+      setEditor((value) => value === request ? { ...value, plan, draft, bucket, revision: 'reviewed' } : value);
+    } catch {
+      setEditor((value) => value === request ? { ...value, revision: 'stale', error: 'Could not load the latest limit. Try again.' } : value);
+    }
   }
 
   const loading = categories.isPending || plans.isPending || spending.isPending;
@@ -742,7 +781,21 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       ) : null}
       {editor ? (
         <BudgetDialog title={`${editor.category.name} limit`} headingLevel={2} subtitle={budgetMonthLabel(editor.month)}
-          focusTarget={limitInput} focusTargetId={limitInputId} busy={changing} close={() => setEditor(null)}>
+          focusTarget={editor.revision === 'reviewed' ? latestLimit : limitInput}
+          focusTargetId={editor.revision === 'reviewed' ? latestLimitId : limitInputId} busy={changing} close={() => setEditor(null)}>
+          {needsLatestLimit ? (
+            <View className="items-start gap-2">
+              <ErrorNotice message={online ? 'This shared limit changed. Load the latest limit before saving or removing it.'
+                : 'This shared limit changed. Reconnect to load the latest limit.'} />
+              {editor.error ? <ErrorNotice message={editor.error} /> : null}
+              <Button label="Load latest limit" variant="secondary" disabled={!online || limitBusy} loading={editor.revision === 'loading'}
+                onPress={() => { void loadLatestLimit(); }} />
+            </View>
+          ) : editor.revision === 'reviewed' ? (
+            <Text ref={latestLimit} nativeID={latestLimitId} tabIndex={-1} className={muted}>{editor.plan
+              ? `Current shared limit: ${formatMoney(editor.plan.planned_cents)} (${editor.plan.bucket_type === 'fixed' ? 'fixed' : 'flexible'}). Review your draft below before saving.`
+              : 'This category no longer has a shared limit. Saving your draft will set a new limit.'}</Text>
+          ) : null}
           <View className="gap-2">
             <Field
               label="Monthly limit (USD)"
@@ -750,13 +803,13 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
               ref={limitInput}
               nativeID={limitInputId}
               {...(Platform.OS === 'web' ? { blurOnSubmit: false } : { submitBehavior: 'submit' as const })}
-              editable={!changing}
+              editable={!limitBusy}
               keyboardType="decimal-pad"
               value={editor.draft}
               onChangeText={(draft) => setEditor({ ...editor, draft, error: undefined })}
               onSubmitEditing={submitPlan}
               placeholder="0.00"
-              error={editor.error}
+              error={needsLatestLimit ? undefined : editor.error}
             />
             {editor.plan?.carry_forward_cents ? (
               <Text className="mt-2 text-xs leading-5 text-ink-500 dark:text-ink-400">
@@ -768,7 +821,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Use recent family average of ${formatBudgetAmount(suggestion)} dollars`}
-              disabled={changing}
+              disabled={limitBusy}
               onPress={() => setEditor({ ...editor, draft: formatBudgetAmount(suggestion), error: undefined })}
               className={`min-h-11 flex-row items-center justify-between gap-2 rounded-xl bg-mint-50 px-3 py-2.5 dark:bg-mint-950/40 ${focus}`}
             >
@@ -780,8 +833,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Limit type</Text>
             <View accessibilityRole="radiogroup" accessibilityLabel="Limit type" className="flex-row gap-2">
               {(['flexible', 'fixed'] as const).map((bucket) => (
-                <Pressable key={bucket} accessibilityRole="radio" accessibilityState={{ checked: editor.bucket === bucket, disabled: changing }}
-                  aria-checked={editor.bucket === bucket} disabled={changing} onPress={() => setEditor({ ...editor, bucket })}
+                <Pressable key={bucket} accessibilityRole="radio" accessibilityState={{ checked: editor.bucket === bucket, disabled: limitBusy }}
+                  aria-checked={editor.bucket === bucket} disabled={limitBusy} onPress={() => setEditor({ ...editor, bucket })}
                   className={`min-h-11 flex-1 items-center justify-center rounded-xl border px-3 ${focus} ${editor.bucket === bucket
                     ? 'border-mint-600 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
                     : 'border-ink-200 hover:bg-ink-50 dark:border-ink-800 dark:hover:bg-ink-800'}`}>
@@ -802,14 +855,14 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             <Switch
               accessibilityLabel={`Enable carry-forward for ${editor.category.name}`}
               className="min-h-11"
-              disabled={changing}
+              disabled={limitBusy}
               value={editor.category.rollover_enabled}
               onValueChange={(enabled) => rollover.mutate(enabled)}
             />
           </View>
           <View className="flex-row flex-wrap justify-end gap-2">
-            {editor.plan ? <Button label="Remove limit" variant="ghost" disabled={changing} loading={remove.isPending} onPress={() => remove.mutate({ id: editor.plan!.id, month: editor.month, updatedAt: editor.plan!.updated_at })} /> : null}
-            <Button label="Save limit" disabled={changing} loading={save.isPending} onPress={submitPlan} />
+            {editor.plan ? <Button label="Remove limit" variant="ghost" disabled={limitBusy || needsLatestLimit} loading={remove.isPending} onPress={() => remove.mutate({ id: editor.plan!.id, month: editor.month, updatedAt: editor.plan!.updated_at })} /> : null}
+            <Button label="Save limit" disabled={limitBusy || needsLatestLimit} loading={save.isPending} onPress={submitPlan} />
           </View>
         </BudgetDialog>
       ) : null}
