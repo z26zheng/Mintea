@@ -180,14 +180,21 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
         {keepTabs ? <TabAccess.Provider value={gate}>{children}</TabAccess.Provider>
           : <Activity key={revision} mode={blocked ? 'hidden' : 'visible'}>{children}</Activity>}
       </AccountFormReceipt.Provider>
-      {blocked && focused && (access?.status === 'unavailable' ? (
-        <View className="flex-1 justify-center gap-4 px-6">
-          <ErrorNotice message="Could not verify account access."
-            onRetry={() => { void access.monitor.verify({ block: true }); }} />
-          <Button label="Check account deletion status" variant="secondary" className="self-start"
-            onPress={() => router.push({ pathname: '/security/delete-account', params: { resume: '1' } })} />
+      {blocked && focused ? (
+        // The web navigator stays mounted and occupies a full flex child.
+        // Cover it, otherwise the status and recovery actions are pushed
+        // into a second panel at the bottom of the viewport.
+        <View className={keepTabs ? 'absolute inset-0 bg-ink-50 dark:bg-ink-950' : 'flex-1'}>
+          {access?.status === 'unavailable' ? (
+            <View className="w-full max-w-lg flex-1 justify-center gap-4 self-center px-6">
+              <ErrorNotice message="Could not verify account access."
+                onRetry={() => { void access.monitor.verify({ block: true }); }} />
+              <Button label="Check account deletion status" variant="secondary" className="self-start"
+                onPress={() => router.push({ pathname: '/security/delete-account', params: { resume: '1' } })} />
+            </View>
+          ) : <Loading label={retainingSession ? "Checking your sign-in…" : "Checking account access…"} />}
         </View>
-      ) : <Loading label={retainingSession ? "Checking your sign-in…" : "Checking account access…"} />)}
+      ) : null}
     </>
   );
 }

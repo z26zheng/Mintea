@@ -32,6 +32,8 @@ test('only the focused web tab owns the keyboard target', () => {
   const visible = page();
   assert.match(visible, /<main .*aria-label="Budget".*id="mintea-content".*tabindex="-1"/i);
   assert.doesNotMatch(visible, /inert=/);
+  assert.match(visible, /role="status"><span>Opening Budget…<\/span>/);
+  assert.doesNotMatch(hidden, /Opening Budget/);
 });
 
 function browserTitles() {

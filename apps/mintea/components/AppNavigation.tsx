@@ -13,6 +13,7 @@ import { useAuth } from '../lib/auth';
 import { useBreakpoint } from '../lib/breakpoints';
 import { useTheme } from '../lib/theme';
 import { MinteaLockup, MinteaMark } from './BrandMark';
+import { usePageIntent } from './navigation/usePageIntent';
 import { WorkspaceSearchButton } from './navigation/WorkspaceSearch';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-inset';
@@ -75,6 +76,7 @@ export function AppNavigation({ current }: { current?: string }) {
   const insets = useSafeAreaInsets();
   const remember = useRememberRouteModal();
   const count = useUnreadCount();
+  const preparePage = usePageIntent(current);
   const [editing, setEditing] = useState(false);
   // A custom tab bar owns keyboard and safe area handling on phones.
   useEffect(() => {
@@ -115,6 +117,7 @@ export function AppNavigation({ current }: { current?: string }) {
     return (
       <Link key={dest.route} href={href} asChild>
         <Pressable
+          {...preparePage(dest.route)}
           onPress={dest.modal ? (event) => remember(href, event.currentTarget, () => document.getElementById('workspace-search-launcher')) : undefined}
           accessibilityRole="link"
           accessibilityLabel={badge ? `${label}, ${count} unread ${count === 1 ? 'notification' : 'notifications'}` : label}

@@ -14,7 +14,11 @@ export function TabScene({ children, label }: { children: ReactElement; label: s
       visibility: focused ? 'visible' : 'hidden', outlineOffset: -3,
     }}>
       {children}
-      {focused ? <div className="mintea-tab-loading" role="status">Opening page…</div> : null}
+      {focused ? (
+        <div className="mintea-tab-loading" role="status">
+          <span>Opening {label}…</span>
+        </div>
+      ) : null}
     </main>
   );
 }

@@ -57,26 +57,6 @@
   }
 }
 
-/* A lazy route renders no page while downloading. This message stays out
-   of both layout and accessibility as soon as the page has mounted. */
-.mintea-tab-loading {
-  display: none;
-}
-
-.mintea-tab-loading:only-child {
-  display: grid;
-  flex: 1;
-  place-content: center;
-  color: #46645a;
-  font-size: 15px;
-  visibility: hidden;
-  animation: mintea-wait 0s 250ms forwards;
-}
-
-@keyframes mintea-wait {
-  to { visibility: visible; }
-}
-
 .mintea-recovery {
   display: flex;
   flex: 1;
@@ -132,8 +112,7 @@
   color: white;
 }
 
-.dark .mintea-recovery,
-.dark .mintea-tab-loading {
+.dark .mintea-recovery {
   background: #0d1411;
   color: #f1f9f6;
 }
