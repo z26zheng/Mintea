@@ -369,7 +369,7 @@ export function DuplicateReviewCard({
                 <View className="mt-2 gap-1">
                   <Text className="text-sm leading-5 text-amber-900 dark:text-amber-200">
                     The amount or currency differs on {preview.verified_balance_conflicts.toLocaleString()} {preview.verified_balance_conflicts === 1 ? "date" : "dates"}.
-                    {" "}Mintea will keep the selected connection’s records on those dates.
+                    {" "}Mintea will keep the selected connection’s {preview.verified_balance_conflicts === 1 ? "record for that date." : "records for those dates."}
                   </Text>
                   <Text className="text-xs leading-5 text-amber-800 dark:text-amber-300">
                     {sampleDates(preview.verified_balance_conflict_dates, preview.verified_balance_conflicts)}
@@ -415,7 +415,7 @@ export function DuplicateReviewCard({
               />
               <Button
                 label={preview.source_item_will_be_empty ? "Merge and disconnect" : "Merge accounts"}
-                onPress={onMerge}
+                onPress={() => { focus.request("preview"); onMerge(); }}
                 loading={merging}
                 disabled={disabled}
                 className="w-full sm:flex-1 px-2"
@@ -424,7 +424,9 @@ export function DuplicateReviewCard({
           </View>
         ) : (
           <Button
-            ref={focus.target<View>("preview")}
+            // A rejected confirmation clears the preview before the account
+            // refresh finishes. Wait for the retry button to be enabled.
+            ref={interactionLocked ? undefined : focus.target<View>("preview")}
             label="Preview merge"
             onPress={() => { focus.request("review"); onPreview(); }}
             loading={previewing}
@@ -436,6 +438,8 @@ export function DuplicateReviewCard({
         {error ? (
           <View className="mt-3 rounded-xl bg-red-50 px-3 py-2.5 dark:bg-red-950/40">
             <Text
+              ref={interactionLocked ? undefined : focus.target<Text>("review")}
+              tabIndex={-1}
               accessibilityLiveRegion="polite"
               className="text-sm text-red-700 dark:text-red-300"
             >

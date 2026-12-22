@@ -67,9 +67,11 @@ test('missing, inconsistent or invalid overlap details stop the preview before a
   }
 });
 
-function render(impact, checked = false, disabled = false) {
+function render(impact, checked = false, disabled = false, error = null) {
   const choices = [];
   const changes = [];
+  const buttons = new Map();
+  const actions = [];
   const pass = ({ children }) => children;
   const empty = () => null;
   const { DuplicateReviewCard } = load('apps/mintea/components/DataTrust.tsx', {
@@ -80,19 +82,39 @@ function render(impact, checked = false, disabled = false) {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { formatFullDate, accountDisplayBalance: () => ({ cents: 100 }) },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../lib/choiceKeyboard': {}, '../lib/useInlineFocus': { useInlineFocus: () => ({ target: () => undefined }) },
-    './ui': { Card: pass, IconBadge: empty, Money: empty, Badge: empty, Button: ({ label }) => label },
+    '../lib/choiceKeyboard': {}, '../lib/useInlineFocus': { useInlineFocus: () => ({
+      target: (key) => () => actions.push('mounted ' + key),
+      request: (key) => actions.push('request ' + key),
+    }) },
+    './ui': { Card: pass, IconBadge: empty, Money: empty, Badge: empty, Button: (props) => {
+      buttons.set(props.label, props);
+      return props.label;
+    } },
   });
   const candidate = {
     id: 'pair', first: { id: 'old', name: 'Old', currency: 'USD' }, second: { id: 'current', name: 'Checking', currency: 'USD' },
     confidence: 'high', reasons: [],
   };
   const html = renderToStaticMarkup(createElement(DuplicateReviewCard, {
-    candidate, preview: impact, keepId: 'current', useVerifiedBalances: checked, disabled,
+    candidate, preview: impact, keepId: 'current', useVerifiedBalances: checked, disabled, error,
+    onMerge: () => actions.push('merge'),
     onVerifiedBalancesChange: (next) => changes.push(next),
   }));
-  return { html, choices, changes };
+  return { html, choices, changes, buttons, actions };
 }
+
+test('a rejected merge returns to Preview only when the refreshed accounts can be reviewed', () => {
+  const view = render(review, true);
+  view.buttons.get('Merge and disconnect').onPress();
+  assert.deepEqual(view.actions, ['request preview', 'merge']);
+  // The merge error clears the review before the follow-up account query resolves.
+  const refreshing = render(null, false, true);
+  assert.equal(refreshing.buttons.get('Preview merge').ref, undefined);
+  const retry = render(null, false, false, 'The matching balances changed. Preview the merge again.');
+  retry.buttons.get('Preview merge').ref({});
+  assert.deepEqual(retry.actions, ['mounted preview']);
+  assert.match(retry.html, /matching balances changed/);
+});
 
 test('the review separates matching and conflicting dates and explains both states of the optional currency choice', () => {
   const { html, choices, changes } = render(review);

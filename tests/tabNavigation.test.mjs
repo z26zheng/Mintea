@@ -226,6 +226,32 @@ test('root title follows direct links and the active destination through nested 
   assert.equal(browser.open('account', 'Sample brokerage (personal)'), browser.landingTitle);
 });
 
+test('a late workspace main inherits loading focus without taking it from a control', () => {
+  let focused = true;
+  const { TabScene } = load('TabScene.web.tsx', {
+    'expo-router': { useIsFocused: () => focused }, './tabScene.web.css': {},
+  });
+  const frame = {};
+  const doc = { activeElement: frame, visibilityState: 'visible' };
+  const calls = [];
+  const main = {
+    ownerDocument: doc, closest: (selector) => selector === '.mintea-detail-scene' ? frame : null,
+    focus: (opts) => calls.push(opts),
+  };
+  const mount = () => TabScene({ label: 'Investments' }).props.ref?.(main);
+  mount();
+  assert.deepEqual(calls, [{ preventScroll: true }]);
+  doc.activeElement = {};
+  mount();
+  doc.activeElement = frame;
+  doc.visibilityState = 'hidden';
+  mount();
+  doc.visibilityState = 'visible';
+  focused = false;
+  mount();
+  assert.equal(calls.length, 1);
+});
+
 test('Family and Investments keep search, a single main target and the selected desktop destination', () => {
   let wide = true;
   let focused = true;
