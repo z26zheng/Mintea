@@ -392,14 +392,38 @@ test('conflicting Mintea amount and split evidence or repeated transaction IDs e
 test('Mintea files reject duplicate identity columns while ordinary statements keep their existing mapping', () => {
   const header = 'Date,Description,Amount,Ledger amount,Account ID,Hidden,Split of,ID';
   const row = '2026-01-15,Market,-10,-10,checking,no,,purchase';
-  for (const heading of ['Ledger amount', 'Split of', 'ID']) {
-    const grid = parseCsv(`${header},${heading}\n${row},extra`);
+  for (const heading of ['Ledger amount', 'Split of', 'ID', 'Linked transfer']) {
+    const linkedHeader = heading === 'Linked transfer' ? `${header},Linked transfer` : header;
+    const linkedRow = heading === 'Linked transfer' ? `${row},no` : row;
+    const grid = parseCsv(`${linkedHeader},${heading}\n${linkedRow},extra`);
     const result = buildImportRows(grid, detectColumns(grid[0]));
     assert.deepEqual(result.rows, []);
     assert.ok(result.fileProblem.includes(`multiple ${heading} columns`));
   }
   const generic = parseCsv('Date,Description,Amount,ID,ID\n2026-01-15,Market,-10,one,two');
   assert.equal(buildImportRows(generic, detectColumns(generic[0])).rows[0].amountCents, -1000);
+});
+
+test('conflicting protected account headers cannot combine different source accounts', () => {
+  const grid = parseCsv([
+    'Date,Description,Amount,Account ID,Account UUID',
+    '2026-01-15,Checking charge,-10,shared,checking',
+    '2026-01-15,Savings charge,-15,shared,savings',
+  ].join('\n'));
+  const columns = detectColumns(grid[0]);
+  assert.match(importColumnProblem(columns, grid[0]), /multiple Account ID columns/);
+  const result = buildImportRows(grid, { ...columns, accountId: 4 }, { sourceAccountValue: 'shared' });
+  assert.deepEqual(result.rows, []);
+  assert.match(result.fileProblem, /multiple Account ID columns/);
+});
+
+test('a second split or hidden column cannot silently drop its safeguard', () => {
+  for (const [heading, first, second] of [['Split of', '', 'parent'], ['Hidden', 'no', 'yes']]) {
+    const grid = parseCsv(`Date,Description,Amount,${heading},${heading}\n2026-01-15,Market allocation,-10,${first},${second}`);
+    const result = buildImportRows(grid, detectColumns(grid[0]));
+    assert.deepEqual(result.rows, []);
+    assert.match(result.fileProblem, new RegExp(`multiple ${heading} columns`));
+  }
 });
 
 test('exported transfers keep their review marker and signs without exposing the linked transaction outside the export', () => {
@@ -430,6 +454,40 @@ test('exported transfers keep their review marker and signs without exposing the
   assert.match(wrongCurrency.problems[0].reason, /Currency CAD does not match/);
 });
 
+test('a Mintea reimport scopes duplicate and category review to one account without reallocating splits or transfers', () => {
+  const base = { date: '2026-01-15', currency: 'USD', account_id: 'checking', account: { name: 'Checking' },
+    category: { name: 'Food' }, merchant: null, tags: [], is_pending: false, is_hidden: false, parent_id: null };
+  const rows = [
+    { ...base, id: 'parent', description: 'Market', amount_cents: -7000 },
+    { ...base, id: 'child', parent_id: 'parent', description: 'Groceries', amount_cents: -5000 },
+    { ...base, id: 'out', transfer_pair_id: 'in', description: 'To savings', amount_cents: -1400 },
+    { ...base, id: 'in', transfer_pair_id: 'out', account_id: 'savings', account: { name: 'Savings' }, description: 'From checking', amount_cents: 1400 },
+    { ...base, id: 'unrelated', account_id: 'savings', account: { name: 'Savings' }, description: 'An unrelated debit', amount_cents: -7000 },
+  ];
+  const { grid, lines } = parseTransactionCsvFile(toCsv(rows, transactionExportColumns()));
+  const columns = detectColumns(grid[0]);
+  const parseAccount = (sourceAccountValue) => buildImportRows(grid, columns, { sourceAccountValue, lines, currency: 'USD' });
+  const checking = parseAccount('checking');
+  assert.deepEqual(checking.rows.map(({ line, amountCents, transferCandidate }) => [line, amountCents, transferCandidate]),
+    [[2, -7000, undefined], [4, -1400, true]]);
+  assert.equal(checking.sourceReview.skippedAllocations, 1);
+  assert.equal(checking.sourceReview.categoryByLine, undefined);
+  assert.deepEqual(planImport(checking.rows, checking.rows).toImport, []);
+
+  const savings = parseAccount('savings');
+  const preview = planImport(savings.rows, []);
+  assert.deepEqual(preview.toImport.map(({ line, amountCents, transferCandidate }) => [line, amountCents, transferCandidate]),
+    [[5, 1400, true], [6, -7000, undefined]]);
+  const group = { id: 'expense', type: 'expense', household_id: 'owner' };
+  const category = { id: 'food', name: 'Food', group_id: group.id, household_id: 'owner', system_key: null };
+  const suggest = (approvedRows) => csvCategorySuggestions({
+    approvedRows, categoryByLine: savings.sourceReview.categoryByLine, householdId: 'owner',
+    categories: [category], groups: [group],
+  });
+  assert.deepEqual(suggest(preview.toImport), [{ source: 'Food', lines: [6], category, group }]);
+  assert.deepEqual(suggest(planImport(savings.rows, savings.rows).toImport), []);
+});
+
 test('transfer hints remain optional for prior exports and hand-edited files', () => {
   const header = 'Date,Description,Category,Amount,Ledger amount,Account ID,Hidden,Split of,ID';
   const row = '2026-01-15,Transfer description,,5.00,5.00,checking,no,,record';
@@ -443,6 +501,18 @@ test('transfer hints remain optional for prior exports and hand-edited files', (
   const thirdParty = parseCsv('Date,Description,Category,Amount,Linked transfer\n2026-01-15,Fee,Fees,-5,yes\n2026-01-15,Payment,Transfer,5,unknown');
   const result = buildImportRows(thirdParty, detectColumns(thirdParty[0]));
   assert.deepEqual(result.rows.map(({ transferCandidate }) => transferCandidate), [undefined, true]);
+});
+
+test('a transfer category remains visible across whitespace and independently labeled category columns', () => {
+  const grid = parseCsv([
+    'Date,Description,Amount,Category,Transaction Category',
+    '2026-01-15,Payment,-52.20, Credit   Card Payment ,',
+    '2026-01-16,Transfer to checking,52.20,Other,Transfer',
+    '2026-01-17,Coffee,-5,Food,Dining',
+  ].join('\n'));
+  const result = buildImportRows(grid, detectColumns(grid[0]));
+  assert.deepEqual(result.rows.map(({ transferCandidate }) => transferCandidate), [true, true, undefined]);
+  assert.equal(result.sourceReview.categoryByLine, undefined);
 });
 
 test('debit and credit headers containing Amount are kept separate', () => {
@@ -825,7 +895,7 @@ test('review labels exclude invalid rows, transfers, formulas, and both parts of
   const result = buildImportRows(grid, detectColumns(grid[0]));
   assert.deepEqual(result.sourceReview.categoryByLine, new Map([[2, 'Groceries']]));
   assert.equal(result.sourceReview.skippedAllocations, 1);
-  assert.deepEqual(result.rows.filter(({ transferCandidate }) => transferCandidate).map(({ line }) => line), [5]);
+  assert.deepEqual(result.rows.filter(({ transferCandidate }) => transferCandidate).map(({ line }) => line), [5, 6]);
   assert.deepEqual(result.problems.map(({ line }) => line), [4, 7]);
 });
 

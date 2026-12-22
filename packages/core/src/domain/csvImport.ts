@@ -154,7 +154,15 @@ const HEADER_HINTS: Record<ColumnRole, string[]> = {
 export type ColumnMapping = Partial<Record<ColumnRole, number>>;
 
 const PROTECTED_ROLES = ['pending', 'status', 'hidden', 'splitOf', 'accountId', 'originalDescription'] as const;
-const MINTEA_LEDGER_HEADERS = ['Ledger amount', 'Split of', 'ID'];
+const MINTEA_LEDGER_HEADERS = ['Ledger amount', 'ID', 'Linked transfer'];
+const SAFETY_COLUMN_NAMES = {
+  pending: 'pending',
+  status: 'status',
+  currency: 'currency',
+  hidden: 'Hidden',
+  splitOf: 'Split of',
+  accountId: 'Account ID',
+} as const;
 const normalizedHeader = (cell: string) => cell.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
 
 export function isMinteaTransactionExport(header: string[]) {
@@ -322,12 +330,11 @@ export function importColumnProblem(mapping: ColumnMapping, header?: string[]): 
     return 'Choose either a signed amount or separate debit and credit columns.';
   }
   if (header) {
-    // A second safety column can contradict the first. Keep explicit
-    // posting and currency evidence intact even after manual mapping.
+    // A second safety column can contradict the first even after manual mapping.
     const names = header.map(normalizedHeader);
-    for (const role of ['pending', 'status', 'currency'] as const) {
+    for (const [role, label] of Object.entries(SAFETY_COLUMN_NAMES) as Array<[keyof typeof SAFETY_COLUMN_NAMES, string]>) {
       if (names.filter((name) => HEADER_HINTS[role].includes(name)).length > 1) {
-        return `This file has multiple ${role} columns. Keep one verified ${role} column before importing.`;
+        return `This file has multiple ${label} columns. Keep one verified ${label} column before importing.`;
       }
     }
     if (isMinteaTransactionExport(header)) {
@@ -872,7 +879,7 @@ export function buildImportRows(
     }
 
     const transferCandidate = csvFlag(cells[linkedTransferColumn]) === true ||
-      transferCategories.has(read(cells, categoryColumn).toLowerCase());
+      categoryColumns.some((column) => transferCategories.has(categoryKey(read(cells, column))));
     rows.push({ line, date, description, amountCents, ...(hidden ? { hidden: true } : {}),
       ...(originalDescription ? { originalDescription } : {}), ...(transferCandidate ? { transferCandidate: true } : {}) });
     const fields = new Set<CsvSourceField>();
@@ -883,7 +890,7 @@ export function buildImportRows(
     if (fields.size) fieldsByLine.set(line, fields);
     if (!transferCandidate && !splitParentIds.has(read(cells, idColumn).toLowerCase())) {
       const category = categoryLabel(read(cells, reviewedCategoryColumn));
-      if (category && !transferCategories.has(categoryKey(category))) categoryByLine.set(line, category);
+      if (category) categoryByLine.set(line, category);
     }
   });
 
