@@ -36,7 +36,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Bank aggregation | Implemented — Plaid with owner review for split and transfer corrections | Core — Plaid, Finicity and MX | Free |
+| Bank aggregation | Implemented — Plaid with owner review for split corrections and removed transfer entries | Core — Plaid, Finicity and MX | Free |
 | User-selectable data provider | **Absent** | Core — recommended default, alternates behind a `…` | Absent |
 | Plain-language connection errors | Shipped | Core | Free |
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
@@ -67,7 +67,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Transaction splits | Implemented — fixed, percentage and receipt items with revision checks | Core | Premium |
 | Categorization rules | Implemented — merchant, category, tag and flag actions with account, text, amount, currency and direction. Review proposed changes before applying them to history | Core | Premium |
 | Merchant normalization | Shipped | Core | Premium |
-| Transfer detection and pairing | Implemented — reviewed pairing and unlinking with revision checks | Core | Premium |
+| Transfer detection and pairing | Implemented — reviewed pairing, revision checks and recovery after an eligible exact bank repost | Core | Premium |
 | Bulk editing | Implemented — reviewed batches and selective undo, including tag behavior and eligible review assignments | Core | Premium |
 | Review queue | Implemented — personal and assigned Family reviews, plus unusually high private purchases with earlier posted evidence | Core | Absent |
 | Receipt capture and attachments | Partial — private files, photos and reviewed on-device text on iOS. Android scanning disabled by default | Core — AI scan | Absent |
@@ -78,7 +78,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Income, spending, net cash flow, savings rate | Implemented — summary evidence, net change by category and exact comparisons | Core | Free |
+| Income, spending, net cash flow, savings rate | Implemented — linked cash-flow evidence, net change by category and paired comparisons for current and prior periods | Core | Free |
 | Category breakdown with drilldown | Shipped | Core | Premium |
 | Merchant and account breakdowns | Shipped | Core | Premium |
 | Tag-based reporting | Implemented — filters, private tag caps and tagged statements | Core | Absent |
@@ -94,13 +94,13 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Category budgets | Implemented — grouped limits, reviewed resets, weekly pacing, posted credits and purchase previews | Core | Premium |
 | Flex / non-category budgeting | Implemented — flexible pool, fixed reserves, repeating targets, upcoming expenses by month, exact dates, private funding checks and refill estimates, opt-in in-app reminders, weekly plan, daily room through month end and independent tag caps | Core | Absent |
 | Budget rollover and exclusion | Implemented — reviewed carry and exclusions | Core | Premium |
-| Recurring stream detection | Implemented — history-based estimates | Core | Free — signature feature |
+| Recurring stream detection | Implemented — estimates from posted history, with separate totals by currency and evidence for possible duplicate subscriptions across accounts | Core | Free — signature feature |
 | Upcoming bills list and calendar | Implemented — estimates, month-end schedules, optional read-only Family schedules and private credit card payment plans | Core | Free |
 | Expected-vs-actual matching, amount-change alerts | Partial — matching, past-due review, prioritized renewals, scheduled costs over 12 months, cancellation records, payment history across reviewed price changes and a projection over the next 12 months | Core | Free |
 | Savings goals | Implemented — private goals, deadline pacing, budget preview, linked balances, recurring reviews, retry-safe contributions, transfer receipts and opt-in Family contributions | Core | Premium |
 | Debt payoff planning | Implemented — single and multi-debt strategies, estimated time and interest saved against fixed minimums, and dated extra payments in daily cash flow | Core | Absent |
 | Automated savings transfers | **Absent** | Absent | Premium |
-| Forecasting and scenario modelling | Implemented — pooled and single-account forecasts, a test cushion on the first shortfall, a purchase test with spending history checks, daily shortfalls, alternative amounts and dates against a cash minimum, and dated scenario comparisons | Plus | Absent |
+| Forecasting and scenario modelling | Implemented — pooled and single-account forecasts, paycheck checks that distinguish categorized refunds, a test cushion on the first shortfall, a purchase test with spending history checks, daily shortfalls, alternative amounts and dates against a cash minimum, and dated scenario comparisons | Plus | Absent |
 
 ### F · Investments
 

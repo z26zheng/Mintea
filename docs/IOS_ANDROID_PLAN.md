@@ -22,11 +22,31 @@ action and never requests a bank login.
 
 On an iPhone 17e simulator the Release app opened the sample household. Assigning the $86.42 Cove Market purchase to Groceries left $781.90 in planned categories. Marking Radio Wave paid reduced expected bills by $14.99 to $1,920.99. Both changes survived navigation between sample screens.
 
-The later Release rebuild passed the signature, embedded widget and
-client configuration checks. A repeat boot of the simulator overloaded the
-host before Mintea launched. The earlier walkthrough does not verify the
-latest foreground lock cover, bill summary or VoiceOver playback. Check
-those transitions on an iPhone before distributing the app.
+After a simulator startup interruption, a dedicated iPhone 17 running
+iOS 27 opened the locally signed Release app in Xcode 27 Device Hub.
+An offline launch showed $76,502.68 in sample net worth. A separate build
+using the isolated service exposed **Home** on the sign-in form and opened
+Overview after the device-lock check. The native builds passed signature,
+widget and client configuration checks. Check foreground privacy, the
+bill summary and VoiceOver playback on an iPhone before distribution.
+
+### Same ledger across devices
+
+On December 22, an iPhone 17 simulator and an Android 16 emulator opened
+the same test household as the browser. With a changed bank repost under
+review, both showed $199,232.42 net worth. The three reports agreed on
+18 entries, $5,678.64 net cash flow and $5,514.09 for the prior period.
+The iPhone accessibility tree exposed the selected More link and labeled
+both amounts for each comparison. Three grocery purchases totaled $325.48
+on every platform. The separate $22 credit reduced net spending in that
+category to $303.48.
+
+On Android, tapping a chart band scrolled to the $2,100 rent entry.
+Switching to another test household showed $5,540.59 in net worth.
+Two possible duplicate schedules appeared on December 25 and 27. Dismiss
+and restore changed the review count from two to zero and back. The
+$359.76 annual total stayed intact. A native copy test covers the
+email-only account switch after a misleading Google prompt in that run.
 
 ### File sharing and private storage
 

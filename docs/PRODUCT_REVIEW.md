@@ -32,22 +32,23 @@ update the database or publish a client.
 
 On PostgreSQL 17, Supabase CLI 2.111.0 found an extra `supabase/` in two
 notification template paths. With the paths corrected, the CLI installed
-the original 19 migrations and upgraded to 178 through `20261221056000`.
+the original 19 migrations and upgraded to 179 through `20261221057000`.
 A synthetic household retained six accounts, 11 transactions and both
 members. The rehearsal counted 22 guarded tables and checked representative
 signed-in and service writes. A partial upgrade kept the guards in place.
 The compatibility migration released the guards. The job still refused to
 deploy workers at every incomplete version, including the calendar, credit
 limit, removed account, category review, active household, balance
-history, removal and duplicate account migrations. A second push with the full set preserved the records.
+history, removal, duplicate account and budget correction migrations.
+A second push with the full set preserved the records.
 
 The rehearsal used simulated Edge rollouts. A failed rollout cleared the
 published revision and a retry published the expected SHA. The preflight
 rejected a blank database override and a missing MFA hook. See the
 [release and recovery procedure](RELEASE.md) for hosted checks.
 
-All 58 local integration scenarios passed against PostgreSQL and PostgREST.
-The final run used eight accounts and 303 transactions, including a separate
+All 60 local integration scenarios passed against PostgreSQL and PostgREST.
+The run started with 15 accounts and 306 transactions, including a separate
 household with its first imported statement. When local test credentials
 expired, Edge requests were denied. Renewing the isolated service restored
 access. Three checks that assumed an empty household now verify the imported
@@ -56,6 +57,19 @@ All 75 two-date currency comparisons across three readers reconciled to
 independently calculated amounts. Tests of external messaging, bank
 events, receipt storage and failed worker deployments used substitutes.
 They do not establish bank availability, email delivery or production readiness.
+
+### Cross-platform review, December 22
+
+| Workflow | Finding and verification |
+|---|---|
+| A bank removes one side of a matched transfer | A simulated bank once turned a restored $12 transfer into both income and spending. Sync now paused before removal. A second reader could neither inspect the review nor approve it. The owner approved, withdrew and approved again. After refresh the remaining $12 was flagged. An unchanged repost restored both links and zero totals. A $13 repost left both entries unmatched and flagged. |
+| Bank history | At 320px, the changed repost appeared as **Entry returned**. A link opened the current −$13 entry and returned focus when closed. An earlier exact match still read **Transfer restored**. Bank review headings followed the page and section hierarchy. |
+| Cash flow | With the changed transfer, web, iOS 27 and Android 16 agreed on $8,513.36 net income, $2,834.72 net spending, $5,678.64 net cash flow and 66.7% saved for December 1–22. The prior period showed $5,514.09. Groceries opened $89.58, $103.50 and $132.40 purchases. A $22 credit reduced $325.48 of payments to $303.48 net spending. |
+| Duplicate subscriptions | Web and Android showed two $14.99 Cascade Music schedules on separate accounts. Upcoming showed $29.98 due, and Subscriptions showed $359.76 for 24 charges. The review count initially read zero. After the fix, dismissal changed two to zero and restoration brought both back. Both schedules remained in the totals. Removing one plan in an isolated API test left $179.88. |
+| Payday evidence | A categorized refund could suppress a matching planned or estimated paycheck and a missed-paycheck review. Tests keep the refund separate and preserve caution for unclassified deposits. Recurring estimates now group upper- and lowercase CAD history without pooling a separate USD charge. |
+| Household dates | Device calendar rules in Pacific/Apia shifted December 30, 2011 to December 31. Calendar-only amounts, labels and intervals now retain the household date. Regression tests include Pacific/Kiritimati across the year boundary. |
+| Keyboard choices | In the 320px web form, typing `0001` and pressing Down focused the $135.09 card. A second Down reached the $1,991.87 deposit account. Enter selected it. Space chose Groceries from category search. Discard returned focus to Add transaction. In account setup, searching for Canadian Dollar and selecting CAD changed the balance field and returned focus to the currency control. |
+| Navigation | Enter opened the selected $800 savings example at August 31 instead of October 31. Back returned to Goals with $800 selected. The calendar kept the $14.99 payment and $1,920.99 still due. Sign in focused the heading, then Tab reached Email address. The Android switch-account page suggested an unavailable Google button. The revised native copy only asks for email and password. |
 
 ### December 22 follow-up
 

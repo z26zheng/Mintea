@@ -91,6 +91,12 @@ history require a retry.
   days. Annual reviews can be cleared for the session. A changed date or
   schedule can require another review.
 
+A posted credit in an expense category can be a refund even when its
+amount matches payroll. It cannot resolve a late paycheck review or
+suppress a planned payday. An uncategorized deposit can still require
+confirmation. Recurring estimates treat `CAD` and `cad` as one currency
+while keeping USD amounts separate.
+
 ### Check possible duplicate subscriptions
 
 **Bills → Subscriptions → Review** flags tracked subscriptions when

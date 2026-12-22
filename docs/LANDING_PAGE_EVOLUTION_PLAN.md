@@ -18,7 +18,7 @@ memory until the preview is closed or reset.
   scrolling available. The selected point follows input without a delay.
 - **Features** lets a visitor put the Cove Market purchase into Groceries,
   mark a sample bill paid or change a monthly contribution. The three budget
-  rows add up to all seven plans. The trip estimate leads with months to go.
+  rows add up to all seven plans. The trip estimate shows both the number of months and the projected date.
   Only the fixed fictional choices are accepted through a demo link.
 - **How it works** illustrates a checking balance, a receipt and the net
   cash flow. Each illustration links to the corresponding activity in the
@@ -46,6 +46,14 @@ and four months. Refresh kept the original sample. A fresh visit to
 `/#how` now opens the tour after the session check, and Tab reaches the
 first illustration.
 
+The latest web build uses Expo Router links with real destinations for the
+demo, tour, sign-in and support pages. In a keyboard check, the $800 choice
+moved the estimate from October 31 to August 31, 2026. Enter opened the
+matching **Savings goal** heading. Back returned to the Goals section at
+the same contribution. Enter on **Sign in** opened the form and Tab reached
+**Email address**. The iOS and Android sample chart shortcut moves to the
+first account without a scrolling animation.
+
 Before release, repeat the [review checklist](PRODUCT_REVIEW.md) on a deployed
 build, measure cold-load performance, and have first-time users explain what
 will be shared before inviting a partner. Only publish testimonials, supported
@@ -60,9 +68,9 @@ A failed initial script leaves a visible reload path. If one page fails
 later, other tabs retain their mounted forms until a full reload.
 
 In local production-format exports before and after deferred page loading,
-JavaScript referenced by `index.html` fell from 5,457,630 to 2,730,283 bytes.
+JavaScript referenced by `index.html` fell from 5,457,630 to 2,744,404 bytes.
 Compressing each file with gzip level 6 gave totals of
-1,415,592 and 711,534 bytes respectively. The December 22 build has 50
+1,415,592 and 713,754 bytes respectively. The December 22 build has 50
 deferred scripts and loads one icon font, down from 19. These measurements
 exclude additional page downloads, images, fonts and styles. Measure the
 full visit on a throttled connection after deployment.

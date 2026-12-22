@@ -24,8 +24,11 @@ uses posted USD activity visible to the recipient. When the bank lowers a
 split purchase from $10 to $9, the $1 correction reduces spending. It cannot
 trigger an unallocated income alert. A downward correction to a deposit
 reduces income. The original split allocations stay available for review.
-Apply this migration before advancing to backend contract `20261221057000`.
-[Current backend contract](../../supabase/migrations/20261221057000_review_removed_bank_transfers.sql)
+Apply this migration before the [transfer review update](../../supabase/migrations/20261221057000_review_removed_bank_transfers.sql)
+at `20261221057000`. After approving removal of one side of a transfer,
+recheck the remaining entry for each recipient. An eligible exact repost
+restores the match. Verify that the two linked entries no longer count
+toward income or spending before enabling delivery.
 
 ### Weekly review reminders
 

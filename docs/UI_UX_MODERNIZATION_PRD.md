@@ -13,6 +13,21 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 
 ### Findings from the second pass
 
+- **From a number to an answer.** Put the current and previous amounts
+  together for each metric. Selecting an outflow should reveal its
+  payments. A refund belongs with credits in a cash-movement chart and
+  reduces its category in net spending. Verify both views with one ledger.
+- **Reviewing duplicates.** Count affected schedules consistently across
+  Upcoming and Subscriptions. Show the accounts, dates and prices. Dismissing
+  a suggestion keeps every scheduled amount in the forecast. Offer Restore.
+- **Finding the right entry.** Expose a single page heading with sections
+  beneath it. Preserve the last four account digits and the full amount at
+  large text sizes. On web, Up and Down move from a search field into
+  available results. Enter or Space confirms a focused result.
+- **First visit.** Keep the same selected example across the homepage,
+  demo and browser Back. Focus the new heading and name only sign-in
+  options that are available on the current platform.
+
 - **First balance.** A single reading needs a clear next action. Explain
   what adding an earlier balance enables. Once a range is available,
   show one main amount with its source date, selection and change. Keep
