@@ -1443,6 +1443,17 @@ export type Database = {
         Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_confirmation_date?: string | null };
         Returns: string;
       };
+      read_credit_journal: { Args: { p_viewer: string }; Returns: Json };
+      save_credit_entry: {
+        Args: { p_viewer: string; p_bureau: string; p_model: string; p_score: number; p_as_of: string;
+          p_id: string | null; p_revision: number | null };
+        Returns: string;
+      };
+      remove_credit_entry: { Args: { p_viewer: string; p_id: string; p_revision: number }; Returns: undefined };
+      set_credit_review: {
+        Args: { p_viewer: string; p_bureau: string; p_expected: string | null; p_reviewed: boolean };
+        Returns: undefined;
+      };
       read_reference_rates: {
         Args: { p_as_of: string };
         Returns: { published_on: string; source: string; base_currency: string; rates: Json }[];

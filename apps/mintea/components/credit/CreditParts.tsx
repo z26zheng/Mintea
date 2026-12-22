@@ -1,0 +1,117 @@
+import { useEffect, useRef, type ReactNode } from 'react';
+import { Animated, Easing, Platform, Pressable, Text, View } from 'react-native';
+import { Link } from 'expo-router';
+import Svg, { Circle, G, Line, Path, Polyline, Rect } from 'react-native-svg';
+import { scorePlot, type ScoreEntry } from '@mintea/core';
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
+import { useMotionAllowed } from '../../lib/useMotionAllowed';
+
+export const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
+export const emphasis = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
+export const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+
+export function Section({ children }: { children: ReactNode }) {
+  return <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{children}</Text>;
+}
+
+export function OfficialLink({ url, label, primary = false, name }: {
+  url: `https://${string}`; label: string; name?: string; primary?: boolean;
+}) {
+  return (
+    <Link href={url} target="_blank" rel="noopener noreferrer" accessibilityLabel={(name ?? label) + ' · opens an external site'}
+      className={`min-h-11 max-w-full rounded-xl px-1.5 py-3 text-sm font-semibold leading-5 ${ring} ${primary
+        ? 'bg-mint-600 px-4 text-center text-white hover:bg-mint-700'
+        : 'text-mint-800 underline hover:bg-mint-50 dark:text-mint-300 dark:hover:bg-ink-800'}`}>
+      {label} ↗
+    </Link>
+  );
+}
+
+export function CreditOptions<T extends string>({ label, options, current, change, disabled }: {
+  label: string; options: readonly { id: T; name: string }[]; current: T | null;
+  change: (key: T) => void; disabled?: boolean;
+}) {
+  return (
+    <View className="gap-2">
+      <Text className={emphasis}>{label}</Text>
+      <View accessibilityRole="radiogroup" accessibilityLabel={label} className="flex-row flex-wrap gap-2"
+        {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+        {options.map(({ id, name }, index) => {
+          const checked = current === id;
+          return (
+            <Pressable key={id} onPress={() => change(id)} accessibilityRole="radio" aria-checked={checked}
+              accessibilityState={{ checked, disabled: !!disabled }} disabled={disabled}
+              tabIndex={Platform.OS === 'web' ? (checked || (!current && index === 0) ? 0 : -1) : undefined}
+              className={`min-h-11 max-w-full justify-center rounded-xl border px-3 py-2 ${ring} ${checked
+                ? 'border-mint-600 bg-mint-50 dark:border-mint-400 dark:bg-mint-950'
+                : 'border-ink-200 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}>
+              <Text className={checked ? 'text-sm font-semibold text-mint-800 dark:text-mint-300' : detail}>{name}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+function FadeIn({ children }: { children: ReactNode }) {
+  const motion = useMotionAllowed(true, true);
+  const opacity = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (!motion) { opacity.setValue(1); return; }
+    opacity.setValue(0.65);
+    const animation = Animated.timing(opacity, {
+      toValue: 1, duration: 230, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web',
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [motion, opacity]);
+  return <Animated.View accessible={false} aria-hidden importantForAccessibility="no-hide-descendants"
+    style={{ opacity }} pointerEvents="none">{children}</Animated.View>;
+}
+
+export function ReportIllustration() {
+  return (
+    <FadeIn>
+      <Svg viewBox="0 0 200 120" width={164} height={98}>
+        <G transform="rotate(-16 90 59)">
+          <Rect x={22} y={18} width={121} height={79} rx={12} fill="#146049" stroke="#2F896B" />
+          <Rect x={32} y={30} width={34} height={7} rx={3.5} fill="#87F0BB" />
+        </G>
+        <G transform="rotate(10 110 57)">
+          <Rect x={49} y={22} width={124} height={79} rx={13} fill="#B4F7D4" />
+          <Rect x={63} y={36} width={22} height={16} rx={4} fill="#278764" />
+          <Rect x={63} y={72} width={44} height={5} rx={2.5} fill="#176247" />
+          <Rect x={63} y={82} width={65} height={4} rx={2} fill="#67BC93" />
+        </G>
+        <Circle cx={161} cy={83} r={28} fill="#143D32" stroke="#90F7BB" strokeWidth={2}/>
+        <Path d="M149 83 l8 8 16-18" strokeWidth={5} fill="none" stroke="#90F7BB" strokeLinecap="round" strokeLinejoin="round"/>
+      </Svg>
+    </FadeIn>
+  );
+}
+
+export function ScoreLine({ rows }: { rows: ScoreEntry[] }) {
+  const positions = scorePlot(rows);
+  const points = positions.map(({ x, y }) => ({ x: 6 + x * 308, y: 6 + y * 94 }));
+  if (points.length < 2) return null;
+  return (
+    <FadeIn>
+      <View className="flex-row items-stretch gap-3">
+        <View className="justify-between">
+          <Text className="text-xs tabular-nums text-mint-100">850</Text>
+          <Text className="text-xs tabular-nums text-mint-100">300</Text>
+        </View>
+        <View className="min-w-0 flex-1">
+          <Svg width="100%" height={106} viewBox="0 0 320 106" preserveAspectRatio="none">
+            {[6,53,100].map(y => <Line key={y} x1={0} x2={320} y1={y} y2={y} stroke="#356552" strokeWidth={1}/>)}
+            <Polyline points={points.map(p => p.x + ',' + p.y).join(' ')} fill="none"
+              stroke="#72EFB3" strokeWidth={2.5} strokeLinejoin="round" />
+            {points.map(({ x, y }, i) => (points.length <= 24 || i === points.length - 1 || !i) ?
+              <Circle key={i} r={i === points.length - 1 ? 4.2 : 3.2} cx={x} cy={y} fill="#CEFFE2" stroke="#104735" strokeWidth={1.2} /> : null)}
+          </Svg>
+        </View>
+      </View>
+    </FadeIn>
+  );
+}

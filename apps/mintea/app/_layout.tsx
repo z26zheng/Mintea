@@ -95,7 +95,7 @@ export default function RootLayout() {
         }
 
         return (
-          <DeviceLockScene sensitive={["service-desk", "(auth)", "security/mfa", "security/delete-account", "family/accept"].includes(route.name)}>
+          <DeviceLockScene sensitive={["service-desk", "credit", "(auth)", "security/mfa", "security/delete-account", "family/accept"].includes(route.name)}>
             {(guide || ["index", "(auth)", "security/mfa", "security/delete-account", "family/accept"].includes(route.name)
               || (Platform.OS !== "web" && route.name === "preview"))
               ? scene
@@ -129,6 +129,7 @@ export default function RootLayout() {
       <Stack.Screen name="security/mfa" options={{ presentation: "modal" }} />
       <Stack.Screen name="security/delete-account" options={{ presentation: "modal" }} />
       <Stack.Screen name="holdings/index" options={{ presentation: Platform.OS === "web" ? "card" : "modal" }} />
+      <Stack.Screen name="credit" options={{ presentation: "modal" }} />
       <Stack.Screen name="account/history" options={{ presentation: "modal" }} />
       <Stack.Screen name="account/reconcile" options={{ presentation: "modal" }} />
       <Stack.Screen name="account/statement" options={{ presentation: "modal" }} />

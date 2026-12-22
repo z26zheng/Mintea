@@ -46,6 +46,8 @@ export * from './domain/budget';
 export * from './domain/budgetTagPlans';
 export * from './domain/planning';
 export * from './domain/billSavings';
+export * from './domain/creditJournal';
+export * from './db/creditJournal';
 export * from './domain/savingsFunding';
 export * from './domain/savingsBudget';
 export * from './domain/cashForecast';

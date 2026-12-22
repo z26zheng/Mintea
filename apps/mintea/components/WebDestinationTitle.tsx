@@ -18,6 +18,7 @@ const titles = new Map<string, string>([
   ['account/[id]', 'Account details'],
   ['account/new', 'Add manual account'],
   ['account/new-property', 'Add property'],
+  ['credit', 'Credit center'],
   ['account/history', 'Balance history'],
   ['account/reconcile', 'Statement reconciliation'],
   ['account/statement', 'Card statements'],

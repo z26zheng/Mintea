@@ -91,6 +91,26 @@ function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitut
   );
 }
 
+function CreditCenterLink() {
+  const open = useRouteModal();
+  const link = useRef<View>(null);
+  const { colors } = useTheme();
+  return (
+    <Card className="overflow-hidden">
+      <Row ref={link} onPress={() => open('/credit', link.current, () => link.current)}>
+        <View className="h-11 w-11 items-center justify-center rounded-2xl bg-mint-50 dark:bg-mint-950">
+          <Ionicons aria-hidden accessible={false} name="shield-checkmark-outline" size={21} color={colors.accent} />
+        </View>
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">Credit center</Text>
+          <Text className="text-sm text-ink-600 dark:text-ink-300">Private score history and free U.S. reports</Text>
+        </View>
+        <Ionicons aria-hidden accessible={false} name="chevron-forward" size={17} color={colors.textMuted} />
+      </Row>
+    </Card>
+  );
+}
+
 function AddAccounts() {
   const openModal = useRouteModal();
   const manual = useRef<View>(null);
@@ -152,6 +172,7 @@ export default function Accounts() {
     return (
       <Welcome householdId={householdId} page="Accounts" nextFocus={heading}>
         {recentRemovals}
+        <View className="mb-4"><CreditCenterLink /></View>
       </Welcome>
     );
   }
@@ -264,6 +285,7 @@ export default function Accounts() {
                     ? <ErrorNotice message="Your household settings couldn’t be verified." onRetry={retry} />
                     : <CombinedNetWorth key={profile.data.id} accounts={active} profile={profile.data} />
               ) : selected.length ? <AccountsSummary accounts={selected} currency={currency} /> : null}
+              {!desktop ? <CreditCenterLink /> : null}
               {cardScope && cards.length ? (
                 <CardUsageSummary key={JSON.stringify([cardScope.readerId, cardScope.householdId])}
                   client={client} cards={cards} scope={cardScope}
@@ -342,6 +364,7 @@ export default function Accounts() {
             </View>
             <View className={`min-w-0 gap-5 ${desktop ? 'flex-1' : ''}`}>
               {desktop ? <AddAccounts /> : null}
+              {desktop ? <CreditCenterLink /> : null}
               {connectionHealth.length ? (
                 <Card className="overflow-hidden py-2">
                   <Text accessibilityRole="header" aria-level={2} className="p-4 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Bank connections</Text>
