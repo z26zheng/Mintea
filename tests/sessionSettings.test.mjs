@@ -157,6 +157,19 @@ test('reset is unavailable for Google-only accounts and never queues stale reque
   assert.deepEqual(ui.events, ['taylor@example.test']);
 });
 
+test('Apple sign-in guidance keeps email recovery separate from provider passwords', () => {
+  const ui = setup();
+  const render = () => ui.render({ access: true, topic: 'password' });
+  ui.user.app_metadata = { provider: 'apple' };
+  assert.match(render(), /Manage your Apple password/);
+  assert.doesNotMatch(render(), /Forgot your password/);
+  assert.equal(ui.buttons.has('Send reset link'), false);
+  ui.user.identities = [{ provider: 'email' }, { provider: 'google' }];
+  assert.match(render(), /Manage your Google password.*Manage your Apple password.*request a reset link/);
+  assert.equal(ui.buttons.has('Send reset link'), true);
+  assert.deepEqual(ui.events, []);
+});
+
 test('Profile always offers both actions once, including pending, failed and stale profile reads', () => {
   const ui = setup();
   for (const result of [

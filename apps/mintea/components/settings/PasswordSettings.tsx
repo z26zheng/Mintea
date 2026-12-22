@@ -23,6 +23,7 @@ export function PasswordSettings({ topic, onTopic, targetRef }: SettingsPanelPro
     ...(metadata?.provider ? [metadata.provider] : []),
   ]);
   const google = methods.has('google');
+  const apple = methods.has('apple');
   const password = methods.has('email');
   const canReset = (password || methods.size === 0) && !validateAuthEmail(email);
   const reset = useMutation({
@@ -46,8 +47,8 @@ export function PasswordSettings({ topic, onTopic, targetRef }: SettingsPanelPro
   }
 
   const expanded = topic === 'password';
-  const detail = google && password ? 'Email and password · Google' : google ? 'Google'
-    : password ? 'Email and password' : settingsTopics.password.detail;
+  const detail = [password && 'Email and password', google && 'Google', apple && 'Apple']
+    .filter(Boolean).join(' · ') || settingsTopics.password.detail;
   return (
     <Card className="overflow-hidden">
       <SettingsDisclosure targetRef={expanded ? targetRef : undefined} label={settingsTopics.password.label}
@@ -61,12 +62,17 @@ export function PasswordSettings({ topic, onTopic, targetRef }: SettingsPanelPro
                 Manage your Google password in your Google Account.{canReset ? ' A Mintea password reset won’t change it.' : ''}
               </Text>
             ) : null}
+            {apple ? (
+              <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                Manage your Apple password in your Apple Account.{canReset ? ' A Mintea password reset won’t change it.' : ''}
+              </Text>
+            ) : null}
             {canReset ? (
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                 To change your Mintea password, request a reset link. Open the newest link {Platform.OS === 'web' ? 'in this browser' : 'on this device'}.
                 {' '}Keep your authenticator handy if you use two-factor sign-in.
               </Text>
-            ) : !google ? (
+            ) : !google && !apple ? (
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                 Use your sign-in provider to manage your password. If you use email, choose Forgot your password? on the sign-in screen.
               </Text>

@@ -135,7 +135,7 @@ const help: readonly GuideTopic[] = [
     id: 'session', group: 'Sign-in and access', title: 'How do I sign out or switch accounts?',
     aliases: 'logout log off signout logoff switch user users change account profile session',
     paragraphs: [
-      'Open Settings → Profile. Next to your name, choose Sign out or Switch account and confirm. You can also find both options under Settings → Access.',
+      'Open Profile in the sidebar or More → Profile on a phone. In Settings → Profile, choose Sign out or Switch account next to your name and confirm. Both actions are also in Settings → Access.',
       'Switch account signs you out here and opens sign-in. Enter the other account’s email and password, or use a sign-in provider shown on that screen. Other devices stay signed in and your bank connections stay in place.',
     ], command: 'session',
   },
