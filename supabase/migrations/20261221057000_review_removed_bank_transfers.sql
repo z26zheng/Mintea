@@ -356,3 +356,15 @@ begin
   return query select writer.applied, writer.added, writer.modified, writer.removed, writer.accounts_imported, false;
 end;
 $$;
+
+do $release$
+begin
+  update mintea_deploy.backend set contract = '20261221057000', revision = null
+    where singleton and contract = '20261221056000';
+  if not found then
+    raise exception 'Could not verify the previous Mintea backend contract';
+  end if;
+end
+$release$;
+
+notify pgrst, 'reload schema';
