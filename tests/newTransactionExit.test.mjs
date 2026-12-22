@@ -29,7 +29,7 @@ function load(name, modules, browser, extra = '', timers = { setTimeout, clearTi
   return exports;
 }
 
-function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {}) {
+function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, categoryGroups = [] } = {}) {
   const slots = [];
   const commands = [];
   const hardware = new Set();
@@ -40,6 +40,10 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     clearTimeout: (run) => timed.delete(run),
   };
   const browser = new EventTarget();
+  const removeListener = browser.removeEventListener.bind(browser);
+  // Node's EventTarget does not remove captured listeners with the boolean overload.
+  browser.removeEventListener = (type, listener, options) =>
+    removeListener(type, listener, typeof options === 'boolean' ? { capture: options } : options);
   browser.location = { href: 'http://example.test/transaction/new' };
   browser.navigation = new EventTarget();
   browser.navigation.currentEntry = { index: 2 };
@@ -67,6 +71,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     visibility: 'private', type: 'depository', is_manual: true });
   const accounts = [account('checking'), account('savings')];
   const catalog = { isSuccess: true, data: accounts };
+  const categories = { isSuccess: true, data: categoryGroups };
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'household', timezone: 'UTC' } };
   const handoff = createTransferAccountSetup();
   const scene = {};
@@ -146,7 +151,8 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
-      useQuery: (query) => query.key === 'profile' ? profile : query.key === 'accounts' ? catalog : { data: [] },
+      useQuery: (query) => query.key === 'profile' ? profile : query.key === 'accounts' ? catalog
+        : query.key === 'category-tree' ? categories : { data: [] },
       useQueryClient: () => ({ invalidateQueries: ({ queryKey }) => { refreshed.push(queryKey); return refresh; } }),
       useMutation: (next) => {
         mutationOptions = next;
@@ -159,7 +165,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
       },
     },
     '@mintea/core': { ...manualAccounts, profileQuery: () => ({ key: 'profile' }),
-      accountsQuery: () => ({ key: 'accounts' }), tagsQuery: () => [], isValidIsoDate,
+      accountsQuery: () => ({ key: 'accounts' }), categoryTreeQuery: () => ({ key: 'category-tree' }), tagsQuery: () => [], isValidIsoDate,
       captureManualTransaction: async (_client, input) => { captured.push(input); } },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader', sessionScope }) },
@@ -211,11 +217,11 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     }
     walk(tree);
     return (type, label) => nodes.find((node) => (node.type === type || node.type.name === type)
-      && (label === undefined || node.props.label === label
+      && (label === undefined || (typeof label === 'function' ? label(node.props) : node.props.label === label)
         || (node.type === 'Pressable' && [].concat(node.props.children).some((child) => child?.props?.children === label))))?.props;
   }
   return {
-    render, commands, requests, catalog, profile, modalOpeners, handoff, persisted, cleared, captured,
+    render, commands, requests, catalog, profile, categories, modalOpeners, handoff, persisted, cleared, captured,
     waitForStage(promise) { stage = promise; },
     dispatchCapture() { return mutationOptions.mutationFn(result.variables); },
     rotateAccess() {
@@ -715,6 +721,121 @@ test('web activity still accepts US grouping with a positive income preview', ()
   get('Header').onSave();
   assert.equal(screen.requests[0].input.kind, 'income');
   assert.equal(screen.requests[0].input.amountCents, 123456);
+});
+
+test('a narrow Refund form previews the incoming credit and requires a verified expense category throughout account changes', () => {
+  const dining = { id: 'dining', name: 'Dining', system_key: null };
+  const salary = { id: 'salary', name: 'Paycheck', system_key: null };
+  const uncategorized = { id: 'uncategorized', name: 'Uncategorized', system_key: 'uncategorized' };
+  const expenses = { type: 'expense', categories: [dining, uncategorized] };
+  const screen = draftScreen('web', { link: 'checking', width: 320,
+    categoryGroups: [expenses, { type: 'income', categories: [salary] }] });
+  const modes = screen.render()('SegmentedControl');
+  assert.equal(modes.columns, 2);
+  assert.ok(modes.options.some(({ value, label }) => value === 'refund' && label === 'Refund'));
+  modes.onChange('refund');
+  let form = screen.render();
+  assert.equal(form('SegmentedControl').value, 'refund');
+  assert.ok(form('Text', ({ children, accessibilityRole }) => children === 'Refund preview' && accessibilityRole === 'header'));
+  assert.ok(form('Text', ({ children }) => /original expense category/.test(children)));
+  form('Field', 'Amount (USD)').onChangeText('5.78');
+  form('Field', 'Description').onChangeText('Returned lunch');
+  form('BillDateInput').onChange('2026-12-15');
+  form = screen.render();
+  assert.equal(form('TransactionAmount').cents, 578);
+  form('Button', 'Record and add receipt').onPress();
+  screen.saveShortcut();
+  assert.deepEqual(screen.requests, []);
+  assert.match(screen.render()('PickerField', 'Original expense category (required)').error, /available expense category/);
+
+  screen.render()('PickerField', 'Original expense category (required)').onPress();
+  const picker = screen.render()('CategoryPicker');
+  assert.equal(picker.expenseOnly, true);
+  assert.equal(picker.title, 'Choose the original expense category');
+  for (const category of [salary, uncategorized]) {
+    picker.onSelect(category);
+    assert.equal(screen.render()('PickerField', 'Original expense category (required)').value, 'Choose a category');
+  }
+  picker.onSelect(dining);
+  screen.saveShortcut();
+  assert.deepEqual(screen.requests, []);
+  picker.onClose();
+  form = screen.render();
+  assert.ok(form('Text', ({ children, accessibilityLiveRegion }) => /reduces Dining spending/.test(children) && accessibilityLiveRegion === 'polite'));
+  form('Pressable', 'Add tags or memo').onPress();
+  form = screen.render();
+  form('Field', 'Memo (optional)').onChangeText('Refund received this week');
+  form('PickerField', 'Tags (optional)').onPress();
+  form = screen.render();
+  form('TagPicker').onChange(['food']);
+  form('TagPicker').onClose();
+
+  const [checking, savings] = screen.catalog.data;
+  screen.catalog.data = [{ ...checking, is_hidden: true }, { ...savings, currency: 'CAD' }];
+  form = screen.render();
+  assert.match(form('PickerField', 'Account').error, /no longer available/);
+  screen.saveShortcut();
+  assert.deepEqual(screen.requests, []);
+  form('PickerField', 'Account').onPress();
+  form = screen.render();
+  form('AccountPicker').onSelect(form('AccountPicker').accounts[0]);
+  form('AccountPicker').onClose();
+  form = screen.render();
+  assert.equal(form('TransactionAmount').currency, 'CAD');
+  assert.equal(form('PickerField', 'Original expense category (required)').value, 'Dining');
+  expenses.type = 'income';
+  screen.render();
+  screen.saveShortcut();
+  assert.deepEqual(screen.requests, []);
+  expenses.type = 'expense';
+  screen.render();
+  screen.saveShortcut();
+  assert.equal(screen.requests.length, 1);
+  const { householdId, requestId, ...input } = screen.requests[0].input;
+  assert.deepEqual(input, {
+    kind: 'income', accountId: 'savings', destinationAccountId: undefined, currency: 'CAD', amountCents: 578,
+    date: '2026-12-15', description: 'Returned lunch', categoryId: 'dining', tagIds: ['food'], notes: 'Refund received this week',
+  });
+});
+
+test('entry type switches keep compatible categories, clear mismatches, and preserve refund receipt handoff', async () => {
+  const dining = { id: 'dining', name: 'Dining', system_key: null };
+  const salary = { id: 'salary', name: 'Paycheck', system_key: null };
+  const screen = draftScreen('ios', { link: 'checking', width: 320, fontScale: 1.8,
+    categoryGroups: [{ type: 'expense', categories: [dining] }, { type: 'income', categories: [salary] }] });
+  let form = screen.render();
+  assert.equal(form('SegmentedControl').columns, 1);
+  form('SegmentedControl').onChange('income');
+  form = screen.render();
+  form('PickerField', 'Category (optional)').onPress();
+  let picker = screen.render()('CategoryPicker');
+  picker.onSelect(salary);
+  picker.onClose();
+  form = screen.render();
+  form('Field', 'Description').onChangeText('Posted return');
+  form('Field', 'Amount (USD)').onChangeText('8,25');
+  form('SegmentedControl').onChange('expense');
+  form = screen.render();
+  assert.equal(form('PickerField', 'Category (optional)').value, 'Uncategorized');
+  assert.ok(form('Text', ({ role, children }) => role === 'status' && /Paycheck was cleared/.test(children)));
+  form('PickerField', 'Category (optional)').onPress();
+  picker = screen.render()('CategoryPicker');
+  picker.onSelect(dining);
+  picker.onClose();
+  screen.render()('SegmentedControl').onChange('refund');
+  form = screen.render();
+  assert.equal(form('PickerField', 'Original expense category (required)').value, 'Dining');
+  assert.equal(form('TransactionAmount').cents, 825);
+  assert.equal(form('Field', 'Description').value, 'Posted return');
+  assert.equal(screen.guarded, true);
+  form('Button', 'Record and add receipt').onPress();
+  assert.equal(screen.requests[0].input.kind, 'income');
+  assert.equal(screen.requests[0].input.categoryId, 'dining');
+  assert.equal(screen.requests[0].openReceipt, true);
+  await screen.saved();
+  screen.render();
+  assert.deepEqual(screen.commands.at(-1), ['replace', { pathname: '/transaction/[id]',
+    params: { id: 'saved-transaction', focus: 'add-receipt' } }]);
 });
 
 test('large text uses one column and native form insets keep content reachable', () => {

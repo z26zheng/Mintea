@@ -9,6 +9,7 @@ import {
   accountsQuery,
   ACTIVITY_SETUP_HELP,
   captureManualTransaction,
+  categoryTreeQuery,
   manualActivityAccounts,
   isValidIsoDate,
   parseManualAccountAmount,
@@ -46,9 +47,12 @@ import { TransactionFormHeader } from '../../components/TransactionFormHeader';
 import { useDraftExit } from '../../components/useDraftExit';
 import { LeafContours } from '../../components/overview/MonthlyCards';
 
-const MODES: { value: ManualCaptureKind; label: string }[] = [
+type EntryKind = ManualCaptureKind | 'refund';
+
+const MODES: { value: EntryKind; label: string }[] = [
   { value: 'expense', label: 'Expense' },
   { value: 'income', label: 'Income' },
+  { value: 'refund', label: 'Refund' },
   { value: 'transfer', label: 'Transfer' },
 ];
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -80,6 +84,7 @@ function PickerField({
         disabled={disabled}
         accessibilityRole="button"
         accessibilityLabel={[label, value, typeof detail === 'string' ? detail : null].filter(Boolean).join(', ')}
+        accessibilityHint={error}
         accessibilityState={{ disabled }}
         className={`min-h-12 flex-row items-center gap-2.5 rounded-xl border px-3 py-2.5 disabled:opacity-60 ${FOCUS} ${
           error ? 'border-red-500' : 'border-ink-200 dark:border-ink-700'
@@ -87,7 +92,7 @@ function PickerField({
       >
         <Ionicons name={icon} size={19} color={colors.accent} />
         <View className="min-w-0 flex-1">
-          <Text className="text-sm font-semibold text-ink-900 dark:text-ink-100">{value}</Text>
+          <Text className="text-sm font-semibold text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]">{value}</Text>
           {detail ? (
             typeof detail === 'string'
               ? <Text className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400">{detail}</Text>
@@ -126,7 +131,9 @@ function NewTransaction() {
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const native = Platform.OS !== 'web';
-  const wideForm = (width - insets.left - insets.right) / Math.max(1, fontScale) >= BREAKPOINTS.lg;
+  const readableWidth = (width - insets.left - insets.right) / Math.max(1, fontScale);
+  const wideForm = readableWidth >= BREAKPOINTS.lg;
+  const modeColumns = readableWidth < 230 ? 1 : readableWidth < 380 ? 2 : undefined;
   const { colors } = useTheme();
 
   const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always' });
@@ -140,7 +147,7 @@ function NewTransaction() {
   const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
   const today = ownerId === queryViewer && profile.data?.timezone && profile.isSuccess ? householdDay : '';
 
-  const [kind, setKind] = useState<ManualCaptureKind>('expense');
+  const [kind, setKind] = useState<EntryKind>('expense');
   const initialAccountId = useRef(typeof linkedAccountId === 'string' ? linkedAccountId : null).current;
   const [accountId, setAccountId] = useState<string | null>(initialAccountId);
   const [destinationId, setDestinationId] = useState<string | null>(null);
@@ -149,10 +156,13 @@ function NewTransaction() {
   const [dateOverride, setDateOverride] = useState<string | null>(null);
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [category, setCategory] = useState<CategoryRow | null>(null);
+  const [categoryNotice, setCategoryNotice] = useState<string | null>(null);
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
   const [showDetails, setShowDetails] = useState(false);
   const [picker, setPicker] = useState<'account' | 'destination' | 'category' | 'tags' | null>(null);
+  const categoryTree = useQuery({ ...categoryTreeQuery(client), enabled: picker === 'category' || Boolean(category),
+    ...(kind === 'refund' ? { staleTime: 0 } : {}) });
   const [returningFromSetup, setReturningFromSetup] = useState(() => handoff.has(scene));
   const [invalidAttempts, setInvalidAttempts] = useState(0);
   const attempted = invalidAttempts > 0;
@@ -197,6 +207,13 @@ function NewTransaction() {
 
   const date = dateOverride ?? draftDay ?? today;
   const isTransfer = kind === 'transfer';
+  const isRefund = kind === 'refund';
+  const categoryGroup = categoryTree.data?.find(({ categories }) => categories.some(({ id }) => id === category?.id));
+  const currentCategory = categoryGroup?.categories.find(({ id }) => id === category?.id);
+  const verifiedCategories = categoryTree.isSuccess && !categoryTree.isPaused && !categoryTree.isPlaceholderData;
+  const expenseCategory = verifiedCategories && categoryGroup?.type === 'expense' && currentCategory?.system_key !== 'uncategorized'
+    ? currentCategory : undefined;
+  const validRefund = !isRefund || Boolean(expenseCategory && !categoryTree.isFetching);
   const entry = accounts.data && householdId && ownerId && ownerId === queryViewer
     ? manualActivityAccounts(accounts.data, householdId, ownerId) : null;
   const eligible = entry?.eligible ?? [];
@@ -235,7 +252,7 @@ function NewTransaction() {
   const validAmount = magnitude !== null && magnitude > 0;
   const validDate = isValidIsoDate(date) && date >= '1900-01-01';
   const validDescription = isTransfer || Boolean(description.trim());
-  const invalid = !source || !validAmount || !validDate || !validDescription || (isTransfer && !destination);
+  const invalid = !source || !validAmount || !validDate || !validDescription || !validRefund || (isTransfer && !destination);
   const selectedTags = (tags.data ?? []).filter(({ id }) => tagIds.includes(id));
 
   const receiptEligible = Boolean(canUseReceiptFiles && !isTransfer && ownerId && source?.owner_user_id === ownerId);
@@ -296,10 +313,19 @@ function NewTransaction() {
     else dismiss();
   }, [addReceipt, create.isSuccess, dismiss, focused, recorded, router]);
 
-  function changeKind(next: ManualCaptureKind) {
-    if (saving.current || pendingRequest.current || returningFromSetup || kind === next) return;
+  function changeKind(next: EntryKind) {
+    if (saving.current || pendingRequest.current || accountEditorBlocked || kind === next) return;
     setInvalidAttempts(0);
     setKind(next);
+    setCategoryNotice(null);
+    if (category && next !== 'transfer') {
+      const applies = next === 'refund' ? Boolean(expenseCategory)
+        : verifiedCategories && categoryGroup?.type === next;
+      if (!applies) {
+        setCategory(null);
+        setCategoryNotice(`${category.name} was cleared after changing the entry type.`);
+      }
+    }
     if (next === 'transfer' && !transferSources.some((account) => account.id === source?.id)) {
       setAccountId(null);
       setDestinationId(null);
@@ -317,7 +343,7 @@ function NewTransaction() {
     if (saving.current || pendingRequest.current || create.isSuccess || picker || exit.confirmation || recordDisabled ||
         (openReceipt && !receiptEligible)) return;
     create.reset();
-    if (!householdId || !ownerId || !source || !validAmount || !validDate || !validDescription || (isTransfer && !destination)) {
+    if (!householdId || !ownerId || !source || !validAmount || !validDate || !validDescription || !validRefund || (isTransfer && !destination)) {
       setInvalidAttempts((attempts) => attempts + 1);
       return;
     }
@@ -333,7 +359,7 @@ function NewTransaction() {
       input: {
         requestId: globalThis.crypto?.randomUUID?.() ?? `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         householdId,
-        kind,
+        kind: isRefund ? 'income' : kind,
         accountId: source.id,
         destinationAccountId: destination?.id,
         currency: source.currency,
@@ -341,7 +367,7 @@ function NewTransaction() {
         date,
         description,
         notes: notes.trim() || undefined,
-        categoryId: isTransfer ? undefined : category?.id,
+        categoryId: isTransfer ? undefined : isRefund ? expenseCategory?.id : category?.id,
         tagIds: [...tagIds],
       },
     };
@@ -404,6 +430,45 @@ function NewTransaction() {
       else target.focus();
     });
   }} />;
+  const categoryField = (
+    <View className="gap-1">
+      <PickerField label={isRefund ? 'Original expense category (required)' : 'Category (optional)'}
+        value={category?.name ?? (isRefund ? 'Choose a category' : 'Uncategorized')}
+        icon="pricetag-outline" onPress={() => openPicker('category')}
+        error={isRefund && !validRefund && (attempted || (category && !categoryTree.isFetching))
+          ? 'Choose an available expense category for the original purchase.' : undefined}
+        disabled={busy} buttonRef={categoryTrigger} />
+      {category ? <View className="self-start">
+        <Button label="Clear category" variant="ghost" disabled={busy} onPress={() => setCategory(null)} />
+      </View> : null}
+    </View>
+  );
+  const preview = (
+    <View className="min-w-0 gap-2 overflow-hidden rounded-[22px] bg-[#0A4937] px-5 py-4 dark:bg-[#104734] sm:px-6 sm:py-5">
+      <LeafContours />
+      <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-white">
+        {isTransfer ? 'Matched transfer' : isRefund ? 'Refund preview' : kind === 'income' ? 'Money in' : 'Money out'}
+      </Text>
+      {validAmount && source ? (
+        isTransfer ? (
+          <View className="gap-2">
+            <PreviewLeg name={sourceLabel} currency={source.currency} amountCents={-magnitude} />
+            {destination ? <PreviewLeg name={destinationLabel} currency={source.currency} amountCents={magnitude} />
+              : <Text className="text-sm text-mint-100">Choose a destination to complete the pair.</Text>}
+          </View>
+        ) : (
+          <TransactionAmount cents={kind === 'expense' ? -magnitude : magnitude}
+            currency={source.currency} size="hero" onGreen />
+        )
+      ) : null}
+      <Text accessibilityLiveRegion={isRefund ? 'polite' : undefined} className="text-sm leading-5 text-mint-100 web:[overflow-wrap:anywhere]">
+        {isTransfer ? 'Records two linked entries and keeps the transfer out of cash flow. Update account balances from Accounts.'
+          : isRefund ? expenseCategory ? `Money returned reduces ${expenseCategory.name} spending in Reports.`
+            : 'Choose the original expense category so the money returned reduces that spending in Reports.'
+            : 'The entry appears in Activity and your reports. Account balances are managed separately in Accounts.'}
+      </Text>
+    </View>
+  );
   const form = !dirty && !busy && !picker && !exit.confirmation && (queryError || !eligible.length) ? (
     <>
       <ModalHeader title="Add activity" onClose={exit.close} />
@@ -455,9 +520,14 @@ function NewTransaction() {
         ) : create.error || (attempted && invalid) ? (
           <ErrorNotice message={create.error?.message ?? 'Check the highlighted fields before recording.'} />
         ) : null}
-        <SegmentedControl options={MODES} value={kind} onChange={changeKind} disabled={busy} />
+        <SegmentedControl options={MODES} value={kind} columns={modeColumns} onChange={changeKind} disabled={busy} />
+        {categoryNotice ? <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
+          {categoryNotice}
+        </Text> : null}
+        {isRefund && !wideForm ? preview : null}
         <View className={wideForm ? 'flex-row items-start gap-4' : 'gap-4'}>
           <Card className={`gap-4 p-4 ${wideForm ? 'min-w-0 flex-[1.25]' : ''}`}>
+            {isRefund ? categoryField : null}
             <View className="gap-1.5">
               <PickerField
                 label={isTransfer ? 'From account' : 'Account'}
@@ -542,20 +612,11 @@ function NewTransaction() {
               onChangeText={setDescription}
               editable={!busy}
               maxLength={200}
-              placeholder={isTransfer ? 'Transfer' : kind === 'income' ? 'Paycheck' : 'Coffee'}
+              placeholder={isTransfer ? 'Transfer' : isRefund ? 'Returned item' : kind === 'income' ? 'Paycheck' : 'Coffee'}
               error={attempted && !validDescription ? 'Enter a description.' : undefined}
             />
 
-            {!isTransfer ? (
-              <View className="gap-1">
-                <PickerField label="Category (optional)" value={category?.name ?? 'Uncategorized'}
-                  icon="pricetag-outline" onPress={() => openPicker('category')}
-                  disabled={busy} buttonRef={categoryTrigger} />
-                {category ? <View className="self-start">
-                  <Button label="Clear category" variant="ghost" disabled={busy} onPress={() => setCategory(null)} />
-                </View> : null}
-              </View>
-            ) : null}
+            {!isTransfer && !isRefund ? categoryField : null}
 
             <Pressable
               accessibilityRole="button"
@@ -588,29 +649,7 @@ function NewTransaction() {
           </Card>
 
           <View className={wideForm ? 'min-w-0 flex-1 gap-3' : 'gap-3'}>
-            <View className="min-w-0 gap-2 overflow-hidden rounded-[22px] bg-[#0A4937] px-5 py-4 dark:bg-[#104734] sm:px-6 sm:py-5">
-              <LeafContours />
-              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-white">
-                {isTransfer ? 'Matched transfer' : kind === 'income' ? 'Money in' : 'Money out'}
-              </Text>
-              {validAmount && source ? (
-                isTransfer ? (
-                  <View className="gap-2">
-                    <PreviewLeg name={sourceLabel} currency={source.currency} amountCents={-magnitude} />
-                    {destination ? <PreviewLeg name={destinationLabel} currency={source.currency} amountCents={magnitude} />
-                      : <Text className="text-sm text-mint-100">Choose a destination to complete the pair.</Text>}
-                  </View>
-                ) : (
-                  <TransactionAmount cents={kind === 'expense' ? -magnitude : magnitude}
-                    currency={source.currency} size="hero" onGreen />
-                )
-              ) : null}
-              <Text className="text-sm leading-5 text-mint-100">
-                {isTransfer
-                  ? 'Records two linked entries and keeps the transfer out of cash flow. Update account balances from Accounts.'
-                  : 'The entry appears in Activity and your reports. Account balances are managed separately in Accounts.'}
-              </Text>
-            </View>
+            {!isRefund || wideForm ? preview : null}
             {receiptEligible ? <Button label="Record and add receipt" variant="secondary"
               onPress={() => submit(true)} disabled={recordDisabled || busy} /> : null}
           </View>
@@ -634,8 +673,16 @@ function NewTransaction() {
         }}
         returnFocusRef={picker === 'destination' ? destinationTrigger : accountTrigger}
       />
-      <CategoryPicker visible={picker === 'category'} onClose={() => setPicker(null)}
-        selectedId={category?.id} onSelect={setCategory} returnFocusRef={categoryTrigger} />
+      <CategoryPicker visible={picker === 'category'} onClose={() => setPicker(null)} expenseOnly={isRefund}
+        title={isRefund ? 'Choose the original expense category' : undefined}
+        description={isRefund ? 'Apply the refund to the category used for the original purchase.' : undefined}
+        selectedId={category?.id} onSelect={(choice) => {
+          if (picker !== 'category' || busy) return;
+          if (isRefund && (!verifiedCategories || categoryTree.isFetching || !categoryTree.data?.some(({ type, categories }) =>
+            type === 'expense' && categories.some(({ id, system_key }) => id === choice.id && system_key !== 'uncategorized')))) return;
+          setCategory(choice);
+          setCategoryNotice(null);
+        }} returnFocusRef={categoryTrigger} />
       <TagPicker visible={picker === 'tags'} selected={tagIds}
         onChange={setTagIds} onClose={() => setPicker(null)} />
     </>
