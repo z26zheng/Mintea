@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -12,6 +11,7 @@ import {
   View,
 } from 'react-native';
 
+import { SceneModal } from './SceneModal';
 import { useTheme } from '../lib/theme';
 import type { SelectOption } from './FilterSheet';
 import { DecorativeIcon } from './ui';
@@ -75,7 +75,7 @@ function DropdownShell({
   const top = openAbove ? anchor.y - panelHeight - 8 : below;
 
   return (
-    <Modal
+    <SceneModal
       visible
       transparent
       animationType="fade"
@@ -127,7 +127,7 @@ function DropdownShell({
           <View className="min-h-0 flex-1">{children}</View>
         </View>
       </View>
-    </Modal>
+    </SceneModal>
   );
 }
 

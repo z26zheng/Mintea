@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps,
+  KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
+
+import { SceneModal } from '../SceneModal';
 import { useTheme } from '../../lib/theme';
 import { moveWorkspaceResult, searchWorkspaceCommands, submittedSearchResult, type WorkspaceCommand } from '../../lib/workspaceCommands';
 
@@ -48,7 +50,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   const webList = isWeb ? { role: 'listbox' as unknown as ViewProps['role'], 'aria-label': 'Search results' } : {};
 
   return (
-    <Modal transparent visible={visible} animationType="none" statusBarTranslucent navigationBarTranslucent
+    <SceneModal transparent visible={visible} animationType="none" statusBarTranslucent navigationBarTranslucent
       onShow={() => { if (!isWeb) field.current?.focus(); }} onRequestClose={close} onDismiss={dismissed}
       {...(isWeb ? { 'aria-labelledby': `${id}-title` } : {})}>
       <SafeAreaView className="flex-1 bg-ink-950/50" edges={['top', 'bottom', 'left', 'right']}>
@@ -140,6 +142,6 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
-    </Modal>
+    </SceneModal>
   );
 }

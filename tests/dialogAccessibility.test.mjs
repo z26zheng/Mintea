@@ -64,6 +64,7 @@ test('a picker backdrop stays pointer-dismissable without taking keyboard or ini
     'react-native': { Platform, View: 'view', Pressable: 'pressable' },
     'react-native-safe-area-context': {},
     '../lib/modalRouteFocus': {},
+    './SceneModal': { SceneModal: 'modal' },
   });
   let dismissed = 0;
   const args = { onPress: () => { dismissed++; } };
@@ -78,6 +79,32 @@ test('a picker backdrop stays pointer-dismissable without taking keyboard or ini
   assert.equal(native.props.accessibilityElementsHidden, true);
   native.props.onPress();
   assert.equal(dismissed, 2);
+});
+
+test('a hidden scene cannot recreate a portal over recovery, and visibility changes still reach the system dialog', () => {
+  let state;
+  let connect;
+  let dismissals = 0;
+  const { SceneModal } = load('components/SceneModal.tsx', {
+    'react-native': { Modal: 'modal' },
+    react: {
+      useState(value) { state ??= value; return [state, (next) => { state = next; }]; },
+      useLayoutEffect(effect) { connect = effect; },
+    },
+  });
+  const draft = { visible: true, onDismiss() { dismissals++; }, children: 'Household draft' };
+  assert.equal(SceneModal(draft), null);
+  const suspend = connect();
+  assert.equal(SceneModal(draft).props.children, draft.children);
+  suspend();
+  assert.equal(SceneModal({ ...draft, children: 'Updated hidden draft' }), null);
+  assert.equal(dismissals, 0);
+  connect();
+  assert.equal(SceneModal(draft).props.visible, true);
+  const closing = SceneModal({ ...draft, visible: false });
+  assert.equal(closing.props.visible, false);
+  closing.props.onDismiss();
+  assert.equal(dismissals, 1);
 });
 
 test('transaction confirmation exposes its title as the dialog name and a level 2 heading', () => {
@@ -96,6 +123,7 @@ test('web report dialogs name the focus trap, fit short content and scroll longe
   const { ReportDialog } = load('components/reports/ReportControls.tsx', {
     react: { useRef: () => ({ current: null }) },
     'react-native': { Platform: { OS: 'web' }, Modal: 'modal', ScrollView: 'scroll', Text: 'text', View: 'view' },
+    '../SceneModal': { SceneModal: 'modal' },
     'react-native-safe-area-context': {}, '@mintea/core': {}, '@expo/vector-icons/Ionicons': {},
     '../../lib/formKeyboard': {}, '../../lib/theme': {}, '../../lib/breakpoints': {},
     '../DateInput': {}, '../DesktopFilterDropdown': {}, '../FilterSheet': {}, '../ui': { IconButton: 'close' },

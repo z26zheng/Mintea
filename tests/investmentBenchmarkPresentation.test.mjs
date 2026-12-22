@@ -59,6 +59,7 @@ function returnDialog(t, initial = snapshot()) {
         sendAccessibilityEvent: (element, event) => focusEvents.push([element.label, event]) },
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
+    '../SceneModal': { SceneModal: 'Modal' },
     '@tanstack/react-query': {
       useQuery: () => ({ data: data.snapshot, isSuccess: true, isFetchedAfterMount: true,
         fetchStatus: data.fetchStatus, isPaused: data.fetchStatus === 'paused',

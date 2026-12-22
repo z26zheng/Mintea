@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
@@ -7,6 +7,7 @@ import {
   type AccountRow, type AccountVisibility, type FamilyVisibilityChoice, type FamilyVisibilityReview, type FamilyVisibilityUpdate, type MinteaClient,
 } from '@mintea/core';
 
+import { SceneModal } from '../SceneModal';
 import { useTheme } from '../../lib/theme';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Badge, Button, Card, ErrorNotice, IconBadge, Money } from '../ui';
@@ -34,7 +35,7 @@ function VisibilityReview({ review, confirming, checking, cancel, confirm }: {
   const makesPrivate = review.accounts.some((row) => row.nextVisibility === 'private');
   const affected = otherMembersLabel(review.otherMembers);
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => { if (!confirming) cancel(); }}>
+    <SceneModal visible transparent animationType="fade" onRequestClose={() => { if (!confirming) cancel(); }}>
       <View className="flex-1 justify-center bg-black/45 p-3 sm:p-6">
         <View accessibilityViewIsModal role="dialog" accessibilityLabel="Review account visibility" className="max-h-[90%] w-full max-w-[620px] self-center overflow-hidden rounded-[22px] bg-white dark:bg-ink-900">
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 sm:p-6">
@@ -102,7 +103,7 @@ function VisibilityReview({ review, confirming, checking, cancel, confirm }: {
           </View>
         </View>
       </View>
-    </Modal>
+    </SceneModal>
   );
 }
 

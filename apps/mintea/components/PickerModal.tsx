@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, View, type ModalProps } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, View, type ModalProps } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
+import { SceneModal } from './SceneModal';
 import { focusReturnedControl, type FocusTargets } from '../lib/modalRouteFocus';
 
 /**
@@ -51,7 +52,7 @@ export function PickerBackdrop({ onPress, className = 'absolute inset-0' }: {
 /** Native modals use a separate window with its own safe area and keyboard. */
 export function PickerModal({ children, surface, ...props }: ModalProps & { surface: string }) {
   return (
-    <Modal {...props}>
+    <SceneModal {...props}>
       {Platform.OS === 'web' ? children : (
         <SafeAreaProvider>
           <SafeAreaView className={`flex-1 ${surface}`}>
@@ -61,6 +62,6 @@ export function PickerModal({ children, surface, ...props }: ModalProps & { surf
           </SafeAreaView>
         </SafeAreaProvider>
       )}
-    </Modal>
+    </SceneModal>
   );
 }

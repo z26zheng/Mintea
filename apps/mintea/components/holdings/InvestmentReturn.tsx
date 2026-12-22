@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View, type TextInput } from 'react-native';
+import { AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View, type TextInput } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
@@ -11,6 +11,7 @@ import {
   type TimeWeightedInvestmentReturn,
 } from '@mintea/core';
 
+import { SceneModal } from '../SceneModal';
 import { decimalKeyboardAmount } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
 import { DateInput } from '../DateInput';
@@ -329,7 +330,7 @@ export function InvestmentReturn({ client, viewer, account, today, visible, clos
 
   if (!visible) return null;
   return (
-    <Modal visible transparent animationType="none" onRequestClose={() => closeRef.current()}>
+    <SceneModal visible transparent animationType="none" onRequestClose={() => closeRef.current()}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1 justify-end bg-black/40 p-2 sm:justify-center sm:p-4">
         <ScrollView accessibilityViewIsModal keyboardShouldPersistTaps="handled"
           className="max-h-[92%] w-full max-w-xl self-center rounded-[22px] bg-white dark:bg-ink-900" contentContainerClassName="gap-4 p-4 sm:p-6">
@@ -530,6 +531,6 @@ export function InvestmentReturn({ client, viewer, account, today, visible, clos
           )}
         </ScrollView>
       </KeyboardAvoidingView>
-    </Modal>
+    </SceneModal>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useMutation, useQuery, type QueryKey } from '@tanstack/react-query';
 import Svg, { Circle, Line } from 'react-native-svg';
 import {
@@ -9,6 +9,7 @@ import {
   type InvestmentHoldingPriceRow, type InvestmentHoldingRow, type MinteaClient,
 } from '@mintea/core';
 
+import { SceneModal } from '../SceneModal';
 import { useTheme } from '../../lib/theme';
 import { DateInput } from '../DateInput';
 import { Button, ErrorNotice, Field, IconButton, Skeleton } from '../ui';
@@ -167,7 +168,7 @@ export function HoldingPriceHistory({ client, holding, cacheKey, today, visible,
   if (!visible) return null;
 
   return (
-    <Modal visible transparent animationType="none" onRequestClose={() => closeRef.current()} onShow={() => {
+    <SceneModal visible transparent animationType="none" onRequestClose={() => closeRef.current()} onShow={() => {
       if (!heading.current) return;
       if (Platform.OS === 'web') heading.current.focus();
       else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
@@ -274,6 +275,6 @@ export function HoldingPriceHistory({ client, holding, cacheKey, today, visible,
           )}
         </ScrollView>
       </KeyboardAvoidingView>
-    </Modal>
+    </SceneModal>
   );
 }

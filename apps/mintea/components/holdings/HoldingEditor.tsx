@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import {
   HOLDING_ASSET_CLASSES,
   formatBudgetAmount,
@@ -14,6 +14,7 @@ import {
   type InvestmentHoldingRow,
 } from '@mintea/core';
 
+import { SceneModal } from '../SceneModal';
 import { decimalKeyboardAmount } from '../../lib/formKeyboard';
 import { DateInput } from '../DateInput';
 import { Button, Field, IconButton } from '../ui';
@@ -137,7 +138,7 @@ export function HoldingEditor({
   if (!visible) return null;
 
   return (
-    <Modal visible transparent animationType="none" onRequestClose={() => { if (!busy) close(); }}>
+    <SceneModal visible transparent animationType="none" onRequestClose={() => { if (!busy) close(); }}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1 justify-end bg-black/40 p-2 sm:justify-center sm:p-4">
         <ScrollView
           className="max-h-[91%] w-full max-w-xl self-center rounded-[22px] bg-white dark:bg-ink-900"
@@ -259,6 +260,6 @@ export function HoldingEditor({
           ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
-    </Modal>
+    </SceneModal>
   );
 }

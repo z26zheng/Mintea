@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
-import { Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
+import { SceneModal } from '../SceneModal';
 import { useTheme } from '../../lib/theme';
 import {
   DEFAULT_OVERVIEW, moveOverviewCard, overviewStorageKey, parseOverviewLayout, toggleOverviewCard,
@@ -82,7 +83,7 @@ function LayoutEditor({ layout, close, save }: {
     setAnnouncement(`${CARDS[id].title} ${next.hidden.includes(id) ? 'hidden' : 'shown'}.`);
   }
   return (
-    <Modal visible transparent animationType="none"
+    <SceneModal visible transparent animationType="none"
       onShow={() => { if (Platform.OS === 'web') requestAnimationFrame(() => initial.current?.focus()); }}
       onRequestClose={() => { if (!busy) close(); }}>
       <SafeAreaView className="flex-1 items-center justify-end bg-black/40 sm:justify-center">
@@ -145,6 +146,6 @@ function LayoutEditor({ layout, close, save }: {
           </View>
         </View>
       </SafeAreaView>
-    </Modal>
+    </SceneModal>
   );
 }

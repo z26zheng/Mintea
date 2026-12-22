@@ -54,7 +54,9 @@ function loadComponent(file, additional = {}) {
 }
 
 const ui = loadComponent('ui.tsx');
-const { AmountSheet, ChoiceSheet, MultiSelectSheet } = loadComponent('FilterSheet.tsx', { './ui': ui });
+const { AmountSheet, ChoiceSheet, MultiSelectSheet } = loadComponent('FilterSheet.tsx', {
+  './ui': ui, './SceneModal': { SceneModal: container },
+});
 
 test('financial values preserve the exact sign and cents at the largest supported size', () => {
   for (const [cents, expected] of [[0, '$0.00'], [1, '$0.01'], [-1, '-$0.01'],

@@ -1,7 +1,6 @@
-import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useRef, useState, type ReactNode, type Ref } from 'react';
 import {
-  AccessibilityInfo, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View,
+  AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View,
   type TextInput, type View as NativeView,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -15,6 +14,9 @@ import {
 } from '@mintea/core';
 
 import Ionicons from '@expo/vector-icons/Ionicons';
+
+import { SceneModal } from '../SceneModal';
+import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { DateInput } from '../DateInput';
@@ -132,7 +134,7 @@ export function ReportDialog({
       close();
     };
     return (
-      <Modal visible={visible} transparent animationType="none" onRequestClose={requestBack} onDismiss={onDismiss} onShow={() => {
+      <SceneModal visible={visible} transparent animationType="none" onRequestClose={requestBack} onDismiss={onDismiss} onShow={() => {
         if (titleRef.current) AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
       }}>
         <SafeAreaProvider>
@@ -153,12 +155,12 @@ export function ReportDialog({
             </KeyboardAvoidingView>
           </SafeAreaView>
         </SafeAreaProvider>
-      </Modal>
+      </SceneModal>
     );
   }
 
   return (
-    <Modal visible={visible} aria-label={title} transparent animationType="none" onRequestClose={requestBack}>
+    <SceneModal visible={visible} aria-label={title} transparent animationType="none" onRequestClose={requestBack}>
       <View className="flex-1 justify-end bg-black/40 p-2 sm:justify-center sm:p-4">
         <View accessibilityViewIsModal
           className="max-h-[90%] w-full max-w-lg self-center overflow-hidden rounded-[22px] bg-white shadow-xl dark:bg-ink-900">
@@ -172,7 +174,7 @@ export function ReportDialog({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </SceneModal>
   );
 }
 

@@ -1,7 +1,6 @@
 import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -13,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
+import { SceneModal } from './SceneModal';
 import { useTheme } from '../lib/theme';
 import { DecorativeIcon, Field } from './ui';
 
@@ -132,7 +132,7 @@ function Sheet({
     </View>
   );
   return (
-    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose} onDismiss={onDismiss}>
+    <SceneModal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose} onDismiss={onDismiss}>
       {native ? (
         <SafeAreaProvider>
           <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950">
@@ -142,7 +142,7 @@ function Sheet({
           </SafeAreaView>
         </SafeAreaProvider>
       ) : content}
-    </Modal>
+    </SceneModal>
   );
 }
 

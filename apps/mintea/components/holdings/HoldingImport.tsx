@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { randomUUID } from 'expo-crypto';
 import { formatHoldingMicros, formatHoldingMoney, holdingValueCents, parseCsvFile, type AccountRow, type MinteaClient } from '@mintea/core';
@@ -10,6 +10,7 @@ import {
   type HoldingImportReview, type HoldingImportRow, type HoldingImportStatus,
 } from '@mintea/core/domain/holdings';
 
+import { SceneModal } from '../SceneModal';
 import { pickCsvFile } from '../../lib/pickCsvFile';
 import { saveTextFile } from '../../lib/saveFile';
 import { useTheme } from '../../lib/theme';
@@ -203,7 +204,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
 
   if (!visible) return null;
   return (
-    <Modal visible transparent animationType="none" onRequestClose={() => { if (!action.current) close(); }}>
+    <SceneModal visible transparent animationType="none" onRequestClose={() => { if (!action.current) close(); }}>
       <DialogFocusReturn fallback={opener} />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1 justify-end bg-black/45 p-2 sm:justify-center sm:p-5">
         <View accessibilityViewIsModal className="max-h-[94%] w-full max-w-3xl self-center overflow-hidden rounded-[22px] bg-ink-50 dark:bg-ink-950">
@@ -287,6 +288,6 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </SceneModal>
   );
 }
