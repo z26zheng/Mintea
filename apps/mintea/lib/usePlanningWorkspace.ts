@@ -59,43 +59,61 @@ function readGoal(value: unknown): value is SavingsGoal {
 const planningKey = (userId?: string) => ['personal-plans', userId] as const;
 const personalStorageKey = (userId: string) => `mintea.plans.v2.${userId}`;
 const oldStorageKey = (userId: string, householdId: string) => `mintea.plans.v1.${userId}.${householdId}`;
+const deviceOperations = new Map<string, Promise<void>>();
+const deletedPlanOwners = new Set<string>();
+
+// Serialize reads, migrations, saves and account deletion across query caches.
+function inDevicePlanOrder<T>(userId: string, operation: () => Promise<T>): Promise<T> {
+  const result = (deviceOperations.get(userId) ?? Promise.resolve()).then(operation);
+  const tail = result.then(() => {}, () => {});
+  deviceOperations.set(userId, tail);
+  void tail.then(() => {
+    if (deviceOperations.get(userId) === tail) deviceOperations.delete(userId);
+  });
+  return result;
+}
 
 export async function removeDevicePlans(userId: string, householdId?: string) {
   if (Platform.OS === 'web') return;
-  await Promise.all([
+  // A mutation queued by the deleted account must never recreate these plans.
+  deletedPlanOwners.add(userId);
+  await inDevicePlanOrder(userId, () => Promise.all([
     removeDevicePlanningValue(deviceStorage, personalStorageKey(userId)),
     ...(householdId ? [deviceStorage.remove(oldStorageKey(userId, householdId))] : []),
-  ]);
+  ]));
 }
 
 async function loadWorkspace(userId: string, householdId: string, migrate = true): Promise<PlanningWorkspace> {
   if (Platform.OS === 'web') return EMPTY_WORKSPACE;
-  const storageKey = personalStorageKey(userId);
-  const previousKey = oldStorageKey(userId, householdId);
-  const storedPersonal = await readDevicePlanningValue(deviceStorage, storageKey);
-  const raw = storedPersonal ?? await deviceStorage.read(previousKey);
-  if (!raw) return EMPTY_WORKSPACE;
+  return inDevicePlanOrder(userId, async () => {
+    if (deletedPlanOwners.has(userId)) return EMPTY_WORKSPACE;
+    const storageKey = personalStorageKey(userId);
+    const previousKey = oldStorageKey(userId, householdId);
+    const storedPersonal = await readDevicePlanningValue(deviceStorage, storageKey);
+    const raw = storedPersonal ?? await deviceStorage.read(previousKey);
+    if (!raw) return EMPTY_WORKSPACE;
 
-  let stored: PlanningWorkspace;
-  try {
-    const decoded = JSON.parse(raw) as Partial<PlanningWorkspace> & { scenario?: unknown };
-    const scenarios = readCashFlowScenarios(decoded.scenarios, decoded.scenario);
-    if (decoded.remember !== true || !Array.isArray(decoded.goals)
-        || decoded.goals.length > MAX_LOCAL_GOALS || !decoded.goals.every(readGoal) || !scenarios) {
-      throw new Error('Invalid plan');
+    let stored: PlanningWorkspace;
+    try {
+      const decoded = JSON.parse(raw) as Partial<PlanningWorkspace> & { scenario?: unknown };
+      const scenarios = readCashFlowScenarios(decoded.scenarios, decoded.scenario);
+      if (decoded.remember !== true || !Array.isArray(decoded.goals)
+          || decoded.goals.length > MAX_LOCAL_GOALS || !decoded.goals.every(readGoal) || !scenarios) {
+        throw new Error('Invalid plan');
+      }
+      stored = { goals: decoded.goals, scenarios, remember: true };
+    } catch {
+      throw new Error('Saved plans could not be read.');
     }
-    stored = { goals: decoded.goals, scenarios, remember: true };
-  } catch {
-    throw new Error('Saved plans could not be read.');
-  }
 
-  if (storedPersonal === null && migrate) {
-    // Persist the copy before removing the old household key. If writing
-    // fails, invite acceptance stops while the original plans remain readable.
-    await writeDevicePlanningValue(deviceStorage, storageKey, raw);
-    await deviceStorage.remove(previousKey);
-  }
-  return stored;
+    if (storedPersonal === null && migrate) {
+      // Persist the copy before removing the old household key. If writing
+      // fails, invite acceptance stops while the original plans remain readable.
+      await writeDevicePlanningValue(deviceStorage, storageKey, raw);
+      await deviceStorage.remove(previousKey);
+    }
+    return stored;
+  });
 }
 
 /** Read the active session or the device copy without migrating or saving anything. */
@@ -168,22 +186,25 @@ export function usePlanningWorkspace() {
     meta: { shareChanges: false },
     scope: { id: storageKey ?? 'unscoped-plans' },
     mutationFn: async (update: (previous: PlanningWorkspace) => PlanningWorkspace) => {
-      requireCalendar();
-      if (!storageKey) throw new Error('Your workspace is still loading.');
-      const previous = queryClient.getQueryData<PlanningWorkspace>(key) ?? EMPTY_WORKSPACE;
-      const next = update(previous);
-      if (Platform.OS !== 'web') {
-        if (next.remember) {
-          const compatible = { ...next, scenario: next.scenarios[0]?.assumptions ?? null };
-          await writeDevicePlanningValue(deviceStorage, storageKey, JSON.stringify(compatible));
+      if (!userId || !householdId || !storageKey) throw new Error('Your workspace is still loading.');
+      const apply = async () => {
+        requireCalendar();
+        if (deletedPlanOwners.has(userId)) throw new Error('This account was deleted.');
+        const previous = queryClient.getQueryData<PlanningWorkspace>(key) ?? EMPTY_WORKSPACE;
+        const next = update(previous);
+        if (Platform.OS !== 'web') {
+          if (next.remember) {
+            const compatible = { ...next, scenario: next.scenarios[0]?.assumptions ?? null };
+            await writeDevicePlanningValue(deviceStorage, storageKey, JSON.stringify(compatible));
+          } else if (previous.remember) {
+            await deviceStorage.remove(oldStorageKey(userId, householdId));
+            await removeDevicePlanningValue(deviceStorage, storageKey);
+          }
         }
-        else if (previous.remember) {
-          await deviceStorage.remove(oldStorageKey(userId!, householdId!));
-          await removeDevicePlanningValue(deviceStorage, storageKey);
-        }
-      }
-      queryClient.setQueryData<PlanningWorkspace>(key, next);
-      return next;
+        queryClient.setQueryData<PlanningWorkspace>(key, next);
+        return next;
+      };
+      return Platform.OS === 'web' ? apply() : inDevicePlanOrder(userId, apply);
     },
   });
 

@@ -4,12 +4,43 @@ import test from 'node:test';
 import { MAX_SECURE_CHUNK_BYTES, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
 
 const moduleUrl = new URL('../apps/mintea/lib/planningStorage.ts', import.meta.url).href;
+const workspaceUrl = new URL('../apps/mintea/lib/usePlanningWorkspace.ts', import.meta.url).href;
 const helpers = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
+const planning = new URL('../packages/core/src/domain/planning.ts', import.meta.url).href;
+const native = {};
+globalThis.minteaPlanDevice = native;
+const workspaceModules = {
+  '@tanstack/react-query': `export const onlineManager = {};
+    export const useMutation = ({ mutationFn }) => ({ mutateAsync: mutationFn });
+    export const useQuery = ({ queryKey }) => ({ data: queryKey[0] === 'profile' ? device.profile : undefined });
+    export const useQueryClient = () => device.client;`,
+  react: 'export const useCallback = null, useSyncExternalStore = null;',
+  'expo-secure-store': `export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 1;
+    export const getItemAsync = (key) => device.storage.read(key);
+    export const setItemAsync = (key, value) => device.storage.write(key, value);
+    export const deleteItemAsync = (key) => device.storage.remove(key);`,
+  'react-native': 'export const Platform = { get OS() { return device.platform; } };',
+  '@mintea/core': `export { isPlanningAmount, readCashFlowScenarios } from ${JSON.stringify(planning)};
+    export const deleteSyncedSavingsGoal = null, fetchProfile = null, fetchSyncedSavingsGoals = null,
+    isSavingsSyncUnavailable = null, recordSyncedSavingsContribution = null, saveSyncedSavingsGoal = null,
+    isValidIsoDate = () => true, queryKeys = { profile: ['profile'] }, syncedSavingsGoalsKey = () => ['synced'];`,
+  './auth': 'export const useAuth = () => ({ session: { user: { id: device.profile.id } } });',
+  './householdCalendar': 'export const useHouseholdCalendar = () => null, useRequireHouseholdCalendar = () => () => {};',
+};
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
+  if (context.parentURL === workspaceUrl) {
+    if (specifier === './planningStorage') return nextResolve('./planningStorage.ts', context);
+    if (Object.hasOwn(workspaceModules, specifier)) {
+      const code = 'const device = globalThis.minteaPlanDevice;\n' + workspaceModules[specifier];
+      return { url: 'data:text/javascript,' + encodeURIComponent(code), shortCircuit: true };
+    }
+  }
   return nextResolve(context.parentURL === moduleUrl && specifier === '@mintea/core' ? helpers : specifier, context);
 } });
 const { readDevicePlanningValue, removeDevicePlanningValue, writeDevicePlanningValue } = await import(moduleUrl);
+const { preparePlanningForFamilyJoin, removeDevicePlans, usePlanningWorkspace } = await import(workspaceUrl);
 hook.deregister();
+delete globalThis.minteaPlanDevice;
 
 const key = 'mintea.plans.personal';
 const fixture = (fill) => JSON.stringify({ scenarios: [fill.repeat(1_800)], goals: ['local'] });
@@ -61,4 +92,73 @@ test('a failed chunk or manifest write leaves the previous saved catalog readabl
   await removeDevicePlanningValue(store, key);
   assert.equal(await readDevicePlanningValue(store, key), null);
   assert.equal(store.data.size, 0);
+});
+
+test('deleting an account clears plans even when a legacy copy was being loaded', async () => {
+  const store = memory();
+  const legacyKey = 'mintea.plans.v1.deleting-legacy.household';
+  const privateGoal = { id: 'goal', name: 'Private savings goal', targetCents: 100_000, savedCents: 500, monthlyCents: 200, targetDate: null };
+  const legacy = JSON.stringify({ goals: [privateGoal], scenario: null, remember: true });
+  store.data.set(legacyKey, legacy);
+  const readStarted = Promise.withResolvers();
+  const releaseRead = Promise.withResolvers();
+  native.platform = 'ios';
+  native.storage = { ...store, async read(key) {
+    const value = await store.read(key);
+    if (key === legacyKey) {
+      readStarted.resolve();
+      await releaseRead.promise;
+    }
+    return value;
+  } };
+  const preparing = preparePlanningForFamilyJoin({ getQueryData: () => undefined }, 'deleting-legacy', 'household');
+  await readStarted.promise;
+  const deleting = removeDevicePlans('deleting-legacy', 'household');
+  await new Promise(setImmediate);
+  releaseRead.resolve();
+  await Promise.all([preparing, deleting]);
+  assert.equal(store.data.size, 0);
+});
+
+test('account cleanup cannot finish ahead of an interrupted remembered plan save', async () => {
+  const store = memory();
+  const userId = 'deleting-current';
+  const storageKey = 'mintea.plans.v2.' + userId;
+  const writeStarted = Promise.withResolvers();
+  const releaseWrite = Promise.withResolvers();
+  native.platform = 'android';
+  native.storage = { ...store, async write(key, value) {
+    if (key.startsWith(storageKey + '.')) {
+      writeStarted.resolve();
+      await releaseWrite.promise;
+    }
+    await store.write(key, value);
+  } };
+  native.profile = { id: userId, household_id: 'household' };
+  native.client = {
+    getQueryData: () => ({ goals: [], scenarios: [], remember: false }),
+    setQueryData() {},
+  };
+  const workspace = usePlanningWorkspace();
+  const scenarios = Array.from({ length: 5 }, (_, index) => ({
+    id: 'plan-' + index, name: '茶'.repeat(38) + index,
+    assumptions: {
+      incomeCents: 300_000, spendingCents: 250_000, incomeChangeCents: 1_200,
+      spendingChangeCents: -5_000, oneTimeCostCents: 80_000, oneTimeMonth: 5, months: 12,
+    },
+  }));
+  const saving = workspace.update((previous) => ({
+    ...previous, remember: true, scenarios,
+  }));
+  await writeStarted.promise;
+  const deleting = removeDevicePlans(userId, 'household');
+  const resumeOldSave = workspace.update((previous) => ({ ...previous, remember: true }));
+  const rejected = assert.rejects(resumeOldSave, /account was deleted/);
+  native.profile = { id: 'next-reader', household_id: 'other-household' };
+  const nextReader = usePlanningWorkspace();
+  await nextReader.update((previous) => ({ ...previous, remember: true }));
+  await new Promise(setImmediate);
+  releaseWrite.resolve();
+  await Promise.all([saving, deleting, rejected]);
+  assert.deepEqual([...store.data.keys()], ['mintea.plans.v2.next-reader']);
 });
