@@ -16,6 +16,7 @@ import {
   parseCsvDate,
   planImport,
   rowDateRange,
+  suggestedCsvAmountSign,
   sumImportAmounts,
 } from '../packages/core/src/domain/csvImport.ts';
 
@@ -705,6 +706,47 @@ test('a detailed Rocket Money-shaped export keeps renamed merchants and bank sta
     ['2026-12-17', -3100, 'ONLINE CARD PAYMENT', 'ONLINE CARD PAYMENT', true],
   ]);
   assert.deepEqual(result.problems, []);
+});
+
+test('detailed Rocket Money files distinguish the same account number across institutions before preview', () => {
+  const grid = parseCsv([
+    'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Custom Name,Amount,Description,Category,Note,Ignored From',
+    '12/16/2026,12/14/2026,checking,Main checking,9981,Harbor Bank,Market,Groceries,19.27,POS CORNER MARKET,Groceries,source-only memo,Budgets',
+    '12/17/2026,12/16/2026,checking,Main checking,9981,Maple Bank,Market,,-4.70,POS CORNER MARKET REFUND,Groceries,,',
+    '12/18/2026,12/16/2026,checking,Main checking,9981,,Market,,31.00,UNKNOWN ACCOUNT,Groceries,,',
+  ].join('\n'));
+  const columns = detectColumns(grid[0]);
+  assert.equal(suggestedCsvAmountSign(grid[0], columns), undefined);
+  const scope = csvSourceAccounts(grid, columns);
+  assert.equal(scope.unassigned, 1);
+  const [harbor, maple] = scope.groups;
+  assert.deepEqual([harbor.institution, maple.institution], ['Harbor Bank', 'Maple Bank']);
+  assert.deepEqual([harbor.accountNumber, maple.accountNumber], ['9981', '9981']);
+  assert.notEqual(harbor.value, maple.value);
+  assert.equal(defaultCsvSourceAccount(scope), undefined);
+  const options = { currency: 'USD', amountSign: 'positive-outflow', requireSourceAccount: true };
+  const purchase = buildImportRows(grid, columns, { ...options, sourceAccountValue: harbor.value });
+  assert.deepEqual(purchase.rows, [{ line: 2, date: '2026-12-16', amountCents: -1927,
+    description: 'Groceries', originalDescription: 'POS CORNER MARKET' }]);
+  assert.deepEqual(purchase.sourceScope, { selected: 1, otherAccounts: 1, unassigned: 1 });
+  const refund = buildImportRows(grid, columns, { ...options, sourceAccountValue: maple.value });
+  assert.deepEqual(refund.rows.map(({ date, amountCents }) => [date, amountCents]), [['2026-12-17', 470]]);
+
+  const oneSource = [grid[0], grid[1], grid[3]];
+  assert.equal(defaultCsvSourceAccount(csvSourceAccounts(oneSource, columns)), '9981');
+  assert.equal(buildImportRows(oneSource, columns, { ...options, sourceAccountValue: '9981' }).rows.length, 2);
+});
+
+test('sign suggestions require a recognizable provider heading and an intact nominated amount mapping', () => {
+  const monarch = ['Date', 'Merchant', 'Category', 'Account', 'Original Statement', 'Notes', 'Amount', 'Tags'];
+  const columns = detectColumns(monarch);
+  assert.deepEqual(suggestedCsvAmountSign(monarch, columns), { source: 'Monarch Money', sign: 'positive-inflow' });
+  assert.equal(suggestedCsvAmountSign(monarch, { ...columns, amount: 5 }), undefined);
+  const mint = ['Date', 'Description', 'Original Description', 'Amount', 'Transaction Type', 'Category', 'Account Name', 'Labels', 'Notes'];
+  assert.deepEqual(suggestedCsvAmountSign(mint, detectColumns(mint)), { source: 'Mint', sign: 'direction-column' });
+  assert.equal(suggestedCsvAmountSign(mint, { ...detectColumns(mint), direction: undefined }), undefined);
+  const generic = ['Date', 'Name', 'Amount', 'Category', 'Account'];
+  assert.equal(suggestedCsvAmountSign(generic, detectColumns(generic)), undefined);
 });
 
 test('a Monarch-shaped export can fall back to the original statement and flags transfer categories for review', () => {

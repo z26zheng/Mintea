@@ -18,7 +18,7 @@ const statement = [
   '21/04/2026;Foreign debit;Travel card;-8,25;EUR',
 ].join('\r\n');
 
-function workflow(accounts = [account]) {
+function workflow(accounts = [account], csvText = statement) {
   const file = new URL('../apps/mintea/app/import/index.tsx', import.meta.url);
   const source = readFileSync(file, 'utf8') + '\nexport { Import };';
   const { outputText } = ts.transpileModule(source, {
@@ -67,7 +67,7 @@ function workflow(accounts = [account]) {
     '../../lib/csvImportChecklist': checklist,
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/useReportingDate': { useReportingDate: (zone) => zone === 'UTC' ? '2027-01-01' : '2026-12-31' },
-    '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => ({ name: 'travel.csv', text: statement }) },
+    '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => ({ name: 'travel.csv', text: csvText }) },
   };
   const exports = {};
   new Function('require', 'exports', outputText)((name) => {
@@ -94,6 +94,8 @@ function workflow(accounts = [account]) {
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
           props.options.some((option) => option.value === value)).props,
         accountPicker: nodes.find(({ type }) => type === 'AccountPicker')?.props,
+        checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
+        text: nodes.flatMap(({ type, props }) => type === 'Text' && typeof props.children === 'string' ? [props.children] : []).join(' '),
         overlaps: nodes.find(({ type }) => type === 'CsvPurchaseOverlaps')?.props,
         error: nodes.find(({ type }) => type === 'ErrorNotice')?.props,
       };
@@ -163,4 +165,55 @@ test('review asks for an ambiguous date and can revisit possible matches after i
   assert.equal(view.requests.length, 3);
   assert.equal(view.requests[2].approval, undefined);
   assert.deepEqual(view.requests[2].input.rows, preview.input.rows);
+});
+
+test('standard Monarch and Mint exports preview both signs and keep exact matches out of the write approval', async () => {
+  for (const [header, purchase, refund, direction] of [
+    ['Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags',
+      '2026-12-16,Corner market,Groceries,Checking,POS MARKET,personal note,-28.50,Home',
+      '2026-12-17,Market return,Groceries,Checking,POS REFUND,,4.70,', 'positive-inflow'],
+    ['Date,Description,Original Description,Amount,Transaction Type,Category,Account Name,Labels,Notes',
+      '12/16/2026,Corner market,POS MARKET,28.50,debit,Groceries,Checking,Home,personal note',
+      '12/17/2026,Market return,POS REFUND,4.70,credit,Groceries,Checking,,', 'direction-column'],
+  ]) {
+    const view = workflow([account], [header, purchase, refund].join('\r\n'));
+    await view.show().button('Choose CSV file').onPress();
+    view.show().accountPicker.onSelect(account);
+    const current = view.show();
+    assert.equal(current.control(direction).value, direction);
+    assert.equal(current.button('Preview import').disabled, false);
+    assert.equal(current.button('Import 2 transactions'), undefined);
+    current.button('Preview import').onPress();
+    const [preview] = view.requests;
+    assert.deepEqual(preview.input.rows, [
+      { line: 2, date: '2026-12-16', amountCents: -2850, description: 'Corner market', originalDescription: 'POS MARKET' },
+      { line: 3, date: '2026-12-17', amountCents: 470, description: 'Market return', originalDescription: 'POS REFUND' },
+    ]);
+    const [duplicate, fresh] = preview.input.rows;
+    await view.complete({ plan: { toImport: [fresh], duplicates: [duplicate], possibleMatches: [], pendingMatches: [], rows: preview.input.rows },
+      imported: 0, changed: false });
+    view.show().button('Import 1 transaction').onPress();
+    assert.deepEqual(view.requests[1].approval.approved, [3]);
+  }
+});
+
+test('detailed Rocket Money preview separates reused account numbers and explains source exclusions', async () => {
+  const view = workflow([account], [
+    'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Custom Name,Amount,Description,Category,Note,Ignored From',
+    '12/16/2026,12/14/2026,checking,Checking,9981,Harbor Bank,Market,Groceries,19.27,POS MARKET,Groceries,private note,Budgets',
+    '12/17/2026,12/15/2026,checking,Checking,9981,Maple Bank,Market,,-4.70,POS REFUND,Groceries,,',
+  ].join('\r\n'));
+  await view.show().button('Choose CSV file').onPress();
+  const { checklist } = view.show();
+  assert.deepEqual(checklist.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1], ['Maple Bank', 1]]);
+  checklist.onSelect(checklist.groups[0]);
+  view.show().accountPicker.onSelect(account);
+  const current = view.show();
+  assert.match(current.text, /Source report exclusions stay in the CSV/);
+  assert.equal(current.button('Preview import').disabled, true);
+  current.control('positive-outflow').onChange('positive-outflow');
+  view.show().button('Preview import').onPress();
+  assert.deepEqual(view.requests[0].input.rows, [
+    { line: 2, date: '2026-12-16', amountCents: -1927, description: 'Groceries', originalDescription: 'POS MARKET' },
+  ]);
 });

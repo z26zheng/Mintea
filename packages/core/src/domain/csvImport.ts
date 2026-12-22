@@ -231,7 +231,9 @@ export function parseTransactionCsvFile(text: string) {
   return { ...parseCsvFile(text, delimiter), delimiter };
 }
 
-export type CsvSourceAccount = { value: string; label: string; count: number; institution?: string; ambiguous?: boolean };
+export type CsvSourceAccount = {
+  value: string; label: string; count: number; institution?: string; accountNumber?: string; ambiguous?: boolean;
+};
 
 export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
   const [header, ...body] = grid;
@@ -243,6 +245,31 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
     : headings.findIndex((name) => ACCOUNT_NAME_HEADERS.includes(name));
   const institutionColumn = headings.findIndex((name) => INSTITUTION_HEADERS.includes(name));
   const protectedIdentifier = detected.accountId === column;
+  const useRocketAccountDetails = !protectedIdentifier && headings[column] === 'account number' &&
+    headings.includes('original date') && headings.includes('account type') &&
+    nameColumn !== -1 && institutionColumn !== -1 && Boolean(statementNames(headings));
+  const readSource = (cells: readonly string[]) => cells.length === header.length && cells[column]?.trim() ? cells[column] : undefined;
+  function rocketIdentity(cells: readonly string[], value: string) {
+    const name = cells[nameColumn]?.trim();
+    const institution = cells[institutionColumn]?.trim();
+    return name && institution ? JSON.stringify([value, name, institution]) : undefined;
+  }
+  const rocketSources = new Map<string, Set<string>>();
+  if (useRocketAccountDetails) {
+    for (const cells of body) {
+      const value = readSource(cells);
+      const identity = value ? rocketIdentity(cells, value) : undefined;
+      if (!value || !identity) continue;
+      const identities = rocketSources.get(value) ?? new Set<string>();
+      identities.add(identity);
+      rocketSources.set(value, identities);
+    }
+  }
+  function sourceValue(cells: readonly string[]) {
+    const value = readSource(cells);
+    // An incomplete row cannot be assigned when its number identifies two accounts.
+    return value && (rocketSources.get(value)?.size ?? 0) > 1 ? rocketIdentity(cells, value) : value;
+  }
   // A protected ID already identifies the account. Other selections must
   // agree with every available name, masked number and institution.
   const identityHeaders = new Set([...ACCOUNT_NAME_HEADERS, ...ACCOUNT_NUMBER_HEADERS, ...INSTITUTION_HEADERS]);
@@ -250,8 +277,8 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
   const values = new Map<string, { labels: Map<number, Set<string>>; count: number }>();
   let unassigned = 0;
   for (const cells of body) {
-    const value = cells.length === header.length ? cells[column] : undefined;
-    if (!value?.trim()) {
+    const value = sourceValue(cells);
+    if (value === undefined) {
       unassigned++;
       continue;
     }
@@ -271,10 +298,12 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
     const institutions = labels.get(institutionColumn);
     const ambiguous = !protectedIdentifier && qualifiers.some((index) => index !== column && (labels.get(index)?.size ?? 0) > 1);
     const institution = institutions?.size === 1 ? [...institutions][0] : undefined;
+    const accountNumber = useRocketAccountDetails ? [...labels.get(column) ?? []][0] : undefined;
     return { value, label: names?.size === 1 ? [...names][0]! : value, count,
-      ...(institution ? { institution } : {}), ...(ambiguous ? { ambiguous: true } : {}) };
+      ...(institution ? { institution } : {}), ...(accountNumber ? { accountNumber } : {}),
+      ...(ambiguous ? { ambiguous: true } : {}) };
   });
-  return { column, groups, unassigned };
+  return { column, groups, unassigned, sourceValue };
 }
 
 /** Only an unambiguous, fully assigned single-source statement may be selected automatically. */
@@ -356,6 +385,21 @@ export function parseCsvAmount(raw: string, format: CsvAmountFormat = 'decimal-p
 export type DateOrder = 'iso' | 'mdy' | 'dmy';
 export type AmountSign = 'positive-inflow' | 'positive-outflow' | 'direction-column';
 export const CSV_IMPORT_ROW_LIMIT = 20_000;
+
+/** Suggest a verified convention only while the known file's amount mapping is intact. */
+export function suggestedCsvAmountSign(header: string[], mapping: ColumnMapping): { source: string; sign: AmountSign } | undefined {
+  const headings = header.map(normalizedHeader);
+  if (mapping.amount === undefined || headings[mapping.amount] !== 'amount') return undefined;
+  const has = (names: string[]) => names.every((name) => headings.includes(name));
+  if (mapping.direction === undefined && has(['date', 'merchant', 'category', 'account', 'original statement', 'notes', 'tags'])) {
+    return { source: 'Monarch Money', sign: 'positive-inflow' };
+  }
+  if (mapping.direction !== undefined && headings[mapping.direction] === 'transaction type' &&
+      has(['date', 'description', 'original description', 'category', 'account name', 'labels', 'notes'])) {
+    return { source: 'Mint', sign: 'direction-column' };
+  }
+  return undefined;
+}
 
 export function detectCsvAmountFormat(samples: string[]): CsvAmountFormat | null {
   let point = false;
@@ -567,7 +611,7 @@ export function buildImportRows(
   const linkedTransferColumn = isMinteaExport ? normalized.indexOf('linked transfer') : -1;
   const descriptionText = (raw: string) => (isMinteaExport && raw.startsWith("'") ? raw.slice(1) : raw).trim();
   const scopedRows = body.flatMap((cells, index) => !accountScope ||
-    (cells.length === header?.length && cells[accountScope.column] === sourceValue)
+    accountScope.sourceValue(cells) === sourceValue
     ? [{ cells, line: options.lines?.[index + offset - 1] ?? index + offset }] : []);
   const sourceScope = accountScope ? {
     selected: scopedRows.length, otherAccounts: body.length - scopedRows.length - accountScope.unassigned,

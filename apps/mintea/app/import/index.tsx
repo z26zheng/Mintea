@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   fetchActiveAccountsForExport, fetchProfile, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
-  manualActivityAccounts, profileQuery, sumImportAmounts,
+  manualActivityAccounts, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type DateOrder, type ImportPlan,
   type MinteaClient,
@@ -124,11 +124,14 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const sourceConfirmed = sourceAccounts ? Boolean(selectedSource && !selectedSource.ambiguous) : confirmedSingleAccount;
   const columnError = source ? importColumnProblem(columns, header) : null;
   const fromMintea = header ? isMinteaTransactionExport(header) : false;
+  const suggestedSign = header && !fromMintea ? suggestedCsvAmountSign(header, columns) : undefined;
+  const selectedAmountSign = amountSign ?? suggestedSign?.sign;
+  const hasSourceExclusions = header?.some((column) => column.trim().toLowerCase() === 'ignored from');
   const needsSign = columns.amount !== undefined && !fromMintea &&
-    (!amountSign || (amountSign === 'direction-column' && columns.direction === undefined));
+    (!selectedAmountSign || (selectedAmountSign === 'direction-column' && columns.direction === undefined));
   const destinationIdentity = selected ? csvImportDestinationIdentity(selected) : undefined;
   const reviewKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, resolvedSourceValue, confirmedSingleAccount,
-    columns, dateOrder, amountSign, amountFormat]);
+    columns, dateOrder, selectedAmountSign, amountFormat]);
   const activeReview = review?.key === reviewKey ? review : null;
   const plan = activeReview?.plan ?? null;
   const approvedRows = useMemo(() => {
@@ -140,9 +143,9 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const parsed = useMemo(() => source && !columnError && sourceConfirmed ? buildImportRows(source.grid, columns, {
     lines: source.lines,
     requireSourceAccount: true, sourceAccountValue: resolvedSourceValue,
-    dateOrder: dateOrder ?? undefined, amountSign: amountSign ?? undefined, amountFormat: amountFormat ?? undefined,
+    dateOrder: dateOrder ?? undefined, amountSign: selectedAmountSign, amountFormat: amountFormat ?? undefined,
     currency,
-  }) : null, [columnError, columns, currency, dateOrder, amountSign, amountFormat, source, sourceConfirmed, resolvedSourceValue]);
+  }) : null, [columnError, columns, currency, dateOrder, selectedAmountSign, amountFormat, source, sourceConfirmed, resolvedSourceValue]);
   const limitExceeded = (parsed?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
   const formatConfirmed = parsed && !parsed.dateOrderAssumed && !parsed.amountFormatAssumed && !needsSign;
   const overlappingSources = selected ? [...mappings].flatMap(([sourceKey, progress]) =>
@@ -483,13 +486,15 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                           }} />
                       </View>
                       <View className="min-w-0 flex-1 gap-2">
-                        <SectionHeading title="Amount signs" detail={amountSign === 'direction-column'
-                          ? 'The direction column determines money in or out. The amount supplies the magnitude.'
-                          : needsSign ? 'Choose how the file indicates money in and out.' : undefined} />
+                        <SectionHeading title="Amount signs" detail={suggestedSign && !amountSign
+                          ? `Using ${suggestedSign.source}’s format. Check the purchase and refund amounts before importing.`
+                          : selectedAmountSign === 'direction-column'
+                            ? 'The direction column determines money in or out. The amount supplies the magnitude.'
+                            : needsSign ? 'Choose how the file indicates money in and out.' : undefined} />
                         {columns.amount !== undefined && !fromMintea ? (
                           <SegmentedControl options={columns.direction === undefined ? amountSigns : [
                             ...amountSigns, { value: 'direction-column', label: 'Use direction column' },
-                          ]} value={amountSign ?? ''} disabled={busy} onChange={(value) => {
+                          ]} value={selectedAmountSign ?? ''} disabled={busy} onChange={(value) => {
                             if (!value) return;
                             setAmountSign(value);
                             invalidateCurrentOutcome();
@@ -539,6 +544,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                   {parsed.hasSourceCategories ? (
                     <Text className={detailText}>CSV categories, notes, and tags stay in the file. Link transfer pairs in Activity after importing the relevant accounts.</Text>
                   ) : null}
+                  {hasSourceExclusions ? <Text className={detailText}>Source report exclusions stay in the CSV. Hide any imported entries you want to exclude in Activity.</Text> : null}
                   {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
                     <ImportPreview key={reviewRevision} rows={parsed.rows} skipped={parsed.problems} plan={plan}
                       approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy}

@@ -17,8 +17,9 @@ function maskedLabel(value: string) {
 export function csvSourceAccountLabel(group: CsvSourceAccount) {
   const label = maskedLabel(group.label);
   const institution = group.institution !== label ? group.institution : undefined;
-  const detail = group.label !== group.value && group.value.trim() !== institution ? maskedLabel(group.value).slice(-10)
-    : group.value !== group.value.trim() ? `${group.value.length} characters, including spaces` : undefined;
+  const detail = group.accountNumber ? `•••• ${group.accountNumber.slice(-4)}`
+    : group.label !== group.value && group.value.trim() !== institution ? maskedLabel(group.value).slice(-10)
+      : group.value !== group.value.trim() ? `${group.value.length} characters, including spaces` : undefined;
   return [label, detail, institution].filter(Boolean).join(' · ');
 }
 
