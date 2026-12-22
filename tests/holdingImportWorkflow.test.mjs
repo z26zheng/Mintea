@@ -20,7 +20,7 @@ function compile(path) {
 const loadImport = compile('components/holdings/HoldingImport.tsx');
 const loadFocus = compile('lib/useInlineFocus.ts');
 
-function workflow(platform = 'web') {
+function workflow(platform = 'web', eligibleAccounts = accounts) {
   const state = [];
   const frames = new Map();
   const focus = [];
@@ -31,6 +31,7 @@ function workflow(platform = 'web') {
   let effects = [];
   let closed = 0;
   let resolve;
+  let pickedFile = { name: 'holdings.csv', text: csv };
   const body = {};
   const document = { body, activeElement: body, visibilityState: 'visible' };
   const nativeDocument = new Proxy({}, { get() { assert.fail('Native focus must not read the DOM'); } });
@@ -65,7 +66,7 @@ function workflow(platform = 'web') {
       return new Promise((complete) => { resolve = complete; });
     } },
     '../SceneModal': { SceneModal: 'SceneModal' },
-    '../../lib/pickCsvFile': { pickCsvFile: async () => ({ name: 'holdings.csv', text: csv }) },
+    '../../lib/pickCsvFile': { pickCsvFile: async () => pickedFile },
     '../../lib/saveFile': { saveTextFile: async () => {} },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useInlineFocus': {},
@@ -100,7 +101,7 @@ function workflow(platform = 'web') {
       else if (ref) ref.current = host;
       visit(node.props.children);
     }
-    const tree = exports.HoldingImport({ client: {}, accounts, initialAccount: '0', today: '2026-12-21', visible: true,
+    const tree = exports.HoldingImport({ client: {}, accounts: eligibleAccounts, initialAccount: eligibleAccounts[0].id, today: '2026-12-21', visible: true,
       close: () => { closed++; }, opener: { current: null }, onImported: (...receipt) => imported.push(receipt) });
     visit(tree);
     // Detached choices lose focus before the hook's effect runs.
@@ -121,12 +122,71 @@ function workflow(platform = 'web') {
 
   return { render, focus, requests, imported, get closed() { return closed; },
     file: async () => { render().button('Choose CSV').onPress(); await new Promise(setImmediate); },
+    async replace(file) {
+      pickedFile = file;
+      render().button('Choose another CSV').onPress();
+      await new Promise(setImmediate);
+    },
     finish: async (insertedCount = 0) => {
       resolve({ insertedCount, rows: [{ line: 2, status: 'ready' }], revision: 'reviewed', changed: false });
       await new Promise(setImmediate);
     },
   };
 }
+
+test('a replacement holdings CSV needs a fresh destination and focuses its chooser', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const flow = workflow(platform);
+    await flow.file();
+    flow.render().button('First account · USD').onPress();
+    flow.render().choice('radio', 'Second account').onPress();
+    await flow.replace({ name: 'replacement.csv', text: csv.replace('Example Fund', 'Replacement Fund') });
+
+    const mapping = flow.render();
+    assert.match(mapping.text(), /replacement\.csv.*Choose a destination account for this CSV/);
+    assert.equal(flow.focus.at(-1), 'Choose an investment account');
+    assert.equal(mapping.button('Second account · USD'), undefined);
+    assert.equal(mapping.button('Review import').disabled, true);
+    assert.equal(flow.requests.length, 0);
+
+    mapping.button('Choose an investment account').onPress();
+    assert.equal(flow.render().choice('radio', 'Second account').accessibilityState.checked, false);
+    flow.render().choice('radio', 'First account').onPress();
+    const remapped = flow.render();
+    assert.equal(flow.focus.at(-1), 'Match CSV columns');
+    assert.equal(remapped.button('Review import').disabled, false);
+    remapped.button('Review import').onPress();
+    assert.equal(flow.requests[0].accountId, '0');
+    assert.equal(flow.requests[0].rows[0].name, 'Replacement Fund');
+    await flow.finish();
+  }
+});
+
+test('canceling or rejecting a replacement keeps the original holdings file and destination', async () => {
+  const flow = workflow();
+  await flow.file();
+  flow.render().button('First account · USD').onPress();
+  flow.render().choice('radio', 'Second account').onPress();
+  for (const replacement of [null, { name: 'invalid.csv', text: 'Name' }]) {
+    await flow.replace(replacement);
+    const mapping = flow.render();
+    assert.match(mapping.text(), /holdings\.csv/);
+    assert.ok(mapping.button('Second account · USD'));
+    assert.equal(mapping.button('Review import').disabled, false);
+  }
+});
+
+test('a replacement with a single holdings destination keeps the account and focuses the new columns', async () => {
+  const flow = workflow('web', accounts.slice(0, 1));
+  await flow.file();
+  await flow.replace({ name: 'replacement.csv', text: csv });
+  const mapping = flow.render();
+  assert.match(mapping.text(), /replacement\.csv/);
+  assert.doesNotMatch(mapping.text(), /Choose a destination account for this CSV/);
+  assert.ok(mapping.button('First account · USD'));
+  assert.equal(mapping.button('Review import').disabled, false);
+  assert.equal(flow.focus.at(-1), 'Match CSV columns');
+});
 
 test('a chooser closes before the import and returns focus to the control that opened it', async () => {
   const flow = workflow();

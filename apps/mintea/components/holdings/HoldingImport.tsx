@@ -120,7 +120,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   opener: RefObject<View | null>;
   onImported: (count: number, currency: string) => void;
 }) {
-  const [accountId, setAccountId] = useState(initialAccount);
+  const [accountId, setAccountId] = useState<string | null>(initialAccount);
   const [chooser, setChooser] = useState<Chooser | null>(null);
   const [discardAsked, setDiscardAsked] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
@@ -144,10 +144,10 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
     review.result.rows.length === prepared?.rows.length && review.result.rows.every((row, index) => row.line === prepared.rows[index]?.line)
     ? review : null;
   const readyCount = confirmed?.result.rows.filter(({ status }) => status === 'ready').length ?? 0;
-  const stage = completed !== null ? 'done' : confirmed ? 'review' : source ? 'mapping' : 'account';
+  const stage = completed !== null ? 'done' : confirmed ? 'review' : source && current ? 'mapping' : 'account';
 
   useEffect(() => {
-    if (!visible || discardAsked) return;
+    if (!visible || discardAsked || (source && stage === 'account')) return;
     const frame = requestAnimationFrame(() => {
       const title = stageHeading.current;
       if (!title) return;
@@ -196,12 +196,17 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   }
 
   async function readFile() {
+    const opener = navigation.captureOrigin();
     const file = await pickCsvFile();
     if (!file) return;
     const parsed = parseCsvFile(file.text);
     if (parsed.grid.length < 2 || !parsed.grid[0]?.length) throw new Error('Choose a CSV with a header and at least one holding.');
     if (parsed.grid.length > MAX_HOLDING_IMPORT_ROWS + 1 || parsed.grid[0].length > MAX_HOLDING_IMPORT_COLUMNS) {
       throw new Error(`Choose a CSV with up to ${MAX_HOLDING_IMPORT_ROWS} holdings and ${MAX_HOLDING_IMPORT_COLUMNS} columns.`);
+    }
+    if (source && accounts.length > 1) {
+      setAccountId(null);
+      navigation.request('account', opener);
     }
     setSource({ ...parsed, name: file.name });
     setMapping(detectHoldingImportColumns(parsed.grid[0]));
@@ -278,13 +283,18 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
                   <Text ref={source ? undefined : stageHeading} tabIndex={source ? undefined : -1} accessibilityRole="header" aria-level={3} className={heading}>Choose a destination</Text>
                   <Text className={body}>Import up to {MAX_HOLDING_IMPORT_ROWS} positions into one investment account you own. All prices and costs must use the account currency.</Text>
                   {!accounts.length ? <Text className={body}>No eligible investment account is available.</Text> : null}
-                  <Button ref={navigation.target('account')} label={current ? `${current.name} · ${current.currency}` : 'Choose an investment account'}
+                  <Button ref={busy ? undefined : navigation.target('account')} label={current ? `${current.name} · ${current.currency}` : 'Choose an investment account'}
                     variant="secondary" disabled={Boolean(busy)} className="self-start" onPress={() => toggleChooser('account')} />
                   {chooser === 'account' ? <View accessibilityRole="radiogroup" accessibilityLabel="Destination investment account" className="gap-1">
                     {accounts.map((account) => (
                       <Pressable key={account.id} accessibilityRole="radio" aria-checked={account.id === current?.id}
                         accessibilityState={{ checked: account.id === current?.id, disabled: Boolean(busy) }} disabled={Boolean(busy)}
-                        onPress={() => { setAccountId(account.id); dismissChooser(); clearReview(); }}
+                        onPress={() => {
+                          setAccountId(account.id);
+                          if (current) dismissChooser();
+                          else setChooser(null);
+                          clearReview();
+                        }}
                         className={`min-h-11 justify-center rounded-lg border border-ink-200 px-3 py-2 dark:border-ink-700 ${focus}`}>
                         <Text className={label}>{account.name} · {account.currency}</Text>
                       </Pressable>
@@ -303,6 +313,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
                   <Card className="gap-3 p-4 sm:p-5">
                     <Text ref={stageHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>Match CSV columns</Text>
                     <Text className={body}>{source.name} · {source.grid.length - 1} {source.grid.length === 2 ? 'row' : 'rows'}</Text>
+                    {!current ? <Text className={body}>Choose a destination account for this CSV before reviewing the import.</Text> : null}
                     <Mapping source={source} mapping={mapping} open={chooser === 'account' ? null : chooser} disabled={Boolean(busy)}
                       openerRef={navigation.target} onToggle={toggleChooser}
                       onChange={(next) => { setMapping(next); dismissChooser(); clearReview(); }} />
