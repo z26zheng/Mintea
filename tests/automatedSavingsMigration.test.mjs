@@ -64,11 +64,11 @@ async function seedAccount(db, household, name, subtype, owner, available, behav
   const { rows: [account] } = await db.query(`
     insert into accounts (household_id, owner_user_id, name, type, subtype, is_manual, visibility, current_balance_cents)
       values ($1, $2, $3, 'depository', $4, true, 'family', 1234) returning id`, [household, owner, name, subtype]);
-  await db.query(`insert into automated_savings_bindings
-      (account_id, household_id, owner_user_id, provider, customer_reference, funding_reference, verified_until)
-    values ($1, $2, $3, $4, 'synthetic-customer-' || $3::uuid::text, $1::uuid::text, now() + interval '1 year')`,
-  [account.id, household, owner, provider]);
   if (provider === 'simulator') {
+    await db.query(`insert into automated_savings_bindings
+        (account_id, household_id, owner_user_id, provider, customer_reference, funding_reference, verified_until)
+      values ($1, $2, $3, 'simulator', 'synthetic-customer-' || $3::uuid::text, $1::uuid::text, now() + interval '1 year')`,
+    [account.id, household, owner]);
     await db.query('insert into automated_savings_simulator_accounts values ($1, $2, $3)', [account.id, available, behavior]);
   }
   return account.id;
@@ -208,6 +208,7 @@ test('scheduled worker reconciles a lost submission response once and leaves Min
     assert.equal(await asRole(db, 'service_role', null, () => rpc(db, 'automated_savings_deletion_blocked', alice)), true);
     await assert.rejects(asRole(db, 'authenticated', alice, () => rpc(db, 'delete_savings_goal', goal.id, goal.revision)),
       { code: '55000' });
+    await assert.rejects(db.query('update savings_goals set owner_user_id = $1 where id = $2', [bob, goal.id]), { code: '55000' });
 
     const otherDestination = await seedAccount(db, household, 'Other fixture savings', 'savings', alice, 1000);
     const otherGoal = await privateGoal(db, otherDestination, 'concurrent');
@@ -292,8 +293,36 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     const provider = 'dwolla-sandbox';
     const source = await seedAccount(db, household, 'Checking', 'checking', alice, 0, 'settle', provider);
     const destination = await seedAccount(db, household, 'Savings', 'savings', alice, 0, 'settle', provider);
-    const goal = await privateGoal(db, destination, 'external');
+    const otherAccount = await seedAccount(db, household, 'Bob savings', 'savings', bob, 0, 'settle', provider);
     await enableProgram(db, household, provider);
+    const customer = '00000000-bbbb-4000-8000-000000000001';
+    const attestation = '00000000-bbbb-4000-8000-000000000002';
+    const checkingFunding = '00000000-bbbb-4000-8000-000000000003';
+    const savingsFunding = '00000000-bbbb-4000-8000-000000000004';
+    const proof = [household, alice, customer, attestation];
+    const enroll = [household, alice, customer, attestation, source, destination, checkingFunding, savingsFunding];
+    const operator = (operation, ...args) => asRole(db, 'service_role', null, () => rpc(db, operation, ...args));
+    await assert.rejects(operator('configure_automated_savings_sandbox_enrollment', ...enroll, true), { code: '42501' });
+    await assert.rejects(operator('record_automated_savings_customer_attestation', ...proof, false), { code: '22023' });
+    await assert.rejects(asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'record_automated_savings_customer_attestation', ...proof, true)), { code: '42501' });
+    assert.equal(await operator('record_automated_savings_customer_attestation', ...proof, true), true);
+    assert.equal(await operator('check_automated_savings_customer_attestation', ...proof), true);
+    await assert.rejects(operator('record_automated_savings_customer_attestation', household, bob, customer,
+      '00000000-bbbb-4000-8000-000000000005', true), { code: '42501' });
+    await assert.rejects(operator('configure_automated_savings_sandbox_enrollment',
+      ...proof, source, otherAccount, checkingFunding, savingsFunding, true), { code: '42501' });
+    // The ordinary Mintea form creates unclassified depository accounts.
+    await db.query('update accounts set subtype = null where id in ($1, $2)', [source, destination]);
+    assert.equal(await operator('configure_automated_savings_sandbox_enrollment', ...enroll, false), true);
+    assert.deepEqual((await db.query('select * from automated_savings_bindings')).rows, []);
+    assert.equal(await operator('configure_automated_savings_sandbox_enrollment', ...enroll, true), true);
+    assert.equal(await operator('configure_automated_savings_sandbox_enrollment', ...enroll, true), true);
+
+    const unlinked = await privateGoal(db, null, 'before-link');
+    assert.deepEqual((await asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'read_automated_savings', household, unlinked.id))).eligibleSavingsNames, ['Savings']);
+    const goal = await privateGoal(db, destination, 'external');
     const rule = await activate(db, household, goal, source);
     await setDue(db, rule.id);
 
@@ -324,6 +353,13 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
 
     assert.equal((await work(db, processor, provider)).submitted, 1);
     assert.deepEqual(await state(), { status: 'settled', monitored: true });
+    assert.equal(await operator('revoke_automated_savings_sandbox_enrollment', ...proof), true);
+    assert.equal(await operator('check_automated_savings_customer_attestation', ...proof), false);
+    const stopped = await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id));
+    assert.equal(stopped.setup, null);
+    assert.equal(stopped.rule.ready, false);
+    // Revoking the connector cannot remove the obligation to finish already
+    // authorized observations, including after a previously seen settlement.
     await checkAgain();
     assert.deepEqual(await state(), { status: 'settled', monitored: true });
     next = { state: 'unknown', transferId: 'synthetic-debit', requiresReview: true };
@@ -334,6 +370,14 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     await checkAgain();
     assert.deepEqual(await state(), { status: 'returned', monitored: false });
     assert.equal(writes, 1);
+    await assert.rejects(operator('record_automated_savings_customer_attestation', ...proof, true), { code: '40001' });
+    const renewal = [household, alice, customer, '00000000-bbbb-4000-8000-000000000006'];
+    assert.equal(await operator('record_automated_savings_customer_attestation', ...renewal, true), true);
+    assert.equal(await operator('configure_automated_savings_sandbox_enrollment', ...renewal,
+      source, destination, checkingFunding, savingsFunding, true), true);
+    const reenrolled = await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id));
+    assert.equal(reenrolled.setup.provider, provider);
+    assert.equal(reenrolled.rule.ready, false);
   });
 });
 

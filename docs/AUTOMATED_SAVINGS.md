@@ -34,9 +34,15 @@ reserve. Other bank activity can change availability before settlement.
 
 The owner can see scheduled dates, outcomes and recent rule changes in
 **Transfer activity**. A schedule may end while an authorized transfer is
-still being confirmed. Mintea waits for unresolved submissions before deleting
-the goal containing their history. Goal progress comes from its linked account,
-and transfer history is separate from recorded contribution history.
+still being confirmed. Goal progress comes from its linked account, and
+transfer history is separate from recorded contribution history.
+
+Deleting a goal or the Mintea user is blocked while a transfer is submitting,
+processing or has an uncertain outcome. Pause, rule revocation and enrollment
+revocation leave that work eligible for read-only reconciliation. Keep the
+worker running while confirming the outcome in Sandbox. The goal can be
+deleted after the submission reaches a definitive state. Return monitoring
+continues for settled Sandbox records while the goal exists.
 
 ## Execution and recovery
 
@@ -84,9 +90,71 @@ and credits. [Plaid Transfer documentation](https://plaid.com/docs/transfer/) ·
 
 Dwolla Sandbox uses its dedicated Sandbox API host. Its integration needs a
 verified personal Sandbox customer, two verified test bank funding sources and
-an eligible Bank Balance Check result for the checking source. A server
-operator must obtain and verify the funding-source IDs before enrollment.
+an eligible Bank Balance Check result for the checking source.
 [Dwolla developer documentation](https://developers.dwolla.com/docs/)
+
+## Operator enrollment and one-time invocation
+
+Dwolla enrollment uses a sandbox workspace, its existing synthetic Mintea
+owner, and two existing, owned manual USD **Cash or bank** accounts. The
+operator must independently verify that the already verified personal Dwolla
+Sandbox customer and the Mintea owner represent the same legal owner. Record
+an opaque UUID for that verification in the operator's audit system. Enter
+the UUID and the IDs for the test customer, funding sources, Mintea owner and
+accounts. The tool records IDs and verification timestamps. It neither
+requires nor stores a name, routing number or bank account number. It
+creates transfer bindings for existing accounts and leaves their balances
+and account records untouched.
+
+Run the operator command from the repository root. Set `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` in the server environment. Set
+`MINTEA_DWOLLA_SANDBOX_KEY` and `MINTEA_DWOLLA_SANDBOX_SECRET` for the two
+enrollment checks. The worker invocation uses `MINTEA_SAVINGS_WORKER_SECRET`
+and the same service credential the Edge Function expects. Restrict Deno
+network permissions to the Supabase host and the Dwolla Sandbox host.
+
+```sh
+savings_operator() {
+  deno run --no-lock --node-modules-dir=none \
+    --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,MINTEA_DWOLLA_SANDBOX_KEY,MINTEA_DWOLLA_SANDBOX_SECRET,MINTEA_SAVINGS_WORKER_SECRET \
+    --allow-net="$MINTEA_SAVINGS_OPERATOR_HOSTS" scripts/automated-savings.ts "$@"
+}
+
+savings_operator attest --household "$HOUSEHOLD_ID" --owner "$OWNER_ID" \
+  --customer "$CUSTOMER_ID" --attestation "$ATTESTATION_ID" --confirm-same-owner
+
+savings_operator enroll --household "$HOUSEHOLD_ID" --owner "$OWNER_ID" \
+  --customer "$CUSTOMER_ID" --attestation "$ATTESTATION_ID" \
+  --checking "$CHECKING_ACCOUNT_ID" --savings "$SAVINGS_ACCOUNT_ID" \
+  --checking-funding "$CHECKING_FUNDING_ID" --savings-funding "$SAVINGS_FUNDING_ID" --check
+```
+
+Set `MINTEA_SAVINGS_OPERATOR_HOSTS` to the allowed host and optional local
+port, followed by `api-sandbox.dwolla.com` for enrollment. The first command
+checks that the test customer is still verified. The second checks that the
+local accounts belong to the same owner and that Dwolla verifies two distinct,
+matching funding sources, including fresh checking availability. Remove
+`--check` to record those verified bindings. Attestations expire after 30
+days. Renewal requires new evidence and the enrollment check. Renewing an
+expired or revoked account binding also requires a new schedule authorization.
+
+Once an enrolled workspace has a healthy worker, the user can open a private
+synced goal, link the enrolled savings account and review a schedule. The
+owner authorizes each schedule in the app. Attestation and enrollment alone
+give the worker no consent to debit the checking account.
+
+```sh
+savings_operator run --provider dwolla-sandbox
+
+savings_operator revoke --household "$HOUSEHOLD_ID" --owner "$OWNER_ID" \
+  --customer "$CUSTOMER_ID" --attestation "$ATTESTATION_ID"
+```
+
+The `run` command makes one worker request and exits with aggregate counts.
+Use `--provider simulator` for the loopback simulator. The command can be
+invoked by an operator's existing scheduler. Enrollment revocation closes
+future authorization for that customer while previously authorized transfers
+continue through reconciliation. It requires the current attestation UUID.
 
 ## Isolated local exercise
 
@@ -140,11 +208,10 @@ ticks execute due dates and reconcile outcomes. The Node harness uses fixture
 dates to exercise due occurrences immediately.
 
 Dwolla Sandbox is separately disabled by default. It requires
-`MINTEA_DWOLLA_SANDBOX_ENABLED=true` and server-side Sandbox keys, plus a
-`dwolla-sandbox` program and current verified bindings for its synthetic
-customer and account IDs. It uses the same application enrollment and review
-flow. Provisioning those Sandbox resources and testing with Dwolla's network
-requires an authorized Sandbox operator.
+`MINTEA_DWOLLA_SANDBOX_ENABLED=true` and server-side Sandbox keys in the
+worker, plus the workspace's verified enrollment. Provisioning Sandbox
+resources and testing against Dwolla's network require an authorized
+Sandbox operator.
 
 A live rollout needs an approved processor relationship, production account
 and consent enrollment, applicable compliance and disclosures, and tested

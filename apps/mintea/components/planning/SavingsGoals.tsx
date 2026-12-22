@@ -305,7 +305,7 @@ function GoalCard({
         </Text> : null}
       </View>
       {goal.revision != null ? <AutomatedSavings goal={goal} revision={goal.revision}
-        active={active} visible={visible} disabled={disabled} /> : null}
+        active={active} visible={visible} disabled={disabled} onLink={onManageFunding} /> : null}
       <View className="min-w-0 flex-row flex-wrap items-start gap-x-4 border-t border-ink-200 dark:border-ink-800">
         {goal.revision != null ? <ContributionHistory id={goal.id} name={goal.name} revision={goal.revision}
           linked={Boolean(funding)} active={active} visible={visible} /> : null}

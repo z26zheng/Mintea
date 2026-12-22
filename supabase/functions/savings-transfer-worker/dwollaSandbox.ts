@@ -8,6 +8,15 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 type Json = Record<string, unknown>;
 type Requester = (url: string, init: RequestInit) => Promise<Response>;
 type Options = { key: string; secret: string; request?: Requester; now?: () => number };
+type FundingPair = {
+  customerReference: string;
+  source: { reference: string };
+  destination: { reference: string };
+};
+type DwollaSandboxProcessor = TransferProcessor & {
+  verifyCustomer(customerReference: string): Promise<boolean>;
+  verifyEnrollment(pair: FundingPair): Promise<boolean>;
+};
 
 function object(value: unknown): Json {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid response');
@@ -68,7 +77,7 @@ const unknown = (transferId: string | null = null): ProcessorObservation => ({ s
 
 export function createDwollaSandboxProcessor(
   { key, secret, request = fetch, now = Date.now }: Options,
-): TransferProcessor {
+): DwollaSandboxProcessor {
   // This module has no live host, configurable base URL, redirect or provider-chosen path.
   async function send(path: string, init: RequestInit = {}) {
     return await request(origin + path, {
@@ -103,24 +112,28 @@ export function createDwollaSandboxProcessor(
     return { headers, read };
   }
   type Session = Awaited<ReturnType<typeof session>>;
-  async function balance({ read }: Session, intent: TransferIntent): Promise<SourceAvailability | null> {
-    const customerPath = '/customers/' + intent.customerReference;
+  async function verifiedCustomer({ read }: Session, customerReference: string) {
+    const path = '/customers/' + customerReference;
+    const customer = await read(path);
+    return customer.id === customerReference && customer.type === 'personal' && customer.status === 'verified' &&
+      link(customer, 'self') === origin + path;
+  }
+  async function balance(auth: Session, pair: FundingPair): Promise<SourceAvailability | null> {
+    const { read } = auth;
+    const customerPath = '/customers/' + pair.customerReference;
     const [owner, sources] = await Promise.all([
-      read(customerPath),
+      verifiedCustomer(auth, pair.customerReference),
       read(customerPath + '/funding-sources?removed=false'),
     ]);
-    if (
-      owner.id !== intent.customerReference || owner.type !== 'personal' || owner.status !== 'verified' ||
-      link(owner, 'self') !== origin + customerPath
-    ) return null;
+    if (!owner) return null;
     const entries = object(sources._embedded)['funding-sources'];
     if (!Array.isArray(entries)) return null;
-    const from = checkBank(entries, intent.source.reference, 'checking', origin + customerPath);
-    const to = checkBank(entries, intent.destination.reference, 'savings', origin + customerPath);
+    const from = checkBank(entries, pair.source.reference, 'checking', origin + customerPath);
+    const to = checkBank(entries, pair.destination.reference, 'savings', origin + customerPath);
     if (
       typeof from !== 'string' || typeof to !== 'string' || !from.trim() || !to.trim() || from.trim() === to.trim()
     ) return null;
-    const source = '/funding-sources/' + intent.source.reference;
+    const source = '/funding-sources/' + pair.source.reference;
     const result = await read(source + '/balance');
     if (
       link(result, 'funding-source') !== origin + source || link(result, 'self') !== origin + source + '/balance'
@@ -222,6 +235,23 @@ export function createDwollaSandboxProcessor(
     }
   }
   return {
+    async verifyCustomer(customerReference) {
+      if (!recordId(customerReference)) return false;
+      try {
+        return await verifiedCustomer(await session(), customerReference);
+      } catch {
+        return false;
+      }
+    },
+    async verifyEnrollment(pair) {
+      if (![pair.customerReference, pair.source.reference, pair.destination.reference].every(recordId) ||
+          pair.source.reference === pair.destination.reference) return false;
+      try {
+        return (await balance(await session(), pair)) !== null;
+      } catch {
+        return false;
+      }
+    },
     async readAvailability(intent) {
       if (!validIntent(intent)) return null;
       try {

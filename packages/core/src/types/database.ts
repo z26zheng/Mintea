@@ -837,6 +837,7 @@ export type AutomatedSavingsRule = AutomatedSavingsSchedule & {
   id: string;
   revision: number;
   status: AutomatedSavingsRuleStatus;
+  ready: boolean;
   reason: AutomatedSavingsRuleReason | null;
   acceptedAt: string;
   nextOn: string | null;
@@ -857,6 +858,7 @@ export type AutomatedSavingsOccurrence = {
 export type AutomatedSavingsSnapshot = {
   setup: AutomatedSavingsSetup | null;
   rule: AutomatedSavingsRule | null;
+  eligibleSavingsNames: string[];
   history: AutomatedSavingsOccurrence[];
   events: {
     action: 'activated' | 'paused' | 'resumed' | 'revoked' | 'completed';

@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { runSavingsOperator } from '../../../scripts/automated-savings.ts';
+
+const project = 'https://synthetic.supabase.co';
+const sandbox = 'https://api-sandbox.dwolla.com';
+const id = (suffix: number) => `00000000-aaaa-4000-8000-${String(suffix).padStart(12, '0')}`;
+const customer = id(3);
+const from = id(7);
+const to = id(8);
+const customerArgs = ['--household', id(1), '--owner', id(2), '--customer', customer, '--attestation', id(4)];
+const accountArgs = ['--checking', id(5), '--savings', id(6), '--checking-funding', from, '--savings-funding', to];
+const settings: Record<string, string> = {
+  SUPABASE_URL: project,
+  SUPABASE_SERVICE_ROLE_KEY: 'local-fixture-key',
+  MINTEA_SAVINGS_WORKER_SECRET: 'local-worker-fixture-secret',
+  MINTEA_DWOLLA_SANDBOX_KEY: 'sandbox-fixture-key',
+  MINTEA_DWOLLA_SANDBOX_SECRET: 'sandbox-fixture-secret',
+};
+
+function dependencies({ operatorAttested = true, accountEligible = true, fundsFresh = true } = {}) {
+  const observed = new Array<{ path: string; method: string; body: Record<string, unknown> | null }>();
+  const href = (path: string) => ({ href: sandbox + path });
+  const bank = (funding: string, bankAccountType: string) => ({
+    id: funding, type: 'bank', status: 'verified', removed: false, channels: ['ach'], bankAccountType,
+    fingerprint: `synthetic-${bankAccountType}`,
+    _links: { customer: href(`/customers/${customer}`), self: href(`/funding-sources/${funding}`) },
+  });
+  return {
+    observed,
+    env: (name: string) => settings[name],
+    async request(url: string, init: RequestInit) {
+      assert.equal(init.redirect, 'error');
+      const target = new URL(url);
+      const { pathname: path, origin } = target;
+      const method = init.method ?? 'GET';
+      const body = origin === project && typeof init.body === 'string' ? JSON.parse(init.body) : null;
+      observed.push({ path, method, body });
+      if (origin === project) {
+        const headers = new Headers(init.headers);
+        assert.equal(headers.get('Authorization'), 'Bearer ' + settings.SUPABASE_SERVICE_ROLE_KEY);
+        if (path === '/rest/v1/rpc/check_automated_savings_customer_attestation') return Response.json(operatorAttested);
+        if (path === '/rest/v1/rpc/configure_automated_savings_sandbox_enrollment') return Response.json(accountEligible);
+        if (path === '/rest/v1/rpc/record_automated_savings_customer_attestation') return Response.json(true);
+        if (path === '/rest/v1/rpc/revoke_automated_savings_sandbox_enrollment') return Response.json(true);
+        if (path === '/functions/v1/savings-transfer-worker') {
+          assert.equal(headers.get('x-mintea-savings-worker-secret'), settings.MINTEA_SAVINGS_WORKER_SECRET);
+          return Response.json({ staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0, extra: 'omitted' });
+        }
+      }
+      assert.equal(origin, sandbox);
+      if (path === '/token') return Response.json({ access_token: 'fake', token_type: 'Bearer' });
+      assert.equal(method, 'GET');
+      if (path === `/customers/${customer}`) return Response.json({
+        id: customer, type: 'personal', status: 'verified',
+        _links: { self: href(path) },
+      });
+      if (path === `/customers/${customer}/funding-sources`) return Response.json({
+        _embedded: { 'funding-sources': [bank(from, 'checking'), bank(to, 'savings')] },
+      });
+      if (path === `/funding-sources/${from}/balance`) return Response.json({
+        _links: { 'funding-source': href(`/funding-sources/${from}`), self: href(path) },
+        available: { currency: 'USD', value: '0.00' },
+        lastUpdated: new Date(Date.now() - (fundsFresh ? 1000 : 400_000)).toISOString(),
+      });
+      throw new Error('Unexpected network operation');
+    },
+  };
+}
+
+Deno.test('operator attestation checks a previously verified customer and requires explicit same-owner confirmation', async () => {
+  const network = dependencies();
+  await assert.rejects(runSavingsOperator(['attest', ...customerArgs], network), /confirm-same-owner/);
+  assert.equal(network.observed.length, 0);
+
+  await runSavingsOperator(['attest', ...customerArgs, '--confirm-same-owner'], network);
+  assert.deepEqual(network.observed.map(({ path }) => path), [
+    '/token', `/customers/${customer}`, '/rest/v1/rpc/record_automated_savings_customer_attestation',
+  ]);
+  assert.equal(network.observed[2].body?.p_same_legal_owner_confirmed, true);
+  assert.equal(network.observed[2].body?.p_attestation_reference, id(4));
+});
+
+Deno.test('enrollment proves owner and account eligibility before Sandbox metadata and can check without recording', async () => {
+  const network = dependencies();
+  const verified = await runSavingsOperator(['enroll', ...customerArgs, ...accountArgs, '--check'], network);
+  assert.equal(verified, 'Sandbox enrollment verified.');
+  assert.deepEqual(network.observed.filter(({ body }) => body).map(({ path, body }) => [path, body?.p_record]), [
+    ['/rest/v1/rpc/check_automated_savings_customer_attestation', undefined],
+    ['/rest/v1/rpc/configure_automated_savings_sandbox_enrollment', false],
+  ]);
+
+  const recording = dependencies();
+  const recorded = await runSavingsOperator(['enroll', ...customerArgs, ...accountArgs], recording);
+  assert.match(recorded, /^Sandbox accounts enrolled/);
+  assert.equal(recording.observed.at(-1)?.body?.p_record, true);
+  assert.equal(recording.observed.at(-1)?.body?.p_checking_funding_reference, from);
+  assert.equal(recording.observed.at(-1)?.body?.p_savings_funding_reference, to);
+  assert.ok(!recording.observed.some(({ path }) => path === '/transfers'));
+});
+
+Deno.test('a missing attestation, incompatible local accounts or stale Sandbox balance prevents enrollment', async () => {
+  const argv = ['enroll', ...customerArgs, ...accountArgs];
+  const notAttested = dependencies({ operatorAttested: false });
+  await assert.rejects(runSavingsOperator(argv, notAttested), /current same-owner attestation/);
+  assert.equal(notAttested.observed.length, 1);
+  const notEligible = dependencies({ accountEligible: false });
+  await assert.rejects(runSavingsOperator(argv, notEligible), /existing Mintea accounts/);
+  assert.equal(notEligible.observed.length, 2);
+  const stale = dependencies({ fundsFresh: false });
+  await assert.rejects(runSavingsOperator(argv, stale), /checking availability/);
+  assert.ok(!stale.observed.some(({ body }) => body?.p_record === true));
+});
+
+Deno.test('the operator can revoke enrollment without provider calls and run exactly one authorized worker tick', async () => {
+  const revocation = dependencies();
+  await runSavingsOperator(['revoke', ...customerArgs], revocation);
+  assert.deepEqual(revocation.observed.map(({ path }) => path), ['/rest/v1/rpc/revoke_automated_savings_sandbox_enrollment']);
+
+  const tick = dependencies();
+  assert.deepEqual(JSON.parse(await runSavingsOperator(['run', '--provider', 'dwolla-sandbox'], tick)),
+    { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0 });
+  assert.deepEqual(tick.observed, [{
+    path: '/functions/v1/savings-transfer-worker', method: 'POST', body: { provider: 'dwolla-sandbox' },
+  }]);
+
+  const blocked = dependencies();
+  await assert.rejects(runSavingsOperator(['run', '--provider', 'simulator'], blocked), /isolated local/);
+  await assert.rejects(runSavingsOperator(['run', '--provider', 'production'], blocked), /Usage/);
+  await assert.rejects(runSavingsOperator(['run', '--provider', 'dwolla-sandbox'], {
+    ...blocked, env: (name) => name === 'SUPABASE_URL' ? 'https://synthetic.supabase.co.evil.example' : settings[name],
+  }), /HTTPS Supabase project origin/);
+  assert.deepEqual(blocked.observed, []);
+});

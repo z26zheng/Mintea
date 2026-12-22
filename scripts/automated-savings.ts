@@ -1,0 +1,197 @@
+import { parseArgs } from 'node:util';
+import { createDwollaSandboxProcessor } from '../supabase/functions/savings-transfer-worker/dwollaSandbox.ts';
+
+type Requester = (url: string, init: RequestInit) => Promise<Response>;
+type Environment = (name: string) => string | undefined;
+type OperatorDependencies = { env: Environment; request: Requester };
+
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+class OperatorError extends Error {}
+
+const usage = [
+  'Usage with existing test records',
+  '  attest --household UUID --owner UUID --customer UUID --attestation UUID --confirm-same-owner',
+  '  enroll --household UUID --owner UUID --customer UUID --attestation UUID',
+  '         --checking UUID --savings UUID --checking-funding UUID --savings-funding UUID [--check]',
+  '  revoke --household UUID --owner UUID --customer UUID --attestation UUID',
+  '  run --provider dwolla-sandbox|simulator',
+].join('\n');
+
+function requireEnv(env: Environment, name: string): string {
+  const value = env(name)?.trim();
+  if (!value || /[\r\n]/.test(value)) throw new OperatorError(`Set ${name} in the server environment.`);
+  return value;
+}
+
+function supabaseEndpoint(env: Environment): URL {
+  let url: URL;
+  try {
+    url = new URL(requireEnv(env, 'SUPABASE_URL'));
+  } catch {
+    throw new OperatorError('Set SUPABASE_URL to the project origin or an isolated local Supabase URL.');
+  }
+  const hosted = url.protocol === 'https:' && !url.port && /^[a-z0-9-]+\.supabase\.co$/.test(url.hostname);
+  const local = url.protocol === 'http:' && loopback.has(url.hostname);
+  if (!(hosted || local) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new OperatorError('Use an HTTPS Supabase project origin or a loopback HTTP origin.');
+  }
+  return url;
+}
+
+function parseOperatorArgs(args: string[]) {
+  const [command, ...rest] = args;
+  try {
+    if (command === 'run') {
+      const { values } = parseArgs({ args: rest, options: { provider: { type: 'string' } } });
+      if (values.provider !== 'dwolla-sandbox' && values.provider !== 'simulator') throw new Error();
+      return { command, provider: values.provider } as const;
+    }
+    if (command !== 'attest' && command !== 'enroll' && command !== 'revoke') throw new Error();
+    const base = {
+      household: { type: 'string' }, owner: { type: 'string' },
+      customer: { type: 'string' }, attestation: { type: 'string' },
+    } as const;
+    const enrollOptions = {
+      checking: { type: 'string' }, savings: { type: 'string' },
+      'checking-funding': { type: 'string' }, 'savings-funding': { type: 'string' },
+      check: { type: 'boolean' },
+    } as const;
+    const options = command === 'attest' ? { ...base, 'confirm-same-owner': { type: 'boolean' } as const }
+      : command === 'enroll' ? { ...base, ...enrollOptions } : base;
+    const values: Record<string, unknown> = parseArgs({ args: rest, options }).values;
+    const readId = (flag: string) => {
+      const value = values[flag];
+      if (typeof value !== 'string' || !uuid.test(value)) throw new Error();
+      return value.toLowerCase();
+    };
+    const customer = {
+      p_household_id: readId('household'),
+      p_owner_user_id: readId('owner'),
+      p_customer_reference: readId('customer'),
+      p_attestation_reference: readId('attestation'),
+    };
+    if (command === 'enroll') {
+      const pair = {
+        p_checking_account_id: readId('checking'),
+        p_savings_account_id: readId('savings'),
+        p_checking_funding_reference: readId('checking-funding'),
+        p_savings_funding_reference: readId('savings-funding'),
+      };
+      if (pair.p_checking_account_id === pair.p_savings_account_id ||
+          pair.p_checking_funding_reference === pair.p_savings_funding_reference) throw new Error();
+      return { command, customer, pair, checkOnly: values.check === true } as const;
+    }
+    if (command === 'attest') {
+      if (values['confirm-same-owner'] !== true) throw new Error();
+      return { command, customer } as const;
+    }
+    return { command: 'revoke', customer } as const;
+  } catch {
+    // Strict argument validation also keeps accidentally pasted secrets and
+    // raw provider errors out of logs and command validation messages.
+    throw new OperatorError(usage);
+  }
+}
+
+export async function runSavingsOperator(args: string[], { env, request }: OperatorDependencies): Promise<string> {
+  if (args.length === 1 && ['--help', '-h'].includes(args[0])) return usage;
+  const options = parseOperatorArgs(args);
+  const project = supabaseEndpoint(env);
+  const serviceKey = requireEnv(env, 'SUPABASE_SERVICE_ROLE_KEY');
+  const headers = {
+    Authorization: `Bearer ${serviceKey}`,
+    apikey: serviceKey,
+    'Content-Type': 'application/json',
+  };
+
+  async function call(path: string, body: object, failure: string, extraHeaders?: Record<string, string>) {
+    try {
+      const result = await request(project.origin + path, {
+        method: 'POST',
+        headers: { ...headers, ...extraHeaders },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!result.ok) throw new Error();
+      return await result.json();
+    } catch {
+      throw new OperatorError(failure);
+    }
+  }
+
+  if (options.command === 'run') {
+    if (options.provider === 'simulator' && !loopback.has(project.hostname)) {
+      throw new OperatorError('The simulator requires an isolated local Supabase URL.');
+    }
+    const workerSecret = requireEnv(env, 'MINTEA_SAVINGS_WORKER_SECRET');
+    const result = await call('/functions/v1/savings-transfer-worker', { provider: options.provider },
+      'The worker did not confirm this invocation. Check its server gates and run it again to continue reconciliation.',
+      { 'x-mintea-savings-worker-secret': workerSecret });
+    const counters = ['staged', 'submitted', 'reconciled', 'skipped', 'uncertain'] as const;
+    if (!result || typeof result !== 'object' ||
+        counters.some((name) => !Number.isSafeInteger(result[name]) || result[name] < 0)) {
+      throw new OperatorError('The worker did not return a valid invocation summary.');
+    }
+    return JSON.stringify(Object.fromEntries(counters.map((name) => [name, result[name]])));
+  }
+
+  async function verify(name: string, body: object, failure: string): Promise<void> {
+    if (await call('/rest/v1/rpc/' + name, body, failure) !== true) throw new OperatorError(failure);
+  }
+
+  if (options.command === 'revoke') {
+    await verify('revoke_automated_savings_sandbox_enrollment', options.customer,
+      'Could not revoke this enrollment. Review the current Sandbox customer attestation.');
+    return 'Sandbox enrollment revoked. Previously authorized transfers remain eligible for reconciliation.';
+  }
+
+  if (options.command === 'enroll') {
+    await verify('check_automated_savings_customer_attestation', options.customer,
+      'Record a current same-owner attestation for the existing Sandbox customer before enrollment.');
+  }
+
+  const processor = createDwollaSandboxProcessor({
+    key: requireEnv(env, 'MINTEA_DWOLLA_SANDBOX_KEY'),
+    secret: requireEnv(env, 'MINTEA_DWOLLA_SANDBOX_SECRET'),
+    request,
+  });
+  if (options.command === 'attest') {
+    if (!await processor.verifyCustomer(options.customer.p_customer_reference)) {
+      throw new OperatorError('Could not verify the existing personal customer in Dwolla Sandbox.');
+    }
+    await verify('record_automated_savings_customer_attestation', { ...options.customer, p_same_legal_owner_confirmed: true },
+      'Could not record this attestation. Review the Sandbox workspace, owner and prior evidence.');
+    return 'Existing Dwolla Sandbox customer attested for this Mintea owner.';
+  }
+
+  const { pair, customer, checkOnly } = options;
+  const enrollment = { ...customer, ...pair };
+  const configure = 'configure_automated_savings_sandbox_enrollment';
+  const rejection = 'Could not verify both existing Mintea accounts for this Sandbox owner and funding pair.';
+  // Enforce local ownership and account compatibility before contacting the
+  // Sandbox funding sources. Recheck atomically when recording the bindings.
+  await verify(configure, { ...enrollment, p_record: false }, rejection);
+  if (!await processor.verifyEnrollment({
+    customerReference: customer.p_customer_reference,
+    source: { reference: pair.p_checking_funding_reference },
+    destination: { reference: pair.p_savings_funding_reference },
+  })) throw new OperatorError('Could not verify the two Sandbox funding sources and their checking availability.');
+
+  if (checkOnly) return 'Sandbox enrollment verified.';
+  await verify(configure, { ...enrollment, p_record: true }, rejection);
+  return 'Sandbox accounts enrolled. A healthy worker enables schedule review after linking the savings account to a private goal.';
+}
+
+if (import.meta.main) {
+  try {
+    const result = await runSavingsOperator(Deno.args, { env: (name) => Deno.env.get(name), request: fetch });
+    console.log(result);
+  } catch (cause) {
+    console.error(cause instanceof OperatorError ? cause.message : 'Could not run the automated savings operator command.');
+    Deno.exitCode = 1;
+  }
+}

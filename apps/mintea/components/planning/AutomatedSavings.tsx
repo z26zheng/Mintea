@@ -62,12 +62,13 @@ function errorCopy(cause: unknown, fallback: string) {
     ? cause.message : fallback;
 }
 
-export function AutomatedSavings({ goal, revision, active, visible, disabled }: {
+export function AutomatedSavings({ goal, revision, active, visible, disabled, onLink }: {
   goal: EditableSavingsGoal;
   revision: number;
   active: boolean;
   visible: boolean;
   disabled: boolean;
+  onLink?: () => void;
 }) {
   const { client, session, mfaStatus } = useAuth();
   const calendar = useHouseholdCalendar();
@@ -133,6 +134,8 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled }: 
   const setup = data?.setup;
   const canManage = rule?.status === 'active' || rule?.status === 'paused';
   const canStart = !!setup && !canManage;
+  const eligibleSavings = data?.eligibleSavingsNames ?? [];
+  const canLink = eligibleSavings.length > 0 && !setup && !!onLink;
   const changed = openedRevision !== revision;
   const actionBlocked = !ready || disabled;
   const hasHistory = !!rule || !!data?.history.length;
@@ -207,7 +210,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled }: 
     );
   }
 
-  if (isSavingsSyncUnavailable(snapshot.error) || (!goal.funding && !setup && !hasHistory) || !householdId) return null;
+  if (isSavingsSyncUnavailable(snapshot.error) || (!goal.funding && !setup && !hasHistory && !canLink) || !householdId) return null;
 
   const title = dialog === 'setup' ? 'Schedule automated savings' : dialog === 'review' ? 'Review transfer authorization'
     : dialog === 'history' ? 'Automated savings history' : 'Manage automated savings';
@@ -224,14 +227,15 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled }: 
           {rule ? (
             <>
               <Text className={TRANSFER_DETAIL}>{formatMoney(rule.amountCents)} · {FREQUENCY[rule.cadence]}</Text>
-              {rule.status === 'active' && rule.nextOn ? <Text className={TRANSFER_DETAIL}>Next transfer {formatFullDate(rule.nextOn)}</Text> : null}
-              {rule.status === 'paused' && rule.reason === 'prerequisites' ? (
-                <Text className={TRANSFER_DETAIL}>Review the account link and transfer enrollment before resuming.</Text>
+              {rule.status === 'active' && rule.nextOn && rule.ready !== false ? <Text className={TRANSFER_DETAIL}>Next transfer {formatFullDate(rule.nextOn)}</Text> : null}
+              {canManage && rule.ready === false ? (
+                <Text className={TRANSFER_DETAIL}>Transfers need current verification for the original accounts and an available worker.</Text>
               ) : null}
             </>
           ) : (
             <Text className={TRANSFER_DETAIL}>
               {setup ? `Schedule recurring test transfers into ${setup.destination}.`
+                : canLink ? `Choose an enrolled savings account for this goal. ${eligibleSavings.join(', ')}`
                 : snapshot.isFetching ? 'Checking transfer enrollment…' : 'Test transfers require an enrolled workspace with verified checking and savings accounts.'}
             </Text>
           )}
@@ -239,11 +243,13 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled }: 
       </View>
       {snapshot.isError ? <ErrorNotice message="Couldn’t check automated savings." onRetry={() => { void snapshot.refetch(); }} /> : null}
       {!online ? <Text className={TRANSFER_DETAIL}>Connect to manage automated savings.</Text> : null}
-      {canManage || canStart || hasHistory ? <View className="flex-row flex-wrap gap-1">
+      {canManage || canStart || hasHistory || canLink ? <View className="flex-row flex-wrap gap-1">
         {canManage || canStart ? <SavingsGoalAction ref={mainTrigger} goalName={goal.name} prominent disabled={actionBlocked || busy}
           label={canManage ? 'Manage transfers' : 'Set up transfers'} onPress={() => open(canManage ? 'manage' : 'setup')} /> : null}
         {hasHistory ? <SavingsGoalAction ref={historyTrigger} goalName={goal.name} disabled={actionBlocked || busy}
           label="Transfer activity" onPress={() => open('history')} /> : null}
+        {canLink && onLink ? <SavingsGoalAction goalName={goal.name} prominent={!canManage} disabled={actionBlocked || busy}
+          label={goal.funding ? 'Review goal account' : 'Link savings account'} onPress={onLink} /> : null}
       </View> : null}
       {notice ? <Text accessibilityLiveRegion="polite" className="text-sm text-mint-800 dark:text-mint-200">{notice}</Text> : null}
 
@@ -280,7 +286,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled }: 
                   <View className="flex-row flex-wrap gap-2">
                     {rule.status === 'active' ? <Button label="Pause…" variant="secondary" disabled={actionBlocked || changed}
                       onPress={() => setChange({ action: 'pause', rule })} /> : null}
-                    {rule.status === 'paused' ? <Button label="Resume…" variant="secondary" disabled={actionBlocked || changed || !setup}
+                    {rule.status === 'paused' ? <Button label="Resume…" variant="secondary" disabled={actionBlocked || changed || rule.ready === false || !setup}
                       onPress={() => setChange({ action: 'resume', rule })} /> : null}
                     <Button label="Revoke…" variant="ghost" disabled={actionBlocked || changed}
                       onPress={() => setChange({ action: 'revoke', rule })} />
