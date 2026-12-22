@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useRouter, type ErrorBoundaryProps } from 'expo-router';
+import { recoverSignedOutWebLogin } from '../lib/webSignInRecovery';
 
 // The startup message lives outside React so that a failed initial script
 // still leaves a way to reload. It contains no URL or account data.
@@ -23,6 +24,9 @@ export function WebRouteRecovery({ error, retry, onBack }: ErrorBoundaryProps & 
   // React.lazy retains a rejected import. Retrying the same component cannot
   // fetch a new version of its script after a deployment.
   const missingScript = error?.name === 'AsyncRequireError' || error?.name === 'ChunkLoadError';
+  useEffect(() => {
+    if (missingScript) recoverSignedOutWebLogin(window);
+  }, [missingScript]);
   return (
     <div className="mintea-recovery">
       <div>

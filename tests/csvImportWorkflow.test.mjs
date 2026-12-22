@@ -10,6 +10,7 @@ import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
+import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { accountAccessFingerprint, createAccountFormReceipt } from '../apps/mintea/lib/accountAccess.ts';
 
@@ -132,6 +133,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       usePreventRemove: (blocked, callback) => react.useEffect(() => { removeGuard = blocked ? callback : null; }, [blocked, callback]),
     },
     '../lib/transactionEditorExit': { ...exitHistory, editorBrowserEntry: () => ({ href: '/import', index: 2 }) },
+    '../lib/webSignInRecovery': webRecovery,
     '../lib/nativeTabIntent': nativeTabIntent,
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './ui': { Button: 'Button' },

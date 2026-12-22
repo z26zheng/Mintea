@@ -15,6 +15,7 @@ import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
+import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as publicResources from '../apps/mintea/lib/publicResources.ts';
 import * as guideTopics from '../apps/mintea/lib/guideTopics.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
@@ -324,6 +325,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   const { RequireAuth } = loadRoute('components/RequireAuth.tsx', {
     'expo-router': focusedExpo, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/auth': auth,
     '../lib/accountAccessBoundary': gate, 'react-native': { Platform: { OS: 'web' } }, './ui': ui,
+    '../lib/webSignInRecovery': webRecovery,
   });
   let route = { name: 'budget' };
   let unsupportedZone = false;
@@ -396,16 +398,33 @@ test('web tab checks hide the contents, badge and search while leaving the selec
 
   // The session callback runs before the sign-out promise resolves.
   for (const status of ['switch-account', 'signed-out']) {
+    let reloads = 0;
+    const browser = {
+      location: { pathname: '/budget', search: '', hash: '', reload() { reloads++; } },
+      navigator: { onLine: true }, localStorage: { getItem: () => null }, addEventListener() {}, removeEventListener() {},
+    };
     authTask.setUser(viewer.user.id);
     reader.session = null;
     void authTask.endSession(status, async () => {
       authTask.suppress();
       authTask.setUser(null);
+      webRecovery.noteWebSignOut('session-key', status, () => reader.session === null, browser);
     });
     assert.equal(render(), 'Checking your sign-in…');
     focusedRoute();
     assert.deepEqual(navigation.at(-1), { pathname: '/(auth)/sign-in', params: { status } });
     assert.equal(authTask.peek(), null);
+    browser.location.pathname = '/sign-in';
+    browser.location.search = `?status=${status}`;
+    webRecovery.recoverSignedOutWebLogin(browser);
+    assert.equal(reloads, 1);
+    // Back to a protected entry cannot revive its private content or rearm recovery.
+    browser.location.pathname = '/budget';
+    assert.equal(render(), 'Checking your sign-in…');
+    focusedRoute();
+    browser.location.pathname = '/sign-in';
+    webRecovery.recoverSignedOutWebLogin(browser);
+    assert.equal(reloads, 1);
   }
 });
 
@@ -434,6 +453,7 @@ test('a guarded web entry returns to a blank transaction form after sign-in with
   const { RequireAuth } = loadRoute('components/RequireAuth.tsx', {
     'expo-router': expo, 'react-native': native, '../lib/auth': auth, '../lib/supabase': { isSupabaseConfigured: true },
     '../lib/accountAccessBoundary': { useTabAccess: () => null }, './ui': ui,
+    '../lib/webSignInRecovery': webRecovery,
   }, { window: { location: href } });
   assert.equal(renderToStaticMarkup(createElement(RequireAuth, null, 'Private form')), 'Checking your sign-in…');
   focus();

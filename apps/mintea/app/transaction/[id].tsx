@@ -30,6 +30,7 @@ import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useRouteModal } from '../../lib/routeModal';
 import { isNativeTabRemoval, nativeTabHandoff, type NativeTabRemoval } from '../../lib/nativeTabIntent';
 import { editorBrowserEntry, guardEditorHistory, transactionEditorExit } from '../../lib/transactionEditorExit';
+import { guardWebBeforeUnload } from '../../lib/webSignInRecovery';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { CategoryPicker } from '../../components/CategoryPicker';
@@ -620,10 +621,9 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
       blockedTraversal.current = distance;
       setDialog('discard');
     });
-    const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    if (warnBeforeUnload) window.addEventListener('beforeunload', beforeUnload);
+    const releaseUnload = warnBeforeUnload ? guardWebBeforeUnload(window) : undefined;
     return () => {
-      if (warnBeforeUnload) window.removeEventListener('beforeunload', beforeUnload);
+      releaseUnload?.();
       release?.();
     };
   }, [guarded, exit, warnBeforeUnload, focus]));

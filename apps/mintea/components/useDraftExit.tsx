@@ -5,6 +5,7 @@ import { usePreventRemove } from 'expo-router/react-navigation';
 
 import { isNativeTabRemoval, nativeTabHandoff, type NativeTabRemoval } from '../lib/nativeTabIntent';
 import { editorBrowserEntry, guardEditorHistory } from '../lib/transactionEditorExit';
+import { guardWebBeforeUnload } from '../lib/webSignInRecovery';
 import { LedgerActionDialog } from './LedgerActionDialog';
 import { Button } from './ui';
 
@@ -114,10 +115,9 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, pendingSav
     const release = guardEditorHistory(window, editorBrowserEntry, (distance) => {
       request(() => window.history.go(distance));
     });
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
+    const releaseUnload = guardWebBeforeUnload(window);
     return () => {
-      window.removeEventListener('beforeunload', warn);
+      releaseUnload();
       release?.();
     };
   }, [close, guarded, navigation, request]));

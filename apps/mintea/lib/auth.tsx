@@ -20,6 +20,7 @@ import {
   readNativeOAuthReturn, socialProviders, watchAndroidAuthReturn, watchNativeTokenRefresh, type SocialProvider,
 } from './nativeAuth';
 import { homeShortcutInbox } from './homeShortcuts';
+import { clearWebSignInRecovery, noteWebSignOut } from './webSignInRecovery';
 import { sessionAccess, transitionAssurance, transitionCredential, type Assurance, type CredentialState } from './assuranceState';
 import {
   AUTH_INTENT_TTL_MS,
@@ -312,15 +313,18 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     Platform.OS === 'web' && typeof window !== 'undefined' ? {
       location: initialWebLocation ?? window.location, storage: () => window.sessionStorage, newId: Crypto.randomUUID,
     } : undefined));
-  const runSignInCommand = useCallback(<T,>(command: () => Promise<T>) => runAuthCommand(async () => {
-    const cancel = Platform.OS === 'web' ? authTask.beginWebSignIn(window.location) : undefined;
-    try { return await command(); }
-    catch (error) {
-      cancel?.();
-      if (cancel) void writeAuthTaskIntent(null);
-      throw error;
-    }
-  }), [authTask, runAuthCommand]);
+  const runSignInCommand = useCallback(<T,>(command: () => Promise<T>) => {
+    if (Platform.OS === 'web') clearWebSignInRecovery();
+    return runAuthCommand(async () => {
+      const cancel = Platform.OS === 'web' ? authTask.beginWebSignIn(window.location) : undefined;
+      try { return await command(); }
+      catch (error) {
+        cancel?.();
+        if (cancel) void writeAuthTaskIntent(null);
+        throw error;
+      }
+    });
+  }, [authTask, runAuthCommand]);
   const [assurance, setAssurance] = useState<Assurance | null>(null);
   const [mfaCheck, setMfaCheck] = useState(0);
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
@@ -482,6 +486,16 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const previous = boundary.snapshot();
       const scope = boundary.record(event, next);
       const changedUser = authTask.setUser(next?.user.id ?? null);
+      if (Platform.OS === 'web' && next) clearWebSignInRecovery();
+      if (event === 'SIGNED_OUT') {
+        signedOut = true;
+        callbackEpoch.current++;
+        // Capture draft guards before the signed-out render removes protected forms.
+        if (Platform.OS === 'web' && initialized && previous.session && !next) {
+          noteWebSignOut(authSessionKey, authTask.signInStatus(),
+            () => !boundary.snapshot().session && !webReturn.current && !webExchange.current, window);
+        }
+      }
       const replaced = previous.session && previous.scope !== scope && event !== 'PASSWORD_RECOVERY';
       if (event === 'SIGNED_OUT' || changedUser || replaced) {
         nativeLinkSession.current += 1;
@@ -505,10 +519,6 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (Platform.OS === 'web') authTask.discardPublicTask();
         setRecoveryScope(scope);
         void rememberRecovery(client, next, null, null, () => boundary.snapshot().scope === scope);
-      }
-      if (event === 'SIGNED_OUT') {
-        signedOut = true;
-        callbackEpoch.current++;
       }
     };
     receiveSession.current = onSession;

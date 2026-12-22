@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 import { createNativeTabHandoff, isNativeTabRemoval } from '../apps/mintea/lib/nativeTabIntent.ts';
+import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 
 const require = createRequire(import.meta.url);
 const { StackActions, StackRouter } = require('expo-router/build/react-navigation/routers/StackRouter');
@@ -78,6 +79,7 @@ function fixture(platform, { routes = ['(tabs)', 'import/index', 'account/new'],
     'expo-router/react-navigation': { usePreventRemove(guard, onRemove) { Object.assign(current, { guard, onRemove }); } },
     '../lib/nativeTabIntent': { nativeTabHandoff: handoff, isNativeTabRemoval },
     '../lib/transactionEditorExit': {}, './LedgerActionDialog': { LedgerActionDialog: 'Dialog' }, './ui': { Button: 'Button' },
+    '../lib/webSignInRecovery': webRecovery,
   };
   modules.react.useLayoutEffect = modules.react.useEffect;
   const out = {};

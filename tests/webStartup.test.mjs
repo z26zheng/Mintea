@@ -11,6 +11,7 @@ import { createElement, Suspense } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { workspacePages } from '../apps/mintea/lib/appDestinations.ts';
+import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const require = createRequire(import.meta.url);
@@ -204,16 +205,24 @@ function loadRecovery(canGoBack = false) {
   let opening = { remove() { events.push('removed'); opening = null; } };
   const document = { getElementById(id) { assert.equal(id, 'mintea-opening'); return opening; },
     documentElement: { removeAttribute: (name) => assert.equal(name, 'data-mintea-opening-theme') } };
-  const window = { location: { reload() { events.push('reload'); } } };
+  const listeners = new Map();
+  const storage = new Map();
+  const window = {
+    location: { pathname: '/sign-in', search: '', hash: '', reload() { events.push('reload'); } },
+    navigator: { onLine: true },
+    localStorage: { getItem: (key) => storage.get(key) ?? null },
+    addEventListener: (name, listener) => listeners.set(name, listener),
+    removeEventListener: (name) => listeners.delete(name),
+  };
   const resolve = (name) => name === 'react' ? { useEffect: (effect) => effect() }
     : name === 'expo-router' ? { useRouter: () => ({ canGoBack: () => canGoBack, back: () => events.push('back') }) }
-      : require(name);
+      : name === '../lib/webSignInRecovery' ? webRecovery : require(name);
   new Function('require', 'exports', 'document', 'window', outputText)(resolve, ui, document, window);
   const render = (name) => ui.WebRouteRecovery({
     error: { name, message: 'mock-private-value', request: '/private?mock-secret' },
     retry: () => events.push('retry'),
   });
-  return { ui, events, render };
+  return { ui, events, render, window, storage, listeners };
 }
 
 test('a rejected download has a manual reload, keeps errors private, and never repeats an operation automatically', () => {
@@ -251,6 +260,47 @@ test('a standalone route chunk failure can return to the previous page without r
   const actions = screen.props.children.props.children.at(-1).props.children;
   actions.find((action) => action?.props.children === 'Go back').props.onClick();
   assert.deepEqual(events, ['removed', 'back']);
+});
+
+test('only the expected sign-in chunk can reload once after a verified sign-out', () => {
+  const { render, window, events } = loadRecovery(true);
+  webRecovery.noteWebSignOut('session-key', 'switch-account', () => true, window);
+  window.location.search = '?status=switch-account';
+  render('ChunkLoadError'); // a link entered from a public route does not qualify
+  webRecovery.prepareSignedOutWebLogin();
+  window.location.pathname = '/transactions';
+  render('ChunkLoadError');
+  window.location.pathname = '/sign-in';
+  window.location.search = '?status=switch-account&task=stale';
+  render('ChunkLoadError');
+  window.location.search = '?status=switch-account';
+  render('TypeError');
+  assert.deepEqual(events, ['removed']);
+  render('AsyncRequireError');
+  render('AsyncRequireError');
+  assert.deepEqual(events, ['removed', 'reload']);
+});
+
+test('offline sign-out, draft guards, replacement credentials and BFCache retain manual recovery', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
+  for (const scenario of ['offline', 'draft-at-logout', 'draft-after-logout', 'new-session', 'pkce', 'transition', 'storage-error', 'pagehide', 'expired']) {
+    const { render, window, events, storage, listeners } = loadRecovery();
+    const release = scenario === 'draft-at-logout' ? webRecovery.guardWebBeforeUnload(window) : null;
+    webRecovery.noteWebSignOut('session-key', null, () => scenario !== 'transition', window);
+    webRecovery.prepareSignedOutWebLogin();
+    release?.(); // the signed-out guard has already unmounted the editor
+    const lateRelease = scenario === 'draft-after-logout' ? webRecovery.guardWebBeforeUnload(window) : null;
+    if (scenario === 'offline') window.navigator.onLine = false;
+    if (scenario === 'new-session') storage.set('session-key', 'replacement');
+    if (scenario === 'pkce') storage.set('session-key-code-verifier', 'replacement');
+    if (scenario === 'storage-error') window.localStorage.getItem = () => { throw new Error('blocked'); };
+    if (scenario === 'pagehide') listeners.get('pagehide')();
+    if (scenario === 'expired') t.mock.timers.tick(15_000);
+    const screen = render('ChunkLoadError');
+    assert.match(renderToStaticMarkup(screen), /Reload Mintea/);
+    assert.deepEqual(events, ['removed'], scenario);
+    lateRelease?.();
+  }
 });
 
 function detailScene() {

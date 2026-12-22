@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import * as exit from '../apps/mintea/lib/transactionEditorExit.ts';
+import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
@@ -176,6 +177,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '../../lib/routeModal': { useRouteModal: () => (...args) => opened.push(args) },
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
     '../../lib/transactionEditorExit': exit,
+    '../../lib/webSignInRecovery': webRecovery,
     '../../lib/nativeTabIntent': nativeTabIntent,
     '../../lib/formKeyboard': formKeyboard,
     '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },

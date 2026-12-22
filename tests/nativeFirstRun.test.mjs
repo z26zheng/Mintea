@@ -9,6 +9,7 @@ import ts from 'typescript';
 
 import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
+import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
@@ -145,6 +146,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       providers: platform === 'web' ? ['google'] : [], authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth,
     }) },
     '../../lib/authFlow': authFlow,
+    '../../lib/webSignInRecovery': webRecovery,
     '../../components/auth/AuthFrame': {
       AuthFrame: pass, AuthButton: button, AuthTextButton: button, AuthDivider: empty, AuthNotice: pass,
       dismissNativeAuthKeyboard: empty, authKeyboardSubmit: {},

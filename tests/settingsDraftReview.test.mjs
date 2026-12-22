@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 import * as commands from '../apps/mintea/lib/workspaceCommands.ts';
+import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as drafts from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
 
@@ -236,6 +237,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
     '@tanstack/react-query': { useIsMutating: () => Number(saving) },
     '../../lib/auth': { useAuth: () => auth },
     '../../lib/workspaceCommands': commands,
+    '../../lib/webSignInRecovery': webRecovery,
     '../../lib/routeModal': { useRememberRouteModal: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../components/ui': { Screen: pass, Title: pass, Card: pass, Divider: empty },

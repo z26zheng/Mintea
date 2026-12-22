@@ -8,6 +8,7 @@ import { moveWorkspaceResult, submittedSearchResult } from '../../lib/workspaceC
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 import { useAuth } from '../../lib/auth';
+import { guardWebBeforeUnload } from '../../lib/webSignInRecovery';
 import { Card, Divider, Screen, Title } from '../../components/ui';
 import { ProfileSettings } from '../../components/settings/ProfileSettings';
 import { BankSettings } from '../../components/settings/BankSettings';
@@ -75,9 +76,7 @@ function SettingsWorkspace() {
 
   useEffect(() => {
     if (!isWeb || !dirty) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
+    return guardWebBeforeUnload(window);
   }, [dirty, isWeb]);
 
   // A command can arrive while the same tab already has an unrelated search.

@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import { useAuth } from '../lib/auth';
 import { useTabAccess } from '../lib/accountAccessBoundary';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { prepareSignedOutWebLogin } from '../lib/webSignInRecovery';
 import { Loading } from './ui';
 
 /**
@@ -43,6 +44,7 @@ function Guard({ children }: { children: ReactNode }) {
       }
       const status = next === '/(auth)/sign-in' ? authTask.signInStatus() : null;
       const task = next === '/(auth)/sign-in' && !status ? authTask.prepareWebSignIn() : null;
+      if (Platform.OS === 'web' && next === '/(auth)/sign-in' && !task) prepareSignedOutWebLogin();
       router.replace(status ? { pathname: '/(auth)/sign-in', params: { status } }
         : task ? { pathname: '/(auth)/sign-in', params: { task } } : next);
     } else {

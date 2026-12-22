@@ -8,6 +8,7 @@ import * as boundaries from '../apps/mintea/lib/authSession.ts';
 import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 import * as assurance from '../apps/mintea/lib/assuranceState.ts';
 import * as native from '../apps/mintea/lib/nativeAuth.ts';
+import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
 
 const knownSession = (id, issuedAt = 0) => ({
@@ -38,6 +39,8 @@ function authProvider(path, first, callback, {
   const location = new URL(`https://example.test${path}`);
   const browser = {
     location,
+    localStorage: { getItem: (item) => items.get(item) ?? null },
+    navigator: { get onLine() { return !offline; } },
     sessionStorage: {
       getItem: (item) => tabItems.get(item) ?? null,
       setItem: (item, value) => { tabItems.set(item, value); },
@@ -134,6 +137,7 @@ function authProvider(path, first, callback, {
     '@mintea/core': { parseAuthLink, readMfaStatus: async () => mfaStatus },
     './authFlow': flow, './authSession': boundaries, './assuranceState': assurance,
     './nativeAuth': native,
+    './webSignInRecovery': webRecovery,
     './homeShortcuts': { homeShortcutInbox: { receive() {}, duringSignOut: (endSession) => endSession() } },
     './pushEnrollment': { revokeNativePushForSignOut: async () => {} },
     './sessionStorage': { sessionStorage: platform === 'web' ? createWebAuthStorage(() => ({
@@ -172,7 +176,7 @@ function authProvider(path, first, callback, {
     },
   });
   return {
-    calls, items, tabItems, key, store, authorizations, browserOpen, passwordUpdates,
+    calls, items, tabItems, key, store, authorizations, browserOpen, passwordUpdates, browser,
     visit(path) { browser.location = new URL(`https://example.test${path}`); },
     setPasswordSession(next) { passwordSession = next; },
     cacheLink(url) { cachedUrl = url; },
@@ -180,6 +184,7 @@ function authProvider(path, first, callback, {
     signIn(next) { store(next); authEvent('SIGNED_IN', next); },
     receive(event, next) { store(next); authEvent(event, next); },
     disconnect() { offline = true; },
+    storageChanged() { listeners.get('storage')?.({ key }); },
     render() {
       index = 0;
       effects = [];
@@ -191,6 +196,33 @@ function authProvider(path, first, callback, {
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('only a confirmed web sign-out arms recovery, including when only shared storage changes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const signal of ['cold', 'sdk', 'storage', 'replacement', 'sign-in started']) {
+    webRecovery.clearWebSignInRecovery();
+    const view = authProvider('/dashboard', signal === 'cold' ? null : knownSession('first'));
+    view.render();
+    await tick();
+    if (signal === 'storage') {
+      view.store(null);
+      view.storageChanged();
+      t.mock.timers.tick(150);
+      await tick();
+    } else if (signal !== 'cold') {
+      view.receive('SIGNED_OUT', null);
+    }
+    view.visit('/sign-in');
+    if (signal === 'replacement') view.signIn(knownSession('next'));
+    if (signal === 'sign-in started') await assert.rejects(view.render().signIn('first@example.test', 'fixture'), /not right/);
+    webRecovery.prepareSignedOutWebLogin();
+    let reloaded = 0;
+    view.browser.location.reload = () => { reloaded++; };
+    webRecovery.recoverSignedOutWebLogin(view.browser);
+    webRecovery.recoverSignedOutWebLogin(view.browser);
+    assert.equal(reloaded, signal === 'sdk' || signal === 'storage' ? 1 : 0, signal);
+  }
+});
 
 function openTaskSignIn(view) {
   const id = view.render().authTask.prepareWebSignIn();

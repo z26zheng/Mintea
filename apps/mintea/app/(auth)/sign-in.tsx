@@ -4,6 +4,7 @@ import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-
 
 import { AuthActionError, useAuth } from '../../lib/auth';
 import type { SocialProvider } from '../../lib/nativeAuth';
+import { clearWebSignInRecovery } from '../../lib/webSignInRecovery';
 import {
   MIN_PASSWORD_LENGTH,
   familyInviteDestination,
@@ -95,6 +96,7 @@ export default function SignIn() {
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
+    clearWebSignInRecovery();
     // The browser can restore this page with its React state intact if the
     // user navigates back from the Google account picker.
     const restore = () => {

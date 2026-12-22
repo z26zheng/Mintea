@@ -5,6 +5,7 @@ import ts from 'typescript';
 
 import * as activityRefresh from '../apps/mintea/lib/refreshRecordedActivity.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
+import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { accountAccessFingerprint, createTransferAccountSetup } from '../apps/mintea/lib/accountAccess.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
@@ -141,6 +142,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     },
     '../lib/transactionEditorExit': { ...exitHistory,
       editorBrowserEntry: () => ({ href: browser.location.href, index: browser.navigation.currentEntry.index }) },
+    '../lib/webSignInRecovery': webRecovery,
     '../lib/nativeTabIntent': nativeTabIntent,
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './ui': { Button: 'Button' },
