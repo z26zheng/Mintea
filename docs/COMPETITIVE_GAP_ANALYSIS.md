@@ -14,7 +14,7 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
 
 - **Everyday tasks come first.** In the development build a reader can
   switch from Profile, recover a failed email confirmation, start a budget
-  before connecting a bank and check an interrupted manual save. The
+  before connecting a bank, correct a refund and check an interrupted save. The
   [everyday checks](PRODUCT_REVIEW.md#everyday-access-and-recovery-december-22)
   cover where to find the controls and what should survive a switch.
 - **The ledger is broad.** Manual and linked accounts, real estate, transfer
@@ -71,7 +71,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Custom category tree | Shipped | Core | Premium — 2 free |
 | Category group management | Shipped | Core | Premium |
 | Tags | Shipped | Core | Premium |
-| Manual entry and removal | Implemented — single-account prefill, retry after an interrupted save, reviewed moves between eligible private manual accounts and ten-minute Undo for the latest eligible removal from Activity | Undo scope unverified | Undo scope unverified |
+| Manual entry and removal | Implemented — single-account prefill, positive refund entry with an expense preview, session-bound lookup after an interrupted save, reviewed moves between eligible private manual accounts and ten-minute Undo for the latest eligible removal from Activity | Undo scope unverified | Undo scope unverified |
 | Transaction splits | Implemented — fixed, percentage and receipt items with revision checks | Core | Premium |
 | Categorization rules | Implemented — merchant, category, tag and flag actions with account, text, amount, currency and direction. Review proposed changes before applying them to history | Core | Premium |
 | Merchant normalization | Shipped | Core | Premium |

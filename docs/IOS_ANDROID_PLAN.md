@@ -302,6 +302,13 @@ navigation and real hosted returns for the device review.
   retry. Check that the browser asks which account to use. A regression
   test covers the request for a fresh session. The provider controls its
   actual chooser.
+  On Android, try returning through the browser and the app link in both
+  orders. A matching callback can arrive just after dismissal. The tests
+  also cover a delayed cached link, a canceled attempt and a callback
+  arriving beyond the retry window.
+- **Record a refund.** Trigger the missing-category warning and choose a
+  search result immediately. Confirm the preview, original expense category
+  and return focus, then verify the totals after saving.
 - **Lock the app.** A reader can require enrolled device authentication to
   return to their signed-in session. The setting belongs to that reader on
   that device. On the iPhone simulator, canceling the system passcode

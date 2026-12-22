@@ -204,6 +204,13 @@ These exercises used local authentication, storage and external-service
 substitutes. They do not verify hosted Auth, provider contracts, real SMS,
 funds movement or external operator access.
 
+For a web upgrade, keep one older signed-in page open during the local
+rehearsal. Withhold the previous sign-in bundle once. Confirm an exit in
+Profile and check that the browser loads a fresh sign-in page once. Test
+Back and a second tab before entering any credentials. A failed download
+during an edit must leave a manual recovery option. The loopback exercise
+matched the sign-out path. The deployed CDN still needs this check.
+
 In production, check the public version and regional headers against the
 approved main commit after deployment. Use the demo for public UI checks.
 Run write tests, account removal, import and recovery in disposable local

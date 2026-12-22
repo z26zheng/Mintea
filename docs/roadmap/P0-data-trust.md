@@ -174,7 +174,9 @@ the retired cache. Personal plans on the device stay with the signed-in user.
 Unchanged access keeps mounted drafts. When a browser tab confirms a save, it asks other tabs to verify access
 before loading any update. The signal contains no account information.
 If browser messaging and temporary storage are both unavailable, the
-regular checks remain in place. Changes made on another device can take
+regular checks remain in place. A pending save still triggers a check if
+a change in account access replaces the previous cache before it finishes.
+Changes made on another device can take
 up to the next foreground check to appear.
 
 ## Sign-in and recovery
@@ -195,6 +197,12 @@ A local exit can clear stored access while offline. It cannot confirm
 remote revocation during an outage. Open tabs reconcile the changed
 credential, and pending reads cannot take the next user’s token. If the
 account check is unavailable, retry it or sign out on this device.
+
+If an older page can no longer load sign-in after a confirmed exit, Mintea
+can reload the sign-in page once. Recovery is limited to the expected route
+within 15 seconds while online. A guarded draft, new login, pending verifier
+or unavailable browser storage leaves the user in control of reloading.
+The reload never repeats sign-out or a financial action.
 
 If a signup confirmation link has expired or was opened on another
 device, request a fresh one from that screen. Use the email address

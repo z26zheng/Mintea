@@ -58,6 +58,11 @@ purchases, accounts, email addresses and provider responses were fictional.
 | Follow a month | Choosing November from December set `month=2026-11`. Reloading Budget and going Home then Back both kept November. |
 | Check a lost response | A loopback proxy replaced a committed purchase response with HTTP 504. Closing the form and reloading showed **Check recording**. The read-only result opened the original $5.59 Blue Plum market entry. An independent owner login could not confirm a separate $6.25 request. Replaying that request preserved its original receipt and one purchase. |
 | Undo a payment status | Riley marked the $18.40 Aspen studio reminder paid and opened **Review payment**. Calendar focused December 22 with the correct entry expanded. Undo restored the amount. Repeating with Skip and **Undo skip** kept the seven-day window selected. |
+| Correct a credit | A $5.78 bakery return counted as income against $91.16 in spending. **Categorize as refund** moved it to Groceries. A second tab then showed $0 income, $85.38 spending and the same −$85.38 cash flow. Undo reversed the change. Reapplying it and recording a new $2.43 refund left $82.95 spending. |
+| Choose a category quickly | At 360 × 780, tapping the first search result during a refresh could close the picker with the field still blank. The form and picker now read the same list. Twice, after the required-field warning, immediately choosing Groceries cleared the warning and changed the preview. Discarding the draft kept the ledger unchanged. |
+| Reload a requested task | After a reload at sign-in, the initiating tab opened April 2027 in Budget. Another tab opened Overview. Account creation, activity entry, import and the review queue also reopened as requested. |
+| Recover the sign-in page | A local server withheld the sign-in code bundle once after a confirmed exit from Profile. One fresh page load showed sign-in. Back kept the household private. Tests exercise offline mode, pending drafts and a replacement session. |
+| Retry a purchase once | After a $6.71 recording lost its confirmation, Retry, Close and reload still left exactly one purchase. **Check recording** opened that purchase. **Done** cleared the reminder. The same refresh now covers activity, budget and report figures after an uncertain response. |
 
 ### Earlier hosted observations
 

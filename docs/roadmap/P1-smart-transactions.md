@@ -20,7 +20,9 @@ Mintea. Open **Activity → Check recording** to look up the original request.
 The same option appears in Add activity. **View transaction** opens the
 confirmed entry. **Done** clears its check. If the check cannot confirm a
 save, review Activity before recording again. **Start a different entry**
-keeps the earlier check available. No check submits a transaction.
+keeps the earlier check available. No check submits a transaction. After a
+lost reply Mintea refreshes Activity, spending and reports because the
+transaction may have been saved.
 
 The [lookup](../../supabase/migrations/20261222143000_check_manual_recording.sql)
 requires the original session, current household membership and access to
@@ -411,7 +413,7 @@ possible matches, pending charges and skipped rows.
 
 ### Manual activity and matched transfers
 
-**Add activity** records expenses and income in an eligible account's currency.
+**Add activity** records expenses, income and refunds in an eligible account’s currency.
 Overview, Activity and CSV import offer account setup when a verified workspace
 has no eligible ledger. An empty workspace, property-only list, hidden account
 and unsupported currency get their own guidance. If access or account details
@@ -420,8 +422,14 @@ cannot be verified, the editor offers retry.
 The form suggests an account when only one is eligible. If the selected
 account becomes ineligible while editing, recording requires an explicit
 replacement. Enter a description and an amount with up to two decimal places.
-The date starts at today in the household's reporting time zone. Category,
-tags and memo are optional.
+The date starts at today in the household’s reporting time zone. Tags
+and memo are optional. Expense and Income also allow an empty category.
+
+For a return, choose **Refund**, enter the amount received and select the
+original purchase’s expense category. The preview names the category
+whose spending will fall. Both the picker and the form check the same
+list. If it changes, review the category before saving. Transfers, income
+categories and Uncategorized are excluded from this list.
 
 A transfer records equal outgoing and incoming entries in two manual accounts
 you own in the same currency. The entries are linked and excluded from cash
@@ -438,8 +446,12 @@ automation change together. A stale transaction, set of tags, split, or rule
 requires a fresh review before saving. The review switch and report visibility
 save with the other changes.
 
-Money in can be categorized as a refund against its original expense
-category. The editor can restore the bank description where it is available
+For eligible private, posted money in without a category, choose
+**Categorize as refund**, review the original expense category and save.
+A $5 return on $40 in groceries leaves $35 of spending and the same net
+cash movement. The general category chooser stays available for other edits.
+
+The editor can restore the bank description where it is available
 and undo the most recent save while the editor is open. Undo restores the
 original category and review choices, including how later automation treats
 them. Undo is available for
