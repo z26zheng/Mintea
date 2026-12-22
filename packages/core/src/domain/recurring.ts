@@ -70,7 +70,7 @@ export type RecurringOccurrence<Bill extends RecurringBill = RecurringBill> = {
   paymentId?: string;
 };
 
-type EligiblePayment = BillPayment & { row: RecurringHistoryRow; calendarDay: number };
+type EligiblePayment = BillPayment & { row: RecurringHistoryRow; calendarDay: number; currency: string };
 type Pattern = { cadence: DetectedCadence; evidence: EligiblePayment[]; dayOffset: number };
 
 function iso(date: Date): IsoDate {
@@ -196,11 +196,12 @@ export function detectRecurringBills(
     const category = row.category_id ? categories.get(row.category_id) : undefined;
     const categoryType = category ? types.get(category.group_id) : undefined;
     const calendarDay = dayNumber(row.date);
+    const currency = row.currency.trim().toUpperCase();
     if (
       !account || row.deleted_at || row.is_hidden ||
       row.is_pending || row.parent_id || row.has_splits || row.transfer_pair_id ||
       row.amount_cents >= 0 || !Number.isSafeInteger(row.amount_cents) || row.date > today ||
-      !/^[A-Z]{3}$/.test(row.currency) || !Number.isFinite(calendarDay) ||
+      !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(calendarDay) ||
       (row.category_id && categoryType !== 'expense') || seen.has(row.id)
     ) continue;
 
@@ -208,8 +209,8 @@ export function detectRecurringBills(
     const label = normalizePayee(name || row.original_description?.trim() || row.description);
     if (!/\p{L}/u.test(label) || genericPayee(label)) continue;
     const payee = row.merchant_id || label;
-    const key = JSON.stringify([row.account_id, row.currency, payee]);
-    const payment = { id: row.id, date: row.date, amountCents: -row.amount_cents, row, calendarDay };
+    const key = JSON.stringify([row.account_id, currency, payee]);
+    const payment = { id: row.id, date: row.date, amountCents: -row.amount_cents, row, calendarDay, currency };
     seen.add(row.id);
     const existing = payees.get(key);
     if (existing) existing.push(payment);
@@ -280,7 +281,7 @@ export function detectRecurringBills(
       if (addBillDays(schedule.nextDate, retainOverdue ? OVERDUE_ESTIMATE_DAYS : CADENCE[cadence].tolerance) < today) continue;
       for (const { id } of evidence) used.add(id);
 
-      const { row, amountCents } = evidence[0]!;
+      const { row, amountCents, currency } = evidence[0]!;
       const account = accounts.get(row.account_id)!;
       const category = row.category_id ? categories.get(row.category_id) : undefined;
       const previousCents = median(evidence.slice(1, 4).map((payment) => payment.amountCents));
@@ -293,7 +294,7 @@ export function detectRecurringBills(
         accountName: account.name,
         categoryName: category?.name ?? null,
         categoryIcon: category?.icon ?? null,
-        currency: row.currency,
+        currency,
         cadence,
         payments: evidence.map(({ id, date, amountCents }) => ({ id, date, amountCents })),
         estimatedAmountCents: amountCents,

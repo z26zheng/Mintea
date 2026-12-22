@@ -413,6 +413,23 @@ test('estimates follow distinct streams at the same merchant, across accounts an
   ]);
 });
 
+test('legacy CAD casing preserves the next expected charge and its currency subtotal', () => {
+  const today = '2026-03-31';
+  const dates = ['2026-01-05', '2026-02-05', '2026-03-05'];
+  const ledger = dates.map((date, index) => transaction(date, {
+    id: `cad-${index}`, currency: ['CAD', 'cad', 'cAd'][index], amount_cents: -1500,
+  }));
+  const usd = series(dates);
+  const malformed = series(dates, { currency: 'C_D' });
+  const detected = detect([...ledger, ...usd, ...malformed], today);
+  const cad = detected.find(({ currency }) => currency === 'CAD');
+  assert.deepEqual(cad?.payments.map(({ id }) => id), ['cad-2', 'cad-1', 'cad-0']);
+  assert.equal(cad?.nextDate, '2026-04-05');
+  assert.equal(ledger.at(-1).currency, 'cAd');
+  const workspace = buildRecurringWorkspace({ today, detected, accounts: REFERENCE.accounts, plans: [], overrides: [], ledger: [] });
+  assert.deepEqual(workspace.totals, [{ currency: 'CAD', amountCents: 1500 }, { currency: 'USD', amountCents: 1299 }]);
+});
+
 test('a separate established pattern is not mistaken for a price change', () => {
   const bills = detect([
     ...series(['2025-12-05', '2026-01-05', '2026-02-05', '2026-03-05']),
