@@ -11,7 +11,7 @@ import widget from '../apps/mintea/plugins/withHomeWidget.cjs';
 import { createHomeShortcutInbox } from '../apps/mintea/lib/homeShortcuts.ts';
 
 const require = createRequire(import.meta.url);
-const { AndroidConfig } = require('expo/config-plugins');
+const { AndroidConfig, XML } = require('expo/config-plugins');
 const template = require.resolve('expo/template.tgz');
 const config = () => widget({
   scheme: 'mintea',
@@ -39,6 +39,18 @@ function verifyWidgetLinks(contents) {
     assert.ok(inbox.getSnapshot());
     return inbox.getSnapshot().action;
   }), shortcuts.actions.map(({ id }) => id));
+}
+
+function luminance(hex) {
+  const rgb = hex.slice(1).match(/../g).map((pair) => {
+    const value = Number.parseInt(pair, 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+function contrast(light, dark) {
+  return (luminance(light) + 0.05) / (luminance(dark) + 0.05);
 }
 
 test('iOS generates one embedded WidgetKit target with only a static source and mark', async (t) => {
@@ -144,13 +156,50 @@ test('Android generates one private home receiver with three immutable, task-pre
   assert.doesNotMatch(java, /FLAG_ACTIVITY_CLEAR|putExtra|SharedPreferences|HttpURLConnection|Log\./);
   verifyWidgetLinks(java);
 
-  const layout = await readFile(join(source, 'res/layout/mintea_home_widget.xml'), 'utf8');
-  const strings = await readFile(join(source, 'res/values/mintea_widget_strings.xml'), 'utf8');
-  for (const { id, title } of shortcuts.actions) {
+  const readXml = (resource) => XML.readXMLAsync({ path: join(source, 'res', resource) });
+  const layout = await readXml('layout/mintea_home_widget.xml');
+  const strings = await readXml('values/mintea_widget_strings.xml');
+  const labels = new Map(strings.resources.string.map(({ $, _ }) => [$.name, _]));
+  const [row] = layout.LinearLayout.LinearLayout;
+  assert.equal(row.$['android:orientation'], 'horizontal');
+  assert.equal(row.LinearLayout.length, shortcuts.actions.length);
+  const backgrounds = [];
+  for (const [index, { id, title }] of shortcuts.actions.entries()) {
     const resource = `mintea_widget_${id.replaceAll('-', '_')}`;
+    const tile = row.LinearLayout[index];
     assert.ok(java.includes(`R.id.${resource}`));
-    assert.ok(layout.includes(`@+id/${resource}`));
-    assert.ok(layout.includes(`android:text="@string/${resource}"`));
-    assert.ok(strings.includes(`<string name="${resource}">${title}</string>`));
+    assert.equal(tile.$['android:id'], `@+id/${resource}`);
+    assert.equal(tile.$['android:layout_width'], '0dp');
+    assert.equal(tile.$['android:layout_height'], 'match_parent');
+    assert.equal(tile.$['android:layout_weight'], '1');
+    assert.equal(tile.$['android:gravity'], 'center');
+    assert.equal(tile.$['android:clickable'], 'true');
+    assert.equal(tile.$['android:focusable'], 'true');
+    assert.equal(tile.$['android:contentDescription'], `@string/${resource}`);
+    assert.equal(labels.get(resource), title);
+
+    const [group] = tile.LinearLayout;
+    assert.equal(group.$['android:orientation'], 'vertical');
+    assert.equal(group.$['android:layout_height'], 'wrap_content');
+    assert.equal(group.$['android:importantForAccessibility'], 'noHideDescendants');
+    const [icon] = group.ImageView;
+    const [label] = group.TextView;
+    assert.equal(icon.$['android:src'], `@drawable/${resource}`);
+    assert.equal(icon.$['android:layout_weight'], '1');
+    assert.equal(icon.$['android:layout_marginBottom'], '4dp');
+    assert.equal(label.$['android:layout_height'], 'wrap_content');
+    assert.equal(label.$['android:maxLines'], '2');
+    assert.match(label.$['android:textSize'], /sp$/);
+    assert.equal(label.$['android:textColor'], '@android:color/white');
+    assert.equal(labels.get(label.$['android:text'].slice('@string/'.length)), id === 'add-transaction' ? 'Add' : title);
+
+    const { shape } = await readXml(`${tile.$['android:background'].slice(1)}.xml`);
+    const { vector } = await readXml(`drawable/${resource}.xml`);
+    const background = shape.solid[0].$['android:color'];
+    backgrounds.push(background);
+    assert.ok(contrast('#FFFFFF', background) >= 4.5);
+    assert.ok(contrast(vector.path[0].$['android:fillColor'], background) >= 3);
   }
+  assert.notEqual(backgrounds[0], backgrounds[1]);
+  assert.equal(backgrounds[1], backgrounds[2]);
 });

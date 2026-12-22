@@ -4,15 +4,16 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="10dp"
+    android:padding="8dp"
     android:background="@drawable/mintea_widget_panel">
   <TextView
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:layout_marginBottom="6dp"
+      android:layout_marginBottom="4dp"
       android:drawableStart="@drawable/mintea_widget_brand_icon"
       android:drawablePadding="6dp"
       android:gravity="center_vertical"
+      android:includeFontPadding="false"
       android:text="@string/mintea_widget_brand"
       android:textColor="@android:color/white"
       android:textSize="14sp"

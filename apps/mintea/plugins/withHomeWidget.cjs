@@ -43,22 +43,48 @@ function addAndroidWidgetReceiver(manifest, packageName) {
 
 function androidActionTile(id) {
   const resource = resourceName(id);
-  return `    <TextView
+  const primary = id === 'add-transaction';
+  // The inner group takes only the space it needs. On short widgets its
+  // weighted icon can give up height before the label is clipped.
+  return `    <LinearLayout
         android:id="@+id/${resource}"
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_weight="1"
         android:layout_marginHorizontal="2dp"
-        android:background="@drawable/mintea_widget_tile"
-        android:drawableTop="@drawable/${resource}"
-        android:drawablePadding="3dp"
+        android:background="@drawable/${primary ? 'mintea_widget_tile_primary' : 'mintea_widget_tile'}"
+        android:clickable="true"
+        android:contentDescription="@string/${resource}"
+        android:focusable="true"
         android:gravity="center"
-        android:padding="5dp"
-        android:maxLines="2"
-        android:text="@string/${resource}"
-        android:textColor="@android:color/white"
-        android:textSize="12sp"
-        android:textStyle="bold" />`;
+        android:orientation="vertical"
+        android:paddingHorizontal="2dp"
+        android:paddingVertical="3dp">
+      <LinearLayout
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:gravity="center_horizontal"
+          android:importantForAccessibility="noHideDescendants"
+          android:orientation="vertical">
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_marginBottom="4dp"
+            android:layout_weight="1"
+            android:scaleType="centerInside"
+            android:src="@drawable/${resource}" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:maxLines="2"
+            android:text="@string/${primary ? 'mintea_widget_add_label' : resource}"
+            android:textColor="@android:color/white"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+      </LinearLayout>
+    </LinearLayout>`;
 }
 
 function roundedDrawable(color, radius) {
@@ -80,7 +106,7 @@ async function writeAndroidWidget(source, { packageName, activity, scheme }) {
   const drawables = Object.fromEntries(actions.map(({ id, vector }) => [
     `res/drawable/${resourceName(id)}.xml`,
     `${xmlHeader}
-<vector ${xmlNamespace} android:width="16dp" android:height="16dp" android:viewportWidth="24" android:viewportHeight="24">
+<vector ${xmlNamespace} android:width="18dp" android:height="18dp" android:viewportWidth="24" android:viewportHeight="24">
   <path android:fillColor="${palette.mint[200]}" android:fillType="evenOdd" android:pathData="${vector}" />
 </vector>
 `,
@@ -91,6 +117,7 @@ async function writeAndroidWidget(source, { packageName, activity, scheme }) {
     'res/drawable/mintea_widget_panel.xml': roundedDrawable(palette.ink[900], '24dp'),
     'res/drawable-v31/mintea_widget_panel.xml': roundedDrawable(palette.ink[900], '@android:dimen/system_app_widget_background_radius'),
     'res/drawable/mintea_widget_tile.xml': roundedDrawable(palette.ink[800], '12dp'),
+    'res/drawable/mintea_widget_tile_primary.xml': roundedDrawable(palette.mint[800], '12dp'),
     'res/drawable/mintea_widget_brand_icon.xml': `${xmlHeader}
 <layer-list ${xmlNamespace}>
   <item android:width="20dp" android:height="20dp" android:drawable="@drawable/mintea_widget_mark" />
@@ -102,6 +129,7 @@ async function writeAndroidWidget(source, { packageName, activity, scheme }) {
   <string name="mintea_widget_brand">Mintea</string>
   <string name="mintea_widget_name">Mintea shortcuts</string>
   <string name="mintea_widget_description">Open Add transaction, Activity, or Bills.</string>
+  <string name="mintea_widget_add_label">Add</string>
 ${labels.join('\n')}
 </resources>
 `,
