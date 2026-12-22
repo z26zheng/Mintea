@@ -153,13 +153,14 @@ const HEADER_HINTS: Record<ColumnRole, string[]> = {
 export type ColumnMapping = Partial<Record<ColumnRole, number>>;
 
 const PROTECTED_ROLES = ['pending', 'status', 'hidden', 'splitOf', 'accountId', 'originalDescription'] as const;
+const MINTEA_LEDGER_HEADERS = ['Ledger amount', 'Split of', 'ID'];
+const normalizedHeader = (cell: string) => cell.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
 
 export function isMinteaTransactionExport(header: string[]) {
-  const normalized = header.map((cell) => cell.trim().toLowerCase());
-  return ['ledger amount', 'account id', 'split of', 'hidden', 'id'].every((column) => normalized.includes(column));
+  const normalized = header.map(normalizedHeader);
+  return ['ledger amount', 'account id', 'hidden'].every((column) => normalized.includes(column)) &&
+    (normalized.includes('split of') || normalized.includes('id'));
 }
-
-const normalizedHeader = (cell: string) => cell.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
 
 /** Detailed exports can include a custom name, a merchant name and the bank's text. */
 function statementNames(headers: readonly string[]) {
@@ -297,6 +298,13 @@ export function importColumnProblem(mapping: ColumnMapping, header?: string[]): 
     for (const role of ['pending', 'status', 'currency'] as const) {
       if (names.filter((name) => HEADER_HINTS[role].includes(name)).length > 1) {
         return `This file has multiple ${role} columns. Keep one verified ${role} column before importing.`;
+      }
+    }
+    if (isMinteaTransactionExport(header)) {
+      for (const column of MINTEA_LEDGER_HEADERS) {
+        if (names.filter((name) => name === column.toLowerCase()).length > 1) {
+          return `This Mintea export has multiple ${column} columns. Use the original export or keep one verified ${column} column.`;
+        }
       }
     }
   }
@@ -558,12 +566,11 @@ export function buildImportRows(
   const categoryColumn = normalized.findIndex((name) => ['category', 'transaction category'].includes(name));
   const linkedTransferColumn = isMinteaExport ? normalized.indexOf('linked transfer') : -1;
   const descriptionText = (raw: string) => (isMinteaExport && raw.startsWith("'") ? raw.slice(1) : raw).trim();
-  const scopedBody = body.flatMap((cells, index) => !accountScope ||
+  const scopedRows = body.flatMap((cells, index) => !accountScope ||
     (cells.length === header?.length && cells[accountScope.column] === sourceValue)
-    ? [{ cells, line: options.lines?.[index + offset - 1] ?? index + offset,
-      ...readCsvRowState(cells, mapping) }] : []);
+    ? [{ cells, line: options.lines?.[index + offset - 1] ?? index + offset }] : []);
   const sourceScope = accountScope ? {
-    selected: scopedBody.length, otherAccounts: body.length - scopedBody.length - accountScope.unassigned,
+    selected: scopedRows.length, otherAccounts: body.length - scopedRows.length - accountScope.unassigned,
     unassigned: accountScope.unassigned,
   } : undefined;
 
@@ -629,6 +636,44 @@ export function buildImportRows(
     return { description, originalDescription };
   }
 
+  const duplicateIds = new Set<string>();
+  const idColumn = normalized.indexOf('id');
+  const sourceAmountColumn = normalized.indexOf('amount');
+  const ledgerAmountColumn = normalized.indexOf('ledger amount');
+  if (isMinteaExport) {
+    const seenIds = new Set<string>();
+    for (const { cells } of scopedRows) {
+      const id = read(cells, idColumn).toLowerCase();
+      if (!id) continue;
+      if (seenIds.has(id)) duplicateIds.add(id);
+      seenIds.add(id);
+    }
+  }
+
+  function minteaLedgerProblem(cells: readonly string[]) {
+    if (!isMinteaExport) return undefined;
+    const id = read(cells, idColumn).toLowerCase();
+    if (duplicateIds.has(id)) return 'Duplicate transaction ID in this source account. Verify which row belongs in the file.';
+    const parentId = read(cells, mapping.splitOf).toLowerCase();
+    const ledgerAmount = read(cells, ledgerAmountColumn);
+    if (parentId) {
+      if (parentId === id) return 'Split of points to this row’s own ID. Check the original export.';
+      return ledgerAmount ? 'Split of is filled in but Ledger amount is not blank. Check the original export.' : undefined;
+    }
+    if (!ledgerAmount) return 'This row is missing Ledger amount and may be a split allocation. Check the original export.';
+    const ledgerCents = parseCsvAmount(ledgerAmount);
+    if (ledgerCents === null) return 'Could not read Ledger amount. Check the original export.';
+    const sourceCents = sourceAmountColumn === -1 ? ledgerCents : parseCsvAmount(read(cells, sourceAmountColumn));
+    if (ledgerCents !== sourceCents || ledgerCents !== readAmount(cells, 'decimal-point')) {
+      return 'Ledger amount does not match Amount. Check the original export and column mapping.';
+    }
+    return undefined;
+  }
+
+  const scopedBody = scopedRows.map((row) => {
+    const { hidden, skip } = readCsvRowState(row.cells, mapping);
+    return { ...row, hidden, skip: minteaLedgerProblem(row.cells) ?? skip };
+  });
   const fixedFormat = isMinteaExport ? 'decimal-point' : options.amountFormat;
   const usesDirection = mapping.amount !== undefined && options.amountSign === 'direction-column' && !isMinteaExport;
   const sampleFormats: CsvAmountFormat[] = fixedFormat ? [fixedFormat] : ['decimal-point', 'decimal-comma'];

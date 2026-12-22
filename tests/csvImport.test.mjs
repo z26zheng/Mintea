@@ -330,6 +330,76 @@ test('recognizes protected Mintea file text and refuses to combine different sou
   assert.match(buildImportRows(multi, detectColumns(multi[0])).problems[0].reason, /more than one account/);
 });
 
+test('clearing a Mintea split parent reference cannot import the allocation as a second charge', () => {
+  const base = { date: '2026-01-15', currency: 'CAD', account_id: 'checking', parent_id: null, tags: [] };
+  const parent = { ...base, id: 'purchase', description: 'Market', amount_cents: -10000 };
+  const allocation = { ...base, id: 'allocation', parent_id: 'purchase', description: 'Market groceries', amount_cents: -2500 };
+  const pending = { ...base, id: 'pending', is_pending: true, description: 'Pending charge', amount_cents: -2000 };
+  const transfer = { ...base, id: 'outgoing-leg', transfer_pair_id: 'incoming-leg', description: 'Move funds', amount_cents: -1500 };
+  const { grid, lines } = parseTransactionCsvFile(toCsv([parent, allocation, pending, transfer], transactionExportColumns()));
+  const options = { currency: 'CAD', lines };
+  const original = buildImportRows(grid, detectColumns(grid[0]), options);
+  assert.deepEqual(original.rows.map(({ line, amountCents, transferCandidate }) => [line, amountCents, transferCandidate]), [
+    [2, -10000, undefined], [5, -1500, true],
+  ]);
+  assert.match(original.problems[0].reason, /Split allocation skipped/);
+  assert.match(original.problems[1].reason, /Pending transaction skipped/);
+  const allocationOnly = buildImportRows([grid[0], grid[2]], detectColumns(grid[0]), options);
+  assert.deepEqual(allocationOnly.rows, []);
+  assert.match(allocationOnly.problems[0].reason, /Split allocation skipped/);
+
+  const splitColumn = grid[0].indexOf('Split of');
+  grid[2][splitColumn] = '';
+  const edited = buildImportRows(grid, detectColumns(grid[0]), options);
+  assert.deepEqual(edited.rows, original.rows);
+  assert.equal(edited.problems[0].line, 3);
+  assert.match(edited.problems[0].reason, /missing.*Ledger amount/i);
+
+  const withoutSplitColumn = grid.map((cells) => cells.filter((_, index) => index !== splitColumn));
+  const removedColumn = buildImportRows(withoutSplitColumn, detectColumns(withoutSplitColumn[0]), options);
+  assert.deepEqual(removedColumn.rows, original.rows);
+  assert.deepEqual(removedColumn.problems, edited.problems);
+});
+
+test('conflicting Mintea amount and split evidence or repeated transaction IDs exclude affected rows', () => {
+  const grid = parseCsv('Date,Description,Amount,Ledger amount,Account ID,Hidden,Split of,ID\n'
+    + '2026-01-15,Split with money,-20,-20,checking,no,parent,allocation\n'
+    + '2026-01-15,Self-reference,-20,,checking,no,self,SELF\n'
+    + '2026-01-15,Edited sign,20,-20,checking,no,,sign\n'
+    + '2026-01-15,Duplicate original,-20,-20,checking,no,,duplicate\n'
+    + '2026-01-15,Duplicate edit,-25,-25,checking,no,,DUPLICATE\n'
+    + '2026-01-15,Good purchase,-20,-20,checking,no,,good\n'
+    + '2026-01-16,Unrelated account,-25,-25,savings,no,,good\n');
+  const options = { sourceAccountValue: 'checking' };
+  const columns = detectColumns(grid[0]);
+  const result = buildImportRows(grid, columns, options);
+  assert.deepEqual(result.rows.map(({ line, amountCents }) => [line, amountCents]), [[7, -2000]]);
+  assert.deepEqual(result.problems.map(({ line }) => line), [2, 3, 4, 5, 6]);
+  assert.match(result.problems[0].reason, /Split of.*Ledger amount/);
+  assert.match(result.problems[1].reason, /own ID/);
+  assert.match(result.problems[2].reason, /Ledger amount.*does not match.*Amount/);
+  assert.match(result.problems[3].reason, /Duplicate transaction ID/);
+  assert.match(result.problems[4].reason, /Duplicate transaction ID/);
+  assert.equal(result.sourceScope.otherAccounts, 1);
+
+  const mappedLedger = buildImportRows(grid, { ...columns, amount: grid[0].indexOf('Ledger amount') }, options);
+  assert.deepEqual(mappedLedger.rows, result.rows);
+  assert.deepEqual(mappedLedger.problems, result.problems);
+});
+
+test('Mintea files reject duplicate identity columns while ordinary statements keep their existing mapping', () => {
+  const header = 'Date,Description,Amount,Ledger amount,Account ID,Hidden,Split of,ID';
+  const row = '2026-01-15,Market,-10,-10,checking,no,,purchase';
+  for (const heading of ['Ledger amount', 'Split of', 'ID']) {
+    const grid = parseCsv(`${header},${heading}\n${row},extra`);
+    const result = buildImportRows(grid, detectColumns(grid[0]));
+    assert.deepEqual(result.rows, []);
+    assert.ok(result.fileProblem.includes(`multiple ${heading} columns`));
+  }
+  const generic = parseCsv('Date,Description,Amount,ID,ID\n2026-01-15,Market,-10,one,two');
+  assert.equal(buildImportRows(generic, detectColumns(generic[0])).rows[0].amountCents, -1000);
+});
+
 test('exported transfers keep their review marker and signs without exposing the linked transaction outside the export', () => {
   const base = { date: '2026-01-15', currency: 'CAD', account_id: 'checking', account: { name: 'Checking' },
     category: null, merchant: null, tags: [], is_pending: false, is_hidden: false, parent_id: null };
