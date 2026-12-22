@@ -90,9 +90,12 @@ test('manual removal reviews current ledger and history, preserves older rows, a
   assert.deepEqual(await rows(db, 'select transfer_pair_id,deleted_at from transactions where id=$1', [counterpart.id]),
     [{ transfer_pair_id: null, deleted_at: null }]);
   assert.deepEqual(await rows(db, 'select id from transactions where account_id=$1 and deleted_at is null', [cash]), []);
-  assert.deepEqual(await asUser(db, owner, () => rows(db,
-    'select deleted_at is not null as removed from accounts where id=$1 for key share', [cash])), [{ removed: true }]);
-  assert.deepEqual(await asUser(db, outsider, () => rows(db, 'select id from accounts where id=$1 for key share', [cash])), []);
+  // Removal keeps the underlying row for private recovery. Even its owner
+  // cannot read or lock it through the live account API.
+  for (const reader of [owner, member, outsider]) {
+    assert.deepEqual(await asUser(db, reader, () => rows(db,
+      'select id from accounts where id=$1 for key share', [cash])), []);
+  }
   await asUser(db, owner, () => assert.rejects(entry(db, cash, 'Late attachment', 500), /no longer available|row-level security/));
   assert.equal((await rows(db, 'select count(*)::int from account_balances where account_id=$1', [cash]))[0].count, 2);
   assert.equal((await rows(db, 'select count(*)::int from recurring_bill_plans where account_id=$1', [cash]))[0].count, 2);
