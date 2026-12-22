@@ -5,6 +5,7 @@ import ts from 'typescript';
 
 import * as deviceLockState from '../apps/mintea/lib/deviceLockState.ts';
 import * as nativePushState from '../apps/mintea/lib/nativePushState.ts';
+import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 
 const source = new URL('../apps/mintea/lib/nativePush.native.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
@@ -18,6 +19,8 @@ const deviceId = '0410a6ba-4dd2-4479-8330-365d7cee0cd3';
 
 function loadProvider(t) {
   const routes = [];
+  const dismissals = [];
+  let segments = ['(tabs)', 'dashboard'];
   const requests = [];
   const hooks = [];
   const effects = [];
@@ -31,7 +34,7 @@ function loadProvider(t) {
   const accessState = { status: 'ready', revision: 0 };
   const monitor = { getSnapshot: () => accessState, verify: async () => {} };
   const enrollment = { loaded: true, binding: { ...reader, id: deviceId, phase: 'active' } };
-  const router = { navigate: (route) => routes.push(route) };
+  const router = { navigate: (route) => routes.push(route), dismissTo: (route) => dismissals.push(route) };
   const client = {
     auth: { getClaims: async () => ({ data: { claims: { sub: reader.userId, session_id: reader.sessionId } } }) },
     rpc(name, args) {
@@ -68,7 +71,7 @@ function loadProvider(t) {
     '@tanstack/react-query': { onlineManager: { isOnline: () => online, subscribe: () => () => {} } },
     'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
     'expo-router': {
-      usePathname: () => '/dashboard', useSegments: () => ['(tabs)'],
+      usePathname: () => '/' + segments.at(-1), useSegments: () => segments,
       useRootNavigationState: () => ({ key: 'root' }), useRouter: () => router,
     },
     'expo-notifications': {
@@ -88,6 +91,7 @@ function loadProvider(t) {
     './deviceLock': { useDeviceLock: () => ({ ...lock, getSnapshot: getLockSnapshot }) },
     './deviceLockState': deviceLockState,
     './nativePushState': nativePushState,
+    './nativeTabIntent': nativeTabIntent,
     './pushEnrollment.native': {
       pushProjectId: 'test', withPushTimeout: (work) => work(),
       pushEnrollment: { getSnapshot: () => enrollment, reconcile: async () => {} },
@@ -98,7 +102,8 @@ function loadProvider(t) {
     (run, delay) => { timers.set(run, delay); return run; }, (run) => timers.delete(run));
   t.after(() => hooks.forEach((hook) => hook?.cleanup?.()));
   return {
-    routes, requests,
+    routes, requests, dismissals,
+    openEditor() { segments = ['transaction', 'new']; },
     render() {
       cursor = 0;
       exports.NativePushProvider({});
@@ -128,6 +133,17 @@ async function startLookup(provider) {
   await Promise.resolve();
   assert.deepEqual(provider.requests.map(({ id }) => id), [firstDelivery]);
 }
+
+test('a push lookup finishing after an editor opens respects its discard guard', async (t) => {
+  const provider = loadProvider(t);
+  await startLookup(provider);
+  provider.openEditor();
+  provider.render();
+  provider.requests[0].finish('alerts');
+  await Promise.resolve();
+  assert.deepEqual(provider.routes, []);
+  assert.deepEqual(provider.dismissals, ['/(tabs)/notifications']);
+});
 
 test('a newer notification tap supersedes an in-flight lookup before React renders it', async (t) => {
   const provider = loadProvider(t);

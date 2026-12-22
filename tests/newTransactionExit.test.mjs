@@ -327,6 +327,28 @@ test('an interrupted iOS discard dismissal returns to the guarded draft and offe
   assert.deepEqual(screen.commands.at(-1), ['dispatch', action]);
 });
 
+test('native widget tab dismissals keep an unsaved amount until the user confirms the intended route', () => {
+  for (const os of ['android', 'ios']) {
+    const screen = draftScreen(os);
+    screen.render()('Field', 'Amount').onChangeText('18.42');
+    screen.render();
+    assert.equal(screen.guarded, true);
+    const openTab = (name) => ({ type: 'POP_TO', target: 'root', payload: { name: '(tabs)', params: { screen: name } } });
+    screen.remove(openTab('transactions'));
+    screen.render()('Button', 'Keep editing').onPress();
+    assert.equal(screen.render()('Field', 'Amount').value, '18.42');
+    assert.equal(screen.guarded, true);
+    assert.ok(!screen.commands.some(([type]) => type === 'dispatch'));
+    const bills = openTab('bills');
+    screen.remove(bills);
+    screen.render()('Button', 'Discard changes').onPress();
+    if (os === 'ios') screen.render()('LedgerActionDialog').onDismiss();
+    screen.render();
+    assert.deepEqual(screen.commands.filter(([type]) => type === 'dispatch'), [['dispatch', bills]]);
+    assert.equal(screen.requests.length, 0);
+  }
+});
+
 test('Android keeps a nested picker above the draft and confirms Back when it is the root route', () => {
   const screen = draftScreen('android');
   let get = screen.render();

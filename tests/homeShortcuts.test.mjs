@@ -6,6 +6,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import plugin from '../apps/mintea/plugins/withHomeShortcuts.cjs';
 import * as deviceLockState from '../apps/mintea/lib/deviceLockState.ts';
+import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import {
   createHomeShortcutInbox, homeShortcutDestination, homeShortcutStep, isCachedLauncherAction, isHomeShortcutUrl,
 } from '../apps/mintea/lib/homeShortcuts.ts';
@@ -288,7 +289,7 @@ test('resume keeps a shortcut for the same household but retires it on an access
   assert.equal(inbox.take(inbox.getSnapshot(), 'reader', otherHome), 'bills');
 });
 
-test('a shortcut waits when a newer lock snapshot has covered the workspace', async () => {
+test('a shortcut respects the latest lock and passes tab changes through any focused editor guard', async () => {
   const file = new URL('../apps/mintea/lib/useHomeShortcuts.ts', import.meta.url);
   const source = await readFile(file, 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
@@ -297,6 +298,8 @@ test('a shortcut waits when a newer lock snapshot has covered the workspace', as
   inbox.receive(link('bills'));
 
   const routes = [];
+  const dismissals = [];
+  let segments = ['(tabs)', 'dashboard'];
   const effects = [];
   const unlocked = { userId: 'reader', preference: 'on', locked: false, privacyReady: true, appState: 'active' };
   let currentLock = unlocked;
@@ -311,10 +314,10 @@ test('a shortcut waits when a newer lock snapshot has covered the workspace', as
     },
     'react-native': { AppState: { currentState: 'active' }, Platform: { OS: 'ios' } },
     'expo-router': {
-      usePathname: () => '/dashboard',
+      usePathname: () => '/' + segments.filter((segment) => segment !== '(tabs)').join('/'),
       useRootNavigationState: () => ({ key: 'root' }),
-      useRouter: () => ({ navigate: (route) => routes.push(route) }),
-      useSegments: () => ['(tabs)', 'dashboard'],
+      useRouter: () => ({ navigate: (route) => routes.push(route), dismissTo: (route) => dismissals.push(route) }),
+      useSegments: () => segments,
     },
     'expo-linking': {},
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready', queryViewer: 'reader' }) },
@@ -326,6 +329,7 @@ test('a shortcut waits when a newer lock snapshot has covered the workspace', as
     },
     './deviceLock': { useDeviceLock: () => ({ ...unlocked, getSnapshot: () => currentLock }) },
     './deviceLockState': deviceLockState,
+    './nativeTabIntent': nativeTabIntent,
     './homeShortcuts': { homeShortcutInbox: inbox, homeShortcutDestination, homeShortcutStep },
   };
   const exports = {};
@@ -346,4 +350,27 @@ test('a shortcut waits when a newer lock snapshot has covered the workspace', as
   effects.at(-1)();
   assert.deepEqual(routes, [homeShortcutDestination('bills')]);
   assert.equal(inbox.getSnapshot(), null);
+
+  const launch = (action) => {
+    effects.length = 0;
+    inbox.receive(link(action));
+    exports.useHomeShortcuts();
+    effects.at(-1)();
+    assert.equal(inbox.getSnapshot(), null);
+  };
+  for (const editor of ['transaction/new', 'transaction/[id]', 'account/[id]', 'account/history', 'account/new',
+    'account/reconcile', 'account/new-property', 'import', 'import/index']) {
+    segments = editor.split('/');
+    for (const action of ['activity', 'bills']) {
+      launch(action);
+      assert.deepEqual(dismissals.pop(), homeShortcutDestination(action));
+    }
+  }
+  segments = ['transaction', 'new'];
+  launch('add-transaction');
+  assert.deepEqual(routes, [homeShortcutDestination('bills')]);
+  segments = ['(tabs)', 'bills'];
+  launch('add-transaction');
+  assert.deepEqual(routes.at(-1), '/transaction/new');
+  assert.deepEqual(dismissals, []);
 });

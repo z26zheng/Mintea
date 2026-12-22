@@ -16,6 +16,7 @@ import {
   PUSH_ID, PUSH_TAP_TTL_MS, pushDeliveryId, samePushReader, waitForPushPermissionReturn, type PushReader,
 } from './nativePushState';
 import { nativePushPermission, pushEnrollment, pushProjectId, withPushTimeout } from './pushEnrollment.native';
+import { openNativeTab } from './nativeTabIntent';
 
 const PushContext = createContext<PushSettings | null>(null);
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
@@ -59,10 +60,10 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   const revision = access?.revision;
   const mayRoute = Boolean(navigation?.key && authenticated && unlocked && foreground && pathname !== '/' &&
     segments[0] !== '(auth)' && pathname !== '/family/accept' && !pathname.startsWith('/security/'));
-  const live = useRef({ userId, reader, authenticated, unlocked, mayRoute, monitor, revision });
+  const live = useRef({ userId, reader, authenticated, unlocked, mayRoute, monitor, revision, segments });
   const permissionWaiters = useRef(new Set<() => void>());
   useLayoutEffect(() => {
-    live.current = { userId, reader, authenticated, unlocked, mayRoute, monitor, revision };
+    live.current = { userId, reader, authenticated, unlocked, mayRoute, monitor, revision, segments };
     permissionWaiters.current.forEach((update) => update());
   });
 
@@ -177,7 +178,7 @@ export function NativePushProvider({ children }: PropsWithChildren) {
       setTap(null);
       if (error) return;
       if (data === 'review') router.navigate('/review');
-      if (data === 'alerts') router.navigate('/(tabs)/notifications');
+      if (data === 'alerts') openNativeTab(router, live.current.segments, '/(tabs)/notifications');
     })().catch(retryLookup);
     return () => {
       canceled = true;

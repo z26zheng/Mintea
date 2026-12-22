@@ -8,6 +8,7 @@ import { useAccountAccess } from './accountAccessBoundary';
 import { useDeviceLock } from './deviceLock';
 import { deviceLockCoversSession } from './deviceLockState';
 import { homeShortcutDestination, homeShortcutInbox, homeShortcutStep, isCachedLauncherAction } from './homeShortcuts';
+import { openNativeTab } from './nativeTabIntent';
 
 const store = homeShortcutInbox;
 
@@ -81,10 +82,13 @@ export function useHomeShortcuts() {
       const action = store.take(intent, userId, currentWorkspace);
       if (!action) return;
       const destination = homeShortcutDestination(action);
-      if (action === 'add-transaction' && pathname === '/transaction/new') return;
       // The destination still uses RequireAuth, AccountAccessScene, and DeviceLockScene.
-      router.navigate(destination);
+      if (action === 'add-transaction') {
+        if (pathname !== '/transaction/new') router.navigate(destination);
+      } else {
+        openNativeTab(router, segments, destination);
+      }
     }
   }, [accountFlow, appState, intent, isLoading, lock, mfaStatus, monitor, navigation?.key,
-    pathname, queryViewer, retainingSession, revision, router, userId, verifiedWorkspace]);
+    pathname, queryViewer, retainingSession, revision, router, segments, userId, verifiedWorkspace]);
 }
