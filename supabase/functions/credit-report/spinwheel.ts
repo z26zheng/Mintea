@@ -7,13 +7,14 @@ export type Operation = 'connect' | 'verify' | 'pull' | 'read' | 'pdf' | 'revoke
 export type Claim = {
   id: string;
   claim: string;
-  bureau: Bureau;
+  bureau: Bureau | null;
   mode: Mode;
   providerUser: string | null;
   connectionId: string | null;
-  acceptedAt: string;
+  acceptedAt: string | null;
   expiresAt: string;
   leasedUntil: string;
+  remoteCreation?: 'possible' | 'known' | 'none';
 };
 export type Connection = { providerUser: string; connectionId: string; challengeUntil: string };
 export type Report = {
@@ -28,7 +29,14 @@ export type Report = {
   unsecured: number | null;
   factors: string[];
 };
-export type Result = { connection?: Connection; report?: Report; pdf?: Uint8Array };
+export type Result = {
+  connection?: Connection;
+  connectOutcome?: 'not-started';
+  cleanupOutcome?: 'deleted' | 'absent' | 'confirmed-absent';
+  report?: Report;
+  reportState?: 'pending' | 'frozen' | 'unavailable';
+  pdf?: Uint8Array;
+};
 export type Provider = (task: Claim, operation: Operation, code?: string) => Promise<Result>;
 
 type Fields = Record<string, unknown>;
@@ -69,13 +77,22 @@ function scoreFactors(value: unknown) {
   });
 }
 
-export function summarizeReport(data: Fields, task: Claim, now: number): Report {
+function requestedReports(data: Fields, task: Claim) {
   requireData(
-    data.userId === task.providerUser && data.extUserId === task.id && Array.isArray(data.creditReports),
+    (task.bureau === 'TransUnion' || task.bureau === 'Equifax') &&
+      data.userId === task.providerUser && data.extUserId === task.id,
   );
-  const reports = data.creditReports.map(fields).filter((r) =>
+  const reports = data.creditReports ?? [];
+  requireData(Array.isArray(reports));
+  return reports.map(fields).filter((r) =>
     r.sourceBureau === task.bureau && r.type === '1_BUREAU.FULL'
   );
+}
+
+export function summarizeReport(data: Fields, task: Claim, now: number): Report {
+  const reports = requestedReports(data, task);
+  const bureau = task.bureau;
+  requireData(bureau);
   requireData(reports.length === 1);
   const report = reports[0];
   requireData(fields(report.reportStatus).status === 'SUCCESS');
@@ -84,13 +101,16 @@ export function summarizeReport(data: Fields, task: Claim, now: number): Report 
   requireData(
     typeof date === 'number' && Number.isSafeInteger(date) && date >= Date.UTC(1990, 0) && date <= now + 60000,
   );
-  const details = report.creditScoreDetails ?? [];
-  requireData(Array.isArray(details) && details.length <= 1);
+  const suppliedDetails = report.creditScoreDetails ?? [];
+  requireData(Array.isArray(suppliedDetails));
+  const details = suppliedDetails.map(fields).filter((score) =>
+    score.sourceBureau === bureau && score.model === 'VANTAGE_SCORE_4_0'
+  );
+  requireData(details.length <= 1);
   let score: number | null = null, asOf: string | null = null;
   let factors: string[] = [];
   if (details.length) {
     const detail = fields(details[0]);
-    requireData(detail.sourceBureau === task.bureau && detail.model === 'VANTAGE_SCORE_4_0');
     const value = detail.creditScore;
     requireData(typeof value === 'number' && Number.isInteger(value) && value >= 300 && value <= 850);
     asOf = isoDay(detail.reportedDate);
@@ -99,7 +119,7 @@ export function summarizeReport(data: Fields, task: Claim, now: number): Report 
     factors = scoreFactors(detail.factors);
   }
   return {
-    bureau: task.bureau,
+    bureau,
     model: 'VANTAGE_SCORE_4_0',
     score,
     asOf,
@@ -110,6 +130,16 @@ export function summarizeReport(data: Fields, task: Claim, now: number): Report 
     unsecured: items(summary.unsecuredDebtLiabilitiesCount),
     factors,
   };
+}
+
+function observeReport(data: Fields, task: Claim, now: number): Result {
+  const candidates = requestedReports(data, task);
+  if (!candidates.length) return { reportState: count(data.creditReports) ? 'unavailable' : 'pending' };
+  requireData(candidates.length === 1);
+  const status = optionalField(candidates[0].reportStatus).status;
+  if (status === 'FROZEN_REPORT') return { reportState: 'frozen' };
+  if (status !== 'SUCCESS') return { reportState: 'unavailable' };
+  return { report: summarizeReport(data, task, now) };
 }
 
 async function bytes(response: Response, max: number) {
@@ -142,11 +172,12 @@ type Options = { apiKey: string; phone?: string; request?: typeof fetch; now?: (
 export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.now }: Options): Provider {
   return async (task, action, code) => {
     requireData(task.mode === 'spinwheel-sandbox' && identifier(task.id) && !!apiKey && !/\s/.test(apiKey));
-    requireData(task.bureau === 'TransUnion' || task.bureau === 'Equifax');
+    let connectDispatched = false;
     async function send(path: string, method = 'GET', body?: Fields, pdf = false) {
       requireData(
         now() < Date.parse(task.leasedUntil) && (action === 'revoke' || now() < Date.parse(task.expiresAt)),
       );
+      if (action === 'connect') connectDispatched = true;
       return await request(origin + path, {
         method,
         redirect: 'error',
@@ -170,7 +201,9 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
         (status.desc === 'User not found' || (status.desc === 'Not found' && Array.isArray(status.messages) &&
           status.messages.some((m) => optionalField(m).desc === 'User not found')))
       ) return null;
-      requireData(res.status === (action === 'connect' ? 201 : 200) && status.code === res.status);
+      const partialProfile = method === 'GET' && path.startsWith('/users?extUserId=') && res.status === 206 &&
+        (status.code === 200 || status.code === 206);
+      requireData(partialProfile || (res.status === (action === 'connect' ? 201 : 200) && status.code === res.status));
       return method === 'DELETE' ? {} : fields(doc.data);
     }
     const byExternalId = '/users?extUserId=' + task.id;
@@ -178,43 +211,56 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
       // A timeout during creation can leave a remote identity without a
       // local ID. Resolve it using the random per-consent reference first.
       const existing = await json(byExternalId);
+      let id = task.providerUser;
       if (existing) {
         requireData(
           existing.extUserId === task.id && identifier(existing.userId) &&
             (!task.providerUser || task.providerUser === existing.userId),
         );
-        await json('/users/' + existing.userId, 'DELETE');
+        id = existing.userId;
       }
-      return {};
+      if (!id) return { cleanupOutcome: 'absent' };
+      requireData(identifier(id));
+      const deleted = await json('/users/' + id, 'DELETE');
+      if (deleted) return { cleanupOutcome: 'deleted' };
+      // A 404 by itself cannot prove absence in the original provider context.
+      // A matched lookup immediately followed by a canonical 404 can.
+      return { cleanupOutcome: existing ? 'confirmed-absent' : 'absent' };
     }
+    requireData(task.bureau === 'TransUnion' || task.bureau === 'Equifax');
     if (action === 'connect') {
-      requireData(!task.providerUser && typeof phone === 'string' && /^\+1[2-9]\d{9}$/.test(phone));
-      const data = await json('/users/connect/sms', 'POST', {
-        extUserId: task.id,
-        phoneNumber: phone,
-        // Spinwheel's documented synthetic default identity. The caller
-        // cannot enter an SSN, date of birth or phone number.
-        dateOfBirth: '1967-06-08',
-        audit: {
-          consentTimestamp: new Date(task.acceptedAt).toISOString(),
-          tosLanguage: 'en',
-          tosVersion: 'v1.1',
-          consentType: 'WRITTEN',
-        },
-      });
-      requireData(
-        data && data.extUserId === task.id && identifier(data.userId) && identifier(data.connectionId) &&
-          data.connectionStatus === 'IN_PROGRESS',
-      );
-      const until = fields(data.sms).codeExpiresAt;
-      requireData(typeof until === 'number' && Number.isSafeInteger(until) && until > now());
-      return {
-        connection: {
-          providerUser: data.userId,
-          connectionId: data.connectionId,
-          challengeUntil: new Date(until).toISOString(),
-        },
-      };
+      try {
+        requireData(task.acceptedAt && !task.providerUser && typeof phone === 'string' && /^\+1[2-9]\d{9}$/.test(phone));
+        const data = await json('/users/connect/sms', 'POST', {
+          extUserId: task.id,
+          phoneNumber: phone,
+          // Spinwheel's documented synthetic default identity. The caller
+          // cannot enter an SSN, date of birth or phone number.
+          dateOfBirth: '1967-06-08',
+          audit: {
+            consentTimestamp: new Date(task.acceptedAt).toISOString(),
+            tosLanguage: 'en',
+            tosVersion: 'v1.1',
+            consentType: 'WRITTEN',
+          },
+        });
+        requireData(
+          data && data.extUserId === task.id && identifier(data.userId) && identifier(data.connectionId) &&
+            data.connectionStatus === 'IN_PROGRESS',
+        );
+        const until = fields(data.sms).codeExpiresAt;
+        requireData(typeof until === 'number' && Number.isSafeInteger(until) && until > now());
+        return {
+          connection: {
+            providerUser: data.userId,
+            connectionId: data.connectionId,
+            challengeUntil: new Date(until).toISOString(),
+          },
+        };
+      } catch (error) {
+        if (!connectDispatched) return { connectOutcome: 'not-started' };
+        throw error;
+      }
     }
     requireData(identifier(task.providerUser) && identifier(task.connectionId));
     const user = '/users/' + task.providerUser;
@@ -252,6 +298,6 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
       })
       : await json(byExternalId);
     requireData(data);
-    return { report: summarizeReport(data, task, now()) };
+    return observeReport(data, task, now());
   };
 }

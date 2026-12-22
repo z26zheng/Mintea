@@ -7,7 +7,7 @@ const providerUser = 'c1000000-0000-4000-9000-000000000002';
 const connectionId = 'c1000000-0000-4000-9000-000000000003';
 const owner = 'c1000000-0000-4000-9000-000000000004';
 const time = Date.parse('2026-12-22T12:00:00Z');
-const task: Claim = {
+const task = {
   id,
   providerUser,
   connectionId,
@@ -17,7 +17,7 @@ const task: Claim = {
   acceptedAt: new Date(time).toISOString(),
   expiresAt: new Date(time + 900000).toISOString(),
   leasedUntil: new Date(time + 45000).toISOString(),
-};
+} satisfies Claim;
 const newTask = { ...task, providerUser: null, connectionId: null };
 const base = 'https://sandbox-api.spinwheel.io/v1/users';
 const user = base + '/' + providerUser;
@@ -117,18 +117,15 @@ Deno.test('A single explicit request pins bureau and model, cached reads never o
   equal(cannotScore.score, null);
   equal(cannotScore.asOf, null);
 });
-Deno.test('Wrong identity, unrelated bureau, stale authorization, provider errors and partial files fail closed', async () => {
+Deno.test('Wrong identity, ambiguous reports, expired access and malformed provider responses fail closed', async () => {
   for (
     const patch of [
       { userId: owner },
       { extUserId: owner },
       { creditReports: [report, report] },
       ...[
-        { sourceBureau: 'Equifax' },
-        { reportStatus: { status: 'FROZEN_REPORT' } },
         { updatedOn: time + 120000 },
-        { type: 'partial' },
-        ...[{ sourceBureau: 'Equifax' }, { model: 'FICO_SCORE_8' }, { creditScore: 880 }, {
+        ...[{ creditScore: 880 }, {
           reportedDate: '2026-02-30',
         }, { reportedDate: '2027-12-21' }].map((fields) => ({ creditScoreDetails: [{ ...detail, ...fields }] })),
       ].map((fields) => ({ creditReports: [{ ...report, ...fields }] })),
@@ -136,7 +133,7 @@ Deno.test('Wrong identity, unrelated bureau, stale authorization, provider error
   ) {
     await rejects(mock(reply({ ...profile, ...patch })).send(task, 'pull'));
   }
-  for (const code of [206, 400, 401, 403, 429, 500]) await rejects(mock(reply(profile, code)).send(task, 'read'));
+  for (const code of [400, 401, 403, 429, 500]) await rejects(mock(reply(profile, code)).send(task, 'read'));
   for (
     const patch of [{ providerUser: '../../other' }, { leasedUntil: task.acceptedAt }, {
       expiresAt: task.acceptedAt,
@@ -155,6 +152,20 @@ Deno.test('Wrong identity, unrelated bureau, stale authorization, provider error
       mock(reply({ ...metadata, connectionStatus: 'SUCCESS', ...patch })).send(task, 'verify', '123456'),
     );
   }
+});
+Deno.test('Documented partial profiles retain identity and expose only matching verified report data', async () => {
+  const partial = (data: unknown) => Response.json({ status: { code: 200, desc: 'success' }, data }, { status: 206 });
+  const frozen = { ...report, reportStatus: { status: 'FROZEN_REPORT' } };
+  equal(await mock(partial({ ...profile, creditReports: [frozen] })).send(task, 'read'), { reportState: 'frozen' });
+  equal(await mock(reply({ ...metadata })).send(task, 'pull'), { reportState: 'pending' });
+  equal(await mock(reply({ ...profile, creditReports: [{ ...report, sourceBureau: 'Equifax' }] })).send(task, 'pull'),
+    { reportState: 'unavailable' });
+  const otherModel = { ...detail, model: 'FICO_SCORE_8' };
+  equal(await mock(partial({ ...profile, creditReports: [{ ...report, creditScoreDetails: [otherModel, detail] }] }))
+    .send(task, 'read'), { report: valid });
+  const missing = mock(reply({ ...profile, creditReports: [{ ...report, creditScoreDetails: [otherModel] }] }));
+  equal((await missing.send(task, 'read')).report?.score, null);
+  await rejects(mock(partial({ ...metadata, userId: owner })).send(task, 'read'));
 });
 Deno.test('PDF is gated on rechecking the matching profile, MIME, size and file boundaries', async () => {
   const bytes = new TextEncoder().encode('%PDF-1.7\nfixture\n%%EOF\n');
@@ -178,8 +189,9 @@ Deno.test('PDF is gated on rechecking the matching profile, MIME, size and file 
   equal(mismatch.calls.length, 1);
 });
 Deno.test('Revocation resolves the exact enrollment and never deletes another provider user', async () => {
-  const good = mock(reply(profile), reply(null));
-  equal(await good.send(newTask, 'revoke'), {});
+  const partial = () => Response.json({ status: { code: 200 }, data: metadata }, { status: 206 });
+  const good = mock(partial(), reply(null));
+  equal(await good.send(newTask, 'revoke'), { cleanupOutcome: 'deleted' });
   equal(good.calls.map((c) => [c.method, c.url]), [['GET', cache], ['DELETE', user]]);
   for (const fields of [{ extUserId: owner }, { userId: owner }]) {
     const wrong = mock(reply({ ...profile, ...fields }));
@@ -187,8 +199,20 @@ Deno.test('Revocation resolves the exact enrollment and never deletes another pr
     equal(wrong.calls.length, 1);
   }
   await rejects(mock(new Response('Missing', { status: 404 })).send(task, 'revoke'));
-  const gone = Response.json({ status: { code: 404, desc: 'User not found' } }, { status: 404 });
-  equal(await mock(reply(profile), gone).send(task, 'revoke'), {});
+  const gone = () => Response.json({ status: { code: 404, desc: 'User not found' } }, { status: 404 });
+  equal(await mock(gone()).send(newTask, 'revoke'), { cleanupOutcome: 'absent' });
+  const stable = mock(gone(), gone());
+  equal(await stable.send(task, 'revoke'), { cleanupOutcome: 'absent' });
+  equal(stable.calls.map((c) => [c.method, c.url]), [['GET', cache], ['DELETE', user]]);
+  equal(await mock(reply(profile), gone()).send(task, 'revoke'), { cleanupOutcome: 'confirmed-absent' });
+});
+Deno.test('Only failures before the connect request was sent are definitive', async () => {
+  const expired = mock();
+  equal(await expired.send({ ...newTask, leasedUntil: task.acceptedAt }, 'connect'), { connectOutcome: 'not-started' });
+  equal(expired.calls, []);
+  const lost = mock();
+  await rejects(lost.send(newTask, 'connect'));
+  equal(lost.calls.length, 1);
 });
 Deno.test('Browser cannot specify credentials, owner, issuer endpoint, private identity fields or a different model', () => {
   const validRequest = { action: 'connect', viewer: owner, bureau: 'TransUnion', disclosure: '2026-12-22' };
@@ -227,6 +251,11 @@ Deno.test('Storage commit is required and a stale claim cannot return data, IDs,
   );
   equal(await executeCreditRequest({ ...access, finish: () => Promise.resolve(true) }, request, () => provider), {
     report: valid,
+  });
+  const waitingReport: Provider = () => Promise.resolve({ reportState: 'pending' });
+  await rejects(executeCreditRequest(access, request, () => waitingReport), /could not be verified/);
+  equal(await executeCreditRequest({ ...access, finish: () => Promise.resolve(true) }, request, () => waitingReport), {
+    reportState: 'pending',
   });
   equal(
     await executeCreditRequest({ ...access, claim: () => Promise.resolve({ waiting: true }) }, {

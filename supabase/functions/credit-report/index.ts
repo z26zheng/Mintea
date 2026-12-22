@@ -35,6 +35,9 @@ function store(admin: SupabaseClient, owner: string, session: string | null): Ac
         p_provider_user: result?.connection?.providerUser ?? null,
         p_connection_id: result?.connection?.connectionId ?? null,
         p_challenge_until: result?.connection?.challengeUntil ?? null,
+        p_connect_outcome: result?.connectOutcome ?? null,
+        p_cleanup_outcome: result?.cleanupOutcome ?? null,
+        p_report_available: !!result?.report,
       }),
   };
 }
@@ -73,6 +76,7 @@ async function cleanup(req: Request) {
     throw new HttpError(401, 'Service authorization required.');
   }
   const admin = serviceClient();
+  const retention = await admin.rpc('prune_credit_report_retention');
   const { data, error } = await admin.rpc('pending_credit_cleanup');
   if (error || !Array.isArray(data)) throw new HttpError(503, 'Could not load cleanup work.');
   let completed = 0;
@@ -89,7 +93,13 @@ async function cleanup(req: Request) {
       // Failed cases remain eligible. Never include user or case details in logs.
     }
   }
-  return json({ completed, pendingInBatch: data.length - completed });
+  const summary = await admin.rpc('credit_report_cleanup_summary');
+  return json({
+    completed,
+    pendingInBatch: data.length - completed,
+    recovery: summary.error ? null : summary.data,
+    retention: retention.error ? null : retention.data,
+  });
 }
 const route = handler(async (req) => {
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST.');

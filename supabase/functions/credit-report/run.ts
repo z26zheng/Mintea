@@ -91,28 +91,29 @@ export async function executeCreditRequest(
   let result: Result | null = null;
   try {
     if (
-      provider && task.mode === status.mode && identifier(task.claim) &&
+      task.mode === status.mode && identifier(task.claim) &&
       (action === 'connect' || task.id === request.id) &&
       (!('bureau' in request) || task.bureau === request.bureau)
     ) {
-      result = await provider(task, action, action === 'verify' ? request.code : undefined);
+      if (action === 'revoke' && task.remoteCreation === 'none') result = { cleanupOutcome: 'absent' };
+      else if (provider) result = await provider(task, action, action === 'verify' ? request.code : undefined);
     }
   } catch {
     // Neither the response nor the request may be logged or sent to clients.
   }
   const released = await access.finish(task, result);
+  if (action === 'revoke' && !released) return { closing: true };
   if (!result || !released) {
     throw new HttpError(
       409,
-      action === 'revoke'
-        ? 'Access stopped. Provider cleanup still needs confirmation.'
-        : action === 'verify'
+      action === 'verify'
         ? 'Verification did not complete. Check the code and expiration.'
         : 'The report could not be verified. Refresh Credit to see the current step.',
     );
   }
   if (result.pdf) return { pdf: result.pdf };
   if (result.report) return { report: result.report };
+  if (result.reportState) return { reportState: result.reportState };
   // Never return connection or provider IDs.
   return { done: true };
 }
@@ -131,6 +132,7 @@ export const simulatedReport: Provider = (task, action, code) =>
     }
     if (action === 'verify' && code !== '000000') throw new Error('Sample code mismatch');
     if (action === 'pull' || action === 'read') {
+      if (!task.bureau || !task.acceptedAt) throw new Error('Sample consent is unavailable');
       const date = new Date(task.acceptedAt).toISOString().slice(0, 10);
       return {
         report: {
@@ -148,5 +150,6 @@ export const simulatedReport: Provider = (task, action, code) =>
       };
     }
     if (action === 'pdf') throw new Error('No sample file');
+    if (action === 'revoke') return { cleanupOutcome: 'deleted' };
     return {};
   });
