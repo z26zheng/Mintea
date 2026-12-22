@@ -16,6 +16,11 @@ balance rose by $9,392.27 in that period. On both phone platforms, tests
 check that choosing one year and returning to the sample keeps the $19,102.06
 change on the overview card. Opening it again preserves the selected year.
 
+Open `mintea://preview?section=review&entry=2` to inspect Maple Coffee.
+While the sample is open, try `mintea://preview?section=budget&limit=Groceries`.
+Only known sample IDs and category names can select a detail. Moving to a
+different example clears unfinished text and keeps saved sample changes.
+
 | Evidence | iOS | Android |
 |---|---|---|
 | App identity | `com.mintea.app`, iOS 16.4+, phone and tablet | `com.mintea.app`, minimum API 26, compile and target API 36 |

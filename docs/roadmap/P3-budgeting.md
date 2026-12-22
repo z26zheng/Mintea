@@ -23,6 +23,8 @@ the household and its reporting time zone when you return.
   reduce spending. Transfers, hidden or pending entries, deleted entries, and
   ineligible splits stay outside the total. Budget shows uncategorized and
   unplanned spending separately from expenses in excluded categories.
+  On the web, Tab reaches the transaction list only when there are entries.
+  For a limit with no activity, it goes straight to the edit action.
 - A generated credit for a corrected purchase reduces net spending. A
   correction to a deposit reduces income. Follow the [budget alert
   checks](P11-notifications.md#budget-corrections) with each reader’s own
