@@ -38,11 +38,12 @@ export function BudgetSpendingRow({
     `${entry.transactions.length} ${entry.transactions.length === 1 ? 'transaction' : 'transactions'} for ${label}`,
     `${activity} ${amount}`, planningHint, limit, remaining, carry,
   ].filter(Boolean).join(', ') : undefined;
+  const ActivityRow = entry ? Pressable : View;
   return (
     <View className="border-t border-ink-100 dark:border-ink-800">
       <View className="flex-row items-center gap-0.5 px-3 sm:px-4">
-        <Pressable accessibilityRole={entry ? 'button' : undefined} accessibilityLabel={accessibleName}
-          accessibilityState={entry ? { expanded } : undefined} aria-expanded={entry ? expanded : undefined} onPress={entry ? onExpand : undefined}
+        <ActivityRow {...(entry ? { accessibilityRole: 'button' as const, accessibilityLabel: accessibleName,
+          accessibilityState: { expanded }, 'aria-expanded': expanded, onPress: onExpand } : {})}
           className={`min-h-14 min-w-0 flex-1 flex-row items-center gap-2 rounded-xl px-1 py-2 sm:px-2 ${entry ? `hover:bg-ink-50 dark:hover:bg-ink-800/60 ${focus}` : ''}`}>
           <View className="min-w-0 flex-1">
             <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
@@ -65,7 +66,7 @@ export function BudgetSpendingRow({
             ) : null}
           </View>
           {entry ? <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} /> : null}
-        </Pressable>
+        </ActivityRow>
         {onEdit ? (
           <Pressable accessibilityRole="button" accessibilityLabel={editLabel ?? (hasLimit ? `Edit ${label} limit` : `Add a ${label} limit`)}
             onPress={onEdit}

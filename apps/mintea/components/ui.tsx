@@ -420,7 +420,7 @@ export function Button({
       {loading ? (
         <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
           className="absolute inset-0 items-center justify-center">
-          <ActivityIndicator color={progressColor} />
+          <ProgressIndicator color={progressColor} />
         </View>
       ) : null}
     </Pressable>
@@ -514,10 +514,16 @@ export function EmptyState({
   );
 }
 
+function ProgressIndicator({ color, label }: { color: string; label?: string }) {
+  const motion = useMotionAllowed(Platform.OS === 'web');
+  return <ActivityIndicator color={color} accessibilityLabel={label}
+    animating={Platform.OS !== 'web' || motion} hidesWhenStopped={false} />;
+}
+
 export function Loading({ label }: { label?: string }) {
   return (
     <View className="flex-1 items-center justify-center py-16">
-      <ActivityIndicator color="#1FA678" />
+      <ProgressIndicator color="#1FA678" label={label ?? 'Loading'} />
       {label ? (
         <Text className="text-sm text-ink-500 dark:text-ink-400 mt-3">
           {label}

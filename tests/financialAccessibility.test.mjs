@@ -6,12 +6,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
+import { budgetProgress } from '../packages/core/src/domain/budget.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { formSubmitProps } from '../apps/mintea/lib/formKeyboard.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import { movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 
 const require = createRequire(import.meta.url);
+const web = require('react-native-web');
 const container = ({ children }) => createElement('div', null, children);
 const text = ({ children, accessibilityLabel }) => createElement('span', { 'aria-label': accessibilityLabel }, children);
 const pressable = ({ children, accessibilityRole, accessibilityLabel, className, ...props }) =>
@@ -192,5 +194,46 @@ test('a busy button keeps the same label dimensions and one accessible busy acti
     assert.equal(loading.children[1].props.children.props.color, color);
     assert.doesNotMatch(loading.className, /opacity-50/);
     assert.equal(idle.disabled, false);
+  }
+});
+
+test('tabbing through a budget category without transactions reaches only its edit action', () => {
+  const { BudgetSpendingRow } = loadComponent('budget/BudgetSpendingRow.tsx', {
+    'react-native': web,
+    '../../lib/theme': theme,
+    '../SpendingTransactions': { SpendingTransactions: () => null },
+  });
+  const props = { label: 'Groceries', progress: budgetProgress(4000, 0), partial: false,
+    expanded: false, onExpand() {}, onEdit() {} };
+  const withoutTransactions = renderToStaticMarkup(createElement(BudgetSpendingRow, props));
+  assert.match(withoutTransactions, /No posted activity/);
+  assert.match(withoutTransactions, /<button[^>]*aria-label="Edit Groceries limit"[^>]*tabindex="0"/);
+  assert.equal(withoutTransactions.match(/tabindex="0"/g)?.length, 1);
+
+  const entry = { amountCents: 1550, transactions: [{ id: 'groceries' }] };
+  const withTransactions = renderToStaticMarkup(createElement(BudgetSpendingRow, {
+    ...props, entry, progress: budgetProgress(4000, entry.amountCents),
+  }));
+  assert.match(withTransactions, /<button[^>]*aria-label="1 transaction for Groceries[^>]*tabindex="0"/);
+  assert.equal(withTransactions.match(/tabindex="0"/g)?.length, 2);
+});
+
+test('web loading preserves a named, visible indicator and busy action with reduced motion', () => {
+  for (const motion of [false, true]) {
+    const { Button, Loading } = loadComponent('ui.tsx', {
+      'react-native': web,
+      '../lib/useMotionAllowed': { useMotionAllowed: () => motion },
+    });
+    const loading = renderToStaticMarkup(createElement(Loading, { label: 'Loading bills…' }));
+    assert.match(loading, /aria-label="Loading bills…" role="progressbar"/);
+    assert.match(loading, /<svg height="100%" viewBox="0 0 32 32" width="100%"/);
+    assert.doesNotMatch(loading, /r-visibility-/);
+    assert.equal(/r-animationPlayState-/.test(loading), !motion);
+
+    const saving = renderToStaticMarkup(createElement(Button, { label: 'Save limit', onPress() {}, loading: true }));
+    assert.match(saving, /<button[^>]*aria-busy="true"[^>]*aria-label="Save limit"/);
+    assert.match(saving, /aria-hidden="true"[^>]*><div role="progressbar"/);
+    assert.doesNotMatch(saving, /r-visibility-/);
+    assert.equal(/r-animationPlayState-/.test(saving), !motion);
   }
 });
