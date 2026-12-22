@@ -9,6 +9,7 @@ import { Button } from './ui';
 
 type Intent = {
   action: () => void;
+  attempt: number;
   // In-place actions like reloading a newer version leave the route mounted.
   local: boolean;
   phase: 'review' | 'closing' | 'proceed';
@@ -44,19 +45,21 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, onEscape, 
   useEffect(() => {
     if (intent?.phase !== 'closing') return;
     // An iOS dismissal interrupted by a suspended scene may never report
-    // onDismiss. Offer the choice again, preserving the draft and its guard.
+    // onDismiss. Use a new modal so a late native event cannot confirm it.
     const recovery = setTimeout(() => {
-      setIntent((current) => current?.phase === 'closing' ? { ...current, phase: 'review' } : current);
+      setIntent((current) => current === intent
+        ? { ...intent, attempt: intent.attempt + 1, phase: 'review' }
+        : current);
     }, 1_000);
     return () => clearTimeout(recovery);
-  }, [intent?.phase]);
+  }, [intent]);
 
   const request = useCallback((action: () => void, local = false) => {
     if (busy || pending.current) return;
     if (!dirty) { action(); return; }
     pending.current = true;
     if (Platform.OS !== 'web') Keyboard.dismiss();
-    setIntent({ action, local, phase: 'review' });
+    setIntent({ action, attempt: 0, local, phase: 'review' });
   }, [busy, dirty]);
 
   const close = useCallback(() => request(dismiss), [dismiss, request]);
@@ -124,12 +127,14 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, onEscape, 
   }
 
   const confirmation = intent && intent.phase !== 'proceed' ? (
-    <LedgerActionDialog title="Discard changes?" visible={intent.phase !== 'closing'} onClose={cancel}
-      onDismiss={() => setIntent((current) => current?.phase === 'closing' ? { ...current, phase: 'proceed' } : current)}>
+    <LedgerActionDialog key={intent.attempt} title="Discard changes?" visible={intent.phase !== 'closing'} onClose={cancel}
+      onDismiss={() => setIntent((current) => current === intent && intent.phase === 'closing'
+        ? { ...intent, phase: 'proceed' } : current)}>
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{message}</Text>
       <Button ref={keepEditing} label="Keep editing" variant="secondary" onPress={cancel} />
-      <Button label="Discard changes" variant="danger" disabled={busy}
-        onPress={() => setIntent({ ...intent, phase: Platform.OS === 'ios' ? 'closing' : 'proceed' })} />
+      <Button label="Discard changes" variant="danger" disabled={busy || intent.phase === 'closing'}
+        onPress={() => setIntent((current) => current === intent
+          ? { ...intent, phase: Platform.OS === 'ios' ? 'closing' : 'proceed' } : current)} />
     </LedgerActionDialog>
   ) : null;
   return { close, confirmation, confirmReset: (action: () => void) => request(action, true) };

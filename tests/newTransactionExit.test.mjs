@@ -322,9 +322,15 @@ test('an interrupted iOS discard dismissal returns to the guarded draft and offe
   assert.ok(!screen.commands.some(([type]) => type === 'dispatch'));
 
   screen.render()('Button', 'Discard changes').onPress();
-  screen.render()('LedgerActionDialog').onDismiss();
+  const second = screen.render()('LedgerActionDialog');
+  assert.equal(second.visible, false);
+  interrupted.onDismiss();
   screen.render();
-  assert.deepEqual(screen.commands.at(-1), ['dispatch', action]);
+  assert.equal(screen.guarded, true, 'a late callback cannot complete the new dismissal');
+  assert.ok(!screen.commands.some(([type]) => type === 'dispatch'));
+  second.onDismiss();
+  screen.render();
+  assert.deepEqual(screen.commands.filter(([type]) => type === 'dispatch'), [['dispatch', action]]);
 });
 
 test('native widget tab dismissals keep an unsaved amount until the user confirms the intended route', () => {
