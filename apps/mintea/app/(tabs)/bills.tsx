@@ -639,6 +639,7 @@ export default function Bills() {
               {mode === 'subscriptions' && subscriptionAgenda ? (
                 <SubscriptionReview key={`${reviewScope}:${selectedSubscription?.id ?? ''}`}
                   agenda={subscriptionAgenda} today={data.today} busy={recurring.isSaving}
+                  accounts={data.accounts}
                   savingsScope={recurring.subscriptionSavingsScope} savingsReady={recurring.subscriptionSavingsReady} savingsFocused={focused}
                   completeHistory={completeHistory} initialExpanded={selectedSubscription?.id} initialCharge={selectedSubscription?.charge}
                   onShowRenewalDate={showRenewalDate}

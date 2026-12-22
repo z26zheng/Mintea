@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import {
   ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths,
-  type BillEvent, type SubscriptionReviewReason, type VisibleBill, type subscriptionReviewAgenda,
+  type AccountRow, type BillEvent, type SubscriptionReviewReason, type VisibleBill, type subscriptionReviewAgenda,
 } from '@mintea/core';
 
 import { useTheme } from '../lib/theme';
@@ -41,18 +41,19 @@ const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 
 export function SubscriptionReview({
   agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
-  savingsScope, savingsReady = false, savingsFocused = false,
+  accounts, savingsScope, savingsReady = false, savingsFocused = false,
   onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, ...actions
 }: { agenda: Agenda; today: string; busy: boolean; completeHistory: boolean; initialExpanded?: string;
   estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void };
   initialCharge?: { date: string; nominalDate: string };
   canRestoreAnnual: boolean; onRestoreAnnual: () => void; onReviewAnnual: (bill: VisibleBill, event: BillEvent) => void;
+  accounts?: readonly Pick<AccountRow, 'id' | 'mask'>[];
   savingsScope?: SubscriptionSavingsScope | undefined; savingsReady?: boolean; savingsFocused?: boolean;
   onRestorePrices: () => void; onKeepPrice: (key: string) => void;
   onShowRenewalDate: (bill: VisibleBill, date: string, nominalDate?: string) => void; onExplore: () => void } & ReviewActions) {
   const { colors } = useTheme();
   const compact = useCompactBillRows();
-  const [expanded, setExpanded] = useState<string | null>(initialExpanded ?? null);
+  const [expanded, setExpanded] = useState<{ id: string } | null>(initialExpanded ? { id: initialExpanded } : null);
   const [filter, setFilter] = useState<SubscriptionFilter>(() => initialExpanded
     ? agenda.rows.find(({ bill }) => bill.id === initialExpanded)?.ended ? 'ended' : 'active'
     : agenda.review.length ? 'review' : 'active');
@@ -87,7 +88,7 @@ export function SubscriptionReview({
   const savingsOptions = useMemo(() => completeHistory && userId && householdId
     ? subscriptionSavingsOptions(agenda, { userId, householdId }, today) : [], [agenda, completeHistory, householdId, today, userId]);
   useEffect(() => { if (!savingsFocused || !userId || !householdId) setPlanning(false); }, [householdId, savingsFocused, userId]);
-  const reviewFocus = useInlineFocus<'restore-prices' | 'heading'>();
+  const reviewFocus = useInlineFocus<'restore-prices' | 'heading' | `schedule:${string}`>();
   const savingsDialog = planning && savingsFocused && userId && householdId ? (
     <>
       <DialogFocusReturn fallback={savingsTrigger} />
@@ -104,6 +105,9 @@ export function SubscriptionReview({
   const savedFilter = active.length ? 'active' : 'ended';
   const visibleFilter = completeHistory || filter !== 'review' ? filter : savedFilter;
   const visible = visibleFilter === 'review' ? agenda.review : visibleFilter === 'ended' ? ended : active;
+  const duplicates = completeHistory && savingsFocused && savingsReady && userId && householdId
+    ? agenda.possibleDuplicates.filter(({ schedules }) => schedules.every(({ bill }) =>
+      bill.plan?.user_id === userId && bill.plan.household_id === householdId)) : [];
   const filters: { value: SubscriptionFilter; label: string }[] = [
     { value: 'review', label: `Review · ${agenda.review.length}` },
     { value: 'active', label: completeHistory ? `Active · ${active.length}` : 'Active' },
@@ -185,6 +189,52 @@ export function SubscriptionReview({
         </View>
       ) : null}
 
+      {duplicates.length ? (
+        <Card className="overflow-hidden">
+          <View className="flex-row items-start gap-3 px-4 py-4 sm:px-5">
+            <IconBadge name="copy-outline" size={38} />
+            <View className="min-w-0 flex-1 gap-1">
+              <Text accessibilityRole="header" aria-level={2}
+                className="text-lg font-semibold text-ink-900 dark:text-ink-50">Possible duplicate subscriptions</Text>
+              <Text className={subdued}>The same service name and payee appear on separate accounts. Check whether you still want each schedule.</Text>
+            </View>
+          </View>
+          {duplicates.map(({ key, name, currency, schedules }) => (
+            <View key={key} className="border-t border-ink-100 dark:border-ink-800">
+              <Text accessibilityRole="header" aria-level={3}
+                className="px-4 pb-1 pt-3 text-sm font-semibold text-ink-900 dark:text-ink-50 sm:px-5 web:[overflow-wrap:anywhere]">
+                {name} · {currency}
+              </Text>
+              {schedules.map(({ bill, latest }) => {
+                const mask = accounts?.find(({ id }) => id === bill.accountId)?.mask?.trim().slice(-4);
+                const account = mask ? `${bill.accountName} · ••${mask}` : bill.accountName;
+                const cadence = BILL_CADENCE_LABELS[bill.cadence];
+                const amount = formatMoney(latest.amountCents, { currency });
+                const date = formatFullDate(latest.date);
+                const spokenAccount = mask ? `${bill.accountName} ending in ${mask}` : account;
+                return (
+                  <Pressable key={bill.id} accessibilityRole="button"
+                    accessibilityLabel={`Review ${bill.name} on ${spokenAccount}, ${cadence}, last paid ${amount} on ${date}`}
+                    onPress={() => {
+                      reviewFocus.request(`schedule:${bill.id}`);
+                      setFilter('active');
+                      setExpanded({ id: bill.id });
+                      setConfirmAmount(null);
+                      setConfirmClear(null);
+                    }}
+                    className={`min-h-14 flex-row items-center gap-3 px-4 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 sm:px-5 ${focus}`}>
+                    <View className="min-w-0 flex-1 gap-0.5">
+                      <Text className="font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{account} · {cadence}</Text>
+                      <Text className={subdued}>Last paid {amount} on {date}</Text>
+                    </View>
+                    <DecorativeIcon name="chevron-forward" size={15} color={colors.textMuted} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
+        </Card>
+      ) : null}
       {repeats}
       <Card className="overflow-hidden">
         <View className="gap-2 px-4 pb-3 pt-4 sm:px-5">
@@ -210,7 +260,7 @@ export function SubscriptionReview({
         {completeHistory && !visible.length ? (
           <View className="items-start gap-2 px-4 pb-4 sm:px-5">
             <Text className={subdued}>
-              {visibleFilter === 'review' ? 'No subscriptions need review.'
+              {visibleFilter === 'review' ? duplicates.length ? 'No other subscriptions need review.' : 'No subscriptions need review.'
                 : visibleFilter === 'ended' ? 'No subscriptions have ended.' : 'No active subscriptions.'}
             </Text>
             {visibleFilter === 'review' && active.length ? <Button label="View active subscriptions" variant="secondary" onPress={() => setFilter('active')} /> : null}
@@ -220,7 +270,7 @@ export function SubscriptionReview({
           const plan = bill.plan!;
           const effectiveDate = plan.cancellation_effective_date;
           const due = reasons.includes('flagged');
-          const open = expanded === bill.id;
+          const open = expanded?.id === bill.id;
           const laterCharges = completeHistory ? bill.possibleChargesAfterCancellation : undefined;
           const latestPayment = completeHistory ? bill.payments[0] : undefined;
           const proposed = priceChange?.payment;
@@ -245,9 +295,9 @@ export function SubscriptionReview({
           );
           return (
             <View key={bill.id} className="border-t border-ink-100 dark:border-ink-800">
-              <Pressable ref={initialExpanded === bill.id ? scheduleTrigger : undefined}
+              <Pressable ref={reviewFocus.target(`schedule:${bill.id}`, initialExpanded === bill.id ? scheduleTrigger : undefined)}
                 accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }}
-                onPress={() => { setExpanded(open ? null : bill.id); setConfirmAmount(null); setConfirmClear(null); }}
+                onPress={() => { setExpanded(open ? null : { id: bill.id }); setConfirmAmount(null); setConfirmClear(null); }}
                 className={`min-h-[64px] flex-row flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 sm:px-5 ${focus} ${open
                   ? 'bg-mint-50 dark:bg-mint-950/60' : 'hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
                 <View className="min-w-0 flex-1">

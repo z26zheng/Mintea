@@ -353,9 +353,12 @@ export function recurringTotals(occurrences: readonly { bill: { currency: string
     .map(([currency, amountCents]) => ({ currency, amountCents }));
 }
 
+type PostedSubscriptionCharge = BillPayment & { payee: string; nominalDate: IsoDate };
+
 export type VisibleBill = RecurringBill & {
   plan: BillPlanRow | null;
   nextTrackedDue?: IsoDate;
+  postedSubscriptionCharges?: PostedSubscriptionCharge[];
   possibleChargesAfterCancellation?: { payments: BillPayment[]; count: number };
   possiblePriceChange?: BillPayment & { nominalDate: IsoDate; dueDate: IsoDate };
 };
@@ -424,6 +427,59 @@ export type SubscriptionReviewReason = 'later-charge' | 'possible-overlap' | 'pr
 
 export function annualSubscriptionReviewKey(bill: VisibleBill, event: BillEvent): string {
   return JSON.stringify([bill.id, event.nominalDate, event.date, bill.plan?.updated_at]);
+}
+
+type DuplicateSchedule = {
+  bill: VisibleBill; latest: PostedSubscriptionCharge; previous?: PostedSubscriptionCharge; yearlyCents: number;
+};
+
+function independentlyBilled(a: DuplicateSchedule, b: DuplicateSchedule) {
+  if (a.bill.accountId === b.bill.accountId || a.latest.id === b.latest.id) return false;
+  if (a.bill.cadence === b.bill.cadence) {
+    if (a.latest.amountCents !== b.latest.amountCents) return false;
+    if (a.bill.cadence === 'annual') return Math.abs(dayNumber(a.latest.date) - dayNumber(b.latest.date)) <= 30;
+    // Recurring histories on both accounts should overlap, which rules out a simple card switch.
+    return Boolean(a.previous && b.previous && a.previous.date <= b.latest.date && b.previous.date <= a.latest.date);
+  }
+  const [shorter, longer] = ANNUAL_PAYMENTS[a.bill.cadence] > ANNUAL_PAYMENTS[b.bill.cadence] ? [a, b] : [b, a];
+  // Require two charges on the shorter schedule during the longer subscription's current cycle.
+  return Boolean(shorter.previous && shorter.previous.date >= longer.latest.date &&
+    Math.min(a.yearlyCents, b.yearlyCents) / Math.max(a.yearlyCents, b.yearlyCents) >= 0.75);
+}
+
+function possibleDuplicateSubscriptions(
+  rows: readonly { bill: VisibleBill; next?: BillEvent; overlap: boolean }[],
+  today: IsoDate,
+  through: IsoDate,
+) {
+  const groups = new Map<string, DuplicateSchedule[]>();
+  for (const { bill, next, overlap } of rows) {
+    const { plan } = bill;
+    const name = normalizePayee(bill.name);
+    if (!plan?.account_id || !plan.user_id || !plan.household_id || plan.card_account_id || plan.cancellation_effective_date ||
+        plan.cadence === 'once' || !name || genericPayee(name) || overlap ||
+        !/^[A-Z]{3}$/.test(plan.currency) || !next || next.date > through || next.hasPossibleMatch ||
+        next.nominalDate < addBillDays(today, -paymentTolerance(plan.cadence))) continue;
+    const [latest, previous] = bill.postedSubscriptionCharges ?? [];
+    const anchorDay = plan.month_anchor_day ?? Number(plan.anchor_date.slice(8));
+    if (!latest?.payee || latest.date > today || latest.nominalDate !== cycleDate(next.nominalDate, plan.cadence, -1, anchorDay)) continue;
+    if (plan.cadence !== 'annual' && (!previous || previous.payee !== latest.payee || previous.id === latest.id || previous.date > latest.date ||
+        previous.nominalDate !== cycleDate(latest.nominalDate, plan.cadence, -1, anchorDay))) continue;
+    const yearlyCents = annualizedSubscriptionCents({ cadence: plan.cadence, estimatedAmountCents: latest.amountCents });
+    if (!Number.isSafeInteger(yearlyCents) || yearlyCents <= 0) continue;
+    const key = JSON.stringify([plan.household_id, plan.user_id, plan.currency, name, latest.payee]);
+    const schedules = groups.get(key) ?? [];
+    schedules.push({ bill, latest, previous, yearlyCents });
+    groups.set(key, schedules);
+  }
+  return [...groups].flatMap(([key, schedules]) => {
+    const matches = schedules.filter((a) => schedules.some((b) => independentlyBilled(a, b)));
+    const first = matches[0];
+    return first ? [{
+      key, name: first.bill.name, currency: first.bill.currency,
+      schedules: matches.map(({ bill, latest }) => ({ bill, latest })),
+    }] : [];
+  });
 }
 
 export function subscriptionReviewAgenda(
@@ -532,7 +588,8 @@ export function subscriptionReviewAgenda(
     amountCents: !overlappingCurrencies.has(currency) && total !== null && Number.isSafeInteger(Number(total)) ? Number(total) : Number.NaN,
     hasOverlap: overlappingCurrencies.has(currency),
   }));
-  return { rows, review, upcoming, through, totals, possiblePayments };
+  const possibleDuplicates = completeHistory ? possibleDuplicateSubscriptions(rows, today, through) : [];
+  return { rows, review, upcoming, through, totals, possiblePayments, possibleDuplicates };
 }
 
 /** Keep both partial calendar months when the 12-month window starts mid-month. */
@@ -1007,6 +1064,10 @@ export function buildRecurringWorkspace({
       event.status = 'posted';
       event.date = payment.date;
     }
+    if (event.bill.plan?.classification === 'subscription') {
+      const { id, date, amountCents, payee } = payment;
+      (event.bill.postedSubscriptionCharges ??= []).push({ id, date, amountCents, payee, nominalDate: event.nominalDate });
+    }
     const payments = event.bill.payments;
     if (!payments.some(({ id }) => id === payment.id)) {
       payments.push({ id: payment.id, date: payment.date, amountCents: payment.amountCents });
@@ -1032,6 +1093,24 @@ export function buildRecurringWorkspace({
 
   for (const bill of visibleTracked) {
     bill.payments.sort((a, b) => b.date.localeCompare(a.date));
+    const plan = bill.plan!;
+    if (plan.classification === 'subscription' && plan.source_payment_id && plan.cadence !== 'once') {
+      const linked = new Set(bill.payments.map(({ id }) => id));
+      const saved = historyByPlan.get(bill.id)!.filter(({ id }) =>
+        linked.has(id) && !claimed.has(id) && !priceClaims.has(id) && !cancellationClaims.has(id));
+      const tolerance = paymentTolerance(plan.cadence);
+      // Plans tracked from estimates start at their first future renewal. Their two preceding
+      // cycles still have posted evidence when those saved charges match the new schedule.
+      for (const offset of [-1, -2]) {
+        const nominalDate = cycleDate(plan.anchor_date, plan.cadence, offset, plan.month_anchor_day ?? undefined);
+        const [match, alternative] = saved.filter(({ date }) =>
+          date < plan.anchor_date && Math.abs(dayNumber(date) - dayNumber(nominalDate)) <= tolerance);
+        if (!match || alternative) continue;
+        const { id, date, amountCents, payee } = match;
+        (bill.postedSubscriptionCharges ??= []).push({ id, date, amountCents, payee, nominalDate });
+      }
+    }
+    bill.postedSubscriptionCharges?.sort((a, b) => b.nominalDate.localeCompare(a.nominalDate));
     const latest = bill.payments[0];
     const changeThreshold = bill.plan?.classification === 'subscription'
       ? 1 : Math.max(50, Math.round(bill.estimatedAmountCents * 0.08));

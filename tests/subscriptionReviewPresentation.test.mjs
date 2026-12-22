@@ -25,7 +25,7 @@ function agenda(value, { complete, ended, overlap, annual, reviewed }) {
     priceChange, priceReviewed, reasons: complete ? ended ? ['later-charge'] : overlap ? ['possible-overlap']
       : [...(priceChange && !priceReviewed ? ['price-change'] : []), ...(annual ? ['annual-renewal'] : [])] : [] };
   return {
-    rows: [row], review: row.reasons.length ? [row] : [], upcoming: next ? [next] : [],
+    rows: [row], review: row.reasons.length ? [row] : [], upcoming: next ? [next] : [], possibleDuplicates: [],
     through: '2027-12-21', possiblePayments: 0, totals: complete && next ? [
       { currency: 'USD', amountCents: value.estimatedAmountCents, hasOverlap: overlap },
     ] : [],
@@ -39,6 +39,7 @@ function reviewer({ initialExpanded, compact = false } = {}) {
   });
   const state = [];
   const log = [];
+  const focusRequests = [];
   const reviewed = new Set();
   let position = 0;
   const node = (type, props) => ({ type, props });
@@ -56,8 +57,8 @@ function reviewer({ initialExpanded, compact = false } = {}) {
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../lib/useInlineFocus': { useInlineFocus: () => ({ target() {}, request() {} }) },
-    './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,
+    '../lib/useInlineFocus': { useInlineFocus: () => ({ target() {}, request: (key) => focusRequests.push(key) }) },
+    './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual', monthly: 'Monthly' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,
       useCompactBillRows: () => compact,
       BillScheduleRows: 'BillScheduleRows' },
     './Switch': { Switch: 'Switch' },
@@ -73,8 +74,9 @@ function reviewer({ initialExpanded, compact = false } = {}) {
     return dependencies[name];
   }, exports);
   return {
-    log,
-    render({ value = bill(), complete = true, ended = false, overlap = false, annual = true, savings = {}, firstVisit = false } = {}) {
+    log, focusRequests,
+    render({ value = bill(), complete = true, ended = false, overlap = false, annual = true, savings = {}, firstVisit = false,
+      duplicates = [], extra = [] } = {}) {
       position = 0;
       const elements = [];
       function visit(element) {
@@ -83,9 +85,12 @@ function reviewer({ initialExpanded, compact = false } = {}) {
         elements.push(element);
         visit(element.props.children);
       }
+      const current = firstVisit ? { rows: [], review: [], upcoming: [], through: '2027-12-21', totals: [] }
+        : agenda(value, { complete, ended, overlap, annual, reviewed });
+      current.possibleDuplicates = duplicates;
+      for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed }).rows);
       visit(exports.SubscriptionReview({
-        agenda: firstVisit ? { rows: [], review: [], upcoming: [], through: '2027-12-21', totals: [] }
-          : agenda(value, { complete, ended, overlap, annual, reviewed }), today: TODAY, busy: false,
+        agenda: current, today: TODAY, busy: false,
         completeHistory: complete, initialExpanded, canRestoreAnnual: false,
         onReviewAnnual: (item, event) => log.push(['annual', item.id, event.nominalDate]),
         onUseAmount: (item, amount) => log.push(['amount', item.plan.updated_at, amount]),
@@ -98,7 +103,7 @@ function reviewer({ initialExpanded, compact = false } = {}) {
       }));
       return {
         find(type, label) { return elements.find((element) => element.type === type &&
-          (label === undefined || element.props.label === label))?.props; },
+          (label === undefined || element.props.label === label || element.props.accessibilityLabel === label))?.props; },
         text: elements.flatMap(({ props }) => [props.label, ...[props.children].flat(Infinity)]
           .filter((part) => typeof part === 'string')).join(' ').replace(/\s+/g, ' ').trim(),
       };
@@ -254,4 +259,30 @@ test('the private comparison opens only with eligible subscriptions and withhold
   compare.close();
   assert.equal(ui.render({ savings }).find('SubscriptionSavingsDialog'), undefined);
   assert.deepEqual(ui.log, []);
+});
+
+test('possible duplicates display posted evidence and open the chosen schedule only within the verified scope', () => {
+  const ui = reviewer();
+  const checking = { ...bill(), name: 'Stream Plus', accountId: 'bank' };
+  const card = { ...checking, id: 'monthly', cadence: 'monthly', accountName: 'Card', accountId: 'credit' };
+  const duplicates = [{ key: 'one', name: 'Stream Plus', currency: 'USD', schedules: [
+    { bill: checking, latest: { amountCents: 12000, date: '2026-11-05' } },
+    { bill: card, latest: { amountCents: 1100, date: '2026-12-09' } },
+  ] }];
+  const savings = { savingsScope: { userId: 'reader', householdId: 'home' }, savingsReady: true, savingsFocused: true,
+    accounts: [{ id: 'credit', mask: '1234' }] };
+  const input = { value: checking, extra: [card], duplicates, savings };
+  const page = ui.render(input);
+  assert.match(page.text, /Possible duplicate subscriptions.*Stream Plus · USD.*Last paid \$120\.00 on November 5, 2026.*Card · ••1234 · Monthly.*Last paid \$11\.00 on December 9, 2026/);
+  page.find('Pressable', 'Review Stream Plus on Card ending in 1234, Monthly, last paid $11.00 on December 9, 2026').onPress();
+  const opened = ui.render(input);
+  assert.equal(opened.find('SegmentedControl').value, 'active');
+  assert.match(opened.text, /Monthly · Card.*Next scheduled payment/);
+  assert.deepEqual(ui.focusRequests, ['schedule:monthly']);
+  assert.deepEqual(ui.log, []);
+  for (const refresh of [{ complete: false }, { savings: { ...savings, savingsReady: false } },
+    { savings: { ...savings, savingsFocused: false } },
+    { savings: { ...savings, savingsScope: { userId: 'someone-else', householdId: 'home' } } }]) {
+    assert.doesNotMatch(ui.render({ ...input, ...refresh }).text, /Possible duplicate subscriptions/);
+  }
 });

@@ -726,6 +726,99 @@ test('a scheduled cancellation still participates in overlap review for its rema
   assert.deepEqual(totals, [{ currency: 'USD', amountCents: NaN, hasOverlap: true }]);
 });
 
+function duplicateFixture() {
+  const accounts = [
+    { id: 'checking', name: 'Checking' }, { id: 'card', name: 'Card' }, { id: 'other', name: 'Other' },
+  ];
+  const plans = [
+    plan({ id: 'a', account_id: 'checking', classification: 'subscription', anchor_date: '2026-10-10' }),
+    plan({ id: 'b', account_id: 'card', classification: 'subscription', anchor_date: '2026-10-12', name: '  HEARTH  ' }),
+  ];
+  const ledger = plans.flatMap(({ id, account_id }, index) => ['11', '12'].map((month) =>
+    payment({ id: `${id}-${month}`, accountId: account_id, date: `2026-${month}-${10 + index * 2}` })));
+  return { accounts, plans, ledger };
+}
+
+function duplicateAgenda(input, complete = true) {
+  const { bills, events } = workspace(input);
+  return subscriptionReviewAgenda(bills, events, input.today ?? TODAY, complete);
+}
+
+test('independently paid schedules group once per service and currency and retain the scheduled outflows', () => {
+  const input = duplicateFixture();
+  input.plans.push(
+    { ...input.plans[0], id: 'c', account_id: 'other' },
+    ...input.plans.slice(0, 2).map((item) => ({ ...item, id: `cad-${item.id}`, currency: 'CAD' })),
+  );
+  input.ledger.push(
+    ...input.ledger.filter(({ accountId }) => accountId === 'checking')
+      .map((item) => ({ ...item, id: `other-${item.id}`, accountId: 'other' })),
+    ...input.ledger.map((item) => ({ ...item, id: `cad-${item.id}`, currency: 'CAD' })),
+  );
+  const { possibleDuplicates, totals, rows } = duplicateAgenda(input);
+  assert.deepEqual(possibleDuplicates.map(({ currency, schedules }) => [
+    currency, schedules.map(({ bill, latest }) => [bill.id, latest.date]),
+  ]), [
+    ['USD', [['a', '2026-12-10'], ['c', '2026-12-10'], ['b', '2026-12-12']]],
+    ['CAD', [['cad-a', '2026-12-10'], ['cad-b', '2026-12-12']]],
+  ]);
+  assert.ok(rows.every(({ overlap }) => !overlap));
+  assert.deepEqual(totals, [
+    { currency: 'CAD', amountCents: 36000, hasOverlap: false },
+    { currency: 'USD', amountCents: 54000, hasOverlap: false },
+  ]);
+});
+
+test('separate monthly charges can corroborate an active discounted annual plan', () => {
+  const input = duplicateFixture();
+  input.plans[0] = { ...input.plans[0], cadence: 'annual', anchor_date: '2026-10-08', amount_cents: 15999 };
+  input.ledger = [
+    ...input.ledger.filter(({ accountId }) => accountId === 'card'),
+    payment({ id: 'annual', date: '2026-10-08', amountCents: 15999 }),
+  ];
+  const { possibleDuplicates } = duplicateAgenda(input);
+  assert.deepEqual(possibleDuplicates[0].schedules.map(({ bill, latest }) => [bill.cadence, latest.amountCents]),
+    [['monthly', 1500], ['annual', 15999]]);
+  assert.deepEqual(duplicateAgenda({
+    ...input,
+    plans: [{ ...input.plans[0], anchor_date: '2026-12-16' }, input.plans[1]],
+    ledger: [...input.ledger.slice(0, 2), { ...input.ledger[2], date: '2026-12-16' }],
+  }).possibleDuplicates, [], 'monthly charges preceding an annual plan do not demonstrate simultaneous use');
+});
+
+test('newly tracked estimates can use their saved posted evidence before the first scheduled renewal', () => {
+  const input = duplicateFixture();
+  input.plans = input.plans.map((item) => ({
+    ...item, anchor_date: `2027-01-${item.anchor_date.slice(-2)}`,
+    source_payment_id: `${item.id}-12`, evidence_ids: [`${item.id}-11`, `${item.id}-12`],
+  }));
+  assert.deepEqual(duplicateAgenda(input).possibleDuplicates[0].schedules.map(({ latest }) => latest.id), ['a-12', 'b-12']);
+  input.plans[1] = { ...input.plans[1], evidence_ids: ['b-12', 'a-11'] };
+  assert.deepEqual(duplicateAgenda(input).possibleDuplicates, [], 'another account’s posted evidence cannot substitute');
+});
+
+test('uncertain, ended, inactive and different-scope schedules never suggest a duplicate', () => {
+  const input = duplicateFixture();
+  const [a, b] = input.plans;
+  assert.deepEqual(duplicateAgenda(input, false).possibleDuplicates, []);
+  for (const change of [
+    { cancellation_effective_date: '2026-12-15' }, { cancellation_effective_date: '2027-03-12' },
+    { state: 'hidden' }, { classification: 'bill' }, { currency: 'CAD' }, { name: 'Hearth Plus' },
+    { user_id: 'another-user' }, { household_id: 'another-household' }, { cadence: 'once' },
+  ]) {
+    assert.deepEqual(duplicateAgenda({ ...input, plans: [a, { ...b, ...change }] }).possibleDuplicates, [], JSON.stringify(change));
+  }
+  for (const changes of [
+    { accounts: [input.accounts[0], { ...input.accounts[1], is_hidden: true }] },
+    { ledger: input.ledger.filter(({ id }) => id !== 'a-12') },
+    { ledger: input.ledger.map((item) => item.accountId === 'card' ? { ...item, payee: 'different-merchant' } : item) },
+    { ledger: [...input.ledger, { ...input.ledger[3], id: 'ambiguous' }] },
+    { today: '2027-02-21' },
+  ]) {
+    assert.deepEqual(duplicateAgenda({ ...input, ...changes }).possibleDuplicates, [], JSON.stringify(changes));
+  }
+});
+
 test('a changed charge stays a candidate only for its observed amount and current evidence', () => {
   const subscription = plan({ classification: 'subscription' });
   const changed = payment({ id: 'different-amount', amountCents: 1750 });
