@@ -1,13 +1,13 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { onlineManager, useQuery } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   accountsQuery, assessConnection, attachInstitutions, filterAccountsForList,
   groupAccounts, groupAccountsByCurrency, isValidTimeZone, matchesAccountSearch, plaidItemsQuery, profileQuery, propertiesQuery, propertyAddress,
-  reportCurrencyCode, summarizeNetWorth, type AccountWithInstitution,
+  reportCurrencyCode, summarizeNetWorth, visibleCreditCards, type AccountWithInstitution,
 } from '@mintea/core';
 
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
@@ -20,11 +20,15 @@ import { Badge, Button, Card, Divider, ErrorNotice, IconBadge, IconButton, Loadi
 import { AccountRow } from '../../components/AccountRow';
 import { AccountOutcomeNotice } from '../../components/accounts/AccountOutcomeNotice';
 import { CombinedNetWorth } from '../../components/accounts/CombinedNetWorth';
+import { CardUsageSummary } from '../../components/accounts/CardUsageSummary';
 import { PendingMergeDisconnects } from '../../components/PendingMergeDisconnects';
 import { RecentManualAccountRecovery } from '../../components/RecentManualAccountRecovery';
 import { PlaidConnectionFeedback, PlaidConnectOptions } from '../../components/PlaidConnectOptions';
 import { RefreshFeedback, useAccountRefresh } from '../../components/AccountRefresh';
 import { Welcome } from '../../components/overview/Welcome';
+
+const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
+const readOnline = () => onlineManager.isOnline();
 
 const groupColors = {
   cash: '#12AD76', investments: '#7F8BDE', realEstate: '#F2B36E',
@@ -103,7 +107,9 @@ function AddAccounts() {
 }
 
 export default function Accounts() {
-  const { client, session } = useAuth();
+  const { client, session, mfaStatus } = useAuth();
+  const focused = useIsFocused();
+  const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
   const router = useRouter();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
@@ -162,6 +168,12 @@ export default function Accounts() {
   const combined = currencies.length > 1 && choice === 'combined';
   const currency = activeCurrency(currencies, choice ?? null, profile.data?.currency ?? 'USD');
   const selected = attachInstitutions(combined ? eligible : eligible.filter((account) => account.currency === currency), institutions.data ?? []);
+  const cardScope = readerId && householdId && profile.isSuccess && !profile.isPlaceholderData &&
+    isValidTimeZone(profile.data.timezone) && mfaStatus === 'ready'
+    ? { readerId, householdId, timezone: profile.data.timezone } : null;
+  const cards = cardScope ? visibleCreditCards(selected, cardScope) : [];
+  const cardUsageReady = focused && online && !refreshing && accounts.isSuccess && !accounts.isFetching &&
+    !accounts.isPaused && !accounts.isPlaceholderData && !profile.isFetching;
   const listed = filterAccountsForList(selected);
   const zeros = listed.filter((account) => account.current_balance_cents === 0).length;
   const hidden = selected.filter((account) => account.is_hidden);
@@ -244,6 +256,13 @@ export default function Accounts() {
                     ? <ErrorNotice message="Your household settings couldn’t be verified." onRetry={retry} />
                     : <CombinedNetWorth key={profile.data.id} accounts={active} profile={profile.data} />
               ) : selected.length ? <AccountsSummary accounts={selected} currency={currency} /> : null}
+              {cardScope && cards.length ? (
+                <CardUsageSummary key={JSON.stringify([cardScope.readerId, cardScope.householdId])}
+                  client={client} cards={cards} scope={cardScope}
+                  ready={cardUsageReady} onRetry={() => { void accounts.refetch(); }}
+                  onOpenCard={(id, event) => openModal({ pathname: '/account/[id]', params: { id } },
+                    event.currentTarget, () => heading.current)} />
+              ) : null}
               {showSearch || canGroup || zeros || hidden.length ? (
                 <View className="gap-2">
                   {showSearch || hidden.length ? <View className="flex-row flex-wrap items-center gap-2">
