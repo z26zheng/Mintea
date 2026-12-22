@@ -279,6 +279,11 @@ navigation and real hosted returns for the device review.
   Verify that Back, app switching, notification routes and cold launch
   cannot recover the prior user’s work. Try **Sign out** with the network
   disabled. Check the email reset path under **Settings → Access**.
+  For a configured social provider, interrupt the app after choosing a
+  different account. Return through a failed callback on a cold start and
+  retry. Check that the browser asks which account to use. A regression
+  test covers the request for a fresh session. The provider controls its
+  actual chooser.
 - **Lock the app.** A reader can require enrolled device authentication to
   return to their signed-in session. The setting belongs to that reader on
   that device. On the iPhone simulator, canceling the system passcode

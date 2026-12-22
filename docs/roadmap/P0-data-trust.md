@@ -199,6 +199,12 @@ uses GoTrue, a local mailbox and PostgreSQL. See [Contributing](../../CONTRIBUTI
 for the opt-in check. Social sign-in availability depends on the platform
 and configured providers.
 
+If a reset or confirmation link no longer applies while someone is signed in,
+check the address before continuing. Use password settings for the current
+account or open Profile to switch. A new recovery session clears any unsaved
+password, even for the same email address. Refreshing a token in the current
+session preserves the draft.
+
 The email and password form leads on short screens. Choosing password reset
 can reuse a valid email from sign-in in memory. Sending or resending a reset
 link requires an explicit action. An incomplete authenticator code returns
