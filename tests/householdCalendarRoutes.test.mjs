@@ -23,6 +23,7 @@ function screen(name) {
   let online = true;
   let budgetResults = {};
   const purchasePreviews = [];
+  const siblingKeys = [];
   let profile = { isPending: true };
   let viewer = reader.id;
   let retainedScope = null;
@@ -39,6 +40,15 @@ function screen(name) {
     Card: pass, Button: empty, IconButton: empty, IconBadge: empty, DecorativeIcon: empty, EmptyState: empty, Skeleton: empty,
   };
   const module = {
+    'react/jsx-runtime': {
+      ...runtime,
+      jsxs(type, props, key) {
+        const keys = props.children.flatMap((child) =>
+          React.isValidElement(child) && child.key != null ? [child.key] : []);
+        if (keys.length > 1) siblingKeys.push(keys);
+        return runtime.jsxs(type, props, key);
+      },
+    },
     'react-native': { Text: pass, View: pass, Pressable: pass, ScrollView: pass, Platform: { OS: 'web' } },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
@@ -138,7 +148,7 @@ function screen(name) {
       : key === '../components/ui' ? ui : require(key));
   const exports = load(`app/(tabs)/${name}`, (key) => module[key] ?? (key.startsWith('.') ? {} : require(key)));
   return {
-    activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews,
+    activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews, siblingKeys,
     setBudgetResults(results) { budgetResults = results; },
     setOnline(value) { online = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
@@ -218,6 +228,13 @@ for (const route of ['budget', 'plan']) {
   });
 }
 
+
+test('the current month has distinct sibling identities for the summary and the purchase draft', () => {
+  const view = screen('budget');
+  view.render({ isSuccess: true, data: reader });
+  assert.ok(view.siblingKeys.some((keys) => keys.filter((key) => key.includes('2026-12-01')).length >= 2));
+  for (const keys of view.siblingKeys) assert.equal(new Set(keys).size, keys.length, keys.join(', '));
+});
 
 test('Budget withholds purchase inputs while account activity is incomplete, cached or being verified', () => {
   const view = screen('budget');

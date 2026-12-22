@@ -539,14 +539,14 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
               {month <= currentMonth ? <Button label="Open USD report" variant="ghost" onPress={() => openCurrencyReport(BUDGET_CURRENCY)} /> : null}
             </Card>
           ) : null}
-          {categories.isSuccess && ready && summary ? <BudgetSummary key={month} summary={headline} room={flex ?? null} cap={summary.cap} limits={summary.total}
+          {categories.isSuccess && ready && summary ? <BudgetSummary key={`summary:${month}`} summary={headline} room={flex ?? null} cap={summary.cap} limits={summary.total}
             allowance={dailyAllowance}
             unplannedCents={summary.unplannedCents} overCount={overCount}
             incomplete={incomplete} partialActivity={partial} cachedActivity={cachedActivity} loadingRoom={loadingRoom} capLoading={monthCap.isPending}
             capError={monthCap.isError} onCap={capAction} capTrigger={capTrigger}
             canAdd={eligibleIds.size > 0 && !changing} onAdd={addLimit} transactions={postedTransactions} starter={starter}
             future={month > currentMonth} postedThrough={month === currentMonth && !cachedActivity ? formatShortDate(today) : undefined} /> : null}
-          <BudgetPurchasePreview key={currentMonth} visible={month === currentMonth} expanded={purchaseExpanded}
+          <BudgetPurchasePreview key={`purchase:${currentMonth}`} visible={month === currentMonth} expanded={purchaseExpanded}
             categories={purchaseCategories} budget={purchaseBudget} today={today} unavailable={purchaseUnavailable}
             onExpanded={(open) => setPurchaseMonth(open ? currentMonth : null)} />
           {categories.isSuccess ? (
