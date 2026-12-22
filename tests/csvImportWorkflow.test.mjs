@@ -7,6 +7,7 @@ import * as csv from '../packages/core/src/domain/csvImport.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
+import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 
 const account = {
   id: 'manual-checking', name: 'Travel checking', currency: 'USD', type: 'depository', is_manual: true,
@@ -19,17 +20,38 @@ const statement = [
   '21/04/2026;Foreign debit;Travel card;-8,25;EUR',
 ].join('\r\n');
 
-function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }) {
-  const file = new URL('../apps/mintea/app/import/index.tsx', import.meta.url);
-  const source = readFileSync(file, 'utf8') + '\nexport { Import };';
-  const { outputText } = ts.transpileModule(source, {
+function loadRouteModule(path, modules, browser, extra = '') {
+  const file = new URL(`../apps/mintea/${path}`, import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8') + extra, {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
+  const exports = {};
+  new Function('require', 'exports', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((name) => {
+    assert.ok(Object.hasOwn(modules, name), name);
+    return modules[name];
+  }, exports, browser, (callback) => { callback(); return 0; }, () => {});
+  return exports;
+}
+
+function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web') {
   const slots = [];
   let cursor;
+  let effects;
+  let removeGuard;
+  let pending = false;
+  let queryRefresh = Promise.resolve();
   const requests = [];
   const destinations = [];
   const focus = [];
+  const departures = [];
+  const hardware = new Set();
+  const browser = new EventTarget();
+  browser.navigation = new EventTarget();
+  browser.history = { go: (distance) => depart(['history', distance]) };
+  function depart(action) {
+    assert.equal(removeGuard, null);
+    departures.push(action);
+  }
   let nextFile = { name: 'travel.csv', text: csvText };
   const opener = {};
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' }, refetch() {} };
@@ -44,8 +66,24 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     return { type, props, key };
   };
   let handlers;
+  const same = (previous, deps) => deps && previous.deps && deps.length === previous.deps.length &&
+    deps.every((value, index) => Object.is(value, previous.deps[index]));
   const react = {
-    useEffect() {},
+    useEffect(effect, deps) {
+      const index = cursor++;
+      const previous = slots[index];
+      if (previous && same(previous, deps)) return;
+      effects.push(() => {
+        previous?.cleanup?.();
+        slots[index] = { deps, cleanup: effect() };
+      });
+    },
+    useCallback(callback, deps) {
+      const index = cursor++;
+      const previous = slots[index];
+      if (!previous || !same(previous, deps)) slots[index] = { deps, callback };
+      return slots[index].callback;
+    },
     useMemo: (get) => get(),
     useState(initial) {
       const index = cursor++;
@@ -54,17 +92,48 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     },
     useRef: (current) => react.useState({ current })[0],
   };
-  const modules = {
+  const dismiss = () => depart(['dismiss']);
+  const navigation = { canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]) };
+  const common = {
     react,
     'react/jsx-runtime': { jsx: render, jsxs: render, Fragment: 'Fragment' },
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View', useWindowDimensions: () => dimensions },
-    'expo-router': { useRouter: () => ({ replace: (target) => destinations.push(target) }) },
+    'react-native': {
+      Pressable: 'Pressable', Text: 'Text', View: 'View', useWindowDimensions: () => dimensions,
+      Platform: { OS: os }, Keyboard: { dismiss() {} },
+      BackHandler: { addEventListener: (name, listener) => {
+        assert.equal(name, 'hardwareBackPress');
+        hardware.add(listener);
+        return { remove: () => hardware.delete(listener) };
+      } },
+    },
+    'expo-router': {
+      useRouter: () => ({ replace: (target) => { depart(['replace', target]); destinations.push(target); } }),
+      useNavigation: () => navigation,
+      useIsFocused: () => true,
+      useFocusEffect: (effect) => react.useEffect(effect, [effect]),
+    },
+  };
+  const draftExit = loadRouteModule('components/useDraftExit.tsx', {
+    ...common,
+    'expo-router/react-navigation': {
+      usePreventRemove: (blocked, callback) => react.useEffect(() => { removeGuard = blocked ? callback : null; }, [blocked, callback]),
+    },
+    '../lib/transactionEditorExit': { ...exitHistory, editorBrowserEntry: () => ({ href: '/import', index: 2 }) },
+    './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
+    './ui': { Button: 'Button' },
+  }, browser);
+  const { Import } = loadRouteModule('app/import/index.tsx', {
+    ...common,
     '@tanstack/react-query': {
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : queryKey[0] === 'categoryTree' ? tree : { isSuccess: true, data: accounts },
-      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useQueryClient: () => ({ invalidateQueries: () => queryRefresh }),
       useMutation: (options) => {
         handlers = options;
-        return { isPending: false, reset() {}, mutate: (request) => requests.push(request) };
+        return {
+          isPending: pending, variables: requests.at(-1),
+          reset() { pending = false; },
+          mutate(request) { pending = true; requests.push(request); },
+        };
       },
     },
     '@mintea/core': { ...csv, ...manualAccounts, accountsQuery: () => ({ queryKey: ['accounts'] }),
@@ -76,12 +145,13 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/CsvPurchaseOverlaps': { CsvPurchaseOverlaps: 'CsvPurchaseOverlaps' },
     '../../components/CsvSourceAccountPicker': { CsvSourceAccountPicker: 'CsvSourceAccountPicker', csvSourceAccountLabel: (row) => row.label },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../../components/useDraftExit': draftExit,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
       .map((name) => [name, name])),
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/csvImportChecklist': checklist,
     '../../lib/csvCategoryReview': categoryReview,
-    '../../lib/useDismiss': { useDismiss: () => () => {} },
+    '../../lib/useDismiss': { useDismiss: () => dismiss },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({
       captureOrigin: () => opener,
       request: (key, origin) => { if (origin !== undefined) assert.equal(origin, opener); focus.push(key); },
@@ -89,12 +159,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     }) },
     '../../lib/useReportingDate': { useReportingDate: (zone) => zone === 'UTC' ? '2027-01-01' : '2026-12-31' },
     '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => nextFile },
-  };
-  const exports = {};
-  new Function('require', 'exports', outputText)((name) => {
-    assert.ok(Object.hasOwn(modules, name), name);
-    return modules[name];
-  }, exports);
+  }, browser, '\nexport { Import };');
   function elements(node) {
     if (Array.isArray(node)) return node.flatMap(elements);
     return node?.props ? [node, ...elements(node.props.children)] : [];
@@ -103,23 +168,49 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     requests,
     destinations,
     focus,
+    departures,
+    get guarded() { return !!removeGuard; },
+    remove(action) {
+      if (removeGuard) removeGuard({ data: { action } });
+      else depart(['dispatch', action]);
+    },
+    escape() {
+      return browser.dispatchEvent(Object.assign(new Event('keyup', { cancelable: true }), { key: 'Escape' }));
+    },
+    back() { return [...hardware].reverse().some((listener) => listener()); },
+    browserBack() {
+      return browser.navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
+        destination: { index: 1, sameDocument: true }, navigationType: 'traverse',
+      }));
+    },
+    reload() { return browser.dispatchEvent(new Event('beforeunload', { cancelable: true })); },
+    pauseRefresh(promise) { queryRefresh = promise; },
     choose: (result) => { nextFile = result; },
     profile,
     tree,
     async complete(result) {
       await handlers.onSuccess(result, requests.at(-1));
       handlers.onSettled();
+      pending = false;
     },
     show() {
       cursor = 0;
-      const route = exports.Import();
+      effects = [];
+      const route = Import();
       const nodes = elements(typeof route.type === 'function' ? route.type(route.props) : route);
+      effects.forEach((effect) => effect());
       return {
         button: (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props,
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
-          props.options.some((option) => option.value === value)).props,
+          props.options.some((option) => option.value === value))?.props,
         section: (title) => nodes.find(({ type, props }) => type.name === 'SectionHeading' && props.title === title)?.props,
+        close: nodes.find(({ type }) => type === 'ModalHeader')?.props,
+        confirmation: nodes.find(({ type }) => type === 'LedgerActionDialog')?.props,
         accountPicker: nodes.find(({ type }) => type === 'AccountPicker')?.props,
+        sourcePicker: nodes.find(({ type }) => type === 'CsvSourceAccountPicker')?.props,
+        columnMapping: nodes.find(({ type }) => type === 'CsvColumnMapping')?.props,
+        singleAccount: nodes.find(({ type, props }) => type === 'Pressable' && props.accessibilityRole === 'checkbox' &&
+          props['aria-checked'] !== undefined)?.props,
         checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
         categories: nodes.find(({ type }) => type === 'CsvImportCategories')?.props,
         preview: nodes.find(({ type }) => type.name === 'ImportPreview')?.props,
@@ -432,4 +523,189 @@ test('split review identifies allocations without showing their metadata or writ
   await formatted.button('Choose another file').onPress();
   assert.equal(view.requests.length, 0);
   assert.doesNotMatch(view.show().text, /1 split allocation stays in the CSV/);
+});
+
+test('file and source selection stay clean until the user edits the mapping', async () => {
+  const view = workflow([account], 'Date;Description;Account;Amount;Memo\n2026-12-16;Market;Checking;-12.00;a\n2026-12-17;Fuel;Card;-18.00;b');
+  const choosing = view.show().button('Choose CSV file').onPress();
+  view.show();
+  assert.equal(view.guarded, true);
+  assert.equal(view.browserBack(), false);
+  assert.equal(view.show().confirmation, undefined);
+  await choosing;
+  const fresh = view.show();
+  assert.equal(view.guarded, false);
+  fresh.checklist.onSelect(fresh.checklist.groups[0]);
+  const selected = view.show();
+  assert.equal(view.guarded, false);
+  assert.equal(view.reload(), true);
+  selected.close.onClose();
+  assert.deepEqual(view.departures, [['dismiss']]);
+
+  let mapping = view.show().columnMapping;
+  const initialColumns = mapping.columns;
+  mapping.onChange({ ...initialColumns, description: 4 });
+  mapping = view.show().columnMapping;
+  assert.equal(mapping.columns.description, 4);
+  assert.equal(view.guarded, true);
+  mapping.onChange(initialColumns);
+  view.show();
+  assert.equal(view.guarded, false);
+});
+
+test('explicit destination, statement format and single-account confirmation are draft work', async () => {
+  for (const edit of [
+    (screen) => screen.accountPicker.onSelect(account),
+    (screen) => screen.control('mdy').onChange('mdy'),
+    (screen) => screen.control('positive-inflow').onChange('positive-inflow'),
+    (screen) => screen.control('decimal-point').onChange('decimal-point'),
+  ]) {
+    const view = workflow();
+    await view.show().button('Choose CSV file').onPress();
+    edit(view.show());
+    view.show().close.onClose();
+    assert.equal(view.show().confirmation.title, 'Discard changes?');
+    assert.deepEqual(view.departures, []);
+  }
+  const view = workflow([account], 'Date,Description,Amount\n2026-12-16,Market,-12.00');
+  await view.show().button('Choose CSV file').onPress();
+  view.show().singleAccount.onPress();
+  assert.equal(view.show().singleAccount['aria-checked'], true);
+  assert.equal(view.guarded, true);
+});
+
+async function previewExitFile(os, outcome) {
+  const view = workflow([account], statement, undefined, os);
+  await view.show().button('Choose CSV file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().control('mdy').onChange('mdy');
+  view.show().button('Preview import').onPress();
+  const rows = view.requests[0].input.rows;
+  const plan = { rows, toImport: [], duplicates: [], possibleMatches: [], pendingMatches: [], ...outcome(rows) };
+  await view.complete({ plan, imported: 0, changed: false });
+  return { view, plan };
+}
+
+test('web Escape and Back preserve a possible-match review until discard is confirmed', async () => {
+  const { view } = await previewExitFile('web', ([possible, exact]) => ({ possibleMatches: [possible], duplicates: [exact] }));
+  const reviewing = view.show();
+  assert.equal(reviewing.button('Import 1 transaction'), undefined);
+  assert.equal(view.reload(), false);
+  assert.equal(view.escape(), false);
+  const confirmation = view.show();
+  assert.equal(confirmation.confirmation.title, 'Discard changes?');
+  confirmation.button('Keep editing').onPress();
+  const kept = view.show();
+  assert.equal(kept.confirmation, undefined);
+  kept.preview.onOverride(2);
+  assert.ok(view.show().button('Import 1 transaction'));
+  assert.equal(view.browserBack(), false);
+  view.show().button('Discard changes').onPress();
+  view.show();
+  assert.equal(view.reload(), true);
+  assert.deepEqual(view.departures, [['history', -1]]);
+  assert.equal(view.requests.length, 1);
+});
+
+test('exact and pending-only previews can close without a discard prompt', async () => {
+  for (const outcome of [
+    (rows) => ({ duplicates: rows }),
+    (rows) => ({ pendingMatches: rows }),
+  ]) {
+    const { view } = await previewExitFile('web', outcome);
+    const reviewed = view.show();
+    assert.equal(view.guarded, false);
+    assert.equal(view.reload(), true);
+    reviewed.close.onClose();
+    assert.equal(view.show().confirmation, undefined);
+    assert.deepEqual(view.departures, [['dismiss']]);
+  }
+});
+
+test('an iOS swipe replays the original route removal after the discard dialog dismisses', async () => {
+  const { view } = await previewExitFile('ios', (rows) => ({ toImport: rows }));
+  view.show();
+  const swipe = { type: 'POP', target: 'root-stack' };
+  view.remove(swipe);
+  view.show().button('Discard changes').onPress();
+  const closing = view.show();
+  assert.equal(closing.confirmation.visible, false);
+  assert.equal(view.guarded, true);
+  assert.deepEqual(view.departures, []);
+  closing.confirmation.onDismiss();
+  view.show();
+  assert.deepEqual(view.departures, [['dispatch', swipe]]);
+});
+
+test('account pickers own dismissal while import work stays guarded', async () => {
+  for (const os of ['web', 'android']) {
+    const view = workflow([account], statement, undefined, os);
+    await view.show().button('Choose CSV file').onPress();
+    view.show().control('mdy').onChange('mdy');
+    view.show().button('Choose account').onPress();
+    const picking = view.show();
+    assert.equal(picking.accountPicker.visible, true);
+    assert.equal(picking.close.closeDisabled, true);
+    if (os === 'web') assert.equal(view.escape(), true, 'the route leaves Escape to the picker');
+    // The native modal receives onRequestClose instead of the route BackHandler.
+    picking.accountPicker.onClose();
+    const closed = view.show();
+    assert.equal(closed.confirmation, undefined);
+    assert.equal(closed.control('mdy').value, 'mdy');
+    assert.equal(closed.accountPicker.visible, false);
+    assert.equal(os === 'web' ? view.escape() : view.back(), os === 'android');
+    assert.equal(view.show().confirmation.title, 'Discard changes?');
+    assert.deepEqual(view.departures, []);
+  }
+
+  const multi = ['Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags',
+    '2026-12-13,Bakery,Restaurants,Checking,BAKE,,-18.56,',
+    '2026-12-14,Store,Groceries,Card,STORE,,-42.80,'].join('\n');
+  const view = workflow([account], multi);
+  await view.show().button('Choose CSV file').onPress();
+  const { checklist } = view.show();
+  checklist.onSelect(checklist.groups[0]);
+  view.show().accountPicker.onSelect(account);
+  view.show().button('Preview import').onPress();
+  const rows = view.requests[0].input.rows;
+  await view.complete({ plan: { rows, toImport: [], duplicates: [], possibleMatches: rows, pendingMatches: [] },
+    imported: 0, changed: false });
+  view.show().button('Choose another source').onPress();
+  const picking = view.show();
+  assert.ok(picking.sourcePicker);
+  assert.equal(view.escape(), true);
+  picking.sourcePicker.onClose();
+  assert.equal(view.show().confirmation, undefined);
+  assert.equal(view.guarded, true);
+  assert.deepEqual(view.departures, []);
+});
+
+test('a posting import blocks removal until its receipt appears, even if cache refresh is pending', async () => {
+  const { view, plan } = await previewExitFile('web', (rows) => ({ toImport: rows }));
+  view.show().button('Import 2 transactions').onPress();
+  const committing = view.show();
+  assert.equal(committing.close.closeDisabled, true);
+  committing.close.onClose();
+  view.remove({ type: 'POP' });
+  assert.equal(view.escape(), true);
+  assert.equal(view.browserBack(), false);
+  assert.equal(view.reload(), false);
+  assert.equal(view.show().confirmation, undefined);
+  assert.deepEqual(view.departures, []);
+
+  const refresh = Promise.withResolvers();
+  view.pauseRefresh(refresh.promise);
+  const completing = view.complete({ plan, imported: 2, changed: false });
+  const receipt = view.show();
+  assert.equal(receipt.confirmation, undefined);
+  assert.equal(view.guarded, false);
+  assert.equal(view.reload(), true);
+  receipt.button('Done').onPress();
+  receipt.button('Review account in Activity').onPress();
+  assert.deepEqual(view.departures, [
+    ['dismiss'], ['replace', { pathname: '/(tabs)/transactions', params: { accountId: account.id, review: '1' } }],
+  ]);
+  refresh.resolve();
+  await completing;
 });

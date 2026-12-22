@@ -21,6 +21,7 @@ import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
 import { CsvSourceAccountPicker, csvSourceAccountLabel } from '../../components/CsvSourceAccountPicker';
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
+import { useDraftExit } from '../../components/useDraftExit';
 import { useAuth } from '../../lib/auth';
 import { csvCategoryApproval, reviewedCsvCategories, toggleCsvCategory, type CategoryChoices } from '../../lib/csvCategoryReview';
 import { csvImportDestinationIdentity, csvImportOutcome, type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress } from '../../lib/csvImportChecklist';
@@ -272,6 +273,20 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     gcTime: 0,
   });
   const busy = choosingFile || run.isPending;
+  const columnRoles = Object.keys({ ...detected, ...columns }) as Array<keyof ColumnMapping>;
+  const mappingEdited = !!accountId || confirmedSingleAccount || !!dateOrder || !!amountSign || !!amountFormat ||
+    columnRoles.some((role) => columns[role] !== detected[role]);
+  const reviewEditable = !!plan && (plan.toImport.length > 0 || plan.possibleMatches.length > 0 ||
+    overrides.length > 0 || choices.size > 0);
+  // A confirmed commit may still be refreshing queries when its receipt appears.
+  const refreshingAfterCommit = !!done && run.variables?.approval !== undefined;
+  const exitBusy = choosingFile || pickingAccount || pickingSource || (run.isPending && !refreshingAfterCommit);
+  const exit = useDraftExit({
+    dirty: !!source && !done && (plan ? reviewEditable : mappingEdited),
+    busy: exitBusy,
+    dismiss,
+    message: 'Your CSV mapping and review choices for this import will be lost.',
+  });
 
   function recordMapping(sourceKey: string | undefined, destination: CsvImportDestination, outcome?: CsvImportOutcome) {
     if (sourceKey !== undefined) setMappings((current) => new Map(current).set(sourceKey, { destination, outcome }));
@@ -401,7 +416,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
 
   return (
     <Screen scroll maxWidth="5xl">
-      <ModalHeader title="Import transactions" onClose={dismiss} />
+      <ModalHeader title="Import transactions" onClose={exit.close} closeDisabled={exitBusy} />
       {profileUnavailable ? (
         <View className="px-4 pt-5 md:px-7">
           <ErrorNotice message="Could not verify your household for this import." onRetry={retryProfile} />
@@ -440,9 +455,9 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                 {done.outcome.skipped ? `${done.outcome.skipped.toLocaleString()} unreadable or ineligible ${done.outcome.skipped === 1 ? 'row' : 'rows'} skipped.` : ''}
               </Text> : null}
               <View className="flex-row flex-wrap gap-2">
-                <Button label="Done" onPress={dismiss} />
+                <Button label="Done" onPress={exit.close} disabled={exitBusy} />
                 {done.count > 0 ? (
-                  <Button label="Review account in Activity" variant="secondary" onPress={() => router.replace({
+                  <Button label="Review account in Activity" variant="secondary" disabled={exitBusy} onPress={() => router.replace({
                     pathname: '/(tabs)/transactions', params: { accountId: done.scope.destination.id, review: '1' },
                   })} />
                 ) : null}
@@ -724,6 +739,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       /> : null}
       {pickingSource && sourceAccounts ? <CsvSourceAccountPicker groups={sourceAccounts.groups} selected={resolvedSourceValue}
         onSelect={selectSource} onClose={() => setPickingSource(false)} /> : null}
+      {exit.confirmation}
     </Screen>
   );
 }
