@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { Link, Redirect, useFocusEffect, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
+import { Link, Redirect, useFocusEffect, useLocalSearchParams, useNavigation, useRoute, useRouter, type LinkProps } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
@@ -104,14 +104,15 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   const { assignments, limits, paid, monthlyCents } = webState?.edits ?? localSample;
   const [localEditing, edit] = useState<string | null>(null);
   const editing = isWeb ? panel.limit : localEditing;
-  const [draftValue, setDraft] = useState<string>();
-  const draft = draftValue ?? (editing ? formatBudgetAmount(limits[editing] ?? sampleLimits.find(({ category }) => category === editing)?.limit ?? 0) : '');
+  const [version, resetChart] = useState(0);
+  const revision = webState?.revision ?? version;
+  const [limitDraft, setLimitDraft] = useState<{ category: string; value: string; revision: number }>();
+  const draft = editing && limitDraft?.category === editing && limitDraft.revision === revision ? limitDraft.value
+    : editing ? formatBudgetAmount(limits[editing] ?? sampleLimits.find(({ category }) => category === editing)?.limit ?? 0) : '';
   const [transactionId, select] = useState('1');
   const [reviewFrom, setReviewFrom] = useState<PreviewPage>('overview');
   const [localNotice, setNotice] = useState('');
   const notice = isWeb ? webState?.notice?.page === page ? webState.notice.text : '' : localNotice;
-  const [version, resetChart] = useState(0);
-  const revision = webState?.revision ?? version;
   const [range, setRange] = useState<{ preset: RangePreset; revision: number }>({ preset: '6M', revision: 0 });
   const preset = range.revision === revision ? range.preset : '6M';
   const setPreset = (preset: RangePreset) => setRange({ preset, revision });
@@ -214,18 +215,26 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   const editLimit = (category: string, amount: number, trigger: unknown) => {
     if (session) return go('budget', trigger, { limit: category });
     edit(editing === category ? null : category);
-    setDraft(formatBudgetAmount(amount));
+    setLimitDraft({ category, value: formatBudgetAmount(amount), revision });
   };
   const saveLimit = (category: string) => {
     if (amount == null || invalidAmount) return;
     updateSample((current) => ({ ...current, limits: { ...current.limits, [category]: amount } }));
     returnTo('budget', `${category} limit updated to ${formatMoney(amount)}.`);
   };
-  const exit = () => {
-    if (!isSupabaseConfigured) return router.dismissTo('/');
-    if (signedIn) return router.replace('/(tabs)/dashboard');
-    router.push({ pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } });
+  const exitDemo = () => {
+    // Dismissal can replace just the top route when welcome is outside the
+    // current stack. Older demo entries must also lose this visit's edits.
+    session?.reset();
+    router.dismissTo('/');
   };
+  const discardOnExitLink: NonNullable<LinkProps['onPress']> = (event) => {
+    if (event.defaultPrevented || !('button' in event) || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const target = event.currentTarget.target;
+    if (!target || target === '_self') session?.reset();
+  };
+  const accountDestination = signedIn ? '/(tabs)/dashboard' : { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } } as const;
   const categorize = (category: string) => {
     const updated = { ...assignments, [row.id]: category };
     const remaining = budgetTotal(sampleSpending(sampleRows(updated), limits)).remainingCents;
@@ -239,6 +248,14 @@ function Preview({ signedIn }: { signedIn: boolean }) {
       : 'Your cash flow stays the same.';
     returnTo(previous, `${row.name} moved to ${category}. ${note}`);
   };
+  const primaryExit = (
+    <Pressable accessibilityRole={isSupabaseConfigured ? 'link' : 'button'} onPress={isSupabaseConfigured ? undefined : exitDemo}
+      className={`min-h-11 justify-center rounded-full bg-ink-900 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 hover:bg-ink-700 dark:bg-mint-300 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 dark:hover:bg-mint-200`}>
+      <Text className="text-sm font-semibold text-white dark:text-ink-950">
+        {!isSupabaseConfigured ? 'Exit demo' : signedIn ? 'Open app' : 'Start free'}
+      </Text>
+    </Pressable>
+  );
   const accounts = (
     <Card className="gap-5 p-5 sm:p-6">
       <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Five sample accounts</Text>
@@ -263,7 +280,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
       <View className="border-b border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900">
         <View className="w-full max-w-[1232px] flex-row flex-wrap items-center justify-between gap-2 self-center px-4 py-3 sm:px-8">
           {isSupabaseConfigured ? (
-            <Link href="/" replace asChild>
+            <Link href="/" replace asChild onPress={discardOnExitLink}>
               <Pressable accessibilityRole="link" accessibilityLabel="Mintea home"
                 className={`min-h-11 min-w-11 flex-row items-center gap-2 rounded-xl px-1 ${focus}`}>
                 {isWeb ? <MinteaMark size={34} /> : <Ionicons name="arrow-back" size={21} color={colors.text} accessible={false} />}
@@ -277,18 +294,17 @@ function Preview({ signedIn }: { signedIn: boolean }) {
               <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Reset</Text>
             </Pressable>
             {isSupabaseConfigured && !signedIn ? (
-              <Link href="/(auth)/sign-in" asChild>
+              <Link href="/(auth)/sign-in" asChild onPress={discardOnExitLink}>
                 <Pressable accessibilityRole="link" className={`min-h-11 justify-center rounded-xl px-2 ${focus}`}>
                   <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Sign in</Text>
                 </Pressable>
               </Link>
             ) : null}
-            <Pressable accessibilityRole="button" onPress={exit}
-              className={`min-h-11 justify-center rounded-full bg-ink-900 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 hover:bg-ink-700 dark:bg-mint-300 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 dark:hover:bg-mint-200`}>
-              <Text className="text-sm font-semibold text-white dark:text-ink-950">
-                {!isSupabaseConfigured ? 'Exit demo' : signedIn ? 'Open app' : 'Start free'}
-              </Text>
-            </Pressable>
+            {isSupabaseConfigured ? (
+              <Link href={accountDestination} push={!signedIn} replace={signedIn} asChild onPress={discardOnExitLink}>
+                {primaryExit}
+              </Link>
+            ) : primaryExit}
           </View>
         </View>
       </View>
@@ -442,7 +458,8 @@ function Preview({ signedIn }: { signedIn: boolean }) {
                     </Pressable>
                     {editing === item.category ? (
                       <View {...inlineEscape(() => returnTo('budget'))} className="gap-3 rounded-xl bg-ink-50 p-4 dark:bg-ink-950">
-                        <Field label={`${editing} limit (USD)`} value={draft} keyboardType="decimal-pad" onChangeText={setDraft}
+                        <Field label={`${editing} limit (USD)`} value={draft} keyboardType="decimal-pad"
+                          onChangeText={(value) => setLimitDraft({ category: item.category, value, revision })}
                           autoFocus selectTextOnFocus returnKeyType="done" submitBehavior="submit" onSubmitEditing={() => saveLimit(item.category)}
                           {...(invalidAmount ? { error: 'Enter $0 to $10,000, with up to two decimal places.' } : {})} />
                         <Button disabled={invalidAmount} label="Apply limit" onPress={() => saveLimit(item.category)} />

@@ -402,9 +402,10 @@ test('landing tour links describe actions visitors can perform in the sample', (
 
 let previewKey = 0;
 
-function webPreview(section, width = 320) {
+function webPreview(section, width = 320, { configured = true, signedIn = false } = {}) {
   const entries = [{ name: 'preview', key: `preview-${++previewKey}`, params: section ? { section } : {}, slots: [], controls: new Map() }];
   const actions = new Map();
+  const links = new Map();
   const fields = new Map();
   const summaries = new Map();
   const focused = [];
@@ -436,6 +437,11 @@ function webPreview(section, width = 320) {
       move(index + 1);
     },
     back: () => move(index - 1),
+    dismissTo(href) {
+      assert.equal(href, '/');
+      // With no previous welcome route, Expo replaces only the top entry.
+      entries[index] = { name: 'index', key: 'index', params: {}, slots: [], controls: new Map() };
+    },
     setParams,
   };
   class Control {
@@ -502,17 +508,22 @@ function webPreview(section, width = 320) {
     react, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty }, 'react-native-safe-area-context': { SafeAreaView: pass },
     'react-native': native,
     'expo-router': {
-      Link: ({ href, children }) => createElement('a', { href }, children), useFocusEffect: (effect) => onFocus.push(effect),
+      Link: ({ href, children, onPress }) => {
+        const path = typeof href === 'string' ? href : `${href.pathname}?${new URLSearchParams(href.params)}`;
+        links.set(path, onPress);
+        return createElement('a', { href: path }, children);
+      },
+      useFocusEffect: (effect) => onFocus.push(effect),
       useLocalSearchParams: () => current().params, useRouter: () => router, useRoute: current,
       useNavigation: () => ({ getState: () => ({ routes: entries.slice(0, index + 1) }), setParams }),
     },
     '@mintea/core': core,
-    '../lib/auth': { useAuth: () => ({ session: null }) }, '../lib/breakpoints': { useBreakpoint: native.useWindowDimensions },
-    '../lib/supabase': { isSupabaseConfigured: true }, '../lib/sample': sample, '../lib/useInlineFocus': inline,
+    '../lib/auth': { useAuth: () => ({ session: signedIn ? {} : null }) }, '../lib/breakpoints': { useBreakpoint: native.useWindowDimensions },
+    '../lib/supabase': { isSupabaseConfigured: configured }, '../lib/sample': sample, '../lib/useInlineFocus': inline,
     '../lib/formKeyboard': formKeyboard,
     '../lib/modalRouteFocus': modalRouteFocus,
     '../lib/samplePreviewNavigation': previewNavigation,
-    '../lib/theme': theme, '../components/BrandMark': { MinteaMark: empty }, '../components/ActivityGlyph': { ActivityGlyph: empty },
+    '../lib/theme': theme, '../components/BrandMark': { MinteaMark: empty, MinteaLockup: empty }, '../components/ActivityGlyph': { ActivityGlyph: empty },
     '../components/overview/Activity': { Activity: empty, ComingUp: empty }, '../components/overview/TrendPanel': { TrendPanel: empty },
     '../components/overview/MonthlyCards': {
       BudgetSnapshot: (props) => { summaries.set('budget', props); return null; },
@@ -524,8 +535,12 @@ function webPreview(section, width = 320) {
   return {
     actions, fields, focused, summaries, control,
     active: () => document.activeElement,
+    routeName: () => current().name,
     params: () => current().params,
     back: () => move(index - 1), forward: () => move(index + 1),
+    pressLink(href, options = {}) {
+      links.get(href)({ button: 0, currentTarget: { target: '' }, ...options });
+    },
     press(label, input = 'keyboard') {
       const target = control(label);
       if (input === 'keyboard') document.activeElement = target;
@@ -536,6 +551,7 @@ function webPreview(section, width = 320) {
     render() {
       slot = 0;
       actions.clear();
+      links.clear();
       fields.clear();
       summaries.clear();
       keyboard = undefined;
@@ -658,6 +674,63 @@ test('demo Back and Forward restore the panel and retain committed edits only', 
   assert.equal(screen.focused.at(-1), 'Review unplanned purchase');
   screen.forward();
   assert.match(screen.render(), /<h1>Review a transaction<\/h1>.*Cove Market/);
+});
+
+test('Exit demo discards offline edits even when browser history retains older preview routes', () => {
+  const screen = webPreview('overview', 320, { configured: false });
+  screen.render();
+  screen.press('Check bills');
+  screen.render();
+  screen.press('Paid, Radio Wave');
+  assert.match(screen.render(), /\$1,920\.99/);
+  screen.back();
+  screen.render();
+  screen.forward();
+  screen.render();
+  assert.equal(screen.actions.get('Paid, Radio Wave').accessibilityState.checked, true);
+
+  screen.press('Exit demo');
+  assert.equal(screen.routeName(), 'index');
+  screen.back();
+  assert.match(screen.render(), /<h1>Overview<\/h1>/);
+  screen.press('Check bills');
+  assert.match(screen.render(), /\$1,935\.98/);
+  assert.equal(screen.actions.get('Paid, Radio Wave').accessibilityState.checked, false);
+});
+
+test('a retained budget editor cannot restore an unsaved amount after explicitly leaving the demo', () => {
+  const screen = webPreview('budget', 320, { configured: false });
+  screen.render();
+  screen.press('Edit Groceries limit');
+  screen.render();
+  screen.fields.get('Groceries limit (USD)').onChangeText('777');
+  screen.render();
+  screen.press('Review unplanned purchase');
+  screen.render();
+  screen.press('Exit demo');
+  screen.back();
+  screen.render();
+  assert.equal(screen.fields.get('Groceries limit (USD)').value, '550.00');
+});
+
+test('configured exit links discard the demo only when followed in the same tab', () => {
+  for (const [href, signedIn] of [
+    ['/', false], ['/(auth)/sign-in', false], ['/(auth)/sign-in?mode=sign-up', false], ['/(tabs)/dashboard', true],
+  ]) {
+    const screen = webPreview('goal', 320, { signedIn });
+    screen.render();
+    screen.press('$800');
+    assert.match(screen.render(), /2 months/);
+    for (const options of [
+      { metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 },
+      { currentTarget: { target: '_blank' } }, { defaultPrevented: true },
+    ]) {
+      screen.pressLink(href, options);
+      assert.match(screen.render(), /2 months/);
+    }
+    screen.pressLink(href);
+    assert.match(screen.render(), /4 months/);
+  }
 });
 
 test('demo Back focuses the pointer opener even when the browser leaves focus elsewhere', () => {
