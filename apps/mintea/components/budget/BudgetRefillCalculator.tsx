@@ -5,7 +5,7 @@ import {
   planIrregularBudgetRefill, type BudgetIrregularTargetRow, type IrregularBudgetFundingCheck,
 } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field } from '../ui';
 import { BudgetDialog } from './BudgetDialog';
 
@@ -50,7 +50,7 @@ export function BudgetRefillCalculator({
     if (!visible) setReview(null);
   }, [visible]);
 
-  const readCents = (value: string) => parseBudgetAmount(decimalKeyboardAmount(value, Platform.OS) ?? '');
+  const readCents = (value: string) => parseBudgetAmount(decimalFormAmount(value) ?? '');
   const heldCents = readCents(held);
   const availableCents = available.trim() ? readCents(available) : 0;
   const limitCents = limit.trim() ? readCents(limit) : null;

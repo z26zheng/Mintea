@@ -26,7 +26,7 @@ test('account type rows stay balanced on desktop, phone and larger type', () => 
 test('accepts phone decimal commas and preserves whole-amount grouping', () => {
   for (const [input, cents] of [[' 12,5 ', 1250], ['12,34', 1234], [',25', 25], ['1,234', 123400],
     ['1,234.50', 123450], ['0', 0], ['0,00', 0], ['−0,01', -1], ['-2,50', -250], ['−1,234.56', -123456]]) {
-    assert.equal(parseManualAccountAmount(normalizeOpeningBalance(input)), cents);
+    assert.equal(parseManualAccountAmount(normalizeOpeningBalance(input, 'en-US')), cents);
   }
 });
 
@@ -61,19 +61,16 @@ test('a blank, unsafe or unfinished amount still protects an unsaved account dra
   assert.deepEqual(review('   ', '-20,25'), { dirty: true, invalidName: true, invalidBalance: false, changes: {} });
 });
 
-test('native balances reject ambiguous grouping and preserve decimal-keyboard cents', () => {
-  const parse = (value, platform, locale) => parseManualAccountAmount(normalizeOpeningBalance(value, platform, locale));
-  for (const platform of ['ios', 'android']) {
-    assert.equal(parse('1,234', platform, 'fr-FR'), null);
-    assert.equal(parse('−1,23', platform, 'fr-FR'), -123);
-    assert.equal(parse('12,', platform, 'fr-FR'), 1200);
-    assert.equal(parse('90071992547409,91', platform, 'fr-FR'), Number.MAX_SAFE_INTEGER);
-    assert.equal(parse('90071992547409,92', platform, 'fr-FR'), null);
-    assert.equal(parse('1,234', platform, 'en-US'), 123400);
-  }
-  assert.equal(parse('1,234', 'web', 'fr-FR'), 123400);
+test('manual balances reject ambiguous grouping and preserve decimal-keyboard cents', () => {
+  const parse = (value, locale) => parseManualAccountAmount(normalizeOpeningBalance(value, locale));
+  assert.equal(parse('1,234', 'fr-FR'), null);
+  assert.equal(parse('−1,23', 'fr-FR'), -123);
+  assert.equal(parse('12,', 'fr-FR'), 1200);
+  assert.equal(parse('90071992547409,91', 'fr-FR'), Number.MAX_SAFE_INTEGER);
+  assert.equal(parse('90071992547409,92', 'fr-FR'), null);
+  assert.equal(parse('1,234', 'en-US'), 123400);
   assert.deepEqual(reviewAccountEdits({ name: 'Bayside', balance: '10.00' }, 'Bay',
-    normalizeOpeningBalance('1,234', 'ios', 'fr-FR')), {
+    normalizeOpeningBalance('1,234', 'fr-FR')), {
     dirty: true, invalidName: false, invalidBalance: true, changes: { name: 'Bay' },
   });
 });
@@ -321,14 +318,14 @@ test('the reviewed visibility and signed balance survive errors and a successful
 
 
 test('credit limit drafts distinguish clearing from zero, a malformed decimal, or unchanged formatting', () => {
-  const review = (original, value, platform = 'web') =>
-    reviewManualCardLimit(original, value, normalizeOpeningBalance(value, platform, 'fr-FR'));
+  const review = (original, value) =>
+    reviewManualCardLimit(original, value, normalizeOpeningBalance(value, 'fr-FR'));
   assert.deepEqual(review(null, '  '), { dirty: false, invalid: false, limitCents: undefined });
   assert.deepEqual(review(1500, ''), { dirty: true, invalid: false, limitCents: null });
   assert.deepEqual(review(1500, '15.0'), { dirty: false, invalid: false, limitCents: undefined });
-  assert.deepEqual(review(null, '15,01', 'ios'), { dirty: true, invalid: false, limitCents: 1501 });
+  assert.deepEqual(review(null, '15,01'), { dirty: true, invalid: false, limitCents: 1501 });
   for (const value of ['0', '-0.01', '1,234', '.', '90071992547409.92']) {
-    assert.deepEqual(review(1500, value, 'ios'), { dirty: true, invalid: true, limitCents: undefined });
+    assert.deepEqual(review(1500, value), { dirty: true, invalid: true, limitCents: undefined });
   }
   assert.equal(review(null, '90071992547409.91').limitCents, Number.MAX_SAFE_INTEGER);
 });

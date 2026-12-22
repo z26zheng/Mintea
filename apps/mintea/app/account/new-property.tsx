@@ -91,10 +91,10 @@ function NewProperty() {
   const bathCount = parsePropertyMeasurement(bathrooms);
   const sqft = parsePropertyMeasurement(squareFootage, true);
   const measurementsValid = bedCount !== null && bathCount !== null && sqft !== null;
-  const typedValue = parseManualAccountAmount(normalizeOpeningBalance(value, Platform.OS));
+  const typedValue = parseManualAccountAmount(normalizeOpeningBalance(value));
   const useEstimate = estimate !== null && value.trim() === '';
   const marketValue = useEstimate ? estimate.priceCents : typedValue;
-  const purchaseCents = parseManualAccountAmount(normalizeOpeningBalance(purchasePrice, Platform.OS));
+  const purchaseCents = parseManualAccountAmount(normalizeOpeningBalance(purchasePrice));
   const purchasePriceValid = !purchasePrice.trim() || (purchaseCents !== null && purchaseCents >= 0);
   const purchaseDateValid = !purchaseDate || (isValidIsoDate(purchaseDate) && purchaseDate >= '1900-01-01' && purchaseDate <= today);
   const canSave = Boolean(name.trim()) && addressValid && marketValue !== null && marketValue > 0

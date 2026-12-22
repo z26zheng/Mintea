@@ -2,7 +2,7 @@ import { useId, useRef, useState, type ComponentProps, type Ref } from 'react';
 import { Keyboard, Platform, Pressable, Text, View, useWindowDimensions, type TextInput } from 'react-native';
 import { formatMoney, isPlanningAmount, parseBudgetAmount, previewBudgetPurchase } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { useTheme } from '../../lib/theme';
 import { Button, Card, DecorativeIcon, ErrorNotice, Field } from '../ui';
@@ -85,7 +85,7 @@ export function BudgetTools({
   const contentId = useId();
   const chooserId = useId();
   const category = categories.find(({ id }) => id === categoryId);
-  const cents = parseBudgetAmount(decimalKeyboardAmount(amount, Platform.OS) ?? '');
+  const cents = parseBudgetAmount(decimalFormAmount(amount) ?? '');
   const validAmount = cents !== null && cents > 0;
   const result = budget && visible && expanded && submitted && !choosing && category && validAmount
     ? previewBudgetPurchase(budget, today, category.id, cents) : null;

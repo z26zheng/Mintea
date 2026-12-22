@@ -106,7 +106,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   const snapshots = history.data ?? [];
   const { from, to } = useLocalSearchParams<{ from?: string; to?: string }>();
   const current = account.current_balance_cents * direction;
-  const entered = editor ? parseManualAccountAmount(normalizeOpeningBalance(editor.amount, Platform.OS)) : null;
+  const entered = editor ? parseManualAccountAmount(normalizeOpeningBalance(editor.amount)) : null;
   const unchanged = !!editor?.original && entered === editor.original.balanceCents * direction;
   const sameDate = editor && !editor.original ? snapshots.find((row) => row.date === editor.date) : undefined;
   const unchangedNew = !!sameDate && entered === sameDate.balanceCents * direction;

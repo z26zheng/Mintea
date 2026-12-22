@@ -15,7 +15,7 @@ import {
 } from '@mintea/core';
 
 import { SceneModal } from '../SceneModal';
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { DateInput } from '../DateInput';
 import { Button, Field, IconButton } from '../ui';
 import { holdingInputMicros } from './holdingInputs';
@@ -75,7 +75,7 @@ export function HoldingEditor({
   const amountsEditable = !!account && !currencyChanged && !busy;
   const quantityMicros = holdingInputMicros(quantity);
   const priceMicros = holdingInputMicros(price);
-  const basisCents = basis.trim() ? parseBudgetAmount(decimalKeyboardAmount(basis, Platform.OS) ?? '') : null;
+  const basisCents = basis.trim() ? parseBudgetAmount(decimalFormAmount(basis) ?? '') : null;
   const priceDate = asOf.trim();
   const dateOk = isValidIsoDate(priceDate) && priceDate >= '0001-01-01' && priceDate <= today;
   let estimate: number | null = null;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   allocateSplitCents, canCalculateReceiptItems, categoryTreeQuery, parseSplitHundredths, queryKeys,
@@ -7,7 +7,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../lib/auth';
-import { decimalKeyboardAmount } from '../lib/formKeyboard';
+import { decimalFormAmount } from '../lib/formKeyboard';
 import { CategoryPicker } from './CategoryPicker';
 import { ReceiptItemCalculator } from './ReceiptItemCalculator';
 import type { PastedReceiptItem } from './ReceiptPasteReview';
@@ -200,7 +200,7 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
   }
 
   const values = draft?.map((part) => {
-    const value = decimalKeyboardAmount(part[mode], Platform.OS);
+    const value = decimalFormAmount(part[mode]);
     return value === null ? null : parseSplitHundredths(value);
   }) ?? [];
   const validValues = values.filter((value): value is number => value !== null);

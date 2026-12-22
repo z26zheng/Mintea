@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   disablePropertyAutoValuation,
@@ -63,7 +63,7 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
   });
 
   const editing = edit !== null || showConsent;
-  const parsed = edit ? parseManualAccountAmount(normalizeOpeningBalance(edit.amount, Platform.OS)) : null;
+  const parsed = edit ? parseManualAccountAmount(normalizeOpeningBalance(edit.amount)) : null;
   const dirty = Boolean(edit && edit.amount !== edit.original && (parsed === null || parsed !== parseManualAccountAmount(edit.original)));
   useEffect(() => {
     onState({ editing, dirty, busy: change.isPending });

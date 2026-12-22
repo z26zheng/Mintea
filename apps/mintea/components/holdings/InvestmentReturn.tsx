@@ -12,7 +12,7 @@ import {
 } from '@mintea/core';
 
 import { SceneModal } from '../SceneModal';
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
 import { DateInput } from '../DateInput';
 import { Button, ErrorNotice, Field, IconButton, Money, SegmentedControl, Skeleton } from '../ui';
@@ -300,7 +300,7 @@ export function InvestmentReturn({ client, viewer, account, today, visible, clos
   const latest = selectable[0];
   const date = draft?.date.trim() ?? '';
   const validDate = isValidIsoDate(date) && date >= '0001-01-01' && date <= today;
-  const cents = draft ? parseBudgetAmount(decimalKeyboardAmount(draft.amount, Platform.OS) ?? '') : null;
+  const cents = draft ? parseBudgetAmount(decimalFormAmount(draft.amount) ?? '') : null;
   const duplicate = draft && data?.flows.some((row) => row.id !== draft.existing?.id && row.flow_date === date && row.direction === draft.direction);
 
   function confirm(timing: boolean) {

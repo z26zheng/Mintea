@@ -25,7 +25,7 @@ import { RequireAuth } from '../../components/RequireAuth';
 import { useDismiss } from '../../lib/useDismiss';
 import { editorBrowserEntry, guardEditorHistory, transactionEditorExit } from '../../lib/transactionEditorExit';
 import { useReportingDate } from '../../lib/useReportingDate';
-import { decimalKeyboardAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
+import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { CategoryPicker } from '../../components/CategoryPicker';
 import { TagPicker } from '../../components/TagPicker';
 import { TagList } from '../../components/TagChip';
@@ -83,7 +83,7 @@ function reviewDraft({ baseline, draft }: EditorForm, newTags: TagRow[]) {
   const { transaction: current, context: original } = baseline;
   const lockedAmount = Boolean(current.has_splits || current.parent_id || (current.transfer_pair_id && !original.counterpart_updated_at));
   const lockedDate = Boolean(current.parent_id || (current.transfer_pair_id && !original.counterpart_updated_at));
-  const keyboardAmount = decimalKeyboardAmount(draft.amount, Platform.OS);
+  const keyboardAmount = decimalFormAmount(draft.amount);
   const amountInput = keyboardAmount === null ? null : parseManualAccountAmount(keyboardAmount);
   const amountValid = lockedAmount || (amountInput !== null && amountInput >= 0 && (!original.manually_recorded_pair || amountInput > 0))
     || (!Number.isSafeInteger(current.amount_cents) && draft.amount === '');

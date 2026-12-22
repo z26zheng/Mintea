@@ -25,19 +25,17 @@ export function decimalFormAmount(value: string, locale?: string): string | null
   if (!value.includes(',')) return value;
   const trimmed = value.trim();
   if (/^-?\$?\d*,\d{0,2}$/.test(trimmed)) return trimmed.replace(',', '.');
+  // A leading zero cannot introduce a thousands group. Reject 0,005
+  // rather than having the downstream parser treat it as five whole units.
+  if (/^[+($\s-]*0\d*,/.test(trimmed)) return null;
   // In a comma-decimal locale, "1,234" has too many places for money.
   // Never turn that into a much larger amount, even when parts are unavailable.
   return usesDecimalComma(locale) ? null : value;
 }
 
-/** Keep the existing web syntax in forms that only localize native keyboard input. */
-export function decimalKeyboardAmount(value: string, platform: string, locale?: string): string | null {
-  return platform === 'web' ? value : decimalFormAmount(value, locale);
-}
-
 /** Fractional units and per-unit prices support up to six places. */
-export function decimalKeyboardUnits(value: string, platform: string, locale?: string): string | null {
-  if (platform === 'web' || !value.includes(',')) return value;
+export function decimalFormUnits(value: string, locale?: string): string | null {
+  if (!value.includes(',')) return value;
   const trimmed = value.trim();
   const commaLocale = usesDecimalComma(locale);
   if (/^\d*,\d{0,6}$/.test(trimmed)) {

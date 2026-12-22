@@ -10,7 +10,7 @@ import {
   type IrregularBudgetFundingCheck, type IrregularBudgetFundingWrite, type MinteaClient,
 } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
@@ -161,7 +161,7 @@ export function BudgetIrregularFunding({ client, target, today, userId, history,
       ]);
     },
   });
-  const balance = parseBudgetAmount(decimalKeyboardAmount(amount, Platform.OS) ?? '');
+  const balance = parseBudgetAmount(decimalFormAmount(amount) ?? '');
   const amountError = balance === null ? 'Enter a USD balance in whole cents. Use 0 if nothing is set aside.'
     : kind === 'correction' && latest?.balance_cents === balance ? 'Enter a different balance to correct this check.' : undefined;
   // Bind the draft when editing starts. A refetch before Review must not silently

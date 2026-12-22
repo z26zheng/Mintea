@@ -45,7 +45,7 @@ import {
 import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { stageBudgetPurchase } from '../../lib/budgetPurchaseHandoff';
-import { decimalKeyboardAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
+import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, useRequireHouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
 import { useTheme } from '../../lib/theme';
 import { reportingProfileRefresh, useReportingDate } from '../../lib/useReportingDate';
@@ -386,7 +386,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
 
   function submitPlan() {
     if (!editor || !profile.data || changing) return;
-    const plannedCents = parseBudgetAmount(decimalKeyboardAmount(editor.draft, Platform.OS) ?? '');
+    const plannedCents = parseBudgetAmount(decimalFormAmount(editor.draft) ?? '');
     if (plannedCents === null) {
       setEditor({ ...editor, error: 'Enter a dollar amount with up to two decimal places.' });
       limitInput.current?.focus();

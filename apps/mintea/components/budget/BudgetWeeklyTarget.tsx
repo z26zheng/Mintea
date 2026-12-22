@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   formatMoney, parseBudgetAmount, queryKeys, type MinteaClient,
 } from '@mintea/core';
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field, Money } from '../ui';
 import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
@@ -35,7 +35,7 @@ export function BudgetWeeklyTarget({ client, householdId, viewerId, month, weekS
   const submitting = useRef(false);
   const requireCalendar = useRequireHouseholdCalendar();
   const queryClient = useQueryClient();
-  const weekly = parseBudgetAmount(decimalKeyboardAmount(draft, Platform.OS) ?? '');
+  const weekly = parseBudgetAmount(decimalFormAmount(draft) ?? '');
   const reviewed = approved?.preview ?? null;
   const unchanged = reviewed !== null && reviewed.proposal.capCents === reviewed.capCents;
   const refreshPlan = () => Promise.all([

@@ -17,7 +17,7 @@ import { cardStatementFundingAccounts, isCardStatementPlan } from '../packages/c
 import { isManualAccountCurrency, manualAccountAmountInput } from '../packages/core/src/domain/manualAccounts.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFunding.ts';
-import { decimalKeyboardAmount } from '../apps/mintea/lib/formKeyboard.ts';
+import { decimalFormAmount } from '../apps/mintea/lib/formKeyboard.ts';
 import { movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { budgetFundingLabel } from '../apps/mintea/components/budget/budgetFundingLabel.ts';
 import { compareCompletedPayoffs } from '../apps/mintea/components/planning/debtComparison.ts';
@@ -30,7 +30,7 @@ const empty = () => null;
 
 const budgetComponents = '../apps/mintea/components/budget/';
 const planningComponents = '../apps/mintea/components/planning/';
-const frenchKeyboard = { decimalKeyboardAmount: (value, platform) => decimalKeyboardAmount(value, platform, 'fr-FR') };
+const frenchKeyboard = { decimalFormAmount: (value) => decimalFormAmount(value, 'fr-FR') };
 
 function loadView(fileName, directory, resolve, requestFrame, cancelFrame) {
   const source = readFileSync(new URL(directory + fileName, import.meta.url), 'utf8');
@@ -89,7 +89,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
       useWindowDimensions: () => ({ width: 1280, fontScale: 1 }) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { formatMoney, parseBudgetAmount },
-    '../../lib/formKeyboard': { decimalKeyboardAmount },
+    '../../lib/formKeyboard': { decimalFormAmount },
     '../../lib/householdCalendar': {
       useHouseholdCalendar: () => null,
       useHouseholdCalendarReady: () => true,
@@ -625,7 +625,7 @@ test('retrying a removed Family contribution shows the removal and keeps the goa
   assert.equal(closed, false);
 });
 
-test('native bill amount entry preserves a comma draft and rejects extra precision before saving', () => {
+test('web and native bill amount entry preserves a comma draft and rejects extra precision before saving', () => {
   const saves = [];
   function viewFor(platform) {
     let view;
@@ -666,8 +666,10 @@ test('native bill amount entry preserves a comma draft and rejects extra precisi
 
   const web = viewFor('web');
   change(web, '1,234');
+  assert.deepEqual(saves, [1234]);
+  assert.match(web.fields.get('Expected amount').error, /up to two decimals/);
   change(web, '12,34');
-  assert.deepEqual(saves, [1234, 123400]);
+  assert.deepEqual(saves, [1234, 1234]);
 });
 
 test('native monthly cap rejects ambiguous precision and saves the corrected cents', () => {
@@ -693,7 +695,7 @@ test('native monthly cap rejects ambiguous precision and saves the corrected cen
   assert.deepEqual(writes, [1234]);
 });
 
-test('native planning entry accepts signed and unsigned comma decimals without misreading three places', () => {
+test('web and native planning entry accepts signed and unsigned comma decimals without misreading three places', () => {
   function parser(platform) {
     const stubs = {
       'react-native': { Platform: { OS: platform } },
@@ -703,7 +705,7 @@ test('native planning entry accepts signed and unsigned comma decimals without m
     };
     return loadView('fields.tsx', '../apps/mintea/components/planning/', (name) => stubs[name] ?? require(name)).readPlanMoney;
   }
-  for (const platform of ['ios', 'android']) {
+  for (const platform of ['ios', 'android', 'web']) {
     const read = parser(platform);
     assert.equal(read('12,34'), 1234);
     assert.equal(read('− ,5', true), -50);
@@ -712,8 +714,6 @@ test('native planning entry accepts signed and unsigned comma decimals without m
     assert.equal(read('-1,234', true), null);
     assert.equal(read(''), null);
   }
-  assert.equal(parser('web')('1,234'), 123400);
-  assert.equal(parser('web')('12,34'), null);
 });
 
 test('native statement review never turns an invalid planned payment into a blank full-balance plan', async () => {

@@ -77,7 +77,7 @@ function NewAccount() {
   const nameInput = useRef<TextInput>(null);
   const balanceInput = useRef<TextInput>(null);
   const visibilityChoice = useRef<View>(null);
-  const magnitude = parseManualAccountAmount(normalizeOpeningBalance(balance, Platform.OS));
+  const magnitude = parseManualAccountAmount(normalizeOpeningBalance(balance));
   const balanceValid = magnitude !== null && magnitude >= 0;
   const enteredCents = balanceValid && magnitude ? (direction === 'reverse' ? -magnitude : magnitude) : 0;
   const contribution = manualAccountContribution(enteredCents, kind.isAsset);

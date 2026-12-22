@@ -3,7 +3,7 @@ import { Keyboard, Platform, Text, View, type TextInput } from 'react-native';
 import { formatBudgetAmount, formatFullDate, formatMoney, formatShortDate, parseBudgetAmount,
   summarizeForecastShortfall, type ForecastCushion, type ForecastDay } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { Button, ErrorNotice, Field, Money } from '../ui';
 
@@ -115,7 +115,7 @@ export function ForecastShortfallReview({ result, beforeCushion, cushion, cushio
   function apply() {
     if (!draft) return;
     const amount = draft.amount.trim();
-    const cents = /^[\d,.]+$/.test(amount) ? parseBudgetAmount(decimalKeyboardAmount(amount, Platform.OS) ?? '') : null;
+    const cents = /^[\d,.]+$/.test(amount) ? parseBudgetAmount(decimalFormAmount(amount) ?? '') : null;
     const value = cents && { date: draft.date, amountCents: cents };
     const error = !value ? 'Enter an amount above zero with up to two decimal places.'
       : onCushion(value) ? undefined : cushionRangeError;

@@ -12,7 +12,7 @@ import {
   type MinteaClient,
 } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field } from '../ui';
 import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
@@ -34,7 +34,7 @@ export function BudgetCapEditor({
   const [showError, setShowError] = useState(false);
   const input = useRef<TextInput>(null);
   const inputId = useId();
-  const capCents = parseBudgetAmount(decimalKeyboardAmount(draft, Platform.OS) ?? '');
+  const capCents = parseBudgetAmount(decimalFormAmount(draft) ?? '');
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.budgetMonthCap(householdId, month) });
   const save = useMutation({
     mutationFn: (cents: number) => {

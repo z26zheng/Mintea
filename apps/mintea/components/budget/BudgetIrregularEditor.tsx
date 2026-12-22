@@ -24,7 +24,7 @@ import {
   type MinteaClient,
 } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field } from '../ui';
 import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
@@ -80,8 +80,8 @@ export function BudgetIrregularEditor({
   const openingInput = useRef<TextInput>(null);
   const startInput = useRef<TextInput>(null);
   const dueInput = useRef<TextInput>(null);
-  const targetCents = parseBudgetAmount(decimalKeyboardAmount(amount, Platform.OS) ?? '');
-  const openingCents = opening.trim() ? parseBudgetAmount(decimalKeyboardAmount(opening, Platform.OS) ?? '') : 0;
+  const targetCents = parseBudgetAmount(decimalFormAmount(amount) ?? '');
+  const openingCents = opening.trim() ? parseBudgetAmount(decimalFormAmount(opening) ?? '') : 0;
   const expenseError = targetCents === null || targetCents <= 0 ? 'Enter an expense amount above zero.' : undefined;
   const openingError = openingCents === null ? 'Enter an amount with up to two decimal places.'
     : targetCents !== null && openingCents > targetCents ? 'Enter no more than the expense total.' : undefined;

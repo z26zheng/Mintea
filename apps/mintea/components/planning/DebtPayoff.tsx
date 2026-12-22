@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import {
   MAX_DEBT_APR_BASIS_POINTS,
   estimateDebtPayoff,
@@ -19,7 +19,7 @@ import {
   type PortfolioDebtForecastPlan,
 } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Button, Card, Field, IconBadge, Money, SegmentedControl } from '../ui';
 import { DebtForecastEditor } from './DebtForecastEditor';
 import { DebtPortfolioPlanner } from './DebtPortfolioPlanner';
@@ -84,7 +84,7 @@ function SingleDebtPayoff({ today, active, onForecast }: {
   const currency = reportCurrencyCode(selected?.currency) ?? 'USD';
   const unavailable = accountId !== null && !selected;
   const balance = unavailable ? null : readPlanMoney(form.balance);
-  const apr = parseBudgetAmount(decimalKeyboardAmount(form.apr, Platform.OS) ?? '');
+  const apr = parseBudgetAmount(decimalFormAmount(form.apr) ?? '');
   const minimum = readPlanMoney(form.minimum);
   const extra = readPlanMoney(form.extra || '0');
   const payment = minimum !== null && extra !== null ? minimum + extra : null;

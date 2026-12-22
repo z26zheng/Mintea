@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { Switch } from './Switch';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -16,7 +16,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../lib/auth';
-import { decimalKeyboardAmount } from '../lib/formKeyboard';
+import { decimalFormAmount } from '../lib/formKeyboard';
 import { useTheme } from '../lib/theme';
 import { Button, Card, ErrorNotice, Field, Skeleton } from './ui';
 
@@ -123,8 +123,8 @@ function ThresholdFields({
   const { low, large } = draft ?? saved;
   const stale = Boolean(draft && (draft.rule?.low_balance_cents !== rule?.low_balance_cents ||
     draft.rule?.large_transaction_cents !== rule?.large_transaction_cents));
-  const lowCents = account.is_asset && low.trim() ? parseBudgetAmount(decimalKeyboardAmount(low, Platform.OS) ?? '') : null;
-  const largeCents = large.trim() ? parseBudgetAmount(decimalKeyboardAmount(large, Platform.OS) ?? '') : null;
+  const lowCents = account.is_asset && low.trim() ? parseBudgetAmount(decimalFormAmount(low) ?? '') : null;
+  const largeCents = large.trim() ? parseBudgetAmount(decimalFormAmount(large) ?? '') : null;
   const lowError = account.is_asset && Boolean(low.trim()) && (lowCents === null || lowCents > MAX_THRESHOLD_CENTS);
   const largeError = Boolean(large.trim()) && (largeCents === null || largeCents === 0 || largeCents > MAX_THRESHOLD_CENTS);
   const changed = lowCents !== (rule?.low_balance_cents ?? null) || largeCents !== (rule?.large_transaction_cents ?? null);

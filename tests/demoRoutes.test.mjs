@@ -9,6 +9,7 @@ import ts from 'typescript';
 import { createAccountFormReceipt } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
+import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
@@ -323,6 +324,7 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
     '../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
     '../lib/supabase': { isSupabaseConfigured: false },
     '../lib/sample': sample,
+    '../lib/formKeyboard': formKeyboard,
     '../lib/samplePreviewNavigation': previewNavigation,
     '../lib/useInlineFocus': { inlineEscape: () => ({}) },
     '../components/BrandMark': { MinteaLockup: empty },
@@ -445,6 +447,7 @@ function webPreview(section, width = 320) {
     '@mintea/core': { ...budget, ...dates, ...money, ...planning },
     '../lib/auth': { useAuth: () => ({ session: null }) }, '../lib/breakpoints': { useBreakpoint: () => ({ width }) },
     '../lib/supabase': { isSupabaseConfigured: true }, '../lib/sample': sample, '../lib/useInlineFocus': inline,
+    '../lib/formKeyboard': formKeyboard,
     '../lib/samplePreviewNavigation': previewNavigation,
     '../lib/theme': theme, '../components/BrandMark': { MinteaMark: empty }, '../components/ActivityGlyph': { ActivityGlyph: empty },
     '../components/overview/Activity': { Activity: empty, ComingUp: empty }, '../components/overview/TrendPanel': { TrendPanel: empty },

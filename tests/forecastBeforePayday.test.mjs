@@ -9,7 +9,7 @@ import ts from 'typescript';
 import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { formatBudgetAmount, parseBudgetAmount } from '../packages/core/src/domain/budget.ts';
 import { forecastLimitations } from '../apps/mintea/components/planning/forecastScope.ts';
-import { decimalKeyboardAmount } from '../apps/mintea/lib/formKeyboard.ts';
+import { decimalFormAmount } from '../apps/mintea/lib/formKeyboard.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { buildGroupTypeByCategoryId, monthlyTrend } from '../packages/core/src/domain/reports.ts';
@@ -24,7 +24,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 const { projectDailyCash, summarizeForecastShortfall } = await import(forecastModel);
 hooks.deregister();
 const defaults = {
-  '../../lib/formKeyboard': { decimalKeyboardAmount },
+  '../../lib/formKeyboard': { decimalFormAmount },
   '../../lib/useInlineFocus': { inlineEscape: () => ({}), useInlineFocus: () => ({ request() {}, target() {} }) },
 };
 
@@ -218,7 +218,7 @@ test('a CAD cushion can be applied, edited, canceled and removed without changin
       View: ({ children, onEscape }) => { if (onEscape) escape = onEscape; return createElement('div', {}, children); },
       Text: ({ children }) => createElement('span', {}, children),
     },
-    '../../lib/formKeyboard': { decimalKeyboardAmount: (value, platform) => decimalKeyboardAmount(value, platform, 'fr-FR') },
+    '../../lib/formKeyboard': { decimalFormAmount: (value) => decimalFormAmount(value, 'fr-FR') },
     '../../lib/useInlineFocus': {
       inlineEscape: (close) => ({ onEscape: close }),
       useInlineFocus: () => ({ request: (key) => focus.push(key), target: () => undefined }),

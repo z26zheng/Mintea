@@ -93,8 +93,8 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
   const startValid = isStatementDate(draft.start);
   const endValid = isStatementDate(draft.end);
   const reversed = startValid && endValid && draft.start > draft.end;
-  const openingCents = parseManualAccountAmount(normalizeOpeningBalance(draft.opening, Platform.OS));
-  const endingCents = parseManualAccountAmount(normalizeOpeningBalance(draft.ending, Platform.OS));
+  const openingCents = parseManualAccountAmount(normalizeOpeningBalance(draft.opening));
+  const endingCents = parseManualAccountAmount(normalizeOpeningBalance(draft.ending));
 
   useEffect(() => {
     if (!focused || !today || !nextFocus.current || (request && !current)) return;

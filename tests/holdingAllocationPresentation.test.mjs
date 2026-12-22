@@ -37,8 +37,8 @@ function screen(file, component, platform = 'web', locale = 'en-US', query = {})
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/choiceKeyboard': { moveInlineRadio() {} },
     '../../lib/formKeyboard': {
-      decimalKeyboardAmount: (value, device) => keyboard.decimalKeyboardAmount(value, device, locale),
-      decimalKeyboardUnits: (value, device) => keyboard.decimalKeyboardUnits(value, device, locale),
+      decimalFormAmount: (value) => keyboard.decimalFormAmount(value, locale),
+      decimalFormUnits: (value) => keyboard.decimalFormUnits(value, locale),
     },
     '../DateInput': { DateInput: 'DateInput' },
     '../SceneModal': { SceneModal: 'SceneModal' },
@@ -231,28 +231,30 @@ test('the planner requires a complete target mix and asks for comparison again w
   assert.equal(render(refreshed).find('AllocationComparison').comparison.modeledCents, 120_003);
 });
 
-test('the holding editor previews and saves native decimal quantities, rejecting invalid optional cost', () => {
-  const render = screen('HoldingEditor', 'HoldingEditor', 'ios', 'fr-FR');
-  const saves = [];
-  const props = { accounts: [{ id: 'brokerage', currency: 'USD' }], startingAccountId: 'brokerage',
-    visible: true, today: '2026-12-21', busy: false, onSave: (...values) => saves.push(values) };
-  const input = (label, value) => render(props).find('Field', label).onChangeText(value);
-  assert.equal(render(props).find('SceneModal').visible, true);
-  input('Name', 'Index fund');
-  input('Quantity', '1,234');
-  input('Unit price (USD)', '10,000001');
-  render(props).find('DateInput').onChange('2026-12-21');
-  assert.equal(render(props).find('Field', 'Quantity').value, '1,234');
-  assert.match(render(props).text, /Estimated value \$12\.34/);
-  input('Total cost basis (USD, optional)', '1,234');
-  render(props).find('Button', 'Save holding').onPress();
-  assert.match(render(props).text, /cost basis with up to two decimal places/);
-  assert.equal(saves.length, 0);
-  input('Total cost basis (USD, optional)', '8,76');
-  render(props).find('Button', 'Save holding').onPress();
-  assert.deepEqual(saves, [['brokerage', 'USD', { name: 'Index fund', ticker: null, asset_class: 'stock',
-    price_as_of: '2026-12-21', quantity_micros: 1_234_000, unit_price_micros: 10_000_001, cost_basis_cents: 876 }]]);
-});
+for (const platform of ['web', 'ios', 'android']) {
+  test(`the ${platform} holding editor previews and saves fractional quantities, rejecting invalid optional cost`, () => {
+    const render = screen('HoldingEditor', 'HoldingEditor', platform, 'fr-FR');
+    const saves = [];
+    const props = { accounts: [{ id: 'brokerage', currency: 'USD' }], startingAccountId: 'brokerage',
+      visible: true, today: '2026-12-21', busy: false, onSave: (...values) => saves.push(values) };
+    const input = (label, value) => render(props).find('Field', label).onChangeText(value);
+    assert.equal(render(props).find('SceneModal').visible, true);
+    input('Name', 'Index fund');
+    input('Quantity', '1,234');
+    input('Unit price (USD)', '10,000001');
+    render(props).find('DateInput').onChange('2026-12-21');
+    assert.equal(render(props).find('Field', 'Quantity').value, '1,234');
+    assert.match(render(props).text, /Estimated value \$12\.34/);
+    input('Total cost basis (USD, optional)', '1,234');
+    render(props).find('Button', 'Save holding').onPress();
+    assert.match(render(props).text, /cost basis with up to two decimal places/);
+    assert.equal(saves.length, 0);
+    input('Total cost basis (USD, optional)', '8,76');
+    render(props).find('Button', 'Save holding').onPress();
+    assert.deepEqual(saves, [['brokerage', 'USD', { name: 'Index fund', ticker: null, asset_class: 'stock',
+      price_as_of: '2026-12-21', quantity_micros: 1_234_000, unit_price_micros: 10_000_001, cost_basis_cents: 876 }]]);
+  });
+}
 
 test('holding amounts stay in their drafted currency when the available account changes', () => {
   const render = screen('HoldingEditor', 'HoldingEditor');

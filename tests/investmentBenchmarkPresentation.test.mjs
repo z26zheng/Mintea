@@ -6,7 +6,7 @@ import ts from 'typescript';
 import * as model from '../packages/core/src/domain/investmentReturn.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
-import { decimalKeyboardAmount } from '../apps/mintea/lib/formKeyboard.ts';
+import { decimalFormAmount } from '../apps/mintea/lib/formKeyboard.ts';
 
 const start = '2026-11-20';
 const end = '2026-12-20';
@@ -70,7 +70,7 @@ function returnDialog(t, initial = snapshot()) {
       } }),
     },
     '@mintea/core': { ...model, formatFullDate: (date) => date, formatMoney, isValidIsoDate },
-    '../../lib/formKeyboard': { decimalKeyboardAmount }, '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/formKeyboard': { decimalFormAmount }, '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../DateInput': { DateInput: 'DateInput' },
     '../ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field', IconButton: 'IconButton',
       Money: 'Money', SegmentedControl: 'SegmentedControl', Skeleton: 'Skeleton' },

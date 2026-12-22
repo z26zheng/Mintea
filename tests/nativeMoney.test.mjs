@@ -19,9 +19,9 @@ function limitedFormatter(locale, options) {
 test('native ledger, receipt, family and investment amounts work without number parts or native signs', async () => {
   try {
     Intl.NumberFormat = limitedFormatter;
-    const { decimalKeyboardAmount, decimalKeyboardUnits } = await import('../apps/mintea/lib/formKeyboard.ts');
-    assert.equal(decimalKeyboardAmount('1,234', 'ios', 'fr-FR'), null);
-    assert.equal(decimalKeyboardUnits('1,234', 'ios', 'fr-FR'), '1.234');
+    const { decimalFormAmount, decimalFormUnits } = await import('../apps/mintea/lib/formKeyboard.ts');
+    assert.equal(decimalFormAmount('1,234', 'fr-FR'), null);
+    assert.equal(decimalFormUnits('1,234', 'fr-FR'), '1.234');
     const { formatMoney, formatMoneyCompact, formatSignedChange } = await import('@mintea/core/domain/money');
     const { formatFamilyAmount } = await import('../apps/mintea/lib/familyMoney.ts');
     const { formatTransactionAmount, formatLedgerBound } = await import('../apps/mintea/components/transactionPresentation.ts');

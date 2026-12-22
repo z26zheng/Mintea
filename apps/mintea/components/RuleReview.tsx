@@ -19,7 +19,7 @@ import {
 
 import { useClient } from '../lib/auth';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
-import { decimalKeyboardAmount } from '../lib/formKeyboard';
+import { decimalFormAmount } from '../lib/formKeyboard';
 import { useTheme } from '../lib/theme';
 import { useReportingDate } from '../lib/useReportingDate';
 import { BillDateInput } from './BillDateInput';
@@ -44,8 +44,8 @@ export function RuleSettingsPanel({ rule, currency, disabled, onBusyChange, onCl
   const [maximum, setMaximum] = useState(rule.match_max_cents === null ? '' : manualAccountAmountInput(rule.match_max_cents, true));
   const [currencyInput, setCurrencyInput] = useState(rule.match_currency ?? '');
   const [flagForReview, setFlagForReview] = useState(Boolean(rule.flag_for_review));
-  const lowInput = decimalKeyboardAmount(minimum, Platform.OS);
-  const highInput = decimalKeyboardAmount(maximum, Platform.OS);
+  const lowInput = decimalFormAmount(minimum);
+  const highInput = decimalFormAmount(maximum);
   const low = lowInput === null ? null : parseManualAccountAmount(lowInput);
   const high = highInput === null ? null : parseManualAccountAmount(highInput);
   const wantsRange = Boolean(minimum.trim() || maximum.trim());

@@ -8,7 +8,7 @@ import {
   type DateRange, type MinteaClient, type TagRow,
 } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { SpendingTransactions } from '../SpendingTransactions';
 import { Button, ErrorNotice, Field, Money, Skeleton } from '../ui';
@@ -179,7 +179,7 @@ export function BudgetTagPlans({ client, householdId, userId, month, today, onDr
     mutationFn: (input: NonNullable<Editor>) => {
       requireCalendar();
       if (input.step === 'remove' && input.plan) return removeBudgetTagPlan(client, householdId, input.plan);
-      const capCents = parseBudgetAmount(decimalKeyboardAmount(input.cap, Platform.OS) ?? '');
+      const capCents = parseBudgetAmount(decimalFormAmount(input.cap) ?? '');
       if (!input.tagId || !catalog.has(input.tagId) || capCents === null) throw new Error('Choose a current tag and enter an amount in USD.');
       return saveBudgetTagPlan(client, { householdId, tagId: input.tagId, month, capCents, expected: input.plan }).then(() => undefined);
     },
@@ -224,7 +224,7 @@ export function BudgetTagPlans({ client, householdId, userId, month, today, onDr
 
   function confirm() {
     if (!editor || editor.step === 'tag' || save.isPending || writing.current) return;
-    if (editor.step === 'cap' && parseBudgetAmount(decimalKeyboardAmount(editor.cap, Platform.OS) ?? '') === null) {
+    if (editor.step === 'cap' && parseBudgetAmount(decimalFormAmount(editor.cap) ?? '') === null) {
       setInputError('Enter a non-negative USD cap, such as 150.00.');
       capInput.current?.focus();
       return;

@@ -141,8 +141,8 @@ function AccountDetail({ id }: { id: string }) {
     !account.plaid_item_id && !account.plaid_account_id && !account.deleted_at && !account.merged_into_account_id &&
     isManualAccountCurrency(account.currency));
   const limitEdit = canEditLimit && draft?.id === id ?
-    reviewManualCardLimit(draft.limitCents, limit, normalizeOpeningBalance(limit, Platform.OS)) : null;
-  const edits = draft && draft.id === id ? reviewAccountEdits(draft, name, normalizeOpeningBalance(balance, Platform.OS)) : null;
+    reviewManualCardLimit(draft.limitCents, limit, normalizeOpeningBalance(limit)) : null;
+  const edits = draft && draft.id === id ? reviewAccountEdits(draft, name, normalizeOpeningBalance(balance)) : null;
   const editing = Boolean(edits?.dirty || limitEdit?.dirty);
   // Keep a changed draft tied to its original revision. An untouched form
   // should follow the current account after a refresh, import or value edit.

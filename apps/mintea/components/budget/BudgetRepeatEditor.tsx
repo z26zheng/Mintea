@@ -12,7 +12,7 @@ import {
   type MinteaClient,
 } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field } from '../ui';
 import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
@@ -57,7 +57,7 @@ export function BudgetRepeatEditor({
   const reviewIntro = useRef<Text>(null);
   const amountId = useId();
   const reviewId = useId();
-  const targetCents = parseBudgetAmount(decimalKeyboardAmount(amount, Platform.OS) ?? '');
+  const targetCents = parseBudgetAmount(decimalFormAmount(amount) ?? '');
   const validAmount = targetCents !== null && targetCents > 0 && future.every((cycle) => cycle.opening_cents <= targetCents);
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.budgetIrregularTargets(householdId) });
   const change = useMutation({

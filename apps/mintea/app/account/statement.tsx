@@ -10,7 +10,7 @@ import {
 } from '@mintea/core';
 
 import { useClient, useAuth } from '../../lib/auth';
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useDismiss } from '../../lib/useDismiss';
 import { useTheme } from '../../lib/theme';
 import { useReportingDate } from '../../lib/useReportingDate';
@@ -100,9 +100,9 @@ function StatementForm({ card, funding, today, existing, cancel, refresh, saved 
 
   function prepare() {
     if (reload || !funding.length || inFlight.current) return;
-    const statementAmount = decimalKeyboardAmount(amount, Platform.OS);
-    const minimumAmount = decimalKeyboardAmount(minimum, Platform.OS);
-    const plannedAmount = decimalKeyboardAmount(planned, Platform.OS);
+    const statementAmount = decimalFormAmount(amount);
+    const minimumAmount = decimalFormAmount(minimum);
+    const plannedAmount = decimalFormAmount(planned);
     if (statementAmount === null || minimumAmount === null || plannedAmount === null) {
       setProblem({
         field: statementAmount === null ? 'amount' : minimumAmount === null ? 'minimum' : 'planned',

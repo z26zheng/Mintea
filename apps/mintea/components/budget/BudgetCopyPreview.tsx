@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Switch } from '../Switch';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -18,7 +18,7 @@ import {
   type MinteaClient,
 } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field, Skeleton } from '../ui';
 import { useHouseholdCalendarReady, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { BudgetDialog } from './BudgetDialog';
@@ -80,7 +80,7 @@ export function BudgetCopyPreview({
       const amount = draft?.amount ?? formatBudgetAmount(preview.suggestedCents);
       const draftBasisChanged = Boolean(draft && !sameBudgetCopyBasis(draft.basis, basis));
       return [{ category, basis, wantsCarry, includeCarry, preview, amount, draftBasisChanged,
-        enteredCents: parseBudgetAmount(decimalKeyboardAmount(amount, Platform.OS) ?? '') }];
+        enteredCents: parseBudgetAmount(decimalFormAmount(amount) ?? '') }];
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       unsupported += 1;

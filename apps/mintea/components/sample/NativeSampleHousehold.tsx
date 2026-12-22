@@ -14,7 +14,7 @@ import {
   createSampleEdits, sampleAccounts, sampleBills, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
   sampleLimits, sampleRows, sampleSpending, sampleStart, sampleStoryEdits, sampleSummary, toggleSampleBill,
 } from '../../lib/sample';
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { MinteaMark } from '../BrandMark';
@@ -187,7 +187,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   const allBillTotal = sampleBills.reduce((sum, entry) => sum + entry.amountCents, 0);
   const reportScale = Math.max(report.incomeCents, Math.abs(report.spendingCents), 1);
   const selected = rows.find(({ id }) => id === transactionId) ?? rows[0]!;
-  const entered = parseBudgetAmount(decimalKeyboardAmount(draft, Platform.OS) ?? '');
+  const entered = parseBudgetAmount(decimalFormAmount(draft) ?? '');
   const validLimit = entered !== null && entered <= 1_000_000;
   const changed = Object.keys(assignments).length > 0 || Object.keys(limits).length > 0 || paid.length > 0 || monthlyCents !== sampleGoal.monthlyCents;
   const history = useMemo(sampleHistory, []);

@@ -18,7 +18,7 @@ import {
   type PortfolioDebtForecastPlan,
 } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
 import { Button, Card, DecorativeIcon, Field, IconBadge, Money } from '../ui';
 import { DebtPortfolioForecastEditor } from './DebtPortfolioForecastEditor';
@@ -46,7 +46,7 @@ function emptyDebt(id: number): DebtDraft {
 
 function readDebt(draft: DebtDraft) {
   const balanceCents = readPlanMoney(draft.balance);
-  const aprBasisPoints = parseBudgetAmount(decimalKeyboardAmount(draft.apr, Platform.OS) ?? '');
+  const aprBasisPoints = parseBudgetAmount(decimalFormAmount(draft.apr) ?? '');
   const minimumCents = readPlanMoney(draft.minimum);
   if (balanceCents === null || balanceCents === 0 || aprBasisPoints === null ||
       aprBasisPoints > MAX_DEBT_APR_BASIS_POINTS || minimumCents === null) return null;
@@ -70,7 +70,7 @@ function DebtEditor({
   const { colors } = useTheme();
   const firstLabel = `Debt ${index + 1}`;
   const balance = readPlanMoney(draft.balance);
-  const apr = parseBudgetAmount(decimalKeyboardAmount(draft.apr, Platform.OS) ?? '');
+  const apr = parseBudgetAmount(decimalFormAmount(draft.apr) ?? '');
   const modeled = readDebt(draft);
   return (
     <View className="overflow-hidden rounded-xl border border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-950">

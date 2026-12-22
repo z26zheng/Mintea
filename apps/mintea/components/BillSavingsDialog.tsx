@@ -7,7 +7,7 @@ import {
   type BillIntroduction, type BillPayment, type BillPlanRow, type BillSavingsCadence,
 } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../lib/formKeyboard';
+import { decimalFormAmount } from '../lib/formKeyboard';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { BILL_CANCELLATION_CHANNELS } from './BillCancellationDialog';
 import { BillDateInput } from './BillDateInput';
@@ -57,7 +57,7 @@ function initialDraft({ plan, nextTrackedDue }: SavingsBill, today: string): Bil
 }
 
 function readAmount(text: string) {
-  const cents = parseBudgetAmount(decimalKeyboardAmount(text, Platform.OS) ?? '');
+  const cents = parseBudgetAmount(decimalFormAmount(text) ?? '');
   return cents !== null && isBillSavingsAmount(cents) ? cents : null;
 }
 

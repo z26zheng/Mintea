@@ -8,6 +8,7 @@ import {
   parseBudgetAmount, resolveRange, type RangePreset,
 } from '@mintea/core';
 import { useAuth } from '../lib/auth';
+import { decimalFormAmount } from '../lib/formKeyboard';
 import { useBreakpoint } from '../lib/breakpoints';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useTheme } from '../lib/theme';
@@ -155,7 +156,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   const goal = estimateSavingsGoal({ ...sampleGoal, monthlyCents }, sampleDate);
   const upcoming = sampleBills.filter((payment) => !paid.includes(payment.bill.id));
   const dueCents = upcoming.reduce((total, { amountCents }) => total + amountCents, 0);
-  const amount = parseBudgetAmount(draft);
+  const amount = parseBudgetAmount(decimalFormAmount(draft) ?? '');
   const invalidAmount = amount == null || amount > 1_000_000;
   const priorPanel = previewPanel(stack?.previous?.params ?? {});
   const previous = editing ? 'budget' : page === 'review' ? isWeb ? priorPanel.page : reviewFrom : 'overview';

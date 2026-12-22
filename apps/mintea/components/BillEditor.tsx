@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import {
   isCalendarBillCadence,
   isValidIsoDate,
@@ -8,7 +8,7 @@ import {
   type BillCadence,
   type BillPlanInput,
 } from '@mintea/core';
-import { decimalKeyboardAmount } from '../lib/formKeyboard';
+import { decimalFormAmount } from '../lib/formKeyboard';
 import { AccountPicker } from './AccountPicker';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { BillDateInput } from './BillDateInput';
@@ -73,7 +73,7 @@ export function BillEditor({
   const record = reviewingEstimate ? 'estimate' : 'schedule';
   const name = draft.name.trim().replace(/\s+/g, ' ');
   const currency = draft.currency.trim().toUpperCase();
-  const parsedAmount = parseMoney(decimalKeyboardAmount(amount, Platform.OS) ?? '');
+  const parsedAmount = parseMoney(decimalFormAmount(amount) ?? '');
   const validAmount = parsedAmount !== null && parsedAmount > 0 && parsedAmount <= 1_000_000_000_000;
   const validCurrency = /^[A-Z]{3}$/.test(currency);
   const validDate = isValidIsoDate(draft.anchor_date) && draft.anchor_date >= '1900-01-01';

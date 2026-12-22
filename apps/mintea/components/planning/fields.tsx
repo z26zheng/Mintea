@@ -1,15 +1,15 @@
 import type { Ref } from 'react';
-import { Platform, Text, View, type TextInput } from 'react-native';
+import { Text, View, type TextInput } from 'react-native';
 import { isPlanningAmount, parseBudgetAmount } from '@mintea/core';
 
-import { decimalKeyboardAmount } from '../../lib/formKeyboard';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Field, Money } from '../ui';
 
 export function readPlanMoney(value: string, allowSigned = false): number | null {
   const trimmed = value.trim().replace(/^−/, '-');
   const signed = allowSigned && /^[-+]/.test(trimmed);
   const magnitude = signed ? trimmed.slice(1).trim() : trimmed;
-  const cents = parseBudgetAmount(decimalKeyboardAmount(magnitude, Platform.OS) ?? '');
+  const cents = parseBudgetAmount(decimalFormAmount(magnitude) ?? '');
   if (cents === null || !isPlanningAmount(cents)) return null;
   return signed && trimmed.startsWith('-') ? -cents : cents;
 }
