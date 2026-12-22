@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "npm ci",
-  "buildCommand": "npm run build:web --workspace=@mintea/app",
+  "buildCommand": "sh scripts/build-vercel.sh",
   "outputDirectory": "apps/mintea/dist",
   "framework": null,
   "rewrites": [

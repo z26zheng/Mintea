@@ -7,6 +7,8 @@ web-build/
 # Native build output
 apps/*/ios/
 apps/*/android/
+apps/*/modules/*/android/build/
+apps/*/modules/*/android/.cxx/
 *.jks
 *.p8
 *.p12
@@ -26,6 +28,9 @@ supabase/.temp/
 # `*.env`, which none of the patterns above match, so without this line a
 # routine `git add -A` would commit real keys to a public repository.
 vault/
+
+# Local Python verification
+__pycache__/
 
 # OS / editor
 .DS_Store

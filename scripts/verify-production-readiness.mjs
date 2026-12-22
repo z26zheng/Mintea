@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// A Vercel Git build can finish ahead of GitHub Actions. Promote only when
+// both the schema and the client-facing Edge endpoints speak this contract.
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { checkProductionClientTarget } from './check-client-export.mjs';
+import project from './production-supabase.json' with { type: 'json' };
+
+export const release = '20261221048000';
+export const origin = 'https://' + project.projectRef + '.supabase.co';
+// Every worker on the original installation. New scheduler-only endpoints
+// and provider callbacks have their own verification before enablement.
+export const legacyFunctions = [
+  'address-search', 'delete-account', 'email-welcome', 'notification-dispatch',
+  'notification-evaluate', 'plaid-exchange', 'plaid-link-token', 'plaid-remove',
+  'plaid-sync', 'plaid-webhook', 'property-value',
+];
+export const clientFunctions = [...legacyFunctions, 'transaction-receipt'];
+
+export function releaseRevision(env) {
+  const candidate = env.VERCEL_GIT_COMMIT_SHA || env.GITHUB_SHA;
+  if (!candidate || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(candidate) ||
+      (env.GITHUB_SHA && env.GITHUB_SHA !== candidate)) {
+    throw new Error('A matching full Git commit is required to verify this Mintea release.');
+  }
+  return candidate;
+}
+
+async function probe(request, url, options) {
+  try {
+    return await request(url, { ...options, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(12000) });
+  } catch (error) {
+    if (error instanceof TypeError || error.name === 'TimeoutError') return null;
+    throw error;
+  }
+}
+
+export async function checkWorkers(names, expected, request = fetch, region) {
+  const states = await Promise.all(names.map(async (name) => {
+    const url = new URL(origin + '/functions/v1/' + name);
+    // Match the Supabase Functions client so the public gateway routes the
+    // preflight to the region whose worker the deployment is checking.
+    if (region) url.searchParams.set('forceFunctionRegion', region);
+    const result = await probe(request, url.href, {
+      method: 'OPTIONS', ...(region ? { headers: { 'x-region': region } } : {}),
+    });
+    if (!result) return false;
+    await result.body?.cancel().catch(() => {});
+    return result.ok && result.headers.get('x-mintea-release') === expected &&
+      (!region || result.headers.get('x-sb-edge-region') === region);
+  }));
+  return states.every(Boolean);
+}
+
+async function publishedRelease(request, apiKey) {
+  const result = await probe(request, origin + '/rest/v1/rpc/mintea_release_version', {
+    headers: { apikey: apiKey },
+  });
+  if (!result) return null;
+  if (!result.ok) {
+    await result.body?.cancel().catch(() => {});
+    if ([401, 403].includes(result.status)) throw new Error('The production project rejected the public client configuration.');
+    return null;
+  }
+  // A gateway timeout can also interrupt the response after headers arrived.
+  return result.json().catch(() => null);
+}
+
+export async function ready(env, request = fetch) {
+  checkProductionClientTarget(env);
+  const expected = release + '@' + releaseRevision(env);
+  const currentRelease = () => publishedRelease(request, env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+  // The database advertises the exact revision only after a successful
+  // regional check. Recheck it after the local probes in case a rollout began.
+  return await currentRelease() === expected &&
+    await checkWorkers(clientFunctions, expected, request) &&
+    await currentRelease() === expected;
+}
+
+export async function waitForRelease(check, attempts, wait = delay, now = Date.now) {
+  const deadline = now() + 35 * 60 * 1000;
+  for (let attempt = 0; attempt < attempts && now() < deadline; attempt++) {
+    if (await check() && now() < deadline) return;
+    const remaining = deadline - now();
+    if (remaining > 0 && attempt + 1 < attempts) await wait(Math.min(15000, remaining));
+  }
+  throw new Error('The required Mintea backend version is unavailable. Check the backend deployment before retrying.');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    console.log('Checking the deployed schema and Edge Functions before publishing Mintea.');
+    await waitForRelease(() => ready(process.env), 141);
+    console.log('The matching Mintea backend is available.');
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

@@ -2,9 +2,9 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const indexPath = path.resolve(process.cwd(), 'dist/index.html');
-const title = 'Mintea — Your financial life, steeped in clarity';
+const title = 'Mintea — Free budgeting and personal finance';
 const description =
-  'Connect every account and let Mintea turn cash flow, net worth, assets, and debt into one calm, private picture.';
+  'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
 const siteUrl = 'https://mintea-seven.vercel.app/';
 const socialImage = `${siteUrl}og.png`;
 
@@ -32,6 +32,37 @@ html = html.replace(
 
 if (!html.includes('property="og:title"')) {
   html = html.replace('</head>', `${metadata}\n  </head>`);
+}
+
+// Keep the initial state usable even if the network drops before the router
+// loads. A manual reload preserves the current path and query. Never replay
+// a sign-in callback automatically or echo the address in the page.
+if (!html.includes('id="mintea-opening"')) {
+  const opening = `
+    <style>
+      #mintea-opening {
+        position: fixed; inset: 0; z-index: 10; display: grid; place-content: center;
+        justify-items: center; gap: 14px; padding: 24px; text-align: center;
+        font: 500 16px/1.4 system-ui, sans-serif; background: #f5f7f6; color: #17382c;
+      }
+      #mintea-opening img { border-radius: 14px; }
+      #mintea-opening a {
+        color: inherit; text-decoration: underline; padding: 12px 16px;
+        visibility: hidden; animation: mintea-slow-start 0s 8s forwards;
+      }
+      @keyframes mintea-slow-start { to { visibility: visible; } }
+      @media (prefers-color-scheme: dark) {
+        #mintea-opening { background: #0d1411; color: #edfaf3; }
+      }
+    </style>
+    <noscript><style>#mintea-opening { display: none; }</style></noscript>
+    <div id="mintea-opening">
+      <img src="/favicon.ico" alt="" width="52" height="52" />
+      <span role="status">Opening Mintea…</span>
+      <a href="" referrerpolicy="no-referrer">Reload Mintea</a>
+    </div>`;
+  if (!html.includes('<div id="root">')) throw new Error('Missing Expo web root.');
+  html = html.replace('<div id="root">', `${opening}\n    <div id="root">`);
 }
 
 await writeFile(indexPath, html);

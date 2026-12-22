@@ -15,10 +15,13 @@ concurrency:
   # one state this pipeline is ordered to avoid.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+permissions:
+  contents: read
+
 env:
-  # Pinned so a CLI release can never change what `db push` does to the hosted
-  # project between two identical commits.
+  # Keep deployments on the same CLI versions across retries.
   SUPABASE_CLI_VERSION: 2.111.0
+  VERCEL_CLI_VERSION: 69.5.1
 
 jobs:
   migrations:
@@ -26,12 +29,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # The check diffs against origin/main, which needs real history.
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
@@ -48,9 +51,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -62,26 +67,54 @@ jobs:
         run: npm run typecheck
 
       - name: Test
-        run: npm test
+        run: |
+          npm test
+          python3 -m unittest discover -s tests -p 'test_*.py'
 
-      - name: Build web
-        # The Supabase values are public by design (RLS is the security
-        # boundary). When the secrets aren't set the build still succeeds and
-        # the app renders its setup screen — which is what we want CI to catch:
-        # a bundle that fails to build, not a missing environment.
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
+        with:
+          deno-version: v2.8.2
+
+      - name: Check and test Edge Functions
+        run: |
+          deno check --no-lock --node-modules-dir=none scripts/release/maintenance.ts supabase/functions/*/index.ts
+          deno test --no-lock --node-modules-dir=none supabase/functions
+
+      - name: Verify production client configuration
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          VERCEL_CONFIGURED: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          if [ "$VERCEL_CONFIGURED" = true ]; then
+            node scripts/check-client-export.mjs production-target
+          fi
+
+      - name: Build demo web
+        if: github.ref != 'refs/heads/main' || github.event_name == 'pull_request'
+        run: sh scripts/build-web-demo.sh
+
+      - name: Build main web
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
-        run: npm run build:web --workspace=@mintea/app
+        run: |
+          npm run build:web --workspace=@mintea/app
+          if [ -n "$EXPO_PUBLIC_SUPABASE_URL" ] || [ -n "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ]; then
+            node scripts/check-client-export.mjs web apps/mintea/dist
+          fi
 
       - name: Upload web build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: web-dist
           path: apps/mintea/dist
           retention-days: 7
 
   mobile:
+    # This check name is required by the main branch ruleset.
     name: Expo Doctor and native bundles
     runs-on: ubuntu-latest
 
@@ -91,12 +124,14 @@ jobs:
     # because NativeWind compiles that CSS for native too and the web path
     # never touches it. These two exports are what would have caught it.
     #
-    # Bundling only — no Xcode or Android SDK needed, so it runs on Linux in
-    # about the time the web build takes.
+    # Linux also checks generated configuration. A real launch on each OS
+    # is still required before distribution.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -108,12 +143,30 @@ jobs:
         run: npx --yes expo-doctor
         working-directory: apps/mintea
 
+      - name: Check generated iOS and Android projects
+        working-directory: apps/mintea
+        run: |
+          npx expo prebuild --no-install
+          python3 ../../scripts/check-native-projects.py
+
       - name: Bundle for iOS
-        run: npx expo export --platform ios --output-dir /tmp/export-ios
+        # These disposable bundles are not distributed. Use distinct public
+        # fixtures to exercise cache isolation without giving the job secrets.
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://ios.example.test
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_mintea-ios-export-fixture
+        run: |
+          npx expo export --platform ios --output-dir /tmp/export-ios
+          node ../../scripts/check-client-export.mjs ios /tmp/export-ios
         working-directory: apps/mintea
 
       - name: Bundle for Android
-        run: npx expo export --platform android --output-dir /tmp/export-android
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://android.example.test
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_mintea-android-export-fixture
+        run: |
+          npx expo export --platform android --output-dir /tmp/export-android
+          node ../../scripts/check-client-export.mjs android /tmp/export-android
         working-directory: apps/mintea
 
   deploy:
@@ -125,9 +178,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -138,11 +191,9 @@ jobs:
       - name: Check for Vercel credentials
         id: creds
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_CONFIGURED: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
         run: |
-          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
+          if [ "$VERCEL_CONFIGURED" = true ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -152,17 +203,28 @@ jobs:
       - name: Deploy
         if: steps.creds.outputs.ready == 'true'
         env:
+          VERCEL_ENV: production
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
-          npx --yes vercel@latest pull --yes --environment=production \
-            --token="${{ secrets.VERCEL_TOKEN }}"
-          npx --yes vercel@latest build --prod \
-            --token="${{ secrets.VERCEL_TOKEN }}"
-          npx --yes vercel@latest deploy --prebuilt --prod \
-            --token="${{ secrets.VERCEL_TOKEN }}"
+          sh scripts/check-current-main.sh
+          node scripts/check-client-export.mjs production-target
+          # The CLI authenticates with --token. Keep the token out of the
+          # environment inherited by npm and the application's build scripts.
+          vercel_token=$VERCEL_TOKEN
+          unset VERCEL_TOKEN
+          npx --yes "vercel@$VERCEL_CLI_VERSION" pull --yes --environment=production \
+            --token="$vercel_token"
+          npx --yes "vercel@$VERCEL_CLI_VERSION" build --prod \
+            --token="$vercel_token"
+          node scripts/check-client-export.mjs production-web .vercel/output/static
+          node scripts/verify-production-readiness.mjs
+          sh scripts/check-current-main.sh
+          npx --yes "vercel@$VERCEL_CLI_VERSION" deploy --prebuilt --prod \
+            --token="$vercel_token"
 
   deploy-functions:
     name: Deploy Supabase backend
@@ -170,24 +232,20 @@ jobs:
     needs: [build, migrations]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: supabase/setup-cli@v1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
         with:
           version: ${{ env.SUPABASE_CLI_VERSION }}
 
-      - name: Apply database migrations
+      - name: Verify the target, drain legacy workers and deploy the backend
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
-          supabase link --project-ref izrgorgsoxkamebddlon --yes
-          supabase db push --linked --yes
-
-      - name: Deploy functions
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: supabase functions deploy --project-ref izrgorgsoxkamebddlon --use-api
+          sh scripts/check-current-main.sh
+          node scripts/deploy-backend.mjs

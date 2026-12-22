@@ -1,0 +1,299 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { FunctionRegion } from '@supabase/supabase-js';
+import { checkRegions, confirmRevision, deployBackend, edgeRegions, readUpgradeState } from '../scripts/deploy-backend.mjs';
+import { checkWorkers, clientFunctions, legacyFunctions, origin, ready, release, releaseRevision, waitForRelease } from '../scripts/verify-production-readiness.mjs';
+import { scenario, asUser, owner, rows } from './support/household.mjs';
+
+const revision = '01234567'.repeat(5);
+const version = release + '@' + revision;
+const env = { GITHUB_SHA: revision, EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture' };
+const clientHeaders = { 'X-Mintea-Release': version };
+
+test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
+  const observed = [];
+  const request = async (url, options) => {
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(new URL(url).origin, origin);
+    if (url.endsWith('/rest/v1/rpc/mintea_release_version')) {
+      assert.deepEqual(options.headers, { apikey: 'sb_publishable_fixture' });
+      return Response.json(version);
+    }
+    assert.equal(options.method, 'OPTIONS');
+    assert.equal(options.headers, undefined);
+    observed.push(url.split('/').at(-1));
+    return new Response(null, { headers: clientHeaders });
+  };
+  assert.equal(await ready(env, request), true);
+  assert.deepEqual(observed, clientFunctions);
+  let markerReads = 0;
+  assert.equal(await ready(env, (url, options) => url.endsWith('/mintea_release_version') && ++markerReads === 2
+    ? Response.json(release)
+    : request(url, options)), false);
+  assert.equal(markerReads, 2);
+  for (const stale of ['plaid-sync', 'plaid-webhook', 'delete-account', 'transaction-receipt']) {
+    assert.equal(await ready(env, (url, options) => url.endsWith('/' + stale)
+      ? new Response(null, { headers: { 'X-Mintea-Release': 'updating-' + release } })
+      : request(url, options)), false);
+  }
+  for (const status of [404, 500, 503]) {
+    assert.equal(await ready(env, async () => new Response(null, { status })), false);
+  }
+  for (const prior of ['old', release, release + '@' + 'a'.repeat(40)]) {
+    // A migration marker with no verified worker revision must not promote.
+    assert.equal(await ready(env, async () => Response.json(prior)), false);
+  }
+  assert.equal(await ready(env, async (url, init) => url.endsWith('plaid-sync')
+    ? new Response(null, { headers: { 'X-Mintea-Release': release + '@' + 'a'.repeat(40) } })
+    : request(url, init)), false);
+  assert.equal(await ready(env, async () => new Response('interrupted')), false);
+  assert.equal(await ready(env, async () => { throw new TypeError('offline'); }), false);
+  assert.equal(await checkWorkers(['plaid-sync'], release, async () => { throw new DOMException('timeout', 'TimeoutError'); }), false);
+  await assert.rejects(ready(env, async () => new Response(null, { status: 401 })), /rejected/);
+  await assert.rejects(ready({ ...env, EXPO_PUBLIC_SUPABASE_URL: 'https://elsewhere.test' }, request), /HTTPS root/);
+  assert.equal(await checkWorkers(legacyFunctions, version, async () =>
+    new Response(null, { status: 503, headers: clientHeaders })), false);
+  let waited = 0;
+  await assert.rejects(waitForRelease(async () => false, 3, async (ms) => { waited += ms; }), /unavailable/);
+  assert.equal(waited, 30000);
+  let attempts = 0;
+  const timeout = 35 * 60 * 1000;
+  let elapsed = 0;
+  await assert.rejects(waitForRelease(async () => {
+    attempts++;
+    elapsed += 24000;
+    return false;
+  }, 141, async (ms) => { elapsed += ms; }, () => elapsed), /unavailable/);
+  assert.equal(attempts, Math.ceil(timeout / 39000));
+  assert.equal(elapsed, timeout);
+});
+
+test('the drain requires each SDK region to serve its new handlers locally', async () => {
+  assert.deepEqual(edgeRegions, Object.values(FunctionRegion).filter((region) => region !== 'any').sort());
+  const seen = new Set();
+  const check = (wrongRegion) => checkRegions(['plaid-sync', 'plaid-webhook'], version, async (url, init) => {
+    const region = init.headers['x-region'];
+    const endpoint = new URL(url);
+    assert.equal(endpoint.searchParams.get('forceFunctionRegion'), region);
+    seen.add(region);
+    const actual = region === wrongRegion && endpoint.pathname.endsWith('/plaid-webhook') ? 'us-east-1' : region;
+    return new Response(null, { headers: { ...clientHeaders, 'x-sb-edge-region': actual } });
+  });
+  assert.equal(await check(null), true);
+  assert.deepEqual([...seen], edgeRegions);
+  assert.equal(await check('eu-west-1'), false);
+});
+
+test('maintenance handles CORS without acknowledging an unprocessed webhook', async () => {
+  let handle;
+  runInNewContext(readFileSync('scripts/release/maintenance.ts', 'utf8'), {
+    Deno: { serve: (fn) => { handle = fn; } }, Response,
+  });
+  const options = await handle({ method: 'OPTIONS' });
+  assert.equal(options.status, 204);
+  assert.equal(options.headers.get('x-mintea-release'), 'updating-' + release);
+  for (const method of ['POST', 'GET', 'DELETE']) {
+    const result = await handle({ method });
+    assert.equal(result.status, 503);
+    assert.equal(result.headers.get('retry-after'), '60');
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    assert.match((await result.json()).error, /try again/i);
+  }
+});
+
+function harness({ populated = true, upgraded = false, fail, compatible = true, hook = true, agentEnvelope = false } = {}) {
+  const order = [];
+  const temps = [];
+  const stdout = (rows) => JSON.stringify(agentEnvelope ? { rows } : rows);
+  const run = (args, capture) => {
+    if (capture) assert.deepEqual(args.slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
+    if (capture && args.at(-1).includes('set revision = null')) {
+      order.push('invalidate-revision');
+      return stdout([{ revision: fail === 'invalidate-revision' ? revision : null }]);
+    }
+    if (capture && args.at(-1).includes('update mintea_deploy.backend')) {
+      order.push('confirm-revision');
+      assert.match(args.at(-1), new RegExp(revision));
+      return stdout([{ revision }]);
+    }
+    if (capture && args.at(-1).includes('mintea_release_version() as contract')) {
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : release, released: fail !== 'held' }]);
+    }
+    if (capture) return stdout([{ populated, upgraded, compatible, protected: upgraded && hook }]);
+    let command = args.slice(0, 2).join(' ');
+    if (args[0] === 'link') command = 'link';
+    if (args.includes('--dry-run')) command = 'dry-run';
+    if (args.includes('--workdir')) {
+      const temp = args[args.indexOf('--workdir') + 1];
+      temps.push(temp);
+      const base = join(temp, 'supabase');
+      assert.deepEqual(readFileSync(join(base, 'config.toml')), readFileSync('supabase/config.toml'));
+      assert.equal(existsSync(join(base, '.env.local')), false);
+      if (args.includes('plaid-sync')) {
+        command = 'pause';
+        assert.deepEqual(readdirSync(join(base, 'functions')).sort(), [...legacyFunctions].sort());
+        assert.deepEqual(args.slice(-legacyFunctions.length), legacyFunctions);
+        for (const worker of legacyFunctions) {
+          const content = readFileSync(join(base, 'functions', worker, 'index.ts'), 'utf8');
+          assert.ok(content.includes('updating-' + release));
+          assert.match(content, /status: 503/);
+        }
+      } else {
+        const shared = join(base, 'functions', '_shared');
+        assert.ok(readFileSync(join(shared, 'release.ts'), 'utf8').includes(version));
+        assert.ok(readFileSync(join(shared, 'http.ts'), 'utf8').includes("'X-Mintea-Release': workerRelease"));
+        for (const name of [...clientFunctions, 'notification-email-feedback', 'native-push-dispatch']) {
+          const path = join('functions', name, 'index.ts');
+          assert.deepEqual(readFileSync(join(base, path)), readFileSync(join('supabase', path)));
+        }
+      }
+    }
+    if (args.includes('--file')) {
+      assert.equal(args.at(-1), 'scripts/release/hold-writes.sql');
+      command = 'hold';
+    }
+    order.push(command);
+    if (command === fail) throw new Error('synthetic failure');
+    if (command === 'db push') upgraded = true;
+  };
+  const check = async (names, expected) => {
+    const paused = expected === 'updating-' + release;
+    if (!paused) assert.equal(expected, version);
+    assert.deepEqual(names, paused ? legacyFunctions : clientFunctions);
+    order.push(paused ? 'verify-pause' : 'verify-release');
+    return !(fail === 'drain' && order.includes(420000)) && (paused || fail !== 'verify-release');
+  };
+  return { order, run: () => deployBackend({ env, run, check, wait: async (ms) => { order.push(ms); } }),
+    clean: () => temps.every((dir) => !existsSync(dir)) };
+}
+
+test('initial populated rollout verifies maintenance before and after the drain, then releases the schema and handlers', async () => {
+  const rehearsal = harness();
+  await rehearsal.run();
+  assert.deepEqual(rehearsal.order, ['link', 'dry-run', 'pause', 'verify-pause', 420000,
+    'verify-pause', 'hold', 'db push', 'functions deploy', 'verify-release', 'confirm-revision']);
+  assert.equal(rehearsal.clean(), true);
+  const fresh = harness({ populated: false });
+  await fresh.run();
+  assert.deepEqual(fresh.order, ['link', 'dry-run', 'db push', 'functions deploy', 'verify-release', 'confirm-revision']);
+  for (const agentEnvelope of [false, true]) {
+    const routine = harness({ upgraded: true, agentEnvelope });
+    await routine.run();
+    assert.deepEqual(routine.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'functions deploy', 'verify-release', 'confirm-revision']);
+  }
+});
+
+test('failures and unclear remote state stop before the next deployment step', async () => {
+  for (const fail of ['dry-run', 'pause', 'drain', 'hold', 'db push']) {
+    const rehearsal = harness({ fail });
+    await assert.rejects(rehearsal.run());
+    assert.equal(rehearsal.order.at(-1), fail === 'drain' ? 'verify-pause' : fail);
+    assert.equal(rehearsal.clean(), true);
+    assert.equal(rehearsal.order.includes('functions deploy'), false);
+  }
+  for (const fail of ['functions deploy', 'verify-release']) {
+    const rehearsal = harness({ upgraded: true, fail });
+    await assert.rejects(rehearsal.run());
+    assert.deepEqual(rehearsal.order.slice(0, 4), ['link', 'dry-run', 'invalidate-revision', 'db push']);
+    assert.equal(rehearsal.order.includes('confirm-revision'), false);
+    assert.equal(rehearsal.clean(), true);
+  }
+  for (const fail of ['incomplete', 'held']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /expected Mintea schema/);
+    assert.equal(interrupted.order.at(-1), 'db push');
+  }
+  const unclearedRevision = harness({ upgraded: true, fail: 'invalidate-revision' });
+  await assert.rejects(unclearedRevision.run(), /prior backend revision/);
+  assert.deepEqual(unclearedRevision.order, ['link', 'dry-run', 'invalidate-revision']);
+  const existingHook = harness({ compatible: false });
+  await assert.rejects(existingHook.run(), /effective PostgREST/);
+  assert.deepEqual(existingHook.order, ['link', 'dry-run']);
+  for (const config of [{ upgraded: true, compatible: false }, { upgraded: true, hook: false }, { hook: false }]) {
+    const broken = harness(config);
+    await assert.rejects(broken.run(), /effective PostgREST/);
+    assert.ok(!broken.order.includes('functions deploy'));
+  }
+  for (const rows of [[], [null], [{}], [{ populated: true, upgraded: 'false', compatible: true }]]) {
+    assert.throws(() => readUpgradeState(() => JSON.stringify({ rows })), /database state/);
+  }
+});
+
+test('a populated upgrade pauses direct, service and security-definer writes until the last migration', () =>
+  scenario(async (db, applyRemaining) => {
+    const hold = readFileSync('scripts/release/hold-writes.sql', 'utf8');
+    await db.exec(`
+      grant select, update on public.accounts to authenticated, service_role;
+      create function public.test_legacy_worker() returns void language sql security definer
+        set search_path = '' as $$ update public.accounts set name = name where false $$;
+    `);
+    await db.exec(hold);
+    await db.exec(hold); // A retry after an interrupted upgrade.
+    const directWrite = () => db.exec('update public.accounts set name = name where false');
+    const reviewedWrite = () => db.exec('select public.test_legacy_worker()');
+    const held = (error) => error.code === 'PT503';
+    await asUser(db, owner, async () => {
+      await assert.rejects(directWrite(), held);
+      await assert.rejects(reviewedWrite(), held);
+      assert.equal((await rows(db, 'select count(*)::int as n from accounts'))[0].n, 4);
+    });
+    await db.exec('set role service_role');
+    try { await assert.rejects(directWrite(), held); }
+    finally { await db.exec('reset role'); }
+    await directWrite(); // Migration role remains usable.
+    const milestones = [];
+    await applyRemaining(async (path) => {
+      const step = path.slice(0, 14);
+      if (step < '20261221045000' || step === release) return;
+      assert.ok(step < release, 'update the release contract for new migrations');
+      if (step === '20261221047000') {
+        // The legacy write paths are ready, but the final household calendar
+        // still has to be installed before client publication.
+        assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step }]);
+        return;
+      }
+      milestones.push(step);
+      await asUser(db, owner, async () => {
+        await assert.rejects(directWrite(), held);
+        await assert.rejects(reviewedWrite(), held);
+      });
+    });
+    for (const step of ['20261221045000', '20261221046000', '20261221046200', '20261221046400']) {
+      assert.ok(milestones.includes(step));
+    }
+    assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
+    await asUser(db, owner, reviewedWrite);
+    await db.exec('set role anon');
+    try { assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: release }]); }
+    finally { await db.exec('reset role'); }
+    await assert.rejects(db.exec(hold), /already completed/);
+    await asUser(db, owner, () => assert.rejects(
+      db.exec("update mintea_deploy.backend set revision = repeat('a',40)"), (error) => error.code === '42501'));
+    await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+    await db.exec('set role anon');
+    try {
+      assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version }]);
+      await assert.rejects(db.exec('select * from mintea_deploy.backend'), (error) => error.code === '42501');
+    } finally { await db.exec('reset role'); }
+  }, { deferFrom: '20260809000700' }));
+
+test('promotion uses one full commit and accepts only the matching deployment result', async () => {
+  assert.equal(releaseRevision({ VERCEL_GIT_COMMIT_SHA: revision }), revision);
+  assert.equal(releaseRevision({ ...env, VERCEL_GIT_COMMIT_SHA: revision }), revision);
+  for (const invalid of [{}, { GITHUB_SHA: 'main' }, { GITHUB_SHA: '1'.repeat(39) },
+    { VERCEL_GIT_COMMIT_SHA: 'a'.repeat(40), ...env }, { GITHUB_SHA: revision + "'" }]) {
+    let started = false;
+    assert.throws(() => confirmRevision(() => { started = true; }, invalid), /full Git commit/);
+    await assert.rejects(deployBackend({ env: invalid, run() { started = true; } }), /full Git commit/);
+    assert.equal(started, false);
+  }
+  for (const rows of [[], [{}], [{ revision: 'old' }], [{ revision }, { revision }]]) {
+    assert.throws(() => confirmRevision(() => JSON.stringify({ rows }), env), /could not be recorded/);
+  }
+  assert.equal(readFileSync('supabase/functions/_shared/release.ts', 'utf8').includes(revision), false);
+});

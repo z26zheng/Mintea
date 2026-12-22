@@ -1,0 +1,186 @@
+#!/usr/bin/env node
+// Run from the project root on the main branch deployment job. Never install
+// old-schema workers after starting an upgrade, including on a failed retry.
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import project from './production-supabase.json' with { type: 'json' };
+import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevision, waitForRelease } from './verify-production-readiness.mjs';
+
+// The maximum documented hosted worker lifetime is 400 seconds. Start the
+// drain clock after the last endpoint has switched, then confirm it again.
+// https://supabase.com/docs/guides/functions/limits
+const drainMs = 420000;
+
+function cli(args, capture = false) {
+  return execFileSync('supabase', args, {
+    encoding: 'utf8', stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'],
+  });
+}
+
+function linkedQueryRows(run, sql) {
+  const result = JSON.parse(run(['db', 'query', '--linked', '--output', 'json', '--agent', 'no', sql], true));
+  // Supabase CLI emits a bare array in standard mode and a rows envelope in agent mode.
+  const rows = Array.isArray(result) ? result : result?.rows;
+  return Array.isArray(rows) ? rows : [];
+}
+
+export function readUpgradeState(run) {
+  const rows = linkedQueryRows(run, `
+    with gateway as (
+      select oid from pg_roles where rolname = 'authenticator'
+    ), hooks as (
+      select c.setrole, c.setdatabase, setting
+      from pg_db_role_setting c cross join unnest(c.setconfig) setting
+      where c.setrole in (0, (select oid from gateway))
+        and c.setdatabase in (0, (select oid from pg_database where datname = current_database()))
+        and setting like 'pgrst.db_pre_request=%'
+    )
+    select to_regclass('public.accounts') is not null as populated,
+      to_regclass('mintea_deploy.backend') is not null as upgraded,
+      exists (select from gateway) and not exists (
+        select from hooks
+        where setting <> 'pgrst.db_pre_request=public.enforce_financial_mfa'
+          and (setting <> 'pgrst.db_pre_request=' or (setrole <> 0 and setdatabase <> 0))
+      ) as compatible,
+      to_regprocedure('public.enforce_financial_mfa()') is not null and exists (
+        select from hooks where setrole <> 0 and setting = 'pgrst.db_pre_request=public.enforce_financial_mfa'
+      ) as protected
+  `);
+  if (rows.length !== 1 || ['populated', 'upgraded', 'compatible', 'protected'].some((key) => typeof rows[0]?.[key] !== 'boolean')) {
+    throw new Error('Could not verify the linked database state.');
+  }
+  if (!rows[0].compatible || (rows[0].upgraded && !rows[0].protected)) {
+    throw new Error('Verify the effective PostgREST pre-request hook for the Mintea MFA gate.');
+  }
+  return rows[0];
+}
+
+function deployWorkers(run, deploy, version) {
+  const dir = mkdtempSync(join(tmpdir(), 'mintea-upgrade-'));
+  try {
+    // Retain all JWT validation settings. Never copy a developer environment
+    // or local access tokens into the disposable project.
+    const base = join(dir, 'supabase');
+    mkdirSync(base);
+    copyFileSync('supabase/config.toml', join(base, 'config.toml'));
+    cpSync('supabase/templates', join(base, 'templates'), { recursive: true });
+    if (version) {
+      const functions = join(base, 'functions');
+      cpSync('supabase/functions', functions, {
+        recursive: true,
+        filter: (path) => {
+          const entry = lstatSync(path);
+          return entry.isDirectory() ? !path.split('/').at(-1).startsWith('.') && !path.endsWith('node_modules')
+            : entry.isFile() && /(?:\.ts|deno\.jsonc?|deno\.lock)$/.test(path);
+        },
+      });
+      writeFileSync(join(functions, '_shared', 'release.ts'), `export const workerRelease = ${JSON.stringify(version)};\n`);
+      run([...deploy, '--workdir', dir]);
+      return;
+    }
+    for (const name of legacyFunctions) {
+      const entry = join(base, 'functions', name);
+      mkdirSync(entry, { recursive: true });
+      copyFileSync('scripts/release/maintenance.ts', join(entry, 'index.ts'));
+    }
+    run([...deploy, '--workdir', dir, ...legacyFunctions]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Keep the job dependency-free. The SDK parity test catches new regions.
+// A preflight served elsewhere cannot confirm the requested region is ready.
+export const edgeRegions = [
+  'ap-northeast-1', 'ap-northeast-2', 'ap-south-1', 'ap-southeast-1', 'ap-southeast-2',
+  'ca-central-1', 'eu-central-1', 'eu-west-1', 'eu-west-2', 'eu-west-3', 'sa-east-1',
+  'us-east-1', 'us-west-1', 'us-west-2',
+];
+
+export async function checkRegions(names, expected, request = fetch) {
+  for (const region of edgeRegions) {
+    if (!await checkWorkers(names, expected, request, region)) {
+      console.log('Waiting for the expected Mintea worker version in ' + region + '.');
+      return false;
+    }
+  }
+  return true;
+}
+
+function invalidateRevision(run) {
+  const rows = linkedQueryRows(run, `
+    update mintea_deploy.backend set revision = null
+    where singleton returning revision
+  `);
+  if (rows.length !== 1 || rows[0]?.revision !== null) {
+    throw new Error('The prior backend revision could not be cleared before deployment.');
+  }
+}
+
+// Only validated release identifiers reach this deployment-only SQL command.
+export function confirmRevision(run, env) {
+  const revision = releaseRevision(env);
+  const rows = linkedQueryRows(run, `
+    update mintea_deploy.backend set revision = '${revision}'
+    where singleton and contract = '${release}' returning revision
+  `);
+  if (rows.length !== 1 || rows[0]?.revision !== revision) {
+    throw new Error('The verified revision could not be recorded for this schema.');
+  }
+}
+
+export async function deployBackend({ run = cli, check = checkRegions, wait = delay, env = process.env } = {}) {
+  const expected = release + '@' + releaseRevision(env);
+  const deploy = ['functions', 'deploy', '--project-ref', project.projectRef, '--use-api'];
+  run(['link', '--project-ref', project.projectRef, '--yes']);
+  // Catch credentials, template errors and migration drift before any downtime.
+  run(['db', 'push', '--linked', '--dry-run', '--yes']);
+  const state = readUpgradeState(run);
+  if (state.populated && !state.upgraded) {
+    console.log('Pausing legacy Edge handlers for the one-time account migration.');
+    deployWorkers(run, deploy);
+    const paused = () => check(legacyFunctions, 'updating-' + release);
+    await waitForRelease(paused, 9, wait);
+    console.log('Waiting for old Edge requests to finish.');
+    await wait(drainMs);
+    if (!await paused()) throw new Error('A legacy Edge handler changed during the drain. This attempt did not apply any migrations.');
+    run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
+  }
+  // Prevent an older Vercel build from promoting while the schema and workers
+  // are being replaced. The initial migration starts with an empty revision.
+  if (state.upgraded) invalidateRevision(run);
+  run(['db', 'push', '--linked', '--yes']);
+  if (!readUpgradeState(run).upgraded) throw new Error('The release migration did not finish.');
+  // A migration can be missing from a checkout even when db push succeeded.
+  // The deployment table exists at an intermediate compatibility milestone.
+  const schema = linkedQueryRows(run, `
+    select public.mintea_release_version() as contract,
+      to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released
+  `);
+  if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true) {
+    throw new Error('The expected Mintea schema was not released. Keep the current workers in place.');
+  }
+  deployWorkers(run, deploy, expected);
+  await waitForRelease(() => check(clientFunctions, expected), 9, wait);
+  confirmRevision(run, env);
+  console.log('Verified the deployed Mintea client endpoints.');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (!process.env.SUPABASE_ACCESS_TOKEN) {
+    console.error('Configure the deployment job’s Supabase access token.');
+    process.exitCode = 1;
+  } else {
+    try {
+      await deployBackend();
+    } catch (error) {
+      console.error(error.status === undefined ? error.message : 'Supabase deployment command failed.');
+      console.error('See docs/RELEASE.md before retrying. A partial upgrade may still be in maintenance.');
+      process.exitCode = 1;
+    }
+  }
+}

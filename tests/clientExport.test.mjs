@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { checkClientExport, checkProductionClientTarget } from '../scripts/check-client-export.mjs';
+
+const local = { EXPO_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture-key-one' };
+const hosted = { EXPO_PUBLIC_SUPABASE_URL: 'https://example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture-key-two' };
+const { projectRef } = JSON.parse(readFileSync(new URL('../scripts/production-supabase.json', import.meta.url), 'utf8'));
+const production = {
+  EXPO_PUBLIC_SUPABASE_URL: `https://${projectRef}.supabase.co`,
+  EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_production-fixture-key',
+};
+const require = createRequire(import.meta.url);
+
+function cacheVersion(env) {
+  const source = readFileSync(new URL('../apps/mintea/metro.config.js', import.meta.url), 'utf8');
+  const config = {};
+  const load = (lib) => {
+    if (lib === '../../scripts/public-client.cjs') return require('../scripts/public-client.cjs');
+    if (lib === 'expo/metro-config') return { getDefaultConfig: () => ({ cacheVersion: '1.0' }) };
+    if (lib === 'nativewind/metro') return { withNativeWind: (cfg) => cfg };
+    return require(lib);
+  };
+  new Function('process', 'module', 'require', '__dirname', source)({ env }, config, load, '.');
+  return config.exports.cacheVersion;
+}
+
+test('a cached Expo transform cannot silently reuse another project, key, push mode or demo', () => {
+  const version = cacheVersion(local);
+  assert.equal(cacheVersion({ ...local, SERVER_ONLY: 'does not affect client' }), version);
+  assert.equal(cacheVersion(Object.fromEntries(Object.entries(local).reverse())), version);
+  assert.doesNotMatch(version, /fixture-key|127\.0\.0\.1/);
+  for (const different of [
+    {}, hosted, { ...local, EXPO_PUBLIC_SUPABASE_URL: hosted.EXPO_PUBLIC_SUPABASE_URL },
+    { ...local, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_rotated' },
+    { ...local, EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true' }, { ...local, EXPO_NO_CLIENT_ENV_VARS: '1' },
+  ]) assert.notEqual(cacheVersion(different), version);
+});
+
+test('the export check inspects referenced web and Hermes entries, ignoring stale neighbor files', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'mintea-bundles-'));
+  const contents = (env) => Buffer.from(Object.values(env).join('\0'));
+  try {
+    for (const platform of ['ios', 'android', 'web']) {
+      const dir = `_expo/static/js/${platform}`;
+      mkdirSync(join(folder, dir), { recursive: true });
+      const ext = platform === 'web' ? 'js' : 'hbc';
+      const entry = `${dir}/entry-d15ea5e.${ext}`;
+      writeFileSync(join(folder, entry), contents(hosted));
+      writeFileSync(join(folder, dir, `old.${ext}`), contents(local));
+      if (platform === 'web') {
+        writeFileSync(join(folder, 'index.html'), `<script src="/${entry}" defer></script>`);
+      } else {
+        writeFileSync(join(folder, 'metadata.json'), JSON.stringify({ fileMetadata: { [platform]: { bundle: entry } } }));
+      }
+      checkClientExport(platform, folder, hosted);
+      assert.throws(() => checkClientExport(platform, folder, local), /expected public client/);
+      assert.throws(() => checkClientExport(platform, folder, {}), /both public/);
+      assert.throws(() => checkClientExport(platform, folder, { ...hosted, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_rotated' }),
+        (error) => !/rotated|fixture-key|example\.test/.test(error.message));
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the production target requires both client values and the deployed Supabase HTTPS root', () => {
+  assert.doesNotThrow(() => checkProductionClientTarget(production));
+  assert.doesNotThrow(() => checkProductionClientTarget({ ...production, EXPO_PUBLIC_SUPABASE_URL: `${production.EXPO_PUBLIC_SUPABASE_URL}/` }));
+  for (const key of ['', '   ', ' production-fixture-key']) {
+    assert.throws(() => checkProductionClientTarget({ ...production, EXPO_PUBLIC_SUPABASE_ANON_KEY: key }), /both public client values/);
+  }
+  for (const url of [local.EXPO_PUBLIC_SUPABASE_URL, hosted.EXPO_PUBLIC_SUPABASE_URL,
+    `http://${projectRef}.supabase.co`, `${production.EXPO_PUBLIC_SUPABASE_URL}/auth/v1`,
+    `${production.EXPO_PUBLIC_SUPABASE_URL}.example.test`]) {
+    assert.throws(() => checkProductionClientTarget({ ...production, EXPO_PUBLIC_SUPABASE_URL: url }),
+      (error) => /HTTPS root/.test(error.message) && !error.message.includes(url));
+  }
+});
+
+test('the production command rejects a demo, stale or wrong-target Vercel artifact', () => {
+  const output = mkdtempSync(join(tmpdir(), 'mintea-vercel-'));
+  try {
+    const artifact = join(output, '.vercel', 'output', 'static');
+    const folder = '_expo/static/js/web';
+    const entry = `${folder}/entry.js`;
+    const script = fileURLToPath(new URL('../scripts/check-client-export.mjs', import.meta.url));
+    const check = (env = production) => spawnSync(process.execPath, [script, 'production-web', artifact], {
+      encoding: 'utf8', env: { ...process.env, ...env },
+    });
+    const writeEntry = (name, env) => writeFileSync(join(artifact, name),
+      `const url = ${JSON.stringify(env.EXPO_PUBLIC_SUPABASE_URL)}, key = ${JSON.stringify(env.EXPO_PUBLIC_SUPABASE_ANON_KEY)};`);
+    mkdirSync(join(artifact, folder), { recursive: true });
+    writeFileSync(join(artifact, 'index.html'), `<script src="/${entry}" defer></script>`);
+    writeEntry(`${folder}/old.js`, production);
+    writeEntry(entry, {});
+    assert.equal(check().status, 1);
+    writeEntry(entry, hosted);
+    assert.equal(check().status, 1);
+    assert.equal(check(hosted).status, 1);
+    writeEntry(entry, production);
+    assert.equal(check().status, 0);
+    assert.equal(check({ ...production, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'wrong-fixture-key' }).status, 1);
+    const result = check({ ...production, EXPO_PUBLIC_SUPABASE_URL: '' });
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stdout + result.stderr, /production-fixture-key/);
+    assert.ok(!(result.stdout + result.stderr).includes(projectRef));
+  } finally {
+    rmSync(output, { recursive: true, force: true });
+  }
+});
+
+test('Vercel checks production and builds previews offline even with production settings', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mintea-vercel-build-'));
+  try {
+    const scripts = join(cwd, 'scripts');
+    const bin = join(cwd, 'bin');
+    mkdirSync(scripts);
+    mkdirSync(bin);
+    for (const filename of ['build-vercel.sh', 'build-web-demo.sh', 'check-client-export.mjs', 'public-client.cjs', 'production-supabase.json']) {
+      copyFileSync(new URL(`../scripts/${filename}`, import.meta.url), join(scripts, filename));
+    }
+    writeFileSync(join(scripts, 'verify-production-readiness.mjs'), `
+      import { appendFileSync } from 'node:fs';
+      appendFileSync('trace', 'readiness\\n');
+      if (process.env.FIXTURE_UNREADY) process.exit(1);
+    `);
+    writeFileSync(join(bin, 'npm'), '#!/bin/sh\nnode scripts/fake-web-build.mjs "$@"\n', { mode: 0o755 });
+    mkdirSync(join(cwd, 'apps/mintea'), { recursive: true });
+    writeFileSync(join(cwd, 'apps/mintea/.env.local'), Object.entries(production).map(([key, value]) => `${key}=${value}`).join('\n'));
+    writeFileSync(join(scripts, 'fake-web-build.mjs'), `
+      import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+      import assert from 'node:assert/strict';
+      assert.deepEqual(process.argv.slice(2), ['run', 'build:web', '--workspace=@mintea/app']);
+      if (process.env.FIXTURE_EXPECT_DEMO) {
+        assert.equal(process.env.EXPO_NO_DOTENV, '1');
+        assert.equal(process.env.EXPO_NO_CLIENT_ENV_VARS, '1');
+        assert.equal(process.env.EXPO_PUBLIC_SUPABASE_URL, undefined);
+        assert.equal(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY, undefined);
+      }
+      if (process.env.EXPO_NO_DOTENV !== '1') process.loadEnvFile('apps/mintea/.env.local');
+      appendFileSync('trace', 'build\\n');
+      const root = 'apps/mintea/dist', js = '_expo/static/js/web/entry.js';
+      mkdirSync(root + '/_expo/static/js/web', { recursive: true });
+      writeFileSync(root + '/index.html', '<script src="/' + js + '"></script>');
+      writeFileSync(root + '/' + js, process.env.FIXTURE_DEMO_EXPORT ? '' :
+        [process.env.EXPO_PUBLIC_SUPABASE_URL, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY].join('\\n'));
+    `);
+    const { buildCommand } = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+    const run = (vars, command = buildCommand) => {
+      writeFileSync(join(cwd, 'trace'), '');
+      const result = spawnSync('sh', ['-c', command], {
+        cwd, encoding: 'utf8', env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, ...vars },
+      });
+      return [result.status, readFileSync(join(cwd, 'trace'), 'utf8')];
+    };
+
+    assert.deepEqual(run(production), [1, '']);
+    assert.deepEqual(run({ ...production, VERCEL_ENV: 'unknown' }), [1, '']);
+    const demo = { ...production, FIXTURE_EXPECT_DEMO: '1' };
+    for (const vercelEnv of ['preview', 'development']) {
+      assert.deepEqual(run({ ...demo, VERCEL_ENV: vercelEnv }), [0, 'build\n']);
+    }
+    assert.deepEqual(run(demo, 'sh scripts/build-web-demo.sh'), [0, 'build\n']);
+    assert.doesNotMatch(readFileSync(join(cwd, 'apps/mintea/dist/_expo/static/js/web/entry.js'), 'utf8'),
+      /supabase\.co|production-fixture-key/);
+    assert.deepEqual(run({ VERCEL_ENV: 'production' }), [1, '']);
+    assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, FIXTURE_UNREADY: '1' }), [1, 'build\nreadiness\n']);
+    assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, FIXTURE_DEMO_EXPORT: '1' }), [1, 'build\n']);
+    assert.deepEqual(run({ VERCEL_ENV: 'production', ...production }), [0, 'build\nreadiness\n']);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('production deploys require the actual current main revision on origin', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mintea-current-main-'));
+  try {
+    const repository = join(root, 'repository');
+    mkdirSync(repository);
+    const git = (...args) => {
+      const result = spawnSync('git', args, { cwd: repository, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    const commit = () => git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
+      'commit', '--allow-empty', '-m', 'fixture change');
+    git('init', '--initial-branch=main');
+    git('init', '--bare', join(root, 'origin.git'));
+    git('remote', 'add', 'origin', join(root, 'origin.git'));
+    commit();
+    git('push', 'origin', 'main');
+    const guard = fileURLToPath(new URL('../scripts/check-current-main.sh', import.meta.url));
+    const check = () => spawnSync('sh', [guard], { cwd: repository, encoding: 'utf8' });
+    assert.equal(check().status, 0);
+    commit();
+    git('push', 'origin', 'main');
+    git('checkout', '--detach', 'HEAD^');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const stale = check();
+    assert.equal(stale.status, 1);
+    assert.match(stale.stderr, /no longer the current main revision/);
+    git('remote', 'set-url', 'origin', join(root, 'missing.git'));
+    const unavailable = check();
+    assert.equal(unavailable.status, 1);
+    assert.match(unavailable.stderr, /Could not verify/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Metro and production reject privileged, wrong-project and personal keys before transforming client code', () => {
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const legacy = (role, ref = projectRef) => [
+    encode({ alg: 'HS256', typ: 'JWT' }), encode({ role, ref }), encode('test-placeholder'),
+  ].join('.');
+  const withKey = (key) => ({ ...production, EXPO_PUBLIC_SUPABASE_ANON_KEY: key });
+  for (const value of [withKey(legacy('anon')), production]) {
+    assert.doesNotThrow(() => checkProductionClientTarget(value));
+    assert.doesNotThrow(() => cacheVersion(value));
+  }
+  for (const key of [legacy('service_role'), legacy('authenticated'), legacy('anon', 'elsewhere'),
+    'invalid.private.fixture', 'sb_secret_fixture', 'private-value', 'sb_publishable_']) {
+    for (const check of [checkProductionClientTarget, cacheVersion]) {
+      assert.throws(() => check(withKey(key)), (error) =>
+        /publishable key/.test(error.message) && !error.message.includes(key));
+    }
+  }
+  assert.throws(() => cacheVersion({ EXPO_PUBLIC_SUPABASE_ANON_KEY: production.EXPO_PUBLIC_SUPABASE_ANON_KEY }), /both public/);
+  assert.throws(() => cacheVersion({ ...production, EXPO_PUBLIC_SUPABASE_URL: 'https://user:fixture@example.test' }),
+    (error) => !error.message.includes('fixture'));
+  assert.doesNotThrow(() => cacheVersion({}));
+});
