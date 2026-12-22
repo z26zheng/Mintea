@@ -85,6 +85,20 @@ test('a month-end schedule reaches February and keeps its March anchor', () => {
   );
 });
 
+test('a fixed quarterly billing day survives clipped months and the seven-day review boundary', () => {
+  const today = '2027-08-24';
+  const detected = detect(series(['2026-11-30', '2027-02-28', '2027-05-30']), today);
+  assert.equal(detected.length, 1);
+  assert.deepEqual(detected.map(({ cadence, monthAnchorDay, nextDate }) => [cadence, monthAnchorDay, nextDate]),
+    [['quarterly', 30, '2027-08-30']]);
+  const workspace = buildRecurringWorkspace({
+    today, accounts: REFERENCE.accounts, detected, plans: [], overrides: [], ledger: [],
+  });
+  assert.deepEqual(upcomingBillWindow(workspace.events, today, 7).totals, [{ currency: 'USD', amountCents: 1299 }]);
+  assert.deepEqual(recurringOccurrences(detected, { start: today, end: '2028-05-31' }).map(({ date }) => date),
+    ['2027-08-30', '2027-11-30', '2028-02-29', '2028-05-30']);
+});
+
 test('tracking a clipped month-end estimate keeps its detected day when the first due date is corrected', () => {
   const module = new URL('../apps/mintea/lib/recurringBills.ts', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(module, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });

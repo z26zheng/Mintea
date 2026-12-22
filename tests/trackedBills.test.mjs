@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addBillDays, annualSubscriptionReviewKey, billScheduleDates, buildRecurringWorkspace, reviewOverdueBills, subscriptionAmountEvidence, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
+import { addBillDays, annualSubscriptionReviewKey, billScheduleDates, buildRecurringWorkspace, collectBillPayments, reviewOverdueBills, subscriptionAmountEvidence, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
 import { billCalendarFile, calendarReminders } from '../packages/core/src/domain/billCalendar.ts';
 import { buildBillDueAlerts } from '../packages/core/src/domain/notifications.ts';
 import { toIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
@@ -68,6 +68,32 @@ test('moving and skipping one due date leaves later dates on the original schedu
   assert.deepEqual(current.upcoming.map(({ date, nominalDate }) => [date, nominalDate]), [['2026-12-30', '2026-12-23']]);
   assert.equal(current.events.find(({ nominalDate }) => nominalDate === '2027-01-23').status, 'skipped');
   assert.equal(current.events.find(({ nominalDate }) => nominalDate === '2027-02-23').status, 'expected');
+});
+
+test('a legacy USD payment at year end settles the January bill without matching a refund or transfer', () => {
+  const today = '2027-01-01';
+  const due = '2027-01-02';
+  const bill = plan({ anchor_date: due, classification: 'subscription' });
+  const accounts = [{ id: 'checking', name: 'Checking' }];
+  const row = { id: 'legacy', account_id: 'checking', date: '2026-12-31', description: 'Hearth', currency: 'uSd', amount_cents: -1500 };
+  const reference = { accounts, categories: [], groups: [], merchants: [] };
+  const inputs = { today, accounts, plans: [bill] };
+  const ledger = (amount) => collectBillPayments([
+    { ...row, amount_cents: amount },
+    { ...row, id: 'refund', amount_cents: 1500 },
+    { ...row, id: 'transfer', transfer_pair_id: 'pair' },
+    { ...row, id: 'foreign', currency: 'CAD' },
+  ], reference, today);
+
+  const paid = workspace({ ...inputs, ledger: ledger(-1500) });
+  assert.deepEqual(paid.upcoming, []);
+  const settled = paid.events.find(({ nominalDate }) => nominalDate === due);
+  assert.deepEqual([settled.status, settled.date, settled.paymentId], ['posted', row.date, row.id]);
+
+  const possible = workspace({ ...inputs, ledger: ledger(-1650) });
+  assert.deepEqual(possible.totals, [{ currency: 'USD', amountCents: 1500 }]);
+  assert.deepEqual(possible.upcoming[0].possiblePayments.map(({ id }) => id), [row.id]);
+  assert.equal(subscriptionPriceChange(possible.tracked[0]), undefined, 'the write RPC still requires a canonical ledger code');
 });
 
 test('a unique unlinked occurrence replaces the estimate without taking its account or posted evidence', () => {

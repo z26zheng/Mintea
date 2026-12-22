@@ -151,10 +151,15 @@ function nextOccurrence(evidence: BillPayment[], cadence: DetectedCadence) {
   if ('days' in CADENCE[cadence]) return { nextDate: cycleDate(latest.date, cadence, 1) };
   const recent = evidence.slice(0, 6);
   const days = recent.map((payment) => Number(payment.date.slice(8)));
-  const endOfMonthCount = recent.filter(({ date }) =>
+  const atMonthEnd = recent.map(({ date }) =>
     addBillDays(date, 1).slice(0, 7) !== date.slice(0, 7),
-  ).length;
-  const monthAnchorDay = endOfMonthCount > days.length / 2 ? 31 : median(days);
+  );
+  // Short months can make a fixed billing day look like month end. Prefer
+  // the fixed day when a longer month reveals it and every observation fits.
+  const fixedDay = days[atMonthEnd.indexOf(false)];
+  const fitsFixedDay = fixedDay !== undefined && recent.every(({ date }) => addBillMonths(date, 0, fixedDay) === date);
+  const monthAnchorDay = fitsFixedDay ? fixedDay
+    : atMonthEnd.filter(Boolean).length > days.length / 2 ? 31 : median(days);
   return { nextDate: cycleDate(latest.date, cadence, 1, monthAnchorDay), monthAnchorDay };
 }
 
@@ -576,6 +581,10 @@ export type LedgerBillPayment = BillPayment & {
   normalizedName: string;
 };
 
+function isInBillCurrency(payment: LedgerBillPayment, currency: string) {
+  return payment.currency.trim().toUpperCase() === currency;
+}
+
 export function collectBillPayments(
   rows: RecurringHistoryRow[],
   reference: RecurringReferenceData,
@@ -661,7 +670,7 @@ export function reviewOverdueBills(
     return status === 'expected' && !hasPossibleMatch && addBillDays(date, Math.max(3, tolerance)) < today &&
       (bill.cadence === 'once' || date >= addBillDays(today, -30)) &&
       (!bill.accountId || (earliestMatch >= historyStart && !nearbyPayments.some((payment) =>
-        payment.accountId === bill.accountId && payment.currency === bill.currency &&
+        payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
         !override?.ignored_payment_ids?.includes(payment.id) &&
         payment.date >= earliestMatch && payment.date <= latestMatch &&
         (bill.plan?.classification === 'subscription' ? plausibleSubscriptionCharge(payment.amountCents, expectedAmount)
@@ -821,7 +830,7 @@ export function buildRecurringWorkspace({
     if (plan.source_payment_id) ids.add(plan.source_payment_id);
     const evidence = [...ids].flatMap((id) => {
       const payment = historyById.get(id);
-      return payment && payment.accountId === plan.account_id && payment.currency === plan.currency ? [payment] : [];
+      return payment && payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency) ? [payment] : [];
     });
     return [plan.id, evidence] as const;
   }));
@@ -880,7 +889,7 @@ export function buildRecurringWorkspace({
         ? closeAmount(payment.amountCents, plan.amount_cents)
         : payment.amountCents === plan.amount_cents;
     const relatedPayments = plan.account_id && !plan.card_account_id ? ledger.filter((payment) =>
-      payment.accountId === plan.account_id && payment.currency === plan.currency &&
+      payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency) &&
       (linkedIds.has(payment.id) || (
         matchesAmount(payment) && (linkedPayees.size > 0
           ? linkedPayees.has(payment.payee)
@@ -998,7 +1007,8 @@ export function buildRecurringWorkspace({
     const [change, alternative] = changes;
     const latestMatch = event.bill.payments.reduce((latest, { date }) => date > latest ? date : latest, '');
     const historicalPrice = event.bill.plan?.subscription_price_history?.at(-1)?.before;
-    if (change && !alternative && (!historicalPrice || event.nominalDate >= historicalPrice) &&
+    // The reviewed price-change write still expects the raw ledger currency.
+    if (change && change.currency === event.bill.currency && !alternative && (!historicalPrice || event.nominalDate >= historicalPrice) &&
         priceClaims.get(change.id) === 1 && !cancellationClaims.has(change.id) && change.date > latestMatch &&
         change.date > (event.bill.possiblePriceChange?.date ?? '')) {
       const { id, date, amountCents } = change;

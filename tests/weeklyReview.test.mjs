@@ -397,7 +397,7 @@ test('bill review shares paid, skipped, cancellation and date-move semantics wit
       { bill_id: 'moved', nominal_date: '2026-12-24', status: 'expected', moved_date: '2026-12-26' },
     ],
     detected: [{ id: 'estimated', name: 'Subscription', accountId: 'checking', currency, cadence: 'once', nextDate: '2026-12-25', payments: [], estimatedAmountCents: 325 }],
-    ledger: [{ id: 'payment', date, accountId: 'checking', currency, normalizedName: 'utility', payee: 'utility', amountCents: 500 }],
+    ledger: [{ id: 'payment', date, accountId: 'checking', currency: 'uSd', normalizedName: 'utility', payee: 'utility', amountCents: 500 }],
   });
   assert.ok(model);
   assert.deepEqual(model.events.map(({ bill, date }) => [bill.id, date]), [

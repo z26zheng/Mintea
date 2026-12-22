@@ -218,7 +218,7 @@ export function weeklyBills({ dates, userId, householdId, accounts, currency, pl
     statementPayments,
     accounts,
     detected: detected.filter((bill) => ids.has(bill.accountId) && reportCurrencyCode(bill.currency) === currency).map((bill) => ({ ...bill, currency })),
-    ledger: ledger.filter((payment) => ids.has(payment.accountId) && reportCurrencyCode(payment.currency) === currency).map((payment) => ({ ...payment, currency })),
+    ledger: ledger.filter((payment) => ids.has(payment.accountId) && reportCurrencyCode(payment.currency) === currency),
   });
   const events: BillEvent[] = workspace.upcoming.filter((event) => inRange(event.date, dates.upcoming) && event.status === 'expected');
   if (events.some(({ amountCents }) => !Number.isSafeInteger(amountCents) || amountCents <= 0)) return null;
