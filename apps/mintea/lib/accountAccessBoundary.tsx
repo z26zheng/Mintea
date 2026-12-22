@@ -145,6 +145,15 @@ export function TabContent({ children }: { children: ReactNode }) {
 
 const AccountFormReceipt = createContext<ReturnType<typeof createAccountFormReceipt> | null>(null);
 
+// The scene survives a cache rotation, but is discarded on navigation away
+// or a change of authenticated reader. No statement is persisted to disk.
+export function useStatementSetup() {
+  const receipt = useContext(AccountFormReceipt);
+  const access = useAccountAccess();
+  if (!receipt || !access) throw new Error('Statement setup requires a verified account scene.');
+  return { receipt, monitor: access.monitor, revision: access.revision, scope: access.monitor.verifiedScope() };
+}
+
 export function useAccountFormReceipt(form: string) {
   const receipt = useContext(AccountFormReceipt);
   if (!receipt) throw new Error('Account editors require a verified account scene.');

@@ -9,6 +9,7 @@ import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
+import { accountAccessFingerprint, createAccountFormReceipt } from '../apps/mintea/lib/accountAccess.ts';
 
 const account = {
   id: 'manual-checking', name: 'Travel checking', currency: 'USD', type: 'depository', is_manual: true,
@@ -36,6 +37,13 @@ function loadRouteModule(path, modules, browser, extra = '') {
 
 function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web') {
   const slots = [];
+  const receipt = createAccountFormReceipt();
+  const scope = () => accountAccessFingerprint('reader', [{ user_id: 'reader', household_id: 'home', role: 'owner' }],
+    accounts.filter((row) => row.household_id === 'home').map((row) => ({ plaid_item_id: null, ...row })));
+  const setup = { receipt, revision: 0, scope: scope(), monitor: {
+    getSnapshot: () => ({ revision: setup.revision, status: 'ready' }),
+    verifyAfterReturn: async () => {},
+  } };
   let cursor;
   let effects;
   let removeGuard;
@@ -153,6 +161,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
       .map((name) => [name, name])),
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '../../lib/accountAccessBoundary': { useStatementSetup: () => setup },
     '../../lib/csvImportChecklist': checklist,
     '../../lib/csvCategoryReview': categoryReview,
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => modalOpeners.push({ href, opener, fallback }) },
@@ -171,6 +180,12 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   }
   return {
     requests,
+    rotateAccess() {
+      for (const slot of slots) slot?.cleanup?.();
+      slots.length = 0;
+      setup.revision++;
+      setup.scope = scope();
+    },
     destinations,
     focus,
     departures,
@@ -285,11 +300,14 @@ test('a first CSV stays open through account setup and requires an explicit dest
     view.show().control('mdy').onChange('mdy');
     view.show().control('positive-inflow').onChange('positive-inflow');
     const empty = view.show();
+    assert.equal(empty.overlaps, undefined);
     assert.equal(empty.button('Preview import').disabled, true);
     empty.button('Add manual account').onPress();
     assert.equal(view.modalOpeners[0].href, '/account/new');
     accounts.push(account);
+    view.rotateAccess();
     const back = view.show();
+    assert.equal(view.focus.at(-1), 'destination');
     assert.equal(back.section('Statement CSV').detail, 'travel.csv');
     assert.equal(back.button('Preview import').disabled, true);
     assert.equal(back.control('mdy').value, 'mdy');
@@ -303,6 +321,36 @@ test('a first CSV stays open through account setup and requires an explicit dest
     assert.equal(view.requests[0].input.rows[0].date, '2026-03-04');
     assert.equal(view.requests[0].approval, undefined);
   }
+});
+
+test('resuming a statement discards old posting authority even when the original destination still exists', async () => {
+  const accounts = [account];
+  const view = workflow(accounts, statement + '\r\n03/09/2026;New source;Other account;-11.11;USD');
+  await view.show().button('Choose CSV file').onPress();
+  const { checklist } = view.show();
+  checklist.onSelect(checklist.groups[0]);
+  view.show().accountPicker.onSelect(account);
+  view.show().control('mdy').onChange('mdy');
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().button('Preview import').onPress();
+  const rows = view.requests[0].input.rows;
+  await view.complete({ plan: { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] },
+    imported: 0, changed: false });
+  assert.ok(view.show().button('Import 2 transactions'));
+  view.show().button('Add manual account').onPress();
+  accounts.push({ ...account, id: 'second', name: 'Second account' });
+  view.rotateAccess();
+  const back = view.show();
+  assert.equal(back.section('Statement CSV').detail, 'travel.csv');
+  assert.equal(back.button('Import 2 transactions'), undefined);
+  assert.equal(back.checklist.mappings.get(checklist.groups[0].value).outcome, undefined);
+  assert.equal(back.checklist.mappings.get(checklist.groups[0].value).destination.id, account.id);
+  assert.ok(back.button('Choose account'));
+  assert.equal(back.button('Preview import').disabled, true);
+  assert.equal(view.requests.length, 1);
+  accounts.push({ ...account, id: 'third' });
+  view.rotateAccess();
+  assert.ok(view.show().button('Choose CSV file'));
 });
 
 test('CSV can open manual account setup without replacing its destination or posting', async () => {
@@ -788,7 +836,8 @@ test('choosing another source after posting moves focus from the removed receipt
     '2026-12-13,Bakery,Restaurants,Checking,BAKE,,-18.56,',
     '2026-12-14,Store,Groceries,Card,STORE,,-42.80,'].join('\n');
   for (const os of ['web', 'ios', 'android']) {
-    const view = workflow([account], multi, undefined, os);
+    const accounts = [account];
+    const view = workflow(accounts, multi, undefined, os);
     await view.show().button('Choose CSV file').onPress();
     const { checklist } = view.show();
     checklist.onSelect(checklist.groups[0]);
@@ -811,6 +860,13 @@ test('choosing another source after posting moves focus from the removed receipt
     assert.ok(changed.button('Choose account'));
     assert.deepEqual(view.focus.slice(requestsBefore), ['destination']);
     assert.equal(changed.section('Destination account').headingRef, 'destination');
+    changed.button('Add manual account').onPress();
+    accounts.push({ ...account, id: 'new-card', name: 'Green card', type: 'credit' });
+    view.rotateAccess();
+    const resumed = view.show();
+    assert.equal(resumed.checklist.mappings.get(checklist.groups[0].value).outcome.imported, 1);
+    assert.equal(resumed.checklist.selected, checklist.groups[1].value);
+    assert.ok(resumed.button('Choose account'));
     assert.equal(view.requests.length, 2);
   }
 });

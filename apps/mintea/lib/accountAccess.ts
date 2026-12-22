@@ -1,5 +1,6 @@
 import type { MinteaClient } from '@mintea/core';
 import type { QueryClient } from '@tanstack/react-query';
+import type { CsvAccountSetup } from './csvImportChecklist';
 
 type MemberAccess = { household_id: string; user_id: string; role: string };
 type AccountAccess = { household_id: string; id: string; owner_user_id: string; plaid_item_id: string | null; visibility: string };
@@ -18,6 +19,24 @@ export function accountAccessFingerprint(viewer: string, members: MemberAccess[]
 }
 
 const PAGE_SIZE = 500;
+
+/** Only a single new, unlinked account owned by this reader may resume the
+ * statement. Any other access change still discards the entire import. */
+function addedOwnAccount(before: string, after: string, viewer: string, household: string) {
+  type Scope = [string, string[][], [string, string, string | null, string][]];
+  try {
+    const [home, roster, prior] = JSON.parse(before) as Scope;
+    const [current, members, accounts] = JSON.parse(after) as Scope;
+    if (home !== household || current !== home || JSON.stringify(members) !== JSON.stringify(roster) ||
+        accounts.length !== prior.length + 1) return false;
+    const ids = new Set(prior.map(([id]) => id));
+    const added = accounts.filter(([id]) => !ids.has(id));
+    return added.length === 1 && added[0]![1] === viewer && added[0]![2] === null &&
+      JSON.stringify(accounts.filter(([id]) => ids.has(id))) === JSON.stringify(prior);
+  } catch {
+    return false;
+  }
+}
 
 async function readPages<Row>(read: (start: number, end: number) => PromiseLike<{
   data: Row[] | null; error: unknown;
@@ -124,6 +143,13 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
 
   return {
     getSnapshot: () => state,
+    verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
+    async verifyAfterReturn() {
+      // An earlier query may have started before the editor saved the account.
+      const priorRevision = state.revision;
+      if (pending) await pending.result;
+      if (state.revision === priorRevision) await verify();
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -166,15 +192,38 @@ export function verifiedOutcomeAccount<T extends AccountAccess & { deleted_at: s
 }
 
 /** The account list can change between a successful write and its invalidation.
- * Keep only the originating form's completion across the resulting screen
- * remount. The route and authenticated reader each own a separate instance. */
+ * The route and authenticated reader each own a separate instance. */
 export function createAccountFormReceipt() {
   let saved: string | null = null;
   let outcome: AccountOutcome | null = null;
+  let statement: {
+    viewer: string; household: string; revision: number; scope: string; draft: CsvAccountSetup;
+  } | null = null;
   let handled = false;
   const listeners = new Set<() => void>();
   return {
     getSnapshot: () => saved,
+    rememberStatement(viewer: string, household: string, revision: number, scope: string | undefined, draft: CsvAccountSetup | null) {
+      statement = scope && draft ? { viewer, household, revision, scope, draft } : null;
+    },
+    statementAfterSetup(viewer: string, household: string, revision: number, scope: string | undefined) {
+      if (!statement || !scope || statement.viewer !== viewer || statement.household !== household ||
+          statement.revision + 1 !== revision || !addedOwnAccount(statement.scope, scope, viewer, household)) return;
+      return statement.draft;
+    },
+    async settleStatement<Cache>(monitor: ReturnType<typeof createAccountAccessMonitor<Cache>>) {
+      const draft = statement;
+      if (!draft) return;
+      if (draft.revision === monitor.getSnapshot().revision) {
+        // The original screen can regain focus while a slow access read is
+        // still in flight. Keep its file until the next scene can restore it.
+        await monitor.verifyAfterReturn();
+        const current = monitor.getSnapshot();
+        if (current.status !== 'ready' || current.revision !== draft.revision) return;
+      }
+      if (statement === draft) statement = null;
+    },
+    clearStatement() { statement = null; },
     getOutcome: () => outcome,
     report(next: AccountOutcome | null) {
       if (next === outcome) return;

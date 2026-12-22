@@ -1,4 +1,6 @@
-import type { CsvImportApproval, ImportPlan } from '@mintea/core';
+import type {
+  AmountSign, ColumnMapping, CsvAmountFormat, CsvImportApproval, DateOrder, ImportPlan, parseTransactionCsvFile,
+} from '@mintea/core';
 
 type AccountIdentity = {
   id: string;
@@ -28,6 +30,20 @@ export type CsvImportOutcome = {
 };
 
 export type CsvSourceProgress = { destination: CsvImportDestination; outcome?: CsvImportOutcome };
+
+// Local parsing choices and the per-source checklist can survive Add account.
+// Never carry a posting plan, selected destination or approval into a new scope.
+export type CsvAccountSetup = {
+  source: ReturnType<typeof parseTransactionCsvFile> & { name: string; revision: number };
+  columns: ColumnMapping;
+  showColumns: boolean;
+  sourceValue: string | undefined;
+  confirmedSingleAccount: boolean;
+  dateOrder: DateOrder | null;
+  amountSign: AmountSign | null;
+  amountFormat: CsvAmountFormat | null;
+  mappings: ReadonlyMap<string, CsvSourceProgress>;
+};
 
 export function csvImportDestinationIdentity(account: AccountIdentity) {
   return JSON.stringify([account.id, account.household_id, account.owner_user_id, account.currency, account.visibility,

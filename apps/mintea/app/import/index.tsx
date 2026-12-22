@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
@@ -22,6 +22,7 @@ import { CsvSourceAccountPicker, csvSourceAccountLabel } from '../../components/
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useDraftExit } from '../../components/useDraftExit';
+import { useStatementSetup } from '../../lib/accountAccessBoundary';
 import { useAuth } from '../../lib/auth';
 import { csvCategoryApproval, reviewedCsvCategories, toggleCsvCategory, type CategoryChoices } from '../../lib/csvCategoryReview';
 import { csvImportDestinationIdentity, csvImportOutcome, type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress } from '../../lib/csvImportChecklist';
@@ -97,31 +98,54 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const dismiss = useDismiss('/(tabs)/settings');
   const queryClient = useQueryClient();
   const accounts = useQuery({ ...accountsQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
-  const [source, setSource] = useState<SourceFile | null>(null);
+  const focused = useIsFocused();
+  const { receipt, revision, scope, monitor } = useStatementSetup();
+  // A new account rotates the entire financial cache and remounts this form.
+  // Read only the source setup from this route. Rebuild all posting decisions.
+  const resumed = receipt.statementAfterSetup(readerId, householdId, revision, scope);
+  const [resumeFocus, setResumeFocus] = useState(Boolean(resumed));
+  const [source, setSource] = useState<SourceFile | null>(resumed?.source ?? null);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [pickingAccount, setPickingAccount] = useState(false);
   const [pickingSource, setPickingSource] = useState(false);
-  const [sourceValue, setSourceValue] = useState<string>();
-  const [confirmedSingleAccount, setConfirmedSingleAccount] = useState(false);
+  const [sourceValue, setSourceValue] = useState<string | undefined>(resumed?.sourceValue);
+  const [confirmedSingleAccount, setConfirmedSingleAccount] = useState(resumed?.confirmedSingleAccount ?? false);
   const [choosingFile, setChoosingFile] = useState(false);
-  const [dateOrder, setDateOrder] = useState<DateOrder | null>(null);
-  const [amountSign, setAmountSign] = useState<AmountSign | null>(null);
-  const [amountFormat, setAmountFormat] = useState<CsvAmountFormat | null>(null);
-  const [columns, setColumns] = useState<ColumnMapping>({});
-  const [showColumns, setShowColumns] = useState(false);
+  const [dateOrder, setDateOrder] = useState<DateOrder | null>(resumed?.dateOrder ?? null);
+  const [amountSign, setAmountSign] = useState<AmountSign | null>(resumed?.amountSign ?? null);
+  const [amountFormat, setAmountFormat] = useState<CsvAmountFormat | null>(resumed?.amountFormat ?? null);
+  const [columns, setColumns] = useState<ColumnMapping>(resumed?.columns ?? {});
+  const [showColumns, setShowColumns] = useState(resumed?.showColumns ?? false);
   const [review, setReview] = useState<ImportReview | null>(null);
   const [overrides, setOverrides] = useState<number[]>([]);
   const [choices, setChoices] = useState<CategoryChoices>(() => new Map());
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<PostedImport | null>(null);
-  const [mappings, setMappings] = useState<ReadonlyMap<string, CsvSourceProgress>>(() => new Map());
+  const [mappings, setMappings] = useState<ReadonlyMap<string, CsvSourceProgress>>(() => {
+    const restored = new Map(resumed?.mappings);
+    // Keep completed receipts. Rows in an old preview are no longer ready to post.
+    for (const [key, { destination, outcome }] of restored) {
+      if (outcome?.pending && !outcome.imported) restored.set(key, { destination });
+    }
+    return restored;
+  });
   const [acknowledgedOverlap, setAcknowledgedOverlap] = useState<string | null>(null);
   const [reviewRevision, setReviewRevision] = useState(0);
   const activeRequest = useRef(false);
-  const fileRevision = useRef(0);
+  const fileRevision = useRef(source?.revision ?? 0);
   const manualAccountTrigger = useRef<View>(null);
   const destinationTrigger = useRef<View>(null);
   const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker'>();
+  useEffect(() => {
+    if (!focused) return;
+    void receipt.settleStatement(monitor);
+    if (!resumeFocus) return;
+    setResumeFocus(false);
+    // The returning web scene may already have focused its own main landmark.
+    // Leave a reader who has moved to another control alone.
+    if (Platform.OS !== 'web' || typeof document === 'undefined' || document.activeElement === document.body ||
+        document.activeElement?.matches('main,[inert] *,[aria-hidden="true"] *')) focus.request('destination');
+  }, [focused, receipt, monitor, resumeFocus]);
   const { width, fontScale } = useWindowDimensions();
   // Three equal desktop columns have less room than a wide phone.
   const formatWidth = (width >= 1024 ? 290 : width - 74) / fontScale;
@@ -249,6 +273,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
         setError('The ledger changed since your preview. Review the updated rows and any category choices before importing again.');
         await queryClient.invalidateQueries();
       } else if (approval) {
+        receipt.clearStatement();
         const lines = new Set(approval.approved);
         const outcome = csvImportOutcome(result.plan, scope.skipped, { approval, imported: result.imported });
         recordMapping(scope.sourceKey, scope.destination, outcome);
@@ -296,6 +321,9 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
 
   function addManualAccount() {
     if (activeRequest.current || accountEditorBlocked) return;
+    receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
+      source, columns, showColumns, sourceValue, confirmedSingleAccount, dateOrder, amountSign, amountFormat, mappings,
+    } : null);
     if (Platform.OS !== 'web') Keyboard.dismiss();
     openModal('/account/new', manualAccountTrigger.current, () => destinationTrigger.current);
   }
@@ -375,6 +403,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       const file = parseTransactionCsvFile(picked.text);
       if (file.grid.length < 2) throw new Error('The file needs a header and at least one transaction.');
       const matched = detectColumns(file.grid[0]!);
+      receipt.clearStatement();
       fileRevision.current += 1;
       setSource({ name: picked.name, revision: fileRevision.current, ...file });
       setColumns(matched);
@@ -747,10 +776,10 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       )}
       <View className="px-4 pb-8 md:px-7">
         {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}
-        <CsvPurchaseOverlaps client={client} readerId={readerId} householdId={householdId} today={today}
+        {importable.length > 0 ? <CsvPurchaseOverlaps client={client} readerId={readerId} householdId={householdId} today={today}
           accounts={accounts.isSuccess && !accounts.isPaused ? importable : []}
           suggestedAccountId={selected?.id} disabled={busy || profileUnavailable || !accounts.isSuccess || accounts.isPaused}
-          openTransaction={(id) => router.push({ pathname: '/transaction/[id]', params: { id } })} />
+          openTransaction={(id) => router.push({ pathname: '/transaction/[id]', params: { id } })} /> : null}
       </View>
       {canPickCsvFiles ? <AccountPicker
         visible={pickingAccount}

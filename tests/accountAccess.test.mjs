@@ -37,6 +37,66 @@ test('access fingerprint ignores read order and detects changes that affect part
   assert.throws(() => accountAccessFingerprint(viewer, members, [{ ...accounts[0], household_id: 'next' }]), /household changed/);
 });
 
+test('a statement can return through one owned account addition only in its original reader and scene', async () => {
+  const receipt = createAccountFormReceipt();
+  const draft = { source: { name: 'first.csv' } };
+  const fingerprint = (rows, people = members) => accountAccessFingerprint(viewer, people, rows);
+  const original = fingerprint(accounts);
+  const added = { ...accounts[0], id: 'new-checking', visibility: 'private' };
+  const next = fingerprint([added, ...accounts]);
+  const read = (scope, user = viewer, home = household, version = 4) =>
+    receipt.statementAfterSetup(user, home, version, scope);
+  receipt.rememberStatement(viewer, household, 3, original, draft);
+  assert.equal(read(next), draft);
+  assert.equal(read(next, partner), undefined);
+  assert.equal(read(next, viewer, 'another'), undefined);
+  assert.equal(read(next, viewer, household, 3), undefined);
+  assert.equal(read(next, viewer, household, 5), undefined);
+  assert.equal(createAccountFormReceipt().statementAfterSetup(viewer, household, 4, next), undefined);
+  for (const scope of [
+    undefined, 'broken', original, fingerprint([...accounts, { ...added, owner_user_id: partner }]),
+    fingerprint([...accounts, { ...added, plaid_item_id: 'linked' }]),
+    fingerprint([...accounts, added, { ...added, id: 'extra' }]),
+    fingerprint([added, ...accounts], members.slice(0, 1)),
+    fingerprint([added, ...accounts], [{ ...members[0], role: 'member' }, members[1]]),
+    fingerprint([added, accounts[0]]),
+    fingerprint([added, { ...accounts[0], visibility: 'private' }, accounts[1]]),
+    fingerprint([added, { ...accounts[0], owner_user_id: partner }, accounts[1]]),
+    fingerprint([added, { ...accounts[0], plaid_item_id: 'new-link' }, accounts[1]]),
+  ]) assert.equal(read(scope), undefined);
+  receipt.clearStatement();
+  assert.equal(read(next), undefined);
+});
+
+test('returning before a slow access refresh retains the file for the next scene, while cancel expires it', async () => {
+  const scope = accountAccessFingerprint(viewer, members, accounts);
+  const expanded = accountAccessFingerprint(viewer, members, [...accounts, { ...accounts[0], id: 'new' }]);
+  for (const result of ['created', 'cancelled', 'stale read', 'unavailable']) {
+    const pending = Promise.withResolvers();
+    const reads = [scope, pending.promise, result === 'cancelled' ? scope : expanded];
+    const monitor = createAccountAccessMonitor({ initialCache: {}, replaceCache: () => ({}), read: async () => reads.shift() });
+    await monitor.activate();
+    const receipt = createAccountFormReceipt();
+    const draft = { source: { name: 'in-progress.csv' } };
+    receipt.rememberStatement(viewer, household, 0, monitor.verifiedScope(), draft);
+    const check = monitor.verify();
+    const returned = receipt.settleStatement(monitor);
+    if (result === 'unavailable') pending.reject(new Error('Offline'));
+    else pending.resolve(result === 'created' ? expanded : scope);
+    await Promise.all([check, returned]);
+    if (result === 'cancelled') {
+      assert.equal(monitor.getSnapshot().revision, 0);
+      assert.equal(receipt.statementAfterSetup(viewer, household, 1, expanded), undefined);
+    } else {
+      assert.equal(monitor.getSnapshot().revision, 1);
+      assert.equal(receipt.statementAfterSetup(viewer, household, 1, monitor.verifiedScope()), draft);
+      await receipt.settleStatement(monitor);
+      assert.equal(receipt.statementAfterSetup(viewer, household, 1, expanded), undefined);
+    }
+    monitor.pause();
+  }
+});
+
 test('only a confirmed scope change rotates all financial caches and retains the viewer’s personal plans', async () => {
   const original = new QueryClient();
   original.setQueryData(['transactions', 'partner'], ['synthetic account activity']);
