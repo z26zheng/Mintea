@@ -119,8 +119,8 @@ function ReportOpening({ error, retry }: { error?: string; retry?: () => void })
           Reports
         </Text>
         {error ? <ErrorNotice message={error} onRetry={retry} /> : (
-          <View className="gap-4" accessibilityLabel="Loading report dates">
-            <Skeleton className="h-4 w-40" />
+          <View className="gap-4">
+            <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">Checking report dates…</Text>
             <Skeleton className="h-12 w-full max-w-[456px]" />
             <Skeleton className="h-52" rounded="2xl" />
           </View>
@@ -152,6 +152,17 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const [familyAnalysis, setFamilyAnalysis] = useState<ReportAnalysis>('flow');
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(overviewCurrency);
   const [reportWidth, setReportWidth] = useState(0);
+  const scroll = useRef<ScrollView>(null);
+  const scrollContent = useRef<View>(null);
+  const revealCashFlowEvidence = useCallback((heading: View) => {
+    const content = scrollContent.current;
+    if (!content) return;
+    let active = true;
+    heading.measureLayout(content, (_x, y) => {
+      if (active) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+    });
+    return () => { active = false; };
+  }, []);
   const [showFilters, setShowFilters] = useState(false);
   const periodAction = useRef<View>(null);
   const suggestedDatesAction = useRef<View>(null);
@@ -547,9 +558,9 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
-      <ScrollView contentContainerClassName="pb-16" showsVerticalScrollIndicator={false}
+      <ScrollView ref={scroll} contentContainerClassName="pb-16" showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
-        <View className="w-full max-w-[1272px] self-center gap-3 px-4 pt-4 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
+        <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-4 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
           onLayout={({ nativeEvent }) => setReportWidth(nativeEvent.layout.width)}>
           <View className="gap-3 sm:gap-4">
             <View className={`flex-row items-center justify-between gap-3 ${native || (viewingFamily && compact) ? 'flex-wrap' : ''}`}>
@@ -643,7 +654,18 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
             </Card>
           ) : loading ? (
             <View className="gap-4">
-              <Skeleton className="h-52" rounded="2xl" />
+              {personal && reportAnalysis === 'flow' ? (
+                <Card className="gap-2 p-2">
+                  <View className="min-h-32 justify-between gap-3 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950">
+                    <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">Loading cash flow…</Text>
+                    <Skeleton className="h-8 w-32" />
+                  </View>
+                  <View className="flex-row gap-2">
+                    <Skeleton className="h-16 flex-1" />
+                    <Skeleton className="h-16 flex-1" />
+                  </View>
+                </Card>
+              ) : <Skeleton className="h-52" rounded="2xl" />}
               <Skeleton className="h-64" rounded="2xl" />
             </View>
           ) : !viewingFamily && unavailableAccountCount > 0 ? (
@@ -722,7 +744,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
               {reportAnalysis === 'flow' ? (
                 <ReportCashFlow
                   key={JSON.stringify([familyReportId, bounds.current, currency, grouping, visibilityKey, filters])}
-                  flow={report.flow} currency={currency} groupPicker={groupingChoice}
+                  flow={report.flow} currency={currency} groupPicker={groupingChoice} onRevealEvidence={revealCashFlowEvidence}
                 />
               ) : null}
               {report.calendar ? (

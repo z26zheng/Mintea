@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Animated, Easing, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { G as Group, Path, Rect } from 'react-native-svg';
 import { formatMoney, type ReportCashFlow as CashFlow, type ReportFlowLane } from '@mintea/core';
@@ -299,15 +299,17 @@ function LaneList({
 }
 
 export function ReportCashFlow({
-  flow, currency, groupPicker,
+  flow, currency, groupPicker, onRevealEvidence,
 }: {
   groupPicker?: React.ReactNode;
   flow: CashFlow | null;
   currency: string;
+  onRevealEvidence?: (heading: View) => (() => void) | undefined;
 }) {
   const { isDark } = useTheme();
   const { fontScale } = useWindowDimensions();
   const evidenceId = useId();
+  const chartEvidenceHeading = useRef<View>(null);
   const palette = isDark ? PALETTE.dark : PALETTE.light;
   const [width, setWidth] = useState(0);
   const [chosen, setChosen] = useState<{ id: string; from: 'chart' | 'list' } | null>(null);
@@ -322,10 +324,13 @@ export function ReportCashFlow({
     setChosen((current) => current?.id === id && (from === 'list' || current.from === from) ? null : { id, from });
   }
   useEffect(() => {
-    if (Platform.OS === 'web' && evidenceByChart) {
+    if (!evidenceByChart) return;
+    if (Platform.OS === 'web') {
       document.getElementById(`${evidenceId}-heading`)?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    } else if (chartEvidenceHeading.current) {
+      return onRevealEvidence?.(chartEvidenceHeading.current);
     }
-  }, [evidenceByChart, evidenceId, selected]);
+  }, [evidenceByChart, evidenceId, onRevealEvidence, selected]);
   const shortfall = inflows.find(({ lane }) => lane.kind === 'deficit');
   const balance = shortfall ?? outflows.find(({ lane }) => lane.kind === 'surplus');
   const sideBySide = readableWidth >= 560;
@@ -366,21 +371,10 @@ export function ReportCashFlow({
               Wider bands show larger amounts. Select a posted band or its matching breakdown row for details.
             </Text> : null}
           </View>
-          {balance ? (
-            <View className="flex-row items-center gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
-              <LaneMarker number={balance.number} color={balance.color} />
-              <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                <View className="min-w-0 max-w-full shrink">
-                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{laneName(balance.lane)}</Text>
-                  <Text className={muted}>{shortfall ? 'Outflows above posted inflows' : 'Money left after posted outflows'}</Text>
-                </View>
-                <Money cents={balance.lane.amountCents} currency={currency} size="sm" />
-              </View>
-            </View>
-          ) : null}
           {evidenceByChart && activePoint ? (
             <View nativeID={evidenceId} className="overflow-hidden rounded-xl border border-ink-100 dark:border-ink-800">
-              <View nativeID={`${evidenceId}-heading`} className="flex-row flex-wrap items-baseline justify-between gap-2 border-l-[3px] bg-ink-50 px-3 py-2 dark:bg-ink-800/70"
+              <View ref={chartEvidenceHeading} collapsable={false} nativeID={`${evidenceId}-heading`}
+                className="flex-row flex-wrap items-baseline justify-between gap-2 border-l-[3px] bg-ink-50 px-3 py-2 dark:bg-ink-800/70"
                 style={{ borderLeftColor: activePoint.color }}>
                 <View className="min-w-0 max-w-full shrink flex-row items-center gap-2">
                   <LaneMarker number={activePoint.number} color={activePoint.color} selected />
@@ -394,6 +388,18 @@ export function ReportCashFlow({
                 </View>
               </View>
               <SpendingTransactions key={activePoint.lane.id} transactions={activePoint.lane.transactions} showContext currency={currency} />
+            </View>
+          ) : null}
+          {balance ? (
+            <View className="flex-row items-center gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
+              <LaneMarker number={balance.number} color={balance.color} />
+              <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                <View className="min-w-0 max-w-full shrink">
+                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{laneName(balance.lane)}</Text>
+                  <Text className={muted}>{shortfall ? 'Outflows above posted inflows' : 'Money left after posted outflows'}</Text>
+                </View>
+                <Money cents={balance.lane.amountCents} currency={currency} size="sm" />
+              </View>
             </View>
           ) : null}
           <View className={`gap-4 ${sideBySide ? 'flex-row items-start' : ''}`}>

@@ -48,7 +48,7 @@ function render(reader, params = {}, viewport = { width: 1200 }) {
       },
     },
     '../../components/ui': {
-      Skeleton: () => 'Loading', SegmentedControl: ({ options, columns }) => `Choose view (${columns ?? options.length} columns)`, ErrorNotice: ({ message }) => message,
+      Card: wrap, Skeleton: () => 'Loading', SegmentedControl: ({ options, columns }) => `Choose view (${columns ?? options.length} columns)`, ErrorNotice: ({ message }) => message,
     },
     '../../components/reports/ReportControls': {
       reportRangeLabel: ({ start, end }) => start + ' to ' + end,
@@ -81,6 +81,7 @@ test('a verified report keeps household dates across New Year even when UTC is i
   const { html, views, clocks } = render({ isSuccess: true, data: profile });
   assert.deepEqual(clocks, [profile.timezone]);
   assert.match(html, /2026-12-01 to 2026-12-31 · CAD.*Choose view.*Report period/);
+  assert.match(html, /Loading cash flow…/);
   assert.doesNotMatch(html, /2027-01/);
   assert.equal(views[0].refetchInterval, 300000);
   assert.deepEqual(views[1].queryKey, ['accounts', 'reports', 'reader', 'home']);

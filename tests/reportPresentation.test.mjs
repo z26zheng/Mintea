@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { formatMoney, formatSignedChange } from '../packages/core/src/domain/money.ts';
 
-function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false, motion = false } = {}) {
+function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false, motion = false, onRevealEvidence } = {}) {
   const fileName = 'ReportCashFlow.tsx';
   const source = readFileSync(new URL(`../apps/mintea/components/reports/${fileName}`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
@@ -19,6 +19,7 @@ function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false
   const graphics = [];
   const markerStyles = [];
   const animations = [];
+  const effects = [];
   let layout;
   const pass = ({ children }) => children;
   const empty = () => null;
@@ -29,8 +30,9 @@ function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false
   }
   const modules = {
     react: {
-      useEffect(run) { if (platform !== 'web') run(); },
+      useEffect(run) { if (platform !== 'web') effects.push(run); },
       useId: () => 'flow-evidence',
+      useRef(initial) { const slot = index++; return state[slot] ??= { current: initial }; },
       useState(initial) { const slot = index++; if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
         return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }]; },
     },
@@ -43,8 +45,9 @@ function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false
       },
       Easing: { quad: 'quad', out: (value) => value },
       useWindowDimensions: () => ({ fontScale }),
-      View: ({ children, onLayout, nativeID, pointerEvents, style, className, 'aria-hidden': hidden }) => {
+      View: ({ children, onLayout, nativeID, pointerEvents, style, className, ref, 'aria-hidden': hidden }) => {
         if (onLayout) layout = onLayout;
+        if (ref) ref.current = { nativeID };
         if (pointerEvents === 'none') endpoints.push(style);
         if (hidden && style?.borderColor) markerStyles.push(style);
         return createElement('div', { id: nativeID, style, className, 'aria-hidden': hidden }, children);
@@ -90,7 +93,9 @@ function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false
       markerStyles.length = 0;
       animations.length = 0;
       actions.clear();
-      return renderToStaticMarkup(createElement(exports.ReportCashFlow, { flow, currency: 'USD' }));
+      const markup = renderToStaticMarkup(createElement(exports.ReportCashFlow, { flow, currency: 'USD', onRevealEvidence }));
+      effects.splice(0).forEach((run) => run());
+      return markup;
     },
     measure: (width) => layout({ nativeEvent: { layout: { width } } }),
     fontScale: (next) => { fontScale = next; },
@@ -177,6 +182,32 @@ test('native cash flow fades a fixed-path highlight with one native driver and h
     assert.equal(chart.graphic().ribbons[1].props.d, path);
     assert.equal(chart.graphics[1].ribbons[0].props.d, path);
     assert.deepEqual(chart.animations, motion ? [{ toValue: 1, duration: 160, easing: 'quad', useNativeDriver: true }] : []);
+  }
+});
+
+test('a native chart tap reveals the evidence that belongs to the selected band', () => {
+  for (const platform of ['ios', 'android']) {
+    const revealed = [];
+    const chart = cashFlowPresentation(1.5, { platform, onRevealEvidence: ({ nativeID }) => revealed.push(nativeID) });
+    const flow = selectableFlow();
+    const rent = 'Rent, $89.00 out, 1 posted entry';
+    chart.render(flow);
+    chart.measure(326);
+    chart.render(flow);
+
+    chart.actions.get(rent)();
+    assert.match(chart.render(flow), /Posted outflows.*rent-receipt/);
+    assert.deepEqual(revealed, []);
+
+    chart.graphic().ribbons[0].props.onPress();
+    const selected = chart.render(flow);
+    assert.match(selected, /id="flow-evidence-heading".*Pay.*Money in.*paycheck in USD.*Cash flow surplus/);
+    assert.doesNotMatch(selected, /rent-receipt/);
+    assert.deepEqual(revealed, ['flow-evidence-heading']);
+
+    chart.graphic().ribbons[0].props.onPress();
+    assert.doesNotMatch(chart.render(flow), /paycheck/);
+    assert.deepEqual(revealed, ['flow-evidence-heading']);
   }
 });
 
@@ -304,7 +335,7 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
       const index = cursor++;
       return slots[index] ??= { current: initial };
     },
-    useId: () => 'chart-test',
+    useId: () => `chart-test-${cursor++}`,
   };
   const controls = { ReportChoice: 'ReportChoice', reportRangeLabel: ({ start, end }) => start === end ? start : `${start} to ${end}` };
   const base = {
@@ -565,7 +596,7 @@ test('business CSV handoff stops when the native Reports visit ends', async () =
   }
 });
 
-test('summary reveals exact dates and comparison values, with separate net expense evidence', () => {
+test('summary pairs each exact current and prior amount at phone width and preserves separate expense evidence', () => {
   const { render } = reportComponent('../apps/mintea/components/reports/ReportSummary.tsx', 'ReportSummary',
     { '../overview/MonthlyCards': { LeafContours: 'LeafContours' }, '@mintea/core': { formatMoney, comparePeriods: (current, prior) => ({
       deltaCents: current - prior, deltaRatio: prior ? (current - prior) / Math.abs(prior) : null,
@@ -588,9 +619,18 @@ test('summary reveals exact dates and comparison values, with separate net expen
   assert.match(render(props).text, /Savings rate 120%/);
   render(props).find('View').onLayout({ nativeEvent: { layout: { width: 358 } } });
   render(props).find('Pressable', 'Compare periods').onPress();
-  assert.match(render(props).text, /Previous period 2026-11-01 to 2026-11-20.*\$50\.00.*\$90\.00.*\$40\.00/);
+  const stacked = render(props);
+  assert.match(stacked.text, /Current period 2026-12-01 to 2026-12-20.*Previous period 2026-11-01 to 2026-11-20/);
+  assert.match(stacked.text, /Net cash flow Current \$120\.00 Previous \$50\.00 Net income Current \$100\.00 Previous \$90\.00 Net spending Current \+\$20\.00 credit Previous \$40\.00/);
+  assert.match(stacked.find('Pressable', 'Compare periods')['aria-controls'], /chart-test/);
+  stacked.find('View').onLayout({ nativeEvent: { layout: { width: 464 } } });
+  const paired = render(props);
+  assert.match(paired.text, /Net cash flow \$120\.00 \$50\.00 Net income \$100\.00 \$90\.00 Net spending \+\$20\.00 credit \$40\.00/);
+  assert.equal(paired.find('Text', 'Previous period, Net spending').children, '$40.00');
   render(props).find('Pressable', 'Net spending').onPress();
-  assert.deepEqual(render(props).find('SpendingTransactions').transactions.map(({ id }) => id), ['refund', 'split-purchase']);
+  const spending = render(props);
+  assert.notEqual(spending.find('Pressable', 'Net spending')['aria-controls'], spending.find('Pressable', 'Compare periods')['aria-controls']);
+  assert.deepEqual(spending.find('SpendingTransactions').transactions.map(({ id }) => id), ['refund', 'split-purchase']);
   render(props).find('Pressable', 'Net cash flow').onPress();
   assert.deepEqual(render(props).find('SpendingTransactions').transactions.map(({ id }) => id), ['refund', 'paycheck', 'split-purchase']);
   assert.doesNotMatch(render({ ...props, comparisonStatus: 'partial' }).text, /Previous period 2026-11-01/);
