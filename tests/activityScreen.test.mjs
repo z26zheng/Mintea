@@ -44,7 +44,7 @@ function renderedText(node) {
   return node?.props ? renderedText(node.props.children) : '';
 }
 
-function activityScreen({ params = {}, fontScale = 1, online = true, wide = true, width = 390, effects = false } = {}) {
+function activityScreen({ params = {}, fontScale = 1, online = true, wide = true, width = 390, effects = false, platform = 'web' } = {}) {
   const slots = [];
   let index = 0;
   let tree;
@@ -58,6 +58,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
   let reportingDay = day;
   const request = { variables: null, callbacks: null };
   const opened = [];
+  const openDetails = [];
   const reads = [];
   const accountCatalog = { isSuccess: true, data: [{ id: accountId, name: 'Checking', visibility: 'family', household_id: 'household', currency: 'USD' }],
     refetch: async () => { reads.push('accounts'); } };
@@ -102,7 +103,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     },
     'react-native': {
       Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput', SectionList: 'SectionList',
-      ScrollView: 'ScrollView', ActivityIndicator: 'ActivityIndicator', Platform: { OS: 'web' },
+      ScrollView: 'ScrollView', ActivityIndicator: 'ActivityIndicator', Platform: { OS: platform },
       useWindowDimensions: () => ({ width, fontScale, height: 768 }),
     },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
@@ -120,7 +121,10 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '@mintea/core': { ...core, hydrateTransactions: (rows) => rows },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: viewer.id } } }) },
-    '../../lib/routeModal': { useRouteModal: () => (route) => opened.push(route) },
+    '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => {
+      opened.push(route);
+      openDetails.push({ opener, fallback });
+    } },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide }) },
     '../../lib/useInlineFocus': { inlineEscape: (close) => ({ onKeyUp: ({ key }) => { if (key === 'Escape') close(); } }) },
     '../../lib/modalRouteFocus': modalRouteFocus,
@@ -163,6 +167,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     page,
     request,
     opened,
+    openDetails,
     reads,
     accountCatalog,
     profile,
@@ -232,6 +237,7 @@ test('Activity offers account setup only for a verified household without a tran
     [[{ ...bank, is_hidden: true }], /Hidden/], [[{ ...bank, currency: 'JPY' }], /two decimal places/]]) {
     screen.accountCatalog.data = data;
     screen.render();
+    assert.equal(screen.action('Import transactions'), undefined);
     screen.action('Add manual account').props.onPress({ currentTarget: {} });
     assert.equal(screen.opened.at(-1), '/account/new');
     assert.match(renderedText(screen.list().props.ListEmptyComponent), help);
@@ -244,6 +250,67 @@ test('Activity offers account setup only for a verified household without a tran
     screen.action('Add transaction').props.onPress({ currentTarget: {} });
     assert.equal(screen.opened.at(-1), '/transaction/new');
   }
+});
+
+test('Transactions offers a named import action and keeps Add one click away on desktop and small phones', () => {
+  for (const [platform, width, fontScale, label] of [
+    ['web', 1040, 1, 'Import transactions'], ['web', 320, 1, 'Import'],
+    ['ios', 320, 2, 'Import'], ['android', 360, 2, 'Import'],
+  ]) {
+    const screen = activityScreen({ platform, width, fontScale, wide: width >= 768 });
+    screen.page.data.pages[0].transactions = [];
+    screen.render();
+    screen.measure(width);
+    screen.render();
+    const importAction = screen.action('Import transactions');
+    const addAction = screen.action('Add transaction');
+    assert.match(renderedText(screen.list().props.ListEmptyComponent), /Import a CSV or add a transaction by hand\./);
+    assert.equal(importAction.props.accessibilityRole, 'button');
+    assert.equal(renderedText(importAction), label);
+    assert.match(importAction.props.className, /min-h-11 min-w-11/);
+    assert.match(addAction.props.className, /min-h-11 min-w-11/);
+    const header = screen.find(({ props }) => Array.isArray(props.children) &&
+      props.children.some((node) => node?.props?.children === 'Transactions'));
+    assert.match(header.props.className, /flex-wrap/);
+    const actions = header.props.children[1];
+    assert.match(actions.props.className, /flex-wrap/);
+    assert.deepEqual(actions.props.children, [importAction, addAction]);
+    const heading = header.props.children[0];
+    const fallback = {};
+    heading.props.ref.current = fallback;
+    const opener = {};
+    const filters = screen.filters();
+    importAction.props.onPress({ currentTarget: opener });
+    addAction.props.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened, ['/import', '/transaction/new']);
+    assert.equal(screen.openDetails[0].opener, opener);
+    assert.equal(screen.openDetails[0].fallback(), fallback);
+    assert.deepEqual(screen.filters(), filters);
+  }
+});
+
+test('Transactions import uses verified destination accounts and keeps its opener during background refresh', () => {
+  const screen = activityScreen();
+  const [bank] = screen.accountCatalog.data;
+  for (const status of [
+    { data: [{ ...bank, household_id: 'previous' }] }, { data: [{ ...bank, visibility: 'private', owner_user_id: 'someone else' }] },
+    { data: [{ ...bank, deleted_at: day }] }, { data: [{ ...bank, merged_into_account_id: 'survivor' }] },
+    { data: [], isSuccess: false }, { data: [bank], isSuccess: false, isError: true }, { data: [bank], isPaused: true },
+  ]) {
+    Object.assign(screen.accountCatalog, { isSuccess: true, isError: false, isPaused: false }, status);
+    screen.render();
+    assert.equal(screen.action('Import transactions'), undefined);
+  }
+  Object.assign(screen.accountCatalog, { data: [bank], isSuccess: true, isPaused: false, isFetching: true });
+  screen.profile.isFetching = true;
+  screen.render();
+  assert.ok(screen.action('Import transactions'));
+  screen.profile.isSuccess = false;
+  screen.render();
+  assert.equal(screen.action('Import transactions'), undefined);
+  const offline = activityScreen({ online: false });
+  offline.render();
+  assert.equal(offline.action('Import transactions'), undefined);
 });
 
 test('Activity measures the scene, keys results by committed search and keeps text and scope when removing filters', () => {

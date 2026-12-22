@@ -351,9 +351,10 @@ export default function Transactions() {
   const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
   const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
   const today = householdId && profile.data?.timezone && profile.isSuccess ? householdDay : undefined;
-  const setup = online && householdId && session && accounts.data && accounts.isSuccess && profile.isSuccess &&
-    !accounts.isFetching && !accounts.isPaused && !profile.isFetching && !profile.isPaused
-    ? manualActivityAccounts(accounts.data, householdId, session.user.id).setup : null;
+  const entryAccounts = online && householdId && session && accounts.data && accounts.isSuccess && profile.isSuccess &&
+    !accounts.isPaused && !profile.isPaused ? manualActivityAccounts(accounts.data, householdId, session.user.id) : null;
+  const setup = !accounts.isFetching && !profile.isFetching ? entryAccounts?.setup : null;
+  const canImport = Boolean(entryAccounts?.eligible.length);
   const addLabel = setup ? 'Add manual account' : 'Add transaction';
   const workspace = session && householdId ? `${session.user.id}:${householdId}` : null;
   const currentWorkspace = useRef(workspace);
@@ -928,16 +929,28 @@ export default function Transactions() {
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <View className="w-full max-w-[1272px] flex-1 self-center"
         onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
-        <View className="flex-row items-center justify-between gap-3 px-4 pb-3 pt-3 sm:pt-5">
-          <Text ref={heading} tabIndex={-1} accessibilityRole="header" className="min-w-0 flex-1 text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 sm:text-3xl">
+        <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 pb-3 pt-3 sm:pt-5">
+          <Text ref={heading} tabIndex={-1} accessibilityRole="header" className="min-w-0 max-w-full grow text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 sm:text-3xl web:[overflow-wrap:anywhere]">
             Transactions
           </Text>
-          <Pressable onPress={(event) => openModal(setup ? '/account/new' : '/transaction/new', event.currentTarget, () => heading.current)}
-            accessibilityRole="button" accessibilityLabel={addLabel}
-            className={`min-h-11 shrink-0 flex-row items-center justify-center gap-1.5 rounded-xl bg-[#0A4937] px-3 hover:bg-mint-800 ${FOCUS}`}>
-            <Ionicons name="add" size={20} color="#fff" accessible={false} />
-            <Text className="text-sm font-semibold text-white">{layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
-          </Pressable>
+          <View className="ml-auto max-w-full flex-row flex-wrap items-center justify-end gap-2">
+            {canImport ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Import transactions"
+                onPress={(event) => openModal('/import', event.currentTarget, () => heading.current)}
+                className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 py-2 hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS} ${CONTROL_FEEDBACK}`}>
+                {layout.showControlLabels ? <Ionicons name="cloud-upload-outline" size={18} color={colors.textMuted} accessible={false} aria-hidden /> : null}
+                <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">
+                  {layout.showControlLabels ? 'Import transactions' : 'Import'}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable onPress={(event) => openModal(setup ? '/account/new' : '/transaction/new', event.currentTarget, () => heading.current)}
+              accessibilityRole="button" accessibilityLabel={addLabel}
+              className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] px-2.5 py-2 hover:bg-mint-800 ${FOCUS}`}>
+              <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden />
+              <Text className="min-w-0 shrink text-sm font-semibold text-white">{layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
+            </Pressable>
+          </View>
         </View>
 
         <View className={`gap-2 px-4 pb-2 ${layout.inlineScopes ? 'flex-row items-center gap-4' : ''}`}>
@@ -1298,7 +1311,8 @@ export default function Transactions() {
                       : state.scope === 'assigned' ? 'Open a Family transaction that needs review to assign a reviewer.'
                       : state.scope === 'review' ? 'New transactions marked for review will appear here.'
                         : state.scope === 'hidden' ? 'Transactions you hide will appear here and can be restored.'
-                          : setup ? ACTIVITY_SETUP_HELP[setup] : 'Connect an account or add a transaction by hand.'}
+                          : setup ? ACTIVITY_SETUP_HELP[setup]
+                            : canImport ? 'Import a CSV or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
                   </Text>
                   {narrowed || search ? (
                     <View className="flex-row flex-wrap justify-center gap-2">
