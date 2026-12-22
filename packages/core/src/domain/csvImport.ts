@@ -198,6 +198,18 @@ const SAFETY_COLUMN_NAMES = {
 } as const;
 const normalizedHeader = (cell: string) => cell.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
 
+/** Only a single, recognized currency annotation may qualify an exact field name. */
+export function matchesCsvAmountHeader(heading: string, fieldNames: readonly string[]) {
+  const cell = normalizedHeader(heading);
+  if (fieldNames.includes(cell)) return true;
+  if (!fieldNames.some((field) => cell.length <= field.length + ' in (USD)'.length)) return false;
+  const { labels, symbols } = csvAmountHeaderCurrency(heading, fieldNames);
+  const annotations = [...labels.filter((code) => currencyCodes.has(code)).map((code) => code.toLowerCase()), ...symbols];
+  return annotations.some((unit) => [unit, '(' + unit + ')', '[' + unit + ']'].some((annotation) =>
+    fieldNames.some((field) => cell === field + ' ' + annotation || cell === annotation + ' ' + field ||
+      cell === field + ' in ' + annotation)));
+}
+
 export function isMinteaTransactionExport(header: string[]) {
   const normalized = header.map(normalizedHeader);
   return normalized.includes('ledger amount') && normalized.includes('account id') &&

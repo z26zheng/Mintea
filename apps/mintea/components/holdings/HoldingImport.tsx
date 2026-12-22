@@ -63,7 +63,7 @@ function Mapping({ source, mapping, open, disabled, openerRef, onToggle, onChang
               <Text className={`min-w-0 shrink text-right ${body}`}>
                 {mapping[field.key] === undefined ? field.required ? 'Choose column' : field.key === 'currency' ? 'Use account currency' : 'Unmapped' : column(mapping[field.key]!)}
               </Text>
-              <Ionicons accessible={false} name={open === field.key ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} />
+              <Ionicons accessible={false} aria-hidden name={open === field.key ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} />
             </View>
           </Pressable>
           {open === field.key ? (
@@ -155,7 +155,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
       else AccessibilityInfo.sendAccessibilityEvent(title, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [discardAsked, stage, visible]);
+  }, [discardAsked, source, stage, visible]);
 
   function clearReview() {
     setReview(null);

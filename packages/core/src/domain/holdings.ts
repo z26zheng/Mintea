@@ -1,4 +1,4 @@
-import { csvAmountHeaderCurrency, csvCurrencySymbolsMatch } from '@mintea/core/domain/csvImport';
+import { csvAmountHeaderCurrency, csvCurrencySymbolsMatch, matchesCsvAmountHeader } from '@mintea/core/domain/csvImport';
 import { formatExactMoney } from '@mintea/core/domain/money';
 import type { AccountRow, HoldingAssetClass, InvestmentHoldingPriceRow, InvestmentHoldingRow, InvestmentOpenLot, InvestmentOpenLotPosition } from '../types/database';
 
@@ -409,7 +409,11 @@ export function detectHoldingImportColumns(header: readonly string[]): HoldingIm
   const normalized = header.map((cell) => cell.trim().toLowerCase().replace(/[\s_-]+/g, ' '));
   const mapping: HoldingImportMapping = {};
   for (const field of HOLDING_IMPORT_FIELDS) {
-    const matches = normalized.flatMap((cell, index) => field.headers.some((alias) => cell === alias) ? [index] : []);
+    const monetary = field.key === 'unit_price_micros' || field.key === 'cost_basis_cents';
+    const matches = normalized.flatMap((cell, index) => {
+      const match = monetary ? matchesCsvAmountHeader(header[index]!, field.headers) : field.headers.some((alias) => cell === alias);
+      return match ? [index] : [];
+    });
     if (matches.length === 1) mapping[field.key] = matches[0];
   }
   return mapping;

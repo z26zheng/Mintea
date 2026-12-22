@@ -64,6 +64,31 @@ test('ambiguous headers are left unassigned and file row numbers survive quoted 
   assert.deepEqual(result.rows.map(({ line, name }) => [line, name]), [[2, 'One Fund'], [4, 'Second']]);
 });
 
+test('a unique currency-qualified price and basis map automatically without losing currency checks', () => {
+  const fund = (price, basis) => parseCsvFile(
+    ['Name', 'Asset class', 'Quantity', price, 'Price date', basis].join(',') + '\nOsprey Fund,Fund,12.25,8.40,2026-12-20,98.75',
+  );
+  for (const csv of [
+    fund('Unit price (USD)', 'Total cost basis (USD)'),
+    fund('usd price per unit', 'Total cost [USD]'),
+    fund('Price per share in usd', '($) cost_basis'),
+  ]) {
+    const result = prepare(csv);
+    assert.equal(result.problem, null);
+    assert.deepEqual(result.issues, []);
+    assert.equal(result.rows[0].unit_price_micros, 8400000);
+    assert.equal(result.rows[0].cost_basis_cents, 9875);
+  }
+  assert.match(prepare(fund('Unit price (EUR)', 'Total cost basis (EUR)')).issues[0].message, /unit price column/);
+  assert.match(prepare(fund('Price', 'Cost basis [€]')).issues[0].message, /total cost basis column/);
+});
+
+test('currency detection leaves ambiguous and non-monetary headings alone', () => {
+  assert.deepEqual(detectHoldingImportColumns(['Price', 'Price (USD)', 'Cost basis ($)', 'Total cost [CAD]']), {});
+  assert.deepEqual(detectHoldingImportColumns(['Name (USD)', 'Quantity ($)', 'Price change (USD)', 'Price date (EUR)',
+    'Price net', 'Cost basis (tax)', 'Price (XYZ)', 'Price (USD) [EUR]', 'Total cost per unit']), {});
+});
+
 test('mapped price and basis headings cannot relabel foreign amounts as the account currency', () => {
   const mapping = { name: 0, asset_class: 1, quantity_micros: 2, unit_price_micros: 3, price_as_of: 4, cost_basis_cents: 5 };
   const prepareHeaders = (price, basis, amount = '1100', currency = 'USD') => prepareHoldingImport(parseCsvFile(
