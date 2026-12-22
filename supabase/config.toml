@@ -41,6 +41,10 @@ jwt_expiry = 3600
 enable_refresh_token_rotation = true
 enable_signup = true
 
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
 [auth.email]
 enable_signup = true
 # Hosted requires confirmation, so local must too — otherwise the signup flow
@@ -70,15 +74,17 @@ content_path = "./supabase/templates/email_change.html"
 subject = "You’re invited to Mintea"
 content_path = "./supabase/templates/invite.html"
 
+# CLI 2.111.0 resolves notification templates from this directory,
+# unlike the sign-in templates above, which resolve from the repo root.
 [auth.email.notification.password_changed]
 enabled = true
 subject = "Your Mintea password was changed"
-content_path = "./supabase/templates/password_changed_notification.html"
+content_path = "./templates/password_changed_notification.html"
 
 [auth.email.notification.email_changed]
 enabled = true
 subject = "Your Mintea email was changed"
-content_path = "./supabase/templates/email_changed_notification.html"
+content_path = "./templates/email_changed_notification.html"
 
 [functions.plaid-link-token]
 verify_jwt = true
@@ -118,3 +124,13 @@ verify_jwt = true
 
 [functions.notification-dispatch]
 verify_jwt = true
+
+[functions.transaction-receipt]
+verify_jwt = true
+
+[functions.native-push-dispatch]
+verify_jwt = true
+
+# This endpoint authenticates Resend with the webhook's signing secret.
+[functions.notification-email-feedback]
+verify_jwt = false

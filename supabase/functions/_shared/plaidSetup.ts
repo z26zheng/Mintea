@@ -1,0 +1,83 @@
+import { isAssetAccount, mapAccountType, plaid, toCents, type InstitutionResponse, type PlaidAccount } from './plaid.ts';
+import type { PlaidEnvironment } from './plaidEnvironment.ts';
+import { HttpError } from './http.ts';
+import type { SupabaseClient } from './supabase.ts';
+
+export type LinkedAccounts = {
+  accounts_linked: number;
+  accounts_imported: number;
+  setup_pending: boolean;
+  institution_name: string | null;
+};
+
+function cents(amount: number | null) {
+  if (typeof amount !== 'number') return null;
+  const result = toCents(amount);
+  return Number.isSafeInteger(result) ? result : null;
+}
+
+export async function finishPlaidSetup(
+  admin: SupabaseClient,
+  item: { id: string; householdId: string; ownerId: string; accessToken: string; plaidEnvironment: PlaidEnvironment },
+): Promise<LinkedAccounts> {
+  const { data: current, error } = await admin.from('plaid_items').select('setup_pending,institution_name')
+    .eq('id', item.id).eq('household_id', item.householdId).eq('owner_user_id', item.ownerId)
+    .is('disconnect_requested_at', null).neq('status', 'revoked').maybeSingle();
+  if (error || !current) throw new HttpError(409, 'This bank connection is no longer available for setup.');
+
+  const args = {
+    p_item_id: item.id, p_household_id: item.householdId, p_owner_id: item.ownerId,
+    p_accounts: [] as Array<Record<string, string | boolean | number | null>>,
+    p_institution_id: null as string | null, p_institution_name: null as string | null, p_institution_logo: null as string | null,
+  };
+
+  if (current.setup_pending) {
+    const { accounts } = await plaid<{ accounts: PlaidAccount[] }>(
+      '/accounts/get', { access_token: item.accessToken }, item.plaidEnvironment,
+    );
+    args.p_accounts = accounts.map((account, index) => {
+      const asset = isAssetAccount(account.type);
+      const amount = cents(account.balances.current);
+      return {
+        plaid_account_id: account.account_id,
+        name: account.name,
+        official_name: account.official_name,
+        mask: account.mask,
+        type: mapAccountType(account.type),
+        subtype: account.subtype,
+        currency: account.balances.iso_currency_code ?? account.balances.unofficial_currency_code,
+        current_balance_cents: amount === null ? null : asset ? amount : -amount,
+        available_balance_cents: cents(account.balances.available),
+        limit_cents: cents(account.balances.limit),
+        is_asset: asset,
+        display_order: index,
+      };
+    });
+
+    if (!current.institution_name) {
+      try {
+        const info = await plaid<{ item: { institution_id: string | null } }>(
+          '/item/get', { access_token: item.accessToken }, item.plaidEnvironment, AbortSignal.timeout(7000),
+        );
+        args.p_institution_id = info.item.institution_id;
+        if (args.p_institution_id) {
+          const institution = await plaid<InstitutionResponse>('/institutions/get_by_id', {
+            institution_id: args.p_institution_id,
+            country_codes: (Deno.env.get('PLAID_COUNTRY_CODES') ?? 'US').split(',').map((x) => x.trim()).filter(Boolean),
+            options: { include_optional_metadata: true },
+          }, item.plaidEnvironment, AbortSignal.timeout(7000));
+          args.p_institution_name = institution.institution.name;
+          args.p_institution_logo = institution.institution.logo;
+        }
+      } catch {
+        // Optional metadata must not prevent account and snapshot setup.
+        console.warn('Bank metadata was unavailable during setup');
+      }
+    }
+  }
+
+  const { data: saved, error: saveError } = await admin.rpc('finish_plaid_setup', args).single<LinkedAccounts>();
+  if (saveError?.code === 'MTS02') throw new HttpError(409, 'This bank connection is no longer available for setup.');
+  if (saveError || !saved) throw new HttpError(503, 'The bank connection was saved. Refresh Accounts to finish loading balances.');
+  return saved;
+}

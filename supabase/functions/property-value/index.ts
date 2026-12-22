@@ -1,32 +1,22 @@
-/**
- * Refreshes real estate valuations from RentCast.
- *
- *   POST { accountId }  → revalue one property (explicit user action)
- *   POST { }            → revalue every automatic property in the household
- *
- * A successful valuation updates the account balance and writes today's
- * snapshot, so the property flows through net worth exactly like a bank
- * account. A failure is recorded on the property rather than thrown away, so
- * the UI can show why a number is stale instead of quietly serving old data.
- */
+/** One-time estimate requests require disclosure consent. Bulk requests only
+ * refresh owned properties with saved consent and a stale valuation. */
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
-import { fetchValueEstimate, hasRentCastKey } from '../_shared/rentcast.ts';
-import { calendarDateInTimeZone } from '../_shared/dates.ts';
-import { requireCaller, type Caller } from '../_shared/supabase.ts';
+import { fetchValueEstimate, hasRentCastKey, type ValueEstimateRequest } from '../_shared/rentcast.ts';
+import { requireCaller } from '../_shared/supabase.ts';
 
 type Body = {
-  accountId?: string;
-  /** Preview mode: value this address without saving anything. */
-  address?: string;
-  propertyType?: string;
-  bedrooms?: number;
-  bathrooms?: number;
-  squareFootage?: number;
+  accountId?: unknown;
+  address?: unknown;
+  propertyType?: unknown;
+  bedrooms?: unknown;
+  bathrooms?: unknown;
+  squareFootage?: unknown;
+  providerConsent?: unknown;
+  monthly?: unknown;
 };
 
 type PropertyRow = {
   account_id: string;
-  household_id: string;
   address_line: string;
   city: string | null;
   state: string | null;
@@ -35,16 +25,43 @@ type PropertyRow = {
   bedrooms: number | null;
   bathrooms: number | null;
   square_footage: number | null;
-  valuation_source: string;
   last_valued_at: string | null;
+  rentcast_consent_at: string | null;
+  updated_at: string;
 };
 
-/**
- * A bulk refresh skips anything valued recently. Home values do not move on a
- * daily timescale, and the free tier is 50 calls a month — an over-eager cron
- * shouldn't be able to exhaust it.
- */
 const BULK_MIN_AGE_DAYS = 25;
+const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const PROPERTY_TYPES = new Set(['Single Family', 'Condo', 'Townhouse', 'Multi-Family', 'Manufactured', 'Apartment', 'Land']);
+
+function providerNumber(value: unknown, maximum: number, whole?: boolean) {
+  if (value == null) return null;
+  if (typeof value !== 'number' || value < (whole ? 1 : 0) || value > maximum ||
+      !Number.isInteger(whole ? value : value * 10)) {
+    throw new HttpError(400, 'Check the optional property details.');
+  }
+  return value;
+}
+
+function previewInput(body: Body): ValueEstimateRequest {
+  if (body.providerConsent !== true) throw new HttpError(400, 'Confirm sharing the address with RentCast to get an estimate.');
+  const address = typeof body.address === 'string' ? body.address.trim() : '';
+  if (address.length < 7 || address.length > 300) throw new HttpError(400, 'Enter a complete US address.');
+  const propertyType = body.propertyType ?? null;
+  if (propertyType !== null && (typeof propertyType !== 'string' || !PROPERTY_TYPES.has(propertyType))) {
+    throw new HttpError(400, 'Choose a supported property type.');
+  }
+  return {
+    address, propertyType,
+    bedrooms: providerNumber(body.bedrooms, 999.9),
+    bathrooms: providerNumber(body.bathrooms, 999.9),
+    squareFootage: providerNumber(body.squareFootage, 2147483647, true),
+  };
+}
+
+function requireRentCast() {
+  if (!hasRentCastKey()) throw new HttpError(501, 'RentCast estimates are unavailable. Enter the property value manually.');
+}
 
 export type PropertyValueResult = {
   refreshed: number;
@@ -53,232 +70,95 @@ export type PropertyValueResult = {
   errors: Array<{ accountId: string; message: string }>;
 };
 
-/** Composes the single-line address string RentCast expects. */
-function addressFor(property: PropertyRow): string {
-  return [
-    property.address_line,
-    property.city,
-    property.state,
-    property.postal_code,
-  ]
-    .map((part) => part?.trim())
-    .filter(Boolean)
-    .join(', ');
-}
+Deno.serve(handler(async (req) => {
+  const caller = await requireCaller(req);
+  const body = await readJson<Body | null>(req);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Choose how to request a valuation.');
+  const { data: member, error: memberError } = await caller.admin.from('household_members')
+    .select('user_id').eq('household_id', caller.householdId).eq('user_id', caller.userId).maybeSingle();
+  if (memberError || !member) throw new HttpError(403, 'Could not verify this household.');
 
-async function revalue(
-  caller: Caller,
-  property: PropertyRow,
-  timeZone: string,
-): Promise<'refreshed' | 'failed'> {
-  try {
-    const estimate = await fetchValueEstimate({
-      address: addressFor(property),
-      propertyType: property.property_type,
-      bedrooms: property.bedrooms,
-      bathrooms: property.bathrooms,
-      squareFootage: property.square_footage,
-    });
-
-    const valuedAt = new Date();
-    // The household's calendar date, matching the Plaid syncs. `toISOString()`
-    // is UTC, which is already tomorrow for the Americas by late afternoon —
-    // that would file today's valuation under tomorrow.
-    const today = calendarDateInTimeZone(valuedAt, timeZone);
-
-    await caller.admin
-      .from('property_details')
-      .update({
-        last_valuation_cents: estimate.priceCents,
-        last_valuation_low_cents: estimate.lowCents,
-        last_valuation_high_cents: estimate.highCents,
-        last_valued_at: valuedAt.toISOString(),
-        valuation_source: 'rentcast',
-        valuation_error: null,
-        ...(estimate.formattedAddress
-          ? { formatted_address: estimate.formattedAddress }
-          : {}),
-        ...(estimate.latitude != null ? { latitude: estimate.latitude } : {}),
-        ...(estimate.longitude != null ? { longitude: estimate.longitude } : {}),
-      })
-      .eq('account_id', property.account_id);
-
-    // A property is always an asset, so the stored balance is the positive
-    // valuation. The mortgage is a separate account carrying the debt.
-    await caller.admin
-      .from('accounts')
-      .update({ current_balance_cents: estimate.priceCents })
-      .eq('id', property.account_id);
-
-    await caller.admin.from('account_balances').upsert(
-      {
-        household_id: property.household_id,
-        account_id: property.account_id,
-        date: today,
-        balance_cents: estimate.priceCents,
-      },
-      { onConflict: 'account_id,date' },
-    );
-
-    return 'refreshed';
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Valuation failed';
-
-    // Recorded, not thrown: one bad address shouldn't abort a bulk refresh,
-    // and the balance is deliberately left at its last good value.
-    await caller.admin
-      .from('property_details')
-      .update({ valuation_error: message })
-      .eq('account_id', property.account_id);
-
-    return 'failed';
+  if (body.address !== undefined) {
+    const input = previewInput(body);
+    requireRentCast();
+    return json({ preview: await fetchValueEstimate(input) });
   }
-}
 
-Deno.serve(
-  handler(async (req) => {
-    const caller = await requireCaller(req);
-    const body = await readJson<Body>(req);
-    const { accountId } = body;
+  let accountId: string | undefined;
+  if (body.accountId !== undefined) {
+    if (typeof body.accountId !== 'string' || !UUID.test(body.accountId)) throw new HttpError(400, 'Choose a property to refresh.');
+    if (body.providerConsent !== true) throw new HttpError(400, 'Confirm sharing the address with RentCast to get an estimate.');
+    if (body.monthly !== undefined && typeof body.monthly !== 'boolean') throw new HttpError(400, 'Choose how to refresh the estimate.');
+    accountId = body.accountId;
+  }
 
-    if (!hasRentCastKey()) {
-      throw new HttpError(
-        501,
-        'Automatic valuations are not configured. Add a RentCast API key with: ' +
-          'supabase secrets set RENTCAST_API_KEY=…',
-      );
-    }
-
-    // Preview: value an address the user just picked from search, before a
-    // property exists. Lets the add flow show a real number up front instead
-    // of asking them to guess one.
-    if (body.address) {
-      const estimate = await fetchValueEstimate({
-        address: body.address,
-        propertyType: body.propertyType ?? null,
-        bedrooms: body.bedrooms ?? null,
-        bathrooms: body.bathrooms ?? null,
-        squareFootage: body.squareFootage ?? null,
-      });
-
-      return json({ preview: estimate });
-    }
-
-    const { data: accountRows, error: accountError } = await caller.admin
-      .from('accounts')
-      .select('id, owner_user_id, visibility')
-      .eq('household_id', caller.householdId)
-      .is('deleted_at', null);
-
-    if (accountError) throw new HttpError(500, accountError.message);
-
-    const visibleAccountIds = (accountRows ?? [])
-      .filter(
-        (account) =>
-          account.visibility === 'family' || account.owner_user_id === caller.userId,
-      )
-      .map((account) => account.id as string);
-
-    if (accountId && !visibleAccountIds.includes(accountId)) {
-      throw new HttpError(404, 'Property not found');
-    }
-
-    if (!accountId && visibleAccountIds.length === 0) {
-      return json({ refreshed: 0, skipped: 0, failed: 0, errors: [] });
-    }
-
-    let query = caller.admin
-      .from('property_details')
-      .select(
-        'account_id, household_id, address_line, city, state, postal_code, ' +
-          'property_type, bedrooms, bathrooms, square_footage, ' +
-          'valuation_source, last_valued_at',
-      )
-      .eq('household_id', caller.householdId);
-
-    if (accountId) query = query.eq('account_id', accountId);
-    else query = query.in('account_id', visibleAccountIds);
-
-    const { data, error } = await query;
-    if (error) throw new HttpError(500, error.message);
-
-    const properties = (data ?? []) as PropertyRow[];
-
-    if (accountId && properties.length === 0) {
-      throw new HttpError(404, 'Property not found');
-    }
-
-    // Fetched once per run rather than per property — every property in a
-    // household shares its reporting calendar.
-    const { data: household, error: householdError } = await caller.admin
-      .from('households')
-      .select('timezone')
-      .eq('id', caller.householdId)
-      .single();
-
-    if (householdError || !household) {
-      throw new HttpError(
-        500,
-        householdError?.message ?? 'Could not load household reporting time zone',
-      );
-    }
-
-    const timeZone = household.timezone as string;
-
-    const result: PropertyValueResult = {
-      refreshed: 0,
-      skipped: 0,
-      failed: 0,
-      errors: [],
-    };
-
-    for (const property of properties) {
-      // An explicit single refresh always runs — the user asked for it, and it
-      // is also how a manually-valued property opts in to automatic updates.
-      if (!accountId) {
-        if (property.valuation_source !== 'rentcast') {
-          result.skipped += 1;
-          continue;
-        }
-
-        if (property.last_valued_at) {
-          const ageDays =
-            (Date.now() - Date.parse(property.last_valued_at)) / 86_400_000;
-
-          if (ageDays < BULK_MIN_AGE_DAYS) {
-            result.skipped += 1;
-            continue;
-          }
-        }
-      }
-
-      const outcome = await revalue(caller, property, timeZone);
-
-      if (outcome === 'refreshed') {
-        result.refreshed += 1;
-      } else {
-        result.failed += 1;
-
-        const { data: row } = await caller.admin
-          .from('property_details')
-          .select('valuation_error')
-          .eq('account_id', property.account_id)
-          .single();
-
-        result.errors.push({
-          accountId: property.account_id,
-          message: (row?.valuation_error as string) ?? 'Valuation failed',
-        });
-      }
-    }
-
-    // A single explicit refresh that failed should surface as an error, not a
-    // 200 the UI has to inspect.
-    if (accountId && result.failed === 1) {
-      throw new HttpError(502, result.errors[0]?.message ?? 'Valuation failed');
-    }
-
+  const result: PropertyValueResult = { refreshed: 0, skipped: 0, failed: 0, errors: [] };
+  let accounts = caller.admin.from('accounts').select('id')
+    .eq('owner_user_id', caller.userId).eq('household_id', caller.householdId)
+    .eq('type', 'real_estate').eq('is_manual', true).eq('is_asset', true).eq('currency', 'USD')
+    .is('deleted_at', null).is('plaid_item_id', null);
+  if (accountId) accounts = accounts.eq('id', accountId);
+  const { data: owned, error: accountError } = await accounts;
+  if (accountError) throw new HttpError(500, 'Could not load your properties.');
+  if (!owned?.length) {
+    if (accountId) throw new HttpError(404, 'This property is unavailable for RentCast estimates.');
     return json(result);
-  }),
-);
+  }
+
+  let query = caller.admin.from('property_details').select(
+    'account_id,address_line,city,state,postal_code,property_type,bedrooms,bathrooms,square_footage,last_valued_at,rentcast_consent_at,updated_at'
+  ).eq('household_id', caller.householdId).in('account_id', owned.map((row) => row.id));
+  if (!accountId) query = query.not('rentcast_consent_at', 'is', null);
+  const { data, error } = await query;
+  if (error) throw new HttpError(500, 'Could not load property details.');
+  if (accountId && !data?.length) throw new HttpError(404, 'Property details are unavailable.');
+  if (!data?.length) return json(result);
+
+  for (const property of data as PropertyRow[]) {
+    if (!accountId && property.last_valued_at &&
+        (Date.now() - Date.parse(property.last_valued_at)) / 86_400_000 < BULK_MIN_AGE_DAYS) {
+      result.skipped += 1;
+      continue;
+    }
+
+    try {
+      requireRentCast();
+      const address = [property.address_line, property.city, property.state, property.postal_code]
+        .map((part) => part?.trim()).filter(Boolean).join(', ');
+      if (address.length < 7 || address.length > 300) throw new HttpError(400, 'The saved address is unavailable for an estimate.');
+      const estimate = await fetchValueEstimate({
+        address,
+        propertyType: property.property_type,
+        bedrooms: property.bedrooms,
+        bathrooms: property.bathrooms,
+        squareFootage: property.square_footage,
+      });
+      const { error: saveError } = await caller.admin.rpc('save_rentcast_property_value', {
+        p_household_id: caller.householdId,
+        p_account_id: property.account_id,
+        p_owner_id: caller.userId,
+        p_expected_updated_at: property.updated_at,
+        p_value_cents: estimate.priceCents,
+        p_low_cents: estimate.lowCents,
+        p_high_cents: estimate.highCents,
+        p_monthly: accountId ? (body.monthly ?? Boolean(property.rentcast_consent_at)) : true,
+        p_bulk: !accountId,
+      });
+      if (saveError) {
+        if (saveError.code === '40001') throw new HttpError(409, 'The property changed before the estimate was saved.');
+        throw new HttpError(500, 'Could not save the new valuation.');
+      }
+      result.refreshed += 1;
+    } catch (caught) {
+      const failure = caught instanceof HttpError ? caught : new HttpError(502, 'RentCast could not return a valuation.');
+      if (accountId) throw failure;
+      result.failed += 1;
+      result.errors.push({ accountId: property.account_id, message: failure.message });
+      await caller.admin.from('property_details').update({ valuation_error: failure.message })
+        .eq('account_id', property.account_id).eq('household_id', caller.householdId)
+        .eq('updated_at', property.updated_at).not('rentcast_consent_at', 'is', null);
+    }
+  }
+
+  return json(result);
+}));

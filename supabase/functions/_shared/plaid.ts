@@ -94,11 +94,13 @@ export async function plaid<T>(
   path: string,
   body: Record<string, unknown>,
   environment: PlaidEnvironment,
+  signal?: AbortSignal,
 ): Promise<T> {
   const env = parsePlaidEnvironment(environment);
 
   const response = await fetch(`${plaidHost(env)}${path}`, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       // Shared across environments; only the secret differs.
@@ -161,6 +163,11 @@ export type TransactionsSyncResponse = {
   removed: Array<{ transaction_id: string }>;
   next_cursor: string;
   has_more: boolean;
+  transactions_update_status?:
+    | 'NOT_READY'
+    | 'INITIAL_UPDATE_COMPLETE'
+    | 'HISTORICAL_UPDATE_COMPLETE'
+    | 'TRANSACTIONS_UPDATE_STATUS_UNKNOWN';
 };
 
 export type InstitutionResponse = {

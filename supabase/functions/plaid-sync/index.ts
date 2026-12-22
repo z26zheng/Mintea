@@ -1,112 +1,175 @@
 /**
- * Pulls transactions and, when the server-side cooldown permits it, real-time
- * balances. Called when the user taps refresh and after linking a new
- * institution.
- *
- * Omit `itemId` to sync every connection in the household.
+ * Refreshes the caller's bank connections. Transaction and balance outcomes
+ * are accounted for independently so completed work stays visible if another
+ * stage or connection fails.
  */
-import { handler, json, readJson } from '../_shared/http.ts';
+import { handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { requireCaller } from '../_shared/supabase.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
+import { plaid } from '../_shared/plaid.ts';
+import { readPlaidConsent } from '../_shared/plaidConsent.ts';
+import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
+import { readDatabasePages } from '../_shared/readDatabasePages.ts';
 import {
   balanceRefreshCooldownSeconds,
   refreshRealtimeBalancesIfDue,
+  syncFailureInfo,
   syncTransactions,
   type SyncResult,
 } from '../_shared/sync.ts';
 
-type Body = { itemId?: string };
+type Body = { itemId?: string; transactionsOnly?: boolean; afterReconnect?: boolean };
+type ReconnectItem = Parameters<typeof readPlaidConsent>[0];
 
 Deno.serve(
   handler(async (req) => {
     const caller = await requireCaller(req);
-    const { itemId } = await readJson<Body>(req);
+    const { itemId, transactionsOnly, afterReconnect } = await readJson<Body | null>(req) ?? {};
+    if (afterReconnect === true && !itemId) throw new HttpError(400, 'Choose the reconnected bank.');
 
-    let query = caller.admin
-      .from('plaid_items')
-      .select(
-        'id, transactions_cursor, last_balance_refreshed_at, plaid_environment, plaid_item_secrets(access_token)',
-      )
-      .eq('household_id', caller.householdId);
-
-    // Syncing or refreshing a bank connection is a connection-owner action;
-    // membership in the family only grants access to Family-visible accounts.
-    query = query.eq('owner_user_id', caller.userId);
-
-    if (itemId) query = query.eq('id', itemId);
-
-    const { data: items, error } = await query;
-
-    if (error) throw new Error(error.message);
+    const loadItems = async (cursor: string | null, size: number) => {
+      let query = caller.admin.from('plaid_items').select(
+        'id, plaid_item_id, status, updated_at, transactions_cursor, last_balance_refreshed_at, plaid_environment, setup_pending, plaid_item_secrets(access_token)',
+      ).eq('household_id', caller.householdId).eq('owner_user_id', caller.userId)
+        .is('disconnect_requested_at', null).order('id').limit(size);
+      if (itemId) query = query.eq('id', itemId);
+      if (cursor) query = query.gt('id', cursor);
+      const { data, error } = await query;
+      if (error || !data) throw new HttpError(503, 'Could not load bank connections. Try refreshing again.');
+      return data;
+    };
+    const items = itemId ? await loadItems(null, 1) : await readDatabasePages(loadItems);
+    if (itemId && !items.length) throw new HttpError(404, 'This bank connection is no longer available.');
 
     const totals: SyncResult = {
       added: 0,
       modified: 0,
       removed: 0,
+      accountsImported: 0,
       accountsUpdated: 0,
       balanceRefreshes: 0,
       balanceRefreshesSkipped: 0,
       balanceRefreshCooldownSeconds,
+      connectionsAttempted: items.length,
+      transactionsSynced: 0,
+      transactionsFailed: 0,
+      balanceRefreshesFailed: 0,
+      balanceRefreshesWithoutData: 0,
+      pendingHistory: 0,
+      supersededSyncs: 0,
+      reconnectRequired: 0,
+      activityReviewsRequired: 0,
     };
+    let reconnectVerified = false;
 
-    const failures: string[] = [];
-
-    for (const item of items ?? []) {
-      // The embedded select returns an array for the one-to-one relationship.
+    for (const item of items) {
+      if (item.status === 'revoked' && afterReconnect !== true) {
+        totals.transactionsFailed += 1;
+        totals.reconnectRequired += 1;
+        continue;
+      }
       const secret = Array.isArray(item.plaid_item_secrets)
         ? item.plaid_item_secrets[0]
         : item.plaid_item_secrets;
-
-      const accessToken = (secret as { access_token?: string } | null)
-        ?.access_token;
-
+      const accessToken = (secret as { access_token?: string } | null)?.access_token;
       if (!accessToken) {
-        failures.push(`${item.id}: missing access token`);
+        totals.transactionsFailed += 1;
+        totals.reconnectRequired += 1;
         continue;
       }
 
+      let context: Parameters<typeof syncTransactions>[1] & {
+        lastBalanceRefreshedAt: string | null;
+      };
+      const recoveringSetup = item.setup_pending === true;
       try {
-        // Per Item, not once per request. A household is single-environment
-        // today, but per-Item is what the stored column promises.
-        const plaidEnvironment = parsePlaidEnvironment(item.plaid_environment);
-
-        const transactions = await syncTransactions(caller.admin, {
+        context = {
           id: item.id as string,
           householdId: caller.householdId,
           accessToken,
           cursor: item.transactions_cursor as string | null,
-          plaidEnvironment,
-        });
-
+          lastBalanceRefreshedAt: item.last_balance_refreshed_at as string | null,
+          plaidEnvironment: parsePlaidEnvironment(item.plaid_environment),
+        };
+        if (afterReconnect === true) {
+          const verification = await plaid<{ item: ReconnectItem }>('/item/get', { access_token: accessToken },
+            context.plaidEnvironment, AbortSignal.timeout(10000));
+          const consent = readPlaidConsent(verification.item, item.plaid_item_id as string);
+          if (!consent) {
+            totals.transactionsFailed += 1;
+            totals.reconnectRequired += 1;
+            continue;
+          }
+          const { data: repaired, error: recoveryError } = await caller.admin.from('plaid_items')
+            .update({ status: 'good', error_code: null, error_message: null, ...consent })
+            .eq('id', context.id).eq('household_id', caller.householdId).eq('owner_user_id', caller.userId)
+            .eq('updated_at', item.updated_at).is('disconnect_requested_at', null).select('id').maybeSingle();
+          if (recoveryError || !repaired) throw new HttpError(503, 'Could not verify the reconnected bank. Try again.');
+          reconnectVerified = true;
+          // The transaction commit still rejects a concurrent revocation or
+          // disconnect, even if it happened after Plaid verified the Item.
+        }
+        if (recoveringSetup) {
+          const setup = await finishPlaidSetup(caller.admin, { ...context, ownerId: caller.userId });
+          totals.accountsImported += setup.accounts_imported;
+          if (setup.setup_pending) {
+            totals.pendingHistory += 1;
+            continue;
+          }
+        }
+        const transactions = await syncTransactions(caller.admin, context);
         totals.added += transactions.added;
         totals.modified += transactions.modified;
         totals.removed += transactions.removed;
+        totals.accountsImported += transactions.accountsImported;
+        totals.pendingHistory += Number(transactions.historyPending);
+        totals.supersededSyncs += Number(transactions.superseded);
+        totals.transactionsSynced += Number(transactions.applied);
+        if (transactions.reviewRequired) {
+          totals.activityReviewsRequired += 1;
+          continue;
+        }
+        if (!transactions.applied && transactions.historyPending) continue;
+      } catch (failure) {
+        const issue = syncFailureInfo(failure);
+        if (issue.code === 'PRODUCT_NOT_READY') totals.pendingHistory += 1;
+        else {
+          totals.transactionsFailed += 1;
+          totals.reconnectRequired += Number(issue.reconnect);
+          console.warn('Bank transaction refresh was deferred', issue);
+        }
+        // An unsuccessful transaction sync has no usable fresh provider data.
+        // Leave the paid balance request for a later refresh of this Item.
+        continue;
+      }
 
-        const balances = await refreshRealtimeBalancesIfDue(caller.admin, {
-          id: item.id as string,
-          householdId: caller.householdId,
-          accessToken,
-          lastBalanceRefreshedAt:
-            item.last_balance_refreshed_at as string | null,
-          plaidEnvironment,
-        });
-
+      if (transactionsOnly === true || recoveringSetup) continue;
+      try {
+        const balances = await refreshRealtimeBalancesIfDue(caller.admin, context);
         totals.accountsUpdated += balances.accountsUpdated;
-        totals.balanceRefreshes += balances.refreshed ? 1 : 0;
-        totals.balanceRefreshesSkipped += balances.skipped ? 1 : 0;
-      } catch (itemError) {
-        // One broken connection shouldn't stop the others from syncing; the
-        // Item's status row already records why it failed.
-        failures.push(
-          `${item.id}: ${itemError instanceof Error ? itemError.message : itemError}`,
-        );
+        totals.balanceRefreshes += Number(balances.refreshed);
+        totals.balanceRefreshesSkipped += Number(balances.skipped);
+        totals.balanceRefreshesWithoutData += Number(balances.missingObservation === true);
+      } catch (failure) {
+        const issue = syncFailureInfo(failure);
+        totals.balanceRefreshesFailed += 1;
+        totals.reconnectRequired += Number(issue.reconnect);
+        console.warn('Bank balance refresh was deferred', issue);
       }
     }
 
-    if (failures.length > 0 && failures.length === (items?.length ?? 0)) {
-      return json({ ...totals, errors: failures }, 502);
-    }
-
-    return json(failures.length ? { ...totals, errors: failures } : totals);
+    // Preserve the failure contract for older clients while returning counts
+    // to clients that can render a partial result.
+    const errors = [
+      ...(totals.transactionsFailed ? ['Some bank transactions could not refresh.'] : []),
+      ...(totals.balanceRefreshesFailed ? ['Some bank balances could not refresh.'] : []),
+    ];
+    const allFailed = totals.transactionsFailed > 0 && totals.transactionsFailed === totals.connectionsAttempted;
+    return json({
+      ...totals,
+      ...(afterReconnect === true ? { reconnectVerified } : {}),
+      ...(errors.length ? { errors } : {}),
+      ...(allFailed ? { error: 'Could not refresh bank transactions. Try again from Accounts.' } : {}),
+    }, allFailed ? 502 : 200);
   }),
 );
