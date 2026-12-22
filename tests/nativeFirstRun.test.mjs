@@ -149,6 +149,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     module['../../components/auth/AuthFrame'].AuthFrame = load('components/auth/AuthFrame.tsx').AuthFrame;
   }
   if (path === 'components/sample/NativeSampleHousehold.tsx') {
+    module['../../lib/sampleBudget'] = load('lib/sampleBudget.ts');
     const billCalendar = load('components/BillCalendar.tsx', {
       ...module, './billCalendarView': billCalendarView, './ui': module['../ui'], '../lib/theme': module['../../lib/theme'],
     });
@@ -495,7 +496,7 @@ test('Android budget editor replaces the old amount, accepts a decimal comma and
   assert.equal(screen.actions.has('Back to Sample household'), false);
   assert.equal(field().error, undefined);
   field().onSubmitEditing();
-  assert.match(screen.render(), /Subscriptions limit updated to \$10\.01/);
+  assert.match(screen.render(), /Subscriptions limit updated to \$10\.01\. \$0\.98 over the new limit/);
   assert.match([...screen.actions.keys()].find((name) => name.startsWith('Subscriptions,')), /\$0\.98 over limit/);
   assert.equal(field(), undefined);
 });
@@ -531,7 +532,7 @@ test('VoiceOver reads the native demo result after focusing the destination head
   screen.actions.get('Apply limit').onPress();
   assert.match(screen.render(), /Groceries limit updated to \$600\.25/);
   assert.deepEqual(screen.accessibilityEvents.slice(-2), [
-    ['focus', 'June budget'], ['announcement', 'Groceries limit updated to $600.25.', { queue: true }],
+    ['focus', 'June budget'], ['announcement', 'Groceries limit updated to $600.25. $257.09 left with the new limit.', { queue: true }],
   ]);
 
   screen.actions.get('Back to Sample household').onPress();
@@ -541,7 +542,8 @@ test('VoiceOver reads the native demo result after focusing the destination head
   pressMatching('Groceries, after applying');
   assert.match(screen.render(), /Cove Market categorized as Groceries/);
   assert.deepEqual(screen.accessibilityEvents.slice(-2), [
-    ['focus', 'Sample household'], ['announcement', 'Cove Market categorized as Groceries.', { queue: true }],
+    ['focus', 'Sample household'],
+    ['announcement', 'Cove Market categorized as Groceries. $429.58 of $600.25 in Groceries. $832.15 left in planned categories.', { queue: true }],
   ]);
 
   screen.actions.get('Reset sample').onPress();
@@ -567,7 +569,7 @@ test('the savings projection announces changed estimates only on VoiceOver along
     if (platform === 'ios') {
       assert.equal(announcements.length, 1);
       const [, text, options] = announcements[0];
-      assert.match(text, /^Projected completion\. .+\. 2 months at this pace\.$/);
+      assert.equal(text, 'Projected completion. August 31, 2026. 2 months at this pace.');
       assert.deepEqual(options, { queue: true });
     } else assert.deepEqual(announcements, []);
   }
@@ -615,7 +617,7 @@ test('native category review previews a refund against the current limits, witho
   action(/^Subscriptions, after applying,/);
   assert.match(action(/^Subscriptions, after applying,/)[0], /\$15\.01 net credit/);
   grocery[1].onPress();
-  assert.match(screen.render(), /Field Supply categorized as Groceries/);
+  assert.match(screen.render(), /Field Supply categorized as Groceries\. \$403\.58 of \$300\.00 in Groceries\. \$531\.90 left in planned categories/);
   action(/^Field Supply, .*\+\$26\.00$/)[1].onPress();
   screen.render();
   assert.match(action(/^Groceries, current category,/)[0], /\$403\.58 of \$300\.00/);

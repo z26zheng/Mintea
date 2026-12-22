@@ -20,7 +20,7 @@ import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
-import { addBillDays, addBillMonths } from '../packages/core/src/domain/recurring.ts';
+import { addBillDays, addBillMonths, recurringTotals } from '../packages/core/src/domain/recurring.ts';
 
 const require = createRequire(import.meta.url);
 const pass = ({ children }) => children;
@@ -42,13 +42,14 @@ function loadRoute(path, modules, globals = {}) {
   return exports;
 }
 
-function findElement(node, type) {
+function findElement(node, type, match = () => true) {
   if (!isValidElement(node)) return undefined;
-  if (node.type === type) return node;
-  return Children.toArray(node.props.children).map((child) => findElement(child, type)).find(Boolean);
+  if (node.type === type && match(node.props)) return node;
+  return Children.toArray(node.props.children).map((child) => findElement(child, type, match)).find(Boolean);
 }
 
 const previewNavigation = loadRoute('lib/samplePreviewNavigation.ts', { './sample': sample });
+const sampleBudget = loadRoute('lib/sampleBudget.ts', { '@mintea/core': { ...budget, ...money } });
 
 function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
   let layout;
@@ -506,6 +507,7 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
     '../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
     '../lib/supabase': { isSupabaseConfigured: false },
     '../lib/sample': sample,
+    '../lib/sampleBudget': sampleBudget,
     '../lib/formKeyboard': formKeyboard,
     '../lib/modalRouteFocus': modalRouteFocus,
     '../lib/samplePreviewNavigation': previewNavigation,
@@ -535,6 +537,44 @@ test('landing tour links describe actions visitors can perform in the sample', (
   assert.match(markup, /href="\/preview\?section=report"[^>]*aria-describedby="tour-report-description"/);
   assert.match(markup, /Put a purchase in a category and see the budget update/);
   assert.doesNotMatch(markup, /split a purchase|make a rule|entries behind each total/i);
+});
+
+test('landing what-if results expose the same cents and goal dates that the sample opens', () => {
+  let slot = 0;
+  const states = [];
+  const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    react: {
+      useState(initial) {
+        const index = slot++;
+        states[index] ??= typeof initial === 'function' ? initial() : initial;
+        return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+      },
+    },
+    '@mintea/core': { ...budget, ...money, ...planning, ...dates }, '../../lib/sample': sample,
+  });
+  const render = () => {
+    slot = 0;
+    const tree = MoneyStories();
+    const stage = findElement(tree, 'div', ({ id }) => id === 'feature-example');
+    const example = Children.toArray(stage.props.children).at(-1).props.children;
+    return { tree, example: example.type(example.props), html: renderToStaticMarkup(tree) };
+  };
+  const press = (tree, label) => findElement(tree, 'button',
+    (props) => props.children === label || props['aria-label']?.startsWith(label)).props.onClick();
+
+  assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$868\.32/);
+  press(render().example, 'Add to Groceries');
+  assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$781\.90/);
+
+  press(render().tree, 'Bills');
+  press(render().example, 'Mark Radio Wave paid');
+  assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$1,920\.99/);
+
+  press(render().tree, 'Goals');
+  assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>4 months.*dateTime="2026-10-31"/);
+  press(render().example, '$800');
+  assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>2 months.*dateTime="2026-08-31"/);
+  assert.match(render().html, /href="\/preview\?section=goal&amp;basket=1&amp;paid=music&amp;monthly=80000"/);
 });
 
 let previewKey = 0;
@@ -624,12 +664,13 @@ function webPreview(section, width = 320, { configured = true, signedIn = false 
       if (onKeyUp) keyboard = onKeyUp;
       return createElement(role === 'main' ? 'main' : 'div', { 'aria-live': live }, children);
     },
-    Text: ({ children, ref, 'aria-level': level }) => {
+    Text: ({ children, ref, nativeID, 'aria-level': level }) => {
       if (ref) ref.current = control(children);
-      return level ? createElement(`h${level}`, null, children) : children;
+      if (level) return createElement(`h${level}`, null, children);
+      return nativeID ? createElement('span', { id: nativeID }, children) : children;
     },
   };
-  const core = { ...budget, ...dates, ...money, ...planning, addBillDays, addBillMonths };
+  const core = { ...budget, ...dates, ...money, ...planning, addBillDays, addBillMonths, recurringTotals };
   const ui = { Button, Card: pass, DecorativeIcon: empty,
     Field: (props) => { fields.set(props.label, props); return null; },
     IconBadge: empty, IconButton: Button, Money: ({ cents }) => money.formatMoney(cents) };
@@ -640,6 +681,9 @@ function webPreview(section, width = 320, { configured = true, signedIn = false 
   const sampleBillCalendar = loadRoute('components/sample/SampleBillCalendar.tsx', {
     ...shared, '../../lib/sample': sample, '../BillCalendar': billCalendar,
   }, { requestAnimationFrame: (callback) => frames.push(callback) });
+  const { ComingUp } = loadRoute('components/overview/Activity.tsx', {
+    ...shared, '../../lib/theme': theme, '../ActivityGlyph': { ActivityGlyph: empty },
+  });
   const { default: Preview } = loadRoute('app/preview.tsx', {
     '../sample-preview.css': {},
     react, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty }, 'react-native-safe-area-context': { SafeAreaView: pass },
@@ -657,11 +701,13 @@ function webPreview(section, width = 320, { configured = true, signedIn = false 
     '@mintea/core': core,
     '../lib/auth': { useAuth: () => ({ session: signedIn ? {} : null }) }, '../lib/breakpoints': { useBreakpoint: native.useWindowDimensions },
     '../lib/supabase': { isSupabaseConfigured: configured }, '../lib/sample': sample, '../lib/useInlineFocus': inline,
+    '../lib/sampleBudget': sampleBudget,
     '../lib/formKeyboard': formKeyboard,
     '../lib/modalRouteFocus': modalRouteFocus,
     '../lib/samplePreviewNavigation': previewNavigation,
     '../lib/theme': theme, '../components/BrandMark': { MinteaMark: empty, MinteaLockup: empty }, '../components/ActivityGlyph': { ActivityGlyph: empty },
-    '../components/overview/Activity': { Activity: empty, ComingUp: empty }, '../components/overview/TrendPanel': { TrendPanel: empty },
+    '../components/overview/Activity': { Activity: empty, ComingUp },
+    '../components/overview/TrendPanel': { TrendPanel: empty },
     '../components/overview/MonthlyCards': {
       BudgetSnapshot: (props) => { summaries.set('budget', props); return null; },
       CashSnapshot: (props) => { summaries.set('report', props); return null; },
@@ -774,7 +820,7 @@ test('web sample returns review to its source and Escape cancels a budget edit w
   assert.match(screen.render(), /<h1>Review a transaction<\/h1>/);
   assert.ok(screen.actions.get('Back to June budget'));
   screen.actions.get('Groceries').onPress();
-  assert.match(screen.render(), /<h1>June budget<\/h1>.*Cove Market moved to Groceries/);
+  assert.match(screen.render(), /<h1>June budget<\/h1>.*Cove Market categorized as Groceries/);
 });
 
 test('demo Back and Forward restore the panel and retain committed edits only', () => {
@@ -795,9 +841,9 @@ test('demo Back and Forward restore the panel and retain committed edits only', 
   screen.render();
   assert.equal(screen.fields.get('Groceries limit (USD)').value, '550.00');
   screen.fields.get('Groceries limit (USD)').onChangeText('600.25');
-  screen.render();
+  assert.match(screen.render(), /aria-live="polite">\$257\.09 left with the new limit/);
   screen.press('Apply limit');
-  assert.match(screen.render(), /Groceries limit updated to \$600\.25/);
+  assert.match(screen.render(), /aria-live="polite">Groceries limit updated to \$600\.25\. \$257\.09 left with the new limit/);
 
   screen.back();
   assert.match(screen.render(), /<h1>Overview<\/h1>/);
@@ -951,6 +997,46 @@ test('web sample calendar filters the agenda and synchronizes bill markers and t
   }
 });
 
+test('web sample announces the new category spending when moving a refund without changing total cash flow', () => {
+  const screen = webPreview('report');
+  screen.render();
+  const before = screen.summaries.get('report').report;
+  screen.press('View all activity');
+  screen.render();
+  screen.press('Field Supply, June 10, 2026, Shopping, +$26.00');
+  const preview = screen.render();
+  const description = screen.actions.get('Subscriptions')['aria-describedby'];
+  assert.ok(preview.includes(`<span id="${description}">$15.01 net credit · $80.00 limit</span>`));
+  screen.press('Subscriptions');
+  assert.match(screen.render(),
+    /aria-live="polite">Field Supply categorized as Subscriptions\. \$15\.01 net credit · \$80\.00 limit in Subscriptions\. \$868\.32 left in planned categories/);
+  screen.back();
+  const report = screen.render();
+  assert.deepEqual(screen.summaries.get('report').report, before);
+  assert.match(report, /Shopping\$143\.28.*Subscriptions-\$15\.01/);
+});
+
+test('web overview describes the scheduled sample bills and acknowledges when all are paid', () => {
+  const screen = webPreview('overview');
+  const overview = screen.render();
+  assert.match(overview, /Next 30 days · Jun 20 – Jul 19.*\$1,935\.98.*4 tracked.*Radio WaveJun 22 · Scheduled/);
+  assert.doesNotMatch(overview, /estimated/i);
+  screen.press('Check bills');
+  screen.render();
+  for (const name of ['Radio Wave', 'Beacon Internet']) {
+    screen.press(`Paid, ${name}`);
+    screen.render();
+  }
+  screen.press('Next month');
+  screen.render();
+  for (const name of ['Apartment rent', 'Clover Cinema']) {
+    screen.press(`Paid, ${name}`);
+    screen.render();
+  }
+  screen.back();
+  assert.match(screen.render(), /Upcoming bills.*All sample bills are marked paid/);
+});
+
 test('signed-in navigation keeps its labels at large text sizes and the brand opens Overview', () => {
   let width = 320;
   let fontScale = 1;
@@ -1040,7 +1126,7 @@ test('the sample overview puts edits and the new balance within reach on every s
     assert.match(screen.render(), /Review a transaction/);
     screen.press('Groceries');
     const result = screen.render();
-    assert.ok(result.includes('Cove Market moved to Groceries. $781.90 left in June after including this $86.42 purchase.'));
+    assert.ok(result.includes('Cove Market categorized as Groceries. $429.58 of $550.00 in Groceries. $781.90 left in planned categories.'));
     assert.equal(screen.summaries.get('budget').total.remainingCents, 78190);
     for (const [label, page] of [['Adjust budget', 'budget'], ['Check bills', 'bills'], ['Plan a goal', 'goal']]) {
       screen.press(label);

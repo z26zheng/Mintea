@@ -14,6 +14,7 @@ import {
   createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
   sampleLimits, sampleRows, sampleSpending, sampleStart, sampleStoryEdits, sampleSummary, toggleSampleBill,
 } from '../../lib/sample';
+import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../../lib/sampleBudget';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
@@ -107,10 +108,11 @@ function GoalProjection({ date, months, motion }: {
     return () => animation.stop();
   }, [date, motion, offset]);
   return (
-    <View accessibilityLiveRegion="polite" className="gap-1 rounded-xl bg-mint-50 p-3 dark:bg-mint-950">
+    <View className="gap-1 rounded-xl bg-mint-50 p-3 dark:bg-mint-950">
       <Text className={detail}>Projected completion</Text>
       <Animated.View style={{ transform: [{ translateY: motion ? offset : 0 }] }}>
-        <Text className="text-lg font-semibold tabular-nums text-mint-800 dark:text-mint-200">
+        <Text accessibilityLiveRegion="polite" accessibilityLabel={Platform.OS === 'android' ? projection : undefined}
+          className="text-lg font-semibold tabular-nums text-mint-800 dark:text-mint-200">
           {dateLabel}
         </Text>
       </Animated.View>
@@ -127,12 +129,6 @@ function Figure({ label, cents, compact }: { label: string; cents: number; compa
       <Text className={`font-semibold tracking-[-1px] tabular-nums text-white ${size}`}>{formatMoney(cents)}</Text>
     </View>
   );
-}
-
-function spentAgainstLimit(spentCents: number, plannedCents: number) {
-  return spentCents < 0
-    ? `${formatMoney(-spentCents)} net credit · ${formatMoney(plannedCents)} limit`
-    : `${formatMoney(spentCents)} of ${formatMoney(plannedCents)}`;
 }
 
 function Task({ label, description, icon, onPress, expanded, value, stackValue }: {
@@ -254,9 +250,10 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
   }
 
   function saveLimit() {
-    if (!editing || !validLimit || entered === null) return;
-    setEdits((current) => ({ ...current, limits: { ...current.limits, [editing]: entered } }));
-    go('budget', `${editing} limit updated to ${formatMoney(entered)}.`);
+    if (!selectedPlan || !validLimit || entered === null) return;
+    const { category, spentCents } = selectedPlan;
+    setEdits((current) => ({ ...current, limits: { ...current.limits, [category]: entered } }));
+    go('budget', `${category} limit updated to ${formatMoney(entered)}. ${sampleLimitProjection(spentCents, entered)}.`);
   }
 
   function inspect(id: string) {
@@ -297,11 +294,13 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
     : startedAtAuth === 'sign-in' ? 'Back to sign in' : 'Exit sample';
   const showMainAction = configured && !selectedPlan && (signedIn || page !== 'overview' || startedAtAuth !== 'sign-up');
   const showSignIn = configured && !signedIn && page === 'overview' && startedAtAuth !== 'sign-in';
-  const feedback = notice ? (
-    <View accessibilityLiveRegion="polite" className="rounded-xl bg-mint-50 p-3 dark:bg-mint-950">
-      <Text className="text-sm font-medium leading-5 text-mint-900 dark:text-mint-100">{billResult || notice}</Text>
-    </View>
-  ) : null;
+  const feedback = (
+    <Text accessibilityLiveRegion="polite" className={notice
+      ? 'rounded-xl bg-mint-50 p-3 text-sm font-medium leading-5 text-mint-900 dark:bg-mint-950 dark:text-mint-100'
+      : 'absolute h-0 w-0 overflow-hidden'}>
+      {billResult || notice}
+    </Text>
+  );
   const browse = (
     <Card className="gap-1 rounded-[22px] p-2">
       <Task label="Explore balances" description="See the accounts and their recorded history." icon="wallet-outline" onPress={() => go('accounts')} />
@@ -369,7 +368,9 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
                       icon="pricetag-outline" onPress={() => inspect(purchase.id)} /> : null}
                     <Task label="Adjust a budget limit" description={`${formatMoney(Math.abs(budget.remainingCents))} ${budget.remainingCents < 0 ? 'over' : 'left in'} planned categories`}
                       icon="pie-chart-outline" onPress={() => go('budget')} />
-                    <Task label="Mark a bill paid" description={`${formatMoney(activeBillTotal)} still expected`} icon="calendar-outline" onPress={() => go('bills')} />
+                    <Task label={activeBillTotal ? 'Mark a bill paid' : 'Review sample bills'}
+                      description={activeBillTotal ? `${formatMoney(activeBillTotal)} still expected` : 'All sample bills are marked paid.'}
+                      icon="calendar-outline" onPress={() => go('bills')} />
                     <Task label="Try a savings contribution" description={sampleGoal.name} icon="flag-outline" onPress={() => go('goal')} />
                   </Card>
                 </View>
@@ -432,7 +433,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
                     {plans.map(({ category, plannedCents, spentCents }, index) => {
                       const current = selected.category === category;
                       const nextSpent = current ? spentCents : spentCents - selected.amountCents;
-                      const projection = spentAgainstLimit(nextSpent, plannedCents);
+                      const projection = sampleSpentAgainstLimit(nextSpent, plannedCents);
                       const over = nextSpent > plannedCents;
                       const status = over ? `${projection} · over limit` : projection;
                       return (
@@ -440,8 +441,9 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
                           accessibilityLabel={`${category}, ${current ? 'current category' : 'after applying'}, ${status}`}
                           accessibilityState={{ selected: current, disabled: current }} disabled={current}
                           onPress={() => {
+                            const updated = { ...assignments, [selected.id]: category };
                             setEdits((previous) => ({ ...previous, assignments: { ...previous.assignments, [selected.id]: category } }));
-                            go(reviewFrom, `${selected.name} categorized as ${category}.`);
+                            go(reviewFrom, sampleCategoryNotice(selected.name, category, sampleSpending(sampleRows(updated), limits)));
                           }}
                           className={`min-h-[58px] flex-row items-center gap-3 px-3.5 py-2.5 ${ring} ${index ? 'border-t border-ink-100 dark:border-ink-800' : ''} ${current ? 'bg-mint-50 dark:bg-mint-950' : 'active:bg-mint-50 dark:active:bg-ink-800'}`}>
                           <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-50 dark:bg-ink-800">
@@ -474,28 +476,26 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
                   </View>
                 </Card>
                 <View className="gap-1 px-1">
-                  <Text className={detail}>Current plan · {spentAgainstLimit(selectedPlan.spentCents, selectedPlan.plannedCents)}</Text>
-                  {validLimit && entered !== null ? (
-                    <Text accessibilityLiveRegion="polite"
-                      className={selectedPlan.spentCents > entered ? 'text-base font-semibold text-orange-800 dark:text-orange-300' : title}>
-                      {formatMoney(Math.abs(entered - selectedPlan.spentCents))}
-                      {entered < selectedPlan.spentCents ? ' over the new limit' : ' left with the new limit'}
-                    </Text>
-                  ) : null}
+                  <Text className={detail}>Current plan · {sampleSpentAgainstLimit(selectedPlan.spentCents, selectedPlan.plannedCents)}</Text>
+                  <Text accessibilityLiveRegion="polite"
+                    className={entered !== null && selectedPlan.spentCents > entered
+                      ? 'text-base font-semibold text-orange-800 dark:text-orange-300' : title}>
+                    {validLimit && entered !== null ? sampleLimitProjection(selectedPlan.spentCents, entered) : ''}
+                  </Text>
                 </View>
               </>
             ) : page === 'budget' ? <>
               <View className="gap-3 rounded-[26px] bg-[#0B3D30] p-4">
                 <Figure compact={tight} label={budget.remainingCents < 0 ? 'Over planned limits' : 'Room in planned categories'} cents={Math.abs(budget.remainingCents)} />
                 <Progress ratio={budget.spentShare ?? 0} dark tone={budget.status === 'over' ? 'amber' : 'pale'} />
-                <Text className="text-sm leading-5 text-mint-100">{spentAgainstLimit(budget.spentCents, budget.plannedCents)}</Text>
+                <Text className="text-sm leading-5 text-mint-100">{sampleSpentAgainstLimit(budget.spentCents, budget.plannedCents)}</Text>
               </View>
               <Text accessibilityRole="header" aria-level={2} className={title}>Category limits</Text>
               <Card className="gap-2 rounded-[22px] px-3 pb-3">
                 {plans.map(({ category, plannedCents, spentCents }, index) => <View key={category}
                   className={`gap-1 pt-1 ${index ? 'border-t border-ink-100 dark:border-ink-800' : ''}`}>
                   <Task label={category} icon={categoryIcons[category] ?? 'pricetag-outline'}
-                    description={spentAgainstLimit(spentCents, plannedCents) + (spentCents > plannedCents
+                    description={sampleSpentAgainstLimit(spentCents, plannedCents) + (spentCents > plannedCents
                       ? ` · ${formatMoney(spentCents - plannedCents)} over limit` : '')}
                     onPress={() => editLimit(category, plannedCents)} />
                   <View className="mx-2 mb-1.5">

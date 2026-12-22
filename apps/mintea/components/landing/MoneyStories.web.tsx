@@ -1,5 +1,5 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
-import { budgetTotal, estimateSavingsGoal, formatMoney, formatShortDate } from '@mintea/core';
+import { budgetTotal, estimateSavingsGoal, formatFullDate, formatMoney, formatShortDate } from '@mintea/core';
 import {
   createSampleEdits, sampleBills, sampleBillSummary, sampleBudgetGroups, sampleDate, sampleGoal, samplePurchase,
   sampleRows, sampleSpending, sampleStoryLink, toggleSampleBill, type SampleEdits, type SampleStory,
@@ -52,7 +52,7 @@ function BudgetExample({ edits, onChange }: ExampleProps) {
   const assigned = edits.assignments[samplePurchase.id] === 'Groceries';
   return (
     <>
-      <div className="mt-example-head"><b>June budget</b><span>Sample · Jun 20</span></div>
+      <div className="mt-example-head"><b>June budget</b><span>Sample · {formatShortDate(sampleDate)}</span></div>
       <div className="mt-example-result" aria-live="polite" aria-atomic="true">
         <strong key={total.remainingCents} className="mt-value">{formatMoney(total.remainingCents)}</strong> left in planned categories
       </div>
@@ -84,7 +84,7 @@ function BillsExample({ edits, onChange }: ExampleProps) {
   const { upcoming, dueCents: total } = sampleBillSummary(edits.paid);
   return (
     <>
-      <div className="mt-example-head"><b>Next 30 days</b><span>Sample · Jun 20</span></div>
+      <div className="mt-example-head"><b>Next 30 days</b><span>Sample · {formatShortDate(sampleDate)}</span></div>
       <div className="mt-example-result" aria-live="polite" aria-atomic="true">
         <strong key={total} className="mt-value">{formatMoney(total)}</strong> {upcoming.length ? 'still expected' : 'All caught up'}
       </div>
@@ -117,6 +117,7 @@ function GoalExample({ edits, onChange }: ExampleProps) {
       <div className="mt-example-head"><b>{sampleGoal.name}</b><span>Sample goal</span></div>
       <div className="mt-example-result" aria-live="polite" aria-atomic="true">
         <strong key={estimate.months} className="mt-value">{estimate.months} months</strong> to reach {formatMoney(sampleGoal.targetCents, { hideCents: true })}
+        {estimate.completionDate ? <> by <time dateTime={estimate.completionDate}>{formatFullDate(estimate.completionDate)}</time></> : null}
       </div>
       <div className="mt-flight">
         <svg viewBox="0 0 400 100" fill="none" aria-hidden="true">

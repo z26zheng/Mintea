@@ -21,11 +21,12 @@ export const sampleLimits = [
   { category: 'Utilities', limit: 18_000 },
 ];
 
+/** The fictional household scheduled these bills before opening the sample. */
 export const sampleBills: NextBill[] = [
-  { date: '2026-06-22', amountCents: 1_499, bill: { id: 'music', name: 'Radio Wave', currency: 'USD' } },
-  { date: '2026-06-25', amountCents: 6_000, bill: { id: 'wifi', name: 'Beacon Internet', currency: 'USD' } },
-  { date: '2026-07-01', amountCents: 185_000, bill: { id: 'home', name: 'Apartment rent', currency: 'USD' } },
-  { date: '2026-07-06', amountCents: 1_099, bill: { id: 'video', name: 'Clover Cinema', currency: 'USD' } },
+  { date: '2026-06-22', amountCents: 1_499, bill: { id: 'music', name: 'Radio Wave', currency: 'USD', plan: true } },
+  { date: '2026-06-25', amountCents: 6_000, bill: { id: 'wifi', name: 'Beacon Internet', currency: 'USD', plan: true } },
+  { date: '2026-07-01', amountCents: 185_000, bill: { id: 'home', name: 'Apartment rent', currency: 'USD', plan: true } },
+  { date: '2026-07-06', amountCents: 1_099, bill: { id: 'video', name: 'Clover Cinema', currency: 'USD', plan: true } },
 ];
 
 const charges: [number, string, number, string, 'card' | 'checking'][] = [

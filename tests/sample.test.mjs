@@ -8,6 +8,7 @@ import {
 } from '../apps/mintea/lib/sample.ts';
 import { budgetTotal } from '../packages/core/src/domain/budget.ts';
 import { estimateSavingsGoal } from '../packages/core/src/domain/planning.ts';
+import { addBillDays } from '../packages/core/src/domain/recurring.ts';
 
 test('sample charts end at the same balances as accounts and month activity', () => {
   const history = sampleHistory();
@@ -51,7 +52,9 @@ test('demo goals and calendar use the visible sample date', () => {
   assert.deepEqual([20_000,40_000,80_000].map((monthlyCents) =>
     estimateSavingsGoal({ ...sampleGoal, monthlyCents }, sampleDate).completionDate),
     ['2027-02-28','2026-10-31','2026-08-31']);
-  assert.ok(sampleBills.every((item) => item.date > sampleDate && item.date <= '2026-07-20'));
+  const lastDay = addBillDays(sampleDate, 29);
+  assert.equal(lastDay, '2026-07-19');
+  assert.ok(sampleBills.every((item) => item.date >= sampleDate && item.date <= lastDay && item.bill.plan));
 });
 
 test('both calendar months reconcile to the same outstanding and marked-paid totals', () => {
@@ -109,7 +112,7 @@ test('landing decisions carry into the fictional household and the visible categ
 });
 
 test('demo holds edits in memory and contains no database, storage or bank action', async () => {
-  for (const file of ['lib/sample.ts', 'lib/samplePreviewNavigation.ts', 'app/preview.tsx', 'app/preview.native.tsx',
+  for (const file of ['lib/sample.ts', 'lib/sampleBudget.ts', 'lib/samplePreviewNavigation.ts', 'app/preview.tsx', 'app/preview.native.tsx',
     'components/sample/NativeSampleHousehold.tsx', 'components/sample/SampleBillCalendar.tsx', 'components/BillCalendar.tsx',
     'components/landing/LandingPage.tsx',
     'components/landing/LandingPage.web.tsx', 'components/landing/MoneyStories.web.tsx', 'components/landing/HowItWorks.web.tsx']) {
