@@ -1,0 +1,598 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import test from 'node:test';
+
+import { PGlite } from '@electric-sql/pglite';
+
+const migrations = new URL('../supabase/migrations/', import.meta.url);
+const alice = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+const bob = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+const carol = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3';
+const request = 'create-goal-request-001';
+
+async function asUser(db, user, execute) {
+  await db.exec(`set request.jwt.claim.sub = '${user}'; set role authenticated;`);
+  try {
+    return await execute();
+  } finally {
+    await db.exec('reset role; reset request.jwt.claim.sub;');
+  }
+}
+
+async function withDatabase(run) {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create role anon;
+      create role authenticated;
+      create role service_role;
+      create schema auth;
+      create table auth.mfa_factors (user_id uuid not null, status text not null);
+      create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
+      grant usage on schema auth to anon, authenticated;
+      create table auth.users (
+        id uuid primary key, email text,
+        raw_user_meta_data jsonb not null default '{}'::jsonb
+      );
+      create function auth.uid() returns uuid language sql stable as $$
+        select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+      $$;
+      alter default privileges in schema public grant all on tables to anon, authenticated;
+      alter default privileges in schema public grant all on sequences to anon, authenticated;
+    `);
+    for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+      const sql = await readFile(new URL(file, migrations), 'utf8');
+      await db.exec(file === '20260727000100_initial_schema.sql' ? sql
+        .replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
+        .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '') : sql);
+    }
+
+    await db.query(`insert into auth.users (id, email)
+      values ($1, 'alice@example.com'), ($2, 'bob@example.com'), ($3, 'carol@example.com')`, [alice, bob, carol]);
+    const { rows } = await db.query('select id, household_id from profiles');
+    const households = Object.fromEntries(rows.map((row) => [row.id, row.household_id]));
+    await db.query(`insert into household_members (household_id, user_id, role) values ($1, $2, 'member')`,
+      [households[alice], bob]);
+    await db.query('update profiles set household_id = $1 where id = $2', [households[alice], bob]);
+    await run(db, households);
+  } finally {
+    await db.close();
+  }
+}
+
+async function saveGoal(db, changes = {}) {
+  const {
+    id = null, revision = null, ref = request, name = 'Emergency fund',
+    target = 100_000, saved = 20_000, monthly = 10_000, date = '2027-06-30',
+  } = changes;
+  const { rows } = await db.query(`select * from save_savings_goal($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [id, revision, ref, name, target, saved, monthly, date]);
+  return rows[0];
+}
+
+async function record(db, id, amount, ref) {
+  const { rows } = await db.query('select * from record_savings_goal_contribution($1,$2,$3)', [id, amount, ref]);
+  return rows[0];
+}
+
+test('synced goals and contribution writes are private even within a single household', async () => {
+  await withDatabase(async (db, households) => {
+    const goal = await asUser(db, alice, () => saveGoal(db));
+    assert.equal(goal.owner_user_id, alice);
+    assert.equal(goal.household_id, households[alice]);
+    const second = await asUser(db, bob, () => saveGoal(db, { name: 'Trip' }));
+    assert.notEqual(second.id, goal.id);
+    assert.equal(second.household_id, households[alice]);
+    assert.equal(second.owner_user_id, bob);
+
+    await asUser(db, bob, async () => {
+      const { rows } = await db.query('select id from savings_goals');
+      assert.deepEqual(rows, [{ id: second.id }]);
+      await assert.rejects(saveGoal(db, { id: goal.id, revision: 1, name: 'Other person' }), /changed or is unavailable/);
+      await assert.rejects(record(db, goal.id, 500, 'add-contribution-001'), /goal is unavailable/);
+      await assert.rejects(db.query('select delete_savings_goal($1, $2)', [goal.id, 1]), /changed or is unavailable/);
+      await assert.rejects(db.query('select * from savings_goal_contributions'), /permission denied/);
+      await assert.rejects(db.query('update savings_goals set saved_cents = 0'), /permission denied/);
+    });
+    await asUser(db, carol, async () => {
+      const { rows } = await db.query('select id from savings_goals');
+      assert.deepEqual(rows, []);
+    });
+
+    const { rows: [grants] } = await db.query(`
+      select has_table_privilege('anon', 'public.savings_goals', 'SELECT') as can_read,
+             has_function_privilege('anon', 'public.record_savings_goal_contribution(uuid,bigint,text)', 'EXECUTE') as can_contribute
+    `);
+    assert.deepEqual(grants, { can_read: false, can_contribute: false });
+  });
+});
+
+test('creation and contribution retries are idempotent and edits require the current revision', async () => {
+  await withDatabase(async (db) => {
+    await asUser(db, alice, async () => {
+      const initial = await saveGoal(db);
+      const retry = await saveGoal(db);
+      assert.equal(retry.id, initial.id);
+      assert.equal(retry.revision, 1);
+      await assert.rejects(saveGoal(db, { name: 'Different draft' }), /already created/);
+
+      const edited = await saveGoal(db, { id: initial.id, revision: initial.revision, name: 'Rainy day' });
+      assert.equal(edited.revision, 2);
+      await assert.rejects(saveGoal(db, { id: initial.id, revision: 1, saved: 0 }), /changed or is unavailable/);
+
+      const first = await record(db, edited.id, 500, 'add-contribution-101');
+      const next = await record(db, edited.id, 1250, 'add-contribution-102');
+      const duplicate = await record(db, edited.id, 500, 'add-contribution-101');
+      assert.equal(first.saved_cents, 20_500);
+      assert.equal(next.saved_cents, 21_750);
+      assert.equal(duplicate.saved_cents, 21_750);
+      assert.equal(duplicate.revision, next.revision);
+      assert.equal(next.name, 'Rainy day');
+
+      await assert.rejects(record(db, edited.id, 5, 'add-contribution-101'), /already recorded/);
+      await assert.rejects(record(db, edited.id, -1, 'add-contribution-103'), /supported savings amount/);
+      await assert.rejects(record(db, edited.id, 10_000_000_000, 'add-contribution-104'), /supported savings amount/);
+      const capped = await record(db, edited.id, 10_000_000_000 - next.saved_cents, 'add-contribution-at-cap');
+      const replayAtCap = await record(db, edited.id, 10_000_000_000 - next.saved_cents, 'add-contribution-at-cap');
+      assert.equal(capped.saved_cents, 10_000_000_000);
+      assert.equal(replayAtCap.saved_cents, capped.saved_cents);
+      assert.equal(replayAtCap.revision, capped.revision);
+      await assert.rejects(record(db, edited.id, 1, 'add-contribution-after-cap'), { code: '22023' });
+      await assert.rejects(db.query('select delete_savings_goal($1, $2)', [edited.id, 2]), /changed or is unavailable/);
+      await db.query('select delete_savings_goal($1, $2)', [edited.id, capped.revision]);
+      assert.deepEqual((await db.query('select id from savings_goals')).rows, []);
+    });
+    assert.deepEqual((await db.query('select goal_id from savings_goal_contributions')).rows, []);
+  });
+});
+
+test('changing the current household changes the authorized workspace even if membership still exists', async () => {
+  await withDatabase(async (db, households) => {
+    const original = await asUser(db, alice, () => saveGoal(db));
+
+    await db.query(`insert into household_members (household_id, user_id, role) values ($1, $2, 'member')`,
+      [households[carol], alice]);
+    await db.query('update profiles set household_id = $1 where id = $2', [households[carol], alice]);
+    const moved = await asUser(db, alice, async () => {
+      assert.deepEqual((await db.query('select id from savings_goals')).rows, []);
+      await assert.rejects(record(db, original.id, 100, 'add-contribution-201'), /goal is unavailable/);
+      return saveGoal(db);
+    });
+    assert.equal(moved.household_id, households[carol]);
+    assert.notEqual(original.id, moved.id);
+    assert.deepEqual((await asUser(db, carol, () => db.query('select id from savings_goals'))).rows, []);
+
+    await db.query('update profiles set household_id = $1 where id = $2', [households[alice], alice]);
+    const restored = await asUser(db, alice, () => db.query('select id from savings_goals'));
+    assert.deepEqual(restored.rows, [{ id: original.id }]);
+  });
+});
+
+
+test('accepting a family invitation preserves private goals before removing the signup household', async () => {
+  await withDatabase(async (db, households) => {
+    const goal = await asUser(db, carol, async () => {
+      const created = await saveGoal(db);
+      return record(db, created.id, 2500, 'add-contribution-301');
+    });
+    const { rows: [invitation] } = await asUser(db, alice, () =>
+      db.query(`select token from create_family_invitation('carol@example.com')`),
+    );
+    await asUser(db, carol, () => db.query('select * from accept_family_invitation($1)', [invitation.token]));
+
+    assert.deepEqual((await db.query('select id from households where id = $1', [households[carol]])).rows, []);
+    assert.deepEqual((await asUser(db, carol, () => db.query(
+      'select id, household_id, saved_cents, revision from savings_goals',
+    ))).rows, [{
+      id: goal.id, household_id: households[alice], saved_cents: 22_500, revision: 3,
+    }]);
+    assert.deepEqual((await asUser(db, alice, () => db.query('select id from savings_goals'))).rows, []);
+
+    const duplicate = await asUser(db, carol, () => record(db, goal.id, 2500, 'add-contribution-301'));
+    assert.equal(duplicate.saved_cents, 22_500);
+
+    // Trusted account deletion deletes the household without a moving caller.
+    await db.query('delete from households where id = $1', [households[alice]]);
+    assert.deepEqual((await db.query('select id from savings_goals')).rows, []);
+    assert.deepEqual((await db.query('select goal_id from savings_goal_contributions')).rows, []);
+  });
+});
+
+async function funding(db) {
+  return (await db.query('select * from get_savings_goal_funding() order by goal_id')).rows;
+}
+
+function assign(db, goal, accountId) {
+  return db.query('select set_savings_goal_funding($1, $2, $3)', [goal.id, goal.revision, accountId]);
+}
+
+async function seedSavingsAccount(db, household, owner, {
+  name = 'Savings', visibility = 'private', currency = 'USD', subtype = 'savings',
+  current = 42000, available = 48000, manual = true, hidden = false,
+} = {}) {
+  const item = manual ? null : (await db.query(`
+    insert into plaid_items (household_id, owner_user_id, plaid_item_id) values ($1, $2, gen_random_uuid()::text) returning id
+  `, [household, owner])).rows[0].id;
+  const { rows: [account] } = await db.query(`
+    insert into accounts (household_id, owner_user_id, name, type, subtype, currency,
+      current_balance_cents, available_balance_cents, is_asset, is_manual, is_hidden, visibility, plaid_item_id)
+    values ($1,$2,$3,'depository',$4,$5,$6,$7,true,$8,$9,$10,$11) returning id
+  `, [household, owner, name, subtype, currency, current, available, manual, hidden, visibility, item]);
+  await db.query(`
+    insert into account_balances (household_id, account_id, date, balance_cents, balance_currency)
+    values ($1,$2,(now() at time zone (select timezone from households where id = $1))::date,$3,$4)
+  `, [household, account.id, current, currency]);
+  return { id: account.id, item };
+}
+
+test('eligible savings are scoped, exclusively assigned per person, and never mix with manual history', async () => {
+  await withDatabase(async (db, households) => {
+    const family = await seedSavingsAccount(db, households[alice], bob, { name: 'Family savings', visibility: 'family' });
+    const privateForBob = await seedSavingsAccount(db, households[alice], bob);
+    await seedSavingsAccount(db, households[alice], alice, { name: 'Canadian savings', currency: 'CAD' });
+    await seedSavingsAccount(db, households[alice], alice, { name: 'Hidden savings', hidden: true });
+    await seedSavingsAccount(db, households[alice], alice, { name: 'Ordinary checking', subtype: 'checking' });
+    const secondId = 'create-goal-request-002';
+    const history = 'manual-contribution-001';
+
+    const [goal, second] = await asUser(db, alice, async () => {
+      const original = await saveGoal(db);
+      const first = await record(db, original.id, 750, history);
+      const alternative = await saveGoal(db, { ref: secondId, target: 50000 });
+      const choices = (await db.query('select * from list_savings_funding_accounts()')).rows;
+      assert.deepEqual(choices, [{
+        account_id: family.id, account_name: 'Family savings', is_shared: true, assigned_goal_id: null,
+      }]);
+      await assert.rejects(assign(db, first, privateForBob.id), /account is unavailable/);
+      await assign(db, first, family.id);
+      await assert.rejects(assign(db, alternative, family.id), /already backs one of your goals/);
+      await assert.rejects(assign(db, first, null), /goal changed/);
+      const [allocated] = await funding(db);
+      assert.equal(allocated.allocated_cents, 42000);
+      assert.equal(allocated.account_name, 'Family savings');
+      assert.equal(allocated.balance_basis, 'cash-available');
+      await assert.rejects(record(db, first.id, 100, 'manual-blocked-001'), /tracks a savings account/);
+      assert.equal((await record(db, first.id, 750, history)).saved_cents, 20750);
+      await assert.rejects(db.query('select * from savings_goal_account_links'), /permission denied/);
+      return [first, alternative];
+    });
+
+    const bobGoal = await asUser(db, bob, async () => {
+      const distinct = await saveGoal(db, { target: 10000 });
+      const shared = (await db.query('select assigned_goal_id from list_savings_funding_accounts() where account_id = $1', [family.id])).rows[0];
+      assert.equal(shared.assigned_goal_id, null);
+      await assign(db, distinct, family.id);
+      assert.deepEqual((await funding(db)).map(({ goal_id, allocated_cents }) => [goal_id, allocated_cents]), [[distinct.id, 10000]]);
+      return distinct;
+    });
+    await asUser(db, carol, async () => assert.deepEqual(await funding(db), []));
+
+    // A withdrawal counts through the current account and changes the goal
+    // without saving a new contribution or modifying either person's journal.
+    await db.query('update accounts set current_balance_cents = 6000, available_balance_cents = 3250 where id = $1', [family.id]);
+    await db.query('update account_balances set balance_cents = 6000 where account_id = $1', [family.id]);
+    await asUser(db, alice, async () => {
+      assert.equal((await funding(db))[0].allocated_cents, 3250);
+      assert.deepEqual((await db.query('select saved_cents from savings_goals where id = $1', [goal.id])).rows, [{ saved_cents: 20750 }]);
+    });
+    await asUser(db, bob, async () => {
+      await db.query("update accounts set visibility = 'private' where id = $1", [family.id]);
+      assert.deepEqual((await funding(db)).map(({ goal_id, allocated_cents }) => [goal_id, allocated_cents]), [[bobGoal.id, 3250]]);
+    });
+    await asUser(db, alice, async () => {
+      assert.deepEqual(await funding(db), [{
+        goal_id: goal.id, account_id: null, account_name: null, funding_status: 'account-unavailable',
+        allocated_cents: null, observed_on: null, balance_basis: null,
+      }]);
+      assert.deepEqual((await db.query('select * from list_savings_funding_accounts()')).rows, []);
+      await assign(db, { ...goal, revision: goal.revision + 1 }, null);
+      assert.deepEqual(await funding(db), []);
+      assert.equal((await record(db, goal.id, 50, 'manual-resumed-001')).saved_cents, 20800);
+      assert.notEqual(goal.id, second.id);
+    });
+  });
+});
+
+test('connected funding requires a recent matching balance and respects MFA and hard removal', async () => {
+  await withDatabase(async (db, households) => {
+    const bank = await seedSavingsAccount(db, households[alice], alice, { manual: false, available: null });
+    const goal = await asUser(db, alice, async () => {
+      const current = await saveGoal(db);
+      await assign(db, current, bank.id);
+      const [row] = await funding(db);
+      assert.equal(row.allocated_cents, 42000);
+      assert.equal(row.balance_basis, 'recorded');
+      return current;
+    });
+    await db.query('update account_balances set date = date - 1 where account_id = $1', [bank.id]);
+    const { rows: [{ date: latestDate }] } = await db.query(`insert into account_balances (household_id, account_id, date, balance_cents)
+      select household_id, account_id, date + 1, balance_cents from account_balances where account_id = $1 returning date::text`, [bank.id]);
+    const readFunding = () => asUser(db, alice, () => funding(db));
+    assert.equal((await readFunding())[0].allocated_cents, null);
+    assert.equal((await readFunding())[0].observed_on.toISOString().slice(0, 10), latestDate);
+    await db.query("update account_balances set balance_currency = 'CAD' where account_id = $1 and date = $2", [bank.id, latestDate]);
+    assert.equal((await readFunding())[0].funding_status, 'balance-unavailable');
+    await db.query("update account_balances set balance_currency = 'USD' where account_id = $1 and date = $2", [bank.id, latestDate]);
+    assert.equal((await readFunding())[0].allocated_cents, 42000);
+    await db.query('update account_balances set date = date - 5 where account_id = $1', [bank.id]);
+    await asUser(db, alice, async () => {
+      const [row] = await funding(db);
+      assert.equal(row.funding_status, 'balance-unavailable');
+      assert.equal(row.allocated_cents, null);
+    });
+    await db.query("insert into auth.mfa_factors values ($1, 'verified')", [alice]);
+    await asUser(db, alice, async () => {
+      assert.deepEqual(await funding(db), []);
+      assert.deepEqual((await db.query('select * from list_savings_funding_accounts()')).rows, []);
+      await assert.rejects(assign(db, { ...goal, revision: goal.revision + 1 }, null), /Verify your authenticator/);
+    });
+    await db.query('delete from auth.mfa_factors where user_id = $1', [alice]);
+    await db.query('delete from accounts where id = $1', [bank.id]);
+    await asUser(db, alice, async () => {
+      const [row] = await funding(db);
+      assert.equal(row.funding_status, 'account-unavailable');
+      assert.equal(row.account_id, null);
+      assert.equal(row.allocated_cents, null);
+    });
+  });
+});
+
+test('a reassigned source hides and releases a claim from a former household', async () => {
+  await withDatabase(async (db, households) => {
+    const old = await asUser(db, alice, () => saveGoal(db));
+    const cash = await seedSavingsAccount(db, households[alice], alice, { subtype: null, available: null });
+    await asUser(db, alice, () => assign(db, old, cash.id));
+
+    await db.query('insert into household_members (household_id, user_id, role) values ($1, $2, $3)',
+      [households[carol], alice, 'member']);
+    await db.query('update profiles set household_id = $1 where id = $2', [households[carol], alice]);
+    await db.query('delete from account_balances where account_id = $1', [cash.id]);
+    await db.query('update accounts set household_id = $1 where id = $2', [households[carol], cash.id]);
+    await db.query('insert into account_balances (household_id, account_id, date, balance_cents) values ($1,$2,current_date,42000)',
+      [households[carol], cash.id]);
+
+    await asUser(db, alice, async () => {
+      assert.deepEqual(await funding(db), []);
+      assert.equal((await db.query('select assigned_goal_id from list_savings_funding_accounts()')).rows[0].assigned_goal_id, null);
+      const current = await saveGoal(db);
+      await assign(db, current, cash.id);
+      assert.deepEqual((await funding(db)).map(({ goal_id, allocated_cents }) => [goal_id, allocated_cents]), [[current.id, 42000]]);
+    });
+    await db.query('update profiles set household_id = $1 where id = $2', [households[alice], alice]);
+    await asUser(db, alice, async () => {
+      const [former] = await funding(db);
+      assert.equal(former.goal_id, old.id);
+      assert.equal(former.funding_status, 'account-unavailable');
+      assert.equal(former.account_id, null);
+    });
+  });
+});
+
+test('contribution history is cursor-paged, owner-only, and independent of private request keys', async () => {
+  await withDatabase(async (db, households) => {
+    const household = households[alice];
+    const page = async (goal = null, cursor = null, count = 500, scope = household) =>
+      (await db.query('select * from list_savings_contributions($1, $2, $3, $4)', [scope, cursor, count, goal])).rows;
+
+    const goal = await asUser(db, alice, async () => {
+      const first = await saveGoal(db);
+      const second = await saveGoal(db, { ref: 'another-goal-request-100' });
+      await record(db, first.id, 101, 'addition-attempt-001');
+      await record(db, first.id, 101, 'addition-attempt-001');
+      await record(db, first.id, 202, 'addition-attempt-002');
+      await record(db, second.id, 303, 'addition-attempt-003');
+      const items = await page();
+      assert.equal(items.length, 3);
+      assert.deepEqual(Object.keys(items[0]).sort(), ['amount_cents', 'created_at', 'goal_id', 'id']);
+      assert.equal(new Set(items.map((row) => row.id)).size, 3);
+      const firstPage = await page(null, null, 2);
+      const lastPage = await page(null, firstPage.at(-1).id, 2);
+      assert.deepEqual([...firstPage, ...lastPage], items);
+      assert.deepEqual(await page(null, lastPage.at(-1).id), []);
+      assert.deepEqual((await page(first.id)).map((row) => row.amount_cents).sort(), [101, 202]);
+      for (const limit of [null, 0, 501]) await assert.rejects(page(null, null, limit), /page size/);
+      await assert.rejects(page(null, null, 2, households[carol]), /savings workspace/);
+      await assert.rejects(db.query('select id from savings_goal_contributions'), /permission denied/);
+      return first;
+    });
+    await asUser(db, bob, async () => {
+      assert.deepEqual(await page(), []);
+      assert.deepEqual(await page(goal.id), []);
+    });
+    await asUser(db, carol, async () => {
+      await assert.rejects(page(goal.id), /savings workspace/);
+      assert.deepEqual(await page(goal.id, null, 5, households[carol]), []);
+    });
+    const result = await db.query("select has_function_privilege('anon','public.list_savings_contributions(uuid,uuid,integer,uuid)','EXECUTE') as allowed");
+    assert.equal(result.rows[0].allowed, false);
+    await db.query("insert into auth.mfa_factors values ($1, 'verified')", [alice]);
+    await asUser(db, alice, () => assert.rejects(page(), /savings workspace/));
+  });
+});
+
+function readContributionPlan(db, goal, householdId = goal.household_id) {
+  return db.query(`
+    select id, cadence, amount_cents, first_due_on::text, next_due_on::text,
+      reporting_date::text, last_resolved_on::text, due_count, recorded_count, linked
+    from read_savings_contribution_plan($1, $2, $3)
+  `, [householdId, goal.id, goal.revision]).then(({ rows: [plan] }) => plan);
+}
+
+function saveContributionPlan(db, goal, cadence, cents, date) {
+  return db.query('select save_savings_contribution_plan($1, $2, $3, $4, $5, $6)',
+    [goal.household_id, goal.id, goal.revision, cadence, cents, date]);
+}
+
+function resolveContributionPlan(db, goal, plan, record, dueOn = plan.next_due_on) {
+  return db.query('select resolve_savings_contribution_plan_occurrence($1, $2, $3, $4, $5, $6, $7) as recorded',
+    [goal.household_id, goal.id, goal.revision, plan.id, dueOn, plan.amount_cents, record]).then(({ rows: [result] }) => result.recorded);
+}
+
+test('a private monthly plan rolls back to its original day number and only reviewed occurrences affect savings', async () => {
+  await withDatabase(async (db, households) => {
+    const household = households[alice];
+    const goal = await asUser(db, alice, async () => {
+      const created = await saveGoal(db);
+      const latest = () => db.query('select * from savings_goals where id = $1', [created.id]).then(({ rows: [goal] }) => goal);
+      assert.equal((await readContributionPlan(db, created)).id, null);
+      await saveContributionPlan(db, created, 'monthly', 2500, '2024-01-31');
+      let current = await latest();
+      assert.equal(current.saved_cents, 20000);
+      const jan = await readContributionPlan(db, current);
+      assert.equal(jan.next_due_on, '2024-01-31');
+      assert.ok(jan.due_count > 2);
+      assert.equal(jan.recorded_count, 0);
+      await assert.rejects(resolveContributionPlan(db, current, jan, true, '2024-02-29'), /next due date/);
+
+      const reviewedJanGoal = current;
+      current = await record(db, current.id, 2500, 'manual-same-amount-001');
+      assert.equal((await readContributionPlan(db, current)).next_due_on, '2024-01-31');
+      await assert.rejects(resolveContributionPlan(db, reviewedJanGoal, jan, true), /goal changed/i);
+      assert.equal(await resolveContributionPlan(db, current, jan, true), true);
+      assert.equal(await resolveContributionPlan(db, current, jan, true), true);
+      await assert.rejects(resolveContributionPlan(db, current, jan, false), /already reviewed/);
+
+      current = await latest();
+      assert.equal(current.saved_cents, 25000);
+      let feb = await readContributionPlan(db, current);
+      assert.equal(feb.next_due_on, '2024-02-29');
+      assert.equal(feb.due_count, jan.due_count - 1);
+      assert.equal(feb.recorded_count, 1);
+      current = await saveGoal(db, {
+        id: current.id, revision: current.revision, name: current.name, target: current.target_cents, saved: current.saved_cents,
+        monthly: 45_001, date: '2028-02-29',
+      });
+      assert.equal(current.monthly_cents, 45_001);
+      assert.equal(new Date(current.target_date).toISOString().slice(0, 10), '2028-02-29');
+      assert.equal(current.saved_cents, 25000);
+      const afterEstimate = await readContributionPlan(db, current);
+      for (const key of ['id', 'cadence', 'amount_cents', 'first_due_on', 'next_due_on', 'last_resolved_on', 'recorded_count']) {
+        assert.equal(afterEstimate[key], feb[key], key);
+      }
+      await saveContributionPlan(db, current, 'monthly', 3000, '2024-01-31');
+      await assert.rejects(resolveContributionPlan(db, current, feb, false), /goal changed/i);
+      current = await latest();
+      feb = await readContributionPlan(db, current);
+      assert.equal(feb.id, jan.id);
+      assert.equal(feb.next_due_on, '2024-02-29');
+      assert.equal(feb.amount_cents, 3000);
+      assert.equal(await resolveContributionPlan(db, current, feb, false), false);
+      assert.equal(await resolveContributionPlan(db, current, feb, false), false);
+
+      current = await latest();
+      const march = await readContributionPlan(db, current);
+      assert.equal(march.next_due_on, '2024-03-31');
+      assert.equal(march.due_count, jan.due_count - 2);
+      assert.equal(march.recorded_count, 1);
+      assert.equal(march.last_resolved_on, '2024-02-29');
+      assert.equal(current.saved_cents, 25000);
+
+      // Corrections never undo a decision or let a retry restore the old total.
+      const corrected = await saveGoal(db, { id: current.id, revision: current.revision, saved: 23000 });
+      await assert.rejects(saveContributionPlan(db, corrected, 'weekly', 1200, '2024-02-29'), /after the last reviewed occurrence/);
+      await saveContributionPlan(db, corrected, 'biweekly', 1200, '2024-03-01');
+      const replacement = await latest();
+      const biweekly = await readContributionPlan(db, replacement);
+      assert.notEqual(biweekly.id, jan.id);
+      assert.equal(biweekly.next_due_on, '2024-03-01');
+      assert.equal(await resolveContributionPlan(db, reviewedJanGoal, jan, true), true);
+      assert.equal((await latest()).saved_cents, 23000);
+      assert.equal(await resolveContributionPlan(db, replacement, biweekly, true), true);
+      current = await latest();
+      assert.equal((await readContributionPlan(db, current)).next_due_on, '2024-03-15');
+      assert.equal(current.saved_cents, 24200);
+      const contributions = (await db.query('select * from list_savings_contributions($1, null, 100, $2)', [household, current.id])).rows;
+      assert.deepEqual(contributions.map(({ amount_cents }) => amount_cents).sort(), [1200, 2500, 2500]);
+      const decisions = (await db.query(`
+        select due_on::text, amount_cents, contribution_id, resolved_at
+        from savings_contribution_plan_entries order by due_on
+      `)).rows;
+      assert.deepEqual(decisions.map(({ due_on, amount_cents, contribution_id }) => ({
+        due_on, amount_cents, recorded: contribution_id !== null,
+      })), [
+        { due_on: '2024-01-31', amount_cents: 2500, recorded: true },
+        { due_on: '2024-02-29', amount_cents: 3000, recorded: false },
+        { due_on: '2024-03-01', amount_cents: 1200, recorded: true },
+      ]);
+      const byId = new Map(contributions.map((entry) => [entry.id, entry]));
+      for (const decision of decisions) {
+        if (decision.contribution_id === null) continue;
+        const entry = byId.get(decision.contribution_id);
+        assert.equal(entry.amount_cents, decision.amount_cents);
+        assert.ok(new Date(entry.created_at) <= new Date(decision.resolved_at));
+        assert.notEqual(new Date(entry.created_at).toISOString().slice(0, 10), decision.due_on);
+        byId.delete(entry.id);
+      }
+      assert.deepEqual([...byId.values()].map(({ amount_cents }) => amount_cents), [2500]);
+      return current;
+    });
+
+    await asUser(db, bob, async () => {
+      assert.deepEqual((await db.query('select goal_id from savings_contribution_plans')).rows, []);
+      assert.deepEqual((await db.query('select goal_id from savings_contribution_plan_entries')).rows, []);
+      await assert.rejects(readContributionPlan(db, goal), /unavailable/);
+      await assert.rejects(saveContributionPlan(db, goal, 'weekly', 1200, '2024-06-01'), /unavailable/);
+    });
+
+    await asUser(db, alice, async () => {
+      await assert.rejects(db.query('select plan_id from savings_contribution_plan_entries'), /permission denied/);
+      await assert.rejects(db.query('update savings_contribution_plans set next_due_on = current_date'), /permission denied/);
+      await db.query('select delete_savings_goal($1, $2)', [goal.id, goal.revision]);
+    });
+    for (const table of ['savings_contribution_plans', 'savings_contribution_plan_entries', 'savings_goal_contributions']) {
+      assert.equal((await db.query(`select count(*)::integer as count from ${table} where goal_id = $1`, [goal.id])).rows[0].count, 0);
+    }
+  });
+});
+
+test('weekly due dates stay open while linked, and future dates and lower-assurance callers cannot record', async () => {
+  await withDatabase(async (db, households) => {
+    const household = households[alice];
+    const account = await seedSavingsAccount(db, household, alice);
+    const goal = await asUser(db, alice, async () => {
+      const created = await saveGoal(db);
+      const latest = () => db.query('select * from savings_goals where id = $1', [created.id]).then(({ rows: [goal] }) => goal);
+      await saveContributionPlan(db, created, 'weekly', 500, '9999-12-31');
+      let current = await latest();
+      const future = await readContributionPlan(db, current);
+      assert.equal(future.due_count, 0);
+      await assert.rejects(resolveContributionPlan(db, current, future, true), /next due date/);
+      await saveContributionPlan(db, current, 'weekly', 500, '2025-01-01');
+      current = await latest();
+      const open = await readContributionPlan(db, current);
+      await assign(db, current, account.id);
+      current = await latest();
+      const paused = await readContributionPlan(db, current);
+      assert.equal(paused.linked, true);
+      assert.equal(paused.due_count, open.due_count);
+      assert.equal(paused.recorded_count, 0);
+      await assert.rejects(saveContributionPlan(db, current, 'monthly', 500, '2025-01-02'), /manual tracking/);
+      await assert.rejects(resolveContributionPlan(db, current, paused, true), /manual tracking/);
+      await assert.rejects(resolveContributionPlan(db, current, paused, false), /manual tracking/);
+
+      await assign(db, current, null);
+      current = await latest();
+      const unlinked = await readContributionPlan(db, current);
+      assert.equal(unlinked.linked, false);
+      assert.equal(unlinked.next_due_on, '2025-01-01');
+      assert.equal(await resolveContributionPlan(db, current, unlinked, true), true);
+      current = await latest();
+      assert.equal((await readContributionPlan(db, current)).next_due_on, '2025-01-08');
+
+      await saveContributionPlan(db, current, null, null, null);
+      current = await latest();
+      assert.equal((await readContributionPlan(db, current)).id, null);
+      assert.equal((await readContributionPlan(db, current)).last_resolved_on, '2025-01-01');
+      assert.equal(await resolveContributionPlan(db, current, unlinked, true), true);
+      assert.equal((await latest()).saved_cents, 20500);
+      return current;
+    });
+
+    await db.query("insert into auth.mfa_factors values ($1, 'verified')", [alice]);
+    await asUser(db, alice, async () => {
+      assert.deepEqual((await db.query('select goal_id from savings_contribution_plan_entries')).rows, []);
+      await assert.rejects(readContributionPlan(db, goal), /verify your current savings workspace/i);
+      await assert.rejects(saveContributionPlan(db, goal, 'weekly', 500, '2025-02-02'), /verify your current savings workspace/i);
+    });
+  });
+});

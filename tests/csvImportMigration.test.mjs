@@ -1,0 +1,463 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import { buildImportRows, detectColumns, parseTransactionCsvFile } from '../packages/core/src/domain/csvImport.ts';
+
+const dir = new URL('../supabase/migrations/', import.meta.url);
+const overlapMigrations = [
+  '20261221026000_review_nonbank_csv_matches.sql',
+  '20261221026010_review_posted_purchase_overlaps.sql',
+  '20261221038010_review_cross_window_csv_overlaps.sql',
+];
+const id = (n) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const [owner, other, household, otherHousehold, account, privateAccount, item, parent] =
+  Array.from({ length: 8 }, (_, index) => id(index + 1));
+const date = '2026-12-20';
+const statementRow = (line, amount_cents, description, hidden = false) => ({ line, date, amount_cents, description, hidden });
+const rows = [
+  statementRow(2, -1000, 'Existing hidden'), statementRow(3, -500, 'Split child'),
+  statementRow(4, -1300, 'Pending bank charge'), statementRow(5, -1500, 'Bank statement label'),
+  statementRow(6, -700, 'Different manual charge'), statementRow(7, -800, 'Preserve hidden', true),
+];
+
+async function withDb(run, { staged = false } = {}) {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create role anon; create role authenticated; create role service_role bypassrls;
+      create schema auth;
+      grant usage on schema auth to anon, authenticated;
+      create table auth.mfa_factors (user_id uuid not null, status text not null);
+      create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
+      create table auth.users(id uuid primary key, email text, raw_user_meta_data jsonb not null default '{}'::jsonb);
+      create function auth.uid() returns uuid language sql stable as $$
+        select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+      $$;
+    `);
+    for (const file of (await readdir(dir)).filter((path) => path.endsWith('.sql')).sort()) {
+      if (staged && overlapMigrations.includes(file)) continue;
+      let sql = await readFile(new URL(file, dir), 'utf8');
+      if (file === '20260727000100_initial_schema.sql') {
+        sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
+          .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
+      }
+      await db.exec(sql);
+    }
+    await db.exec(`
+      alter table auth.users disable trigger on_auth_user_created;
+      insert into auth.users (id, email) values ('${owner}', 'owner@example.test'), ('${other}', 'other@example.test');
+      insert into public.households (id, name) values ('${household}', 'Statement'), ('${otherHousehold}', 'Other');
+      insert into public.household_members (household_id, user_id, role) values
+        ('${household}', '${owner}', 'owner'), ('${otherHousehold}', '${other}', 'owner');
+      insert into public.plaid_items (id, household_id, owner_user_id, plaid_item_id, plaid_institution_id)
+      values ('${item}', '${household}', '${owner}', 'synthetic-item', 'synthetic-bank');
+      insert into public.accounts (id, household_id, name, owner_user_id, currency, visibility, plaid_item_id, plaid_account_id) values
+        ('${account}', '${household}', 'CAD account', '${owner}', 'CAD', 'family', '${item}', 'fixture-account'),
+        ('${privateAccount}', '${otherHousehold}', 'Private account', '${other}', 'USD', 'private', null, null);
+      insert into public.transactions (id, household_id, account_id, date, amount_cents, description, currency, is_hidden, is_pending, plaid_transaction_id, parent_id) values
+        ('${id(100)}', '${household}', '${account}', '${date}', -1000, 'Existing hidden', 'CAD', true, false, null, null),
+        ('${parent}', '${household}', '${account}', '${date}', -1100, 'Split original', 'CAD', false, false, null, null),
+        ('${id(102)}', '${household}', '${account}', '${date}', -500, 'Split child', 'CAD', false, false, null, '${parent}'),
+        ('${id(103)}', '${household}', '${account}', '${date}', -1300, 'Pending bank charge', 'CAD', false, true, 'pending-id', null),
+        ('${id(104)}', '${household}', '${account}', '${date}', -1500, 'Plaid display label', 'CAD', false, false, 'posted-id', null),
+        ('${id(105)}', '${household}', '${account}', '${date}', -700, 'Different description', 'CAD', false, false, null, null),
+        ('${id(106)}', '${household}', '${account}', '${date}', -800, 'Preserve hidden', 'USD', false, false, null, null);
+    `);
+    await run(db);
+  } finally {
+    await db.close();
+  }
+}
+
+async function asOwner(db) {
+  await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub', '${owner}', false)`);
+}
+
+async function apply(db, data, approved = null, destination = account, currency = 'CAD') {
+  return (await db.query('select * from public.import_csv_transactions($1, $2, $3::jsonb, $4::integer[])',
+    [destination, currency, JSON.stringify(data), approved])).rows[0];
+}
+
+async function applyReviewed(db, data, approved = null, possible = null, overrides = null, destination = account) {
+  return (await db.query('select * from public.import_reviewed_csv_transactions($1, $2, $3::jsonb, $4::integer[], $5::integer[], $6::integer[])',
+    [destination, 'CAD', JSON.stringify(data), approved, possible, overrides])).rows[0];
+}
+
+async function applyV2(db, data, { approved = null, possible = null, overrides = null, pending = null } = {}) {
+  return (await db.query(`select * from public.import_reviewed_csv_transactions_v2(
+    $1, $2, $3::jsonb, $4::integer[], $5::integer[], $6::integer[], $7::integer[])`,
+  [account, 'CAD', JSON.stringify(data), approved, possible, overrides, pending])).rows[0];
+}
+
+test('one multi-account file can be reviewed and retried independently on each existing destination', () => withDb(async (db) => {
+  const second = id(999);
+  await db.query("insert into accounts (id,household_id,name,owner_user_id,currency) values ($1,$2,'Second',$3,'CAD')",
+    [second, household, owner]);
+  const file = parseTransactionCsvFile(`Date,Account,Description,Amount,Currency\n${date},Cash,Coffee,-5,CAD\n${date},Card,Coffee,-5,CAD\n${date},Cash,Groceries,-8.25,CAD`);
+  const mapping = detectColumns(file.grid[0]);
+  const read = (sourceAccountValue) => buildImportRows(file.grid, mapping, {
+    lines: file.lines, sourceAccountValue, requireSourceAccount: true, currency: 'CAD', amountSign: 'positive-inflow',
+  }).rows.map(({ line, date, amountCents, description }) => ({ line, date, amount_cents: amountCents, description }));
+  await asOwner(db);
+  const firstSource = read('Cash');
+  const secondSource = read('Card');
+  const firstReview = await applyReviewed(db, firstSource);
+  assert.deepEqual(firstReview.new_lines, [2, 4]);
+  assert.equal(firstReview.inserted_count, 0);
+  assert.equal((await applyReviewed(db, firstSource, firstReview.new_lines, [])).inserted_count, 2);
+  const secondReview = await applyReviewed(db, secondSource, null, null, null, second);
+  assert.deepEqual(secondReview.new_lines, [3]);
+  assert.equal((await applyReviewed(db, secondSource, secondReview.new_lines, [], [], second)).inserted_count, 1);
+  assert.deepEqual((await applyReviewed(db, firstSource)).exact_match_lines, [2, 4]);
+  assert.deepEqual((await applyReviewed(db, secondSource, null, null, null, second)).exact_match_lines, [3]);
+  const actual = (await db.query("select account_id,description from transactions where description in ('Coffee','Groceries') order by account_id,description")).rows;
+  assert.deepEqual(actual, [
+    { account_id: account, description: 'Coffee' }, { account_id: account, description: 'Groceries' },
+    { account_id: second, description: 'Coffee' },
+  ]);
+}));
+
+test('preview handles hidden, pending, splits, currency and bank rewrites without modifying the ledger', async () => {
+  await withDb(async (db) => {
+    await asOwner(db);
+    const before = (await db.query('select count(*)::int as count from public.transactions')).rows[0].count;
+    const expected = {
+      new_lines: [3, 7], exact_match_lines: [2], possible_match_lines: [5, 6], pending_match_lines: [4],
+      inserted_count: 0, preview_changed: false,
+    };
+    assert.deepEqual(await applyV2(db, rows), expected);
+    assert.equal((await db.query('select count(*)::int as count from public.transactions')).rows[0].count, before);
+    await assert.rejects(apply(db, rows, null, privateAccount, 'USD'), /destination account not found/i);
+    await assert.rejects(apply(db, rows, null, account, 'USD'), /currency changed/i);
+    assert.deepEqual(await applyV2(db, rows, { approved: [3, 7], possible: [5, 6], pending: [4] }), {
+      ...expected, inserted_count: 2,
+    });
+    const [hidden] = (await db.query("select is_hidden, needs_review, currency from public.transactions where description = 'Preserve hidden' and currency = 'CAD'")).rows;
+    assert.deepEqual(hidden, { is_hidden: true, needs_review: true, currency: 'CAD' });
+    assert.deepEqual(await applyV2(db, rows, { approved: [3, 7], possible: [5, 6], pending: [4] }), {
+      ...expected, new_lines: [], exact_match_lines: [2, 3, 7], preview_changed: true,
+    });
+    assert.deepEqual((await db.query("select plaid_transaction_id, is_pending, deleted_at from transactions where description = 'Pending bank charge'")).rows, [
+      { plaid_transaction_id: 'pending-id', is_pending: true, deleted_at: null },
+    ]);
+  });
+});
+
+test('validates the whole statement and includes matches beyond the first thousand records', async () => {
+  await withDb(async (db) => {
+    await db.exec(`insert into public.transactions (household_id, account_id, date, amount_cents, description, currency)
+      select '${household}', '${account}', '${date}', -400, 'Repeat', 'CAD' from generate_series(1, 1200)`);
+    await asOwner(db);
+    const repeats = Array.from({ length: 1201 }, (_, index) => statementRow(index + 2, -400, 'Repeat'));
+    assert.deepEqual((await apply(db, repeats)).new_lines, [1202]);
+    await assert.rejects(apply(db, [...repeats, statementRow(1203, -4.25, 'Bad last row')], [1202]), /whole-cent/i);
+    assert.equal((await db.query("select count(*)::int as count from public.transactions where description = 'Repeat'")).rows[0].count, 1200);
+    assert.equal((await apply(db, repeats, [1202])).inserted_count, 1);
+    assert.deepEqual((await apply(db, repeats)).new_lines, []);
+  });
+});
+
+test('only reviewed posted matches can be overridden and retrying cannot insert one twice', () => withDb(async (db) => {
+  await asOwner(db);
+  const expected = {
+    new_lines: [3, 7], exact_match_lines: [2], possible_match_lines: [5, 6], pending_match_lines: [4],
+    inserted_count: 0, preview_changed: false,
+  };
+  assert.deepEqual(await applyV2(db, rows), expected);
+  assert.deepEqual(await applyV2(db, rows, { approved: [3, 4, 7], possible: [5, 6], pending: [4], overrides: [4] }),
+    { ...expected, preview_changed: true });
+  assert.deepEqual(await applyV2(db, rows, { approved: [3, 7], possible: [5, 6] }),
+    { ...expected, preview_changed: true });
+  assert.deepEqual(await applyV2(db, rows, { approved: [3, 5, 6, 7], pending: [4], overrides: [5, 6] }),
+    { ...expected, preview_changed: true });
+  const approval = { approved: [3, 5, 6, 7], possible: [5, 6], pending: [4], overrides: [5, 6] };
+  assert.deepEqual(await applyV2(db, rows, approval), { ...expected, inserted_count: 4 });
+  assert.deepEqual(await applyV2(db, rows, approval), {
+    new_lines: [], exact_match_lines: [2, 3, 5, 6, 7], possible_match_lines: [], pending_match_lines: [4],
+    inserted_count: 0, preview_changed: true,
+  });
+  assert.equal((await db.query("select count(*)::int as count from public.transactions where description = 'Bank statement label'")).rows[0].count, 1);
+}));
+
+test('legacy clients cannot bypass a hold, and a reviewed client can still import unrelated rows', () => withDb(async (db) => {
+  await asOwner(db);
+  await assert.rejects(apply(db, rows), /wait for pending bank activity/i);
+  await assert.rejects(apply(db, rows, [3, 4, 6, 7]), /wait for pending bank activity/i);
+  const preview = await applyReviewed(db, rows);
+  assert.deepEqual(preview, {
+    new_lines: [3, 7], exact_match_lines: [2], possible_match_lines: [4, 5, 6], inserted_count: 0, preview_changed: false,
+  });
+  await assert.rejects(applyReviewed(db, rows, [3, 4, 7], [4, 5, 6], [4]), /wait for pending bank activity/i);
+  assert.deepEqual(await applyReviewed(db, rows, [3, 7]), { ...preview, preview_changed: true });
+  assert.deepEqual(await applyReviewed(db, rows, [3, 4, 7], [5, 6]), { ...preview, preview_changed: true });
+  assert.deepEqual(await applyReviewed(db, rows, [3, 5, 6, 7], [4, 5, 6], [5, 6]), { ...preview, inserted_count: 4 });
+}));
+
+test('a possible match changing to an exact match invalidates the review before any other row posts', () => withDb(async (db) => {
+  await asOwner(db);
+  const preview = await applyV2(db, rows);
+  await db.exec(`insert into public.transactions (household_id, account_id, date, amount_cents, description, currency)
+    values ('${household}', '${account}', '${date}', -1500, 'Bank statement label', 'CAD')`);
+  assert.deepEqual(await applyV2(db, rows, {
+    approved: preview.new_lines, possible: preview.possible_match_lines, pending: preview.pending_match_lines,
+  }), {
+    new_lines: [3, 7], exact_match_lines: [2, 5], possible_match_lines: [6], pending_match_lines: [4],
+    inserted_count: 0, preview_changed: true,
+  });
+  assert.equal((await db.query("select count(*)::int as count from public.transactions where description = 'Different manual charge'")).rows[0].count, 0);
+}));
+
+test('pending candidates are scoped to account, currency and active bank roots, and all strongest ties are deferred', () => withDb(async (db) => {
+  await db.exec(`
+    update transactions set authorized_date = '${date}' where id = '${id(103)}';
+    insert into accounts (id, household_id, name, owner_user_id, currency)
+    values ('${id(998)}', '${household}', 'Other CAD account', '${owner}', 'CAD');
+    insert into transactions (household_id, account_id, date, amount_cents, description, currency, is_pending, plaid_transaction_id, parent_id, deleted_at) values
+      ('${household}', '${account}', '${date}', -1300, 'Another bank label', 'CAD', false, 'posted-same-value', null, null),
+      ('${household}', '${account}', '${date}', -1300, 'Pending bank charge', 'CAD', false, 'posted-same-label', null, null),
+      ('${household}', '${account}', '${date}', -2000, 'Authorized charge', 'CAD', true, 'authorized-id', null, null),
+      ('${household}', '${account}', '${date}', -1, 'Same amount in USD', 'USD', true, 'currency-id', null, null),
+      ('${household}', '${id(998)}', '${date}', -2, 'Hold in another account', 'CAD', true, 'other-account-id', null, null),
+      ('${household}', '${account}', '${date}', -3, 'Manually marked pending', 'CAD', true, null, null, null),
+      ('${household}', '${account}', '${date}', -4, 'Pending child', 'CAD', true, null, '${parent}', null),
+      ('${household}', '${account}', '${date}', -5, 'Removed hold', 'CAD', true, 'removed-id', null, now());
+    update transactions set authorized_date = '2026-12-18' where plaid_transaction_id = 'authorized-id';
+  `);
+  await asOwner(db);
+  const candidates = [
+    statementRow(2, -1300, 'Pending bank charge'),
+    statementRow(3, -1300, 'Pending bank charge'),
+    statementRow(4, -1300, 'Pending bank charge'),
+    statementRow(5, -1300, 'Unrelated merchant'),
+    { ...statementRow(6, -1300, 'Pending bank charge'), date: '2026-12-22' },
+    { ...statementRow(7, -2200, 'Authorized charge'), date: '2026-12-18' },
+    { ...statementRow(8, -1300, 'Pending bank charge'), date: '2026-12-28' },
+    ...[-1, -2, -3, -4, -5].map((cents, index) => statementRow(9 + index, cents, 'Separate entry')),
+  ];
+  assert.deepEqual(await applyV2(db, candidates), {
+    new_lines: [8, 9, 10, 11, 12, 13], exact_match_lines: [2], possible_match_lines: [5],
+    pending_match_lines: [3, 4, 6, 7], inserted_count: 0, preview_changed: false,
+  });
+}));
+
+test('the removal wait expires on server time and only applies to bank-removed holds on linked accounts', () => withDb(async (db) => {
+  await db.exec(`
+    insert into transactions (household_id, account_id, date, amount_cents, description, currency, is_pending,
+      plaid_transaction_id, deleted_at, plaid_pending_removed_at)
+    values
+      ('${household}', '${account}', '${date}', -100, 'Recently removed', 'CAD', true,
+        'recent-removal', now() - interval '1 day', now() - interval '1 day'),
+      ('${household}', '${account}', '${date}', -200, 'Expired removal', 'CAD', true,
+        'expired-removal', now() - interval '8 days', now() - interval '8 days'),
+      ('${household}', '${account}', '${date}', -300, 'User deleted', 'CAD', true,
+        'user-deleted', now(), null),
+      ('${household}', '${account}', '${date}', -400, 'Different deletion', 'CAD', true,
+        'different-deletion', now(), now() - interval '1 day');
+  `);
+  const statement = [
+    statementRow(2, -100, 'Recently removed'), statementRow(3, -200, 'Expired removal'),
+    statementRow(4, -300, 'User deleted'), statementRow(5, -400, 'Different deletion'),
+    statementRow(6, -1300, 'Pending bank charge'),
+  ];
+  const { rows: [{ deadline }] } = await db.query(`
+    select plaid_pending_removed_at + interval '168 hours' as deadline
+    from transactions where plaid_transaction_id = 'recent-removal'
+  `);
+  await asOwner(db);
+  const latest = await db.query(`
+    select * from import_reviewed_csv_transactions_v3($1, 'CAD', $2::jsonb)
+  `, [account, JSON.stringify(statement)]);
+  const preview = latest.rows[0];
+  assert.deepEqual(preview.pending_match_lines, [2, 6]);
+  assert.deepEqual(Object.keys(preview.pending_match_deadlines), ['2']);
+  assert.equal(Date.parse(preview.pending_match_deadlines[2]), +deadline);
+  assert.deepEqual(preview.new_lines, [3, 4, 5]);
+  await assert.rejects(apply(db, statement, [2, 3, 4, 5, 6]), /wait for pending bank activity/i);
+  assert.deepEqual((await applyReviewed(db, statement)).possible_match_lines, [2, 6]);
+  await assert.rejects(applyReviewed(db, statement, [2, 3, 4, 5], [2, 6], [2]), /wait for pending bank activity/i);
+  assert.equal((await applyV2(db, statement, { approved: [3, 4, 5], possible: [], pending: [2, 6] })).inserted_count, 3);
+
+  await db.exec(`reset role; update accounts set is_manual = true, plaid_item_id = null, plaid_account_id = null
+    where id = '${account}'`);
+  await asOwner(db);
+  assert.deepEqual(await applyV2(db, statement, { approved: [], possible: [], pending: [2, 6] }), {
+    new_lines: [2, 6], exact_match_lines: [3, 4, 5], possible_match_lines: [], pending_match_lines: [],
+    inserted_count: 0, preview_changed: true,
+  });
+  assert.equal((await apply(db, statement, [2, 6])).inserted_count, 2);
+  assert.deepEqual((await db.query(`
+    select plaid_transaction_id, deleted_at is null as active, is_pending from transactions
+    where plaid_transaction_id in ('pending-id', 'recent-removal') order by plaid_transaction_id
+  `)).rows, [
+    { plaid_transaction_id: 'pending-id', active: true, is_pending: true },
+    { plaid_transaction_id: 'recent-removal', active: false, is_pending: true },
+  ]);
+}));
+
+test('the reviewed import still requires financial MFA for an enrolled account owner', async () => {
+  await withDb(async (db) => {
+    await db.exec(`insert into auth.mfa_factors (user_id, status) values ('${owner}', 'verified')`);
+    await asOwner(db);
+    await assert.rejects(applyReviewed(db, rows), /destination account not found/i);
+  });
+});
+
+test('a renamed merchant with its original statement text remains an exact match in the destination', () => withDb(async (db) => {
+  const file = parseTransactionCsvFile(`Date,Merchant,Category,Account,Original Statement,Amount,Currency\n${date},Renamed merchant,Shopping,CAD account,Existing hidden,-10.00,CAD`);
+  const { rows: parsed } = buildImportRows(file.grid, detectColumns(file.grid[0]), { currency: 'CAD', amountSign: 'positive-inflow' });
+  assert.equal(parsed.length, 1);
+  const payload = parsed.map(({ line, date: postedDate, amountCents, description, originalDescription }) => ({
+    line, date: postedDate, amount_cents: amountCents, description, original_description: originalDescription,
+  }));
+  await asOwner(db);
+  const review = await applyReviewed(db, payload);
+  assert.deepEqual(review.exact_match_lines, [2]);
+  assert.deepEqual(review.new_lines, []);
+  assert.equal(review.inserted_count, 0);
+  assert.deepEqual((await applyReviewed(db, payload.map(({ original_description, ...row }) => row))).possible_match_lines, [2]);
+}));
+
+const overlapRange = ['2026-12-18', '2026-12-21'];
+async function readOverlaps(db, target = account) {
+  return (await db.query('select * from public.read_csv_purchase_overlaps($1, $2, $3)', [target, ...overlapRange])).rows;
+}
+
+async function hideOverlap(db, keep, extra, target = account) {
+  return (await db.query('select public.hide_reviewed_csv_purchase_overlap($1, $2, $3, $4, $5, $6, $7) as undo',
+    [target, ...overlapRange, keep.id, keep.updated_at, extra.id, extra.updated_at])).rows[0].undo;
+}
+
+test('upgrading a populated account can review an expired-hold import after a later bank sync', () => withDb(async (db) => {
+  await db.exec(`
+    insert into profiles (id, household_id) values ('${owner}', '${household}');
+    insert into transactions (id, household_id, account_id, date, authorized_date, amount_cents, description, currency,
+      is_pending, plaid_transaction_id, deleted_at, plaid_pending_removed_at)
+    values ('${id(510)}', '${household}', '${account}', '${date}', '${date}', -4700, 'Hardware store', 'CAD',
+      true, 'late-hold', now() - interval '8 days', now() - interval '8 days');
+  `);
+  await asOwner(db);
+  const file = [{ ...statementRow(2, -4700, 'Hardware store') }];
+  assert.deepEqual((await applyV2(db, file)).new_lines, [2]);
+  assert.equal((await applyV2(db, file, { approved: [2], possible: [], pending: [] })).inserted_count, 1);
+  await db.exec('reset role');
+  await db.exec(`
+    update transactions set notes = 'Keep this note', description = 'Project supplies'
+      where original_description = 'Hardware store' and plaid_transaction_id is null;
+    insert into tags (id, household_id, name) values ('${id(511)}', '${household}', 'Retain me');
+    insert into transaction_tags (household_id, transaction_id, tag_id)
+      select '${household}', id, '${id(511)}' from transactions
+      where original_description = 'Hardware store' and plaid_transaction_id is null;
+  `);
+  for (const file of overlapMigrations) await db.exec(await readFile(new URL(file, dir), 'utf8'));
+
+  await db.query('select * from public.apply_plaid_transaction_sync($1, $2, $3, $4, $5, $6, $7, $8)',
+    [item, household, null, 'late-posting-cursor', new Date().toISOString(), '[]', JSON.stringify([{
+      operation: 'added', plaid_transaction_id: 'late-posting', pending_transaction_id: 'late-hold',
+      plaid_account_id: 'fixture-account', date: '2026-12-29', authorized_date: date, amount_cents: -4700,
+      currency: 'CAD', original_description: 'HARDWARE   STORE', merchant_name: 'Bank merchant', is_pending: false,
+    }]), []]);
+  await asOwner(db);
+  const [pair] = await readOverlaps(db);
+  assert.equal(pair.evidence, 'authorization-date');
+  const [extra, keep] = pair.entries;
+  assert.deepEqual([extra.description, extra.source, extra.has_note, extra.tag_count, keep.source],
+    ['Project supplies', 'other', true, 1, 'bank']);
+  await assert.rejects(hideOverlap(db, extra, keep), /reviewable pair/);
+
+  // Editing the row that would remain visible also invalidates the decision.
+  await db.query("update transactions set notes = 'Bank entry note' where id = $1", [keep.id]);
+  await assert.rejects(hideOverlap(db, keep, extra), /entries changed/);
+  const [{ entries: [freshExtra, freshKeep] }] = await readOverlaps(db);
+  const undo = await hideOverlap(db, freshKeep, freshExtra);
+  assert.match(undo, /^[a-f\d-]{36}$/);
+  assert.deepEqual(await readOverlaps(db), []);
+  await assert.rejects(hideOverlap(db, freshKeep, freshExtra), /entries changed/);
+  const { rows: entries } = await db.query(`
+    select description, notes, plaid_transaction_id, is_hidden, deleted_at
+    from transactions where id in ($1, $2) order by date`, [extra.id, keep.id]);
+  assert.deepEqual(entries, [
+    { description: 'Project supplies', notes: 'Keep this note', plaid_transaction_id: null, is_hidden: true, deleted_at: null },
+    { description: freshKeep.description, notes: 'Bank entry note', plaid_transaction_id: 'late-posting', is_hidden: false, deleted_at: null },
+  ]);
+  assert.equal((await db.query('select count(*)::int as count from transaction_tags where transaction_id = $1', [extra.id])).rows[0].count, 1);
+  assert.deepEqual((await applyV2(db, file)).exact_match_lines, [2]);
+  await db.query('select public.undo_ledger_bulk_change($1)', [undo]);
+  assert.equal((await readOverlaps(db)).length, 1);
+}, { staged: true }));
+
+test('overlap review handles manual and older statement rows and rejects repeats and other readers', () => withDb(async (db) => {
+  await db.exec(`
+    insert into profiles (id, household_id) values ('${owner}', '${household}'), ('${other}', '${household}');
+    insert into household_members (household_id, user_id, role) values ('${household}', '${other}', 'member');
+    insert into transactions (id, household_id, account_id, date, amount_cents, description, currency, plaid_transaction_id)
+      values
+        ('${id(521)}', '${household}', '${account}', '${date}', -5100, 'Book shop', 'CAD', null),
+        ('${id(522)}', '${household}', '${account}', '${date}', -5100, 'Book shop', 'CAD', null),
+        ('${id(523)}', '${household}', '${account}', '${date}', -5200, 'Cafe repeated', 'CAD', null),
+        ('${id(524)}', '${household}', '${account}', '${date}', -5200, 'Cafe repeated', 'CAD', null),
+        ('${id(525)}', '${household}', '${account}', '2026-12-22', -5200, 'Cafe repeated', 'CAD', 'third-coffee'),
+        ('${id(526)}', '${household}', '${account}', '${date}', -5300, 'Card payment', 'CAD', null),
+        ('${id(527)}', '${household}', '${account}', '${date}', -5300, 'Card payment', 'CAD', 'generic-bank'),
+        ('${id(528)}', '${household}', '${account}', '${date}', -5400, 'Two bank debits', 'CAD', 'first-bank'),
+        ('${id(529)}', '${household}', '${account}', '${date}', -5400, 'Two bank debits', 'CAD', 'second-bank');
+    insert into manual_transaction_requests (user_id, household_id, request_id, payload_hash, transaction_id)
+      values ('${owner}', '${household}', 'test-manual-record', ''::bytea, '${id(521)}');
+  `);
+  await asOwner(db);
+  const pairs = await readOverlaps(db);
+  assert.equal(pairs.length, 1);
+  const { evidence, entries: [manual, statement] } = pairs[0];
+  assert.equal(evidence, 'same-date');
+  assert.deepEqual([manual.source, statement.source], ['manual', 'other']);
+  await assert.rejects(readOverlaps(db, privateAccount), /account is unavailable/);
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [other]);
+  await assert.rejects(readOverlaps(db), /account is unavailable/);
+  await assert.rejects(hideOverlap(db, manual, statement), /account is unavailable/);
+
+  await asOwner(db);
+  await db.exec(`insert into transactions (household_id, account_id, date, amount_cents, description, currency)
+    values ('${household}', '${account}', '${date}', -5100, 'Book shop', 'CAD')`);
+  await assert.rejects(hideOverlap(db, manual, statement), /entries changed/);
+  assert.deepEqual(await readOverlaps(db), []);
+  await db.exec('reset role');
+  await db.exec(`insert into auth.mfa_factors (user_id, status) values ('${owner}', 'verified')`);
+  await asOwner(db);
+  await assert.rejects(readOverlaps(db), /account is unavailable/);
+  await assert.rejects(hideOverlap(db, manual, statement), /verify your authenticator/i);
+}));
+
+test('a posting-date review finds earlier authorizations and rejects a competing purchase across the window', () => withDb(async (db) => {
+  const extra = id(541);
+  const bank = id(542);
+  await db.exec(`
+    insert into profiles (id, household_id) values ('${owner}', '${household}');
+    insert into transactions (id, household_id, account_id, date, authorized_date, amount_cents, description, currency, plaid_transaction_id)
+    values ('${extra}', '${household}', '${account}', '2026-12-03', null, -4800, 'Camera repair', 'CAD', null),
+      ('${bank}', '${household}', '${account}', '${date}', '2026-12-03', -4800, 'Camera repair', 'CAD', 'late-camera-repair');
+  `);
+  await asOwner(db);
+  const pairs = await readOverlaps(db);
+  assert.equal(pairs.length, 1);
+  assert.equal(pairs[0].evidence, 'authorization-date');
+  const [keep, supplemental] = [pairs[0].entries[1], pairs[0].entries[0]];
+  assert.deepEqual([keep.id, supplemental.id], [bank, extra]);
+
+  const undo = await hideOverlap(db, keep, supplemental);
+  assert.deepEqual(await readOverlaps(db), []);
+  const undoOverlap = async () => (await db.query('select public.undo_ledger_bulk_change($1) as result', [undo])).rows[0].result;
+  const undone = await undoOverlap();
+  assert.deepEqual(undone.changed.map(({ id }) => id), [extra]);
+  assert.deepEqual(await undoOverlap(), undone);
+  const [restored] = await readOverlaps(db);
+  await db.exec(`insert into transactions (household_id, account_id, date, amount_cents, description, currency)
+    values ('${household}', '${account}', '${date}', -4800, 'Camera repair', 'CAD')`);
+  assert.deepEqual(await readOverlaps(db), []);
+  await assert.rejects(hideOverlap(db, restored.entries[1], restored.entries[0]), /no longer form a reviewable pair/);
+
+  await db.exec(`insert into transactions (household_id, account_id, date, amount_cents, description, currency, plaid_transaction_id)
+    values ('${household}', '${account}', '2026-12-21', -4900, 'Shoe repair', 'CAD', null),
+      ('${household}', '${account}', '2026-12-28', -4900, 'Shoe repair', 'CAD', 'late-shoe-repair'),
+      ('${household}', '${account}', '2027-01-03', -4900, 'Shoe repair', 'CAD', null)`);
+  assert.deepEqual(await readOverlaps(db), [], 'an out-of-range competitor can still make an in-range pair ambiguous');
+}));

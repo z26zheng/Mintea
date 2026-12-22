@@ -35,7 +35,11 @@ async function applyMigrations(db) {
   await db.exec(`
     create role anon;
     create role authenticated;
+    create role service_role bypassrls;
     create schema auth;
+    grant usage on schema auth to anon, authenticated;
+    create table auth.mfa_factors (user_id uuid not null, status text not null);
+    create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
     create table auth.users (
       id uuid primary key,
       email text,
@@ -321,8 +325,126 @@ async function seedMergeScenario(db) {
       '${ids.sourceSameAccountTransfer}',
       '${ids.destinationSameAccountTransfer}'
     );
+
+    update transactions set plaid_transaction_id = 'merge-fixture-' || id::text
+      where parent_id is null and account_id in ('${ids.source}', '${ids.destination}');
   `);
 }
+
+async function reviewMerge(db) {
+  return (await db.query('select review_duplicate_account_merge($1,$2) as review', [ids.source, ids.destination])).rows[0].review;
+}
+
+test('a reviewed merge preserves source-only balance denominations without certifying overlapping or unknown rows', async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query(`insert into plaid_item_secrets (item_id, access_token) values ($1, 'synthetic')`, [ids.itemA]);
+    await db.query(`update account_balances set balance_currency = 'USD' where account_id = $1`, [ids.source]);
+    await db.query(`insert into account_balances (household_id, account_id, date, balance_cents, balance_currency)
+      values ($1, $2, '2026-07-03', 100100, 'USD'), ($1, $2, '2026-07-04', 100200, null)`, [ids.household, ids.source]);
+    const earlier = await reviewMerge(db);
+    await db.query(`update account_balances set balance_currency = 'CAD' where account_id = $1 and date = '2026-07-03'`, [ids.source]);
+    await db.exec('set role authenticated');
+    const merge = (review) => db.query('select * from merge_duplicate_accounts($1,$2,$3,$4)',
+      [ids.source, ids.destination, JSON.stringify(review), ids.itemA]);
+    await assert.rejects(merge(earlier), { code: '40001' });
+    await assert.rejects(db.query('select * from move_verified_duplicate_data_base($1,$2)', [ids.source, ids.destination]), /permission denied/);
+    await assert.rejects(db.query('select * from move_verified_duplicate_data($1,$2)', [ids.source, ids.destination]), /permission denied/);
+    const review = await reviewMerge(db);
+    assert.equal(review.balance_dates_to_copy, 3);
+    const { rows: [result] } = await merge(review);
+    assert.equal(result.balance_dates_to_copy, review.balance_dates_to_copy);
+    await db.exec('reset role');
+
+    const history = async (owner) => (await db.query(`select date::text, balance_cents, balance_currency
+      from account_balances where account_id = $1 order by date`, [owner])).rows;
+    assert.deepEqual(await history(ids.destination), [
+      { date: '2026-07-01', balance_cents: 90000, balance_currency: 'USD' },
+      { date: '2026-07-02', balance_cents: 100000, balance_currency: null },
+      { date: '2026-07-03', balance_cents: 100100, balance_currency: 'CAD' },
+      { date: '2026-07-04', balance_cents: 100200, balance_currency: null },
+    ]);
+    assert.equal((await history(ids.source))[1].balance_currency, 'USD');
+  } finally {
+    await db.close();
+  }
+});
+
+test('merge history records current evidence only for the owner who performed the merge', async () => {
+  const db = new PGlite();
+  const member = '00000000-0000-4000-8000-000000000071';
+  const anotherHousehold = '00000000-0000-4000-8000-000000000072';
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query('insert into auth.users (id, email) values ($1,$2)', [member, 'merge-history-member@example.test']);
+    await db.query('insert into households (id,name) values ($1,\'Other household\')', [anotherHousehold]);
+    await db.query('insert into household_members (household_id,user_id,role) values ($1,$2,\'member\'),($3,$2,\'owner\')',
+      [ids.household, member, anotherHousehold]);
+    await db.query('insert into profiles (id, household_id) values ($1,$3),($2,$3)', [ids.user, member, ids.household]);
+    await db.exec(`create or replace function auth.uid() returns uuid language sql stable as
+      $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$`);
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [ids.user]);
+    await db.query('update accounts set plaid_item_id = $1 where id = $2', [ids.itemA, ids.savings]);
+    await db.query('update accounts set visibility = \'family\' where id in ($1,$2)', [ids.source, ids.destination]);
+    const [manualA, manualB] = (await db.query(`insert into accounts (household_id, owner_user_id, name, type, currency, is_manual, mask)
+      values ($1,$2,'Two manual accounts','depository','USD',true,'1234'), ($1,$2,'Two manual accounts','depository','USD',true,'1234')
+      returning id`, [ids.household, ids.user])).rows;
+    const history = async (householdId = ids.household, at = null, id = null) =>
+      (await db.query('select * from read_owned_merge_history($1,$2,$3)', [householdId, at, id])).rows;
+    await db.exec('set role authenticated');
+    assert.deepEqual(await history(), []);
+    await assert.rejects(db.query('select review_duplicate_account_merge($1,$2)', [manualA.id, manualB.id]),
+      /need separate bank connections/);
+    const preview = await reviewMerge(db);
+    await db.query('select * from merge_duplicate_accounts($1,$2,$3)', [ids.source, ids.destination, JSON.stringify(preview)]);
+    const [original] = await history();
+    assert.deepEqual({ ...original, merged_at: Boolean(original.merged_at) }, {
+      source_id: ids.source, source_name: 'Checking A', currency: 'USD', merged_at: true,
+      retained_archived_entries: 1, retained_balance_dates: 2,
+      kept_account_id: ids.destination, kept_account_name: 'Checking B', kept_account_status: 'active',
+    });
+    await assert.rejects(history(anotherHousehold), { code: '42501' });
+    assert.deepEqual(await history(ids.household, original.merged_at, original.source_id), []);
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [member]);
+    assert.deepEqual(await history(), [], 'Family visibility does not disclose the archived account history');
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [ids.user]);
+    await db.exec('reset role');
+    await db.query(`insert into accounts (household_id, owner_user_id, name, type, currency, deleted_at, merged_at,
+      merged_into_account_id, merged_by_user_id, is_hidden, include_in_net_worth)
+      select $1, $2, 'Older merge ' || number, 'depository', 'USD', timestamp '2000-01-01', timestamp '2000-01-01',
+        $3, $2, true, false from generate_series(1,21) number`, [ids.household, ids.user, ids.destination]);
+    const firstPage = await history();
+    assert.equal(firstPage.length, 21);
+    const cursor = firstPage[19];
+    const secondPage = await history(ids.household, cursor.merged_at, cursor.source_id);
+    assert.equal(secondPage.length, 2);
+    assert.equal(new Set([...firstPage.slice(0, 20), ...secondPage].map(({ source_id }) => source_id)).size, 22);
+    await db.query('update accounts set is_hidden = true where id = $1', [ids.destination]);
+    assert.equal((await history())[0].kept_account_status, 'hidden');
+    assert.equal((await history())[0].kept_account_id, ids.destination);
+    await db.query('update accounts set deleted_at = now() where id = $1', [ids.destination]);
+    assert.equal((await history())[0].kept_account_status, 'archived');
+    assert.equal((await history())[0].kept_account_id, null);
+    // Reproduce the retained ownership state written by trusted account maintenance.
+    await db.query("select set_config('request.jwt.claim.sub', '', false)");
+    await db.query(`update accounts set owner_user_id = $1, is_manual = true, plaid_item_id = null, plaid_account_id = null
+      where id = $2`, [member, ids.destination]);
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [ids.user]);
+    const [afterOwnershipChange] = await history();
+    assert.deepEqual([afterOwnershipChange.kept_account_status, afterOwnershipChange.kept_account_name, afterOwnershipChange.kept_account_id],
+      ['unavailable', null, null]);
+    await db.query("insert into auth.mfa_factors (user_id,status) values ($1,'verified')", [ids.user]);
+    await db.exec('set role authenticated');
+    await assert.rejects(history(), { code: '42501' }, 'the history requires the existing financial MFA gate');
+    await db.exec('set role anon');
+    await assert.rejects(history(), /permission denied/);
+  } finally {
+    await db.close();
+  }
+});
 
 test('data-trust migration executes and preserves merge invariants', async () => {
   const db = new PGlite();
@@ -332,12 +454,7 @@ test('data-trust migration executes and preserves merge invariants', async () =>
     await applyMigrations(db);
     await seedMergeScenario(db);
 
-    const preview = (
-      await db.query(`
-        select *
-        from account_merge_preview('${ids.source}', '${ids.destination}')
-      `)
-    ).rows[0];
+    const preview = await reviewMerge(db);
 
     assert.deepEqual(
       {
@@ -356,10 +473,27 @@ test('data-trust migration executes and preserves merge invariants', async () =>
       },
     );
 
-    await db.query(`
-      select *
-      from merge_duplicate_accounts('${ids.source}', '${ids.destination}')
+    await db.exec(`
+      insert into plaid_item_secrets (item_id, access_token) values ('${ids.itemA}', 'synthetic');
+      insert into transaction_receipts (transaction_id, household_id,owner_user_id,content_type,size_bytes,state)
+      values ('${ids.sourceOverlapA}', '${ids.household}', '${ids.user}', 'image/jpeg',100,'available');
+      set role authenticated;
     `);
+    await assert.rejects(db.query('select * from merge_duplicate_accounts($1,$2)', [ids.source,ids.destination]), /Preview the merge again/);
+    await assert.rejects(db.query('select * from move_verified_duplicate_data($1,$2)', [ids.source,ids.destination]), /permission denied/);
+    await assert.rejects(db.query('select * from merge_duplicate_accounts($1,$2,$3,$4)',
+      [ids.source,ids.destination,JSON.stringify(preview),ids.itemA]), /Preview the merge again/);
+    const fresh = await reviewMerge(db);
+    assert.equal(fresh.overlapping_transaction_count, preview.overlapping_transaction_count);
+    assert.equal(fresh.receipts_to_move, 1);
+    await db.query('select * from merge_duplicate_accounts($1,$2,$3,$4)',
+      [ids.source,ids.destination,JSON.stringify(fresh),ids.itemA]);
+    assert.deepEqual((await db.query('select item_id from pending_merge_disconnects()')).rows, [{ item_id: ids.itemA }]);
+    await db.exec('reset role');
+    assert.equal((await db.query('select transaction_id from transaction_receipts')).rows[0].transaction_id, ids.destinationOverlap);
+    assert.equal((await db.query('select mode from plaid_disconnect_receipts')).rows[0].mode, 'remove');
+    await assert.rejects(db.query(`insert into accounts(household_id,owner_user_id,plaid_item_id,name,type,is_asset)
+      values ($1,$2,$3,'Late account','depository',true)`,[ids.household,ids.user,ids.itemA]),/disconnecting/);
 
     const sourceAccount = (
       await db.query(`
@@ -489,6 +623,269 @@ test('data-trust migration executes and preserves merge invariants', async () =>
       balanceDates.rows.map((row) => row.day),
       ['2026-07-01', '2026-07-02'],
     );
+  } finally {
+    await db.close();
+  }
+});
+
+test('merge preserves manual activity and text distinctions and rejects an unchanged-count stale review', async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query('update accounts set plaid_item_id = $1 where id = $2', [ids.itemA, ids.savings]);
+    await db.query('update transactions set plaid_transaction_id = null where id in ($1,$2)', [ids.sourceOverlapA, ids.sourceOverlapB]);
+    await db.query(`insert into transactions (household_id, account_id, date, amount_cents, description, original_description, plaid_transaction_id)
+      values ($1,$2,'2026-07-02',-1645,'CA-FÉ','CA-FÉ','different-bank-text-1'),
+        ($1,$3,'2026-07-02',-1645,'CAFÉ','CAFÉ','different-bank-text-2')`, [ids.household, ids.source, ids.destination]);
+    const first = await reviewMerge(db);
+    assert.equal(first.overlapping_transaction_count, 0);
+    assert.equal(first.transaction_count_to_move, 5);
+    await db.query("update transactions set notes = 'Edited after review' where id = $1", [ids.sourceOverlapA]);
+    const updated = await reviewMerge(db);
+    assert.equal(updated.transaction_count_to_move, first.transaction_count_to_move);
+    assert.notEqual(updated.revision, first.revision);
+    const merge = (review) => db.query('select * from merge_duplicate_accounts($1,$2,$3)', [ids.source, ids.destination, JSON.stringify(review)]);
+    await assert.rejects(merge(first), /Preview the merge again/);
+    await merge(updated);
+    const rows = await db.query('select id, account_id, deleted_at from transactions where id in ($1,$2,$3) order by id',
+      [ids.sourceOverlapA, ids.sourceOverlapB, ids.destinationOverlap]);
+    assert.equal(rows.rows.length, 3);
+    assert.ok(rows.rows.every(({ account_id, deleted_at }) => account_id === ids.destination && deleted_at === null));
+    assert.equal((await db.query("select count(*)::int as count from transactions where plaid_transaction_id like 'different-bank-text-%' and deleted_at is null")).rows[0].count, 2);
+  } finally {
+    await db.close();
+  }
+});
+
+test('merge blocks unmatched pending entries and reconciles a matching hold through the kept connection', async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query('update accounts set plaid_item_id = $1 where id = $2', [ids.itemA, ids.savings]);
+    const addHold = (account, providerId) => db.query(`insert into transactions
+      (household_id, account_id, date, amount_cents, description, original_description, plaid_transaction_id, is_pending)
+      values ($1,$2,'2026-07-02',-3478,'Gas hold','GAS STATION AUTH',$3,true)`, [ids.household, account, providerId]);
+    const old = await reviewMerge(db);
+    await addHold(ids.source, 'old-pending');
+    await assert.rejects(reviewMerge(db), /pending activity/);
+    await assert.rejects(db.query('select * from merge_duplicate_accounts($1,$2,$3)',
+      [ids.source, ids.destination, JSON.stringify(old)]), /pending activity/);
+    await addHold(ids.destination, 'kept-pending');
+    const preview = await reviewMerge(db);
+    assert.equal(preview.overlapping_transaction_count, 2);
+    await db.query('select * from merge_duplicate_accounts($1,$2,$3)', [ids.source, ids.destination, JSON.stringify(preview)]);
+    const [kept] = (await db.query(`select id, plaid_transaction_id, account_id from transactions
+      where is_pending and deleted_at is null`)).rows;
+    assert.equal(kept.plaid_transaction_id, 'kept-pending');
+    assert.equal(kept.account_id, ids.destination);
+    const charge = (plaid_account_id, plaid_transaction_id, pending_transaction_id) => ({
+      operation: 'added', plaid_account_id, plaid_transaction_id, pending_transaction_id,
+      date: '2026-07-02', amount_cents: -3478, currency: 'USD', is_pending: false, original_description: 'GAS STATION AUTH',
+    });
+    for (const [itemId, payload] of [[ids.itemA, charge('account-a', 'old-posted', 'old-pending')],
+      [ids.itemB, charge('account-b', 'kept-posted', 'kept-pending')]]) {
+      await db.query("select * from apply_plaid_transaction_sync($1,$2,null,'after-merge',now(),'[]',$3,'{}')",
+        [itemId, ids.household, JSON.stringify([payload])]);
+    }
+    assert.deepEqual((await db.query("select id, plaid_transaction_id from transactions where plaid_transaction_id in ('old-posted','kept-posted')")).rows,
+      [{ id: kept.id, plaid_transaction_id: 'kept-posted' }]);
+  } finally {
+    await db.close();
+  }
+});
+
+test('a source-account bank correction and its recoverable archived allocations block merge', async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query('insert into profiles (id, household_id) values ($1, $2)', [ids.user, ids.household]);
+    await db.query('update accounts set plaid_item_id = $1 where id = $2', [ids.itemA, ids.savings]);
+    await db.query('update transactions set amount_cents = -1500 where id = $1', [ids.sourceSplit]);
+    await db.query(`insert into transactions (household_id, account_id, parent_id, date, amount_cents, currency, description)
+      values ($1, $2, $3, '2026-07-02', -1000, 'USD', 'Produce')`, [ids.household, ids.source, ids.sourceUnique]);
+    const initial = await reviewMerge(db);
+    const change = (currency) => ({
+      operation: 'modified', plaid_account_id: 'account-a', plaid_transaction_id: 'merge-fixture-' + ids.sourceUnique,
+      amount_cents: -2500, currency, date: '2026-07-02', is_pending: false, original_description: 'GROCERY MART',
+    });
+    const sync = async (start, next, currency) => (await db.query(
+      "select * from apply_reviewed_plaid_transaction_sync($1,$2,$3,$4,now(),'[]',$5,'{}')",
+      [ids.itemA, ids.household, start, next, JSON.stringify([change(currency)])])).rows[0];
+    const merge = async () => db.query('select * from merge_duplicate_accounts($1,$2,$3)', [ids.source, ids.destination, JSON.stringify(initial)]);
+    const reviews = async () => (await db.query('select * from public.read_plaid_activity_reviews()')).rows;
+
+    assert.equal((await sync(null, 'corrected', 'CAD')).review_required, true);
+    await assert.rejects(reviewMerge(db), /bank correction|bank activity review/i);
+    await assert.rejects(merge(), /bank correction|bank activity review/i);
+    const { rows: [reverse] } = await db.query('select review_duplicate_account_merge($1,$2) as review', [ids.destination, ids.source]);
+    assert.ok(reverse.review.revision, 'the account with the open correction can still be kept');
+    const [pending] = await reviews();
+    await db.query('select set_plaid_activity_review_approval($1,$2,true)', [pending.id, pending.revision]);
+    assert.equal((await sync(null, 'corrected', 'CAD')).applied, true);
+    await assert.rejects(reviewMerge(db), /archived allocations|bank correction/i);
+
+    assert.equal((await sync('corrected', 'returned', 'USD')).applied, true);
+    const [restorable] = await reviews();
+    assert.equal(restorable.can_restore, true);
+    await db.query('select restore_plaid_activity_allocations($1,$2)', [restorable.id, restorable.revision]);
+    const preview = await reviewMerge(db);
+    await db.query('select * from merge_duplicate_accounts($1,$2,$3)', [ids.source, ids.destination, JSON.stringify(preview)]);
+    const { rows: allocations } = await db.query(`select account_id, amount_cents::int, deleted_at
+      from transactions where parent_id = $1 order by amount_cents`, [ids.sourceUnique]);
+    assert.deepEqual(allocations, [
+      { account_id: ids.destination, amount_cents: -1500, deleted_at: null },
+      { account_id: ids.destination, amount_cents: -1000, deleted_at: null },
+    ]);
+  } finally {
+    await db.close();
+  }
+});
+
+test('a recent provider-removed hold still awaiting posting blocks retirement of the source account', async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query('update accounts set plaid_item_id = $1 where id = $2', [ids.itemA, ids.savings]);
+    const initial = await reviewMerge(db);
+    const { rows: [hold] } = await db.query(`insert into transactions
+      (household_id, account_id, date, amount_cents, description, currency, plaid_transaction_id, is_pending)
+      values ($1,$2,'2026-07-05',-1025,'Treatment supplies','USD','removed-hold',true) returning id`,
+    [ids.household, ids.source]);
+    const { rows: [delta] } = await db.query(`select * from apply_plaid_transaction_sync(
+      $1,$2,null,'removed',now(),'[]','[]',array['removed-hold'])`, [ids.itemA, ids.household]);
+    assert.equal(delta.removed, 1);
+    await assert.rejects(reviewMerge(db), /waiting for a bank posting|pending activity/);
+    await assert.rejects(db.query('select * from merge_duplicate_accounts($1,$2,$3)',
+      [ids.source, ids.destination, JSON.stringify(initial)]), /waiting for a bank posting|pending activity/);
+    await db.query("update transactions set deleted_at = now() - interval '8 days', plaid_pending_removed_at = now() - interval '8 days' where id = $1", [hold.id]);
+    assert.ok((await reviewMerge(db)).revision);
+  } finally {
+    await db.close();
+  }
+});
+
+test('review shows linked rules and transfers, while a merge retains choices without creating a same-account pair', async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query('update accounts set plaid_item_id = $1 where id = $2', [ids.itemA, ids.savings]);
+    await db.query(`insert into transaction_rules (household_id, account_id, name, match_description,
+      match_description_normalized, flag_for_review) values ($1,$2,'Old bank rule','COFFEE SHOP','',true)`, [ids.household, ids.source]);
+    await db.query('insert into transaction_rule_tag_removals (transaction_id, tag_id) values ($1,$2)', [ids.destinationOverlap, ids.tag]);
+    const [peer] = (await db.query(`insert into transactions (household_id, account_id, date, amount_cents, description)
+      values ($1,$2,'2026-07-01',1000,'Offset on kept account') returning id`, [ids.household, ids.destination])).rows;
+    await db.query('select link_transfer_pair($1,$2)', [ids.sourceOverlapA, peer.id]);
+    const preview = await reviewMerge(db);
+    assert.equal(preview.source_rules, 1);
+    assert.equal(preview.transfers_to_unlink, 2);
+    await db.query('select * from merge_duplicate_accounts($1,$2,$3)', [ids.source, ids.destination, JSON.stringify(preview)]);
+    assert.deepEqual((await db.query('select account_id, flag_for_review from transaction_rules')).rows,
+      [{ account_id: ids.source, flag_for_review: true }]);
+    assert.deepEqual((await db.query('select tag_id from transaction_tags where transaction_id = $1', [ids.destinationOverlap])).rows, []);
+    assert.equal((await db.query('select transfer_pair_id from transactions where id = $1', [peer.id])).rows[0].transfer_pair_id, null);
+    assert.equal((await db.query('select transfer_pair_id from transactions where id = $1', [ids.destinationOverlap])).rows[0].transfer_pair_id, null);
+  } finally {
+    await db.close();
+  }
+});
+
+test('a recorded sale that outlives its position keeps the investment account from being archived', async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query("update accounts set type = 'investment' where id in ($1,$2)", [ids.source, ids.destination]);
+    const first = await reviewMerge(db);
+    await db.query(`insert into investment_disposals (id, account_id, owner_user_id, account_name, currency,
+      trade_date, security_name, quantity_micros, gross_proceeds_cents, selling_fees_cents)
+      values (gen_random_uuid(),$1,$2,'Checking A','USD','2026-07-01','A sold position',1000000,1000,0)`, [ids.source, ids.user]);
+    await assert.rejects(reviewMerge(db), /investment journal, sales/);
+    await assert.rejects(db.query('select * from merge_duplicate_accounts($1,$2,$3,$4)',
+      [ids.source, ids.destination, JSON.stringify(first), ids.itemA]), /investment journal, sales/);
+    assert.equal((await db.query('select deleted_at from accounts where id = $1', [ids.source])).rows[0].deleted_at, null);
+    assert.equal((await db.query('select count(*)::int as count from investment_disposals')).rows[0].count, 1);
+  } finally {
+    await db.close();
+  }
+});
+
+test('review requires ownership of both connections and protects other members’ linked records', async () => {
+  const db = new PGlite();
+  const member = '00000000-0000-4000-8000-000000000091';
+  const memberItem = '00000000-0000-4000-8000-000000000092';
+  const memberAccount = '00000000-0000-4000-8000-000000000093';
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query("insert into auth.users (id, email) values ($1,'merge-member@example.test')", [member]);
+    await db.query("insert into household_members (user_id, household_id, role) values ($1,$2,'member')", [member, ids.household]);
+    await db.query("update accounts set visibility = 'family' where id in ($1,$2)", [ids.source, ids.destination]);
+    await db.query(`insert into plaid_items (id, household_id, owner_user_id, plaid_item_id, plaid_institution_id, institution_name)
+      values ($1,$2,$3,'member-item','ins_1','Example Bank')`, [memberItem, ids.household, member]);
+    await db.query(`insert into accounts (id, household_id, owner_user_id, visibility, plaid_item_id,
+      plaid_account_id, name, type, currency, mask, is_asset)
+      values ($1,$2,$3,'family',$4,'member-checking','Member checking','depository','USD','1234',true)`,
+    [memberAccount, ids.household, member, memberItem]);
+    await db.exec('set role authenticated');
+    await assert.rejects(db.query('select review_duplicate_account_merge($1,$2)', [ids.source, memberAccount]), /must belong to you/);
+    await db.exec('reset role');
+    await db.query(`insert into recurring_bill_plans (household_id, user_id, account_id, name, amount_cents, currency, cadence, anchor_date)
+      values ($1,$2,$3,'Member’s private schedule',1500,'USD','monthly','2026-08-01')`, [ids.household, member, ids.source]);
+    await db.exec('set role authenticated');
+    await assert.rejects(reviewMerge(db), (error) => error.message.includes('linked Family records') &&
+      !error.message.includes('Member’s private schedule'));
+    assert.equal((await db.query('select deleted_at from accounts where id = $1', [ids.source])).rows[0].deleted_at, null);
+  } finally {
+    await db.close();
+  }
+});
+
+test('an authenticated owner can merge with a surviving sibling, protecting receipts, access and explicit choices', async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.exec(`
+      update accounts set plaid_item_id = '${ids.itemA}' where id = '${ids.savings}';
+      update accounts set visibility = 'family' where id = '${ids.source}';
+      update transactions set review_overridden = true, needs_review = true where id = '${ids.destinationOverlap}';
+      insert into transaction_receipts (
+        transaction_id, household_id, owner_user_id, content_type, size_bytes, state, description, legacy_primary
+      ) values ('${ids.sourceOverlapA}', '${ids.household}', '${ids.user}', 'image/jpeg', 10, 'available', 'Original', true),
+        ('${ids.destinationOverlap}', '${ids.household}', '${ids.user}', 'image/jpeg', 11, 'uploading', null, true),
+        ('${ids.sourceOverlapA}', '${ids.household}', '${ids.user}', 'application/pdf', 12, 'available', 'Itemized', false);
+      set role authenticated;
+    `);
+    const merge = async () => db.query('select * from merge_duplicate_accounts($1,$2,$3)',
+      [ids.source, ids.destination, JSON.stringify(await reviewMerge(db))]);
+    await assert.rejects(merge(), /same sharing/);
+    await db.exec(`reset role; update accounts set visibility = 'private' where id = '${ids.source}'; set role authenticated`);
+    await assert.rejects(merge(), /receipts/);
+    await db.exec(`reset role; update transaction_receipts set state = 'available' where transaction_id = '${ids.destinationOverlap}';
+      insert into auth.mfa_factors (user_id,status) values ('${ids.user}','verified'); set role authenticated`);
+    await assert.rejects(merge(), /authenticator/);
+    await db.exec('reset role; delete from auth.mfa_factors');
+    const before = (await db.query('select id, size_bytes from transaction_receipts order by size_bytes')).rows;
+    await db.exec('set role authenticated');
+    assert.equal((await merge()).rows[0].source_item_will_be_empty, false);
+    assert.deepEqual((await db.query('select * from pending_merge_disconnects()')).rows, []);
+    await db.exec('reset role');
+    const receipts = (await db.query(`
+      select id, size_bytes, transaction_id, description, legacy_primary from transaction_receipts order by size_bytes
+    `)).rows;
+    assert.deepEqual(receipts, before.map((receipt, index) => ({
+      ...receipt,
+      transaction_id: ids.destinationOverlap,
+      description: ['Original', null, 'Itemized'][index],
+      legacy_primary: index === 1,
+    })));
+    assert.equal((await db.query('select needs_review from transactions where id=$1', [ids.destinationOverlap])).rows[0].needs_review, true);
+    assert.equal((await db.query('select account_id from transactions where id=$1', [ids.sourceSplit])).rows[0].account_id, ids.destination);
   } finally {
     await db.close();
   }

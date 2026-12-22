@@ -1,0 +1,381 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+
+const migrations = new URL('../supabase/migrations/', import.meta.url);
+const id = (n) => '81a60000-0000-4000-8000-' + String(n).padStart(12, '0');
+const [owner, member, household, item, otherItem, cash, card, archived, untouched, tx, tag] =
+  Array.from({ length: 11 }, (_, index) => id(index + 1));
+const rows = async (db, sql, args) => (await db.query(sql, args)).rows;
+
+async function scenario(run) {
+  const db = new PGlite();
+  try {
+    await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; grant usage on schema auth to authenticated; "
+      + "create table auth.users (id uuid primary key,email text,raw_user_meta_data jsonb default '{}'); "
+      + "create table auth.mfa_factors (user_id uuid not null,status text not null); "
+      + "create table auth.sessions (id uuid primary key,user_id uuid not null,aal text); "
+      + "create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;");
+    for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+      let sql = await readFile(new URL(name, migrations), 'utf8');
+      if (name === '20260727000100_initial_schema.sql') {
+        sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
+          .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
+      }
+      await db.exec(sql);
+    }
+
+    await db.exec('alter table auth.users disable trigger on_auth_user_created');
+    await db.query("insert into auth.users (id,email) values ($1,'owner@example.test'),($2,'member@example.test')", [owner, member]);
+    await db.query("insert into households (id,name,timezone,plaid_environment) values ($1,'Home','Etc/GMT+12','sandbox')", [household]);
+    await db.query('insert into profiles (id,household_id) values ($1,$3),($2,$3)', [owner, member, household]);
+    await db.query("insert into household_members (user_id,household_id,role) values ($1,$3,'owner'),($2,$3,'member')", [owner, member, household]);
+    await db.query("insert into plaid_items (id,household_id,owner_user_id,plaid_item_id,plaid_environment) values "
+      + "($1,$3,$4,'item-A','sandbox'),($2,$3,$4,'item-B','sandbox')", [item, otherItem, household, owner]);
+    await db.query("insert into plaid_item_secrets (item_id,access_token) values ($1,'synthetic-A'),($2,'synthetic-B')", [item, otherItem]);
+    await db.query(
+      "insert into accounts (id,household_id,owner_user_id,plaid_item_id,plaid_account_id,name,type,currency,is_asset,current_balance_cents,available_balance_cents,limit_cents,visibility,is_hidden,include_in_net_worth,deleted_at) values "
+      + "($1,$7,$8,$5,'checking','Checking','depository','USD',true,20500,20000,null,'family',false,true,null),"
+      + "($2,$7,$8,$5,'card','Card','credit','CAD',false,-4000,null,50000,'private',true,false,null),"
+      + "($3,$7,$8,$5,'archived','Archived','depository','USD',true,2500,null,null,'private',true,false,now()),"
+      + "($4,$7,$8,$6,'other','Other connection','depository','USD',true,2900,null,null,'private',false,true,null)",
+      [cash, card, archived, untouched, item, otherItem, household, owner],
+    );
+    await db.query("insert into account_balances (household_id,account_id,date,balance_cents) values ($1,$2,'2025-01-01',20000)", [household, cash]);
+    await db.query("insert into transactions (id,household_id,account_id,plaid_transaction_id,date,description,amount_cents) "
+      + "values ($1,$2,$3,'synthetic-tx','2025-01-01','Original activity',-120)", [tx, household, cash]);
+    await db.query("insert into tags (id,household_id,name) values ($1,$2,'Trips')", [tag, household]);
+    await db.query('insert into transaction_tags (household_id,transaction_id,tag_id) values ($1,$2,$3)', [household, tx, tag]);
+    await run(db);
+  } finally {
+    await db.close();
+  }
+}
+
+const observe = async (db, realtime, atItem = item) =>
+  (await rows(db, 'select begin_plaid_balance_observation($1,$2,$3)::text as started', [atItem, household, realtime]))[0].started;
+const write = async (db, started, realtime, payload, atItem = item) =>
+  (await rows(db, 'select * from apply_plaid_balance_observation($1,$2,$3,$4,$5::jsonb)',
+    [atItem, household, started, realtime, JSON.stringify(payload)]))[0];
+const amounts = (db) => rows(db, 'select id,current_balance_cents from accounts order by id');
+const quote = (plaid_account_id, current_cents, currency = 'USD', available_cents = null, limit_cents = null) =>
+  ({ plaid_account_id, current_cents, currency, available_cents, limit_cents });
+const beginDisconnect = async (db, mode, user = owner, atItem = item) =>
+  (await rows(db, 'select * from begin_plaid_disconnect($1,$2,$3,$4)', [atItem, household, user, mode]))[0];
+const markProvider = (db, claim, atItem = item) => rows(db, 'select record_plaid_disconnect_provider($1,$2,$3,$4)', [atItem, household, owner, claim.attempt_id]);
+const finishDisconnect = async (db, claim, atItem = item) =>
+  (await rows(db, 'select * from finish_plaid_disconnect($1,$2,$3,$4)', [atItem, household, owner, claim.attempt_id]))[0];
+
+test('late cached replies cannot overwrite fresh balances, and ineligible rows stay intact', () => scenario(async (db) => {
+  const cached = await observe(db, false);
+  const fresh = await observe(db, true);
+  assert.ok(cached && fresh);
+  assert.notEqual(cached, fresh);
+  assert.equal(await observe(db, true), null);
+  assert.deepEqual(await write(db, cached, false, [quote('checking', 1)]), { applied: false, accounts_updated: 0 });
+  const batch = [quote('checking', -125, 'USD', -300), quote('card', -100, 'CAD', null, 50000),
+    quote('archived', 9999), quote('other', 9999), quote('brand-new', 9999)];
+  assert.deepEqual(await write(db, fresh, true, batch), { applied: true, accounts_updated: 2 });
+  assert.deepEqual(await write(db, fresh, true, batch), { applied: true, accounts_updated: 2 });
+  assert.deepEqual(await write(db, cached, false, [quote('checking', 1)]), { applied: false, accounts_updated: 0 });
+  assert.deepEqual(await amounts(db), [
+    { id: cash, current_balance_cents: -125 }, { id: card, current_balance_cents: 100 },
+    { id: archived, current_balance_cents: 2500 }, { id: untouched, current_balance_cents: 2900 },
+  ]);
+  const [date] = await rows(db, "select ($1::timestamptz at time zone 'Etc/GMT+12')::date::text as day", [fresh]);
+  const written = await rows(db, 'select account_id,balance_cents from account_balances where date = $1 order by account_id', [date.day]);
+  assert.deepEqual(written, [{ account_id: cash, balance_cents: -125 }, { account_id: card, balance_cents: 100 }]);
+  assert.equal(await observe(db, false), null);
+}));
+
+test('balance refresh matches legacy codes without changing the account denomination', () => scenario(async (db) => {
+  await db.query("update accounts set currency = 'uSd' where id = $1", [cash]);
+  await db.query("update accounts set currency = 'cAd' where id = $1", [card]);
+
+  const original = await observe(db, false);
+  assert.deepEqual(await write(db, original, false, [
+    quote('checking', -250, 'USD', -310), quote('card', -180, 'cad', null, 60000),
+  ]), { applied: true, accounts_updated: 2 });
+
+  const other = await observe(db, false);
+  assert.deepEqual(await write(db, other, false, [
+    quote('checking', 19_500, 'EUR'), quote('card', 12_000, null, null, 40000),
+  ]), { applied: true, accounts_updated: 0 });
+  assert.deepEqual(await rows(db,
+    'select id, currency, current_balance_cents, available_balance_cents, limit_cents from accounts where id in ($1, $2) order by id',
+    [cash, card],
+  ), [
+    { id: cash, currency: 'uSd', current_balance_cents: -250, available_balance_cents: -310, limit_cents: null },
+    { id: card, currency: 'cAd', current_balance_cents: 180, available_balance_cents: null, limit_cents: 60000 },
+  ]);
+  assert.deepEqual(await rows(db, `
+    select account_id, balance_cents from account_balances
+    where account_id in ($1, $2) and date = ($3::timestamptz at time zone 'Etc/GMT+12')::date
+    order by account_id
+  `, [cash, card, original]), [{ account_id: cash, balance_cents: -250 }, { account_id: card, balance_cents: 180 }]);
+
+  await db.exec('grant select, update (currency) on public.accounts to authenticated');
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [owner]);
+  await db.exec('set role authenticated');
+  try {
+    await assert.rejects(db.query("update accounts set currency = 'EUR' where id = $1", [card]), /keeps its original currency/);
+    assert.deepEqual(await rows(db, "update accounts set currency = 'CAD' where id = $1 returning currency", [card]), [{ currency: 'CAD' }]);
+    await assert.rejects(write(db, original, false, [quote('checking', 42)]), /permission denied/);
+  } finally {
+    await db.exec('reset role');
+  }
+}));
+
+test('balance request order survives equal or slightly regressed clocks without replaying the wrong result', () => scenario(async (db) => {
+  // Make the previous issue time briefly later than the database clock.
+  // This deterministically exercises the same branch as equal clock ticks.
+  const [prior] = await rows(db, `update plaid_items
+    set balance_observation_started_at = clock_timestamp() + interval '500 milliseconds'
+    where id = $1 returning balance_observation_started_at::text as issued`, [item]);
+  const first = await observe(db, false);
+  const second = await observe(db, false);
+  const fresh = await observe(db, true);
+  const [order] = await rows(db, `select $1::timestamptz < $2::timestamptz and
+    $2::timestamptz < $3::timestamptz and $3::timestamptz < $4::timestamptz as ordered`,
+    [prior.issued, first, second, fresh]);
+  assert.equal(order.ordered, true);
+  const keep = { applied: true, accounts_updated: 1 };
+  const skip = { applied: false, accounts_updated: 0 };
+  assert.deepEqual(await write(db, fresh, true, [quote('checking', 999)]), keep);
+  assert.deepEqual(await write(db, fresh, false, [quote('checking', 1)]), skip);
+  assert.deepEqual(await write(db, fresh, true, [quote('checking', 999)]), keep);
+  assert.deepEqual(await write(db, second, false, [quote('checking', 3)]), skip);
+  assert.equal((await amounts(db))[0].current_balance_cents, 999);
+  await assert.rejects(write(db, '2999-01-01', false, []), /Invalid balance observation/);
+  assert.equal(await observe(db, true), null);
+}));
+
+test('failed snapshots roll back the batch and keep the billable claim for a response retry', () => scenario(async (db) => {
+  const started = await observe(db, true);
+  await db.exec("create function reject_synthetic_balance() returns trigger language plpgsql as $$ begin "
+    + "if new.balance_cents = -999 then raise exception 'Synthetic snapshot failure'; end if; return new; end $$;"
+    + 'create trigger reject_synthetic_balance before insert or update on account_balances for each row execute function reject_synthetic_balance()');
+  await assert.rejects(write(db, started, true, [quote('checking', 1), quote('card', 999, 'CAD')]), /Synthetic snapshot failure/);
+  assert.equal((await amounts(db))[0].current_balance_cents, 20500);
+  assert.deepEqual(await rows(db, 'select last_balance_refreshed_at from plaid_items where id = $1', [item]), [{ last_balance_refreshed_at: null }]);
+  assert.equal(await observe(db, true), null);
+
+  assert.deepEqual(await write(db, started, true, [quote('checking', null), quote('card', 990, 'USD')]), { applied: true, accounts_updated: 0 });
+  assert.equal((await amounts(db))[1].current_balance_cents, -4000);
+  assert.deepEqual(await rows(db, 'select last_balance_refreshed_at from plaid_items where id = $1', [item]), [{ last_balance_refreshed_at: null }]);
+
+  const rejected = await observe(db, true, otherItem);
+  await rows(db, 'select release_plaid_balance_claim($1,$2,$3)', [otherItem, household, rejected]);
+  assert.ok(await observe(db, true, otherItem));
+}));
+
+test('keep disconnect resumes after local failure without requesting provider removal again', () => scenario(async (db) => {
+  await assert.rejects(beginDisconnect(db, 'keep', member), /Connection not found/);
+  const beforeDisconnect = await observe(db, false);
+  const first = await beginDisconnect(db, 'keep');
+  assert.equal(first.state, 'provider');
+  assert.equal(first.access_token, 'synthetic-A');
+  assert.equal(first.environment, 'sandbox');
+  assert.equal((await beginDisconnect(db, 'keep')).state, 'busy');
+  await db.exec('set role authenticated');
+  try {
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [owner]);
+    assert.deepEqual(await rows(db, 'select * from get_plaid_disconnect_progress()'), [{ item_id: item, mode: 'keep' }]);
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [member]);
+    assert.deepEqual(await rows(db, 'select * from get_plaid_disconnect_progress()'), []);
+  } finally {
+    await db.exec('reset role');
+    await db.query("select set_config('request.jwt.claim.sub', '', false)");
+  }
+
+  assert.equal(await observe(db, true), null);
+  assert.deepEqual(await write(db, beforeDisconnect, false, [quote('checking', 1)]), { applied: false, accounts_updated: 0 });
+  await assert.rejects(rows(db, "select * from apply_plaid_transaction_sync($1,$2,null,'after',now(),'[]','[]','{}')", [item, household]),
+    /disconnecting/);
+  assert.equal((await rows(db, 'select transactions_cursor from plaid_items where id = $1', [item]))[0].transactions_cursor, null);
+  await assert.rejects(finishDisconnect(db, first), /disconnection is still pending/);
+
+  await markProvider(db, first);
+  await db.exec("create function reject_disconnect_snapshot() returns trigger language plpgsql as $$ begin "
+    + "raise exception 'Synthetic disconnect snapshot failure'; end $$;"
+    + 'create trigger reject_disconnect_snapshot before insert on account_balances for each row execute function reject_disconnect_snapshot()');
+  await assert.rejects(finishDisconnect(db, first), /Synthetic disconnect snapshot failure/);
+  assert.equal((await rows(db, 'select is_manual from accounts where id = $1', [cash]))[0].is_manual, false);
+  assert.equal((await rows(db, 'select item_id from plaid_item_secrets where item_id = $1', [item])).length, 1);
+  await db.exec('drop trigger reject_disconnect_snapshot on account_balances');
+  await rows(db, 'select release_plaid_disconnect_attempt($1,$2,$3,$4)', [item, household, owner, first.attempt_id]);
+  assert.equal((await beginDisconnect(db, 'remove')).state, 'different_mode');
+  const retry = await beginDisconnect(db, 'keep');
+  assert.equal(retry.state, 'ready');
+  assert.equal(retry.access_token, null);
+  assert.deepEqual(await finishDisconnect(db, retry), { mode: 'keep', accounts_kept: 2, accounts_removed: 0 });
+  assert.equal((await beginDisconnect(db, 'keep')).state, 'completed');
+  assert.equal((await beginDisconnect(db, 'remove')).mode, 'keep');
+
+  assert.deepEqual(await rows(db, 'select is_manual,plaid_item_id,plaid_account_id,available_balance_cents,visibility,include_in_net_worth from accounts where id = $1', [cash]), [
+    { is_manual: true, plaid_item_id: null, plaid_account_id: null, available_balance_cents: null, visibility: 'family', include_in_net_worth: true },
+  ]);
+  assert.equal((await rows(db, 'select is_hidden from accounts where id = $1', [card]))[0].is_hidden, true);
+  assert.equal((await rows(db, 'select count(*)::int as n from account_balances where account_id = $1', [cash]))[0].n, 2);
+  assert.deepEqual(await rows(db, 'select transaction_id,tag_id from transaction_tags where transaction_id = $1', [tx]), [{ transaction_id: tx, tag_id: tag }]);
+  assert.deepEqual(await rows(db, 'select id from plaid_items'), [{ id: otherItem }]);
+  assert.deepEqual(await rows(db, 'select item_id from plaid_item_secrets'), [{ item_id: otherItem }]);
+  assert.equal((await rows(db, 'select deleted_at is not null as removed from accounts where id = $1', [archived]))[0].removed, true);
+}));
+
+test('explicit archive detaches accounts and removes their chart contribution while retaining records', () => scenario(async (db) => {
+  const removing = await beginDisconnect(db, 'remove');
+  await markProvider(db, removing);
+  assert.deepEqual(await finishDisconnect(db, removing), { mode: 'remove', accounts_kept: 0, accounts_removed: 2 });
+  const active = await rows(db, 'select id from accounts where deleted_at is null');
+  assert.deepEqual(active, [{ id: untouched }]);
+  assert.deepEqual(await rows(db, 'select id, account_id from transactions'), [{ id: tx, account_id: cash }]);
+  assert.equal((await rows(db, 'select count(*)::int as n from account_balances where account_id = $1', [cash]))[0].n, 1);
+
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [owner]);
+  await db.exec('set role authenticated');
+  try {
+    await assert.rejects(rows(db, 'select * from plaid_disconnect_receipts'), /permission denied/);
+    await assert.rejects(beginDisconnect(db, 'keep'), /permission denied/);
+    assert.deepEqual(await rows(db, 'select id from transactions'), []);
+  } finally {
+    await db.exec('reset role');
+  }
+}));
+
+test('initial Link receipt rejects unrelated household access and resumes one partial setup', () => scenario(async (db) => {
+  const digest = 'a'.repeat(64);
+  const start = async (target = household, environment = 'sandbox') =>
+    (await rows(db, 'select * from begin_plaid_exchange($1,$2,$3,$4)', [owner, target, digest, environment]))[0];
+  await assert.rejects(start(otherItem), /verify this household/);
+  await assert.rejects(start(household, 'production'), /verify this household/);
+  const claim = await start();
+  assert.equal(claim.phase, 'exchange');
+  assert.equal((await start()).phase, 'busy');
+  await assert.rejects(rows(db, "insert into account_deletion_requests (user_id,household_id,outcome) values ($1,$2,'left-household')", [owner, household]), /bank connection is still being set up/);
+
+  const staging = [owner, digest, claim.claim_id, 'synthetic-new-item', 'synthetic-new-token'];
+  assert.deepEqual(await rows(db, 'select stage_plaid_exchange($1,$2,$3,$4,$5) as staged', staging), [{ staged: true }]);
+  assert.deepEqual(await rows(db, 'select stage_plaid_exchange($1,$2,$3,$4,$5) as staged', staging), [{ staged: true }]);
+  const [attached] = await rows(db, 'select * from attach_plaid_exchange($1,$2,$3,$4,null)', [owner, household, digest, claim.claim_id]);
+  assert.equal(attached.phase, 'saved');
+  assert.ok(attached.saved_item_id);
+  assert.deepEqual(await rows(db, 'select provider_access_token from plaid_exchange_requests where token_fingerprint = $1', [digest]), [{ provider_access_token: null }]);
+  assert.equal((await start()).saved_item_id, attached.saved_item_id);
+  assert.deepEqual(await rows(db, 'select access_token from plaid_item_secrets where item_id = $1', [attached.saved_item_id]), [{ access_token: 'synthetic-new-token' }]);
+
+  const first = { plaid_account_id: 'initial-checking', name: 'Initial checking', type: 'depository', currency: 'USD',
+    current_balance_cents: 12005, is_asset: true, display_order: 0 };
+  const second = { plaid_account_id: 'initial-card', name: 'Initial card', type: 'credit', currency: 'USD',
+    current_balance_cents: null, is_asset: false, display_order: 1 };
+  const finish = async (accounts) => (await rows(db, 'select * from finish_plaid_setup($1,$2,$3,$4::jsonb,null,$5,null)',
+    [attached.saved_item_id, household, owner, JSON.stringify(accounts), 'Fixture Bank']))[0];
+
+  await db.exec("create function reject_initial_snapshot() returns trigger language plpgsql as $$ begin "
+    + "raise exception 'Synthetic initial snapshot failure'; end $$;"
+    + 'create trigger reject_initial_snapshot before insert on account_balances for each row execute function reject_initial_snapshot()');
+  await assert.rejects(finish([first, second]), /Synthetic initial snapshot failure/);
+  assert.deepEqual(await rows(db, 'select id from accounts where plaid_item_id = $1', [attached.saved_item_id]), []);
+  await db.exec('drop trigger reject_initial_snapshot on account_balances');
+
+  assert.deepEqual(await finish([first, second]), {
+    accounts_linked: 1, accounts_imported: 1, setup_pending: true, institution_name: 'Fixture Bank',
+  });
+  await assert.rejects(observe(db, true, attached.saved_item_id), /setup is still pending/);
+  await assert.rejects(rows(db, "select * from apply_plaid_transaction_sync($1,$2,null,'after',now(),'[]','[]','{}')",
+    [attached.saved_item_id, household]), /setup is still pending/);
+
+  const [known] = await rows(db, "select id,visibility,current_balance_cents from accounts where plaid_account_id = 'initial-checking'");
+  assert.equal(known.visibility, 'private');
+  assert.equal(known.current_balance_cents, 12005);
+  assert.deepEqual(await rows(db, 'select balance_currency from account_balances where account_id = $1', [known.id]),
+    [{ balance_currency: 'USD' }]);
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [owner]);
+  await db.query("update accounts set visibility = 'family', current_balance_cents = 12500 where id = $1", [known.id]);
+  assert.deepEqual(await finish([first, { ...second, current_balance_cents: -2500 }]), {
+    accounts_linked: 2, accounts_imported: 1, setup_pending: false, institution_name: 'Fixture Bank',
+  });
+  assert.equal((await rows(db, 'select current_balance_cents from accounts where id = $1', [known.id]))[0].current_balance_cents, 12500);
+  assert.equal((await rows(db, 'select visibility from accounts where id = $1', [known.id]))[0].visibility, 'family');
+  assert.equal((await rows(db, 'select count(*)::int as n from account_balances where account_id = $1', [known.id]))[0].n, 1);
+  assert.equal((await finish([first])).accounts_imported, 0);
+}));
+
+test('a changed household leaves the staged provider credential recoverable until revocation', () => scenario(async (db) => {
+  const digest = 'b'.repeat(64);
+  const [claim] = await rows(db, 'select * from begin_plaid_exchange($1,$2,$3,$4)', [owner, household, digest, 'sandbox']);
+  await rows(db, 'select stage_plaid_exchange($1,$2,$3,$4,$5)', [owner, digest, claim.claim_id, 'synthetic-cleanup', 'temp-token']);
+  const [blocked] = await rows(db, 'select * from attach_plaid_exchange($1,$2,$3,$4,null)', [owner, otherItem, digest, claim.claim_id]);
+  assert.deepEqual(blocked, { phase: 'cleanup', saved_item_id: null, cleanup_token: 'temp-token', stored_environment: 'sandbox' });
+  await rows(db, 'select close_plaid_exchange($1,$2,$3,false)', [owner, digest, claim.claim_id]);
+  assert.equal((await rows(db, 'select provider_access_token from plaid_exchange_requests where token_fingerprint = $1', [digest]))[0].provider_access_token, 'temp-token');
+  await rows(db, 'select close_plaid_exchange($1,$2,$3,true)', [owner, digest, claim.claim_id]);
+  assert.equal((await rows(db, 'select provider_access_token from plaid_exchange_requests where token_fingerprint = $1', [digest]))[0].provider_access_token, null);
+  assert.deepEqual(await rows(db, "select id from plaid_items where plaid_item_id = 'synthetic-cleanup'"), []);
+
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [owner]);
+  await db.exec('set role authenticated');
+  try {
+    await assert.rejects(rows(db, 'select * from plaid_exchange_requests'), /permission denied/);
+    await assert.rejects(rows(db, 'select * from begin_plaid_exchange($1,$2,$3,$4)', [owner, household, digest, 'sandbox']), /permission denied/);
+  } finally {
+    await db.exec('reset role');
+  }
+}));
+
+test('single account removal rechecks ownership and the last active account under the connection lock', () => scenario(async (db) => {
+  async function asUser(user, run) {
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [user]);
+    await db.exec('set role authenticated');
+    try { return await run(); } finally { await db.exec('reset role'); }
+  }
+  const removeOne = (account, connection = item) =>
+    rows(db, 'select remove_plaid_account($1,$2) as outcome', [account, connection]);
+  const disconnectLast = async (account) => (await rows(db,
+    'select * from begin_guarded_plaid_disconnect($1,$2,$3,$4,$5)', [item, household, owner, 'keep', account]))[0];
+
+  await asUser(member, () => assert.rejects(removeOne(cash), /Account not found/));
+  await asUser(owner, async () => {
+    await assert.rejects(removeOne(cash, otherItem), /account changed/);
+    await assert.rejects(rows(db, 'update accounts set deleted_at = now() where id = $1', [cash]), /account editor/);
+  });
+  await assert.rejects(disconnectLast(card), /no longer has just the reviewed account/);
+  assert.deepEqual(await rows(db, 'select disconnect_requested_at from plaid_items where id = $1', [item]), [{ disconnect_requested_at: null }]);
+  assert.deepEqual(await rows(db, 'select access_token from plaid_item_secrets where item_id = $1', [item]), [{ access_token: 'synthetic-A' }]);
+
+  await asUser(owner, async () => {
+    assert.deepEqual(await removeOne(cash), [{ outcome: 'removed' }]);
+    assert.deepEqual(await removeOne(cash), [{ outcome: 'removed' }]);
+    assert.deepEqual(await removeOne(card), [{ outcome: 'requires-disconnect' }]);
+    await assert.rejects(rows(db, 'select soft_delete_account($1)', [card]), /last active account/);
+  });
+  const [kept] = await rows(db, 'select deleted_at from accounts where id = $1', [card]);
+  assert.equal(kept.deleted_at, null);
+
+  const addedLater = id(12);
+  await db.query("insert into accounts (id,household_id,owner_user_id,plaid_item_id,plaid_account_id,name,type) "
+    + "values ($1,$2,$3,$4,'later','Added later','depository')", [addedLater, household, owner, item]);
+  await assert.rejects(disconnectLast(card), /no longer has just the reviewed account/);
+  await asUser(owner, () => removeOne(addedLater));
+  const confirmed = await disconnectLast(card);
+  assert.equal(confirmed.state, 'provider');
+  await markProvider(db, confirmed);
+  assert.deepEqual(await finishDisconnect(db, confirmed), { mode: 'keep', accounts_kept: 1, accounts_removed: 0 });
+  assert.deepEqual(await rows(db, 'select is_manual, plaid_item_id from accounts where id = $1', [card]), [{ is_manual: true, plaid_item_id: null }]);
+  const archivedRow = (await rows(db, 'select deleted_at is not null as removed from accounts where id = $1', [cash]))[0];
+  assert.equal(archivedRow.removed, true);
+}));
+
+test('a verified factor blocks removal in an insufficient session even through the guarded RPC', () => scenario(async (db) => {
+  await db.query('insert into auth.mfa_factors (user_id, status) values ($1, $2)', [owner, 'verified']);
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [owner]);
+  await db.exec('set role authenticated');
+  try {
+    await assert.rejects(rows(db, 'select remove_plaid_account($1,$2)', [cash, item]), /Verify your authenticator/);
+    await assert.rejects(rows(db, 'select soft_delete_account($1)', [cash]), /Verify your authenticator/);
+    await assert.rejects(rows(db, "select * from begin_guarded_plaid_disconnect($1,$2,$3,'keep',$4)", [item, household, owner, cash]), /permission denied/);
+  } finally {
+    await db.exec('reset role');
+  }
+}));
