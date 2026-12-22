@@ -226,6 +226,16 @@ def check_android():
         "Suppress Android 13+ Recents snapshots during launch, sign-in and normal use.",
     )
     require(
+        all(callback in activity for callback in (
+            "override fun onUserLeaveHint()", "override fun onPause()", "override fun onResume()",
+            "override fun onWindowFocusChanged(", "override fun onTopResumedActivityChanged(",
+        ))
+        and "WindowInspector.getGlobalWindowViews()" in activity
+        and "root.overlay.add(it)" in activity and "root.overlay.remove(it)" in activity
+        and "FLAG_SECURE" not in activity,
+        "Cover the live Android Recents task and its dialogs without disabling foreground screenshots.",
+    )
+    require(
         application is not None and application.get(ANDROID + "allowBackup") == "false",
         "Disable Android app backup for financial data.",
     )

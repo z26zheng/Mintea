@@ -4,11 +4,25 @@ import test from 'node:test';
 import { createDeviceLock, deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
 import recents from '../apps/mintea/plugins/withRecentsPrivacy.cjs';
 
-test('the Android launcher always hides Recents on supported systems without blocking ordinary screenshots', () => {
-  const before = 'class MainActivity {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(null)\n  }\n}';
+test('the Android launcher hides stored and live Recents content without blocking ordinary screenshots', () => {
+  const before = 'class MainActivity : ReactActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(null)\n  }\n}';
   const generated = recents.protectRecents(before);
   assert.equal(recents.protectRecents(generated), generated);
   assert.match(generated, /super\.onCreate\(null\)[\s\S]+if \(android\.os\.Build\.VERSION\.SDK_INT >= 33\) setRecentsScreenshotEnabled\(false\)/);
+  assert.match(generated, /override fun onUserLeaveHint\(\) \{\s+minteaLeavingForRecents = true\s+refreshMinteaRecentsPrivacy\(\)\s+super\.onUserLeaveHint\(\)/);
+  assert.match(generated, /override fun onWindowFocusChanged\(hasFocus: Boolean\)[\s\S]*?refreshMinteaRecentsPrivacy\(\)/);
+  assert.match(generated, /override fun onPause\(\) \{\s+minteaResumedForRecents = false\s+refreshMinteaRecentsPrivacy\(\)/);
+  assert.match(generated, /override fun onResume\(\) \{\s+super\.onResume\(\)\s+minteaResumedForRecents = true/);
+  assert.match(generated, /override fun onTopResumedActivityChanged\(isTopResumedActivity: Boolean\)/);
+  assert.match(generated, /val interactive = minteaResumedForRecents && \(isInMultiWindowMode \|\|\s+\(minteaTopResumedForRecents && !minteaLeavingForRecents && roots.any \{ it.hasWindowFocus\(\) \}\)\)/);
+  assert.match(generated, /WindowInspector\.getGlobalWindowViews\(\)\.filter \{ root ->\s+root\.isAttachedToWindow && \(root === decor \|\|\s+\(token != null && root\.applicationWindowToken == token\) \|\| minteaOwnsRecentsRoot\(root\)\)/);
+  assert.match(generated, /if \(context is android\.app\.Activity\) return context === this/);
+  assert.match(generated, /ColorDrawable\(0xFF[\dA-F]{6}\.toInt\(\)\)\.also \{ root.overlay.add\(it\) \}/);
+  assert.match(generated, /cover\.setBounds\(0, 0, root.width, root.height\)/);
+  assert.match(generated, /minteaRecentsRoots\.toList\(\)\.forEach\(::forgetMinteaRecentsRoot\)/);
+  assert.match(generated, /observer\.removeOnWindowFocusChangeListener\(minteaRecentsFocus\)/);
+  assert.match(generated, /root\.removeOnLayoutChangeListener\(minteaRecentsLayout\)/);
+  assert.match(generated, /if \(interactive\) \{\s+minteaRecentsCovers.remove\(root\)\?\.let \{ root.overlay.remove\(it\) \}/);
   assert.doesNotMatch(generated, /FLAG_SECURE/);
   assert.throws(() => recents.protectRecents('class MainActivity {}'));
 });
