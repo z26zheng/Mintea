@@ -2,11 +2,11 @@ import {
   Activity, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore,
   type PropsWithChildren,
 } from 'react';
-import { AccessibilityInfo, AppState, Modal, Platform, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, Modal, Platform, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { FullWindowOverlay } from 'react-native-screens';
 import { usePathname, useRouter } from 'expo-router';
-import { requireOptionalNativeModule } from 'expo';
+import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
 import * as ScreenCapture from 'expo-screen-capture';
@@ -20,8 +20,16 @@ import {
 
 const captureKey = 'mintea-device-lock';
 const appSwitcherPrivacy = Platform.OS === 'ios'
-  ? requireOptionalNativeModule<{ protectPreviews: () => Promise<void> }>('MinteaAppSwitcherPrivacy')
+  ? requireOptionalNativeModule<{
+    protectPreviews: (enabled: boolean) => Promise<void>;
+    pendingLockResume?: () => Promise<number | null>;
+    addListener: (name: 'onLockResume', listener: (event: { generation: number }) => void) => { remove(): void };
+  }>('MinteaAppSwitcherPrivacy')
   : null;
+const LockResumeMarker = appSwitcherPrivacy?.pendingLockResume
+  ? requireNativeView<{ generation: number; lockDisabled?: boolean; style?: StyleProp<ViewStyle> }>('MinteaAppSwitcherPrivacy')
+  : null;
+const resumeMarkerStyle = { position: 'absolute', top: 0, left: 0, width: 1, height: 1 } as const;
 const usesSeparateCredentialActivity = Platform.OS === 'android' && Number(Platform.Version) < 30;
 const deviceOnly: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
@@ -48,11 +56,12 @@ export function useDeviceLock() {
 }
 
 export function DeviceLockProvider({ children }: PropsWithChildren) {
-  const { session } = useAuth();
+  const { session, isLoading } = useAuth();
   const userId = session?.user.id ?? null;
   const [controller] = useState(() => createDeviceLock({
     appState: appVisibility(AppState.currentState),
     usesSeparateCredentialActivity,
+    synchronizePrivacyOnStart: !!LockResumeMarker,
     readPreference: async (id) => {
       const value = await SecureStore.getItemAsync(storageKey(id), deviceOnly);
       if (value !== null && value !== 'on') throw new Error('Invalid device lock preference.');
@@ -73,24 +82,34 @@ export function DeviceLockProvider({ children }: PropsWithChildren) {
     privacy: (enabled) => {
       if (Platform.OS === 'ios') {
         // The app delegate protects previews even when the lock is disabled.
-        if (!enabled) return Promise.resolve();
-        if (!appSwitcherPrivacy?.protectPreviews) return Promise.reject(new Error('Screen privacy requires a Mintea native build.'));
-        return appSwitcherPrivacy.protectPreviews();
+        if (appSwitcherPrivacy?.pendingLockResume) return appSwitcherPrivacy.protectPreviews(enabled);
+        return enabled ? Promise.reject(new Error('Screen privacy requires a Mintea native build.')) : Promise.resolve();
       }
       return enabled ? ScreenCapture.preventScreenCaptureAsync(captureKey) : ScreenCapture.allowScreenCaptureAsync(captureKey);
     },
   }));
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (next) => controller.updateAppState(appVisibility(next)));
-    controller.updateAppState(appVisibility(AppState.currentState));
-    return () => subscription.remove();
+    let current = true;
+    const nativeResume = appSwitcherPrivacy?.pendingLockResume && appSwitcherPrivacy.addListener('onLockResume', ({ generation }) => {
+      controller.observeNativeResume(generation);
+    });
+    const update = (next: string | null) => {
+      controller.updateAppState(appVisibility(next));
+      if (next === 'active') void appSwitcherPrivacy?.pendingLockResume?.().then((generation) => {
+        if (current && generation !== null) controller.observeNativeResume(generation);
+      }).catch(() => {});
+    };
+    const subscription = AppState.addEventListener('change', update);
+    update(AppState.currentState);
+    return () => { current = false; subscription.remove(); nativeResume?.remove(); };
   }, [controller]);
 
-  useEffect(() => { void controller.setUser(userId); }, [controller, userId]);
+  useEffect(() => { if (!isLoading || userId) void controller.setUser(userId); }, [controller, userId, isLoading]);
   useEffect(() => () => { void controller.setUser(null); }, [controller]);
 
   const covered = deviceLockCoversSession(state, userId);
+  const lockDisabled = state.userId === userId && state.preference === 'off' && state.privacyReady && !isLoading;
   const controls = useMemo(() => ({
     ...state,
     getSnapshot: controller.getSnapshot,
@@ -102,6 +121,9 @@ export function DeviceLockProvider({ children }: PropsWithChildren) {
     <DeviceLockContext.Provider value={{ controls, covered }}>
       {children}
       {covered && userId ? <LockedDevice key={userId} userId={userId} controls={controls} /> : null}
+      {!covered && lockDisabled && LockResumeMarker && state.nativeResumeGeneration ? (
+        <LockResumeMarker generation={state.nativeResumeGeneration} lockDisabled style={resumeMarkerStyle} />
+      ) : null}
     </DeviceLockContext.Provider>
   );
 }
@@ -224,7 +246,11 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
   );
 
   if (Platform.OS === 'ios') {
-    return <FullWindowOverlay key={pathname} unstable_accessibilityContainerViewIsModal>{content}</FullWindowOverlay>;
+    return <FullWindowOverlay key={pathname} unstable_accessibilityContainerViewIsModal>
+      {content}
+      {LockResumeMarker && controls.nativeResumeGeneration ? <LockResumeMarker generation={controls.nativeResumeGeneration}
+        lockDisabled={false} style={resumeMarkerStyle} /> : null}
+    </FullWindowOverlay>;
   }
   // Mount after the Activity resumes so this window sits above any existing native modal.
   return ready ? (

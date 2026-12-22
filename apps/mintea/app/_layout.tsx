@@ -95,7 +95,7 @@ export default function RootLayout() {
         }
 
         return (
-          <DeviceLockScene sensitive={["(auth)", "security/mfa", "family/accept"].includes(route.name)}>
+          <DeviceLockScene sensitive={["(auth)", "security/mfa", "security/delete-account", "family/accept"].includes(route.name)}>
             {(guide || ["index", "(auth)", "security/mfa", "security/delete-account", "family/accept"].includes(route.name)
               || (Platform.OS !== "web" && route.name === "preview"))
               ? scene

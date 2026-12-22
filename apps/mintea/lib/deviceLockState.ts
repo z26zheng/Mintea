@@ -10,6 +10,7 @@ export type DeviceLockSnapshot = {
   privacyReady: boolean;
   canAuthenticate: boolean | null;
   appState: DeviceAppState;
+  nativeResumeGeneration?: number;
   busy: DeviceLockAction | null;
   error: string | null;
 };
@@ -45,7 +46,7 @@ export function deviceLockCoversSession(state: DeviceLockSnapshot, userId: strin
 
 export function createDeviceLock({
   appState, readPreference, writePreference, supported, authenticate, privacy,
-  usesSeparateCredentialActivity = false, now = () => performance.now(),
+  usesSeparateCredentialActivity = false, synchronizePrivacyOnStart = false, now = () => performance.now(),
 }: {
   appState: DeviceAppState;
   readPreference: (userId: string) => Promise<boolean>;
@@ -54,17 +55,18 @@ export function createDeviceLock({
   authenticate: (action: DeviceLockAction) => Promise<Authentication>;
   privacy: (enabled: boolean) => Promise<void>;
   usesSeparateCredentialActivity?: boolean;
+  synchronizePrivacyOnStart?: boolean;
   now?: () => number;
 }) {
   let state: DeviceLockSnapshot = {
-    userId: null, preference: 'off', locked: false, privacyReady: true,
+    userId: null, preference: 'off', locked: false, privacyReady: !synchronizePrivacyOnStart,
     canAuthenticate: null, appState, busy: null, error: null,
   };
   let identityRevision = 0;
   let backgroundRevision = 0;
   let resumeUntil: number | null = null;
   let promptPending = false;
-  let protectionApplied: boolean | null = false;
+  let protectionApplied: boolean | null = synchronizePrivacyOnStart ? null : false;
   let protectionQueue = Promise.resolve();
   const preferenceWrites = new Map<string, Promise<void>>();
   const listeners = new Set<() => void>();
@@ -103,11 +105,11 @@ export function createDeviceLock({
     const revision = ++identityRevision;
     resumeUntil = null;
     publish({
-      userId, preference: userId ? 'loading' : 'off', locked: Boolean(userId), privacyReady: !userId,
+      userId, preference: userId ? 'loading' : 'off', locked: Boolean(userId), privacyReady: !userId && !synchronizePrivacyOnStart,
       canAuthenticate: null, busy: null, error: null,
     });
     if (!userId) {
-      await configurePrivacy(false, revision).catch(() => {});
+      await syncSignedOutPrivacy(revision);
       return;
     }
     try {
@@ -143,6 +145,15 @@ export function createDeviceLock({
     }
   }
 
+  async function syncSignedOutPrivacy(revision: number) {
+    try {
+      await configurePrivacy(false, revision);
+      if (synchronizePrivacyOnStart && revision === identityRevision) publish({ privacyReady: true });
+    } catch {
+      // The native cover remains in place until a later sync succeeds.
+    }
+  }
+
   function updateAppState(next: DeviceAppState) {
     if (next === state.appState) return;
     if (next === 'background') {
@@ -158,6 +169,16 @@ export function createDeviceLock({
     } else {
       publish({ appState: next });
     }
+  }
+
+  function observeNativeResume(generation: number) {
+    if (!Number.isSafeInteger(generation) || generation <= (state.nativeResumeGeneration ?? 0)) return;
+    // UIKit reports a real background even if AppState delivery was suspended.
+    // A biometric result from before it cannot release this generation's lock.
+    backgroundRevision += 1;
+    resumeUntil = null;
+    const shouldLock = state.preference === 'on' || state.busy === 'enable';
+    publish({ nativeResumeGeneration: generation, ...(shouldLock ? { locked: true } : {}) });
   }
 
   async function action(kind: DeviceLockAction) {
@@ -243,9 +264,14 @@ export function createDeviceLock({
       return () => { listeners.delete(listener); };
     },
     setUser(userId: string | null) {
-      return userId === state.userId ? Promise.resolve() : load(userId);
+      if (userId !== state.userId) return load(userId);
+      if (!userId && synchronizePrivacyOnStart && !state.privacyReady) {
+        return syncSignedOutPrivacy(identityRevision);
+      }
+      return Promise.resolve();
     },
     updateAppState,
+    observeNativeResume,
     action,
     retry() {
       return state.busy ? Promise.resolve() : load(state.userId);

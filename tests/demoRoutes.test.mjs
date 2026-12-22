@@ -160,6 +160,14 @@ test('the web Stack background follows the active Mintea theme before a detail r
   assert.deepEqual(loadRoot('ios', {}, empty).navigationThemes, []);
 });
 
+test('the account deletion confirmation is treated as a sensitive native scene', () => {
+  const { layout } = loadRoot('android', {}, empty);
+  const screen = createElement(empty);
+  const options = (name) => layout({ children: screen, route: { name } }).props;
+  assert.equal(options('security/delete-account').sensitive, true);
+  assert.equal(options('transaction/new').sensitive, false);
+});
+
 test('configured preview keeps the existing platform-specific account access behavior', () => {
   const screen = createElement(empty);
   for (const platform of ['web', 'ios', 'android']) {

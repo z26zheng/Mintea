@@ -130,6 +130,71 @@ test('session start and real backgrounding cover every current or newly opened s
   assert.equal(prompts.length, 1);
 });
 
+test('UIKit can force a lock even when React never received the background event', async () => {
+  const { lock, covered, prompts } = fixture({ optedIn: { 'reader-a': true } });
+  await lock.setUser('reader-a');
+  const unlock = lock.action('unlock');
+  await Promise.resolve();
+  prompts[0].resolve(success);
+  await unlock;
+  assert.equal(covered(), false);
+
+  lock.observeNativeResume(5);
+  assert.equal(lock.getSnapshot().appState, 'active');
+  assert.equal(lock.getSnapshot().nativeResumeGeneration, 5);
+  assert.equal(covered(), true);
+  const nextUnlock = lock.action('unlock');
+  await Promise.resolve();
+  lock.observeNativeResume(5); // Both the activation event and the native query can report this entry.
+  lock.observeNativeResume(4);
+  prompts[1].resolve(success);
+  await nextUnlock;
+  assert.equal(covered(), false);
+  lock.observeNativeResume(5);
+  assert.equal(covered(), false);
+
+  lock.observeNativeResume(6);
+  const interrupted = lock.action('unlock');
+  await Promise.resolve();
+  lock.observeNativeResume(7);
+  prompts[2].resolve(success);
+  await interrupted;
+  assert.equal(lock.getSnapshot().nativeResumeGeneration, 7);
+  assert.equal(covered(), true);
+  assert.match(lock.getSnapshot().error, /interrupted/);
+});
+
+test('a disabled or signed-out session does not acknowledge native privacy before its configuration settles', async () => {
+  const configured = defer();
+  const settings = [];
+  const { lock, covered } = fixture({ optedIn: { 'reader-a': true }, hooks: {
+    synchronizePrivacyOnStart: true,
+    privacy: async (enabled) => {
+      settings.push(enabled);
+      if (!enabled) await configured.promise;
+    },
+  } });
+  assert.equal(lock.getSnapshot().privacyReady, false);
+  const startup = lock.setUser(null);
+  lock.observeNativeResume(1);
+  assert.equal(covered(), false);
+  assert.equal(lock.getSnapshot().privacyReady, false);
+  configured.resolve();
+  await startup;
+  assert.equal(lock.getSnapshot().privacyReady, true);
+
+  await lock.setUser('reader-a');
+  lock.observeNativeResume(2);
+  assert.equal(covered(), true);
+  const switchAccount = lock.setUser('reader-b');
+  assert.equal(covered('reader-b'), true);
+  await switchAccount;
+  assert.equal(lock.getSnapshot().preference, 'off');
+  assert.equal(lock.getSnapshot().privacyReady, true);
+  assert.equal(covered(), false);
+  assert.deepEqual(settings, [false, true, false]);
+});
+
 test('returning while enabling the lock keeps the workspace covered until storage settles', async () => {
   for (const succeeds of [true, false]) {
     const writeStarted = defer();
