@@ -1,8 +1,8 @@
 import { useReportingDate } from '../../lib/useReportingDate';
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { Keyboard, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -21,6 +21,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useTransferAccountSetup } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { BREAKPOINTS } from '../../lib/breakpoints';
@@ -111,6 +112,7 @@ function NewTransaction() {
   const router = useRouter();
   const openModal = useRouteModal();
   const focused = useIsFocused();
+  const { handoff, scene, monitor, revision } = useTransferAccountSetup();
   const motionAllowed = useMotionAllowed();
   const scroll = useRef<ScrollView>(null);
   const dismiss = useDismiss('/(tabs)/transactions');
@@ -144,6 +146,7 @@ function NewTransaction() {
   const [notes, setNotes] = useState('');
   const [showDetails, setShowDetails] = useState(false);
   const [picker, setPicker] = useState<'account' | 'destination' | 'category' | 'tags' | null>(null);
+  const [returningFromSetup, setReturningFromSetup] = useState(() => handoff.has(scene));
   const [invalidAttempts, setInvalidAttempts] = useState(0);
   const attempted = invalidAttempts > 0;
   const revealedAttempt = useRef(0);
@@ -161,6 +164,29 @@ function NewTransaction() {
   const destinationTrigger = useRef<View>(null);
   const categoryTrigger = useRef<View>(null);
   const manualAccountTrigger = useRef<View>(null);
+
+  useFocusEffect(useCallback(() => {
+    if (!handoff.has(scene)) return;
+    let active = true;
+    void handoff.verifyReturn(scene, monitor).then(() => {
+      const scope = monitor.verifiedScope();
+      if (!active || !scope || monitor.getSnapshot().revision !== revision) return;
+      const draft = handoff.take(scene, queryViewer, revision, scope);
+      if (draft) {
+        setKind('transfer');
+        setAccountId(draft.accountId);
+        setDestinationId(draft.destinationId);
+        setAmount(draft.amount);
+        setDescription(draft.description);
+        setDateOverride(draft.date);
+        setTagIds(draft.tagIds);
+        setNotes(draft.notes);
+        setShowDetails(draft.showDetails);
+      }
+      setReturningFromSetup(false);
+    });
+    return () => { active = false; };
+  }, [handoff, scene, monitor, revision, queryViewer]));
 
   const date = dateOverride ?? draftDay ?? today;
   const isTransfer = kind === 'transfer';
@@ -231,17 +257,17 @@ function NewTransaction() {
     onSettled: () => { saving.current = false; },
   });
   const recording = create.isPending;
-  const busy = recording || create.isSuccess || recordingIssue !== null;
+  const busy = recording || returningFromSetup || create.isSuccess || recordingIssue !== null;
   const paused = accounts.isPaused || profile.isPaused;
   const queryError = paused || profile.isError || accounts.isError || entry?.scopeChanged ||
     (accounts.isSuccess && profile.isSuccess && !entry);
   const checking = !accounts.isSuccess || !profile.isSuccess || accounts.isFetching || profile.isFetching;
   const noTransferAccounts = !checking && !queryError && isTransfer && transferSources.length === 0;
   const setup = !checking && !queryError ? entry?.setup : null;
-  const recordDisabled = !!queryError || checking || sourceOptions.length === 0;
+  const recordDisabled = returningFromSetup || !!queryError || checking || sourceOptions.length === 0;
   const exit = useDraftExit({
     dirty: !create.isSuccess && dirty,
-    busy: recording || picker !== null,
+    busy: recording || returningFromSetup || picker !== null,
     dismiss,
     onSave: !recordDisabled && !picker && !busy ? submit : undefined,
     message: recordingIssue ? 'Check Transactions before recording this entry again.' : 'Your unsaved activity will be cleared.',
@@ -258,7 +284,7 @@ function NewTransaction() {
   }, [addReceipt, create.isSuccess, dismiss, focused, recorded, router]);
 
   function changeKind(next: ManualCaptureKind) {
-    if (saving.current || pendingRequest.current || kind === next) return;
+    if (saving.current || pendingRequest.current || returningFromSetup || kind === next) return;
     setInvalidAttempts(0);
     setKind(next);
     if (next === 'transfer' && !transferSources.some((account) => account.id === source?.id)) {
@@ -337,8 +363,18 @@ function NewTransaction() {
 
   function addManualAccount() {
     if (!focused || saving.current || accountEditorBlocked) return;
+    const scope = monitor.verifiedScope();
+    if (isTransfer && (!scope || !ownerId || ownerId !== queryViewer || !householdId)) return;
     if (native) Keyboard.dismiss();
-    openModal('/account/new', manualAccountTrigger.current, () => accountTrigger.current);
+    if (isTransfer && scope && ownerId && householdId) {
+      const transferSetup = handoff.begin(scene, ownerId, householdId, revision, scope, {
+        accountId: selectedId, destinationId, amount, description, date, tagIds: [...tagIds], notes, showDetails,
+      });
+      setReturningFromSetup(true);
+      openModal({ pathname: '/account/new', params: { transferSetup } }, manualAccountTrigger.current, () => accountTrigger.current);
+    } else {
+      openModal('/account/new', manualAccountTrigger.current, () => accountTrigger.current);
+    }
   }
 
   const errorNotice = queryError ? (
@@ -367,7 +403,7 @@ function NewTransaction() {
   ) : (
     <>
       <TransactionFormHeader title="Add activity" label={recording ? 'Recording…' : 'Record'} busy={recording}
-        disabled={recordDisabled} locked={Boolean(picker || exit.confirmation || create.isSuccess || recordingIssue)}
+        disabled={recordDisabled} locked={Boolean(returningFromSetup || picker || exit.confirmation || create.isSuccess || recordingIssue)}
         onClose={() => { if (!saving.current) exit.close(); }} onSave={() => submit()} shortcutEnabled={false} />
       {exit.confirmation}
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
@@ -375,6 +411,9 @@ function NewTransaction() {
         contentContainerStyle={native ? { paddingBottom: Math.max(56, insets.bottom + 24) } : undefined}
         contentContainerClassName="gap-4 px-4 py-5 pb-14 sm:px-6">
         {errorNotice}
+        {returningFromSetup ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
+          Checking the new account…
+        </Text> : null}
         {connectionMessage ? <ErrorNotice message={connectionMessage} /> : null}
         {recordingIssue === 'unconfirmed' ? (
           <View className="gap-2">
@@ -497,7 +536,8 @@ function NewTransaction() {
             <Pressable
               accessibilityRole="button"
               aria-expanded={showDetails}
-              accessibilityState={{ expanded: showDetails }}
+              accessibilityState={{ expanded: showDetails, disabled: busy }}
+              disabled={busy}
               onPress={() => setShowDetails(!showDetails)}
               className={`min-h-11 flex-row items-center gap-2 self-start rounded-lg px-2 ${FOCUS}`}
             >

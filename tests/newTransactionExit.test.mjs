@@ -5,6 +5,7 @@ import ts from 'typescript';
 
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
+import { accountAccessFingerprint, createTransferAccountSetup } from '../apps/mintea/lib/accountAccess.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
@@ -59,6 +60,15 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
   const accounts = [account('checking'), account('savings')];
   const catalog = { isSuccess: true, data: accounts };
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'household', timezone: 'UTC' } };
+  const handoff = createTransferAccountSetup();
+  const scene = {};
+  let accessRevision = 0;
+  const monitor = { getSnapshot: () => ({ revision: accessRevision }),
+    verifiedScope: () => accountAccessFingerprint('reader', [
+      { user_id: 'reader', household_id: 'household', role: 'owner' },
+    ], catalog.data),
+    verifyAfterReturn: async () => {},
+  };
   const result = { status: 'idle', data: undefined, variables: undefined };
   const useState = (initial) => {
     const slot = at++;
@@ -144,6 +154,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
       accountsQuery: () => ({ key: 'accounts' }), tagsQuery: () => [], isValidIsoDate },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader' }) },
+    '../../lib/accountAccessBoundary': { useTransferAccountSetup: () => ({ handoff, scene, monitor, revision: accessRevision }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (accounts, viewerId, householdId) =>
       accountDisambiguation.distinguishAccounts(accounts ?? [], new Map(), { viewerId, householdId }) },
@@ -184,10 +195,16 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     }
     walk(tree);
     return (type, label) => nodes.find((node) => (node.type === type || node.type.name === type)
-      && (label === undefined || node.props.label === label))?.props;
+      && (label === undefined || node.props.label === label
+        || (node.type === 'Pressable' && [].concat(node.props.children).some((child) => child?.props?.children === label))))?.props;
   }
   return {
-    render, commands, requests, catalog, profile, modalOpeners,
+    render, commands, requests, catalog, profile, modalOpeners, handoff,
+    rotateAccess() {
+      for (const prior of slots) prior?.cleanup?.();
+      slots.length = 0;
+      accessRevision++;
+    },
     setMotionAllowed(value) { motionAllowed = value; },
     setReportingDay(value) { reportingDay = value; },
     setOnline(value) { online = value; },
@@ -289,7 +306,7 @@ test('direct activity entry offers a usable next step only after confirming the 
   assert.equal(screen.guarded, false);
 });
 
-test('Transfer can open manual account setup without replacing or posting its draft', () => {
+test('Transfer can open manual account setup and retain its draft when the account form is canceled', async () => {
   for (const os of ['android', 'web']) {
     const screen = draftScreen(os);
     const [checking, savings] = screen.catalog.data;
@@ -321,7 +338,10 @@ test('Transfer can open manual account setup without replacing or posting its dr
     get('Button', 'Add manual account').ref.current = trigger;
     get('PickerField', 'From account').buttonRef.current = fallback;
     get('Button', 'Add manual account').onPress();
-    assert.deepEqual(screen.commands.at(-1), ['push', '/account/new']);
+    const [operation, route] = screen.commands.at(-1);
+    assert.equal(operation, 'push');
+    assert.equal(route.pathname, '/account/new');
+    assert.ok(route.params.transferSetup);
     if (os === 'android') assert.deepEqual(screen.commands.at(-2), ['keyboard']);
     assert.equal(screen.modalOpeners[0].opener, trigger);
     assert.equal(screen.modalOpeners[0].fallback(), fallback);
@@ -329,10 +349,10 @@ test('Transfer can open manual account setup without replacing or posting its dr
     assert.equal(screen.requests.length, 0);
 
     screen.focus(false);
-    const newAccount = { ...checking, id: 'new', name: 'New savings' };
-    screen.catalog.data = [...screen.catalog.data, newAccount];
     screen.render();
     screen.focus(true);
+    screen.render();
+    await new Promise((resolve) => setImmediate(resolve));
     get = screen.render();
     assert.equal(get('PickerField', 'From account').value, 'checking');
     assert.equal(get('PickerField', 'To account').value, 'savings');
@@ -341,14 +361,53 @@ test('Transfer can open manual account setup without replacing or posting its dr
 
     get('PickerField', 'To account').onPress();
     get = screen.render();
-    assert.deepEqual(get('AccountPicker').accounts, [savings, newAccount]);
-    get('AccountPicker').onSelect(newAccount);
+    assert.deepEqual(get('AccountPicker').accounts, [savings]);
+    get('AccountPicker').onSelect(savings);
     get('AccountPicker').onClose();
     screen.render()('Header').onSave();
     assert.equal(screen.requests[0].input.accountId, 'checking');
-    assert.equal(screen.requests[0].input.destinationAccountId, 'new');
+    assert.equal(screen.requests[0].input.destinationAccountId, 'savings');
     assert.equal(screen.requests[0].input.amountCents, 4560);
   }
+});
+
+test('an exact new manual destination survives the access remount without recording anything', async () => {
+  const screen = draftScreen('web');
+  const [checking, savings] = screen.catalog.data;
+  screen.catalog.data = [{ ...checking, currency: 'CAD' }];
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('Field', 'Amount').onChangeText('12.37');
+  screen.render()('Field', 'Description (optional)').onChangeText('Pocket money');
+  screen.render()('BillDateInput').onChange('2026-12-15');
+  screen.render()('Pressable', 'Add tags or memo').onPress();
+  screen.render()('Field', 'Memo (optional)').onChangeText('Add to the holiday envelope');
+
+  screen.render()('Button', 'Add manual account').onPress();
+  const { transferSetup } = screen.commands.at(-1)[1].params;
+  screen.focus(false);
+  screen.render();
+  screen.handoff.confirm(transferSetup, 'reader', 'household', savings.id);
+  screen.catalog.data = [...screen.catalog.data, { ...savings, currency: 'CAD' }];
+  screen.rotateAccess();
+  screen.render();
+  screen.focus(true);
+  screen.render();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  let get = screen.render();
+  assert.equal(get('SegmentedControl').value, 'transfer');
+  assert.equal(get('Field', 'Amount (CAD)').value, '12.37');
+  assert.equal(get('PickerField', 'From account').value, checking.name);
+  assert.equal(get('Field', 'Description (optional)').value, 'Pocket money');
+  assert.equal(get('BillDateInput').value, '2026-12-15');
+  assert.equal(get('Field', 'Memo (optional)').value, 'Add to the holiday envelope');
+  assert.equal(screen.requests.length, 0);
+
+  assert.equal(get('PickerField', 'To account').value, 'Choose a destination');
+  get('PickerField', 'To account').onPress();
+  get = screen.render();
+  assert.deepEqual(get('AccountPicker').accounts, [screen.catalog.data[1]]);
+  assert.equal(screen.requests.length, 0);
 });
 
 test('the destination retains its account label when a transfer excludes the source', () => {

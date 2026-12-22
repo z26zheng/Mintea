@@ -22,7 +22,7 @@ const PAGE_SIZE = 500;
 
 /** Only a single new, unlinked account owned by this reader may resume the
  * statement. Any other access change still discards the entire import. */
-function addedOwnAccount(before: string, after: string, viewer: string, household: string) {
+function addedOwnAccount(before: string, after: string, viewer: string, household: string, expectedId?: string) {
   type Scope = [string, string[][], [string, string, string | null, string][]];
   try {
     const [home, roster, prior] = JSON.parse(before) as Scope;
@@ -31,11 +31,58 @@ function addedOwnAccount(before: string, after: string, viewer: string, househol
         accounts.length !== prior.length + 1) return false;
     const ids = new Set(prior.map(([id]) => id));
     const added = accounts.filter(([id]) => !ids.has(id));
-    return added.length === 1 && added[0]![1] === viewer && added[0]![2] === null &&
+    return added.length === 1 && (!expectedId || added[0]![0] === expectedId) &&
+      added[0]![1] === viewer && added[0]![2] === null &&
       JSON.stringify(accounts.filter(([id]) => ids.has(id))) === JSON.stringify(prior);
   } catch {
     return false;
   }
+}
+
+type TransferDraft = {
+  accountId: string | null;
+  destinationId: string | null;
+  amount: string;
+  description: string;
+  date: string;
+  tagIds: string[];
+  notes: string;
+  showDetails: boolean;
+};
+
+/** One in-memory handoff for the exact account form opened from a transfer. */
+export function createTransferAccountSetup() {
+  let pending: {
+    scene: object; token: string; viewer: string; household: string; revision: number;
+    scope: string; draft: TransferDraft; addedId?: string;
+  } | null = null;
+
+  return {
+    begin(scene: object, viewer: string, household: string, revision: number, scope: string, draft: TransferDraft) {
+      const token = globalThis.crypto?.randomUUID?.() ?? `transfer-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      pending = { scene, token, viewer, household, revision, scope, draft };
+      return token;
+    },
+    confirm(token: string, viewer: string, household: string, accountId: string) {
+      if (pending?.token === token && pending.viewer === viewer && pending.household === household && !pending.addedId) {
+        pending.addedId = accountId;
+      }
+    },
+    has(scene: object) { return pending?.scene === scene; },
+    async verifyReturn<Cache>(scene: object, monitor: ReturnType<typeof createAccountAccessMonitor<Cache>>) {
+      if (pending?.scene === scene && pending.revision === monitor.getSnapshot().revision) await monitor.verifyAfterReturn();
+    },
+    take(scene: object, viewer: string | null, revision: number, scope: string) {
+      if (pending?.scene !== scene) return;
+      const handoff = pending;
+      pending = null;
+      if (handoff.viewer === viewer && handoff.revision + 1 === revision && handoff.addedId &&
+          addedOwnAccount(handoff.scope, scope, viewer, handoff.household, handoff.addedId)) return handoff.draft;
+    },
+    clear(scene: object) {
+      if (pending?.scene === scene) pending = null;
+    },
+  };
 }
 
 async function readPages<Row>(read: (start: number, end: number) => PromiseLike<{

@@ -1,7 +1,7 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { useIsFocused, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -18,7 +18,7 @@ import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDraftExit } from '../../components/useDraftExit';
-import { useAccountFormReceipt } from '../../lib/accountAccessBoundary';
+import { useAccountFormReceipt, useTransferAccountSetup } from '../../lib/accountAccessBoundary';
 import { useDismiss } from '../../lib/useDismiss';
 import { accountTypeColumns, normalizeOpeningBalance } from '../../lib/manualAccountEntry';
 import { useTheme } from '../../lib/theme';
@@ -39,13 +39,15 @@ const accountTypes: Array<{
 ];
 const cash = accountTypes[0]!;
 type BalanceDraft = { amount: string; touched: boolean; direction: 'usual' | 'reverse' };
-type AccountAttempt = { input: CreateManualAccountInput; viewer: string; check?: { defaultCurrency?: string } };
+type AccountAttempt = { input: CreateManualAccountInput; viewer: string; transferSetup?: string; check?: { defaultCurrency?: string } };
 const emptyBalance: BalanceDraft = { amount: '', touched: false, direction: 'usual' };
 const rejectedBeforeSave = new Set(['22023', '42501', '40001']);
 
 function NewAccount() {
   const { client, session } = useAuth();
   const router = useRouter();
+  const { transferSetup } = useLocalSearchParams<{ transferSetup?: string }>();
+  const { handoff } = useTransferAccountSetup();
   const focused = useIsFocused();
   const { colors } = useTheme();
   const dismiss = useDismiss('/(tabs)/accounts');
@@ -104,7 +106,8 @@ function NewAccount() {
     },
     networkMode: 'always',
     gcTime: 0,
-    onSuccess: () => {
+    onSuccess: (account, request) => {
+      if (request.transferSetup) handoff.confirm(request.transferSetup, request.viewer, request.input.householdId, account.id);
       attempt.current = null;
       setSaveIssue(null);
       finish();
@@ -197,6 +200,7 @@ function NewAccount() {
     }
     const next: AccountAttempt = {
       viewer,
+      ...(typeof transferSetup === 'string' && transferSetup ? { transferSetup } : {}),
       input: {
         householdId,
         requestId: `account-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,

@@ -85,7 +85,7 @@ function load(file, modules) {
   return exports;
 }
 
-function accountEntry(platform) {
+function accountEntry(platform, { transferSetup } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -107,6 +107,7 @@ function accountEntry(platform) {
   let taken = false;
   let dismissed = 0;
   let slot = 0;
+  const transferConfirmations = [];
   const noop = () => {};
   const hosts = new Proxy({}, { get: (_, name) => name });
   const client = { from(table) {
@@ -136,7 +137,7 @@ function accountEntry(platform) {
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
       useWindowDimensions: () => ({ fontScale: 1 }),
     },
-    'expo-router': { useIsFocused: () => true, useRouter: () => ({}) },
+    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup }), useRouter: () => ({}) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
@@ -162,7 +163,7 @@ function accountEntry(platform) {
     '../../components/useDraftExit': { useDraftExit: (input) => { draftExit = input; return {}; } },
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed,
       finish: () => { completed = true; }, take: () => { if (taken) return false; taken = true; return true; },
-    }) },
+    }), useTransferAccountSetup: () => ({ handoff: { confirm: (...args) => transferConfirmations.push(args) } }) },
     '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'viewer' } } }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/choiceKeyboard': {},
@@ -189,13 +190,13 @@ function accountEntry(platform) {
       props.options?.some((option) => option.label === label))?.props;
   }
   return {
-    defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads,
+    defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads, transferConfirmations,
     disconnect() { online = false; },
     receipt(result) { receipt = result; },
     run() { return mutation.mutationFn(attempts.at(-1)); },
     get dirty() { return draftExit.dirty; }, get dismissed() { return dismissed; },
     reject(error) { mutation.onError(error, attempts.at(-1)); pending = false; mutation.onSettled(); },
-    complete() { mutation.onSuccess(); pending = false; mutation.onSettled(); },
+    complete() { mutation.onSuccess({ id: 'created' }, attempts.at(-1)); pending = false; mutation.onSettled(); },
   };
 }
 
@@ -303,7 +304,7 @@ test('a direction-only draft stays dirty across currencies without becoming a bl
 });
 
 test('an unconfirmed save checks and replays the exact account details without issuing a second request ID', async () => {
-  const entry = accountEntry('web');
+  const entry = accountEntry('web', { transferSetup: 'from-transfer' });
   const form = entry.render();
   form('Account name').onChangeText('My cash');
   form('Balance held (USD)').onChangeText('1032.17');
@@ -334,8 +335,10 @@ test('an unconfirmed save checks and replays the exact account details without i
     ['household_id', 'home'], ['owner_user_id', 'viewer'], ['manual_create_request_id', 'eq', first.requestId],
   ] }]);
   assert.deepEqual(entry.rpcWrites, [{ ...first, expectedDefaultCurrency: 'EUR' }]);
+  assert.deepEqual(entry.transferConfirmations, []);
 
   entry.complete();
+  assert.deepEqual(entry.transferConfirmations, [['from-transfer', 'viewer', 'home', 'created']]);
   const saved = entry.render();
   assert.equal(entry.dirty, false);
   assert.equal(entry.dismissed, 1);

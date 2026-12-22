@@ -6,7 +6,7 @@ import { Children, createElement, isValidElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
-import { createAccountFormReceipt } from '../apps/mintea/lib/accountAccess.ts';
+import { createAccountFormReceipt, createTransferAccountSetup } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
@@ -317,7 +317,8 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     'expo-router': expo, 'react-native': { Platform: { OS: 'web' }, View: pass, Text: pass, ScrollView: pass },
     '@tanstack/react-query': { QueryClientProvider: pass }, '../components/ui': ui,
     './auth': auth, './tabRefresh': {}, './routeModal': { RouteFocusProvider: pass }, './accountAccess': {
-      createAccountFormReceipt, createAccountAccessMonitor: () => ({ getSnapshot: () => status, subscribe: empty }),
+      createAccountFormReceipt, createTransferAccountSetup,
+      createAccountAccessMonitor: () => ({ getSnapshot: () => status, subscribe: empty }),
     },
   });
   const { RequireAuth } = loadRoute('components/RequireAuth.tsx', {
