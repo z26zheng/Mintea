@@ -66,7 +66,7 @@ export function SetupScreen() {
           <View className="gap-7 md:flex-row md:gap-10 lg:gap-16">
             <View className="justify-center gap-5 md:min-w-0 md:flex-1">
               <Text
-                accessibilityRole="header"
+                accessibilityRole="header" aria-level={1}
                 className="text-[44px] font-semibold leading-[47px] tracking-[-1.8px] text-ink-950 dark:text-ink-50 lg:text-[64px] lg:leading-[67px] lg:tracking-[-2.7px]"
               >
                 Explore a sample <Text className="text-mint-800 dark:text-mint-300">household.</Text>

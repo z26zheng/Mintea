@@ -129,7 +129,7 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
 
   return (
     <View className="gap-3">
-      <Text ref={reviewHeading} accessibilityRole="header" tabIndex={-1} className={heading}>{initialScannedText ? 'Review scanned prices' : 'Review pasted prices'}</Text>
+      <Text ref={reviewHeading} accessibilityRole="header" aria-level={3} tabIndex={-1} className={heading}>{initialScannedText ? 'Review scanned prices' : 'Review pasted prices'}</Text>
       {initialScannedText ? <Text className={detail}>Check the names and prices against your receipt. You can edit or deselect any item.</Text> : null}
       {hasSymbols ? (
         <Pressable accessibilityRole="checkbox" aria-checked={symbolConfirmed} accessibilityState={{ checked: symbolConfirmed, disabled }} disabled={disabled}

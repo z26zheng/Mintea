@@ -331,7 +331,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
               ) : <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><MinteaMark size={32} /></View>}
             </View>
             <View className="gap-1">
-              <Text ref={heading} accessibilityRole="header" className={`font-semibold tracking-[-1.2px] text-ink-950 dark:text-ink-50 ${tight ? 'text-[27px] leading-8' : 'text-[36px] leading-[42px]'}`}>
+              <Text ref={heading} accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.2px] text-ink-950 dark:text-ink-50 ${tight ? 'text-[27px] leading-8' : 'text-[36px] leading-[42px]'}`}>
                 {selectedPlan ? 'Edit June limit' : pages[page]}
               </Text>
               <Text className={detail}>{page === 'overview' ? 'Fictional data. Changes reset when you leave the sample.' : 'Sample household · Fictional data'}</Text>
@@ -364,7 +364,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
                     {split ? browse : null}
                   </View>
                   <Card className={`gap-1 rounded-[22px] p-2 ${split ? 'min-w-0 flex-[1.12]' : ''}`}>
-                    <Text accessibilityRole="header" className={`${title} px-2 pt-2`}>Try a change</Text>
+                    <Text accessibilityRole="header" aria-level={2} className={`${title} px-2 pt-2`}>Try a change</Text>
                     {purchase ? <Task label="Categorize a purchase" description={`${purchase.name} · ${formatMoney(Math.abs(purchase.amountCents))}`}
                       icon="pricetag-outline" onPress={() => inspect(purchase.id)} /> : null}
                     <Task label="Adjust a budget limit" description={`${formatMoney(Math.abs(budget.remainingCents))} ${budget.remainingCents < 0 ? 'over' : 'left in'} planned categories`}
@@ -425,7 +425,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
               {selected.category === 'Paycheck' ? <Text className={detail}>This paycheck counts toward June income.</Text> : (
                 <View className="gap-2">
                   <View className="gap-0.5">
-                    <Text accessibilityRole="header" className={title}>Choose a category</Text>
+                    <Text accessibilityRole="header" aria-level={2} className={title}>Choose a category</Text>
                     <Text className={detail}>Each row shows June spending if you choose it.</Text>
                   </View>
                   <Card className="overflow-hidden rounded-[22px]">
@@ -490,7 +490,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
                 <Progress ratio={budget.spentShare ?? 0} dark tone={budget.status === 'over' ? 'amber' : 'pale'} />
                 <Text className="text-sm leading-5 text-mint-100">{spentAgainstLimit(budget.spentCents, budget.plannedCents)}</Text>
               </View>
-              <Text accessibilityRole="header" className={title}>Category limits</Text>
+              <Text accessibilityRole="header" aria-level={2} className={title}>Category limits</Text>
               <Card className="gap-2 rounded-[22px] px-3 pb-3">
                 {plans.map(({ category, plannedCents, spentCents }, index) => <View key={category}
                   className={`gap-1 pt-1 ${index ? 'border-t border-ink-100 dark:border-ink-800' : ''}`}>
@@ -538,7 +538,7 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
                 <Text className="text-sm leading-5 text-mint-100">{formatMoney(sampleGoal.savedCents)} saved toward {formatMoney(sampleGoal.targetCents)}</Text>
               </View>
               <Card className="gap-3 rounded-[22px] p-4">
-                <Text accessibilityRole="header" className={title}>Monthly contribution</Text>
+                <Text accessibilityRole="header" aria-level={2} className={title}>Monthly contribution</Text>
                 <View className={tight ? 'gap-2' : 'flex-row gap-2'} accessibilityRole="radiogroup" accessibilityLabel="Monthly contribution">
                   {[20_000, 40_000, 80_000].map((cents) => <Pressable key={cents} accessibilityRole="radio"
                     accessibilityState={{ checked: monthlyCents === cents }} aria-checked={monthlyCents === cents}

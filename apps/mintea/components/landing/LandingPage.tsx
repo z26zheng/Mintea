@@ -72,7 +72,7 @@ export function LandingPage({ configured = true }: { configured?: boolean; isAut
   const preview = <SampleBalance size={size} scale={scale} />;
   const introduction = (
     <View className="gap-2">
-      <Text accessibilityRole="header" accessibilityLabel="Your money, in focus."
+      <Text accessibilityRole="header" aria-level={1} accessibilityLabel="Your money, in focus."
         className={`font-semibold tracking-[-1.5px] text-ink-950 dark:text-ink-50 ${headlineSize}`}>
         Your money,{'\n'}<Text className="text-mint-800 dark:text-mint-300">in focus.</Text>
       </Text>

@@ -135,7 +135,7 @@ export function ReceiptItemCalculator({
       <View className="flex-row items-center gap-3">
         <IconBadge name="calculator-outline" size={38} />
         <View className="min-w-0 flex-1">
-          <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50">
+          <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
             Receipt items
           </Text>
           <Text className={secondary}>Purchase total {money(-postedCents)}</Text>
@@ -156,7 +156,7 @@ export function ReceiptItemCalculator({
             ))}
           </View>
           <View className="gap-2 border-t border-ink-200 pt-3 dark:border-ink-800">
-            <Text accessibilityRole="header" className="text-sm font-semibold text-ink-900 dark:text-ink-50">Categories to save</Text>
+            <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">Categories to save</Text>
             {calculation.parts.map(({ categoryId, amountCents }) => (
               <View key={categoryId ?? 'uncategorized'} className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <Text className={regular}>{name(categoryId)}</Text>

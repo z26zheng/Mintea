@@ -66,7 +66,7 @@ function ResultTile({ name, amount, difference, deficits, detail, index }: {
 function FlowBreakdown({ name, line }: { name: string; line: CashFlowLine }) {
   return (
     <View className="min-w-[168px] flex-1 gap-1.5 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
-      <Text accessibilityRole="header" className="text-sm font-semibold text-ink-900 dark:text-ink-50">{name}</Text>
+      <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">{name}</Text>
       {([
         ['Income', line.incomeCents], ['Spending', -line.spendingCents],
         ...(line.oneTimeCostCents ? [['One-time cost', -line.oneTimeCostCents] as const] : []),
@@ -136,7 +136,7 @@ export function CashFlowComparison({ today, primary, alternative, baseline, rece
         </Text>
       ) : null}
       <View className="gap-2">
-        <Text accessibilityRole="header" className="text-sm font-semibold text-ink-900 dark:text-ink-50">Explore a month</Text>
+        <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">Explore a month</Text>
         <View className="flex-row flex-wrap gap-x-3 gap-y-1">
           {(alternative ? SERIES : SERIES.slice(0, 2)).map(({ dot, bar }) => (
             <View key={dot} className="flex-row items-center gap-1.5">
@@ -170,7 +170,7 @@ export function CashFlowComparison({ today, primary, alternative, baseline, rece
         </ScrollView>
       </View>
       <View className="gap-2" accessibilityLiveRegion="polite">
-        <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50">{formatMonthLabel(month.date)} breakdown</Text>
+        <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-900 dark:text-ink-50">{formatMonthLabel(month.date)} breakdown</Text>
         <View className="flex-row flex-wrap gap-2">
           <FlowBreakdown name={baselineLabel} line={month.baseline} />
           <FlowBreakdown name={primary.name} line={month.primary} />

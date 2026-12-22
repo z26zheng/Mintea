@@ -112,7 +112,7 @@ export function Title({ children, ref }: { children: ReactNode; ref?: Ref<Text> 
     <Text
       ref={ref}
       tabIndex={ref ? -1 : undefined}
-      accessibilityRole="header"
+      accessibilityRole="header" aria-level={1}
       className="text-3xl sm:text-[34px] sm:leading-10 font-semibold tracking-[-1px] text-ink-900 dark:text-ink-50"
     >
       {children}
@@ -500,7 +500,7 @@ export function EmptyState({
         className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-mint-50 dark:bg-mint-950">
         <Ionicons name={icon} size={26} color={colors.accent} />
       </View>
-      <Text accessibilityRole="header" className="text-center text-xl font-semibold leading-7 tracking-tight text-ink-900 dark:text-ink-50">
+      <Text accessibilityRole="header" aria-level={2} className="text-center text-xl font-semibold leading-7 tracking-tight text-ink-900 dark:text-ink-50">
         {title}
       </Text>
       <Text className="mt-2 max-w-sm text-center text-sm leading-5 text-ink-600 dark:text-ink-300">

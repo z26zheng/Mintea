@@ -91,7 +91,7 @@ function LayoutEditor({ layout, close, save }: {
         <View accessibilityViewIsModal className="max-h-[94%] w-full max-w-[490px] overflow-hidden rounded-t-[28px] bg-white dark:bg-ink-900 sm:rounded-[28px]">
           <View className="flex-row items-center gap-3 px-5 pb-1 pt-5 sm:px-6">
             <View className="min-w-0 flex-1">
-              <Text accessibilityRole="header" className="text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-white">Edit overview</Text>
+              <Text accessibilityRole="header" aria-level={2} className="text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-white">Edit overview</Text>
             </View>
             <IconButton ref={initial} label="Close overview editor" name="close" onPress={close} disabled={busy} />
           </View>
@@ -106,7 +106,7 @@ function LayoutEditor({ layout, close, save }: {
               return (
                 <View key={id}>
                   {index === visible.length ? (
-                    <Text accessibilityRole="header" className="px-2 pb-2 pt-4 text-sm font-semibold text-ink-500 dark:text-ink-400">Hidden</Text>
+                    <Text accessibilityRole="header" aria-level={3} className="px-2 pb-2 pt-4 text-sm font-semibold text-ink-500 dark:text-ink-400">Hidden</Text>
                   ) : null}
                   <View className="min-h-[60px] flex-row items-center border-t border-ink-100 pl-2 dark:border-ink-800">
                     <Ionicons accessible={false} name={icon} color={hidden ? colors.textMuted : colors.accent} size={18} />

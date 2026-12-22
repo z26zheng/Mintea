@@ -88,7 +88,7 @@ export function MissedBillReview({ bills, income, today, dismissed, onDismiss, o
   return (
     <Card className="overflow-hidden rounded-[22px]">
       <View className="gap-1 px-4 py-3">
-        <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50">Review past due</Text>
+        <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Review past due</Text>
         {visibleCount ? <Text className={BODY}>Check scheduled payments and estimated deposits that may still be open.</Text> : null}
       </View>
       <BillEvents events={showAll ? visibleBills : visibleBills.slice(0, PREVIEW_COUNT)} today={today} {...actions}

@@ -39,7 +39,7 @@ function Timeline({
   const maxMonths = Math.max(estimate.payments.length, baseline?.payments.length ?? 0, 1);
   return (
     <View className="gap-3">
-      <Text accessibilityRole="header" className="text-sm font-semibold text-ink-900 dark:text-ink-50">Time to payoff</Text>
+      <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">Time to payoff</Text>
       {[
         { title: 'Minimum only', estimate: baseline, tone: 'bg-[#7A89DE] dark:bg-[#9BAAF9]' },
         { title: 'Your payment', estimate, tone: 'bg-mint-600' },

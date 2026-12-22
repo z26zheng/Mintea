@@ -214,7 +214,7 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="flex-grow justify-center p-6">
         <View className="w-full max-w-sm self-center gap-5">
           <IconBadge name="lock-closed-outline" size={52} tone="accent" />
-          <Text ref={heading} accessibilityRole="header" className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+          <Text ref={heading} accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
             Mintea is locked
           </Text>
           {loading || enabling ? <Loading label={enabling ? 'Turning on device lock…' : 'Checking your device lock…'} /> : (

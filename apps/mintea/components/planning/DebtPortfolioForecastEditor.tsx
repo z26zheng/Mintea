@@ -91,14 +91,14 @@ export function DebtPortfolioForecastEditor({
       ) : reviewed ? (
         <>
           <View className="gap-2 rounded-xl bg-mint-50 p-3 dark:bg-mint-950">
-            <Text ref={reviewHeading} nativeID={reviewId} tabIndex={-1} accessibilityRole="header" className={heading}>
+            <Text ref={reviewHeading} nativeID={reviewId} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>
               {formatMoney(reviewed.plan.monthlyPaymentCents)} per month from {reviewed.fundingName}
             </Text>
             <Text className={detail}>First payment {formatFullDate(reviewed.plan.firstDate)} · Estimated payoff {formatFullDate(reviewed.model.payoffDate)}</Text>
             <Text className={detail}>{styleLabel === 'Avalanche' ? 'Highest APR first.' : 'Smallest remaining balance first.'} All debts use the same monthly payment date.</Text>
           </View>
           <View className="gap-2">
-            <Text accessibilityRole="header" className={heading}>Debts and regular payments</Text>
+            <Text accessibilityRole="header" aria-level={4} className={heading}>Debts and regular payments</Text>
             {reviewed.plan.debts.map((debt) => {
               const match = reviewed.billMatches.get(debt.id);
               return (
@@ -112,7 +112,7 @@ export function DebtPortfolioForecastEditor({
             })}
           </View>
           <View className="gap-1">
-            <Text accessibilityRole="header" className={heading}>Installments in the 90-day preview</Text>
+            <Text accessibilityRole="header" aria-level={4} className={heading}>Installments in the 90-day preview</Text>
             {installments.map((installment) => {
               const open = installment.date === openDate;
               return <View key={installment.date} className="rounded-xl border border-ink-200 dark:border-ink-800">

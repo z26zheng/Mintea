@@ -144,7 +144,7 @@ function Bank({ item, timeZone, onDisconnected, expanded, onToggle, busy, pendin
             </View>
           </View>
         ) : action === 'disconnect' ? (
-          <DisconnectBank busy={mutation.isPending} submitting={mutation.isPending} onCancel={close}
+          <DisconnectBank headingLevel={4} busy={mutation.isPending} submitting={mutation.isPending} onCancel={close}
             onConfirm={(mode) => mutation.mutate(mode)} />
         ) : (
           <View className="gap-2">

@@ -102,7 +102,7 @@ function StrategySummary({ strategy, estimate, today, minimumOnly }: {
   return (
     <View className="min-w-0 flex-1 gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-800">
       <View className="gap-1">
-        <Text accessibilityRole="header" className="text-sm font-semibold text-ink-900 dark:text-ink-50">{definition.name}</Text>
+        <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">{definition.name}</Text>
         <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{definition.detail}</Text>
       </View>
       {paid ? (
@@ -204,7 +204,7 @@ export function DebtPortfolioResults({
     <Card className="overflow-hidden">
       <View className="gap-1 overflow-hidden bg-[#0A4937] p-4 sm:px-5">
         <LeafContours />
-        <Text accessibilityRole="header" className="text-xl font-semibold tracking-tight text-white">Estimated payoff comparison</Text>
+        <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold tracking-tight text-white">Estimated payoff comparison</Text>
         {comparison ? (
           <>
             <Text className="text-sm font-semibold leading-5 text-mint-100">{comparison.interest
@@ -227,7 +227,7 @@ export function DebtPortfolioResults({
         </View>
         {minimumOnly ? (
           <View className="gap-0.5 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-950">
-            <Text accessibilityRole="header" className="text-sm font-semibold text-ink-900 dark:text-ink-50">Minimum payments only</Text>
+            <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">Minimum payments only</Text>
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{minimumDetail} Each minimum ends when its debt is paid.</Text>
           </View>
         ) : null}

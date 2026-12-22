@@ -73,7 +73,7 @@ function VerifiedFamilySavings({ userId, householdId }: { userId: string; househ
       <>
         <View className="flex-row flex-wrap items-center justify-between gap-3">
           <View className="min-w-[170px] flex-1 gap-1">
-            <Text accessibilityRole="header" className="text-lg font-semibold text-ink-900 dark:text-ink-50">Family savings</Text>
+            <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold text-ink-900 dark:text-ink-50">Family savings</Text>
           </View>
           <Button label="New Family goal" onPress={() => { setNotice(undefined); setEditor({ kind: 'create' }); }} />
         </View>
@@ -117,7 +117,7 @@ function FamilySavingsCard({
   return (
     <Card className="gap-4 p-4 sm:p-5">
       <View className="gap-1">
-        <Text accessibilityRole="header" className="text-lg font-semibold text-ink-900 dark:text-ink-50">{goal.name}</Text>
+        <Text accessibilityRole="header" aria-level={3} className="text-lg font-semibold text-ink-900 dark:text-ink-50">{goal.name}</Text>
         <Text className={muted}>{goal.participants.length === 1 ? 'Only you have access' : goal.participants.join(', ')}</Text>
       </View>
       <View className="gap-2">

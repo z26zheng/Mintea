@@ -211,7 +211,7 @@ function Export() {
             <View className="gap-4 lg:flex-row lg:items-start">
               <Card className="min-w-0 flex-1 gap-4 p-5">
                 <View className="gap-2">
-                  <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50">Accounts</Text>
+                  <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Accounts</Text>
                   <Text className={muted}>{account ? `${account.name} · ${account.currency}` : accountId ? 'Selected account unavailable' : 'All accessible accounts'}</Text>
                   <View className="flex-row flex-wrap gap-2">
                     <Button label={accountId ? 'Change account' : 'Choose one account'} variant="secondary"
@@ -223,7 +223,7 @@ function Export() {
                 </View>
                 {dataSet === 'transactions' ? (
                   <View className="gap-3 border-t border-ink-100 pt-4 dark:border-ink-800">
-                    <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50">Transaction dates</Text>
+                    <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Transaction dates</Text>
                     <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="Transaction dates">
                       {periods.map(({ value, label }) => (
                         <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: period === value, disabled: busy }} aria-checked={period === value} disabled={busy}
@@ -254,7 +254,7 @@ function Export() {
               </Card>
 
               <Card className="min-w-0 flex-1 gap-3 p-5">
-                <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50">CSV contents</Text>
+                <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">CSV contents</Text>
                 {dataSet === 'transactions' ? (
                   <Text className={muted}>Includes accessible posted and pending transactions, hidden rows, and split allocations. Use Ledger amount with Currency to total the file without counting splits twice.</Text>
                 ) : (

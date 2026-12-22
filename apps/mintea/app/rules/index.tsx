@@ -219,7 +219,7 @@ function TransactionRules() {
             </View>
             {suggestions.isSuccess && !suggestions.isPaused && !suggestions.isFetching && suggestions.data.length ? (
               <View className={isLarge ? 'w-[320px] shrink-0 gap-3' : 'gap-3'}>
-                <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-100">Repeated cleanups</Text>
+                <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-100">Repeated cleanups</Text>
                 {suggestions.data.map((suggestion) => (
                   <Card key={suggestion.transaction_id} className="gap-2 p-4">
                     <Text className="text-sm font-semibold text-ink-900 dark:text-ink-100">{suggestion.merchant_name}</Text>

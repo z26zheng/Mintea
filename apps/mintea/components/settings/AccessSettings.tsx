@@ -56,7 +56,7 @@ function SessionSettings({ hasDrafts }: { hasDrafts: boolean }) {
   return (
     <View className="gap-3" {...escape}>
       {action ? (
-        <Text ref={confirmation} tabIndex={-1} accessibilityRole="header" className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+        <Text ref={confirmation} tabIndex={-1} accessibilityRole="header" aria-level={3} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">
           {action === 'switch-account' ? 'Switch accounts?' : 'Sign out of Mintea?'}
         </Text>
       ) : null}

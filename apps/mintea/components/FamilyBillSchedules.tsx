@@ -202,12 +202,12 @@ function FamilyBillSection({ client, readerId, householdId, focused, disabled }:
                 : shareQuery.isError ? <ErrorNotice message="Could not verify Family bills." onRetry={() => shareQuery.refetch()} />
                   : !verified ? <Loading label="Checking current shares" /> : (
                     <>
-                      <Text accessibilityRole="header" className={heading}>Shared with you</Text>
+                      <Text accessibilityRole="header" aria-level={3} className={heading}>Shared with you</Text>
                       {received.length ? received.map((share) => <ShareCard key={share.id} share={share}
                         onRemove={() => clearDecision({ kind: 'dismiss', id: share.id })} />)
                         : <Text className={detail}>No current schedules have been shared with you.</Text>}
                       {published.length ? <>
-                        <Text accessibilityRole="header" className={heading}>Shared by you</Text>
+                        <Text accessibilityRole="header" aria-level={3} className={heading}>Shared by you</Text>
                         {published.map((share) => <ShareCard key={share.id} share={share}
                           onReview={share.plan_id ? () => clearDecision({ kind: 'audience', planId: share.plan_id!, attempt: 0 }) : undefined}
                           onRemove={() => clearDecision({ kind: 'withdraw', id: share.id })} />)}
@@ -275,13 +275,13 @@ function FamilyBillSection({ client, readerId, householdId, focused, disabled }:
           ) : step.kind === 'confirm' ? (
             <>
               <Card className="p-3"><ScheduleSummary schedule={step.review} /></Card>
-              <Text accessibilityRole="header" className={heading}>Share with</Text>
+              <Text accessibilityRole="header" aria-level={3} className={heading}>Share with</Text>
               {step.recipients.map((recipient) => <View key={recipient.user_id}>
                 <Text className={heading}>{recipientName(recipient)}</Text>
                 {recipient.display_name && recipient.email ? <Text className={detail}>{recipient.email}</Text> : null}
               </View>)}
               {removed.length ? <>
-                <Text accessibilityRole="header" className={heading}>Will lose access</Text>
+                <Text accessibilityRole="header" aria-level={3} className={heading}>Will lose access</Text>
                 {removed.map((person) => <View key={person.user_id}>
                   <Text className={heading}>{recipientName(person)}</Text>
                   {person.display_name && person.email ? <Text className={detail}>{person.email}</Text> : null}

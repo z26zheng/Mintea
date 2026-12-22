@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
@@ -60,6 +60,22 @@ test('entry and authentication titles are level 1 and the transaction and accoun
   ]) {
     assert.deepEqual(headingLevels(file), Array(count).fill('{2}'), file);
   }
+});
+
+test('screen sections cannot silently become additional page titles on the web', () => {
+  // React Native Web renders a header with no level as an h1.
+  for (const folder of ['app', 'components', 'lib']) {
+    for (const path of readdirSync(new URL(folder, app), { recursive: true })) {
+      if (!path.endsWith('.tsx')) continue;
+      const file = `${folder}/${path}`;
+      if (!read(file).includes('accessibilityRole="header"')) continue;
+      assert.ok(!headingLevels(file).includes(undefined), `Give each header in ${file} an explicit level`);
+    }
+  }
+  assert.deepEqual(headingLevels('components/ui.tsx'), ['{1}', '{2}', '{headingLevel}']);
+  assert.deepEqual(headingLevels('components/settings/SettingsLinks.tsx'), ['{3}']);
+  assert.deepEqual(headingLevels('components/settings/PlaidActivityReviews.tsx'), ['{4}']);
+  assert.deepEqual(headingLevels('app/export/index.tsx'), ['{2}', '{2}', '{2}']);
 });
 
 test('a picker backdrop stays pointer-dismissable without taking keyboard or initial trap focus', () => {

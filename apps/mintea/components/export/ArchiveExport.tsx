@@ -53,7 +53,7 @@ function PreviewCounts({ preview }: { preview: Prepared }) {
   return (
     <>
       <View className="gap-1">
-        <Text accessibilityRole="header" className={heading}>Archive preview</Text>
+        <Text accessibilityRole="header" aria-level={2} className={heading}>Archive preview</Text>
         <Text className={muted}>{shared.toLocaleString()} Family-visible and {(data.accounts.length - shared).toLocaleString()} of your Private accounts · all recorded dates</Text>
       </View>
       <View className="flex-row flex-wrap gap-2">
@@ -178,7 +178,7 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
         <View className="flex-row items-start gap-3">
           <IconBadge name="archive-outline" size={44} />
           <View className="min-w-0 flex-1 gap-1">
-            <Text accessibilityRole="header" className={heading}>Portable archive</Text>
+            <Text accessibilityRole="header" aria-level={2} className={heading}>Portable archive</Text>
             <Text className={muted}>Save a free JSON copy of your records in this household.</Text>
           </View>
           <Badge label="JSON" tone="neutral" />

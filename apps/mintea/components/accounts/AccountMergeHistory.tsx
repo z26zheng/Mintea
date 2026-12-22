@@ -27,7 +27,7 @@ function MergeHistoryRecord({ entry, openAccount }: { entry: AccountMergeHistory
   return (
     <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
       <View className="gap-1">
-        <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+        <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
           {entry.source_name}
         </Text>
         <Text className={detail}>Merged {mergeDateFormat.format(new Date(entry.merged_at))} · {entry.currency}</Text>

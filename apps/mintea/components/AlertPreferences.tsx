@@ -53,7 +53,7 @@ function DeliveryPreferences({ userId }: { userId: string }) {
   return (
     <Card className="gap-3 p-4 sm:p-5">
       <View className="gap-1">
-        <Text accessibilityRole="header" className={heading}>Delivery preferences</Text>
+        <Text accessibilityRole="header" aria-level={2} className={heading}>Delivery preferences</Text>
         <Text className={detail}>Choose what appears in Alerts and opt in to email for future alerts. Phone notifications follow your In app choices for supported alerts.</Text>
       </View>
       {preferences.isPending ? <Skeleton className="h-24" /> : null}
@@ -200,7 +200,7 @@ function AccountAlertSettings({ userId, householdId }: Scope) {
   return (
     <Card className="gap-3 p-4 sm:p-5">
       <View className="gap-1">
-        <Text accessibilityRole="header" className={heading}>Account thresholds</Text>
+        <Text accessibilityRole="header" aria-level={2} className={heading}>Account thresholds</Text>
         <Text className={detail}>Choose thresholds in each account’s currency. Low-balance alerts use recorded balances. Large-debit alerts cover posted purchases and withdrawals from the last seven days.</Text>
         <Text className={detail}>Clear a field and save to turn that alert off.</Text>
       </View>

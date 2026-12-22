@@ -74,7 +74,7 @@ export default function Dashboard() {
     return (
       <Screen scroll>
         <View className="mx-4 mt-12">
-          <Text accessibilityRole="header" className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Overview</Text>
+          <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Overview</Text>
         </View>
         <ErrorNotice message={changed ? 'Your account access changed. Refresh to check it again.'
           : accounts.isPaused || profile.isPaused ? 'Reconnect to load your overview.'
@@ -374,7 +374,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified }
         <View className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
           <View className="flex-row flex-wrap items-center justify-between gap-3 pb-3 pt-4 sm:pb-5 sm:pt-7">
             <View className="min-w-[112px] max-w-full flex-1">
-              <Text accessibilityRole="header" className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
+              <Text accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
               <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(fromIsoDate(today)) : formatFullDate(today)}</Text>
             </View>
             {details && inlineActions ? actions : null}

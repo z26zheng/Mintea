@@ -16,7 +16,7 @@ function ArchiveRoute() {
       <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
         {canSaveFiles && session ? <ArchiveExport key={session.user.id} readerId={session.user.id} /> : (
           <Card className="gap-2 p-5">
-            <Text accessibilityRole="header" className="text-lg font-semibold text-ink-900 dark:text-ink-50">Open Mintea on the web</Text>
+            <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold text-ink-900 dark:text-ink-50">Open Mintea on the web</Text>
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Data archive downloads are available in the web app.</Text>
           </Card>
         )}

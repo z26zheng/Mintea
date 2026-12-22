@@ -63,7 +63,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
           <View accessibilityViewIsModal className={`min-h-0 w-full max-w-[580px] flex-1 overflow-hidden rounded-[24px] border border-ink-200 bg-white shadow-xl dark:border-ink-700 dark:bg-ink-900 ${desktop ? 'max-h-[496px]' : 'self-center'}`}>
             <View className="gap-2 border-b border-ink-100 px-4 pb-3 pt-2 dark:border-ink-800">
               <View className="flex-row flex-wrap items-center justify-between gap-x-3">
-                <Text nativeID={`${id}-title`} accessibilityRole="header"
+                <Text nativeID={`${id}-title`} accessibilityRole="header" aria-level={2}
                   className="min-w-0 flex-1 text-lg font-semibold tracking-tight text-ink-950 dark:text-ink-50">Search Mintea</Text>
                 <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={close}
                   className={`min-h-11 justify-center rounded-lg px-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>

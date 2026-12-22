@@ -136,7 +136,7 @@ export function RecentManualAccountRecovery({ client, readerId, householdId }: {
                 : preview.isError ? <ErrorNotice message="Could not check these records." />
                   : !review ? <ErrorNotice message="This removal is no longer available for recovery." /> : (
                     <Card className="gap-2 p-3">
-                      <Text accessibilityRole="header" className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                      <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
                         {review.name} · {review.currency}
                       </Text>
                       <Text className={detail}>Available until {localDateTime.format(new Date(review.expires_at))}.</Text>

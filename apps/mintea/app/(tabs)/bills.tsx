@@ -562,7 +562,7 @@ export default function Bills() {
           onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
           <View className={stackHeader ? 'gap-2' : 'flex-row flex-wrap items-center justify-between gap-3'}>
             <View className={stackHeader ? 'flex-row items-center justify-between gap-3' : 'min-w-0 max-w-full shrink'}>
-              <Text accessibilityRole="header" className="min-w-0 max-w-full shrink text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+              <Text accessibilityRole="header" aria-level={1} className="min-w-0 max-w-full shrink text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
                 {width < 1024 ? 'Bills' : 'Bills & subscriptions'}
               </Text>
               {stackHeader ? refresh : null}

@@ -30,7 +30,7 @@ export function PendingMergeDisconnects() {
     <Card className="mb-4 gap-4 border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950">
       {pending.data.map(({ item_id, institution_name }) => (
         <View className="items-start gap-2" key={item_id}>
-          <Text accessibilityRole="header" className="text-base font-semibold text-amber-950 dark:text-amber-100">
+          <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-amber-950 dark:text-amber-100">
             Finish disconnecting {institution_name || 'the old bank'}
           </Text>
           <Text className="text-sm leading-5 text-amber-900 dark:text-amber-200">

@@ -940,7 +940,7 @@ export default function Transactions() {
       <View className="w-full max-w-[1272px] flex-1 self-center"
         onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
         <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 pb-3 pt-3 sm:pt-5">
-          <Text ref={heading} tabIndex={-1} accessibilityRole="header" className="min-w-0 max-w-full grow text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 sm:text-3xl web:[overflow-wrap:anywhere]">
+          <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className="min-w-0 max-w-full grow text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 sm:text-3xl web:[overflow-wrap:anywhere]">
             Transactions
           </Text>
           <View className="ml-auto max-w-full flex-row flex-wrap items-center justify-end gap-2">

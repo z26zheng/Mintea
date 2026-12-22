@@ -15,7 +15,7 @@ function Recovery({ retry, retrying, modal }: { retry: () => void; retrying: boo
   return (
     <Screen scroll maxWidth="6xl">
       <View className="px-4 pt-8 sm:px-6">
-        <Text accessibilityRole="header" className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Reporting time zone unavailable</Text>
+        <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Reporting time zone unavailable</Text>
       </View>
       <ErrorNotice message="This device can’t read your household’s reporting time zone. Open Settings to review it, or use another device with current time zone data." />
       <View className="flex-row flex-wrap gap-2 px-4 sm:px-6">
