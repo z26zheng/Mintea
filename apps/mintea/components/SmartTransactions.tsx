@@ -10,20 +10,24 @@ import {
   View,
 } from 'react-native';
 import { Switch } from './Switch';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import type { MerchantRow, TransactionRuleRow } from '@mintea/core';
 
+import { enterPickerResults, movePickerRadioFocus } from '../lib/choiceKeyboard';
 import { useTheme } from '../lib/theme';
 import { PickerBackdrop, PickerModal, usePickerReturnFocus } from './PickerModal';
 import {
   Badge,
   Button,
   Card,
+  DecorativeIcon,
   Divider,
   ErrorNotice,
   IconBadge,
   Skeleton,
 } from './ui';
+
+const merchantFocus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+const merchantRow = `min-h-12 flex-row items-center gap-3 px-4 py-3 hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-900 dark:active:bg-ink-800 ${merchantFocus}`;
 
 export type MerchantChoice = {
   id: string | null;
@@ -54,6 +58,7 @@ export function MerchantPicker({
   const { colors } = useTheme();
   const viewport = useWindowDimensions();
   const desktop = viewport.width >= 768;
+  const web = Platform.OS === 'web';
   const [search, setSearch] = useState('');
   const searchInput = useRef<TextInput>(null);
   const restoreFocus = usePickerReturnFocus(visible);
@@ -77,6 +82,8 @@ export function MerchantPicker({
     (merchant) => merchant.name.trim().replace(/\s+/g, ' ').toLowerCase() === normalizedSearch,
   );
   const optionsReady = !loading && !error;
+  const hasOptions = optionsReady && filtered.length > 0;
+  const noMerchant = selectedId === null && !selectedName;
 
   const choose = (choice: MerchantChoice) => {
     onSelect(choice);
@@ -87,6 +94,7 @@ export function MerchantPicker({
     <View
       testID="merchant-picker"
       accessibilityViewIsModal
+      {...(web ? { onKeyDownCapture: enterPickerResults } : {})}
       className={`overflow-hidden bg-ink-50 dark:bg-ink-950 ${
         desktop
           ? 'w-full max-w-lg rounded-2xl border border-ink-200 dark:border-ink-700'
@@ -94,12 +102,12 @@ export function MerchantPicker({
       }`}
       style={desktop ? { maxHeight: Math.min(680, viewport.height - 48) } : undefined}
     >
-      <View className="h-14 shrink-0 flex-row items-center justify-between border-b border-ink-200 px-4 dark:border-ink-800">
+      <View className="min-h-14 shrink-0 flex-row items-center gap-3 border-b border-ink-200 px-4 py-1 dark:border-ink-800">
         <Pressable
           onPress={onClose}
           accessibilityRole="button"
-          accessibilityLabel="Close merchant picker"
-          hitSlop={8}
+          accessibilityLabel="Cancel merchant selection"
+          className={`min-h-11 min-w-11 max-w-[40%] shrink-0 justify-center rounded-lg px-1.5 py-1 ${merchantFocus}`}
         >
           <Text className="text-base text-ink-500 dark:text-ink-400">
             Cancel
@@ -108,36 +116,37 @@ export function MerchantPicker({
         <Text
           accessibilityRole="header"
           aria-level={2}
-          className="text-base font-semibold text-ink-900 dark:text-ink-50"
+          className="min-w-0 flex-1 text-base font-semibold text-ink-900 dark:text-ink-50"
         >
           Choose merchant
         </Text>
-        <View className="w-12" />
       </View>
 
       <View className="shrink-0 px-4 py-3">
-        <View className="h-11 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white px-3 dark:border-ink-700 dark:bg-ink-900">
-          <Ionicons name="search" size={18} color={colors.textMuted} />
+        <View className="min-h-12 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white pl-3 pr-1 focus-within:border-mint-600 focus-within:ring-2 focus-within:ring-mint-500/30 dark:border-ink-700 dark:bg-ink-900">
+          <DecorativeIcon name="search" size={18} color={colors.textMuted} />
           <TextInput
             ref={searchInput}
             value={search}
             onChangeText={setSearch}
-            placeholder="Search or create a merchant"
+            accessibilityLabel="Search or create a merchant"
+            placeholder="Merchant name"
             placeholderTextColor={colors.textMuted}
             autoCapitalize="words"
-            className="flex-1 text-base text-ink-900 dark:text-ink-50"
+            autoFocus={desktop && web}
+            className="min-h-11 min-w-0 flex-1 py-2 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50"
           />
           {search ? (
             <Pressable
-                onPress={() => {
-                  setSearch('');
-                  if (Platform.OS === 'web') searchInput.current?.focus();
-                }}
+              onPress={() => {
+                setSearch('');
+                searchInput.current?.focus();
+              }}
               accessibilityRole="button"
               accessibilityLabel="Clear merchant search"
-              hitSlop={8}
+              className={`h-11 w-11 shrink-0 items-center justify-center rounded-lg ${merchantFocus}`}
             >
-              <Ionicons
+              <DecorativeIcon
                 name="close-circle"
                 size={18}
                 color={colors.textMuted}
@@ -150,6 +159,9 @@ export function MerchantPicker({
       <FlatList
         className="min-h-0 flex-1"
         data={optionsReady ? filtered : []}
+        accessibilityRole={hasOptions ? 'radiogroup' : undefined}
+        accessibilityLabel={hasOptions ? 'Existing merchants' : undefined}
+        {...(web && hasOptions ? { onKeyDown: movePickerRadioFocus } : {})}
         keyExtractor={(merchant) => merchant.id}
         keyboardShouldPersistTaps="handled"
         contentContainerClassName="pb-6"
@@ -157,25 +169,24 @@ export function MerchantPicker({
           <>
             <Pressable
               onPress={() => choose({ id: null, name: '' })}
-              accessibilityRole="radio"
-              accessibilityState={{
-                checked: selectedId === null && !selectedName,
-              }}
-              aria-checked={selectedId === null && !selectedName}
-              className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:bg-ink-100 dark:active:bg-ink-800"
+              accessibilityRole="button"
+              accessibilityLabel="No merchant"
+              accessibilityState={{ selected: noMerchant }}
+              aria-pressed={noMerchant}
+              className={merchantRow}
             >
               <View className="h-9 w-9 items-center justify-center rounded-full bg-ink-100 dark:bg-ink-800">
-                <Ionicons
+                <DecorativeIcon
                   name="remove-outline"
                   size={20}
                   color={colors.textMuted}
                 />
               </View>
-              <Text className="flex-1 text-base text-ink-900 dark:text-ink-50">
+              <Text className="min-w-0 flex-1 text-base text-ink-900 dark:text-ink-50">
                 No merchant
               </Text>
-              {selectedId === null && !selectedName ? (
-                <Ionicons name="checkmark" size={20} color={colors.accent} />
+              {noMerchant ? (
+                <DecorativeIcon name="checkmark" size={20} color={colors.accent} />
               ) : null}
             </Pressable>
             <Divider />
@@ -187,18 +198,17 @@ export function MerchantPicker({
                   onPress={() => choose({ id: null, name: choiceName })}
                   accessibilityRole="button"
                   accessibilityLabel={`Create merchant ${choiceName}`}
-                  className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:bg-ink-100 dark:active:bg-ink-800"
+                  className={merchantRow}
                 >
                   <View className="h-9 w-9 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900">
-                    <Ionicons name="add" size={20} color={colors.accent} />
+                    <DecorativeIcon name="add" size={20} color={colors.accent} />
                   </View>
                   <View className="min-w-0 flex-1">
                     <Text className="text-sm text-ink-500 dark:text-ink-400">
                       Create merchant
                     </Text>
                     <Text
-                      numberOfLines={1}
-                      className="text-base font-semibold text-mint-600 dark:text-mint-400"
+                      className="text-base font-semibold text-mint-600 web:[overflow-wrap:anywhere] dark:text-mint-400"
                     >
                       {choiceName}
                     </Text>
@@ -211,11 +221,11 @@ export function MerchantPicker({
         }
         ListEmptyComponent={
           error ? <ErrorNotice message={error} onRetry={onRetry} /> : loading ? (
-            <Text accessibilityLiveRegion="polite" className="px-4 py-6 text-center text-sm text-ink-500 dark:text-ink-400">
+            <Text role="status" accessibilityLiveRegion="polite" className="px-4 py-6 text-center text-sm text-ink-500 dark:text-ink-400">
               Checking available merchants…
             </Text>
           ) : (
-            <Text className="px-4 py-6 text-center text-sm text-ink-500 dark:text-ink-400">
+            <Text role="status" accessibilityLiveRegion="polite" className="px-4 py-6 text-center text-sm text-ink-500 dark:text-ink-400">
               No existing merchants match.
             </Text>
           )
@@ -223,26 +233,28 @@ export function MerchantPicker({
         renderItem={({ item: merchant }) => {
           const active = merchant.id === selectedId;
 
+          // Keep newly mounted results reachable by Tab when the list is virtualized.
           return (
             <Pressable
               onPress={() =>
                 choose({ id: merchant.id, name: merchant.name })
               }
               accessibilityRole="radio"
+              accessibilityLabel={merchant.name}
               accessibilityState={{ checked: active }}
               aria-checked={active}
-              className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:bg-ink-100 dark:active:bg-ink-800"
+              tabIndex={web ? 0 : undefined}
+              className={merchantRow}
             >
               <View className="h-9 w-9 items-center justify-center rounded-full bg-ink-100 dark:bg-ink-800">
-                <Ionicons
+                <DecorativeIcon
                   name="storefront-outline"
                   size={18}
                   color={colors.textMuted}
                 />
               </View>
               <Text
-                numberOfLines={1}
-                className={`min-w-0 flex-1 text-base ${
+                className={`min-w-0 flex-1 text-base web:[overflow-wrap:anywhere] ${
                   active
                     ? 'font-semibold text-mint-600 dark:text-mint-400'
                     : 'text-ink-900 dark:text-ink-50'
@@ -251,7 +263,7 @@ export function MerchantPicker({
                 {merchant.name}
               </Text>
               {active ? (
-                <Ionicons name="checkmark" size={20} color={colors.accent} />
+                <DecorativeIcon name="checkmark" size={20} color={colors.accent} />
               ) : null}
             </Pressable>
           );
@@ -271,7 +283,7 @@ export function MerchantPicker({
       onDismiss={restoreFocus}
     >
       {desktop ? (
-        <View className={`flex-1 items-center justify-center p-6 ${Platform.OS === 'web' ? 'bg-black/40' : ''}`}>
+        <View className={`flex-1 items-center justify-center p-6 ${web ? 'bg-black/40' : ''}`}>
           <PickerBackdrop onPress={onClose} />
           {content}
         </View>
@@ -307,7 +319,7 @@ export function TransactionAutomationCard({
     <Card testID="transaction-automation-card" className="mb-5 overflow-hidden">
       <View className="flex-row items-start gap-3 p-4">
         <View className="h-9 w-9 shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900">
-          <Ionicons name="sparkles-outline" size={18} color={colors.accent} />
+          <DecorativeIcon name="sparkles-outline" size={18} color={colors.accent} />
         </View>
         <View className="min-w-0 flex-1">
           <View className="flex-row items-center gap-2">
@@ -442,13 +454,13 @@ export function TransactionRuleCard({
         <View className="mt-4 flex-row flex-wrap gap-2">
           {rule.flag_for_review ? (
             <View className="flex-row items-center gap-1.5 rounded-full bg-ink-50 px-3 py-1.5 dark:bg-ink-800">
-              <Ionicons name="flag-outline" size={14} color={colors.textMuted} />
+              <DecorativeIcon name="flag-outline" size={14} color={colors.textMuted} />
               <Text className="text-xs font-medium text-ink-600 dark:text-ink-300">Flag for review</Text>
             </View>
           ) : null}
           {merchantName ? (
             <View className="flex-row items-center gap-1.5 rounded-full bg-ink-50 px-3 py-1.5 dark:bg-ink-800">
-              <Ionicons
+              <DecorativeIcon
                 name="storefront-outline"
                 size={14}
                 color={colors.textMuted}
@@ -463,13 +475,13 @@ export function TransactionRuleCard({
           ) : null}
           {tagLabel ? (
             <View className="flex-row items-center gap-1.5 rounded-full bg-ink-50 px-3 py-1.5 dark:bg-ink-800">
-              <Ionicons name="pricetag-outline" size={14} color={colors.textMuted} />
+              <DecorativeIcon name="pricetag-outline" size={14} color={colors.textMuted} />
               <Text numberOfLines={1} className="max-w-[220px] text-xs font-medium text-ink-600 dark:text-ink-300">{tagLabel}</Text>
             </View>
           ) : null}
           {categoryLabel ? (
             <View className="flex-row items-center gap-1.5 rounded-full bg-ink-50 px-3 py-1.5 dark:bg-ink-800">
-              <Ionicons
+              <DecorativeIcon
                 name="folder-open-outline"
                 size={14}
                 color={colors.textMuted}
@@ -528,7 +540,7 @@ export function TransactionRuleCard({
             accessibilityLabel={`Delete rule for ${rule.match_description}`}
             className="flex-row items-center justify-center gap-2 px-4 py-3 hover:bg-red-50 active:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-red-500 dark:hover:bg-red-950/30 dark:active:bg-red-950/50"
           >
-            <Ionicons name="trash-outline" size={16} color={colors.negative} />
+            <DecorativeIcon name="trash-outline" size={16} color={colors.negative} />
             <Text className="text-center text-sm font-semibold text-negative">
               Delete rule
             </Text>

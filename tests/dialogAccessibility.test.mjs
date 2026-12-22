@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
-import { movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
+import { enterPickerResults, movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { authKeyboardSubmission } from '../apps/mintea/lib/authFlow.ts';
 
 const app = new URL('../apps/mintea/', import.meta.url);
@@ -405,7 +405,7 @@ test('report dates resolve the opener after dismissal and fall back to the perio
   }
 });
 
-test('clearing merchant search returns focus to the input and dismissal restores the picker opener', () => {
+test('merchant search is named, clears back to its input and restores the picker opener on dismissal', () => {
   let query = 'grocer';
   let focused = 0;
   let restored = 0;
@@ -414,20 +414,42 @@ test('clearing merchant search returns focus to the input and dismissal restores
       useRef: () => ({ current: { focus() { focused++; } } }) },
     'react-native': { Platform: { OS: 'web' }, useWindowDimensions: () => ({ width: 1024, height: 768 }),
       View: 'view', Pressable: 'pressable', FlatList: 'flatlist', Text: 'text', TextInput: 'input' },
-    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     './Switch': {},
-    './ui': { Divider: 'divider' },
+    './ui': { DecorativeIcon: 'decorative-icon', Divider: 'divider' },
+    '../lib/choiceKeyboard': { enterPickerResults, movePickerRadioFocus },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal',
       usePickerReturnFocus: () => () => { restored++; } },
   });
   const dialog = MerchantPicker({ visible: true, merchants: [], selectedId: null, onSelect() {}, onClose() {} });
   assert.equal(dialog.props['aria-label'], 'Choose merchant');
+  assert.equal(find(dialog, ({ testID }) => testID === 'merchant-picker').onKeyDownCapture, enterPickerResults);
+  const search = find(dialog, ({ accessibilityLabel }) => accessibilityLabel === 'Search or create a merchant');
+  assert.equal(search.value, 'grocer');
+  assert.notEqual(search.placeholder, search.accessibilityLabel);
+  const frame = find(dialog, ({ className }) => className?.includes('focus-within:ring-2'));
+  assert.ok(frame);
   find(dialog, ({ accessibilityLabel }) => accessibilityLabel === 'Clear merchant search').onPress();
   assert.equal(query, '');
   assert.equal(focused, 1);
   dialog.props.onDismiss();
   assert.equal(restored, 1);
+});
+
+test('merchant actions and transaction rule glyphs use the shared decorative icon', () => {
+  const source = read('components/SmartTransactions.tsx');
+  assert.doesNotMatch(source, /@expo\/vector-icons|<Ionicons\b/);
+  const { DecorativeIcon } = load('components/ui.tsx', {
+    'react-native': { Animated: { View: 'animated' } }, 'react-native-safe-area-context': {},
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' }, '@mintea/core': {},
+    nativewind: { cssInterop: (component) => component }, '../lib/theme': {},
+    '../lib/useMotionAllowed': {}, '../lib/formKeyboard': {},
+  });
+  const icon = DecorativeIcon({ name: 'search' });
+  assert.equal(icon.props['aria-hidden'], true);
+  assert.equal(icon.props.accessible, false);
+  assert.equal(icon.props.accessibilityElementsHidden, true);
+  assert.equal(icon.props.importantForAccessibility, 'no-hide-descendants');
 });
 
 test('authentication submissions preserve editable web focus and can dismiss the native keyboard', () => {
