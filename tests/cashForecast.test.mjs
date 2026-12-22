@@ -748,6 +748,25 @@ test('purchase comparison debits exact cents once against the current forecast a
   assert.deepEqual(days, unmodified);
 });
 
+test('purchase review keeps separated runs of low days and excludes days exactly at the minimum', () => {
+  const days = projectDailyCash({ today: '2028-02-27', horizon: 30, startingCents: 10000, everydayCents: 0, events: [
+    { id: 'heat', name: 'Heat', date: '2028-02-28', kind: 'tracked-bill', amountCents: -100 },
+    { id: 'income', name: 'Pay', date: '2028-02-29', kind: 'paycheck', amountCents: 200 },
+    { id: 'wifi', name: 'WiFi', date: '2028-03-01', kind: 'tracked-bill', amountCents: -1 },
+    { id: 'income2', name: 'Pay', date: '2028-03-03', kind: 'paycheck', amountCents: 1 },
+  ] }).days;
+  const result = compareForecastPurchase(days, { date: '2028-02-29', amountCents: 100, minimumCents: 10000 });
+  assert.deepEqual(result.before.below.map(({ date }) => date), ['2028-02-28']);
+  assert.deepEqual(result.after.below.map(({ date, marginCents }) => [date, marginCents]), [
+    ['2028-02-28', -100], ['2028-03-01', -1], ['2028-03-02', -1],
+  ]);
+  assert.equal(result.after.firstBelow, result.after.below[0]);
+  assert.equal(result.roomOnDateCents, null);
+  assert.deepEqual(compareForecastPurchase(days, {
+    date: '2028-02-29', amountCents: 100, minimumCents: 9900,
+  }).after.below, []);
+});
+
 test('one entered payday and a cash cushion leave the later bills in purchase alternatives', () => {
   const scope = { today, end: shiftForecastDate(today, 29), currency: 'USD', accountIds: new Set(['cash']), activity: [] };
   const pay = { date: '2026-12-24', amountCents: 10_000 };

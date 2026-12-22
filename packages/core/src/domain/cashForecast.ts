@@ -489,16 +489,16 @@ type CashFloorPoint = ClosingCash & { marginCents: number };
 
 function summarizeCashFloor(days: readonly ClosingCash[], minimumCents: number) {
   let lowest: CashFloorPoint | undefined;
-  let firstBelow: CashFloorPoint | undefined;
+  const below: CashFloorPoint[] = [];
   for (const day of days) {
     if (!Number.isSafeInteger(day.balanceCents)) return null;
     const marginCents = Number(BigInt(day.balanceCents) - BigInt(minimumCents));
     if (!Number.isSafeInteger(marginCents)) return null;
     const point = { ...day, marginCents };
     if (!lowest || point.balanceCents < lowest.balanceCents) lowest = point;
-    if (!firstBelow && marginCents < 0) firstBelow = point;
+    if (marginCents < 0) below.push(point);
   }
-  return lowest ? { lowest, firstBelow } : null;
+  return lowest ? { lowest, firstBelow: below[0], below } : null;
 }
 
 /** Apply one additional purchase to an already reviewed end-of-day projection. */

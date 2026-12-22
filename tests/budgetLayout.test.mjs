@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 import * as budget from '../packages/core/src/domain/budget.ts';
-import { formatFullDate, formatMonthLabel, isValidIsoDate, reportingTimestampFormatter, toIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
+import { formatFullDate, formatMonthLabel, formatShortDate, isValidIsoDate, reportingTimestampFormatter, toIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import * as notificationInbox from '../packages/core/src/domain/notificationInbox.ts';
 import { countUnreadNotifications, isBudgetReminderKind } from '../packages/core/src/domain/notifications.ts';
 import { formatMoney, parseMoney } from '../packages/core/src/domain/money.ts';
@@ -1035,12 +1035,13 @@ test('purchase check reviews one dated native amount, withholds stale results, a
       return children;
     }, View: pass, Keyboard: { dismiss() {} },
       Pressable: ({ onPress, children }) => { view.buttons.set('expand', { onPress }); return children; } },
-    '@mintea/core': { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney },
+    '@mintea/core': { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatShortDate, formatMoney },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: (_, ref) => ref, request: key => focus.push(key) }), inlineEscape: () => ({}) },
     '../DateInput': { DateInput: field },
     '../ui': {
       DecorativeIcon: empty, ErrorNotice: ({ message }) => message, Money: ({ cents }) => formatMoney(cents),
       Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
+      IconButton: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
     },
     './fields': { MoneyField: field, readPlanMoney },
     './ForecastDayReview': { ForecastDayReview: ({ day }) => day.events.map(({ name }) => name).join(', ') },
@@ -1102,6 +1103,17 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   const result = view.render(props);
   assert.match(result, /Without purchase.*\$70\.00.*\$10\.00 above.*No modeled day below minimum/);
   assert.match(result, /With purchase.*\$50\.00.*\$10\.00 below.*First below minimum.*December 22/);
+  assert.match(result, /4 of 30 days below minimum.*0 without purchase/);
+  view.buttons.get('Review days below minimum').onPress();
+  assert.match(view.render(props), /December 22, 2026.*Day 1 of 4.*\$10\.00 below minimum.*Closing cash with purchase \$50\.00.*Original forecast.*Rent/);
+  assert.equal(view.buttons.get('Previous day below minimum').disabled, true);
+  assert.equal(focus.at(-1), 'date');
+  view.buttons.get('Next day below minimum').onPress();
+  assert.match(view.render(props), /December 23, 2026.*Day 2 of 4/);
+  assert.equal(view.buttons.get('Previous day below minimum').disabled, false);
+  view.buttons.get('Hide shortfall details').onPress();
+  assert.doesNotMatch(view.render(props), /Day 2 of 4/);
+  assert.equal(focus.at(-1), 'review');
   view.buttons.get('Review purchase day').onPress();
   assert.match(view.render(props), /Original forecast.*Rent.*minus \$20\.00.*Closing cash with purchase \$50\.00/);
   assert.match(view.render({ ...props, days: projection.days.slice(0, 1), through: today }), /Choose a date from/);
@@ -1159,6 +1171,13 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   const unavailable = view.render({ ...arrival, budgetPurchase: { ...budgetPurchase, request: checking.request } });
   assert.match(unavailable, /Budget purchase.*Three tracked bills are outside this forecast.*Dismiss Budget purchase/);
   assert.doesNotMatch(unavailable, /\$7\.25/);
+  const opened = [];
+  view.render({ ...arrival, excludedBill: { name: 'Electric', date: '2027-01-04' },
+    actions: { openBill: (date) => opened.push(date) }, budgetPurchase: { ...budgetPurchase, request: checking.request } });
+  view.buttons.get('Review Electric in Bills').onPress();
+  assert.deepEqual(opened, ['2027-01-04']);
+  view.render({ ...arrival, budgetPurchase: { ...budgetPurchase, request: checking.request } });
+  assert.equal(view.buttons.has('Review Electric in Bills'), false);
   view.paint();
   assert.equal(reveal.length, 1);
   view.unmount();

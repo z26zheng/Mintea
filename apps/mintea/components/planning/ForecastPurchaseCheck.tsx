@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, Text, View, type TextInput } from 'react-native';
-import { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount, formatFullDate, formatMoney, type ForecastDay } from '@mintea/core';
+import { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount, formatFullDate, formatMoney, formatShortDate, type ForecastDay } from '@mintea/core';
 
 import { useTheme } from '../../lib/theme';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { DateInput } from '../DateInput';
-import { Button, DecorativeIcon, ErrorNotice, Money } from '../ui';
+import { Button, DecorativeIcon, ErrorNotice, IconButton, Money } from '../ui';
 import { ForecastDayReview, type ForecastEvidenceActions } from './ForecastDayReview';
 import { MoneyField, readPlanMoney } from './fields';
 import type { BudgetPurchaseTransfer } from './useBudgetPurchase';
@@ -16,6 +16,83 @@ export type RevealBudgetPurchase = (title: Text, current: () => boolean) => void
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const heading = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 
+function PurchaseTimeline({ days, comparison, currency, actions }: {
+  days: readonly ForecastDay[];
+  comparison: Comparison;
+  currency: string;
+  actions: ForecastEvidenceActions;
+}) {
+  const { below } = comparison.after;
+  const [selected, setSelected] = useState<string | null>(null);
+  const focus = useInlineFocus<'review' | 'date'>();
+  const index = below.findIndex(({ date }) => date === selected);
+  const point = below[index];
+  const day = point && days.find(({ date }) => date === point.date);
+  const missed = new Set(below.map(({ date }) => date));
+  const before = comparison.before.below.length;
+  function review(position: number) {
+    const next = below[position];
+    focus.request(next ? 'date' : 'review');
+    setSelected(next?.date ?? null);
+  }
+
+  return (
+    <View className="gap-2">
+      <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <Text className={`text-sm font-semibold ${below.length ? 'text-negative dark:text-red-300' : 'text-mint-700 dark:text-mint-300'}`}>
+          {below.length ? `${below.length} of ${days.length} days below minimum` : `All ${days.length} days meet your minimum`}
+        </Text>
+        {below.length ? <Text className="text-xs text-ink-600 dark:text-ink-300">{before} without purchase</Text> : null}
+      </View>
+      <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" className="gap-1">
+        <View className="h-5 flex-row items-center">
+          {days.map(({ date }) => (
+            <View key={date} className="min-w-0 flex-1" style={{ paddingHorizontal: days.length > 60 ? 0 : days.length > 30 ? 0.5 : 1 }}>
+              <View className={point?.date === date ? 'h-5 rounded-sm bg-ink-900 dark:bg-white'
+                : missed.has(date) ? 'h-4 rounded-sm bg-red-600 dark:bg-red-400' : 'h-2 rounded-sm bg-mint-600 dark:bg-mint-400'} />
+            </View>
+          ))}
+        </View>
+        <View className="flex-row justify-between gap-2">
+          <Text className="text-xs text-ink-600 dark:text-ink-300">{formatShortDate(days[0]!.date)}</Text>
+          <Text className="text-xs text-ink-600 dark:text-ink-300">{formatShortDate(days.at(-1)!.date)}</Text>
+        </View>
+      </View>
+      {below.length ? (
+        <View className="gap-2" {...(point ? inlineEscape(() => review(-1)) : {})}>
+          <Button ref={focus.target('review')} label={point ? 'Hide shortfall details' : 'Review days below minimum'}
+            variant="secondary" className="self-start" onPress={() => review(point ? -1 : 0)} />
+          {point && day ? (
+            <View className="gap-2 rounded-xl bg-white p-3 dark:bg-ink-900">
+              <View className="flex-row flex-wrap items-center justify-between gap-2">
+                <View className="min-w-[125px] flex-1">
+                  <Text ref={focus.target('date')} tabIndex={-1} accessibilityRole="header" aria-level={4} className={heading}>
+                    {formatFullDate(day.date)}
+                  </Text>
+                  <Text className={detail}>Day {index + 1} of {below.length} below minimum</Text>
+                </View>
+                {below.length > 1 ? (
+                  <View className="flex-row gap-1">
+                    <IconButton label="Previous day below minimum" name="chevron-back" disabled={index === 0} onPress={() => review(index - 1)} />
+                    <IconButton label="Next day below minimum" name="chevron-forward" disabled={index === below.length - 1} onPress={() => review(index + 1)} />
+                  </View>
+                ) : null}
+              </View>
+              <Text className="text-lg font-semibold tabular-nums text-negative dark:text-red-300 web:[overflow-wrap:anywhere]">
+                {formatMoney(-point.marginCents, { currency })} below minimum
+              </Text>
+              <Text className={detail}>{day.date < comparison.purchaseDay.date ? 'This falls before the purchase.'
+                : `Closing cash with purchase ${formatMoney(point.balanceCents, { currency })}.`}</Text>
+              <Text className={heading}>Original forecast</Text>
+              <ForecastDayReview key={day.date} day={day} currency={currency} actions={actions} />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 function FloorSummary({ label, summary, currency }: { label: string; summary: Comparison['before']; currency: string }) {
   const { lowest, firstBelow } = summary;
   return (
@@ -23,8 +100,8 @@ function FloorSummary({ label, summary, currency }: { label: string; summary: Co
       <Text accessibilityRole="header" aria-level={4} className={heading}>{label}</Text>
       <View className="gap-0.5">
         <Text className={detail}>Lowest closing cash · {formatFullDate(lowest.date)}</Text>
-        <Money cents={lowest.balanceCents} currency={currency} size="base" />
-        <Text className={detail}>{lowest.marginCents === 0 ? 'At your minimum'
+        <Money cents={lowest.balanceCents} currency={currency} size="lg" />
+        <Text className={lowest.marginCents < 0 ? 'text-sm text-negative dark:text-red-300' : 'text-sm text-mint-700 dark:text-mint-300'}>{lowest.marginCents === 0 ? 'At your minimum'
           : `${formatMoney(Math.abs(lowest.marginCents), { currency })} ${lowest.marginCents < 0 ? 'below' : 'above'} your minimum`}</Text>
       </View>
       <View className="gap-0.5 border-t border-ink-100 pt-2 dark:border-ink-800">
@@ -39,7 +116,7 @@ function FloorSummary({ label, summary, currency }: { label: string; summary: Co
 }
 
 export function ForecastPurchaseCheck({
-  scope, days, today, through, currency, unavailable, assumptions, actions, onEnterCash, budgetPurchase, onRevealBudgetPurchase,
+  scope, days, today, through, currency, unavailable, assumptions, actions, onEnterCash, excludedBill, budgetPurchase, onRevealBudgetPurchase,
 }: {
   scope: string | undefined;
   days: readonly ForecastDay[] | undefined;
@@ -50,6 +127,7 @@ export function ForecastPurchaseCheck({
   assumptions: string;
   actions: ForecastEvidenceActions;
   onEnterCash?: () => void;
+  excludedBill?: { name: string; date: string } | undefined;
   budgetPurchase?: BudgetPurchaseTransfer | null;
   onRevealBudgetPurchase?: RevealBudgetPurchase;
 }) {
@@ -209,21 +287,27 @@ export function ForecastPurchaseCheck({
               {budgetPurchase?.status !== 'ready' || budgetPurchase.currency !== currency ? (
                 <Text className={detail} accessibilityLiveRegion="polite">{unavailable}</Text>
               ) : null}
-              {onEnterCash ? <Button label="Enter current starting cash" variant="secondary" className="self-start" onPress={onEnterCash} /> : null}
+              {onEnterCash ? <Button label="Enter current starting cash" variant="secondary" className="self-start" onPress={onEnterCash} />
+                : excludedBill ? <Button label={`Review ${excludedBill.name} in Bills`} variant="secondary" className="self-start"
+                  onPress={() => actions.openBill(excludedBill.date)} /> : null}
               {current ? <Button label="Reset purchase" variant="ghost" className="self-start" onPress={reset} /> : null}
             </>
           )}
-          {result && amountCents !== null && minimumCents !== null ? (
-            <View className="gap-3 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+          {result && days && amountCents !== null && minimumCents !== null ? (
+            <View className="gap-3 rounded-2xl bg-ink-50 p-3 dark:bg-ink-800">
               <View className="gap-1">
                 <Text ref={focus.target('result')} tabIndex={-1} accessibilityRole="header" aria-level={3}
-                  className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+                  className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
                   {belowWithoutPurchase ? 'Cash already falls below your minimum'
                     : shortfall ? 'This purchase takes cash below your minimum'
                     : 'Cash stays at or above your minimum'}
                 </Text>
                 <Text className={detail}>{formatMoney(amountCents, { currency })} on {formatFullDate(date)} · {formatMoney(minimumCents, { currency })} minimum</Text>
                 {minimumCents < 0 ? <Text className={detail}>This minimum allows a negative closing balance.</Text> : null}
+              </View>
+              <PurchaseTimeline key={JSON.stringify([scope, through, date, amountCents, minimumCents])}
+                days={days} comparison={result} currency={currency} actions={actions} />
+              <View className="gap-1">
                 <Text className={detail}>Change in lowest cash {formatMoney(result.lowestDifferenceCents, { currency, signDisplay: 'exceptZero' })}.</Text>
                 {daysEarlier > 0 ? <Text className={detail}>
                   Cash first falls below the minimum {daysEarlier} {daysEarlier === 1 ? 'day' : 'days'} earlier with the purchase.

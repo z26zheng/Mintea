@@ -489,6 +489,11 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const verifiedForecastDays = purchaseScope && !pending && !incomplete && !scenarioIssue &&
     (!cushion || activeCushion) && schedules.isSuccess && bills.isSuccess && (!historyEnabled || history.isSuccess)
     ? result?.days : undefined;
+  const excludedBill = purchaseScope && !pending && !partialSchedules && !partialBills && !partialHistory &&
+    result && !scenarioIssue && (!cushion || activeCushion) && cashAccounts.length === usable.length && !balanceReview
+    ? forecastInputs.unmappedBills.find(({ reason }) => reason === 'unassigned') ??
+      (forecastInputs.excludedTrackedCount ? forecastInputs.unmappedBills[0] : undefined)
+    : undefined;
   const beforePayday = verifiedForecastDays ? summarizeBeforePayday(verifiedForecastDays) : null;
   const cushionAssumption = activeCushion
     ? `Includes the hypothetical ${formatMoney(activeCushion.amountCents, { currency })} cash cushion on ${formatFullDate(activeCushion.date)}.` : '';
@@ -561,6 +566,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
           </View>
         ) : null}
         <ForecastPurchaseCheck scope={purchaseScope} days={verifiedForecastDays} today={today} through={lastDay} currency={currency}
+          excludedBill={excludedBill}
           unavailable={purchaseUnavailable} onEnterCash={!pending && !accountUnavailable && balanceReview ? enterCurrentCash : undefined}
           assumptions={purchaseAssumptions} actions={evidenceActions} budgetPurchase={active ? budgetPurchase : null}
           onRevealBudgetPurchase={onRevealBudgetPurchase} />
