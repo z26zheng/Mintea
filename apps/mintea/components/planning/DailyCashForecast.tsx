@@ -477,6 +477,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const cushioned = useMemo(() => cushion && models?.reviewed ? projectDailyCash({ ...models.adjusted, cushion }) : null, [models, cushion]);
   const activeCushion = cushioned ? cushion : null;
   const result = cushioned ?? models?.reviewed;
+  const showSpendingHistory = active && Boolean(result) && missingEveryday && !partialHistory;
   const comparisonLabel = activeCushion ? 'cash cushion' : comparison;
   const comparisonResult = activeCushion ? models?.reviewed : comparison ? models?.baseline : null;
   const series = useMemo(() => result?.days.map((day) => ({ date: day.date, valueCents: day.balanceCents })) ?? [], [result]);
@@ -496,12 +497,12 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     possiblePayments: hasAmbiguousPayments,
     possibleOverlaps: hasAmbiguousBills,
     lateEstimates: hasLateEstimates,
-    missingSpending: missingEveryday,
+    missingSpending: missingEveryday && !showSpendingHistory,
     missingRegularDebtPayment: Boolean(missingRegularDebtPayment),
     incompleteDebt: debtSelected && (!debtInputsReady || !fundingInScope ||
       Boolean(debtComparison && 'issue' in debtComparison) || Boolean(appliedDebt?.withheld.length)),
   });
-  const incomplete = limitations.length > 0;
+  const incomplete = missingEveryday || limitations.length > 0;
   const purchaseScope = active && accountsChecked && !accountUnavailable
     ? JSON.stringify([userId, householdId, scope.timezone, today, accountId, currency, cashAccounts.map(({ id }) => id).sort()])
     : undefined;
@@ -529,7 +530,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     : scenarioIssue ? 'Review or turn off the forecast scenario to test a purchase.'
     : cushion && !activeCushion ? 'Edit or remove the cash cushion to test a purchase.'
     : !result ? 'Load a current cash forecast to test a purchase.'
-    : limitations[0] ?? 'Review the forecast inputs before testing a purchase.';
+    : limitations[0] ?? (showSpendingHistory ? undefined : 'Review the forecast inputs before testing a purchase.');
   const purchaseAssumptions = [
     'Balances are estimated at the end of each day.',
     includeEnteredPaycheck ? 'Includes the paycheck you entered for this forecast.' : '',
@@ -588,22 +589,16 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
           excludedBill={excludedBill}
           unavailable={purchaseUnavailable} onEnterCash={!pending && !accountUnavailable && balanceReview ? enterCurrentCash : undefined}
           assumptions={purchaseAssumptions} scheduledOnly={!includeEveryday} actions={evidenceActions} budgetPurchase={active ? budgetPurchase : null}
+          spendingHistory={showSpendingHistory ? { window: spendingWindow, onUseScheduledCash: () => setIncludeEveryday(false) } : undefined}
           onRevealBudgetPurchase={onRevealBudgetPurchase} />
-        {result && missingEveryday && !partialHistory ? (
-          <View className="items-start gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-            <Text accessibilityLiveRegion="polite" aria-live="polite" className={DETAIL}>
-              The forecast leaves out everyday spending. There isn’t enough recorded activity across the selected cash accounts for {spendingWindow}.
-            </Text>
-            <Button label="Use scheduled cash only" variant="secondary" onPress={() => setIncludeEveryday(false)} />
-          </View>
-        ) : null}
 
         {!pending && !accountUnavailable && hasLateEstimates ? (
           <Button label="Review overdue estimates" variant="secondary" className="self-start"
             onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'estimate-review' } })} />
         ) : null}
         <ForecastShortfallReview key={cushionReviewKey} result={result} beforeCushion={models?.reviewed} cushion={cushion}
-            currency={currency} limitations={limitations} actions={evidenceActions} cushionApplied={!!activeCushion}
+            currency={currency} limitations={limitations} scheduledOnly={showSpendingHistory || !includeEveryday}
+            actions={evidenceActions} cushionApplied={!!activeCushion}
             onCushion={(value) => {
               if (!models?.reviewed || (value && !projectDailyCash({ ...models.adjusted, cushion: value }))) return false;
               setCushionPreview(value ? { scope: cushionScope, value } : null);

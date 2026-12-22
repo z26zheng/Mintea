@@ -1016,6 +1016,8 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   ] });
   let view;
   const focus = [];
+  const scheduledFocusOrigins = [];
+  const scheduledAction = {};
   const title = {};
   const field = (props) => {
     view.fields.set(props.label, props);
@@ -1036,11 +1038,18 @@ test('purchase check reviews one dated native amount, withholds stale results, a
     }, View: pass, Keyboard: { dismiss() {} },
       Pressable: ({ onPress, children }) => { view.buttons.set('expand', { onPress }); return children; } },
     '@mintea/core': { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatShortDate, formatMoney },
-    '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: (_, ref) => ref, request: key => focus.push(key) }), inlineEscape: () => ({}) },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({
+      target: (_, ref) => ref,
+      captureOrigin: () => scheduledAction,
+      request(key, origin) {
+        focus.push(key);
+        if (origin) scheduledFocusOrigins.push(origin);
+      },
+    }), inlineEscape: () => ({}) },
     '../DateInput': { DateInput: field },
     '../ui': {
       DecorativeIcon: empty, ErrorNotice: ({ message }) => message, Money: ({ cents }) => formatMoney(cents),
-      Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
+      Button: ({ label, onPress, className }) => { view.buttons.set(label, { onPress, className }); return label; },
       IconButton: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
     },
     './fields': { MoneyField: field, readPlanMoney },
@@ -1181,6 +1190,39 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   assert.equal(view.buttons.has('Review Electric in Bills'), false);
   view.paint();
   assert.equal(reveal.length, 1);
+
+  view.dimensions.width = 320;
+  let scheduledChoices = 0;
+  const blocked = { ...props, days: undefined, unavailable: undefined, spendingHistory: {
+    window: 'October 22 through December 20, 2026', onUseScheduledCash() { scheduledChoices++; },
+  } };
+  const markup = view.render(blocked);
+  assert.equal(markup.match(/too little recorded activity/g).length, 1);
+  assert.match(markup, /October 22 through December 20, 2026.*Use scheduled cash only/);
+  assert.doesNotMatch(markup, /Check purchase|Cash stays at or above/);
+  assert.match(view.buttons.get('Use scheduled cash only').className, /max-w-full/);
+  view.buttons.get('Use scheduled cash only').onPress();
+  assert.doesNotMatch(view.render({ ...props, scheduledOnly: true }), /too little recorded activity/);
+  assert.equal(focus.at(-1), 'amount');
+  assert.equal(view.fields.get('Purchase amount (USD)').stackOnPhone, true);
+
+  view.buttons.get('expand').onPress();
+  assert.equal(view.render(blocked).match(/too little recorded activity/g).length, 1);
+  view.buttons.get('Use scheduled cash only').onPress();
+  view.render({ ...props, scheduledOnly: true });
+  assert.equal(focus.at(-1), 'toggle');
+
+  view.buttons.get('expand').onPress();
+  const otherIssue = 'Review an overdue bill before testing a purchase.';
+  assert.match(view.render({ ...blocked, unavailable: otherIssue }), /too little recorded activity.*Review an overdue bill/);
+  view.buttons.get('Use scheduled cash only').onPress();
+  const stillBlocked = view.render({ ...props, days: undefined, unavailable: otherIssue, scheduledOnly: true });
+  assert.match(stillBlocked, /Review an overdue bill/);
+  assert.doesNotMatch(stillBlocked, /too little recorded activity|Cash stays at or above/);
+  assert.equal(focus.at(-1), 'unavailable');
+  assert.equal(scheduledChoices, 3);
+  assert.deepEqual(scheduledFocusOrigins, [scheduledAction, scheduledAction, scheduledAction]);
+
   view.unmount();
   assert.equal(reveal[0].current(), false);
 });

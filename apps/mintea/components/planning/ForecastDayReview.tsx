@@ -77,7 +77,7 @@ export function ForecastDayReview({ day, currency, baseline, comparison, actions
 type Forecast = Parameters<typeof summarizeForecastShortfall>[0];
 const cushionRangeError = 'This amount exceeds the supported forecast balance. Enter a smaller amount.';
 
-export function ForecastShortfallReview({ result, beforeCushion, cushion, cushionApplied, onCushion, currency, limitations = [], actions }: {
+export function ForecastShortfallReview({ result, beforeCushion, cushion, cushionApplied, onCushion, currency, limitations = [], scheduledOnly = false, actions }: {
   result: Forecast | null | undefined;
   beforeCushion: Forecast | null | undefined;
   cushion: ForecastCushion | null;
@@ -85,6 +85,7 @@ export function ForecastShortfallReview({ result, beforeCushion, cushion, cushio
   onCushion: (value: ForecastCushion | null) => boolean;
   currency: string;
   limitations?: readonly string[];
+  scheduledOnly?: boolean;
   actions: ForecastEvidenceActions;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -129,10 +130,11 @@ export function ForecastShortfallReview({ result, beforeCushion, cushion, cushio
     <View className={`gap-2 rounded-2xl p-3.5 ${gap ? 'bg-red-50 dark:bg-red-950/40' : partial ? 'bg-amber-50 dark:bg-amber-950/40' : 'bg-ink-50 dark:bg-ink-800'}`}>
       <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-1">
         <Text accessibilityRole="header" aria-level={3} className={TITLE}>
-          {gap ? `Possible shortfall of ${formatMoney(gap.firstGapCents, { currency })} on ${formatShortDate(gap.date)}`
+          {gap ? `Possible ${scheduledOnly ? 'scheduled cash ' : ''}shortfall of ${formatMoney(gap.firstGapCents, { currency })} on ${formatShortDate(gap.date)}`
             : partial ? 'Partial cash forecast'
-              : activeCushion && originalGap ? 'The cushion covers the projected shortfalls'
-                : 'Projected closing cash stays at or above zero'}
+              : scheduledOnly ? 'Scheduled balances'
+                : activeCushion && originalGap ? 'The cushion covers the projected shortfalls'
+                  : 'Projected closing cash stays at or above zero'}
         </Text>
         {gap ? (
           <Text className={DETAIL}>{gap.recoveryDate
@@ -143,7 +145,7 @@ export function ForecastShortfallReview({ result, beforeCushion, cushion, cushio
           Starting cash is {formatMoney(result.openingOverdraftCents, { currency })} below zero before today’s expected activity.
         </Text> : null}
         <View className="flex-row flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-          <Text className={DETAIL}>Lowest balance · {formatShortDate(result.lowest.date)}</Text>
+          <Text className={DETAIL}>{scheduledOnly ? 'Lowest scheduled balance' : 'Lowest balance'} · {formatShortDate(result.lowest.date)}</Text>
           <Money cents={result.lowest.balanceCents} currency={currency} size="lg"
             colorize={result.lowest.balanceCents < 0 ? 'both' : undefined} />
         </View>

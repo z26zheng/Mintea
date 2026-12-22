@@ -117,16 +117,17 @@ function FloorSummary({ label, summary, currency }: { label: string; summary: Co
 
 export function ForecastPurchaseCheck({
   scope, days, today, through, currency, unavailable, assumptions, scheduledOnly = false,
-  actions, onEnterCash, excludedBill, budgetPurchase, onRevealBudgetPurchase,
+  spendingHistory, actions, onEnterCash, excludedBill, budgetPurchase, onRevealBudgetPurchase,
 }: {
   scope: string | undefined;
   days: readonly ForecastDay[] | undefined;
   today: string;
   through: string;
   currency: string;
-  unavailable: string;
+  unavailable?: string;
   assumptions: string;
   scheduledOnly?: boolean;
+  spendingHistory?: { window: string; onUseScheduledCash: () => void };
   actions: ForecastEvidenceActions;
   onEnterCash?: () => void;
   excludedBill?: { name: string; date: string } | undefined;
@@ -134,13 +135,14 @@ export function ForecastPurchaseCheck({
   onRevealBudgetPurchase?: RevealBudgetPurchase;
 }) {
   const { colors } = useTheme();
-  const focus = useInlineFocus<'toggle' | 'amount' | 'minimum' | 'date' | 'result'>();
+  const focus = useInlineFocus<'toggle' | 'amount' | 'minimum' | 'date' | 'result' | 'unavailable'>();
   const amountInput = useRef<TextInput>(null);
   const minimumInput = useRef<TextInput>(null);
   const dateInput = useRef<TextInput>(null);
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [showDay, setShowDay] = useState(false);
+  const [scheduledCashFocus, setScheduledCashFocus] = useState<{ origin: Element | null } | null>(null);
   const purchaseRequest = budgetPurchase?.request;
   const openedPurchase = useRef<object>(null);
   const revealedPurchase = useRef<object>(null);
@@ -168,6 +170,12 @@ export function ForecastPurchaseCheck({
   }, [scope]);
   const current = scope && draft?.scope === scope ? draft : null;
   const form = current ?? (scope ? { scope, amount: '', date: today, minimum: '0.00', checked: false } : null);
+  const scheduledCashTarget = expanded && form && days ? 'amount' : expanded && unavailable ? 'unavailable' : 'toggle';
+  useLayoutEffect(() => {
+    if (!scheduledCashFocus || spendingHistory) return;
+    focus.request(scheduledCashTarget, scheduledCashFocus.origin);
+    setScheduledCashFocus(null);
+  }, [focus, scheduledCashFocus, scheduledCashTarget, spendingHistory]);
   const amountCents = form ? readPlanMoney(form.amount) : null;
   const minimumCents = form ? readPlanMoney(form.minimum, true) : null;
   const date = form?.date.trim() ?? '';
@@ -226,6 +234,11 @@ export function ForecastPurchaseCheck({
   const paycheckOnLaterDay = later && days?.some((day) => day.date === later && day.events.some((event) => event.kind === 'paycheck'));
   const shortfall = result?.after.firstBelow;
   const belowWithoutPurchase = result?.before.firstBelow;
+  const budgetWaitsForForecast = budgetPurchase?.status === 'ready' && budgetPurchase.currency === currency;
+  const unavailableStatus = unavailable ? (
+    <Text ref={focus.target('unavailable')} tabIndex={-1} className={detail}
+      accessibilityLiveRegion="polite" aria-live="polite">{unavailable}</Text>
+  ) : null;
 
   return (
     <View className="gap-2 rounded-xl border border-ink-200 px-3 py-1 dark:border-ink-800">
@@ -238,6 +251,17 @@ export function ForecastPurchaseCheck({
         </View>
         <DecorativeIcon name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
       </Pressable>
+      {spendingHistory ? (
+        <View className="mb-2 items-start gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+          <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
+            Everyday spending is excluded because there’s too little recorded activity in the selected cash accounts from {spendingHistory.window}.
+          </Text>
+          <Button label="Use scheduled cash only" variant="secondary" className="self-start max-w-full" onPress={() => {
+            setScheduledCashFocus({ origin: focus.captureOrigin() });
+            spendingHistory.onUseScheduledCash();
+          }} />
+        </View>
+      ) : null}
       {expanded ? (
         <View className="gap-3 pb-3" {...inlineEscape(() => { focus.request('toggle'); setExpanded(false); })}>
           {budgetPurchase ? (
@@ -252,15 +276,13 @@ export function ForecastPurchaseCheck({
               ) : form && days ? (
                 <Button label={`${current?.amount ? 'Replace amount with' : 'Use'} ${formatMoney(budgetPurchase.amountCents, { currency })} from Budget`}
                   variant="secondary" className="self-start max-w-full" onPress={useBudgetAmount} />
-              ) : (
-                <Text className={detail}>{unavailable}</Text>
-              )}
+              ) : unavailableStatus}
               <Button label="Dismiss Budget purchase" variant="ghost" className="self-start" onPress={budgetPurchase.dismiss} />
             </View>
           ) : null}
-          <Text className={detail}>Try a cost you haven’t already counted in your balance, bills or spending. This preview won’t change your forecast.</Text>
           {form && days ? (
             <>
+              <Text className={detail}>Try a cost you haven’t already counted in your balance, bills or spending. This preview won’t change your forecast.</Text>
               <View className="gap-3 sm:flex-row">
                 <MoneyField stackOnPhone ref={focus.target('amount', amountInput)}
                   label={`Purchase amount (${currency})`} value={form.amount} onChange={(value) => change('amount', value)}
@@ -286,9 +308,7 @@ export function ForecastPurchaseCheck({
             </>
           ) : (
             <>
-              {budgetPurchase?.status !== 'ready' || budgetPurchase.currency !== currency ? (
-                <Text className={detail} accessibilityLiveRegion="polite">{unavailable}</Text>
-              ) : null}
+              {budgetWaitsForForecast ? null : unavailableStatus}
               {onEnterCash ? <Button label="Enter current starting cash" variant="secondary" className="self-start" onPress={onEnterCash} />
                 : excludedBill ? <Button label={`Review ${excludedBill.name} in Bills`} variant="secondary" className="self-start"
                   onPress={() => actions.openBill(excludedBill.date)} /> : null}

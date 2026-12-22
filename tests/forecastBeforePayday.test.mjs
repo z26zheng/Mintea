@@ -196,13 +196,17 @@ test('partial cash never promises a safe closing balance and preserves the proje
   });
   const low = { date: '2026-12-22', balanceCents: 8375 };
   const result = { firstShortfall: null, lowest: low, days: [low], openingOverdraftCents: 0 };
-  const render = (limitations) => renderToStaticMarkup(createElement(ForecastShortfallReview, {
-    result, beforeCushion: result, currency: 'USD', limitations,
+  const render = (limitations, scheduledOnly = false) => renderToStaticMarkup(createElement(ForecastShortfallReview, {
+    result, beforeCushion: result, currency: 'USD', limitations, scheduledOnly,
   }));
   const partial = render(['Bills need a payment account.', 'Update the balance.']);
   assert.match(partial, /Partial cash forecast.*Dec 22.*\$83.75.*Bills need a payment account.*Review balance and 2 issues/);
   assert.doesNotMatch(partial, /stays at or above zero/);
   assert.match(render([]), /Projected closing cash stays at or above zero/);
+  const scheduled = render([], true);
+  assert.match(scheduled, /Scheduled balances.*Lowest scheduled balance.*\$83\.75/);
+  assert.doesNotMatch(scheduled, /Partial cash forecast|too little history|stays at or above zero/);
+  assert.match(render(['Bills need a payment account.'], true), /Partial cash forecast.*Bills need a payment account/);
 });
 
 test('a CAD cushion can be applied, edited, canceled and removed without changing the original forecast', () => {
