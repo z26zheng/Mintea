@@ -1,12 +1,12 @@
 import type { ReactNode, Ref } from 'react';
-import { Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { addBillDays, formatFullDate, formatMoney, formatShortDate, formatTransactionDate, fromIsoDate, recurringTotals } from '@mintea/core';
 import { ActivityGlyph } from '../ActivityGlyph';
 import { Card, Money } from '../ui';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
-export function SectionTop({ title, action, onPress, heading }: { title: string; action: string; onPress?: () => void; heading?: Ref<Text> }) {
+export function SectionTop({ title, action, onPress, heading }: { title: string; action: string; onPress?: (event: GestureResponderEvent) => void; heading?: Ref<Text> }) {
   return (
     <View className="flex-row flex-wrap items-center justify-between gap-1 px-5 pb-1 pt-3 sm:px-6">
       <Text ref={heading} tabIndex={heading ? -1 : undefined} accessibilityRole="header" aria-level={2} className="min-w-[120px] flex-1 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>
@@ -24,7 +24,7 @@ export type RecentRow = {
 };
 
 export function Activity({ rows, today, onAll, onRow, children, fallback, heading }: {
-  rows: RecentRow[]; today: string; onAll?: () => void; onRow: (id: string, opener: unknown) => void;
+  rows: RecentRow[]; today: string; onAll?: (event: GestureResponderEvent) => void; onRow: (id: string, opener: unknown) => void;
   heading?: Ref<Text>;
   children?: ReactNode; fallback?: ReactNode;
 }) {
@@ -98,7 +98,7 @@ function NextMonthBills({ entries, today }: { entries: NextBill[]; today: string
 export function ComingUp({ entries, today, onPress, onDay, onAdd, fallback }: {
   entries: NextBill[];
   today: string;
-  onPress: () => void;
+  onPress: (event: GestureResponderEvent) => void;
   onDay?: (day: string) => void;
   onAdd?: () => void;
   fallback?: ReactNode;

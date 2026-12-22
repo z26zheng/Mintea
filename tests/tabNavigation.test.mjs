@@ -9,13 +9,15 @@ import ts from 'typescript';
 import { destinations, workspacePages } from '../apps/mintea/lib/appDestinations.ts';
 
 const require = createRequire(import.meta.url);
-function load(file, modules, document) {
+function load(file, modules, document, globals = {}) {
   const source = readFileSync(new URL(`../apps/mintea/components/${file}`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     fileName: file, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('exports', 'require', 'document', outputText)(exports, (name) => modules[name] ?? require(name), document);
+  new Function('exports', 'require', 'document', ...Object.keys(globals), outputText)(
+    exports, (name) => modules[name] ?? require(name), document, ...Object.values(globals),
+  );
   return exports;
 }
 
@@ -178,4 +180,106 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
   focused = true;
   platform.OS = 'ios';
   assert.doesNotMatch(render(), /Skip to content/);
+});
+
+test('an access check clears workspace search and discards an interrupted selection', () => {
+  let blocked = false;
+  let phase = 'closed';
+  let slot = 0;
+  let layout;
+  let cleanUp;
+  let launcher;
+  let panel;
+  const refs = [];
+  const visits = [];
+  const frames = new Map();
+  let frame = 0;
+  const router = { navigate: (href) => visits.push(href) };
+  class HTMLElement {}
+  const { WorkspaceSearchButton, WorkspaceSearchProvider } = load('navigation/WorkspaceSearch.tsx', {
+    react: {
+      ...require('react'),
+      useCallback: (callback) => callback,
+      useEffect() {},
+      useLayoutEffect(effect) { layout = effect; },
+      useRef(initial) { return refs[slot++] ??= { current: initial }; },
+      useState: () => [phase, (next) => { phase = next; }],
+    },
+    'expo-router': { useIsFocused: () => true, useRouter: () => router },
+    'react-native': {
+      Platform: { OS: 'web' },
+      Pressable: (props) => { launcher = props; return null; },
+      Text: () => null,
+    },
+    '@expo/vector-icons/Ionicons': {},
+    '../../lib/routeModal': { useRememberRouteModal: () => () => {} },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/accountAccessBoundary': { useTabAccess: () => ({ blocked }), TabContent: ({ children }) => blocked ? null : children },
+    '../../lib/workspaceCommands': {},
+    './WorkspaceSearchPanel': { WorkspaceSearchPanel: (props) => { panel = props; return null; } },
+  }, { activeElement: null, querySelector: () => null }, {
+    HTMLElement,
+    requestAnimationFrame(callback) { frames.set(++frame, callback); return frame; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  });
+  const render = () => {
+    slot = 0;
+    panel = undefined;
+    return renderToStaticMarkup(createElement(WorkspaceSearchProvider, null, createElement(WorkspaceSearchButton, { placement: 'sidebar' })));
+  };
+  const setBlocked = (value) => {
+    blocked = value;
+    render();
+    cleanUp?.();
+    cleanUp = layout();
+    return render();
+  };
+  const command = { href: '/(tabs)/reports' };
+  const flush = () => {
+    for (const [id, callback] of frames) {
+      frames.delete(id);
+      callback();
+    }
+  };
+
+  setBlocked(false);
+  launcher.onPress();
+  render();
+  assert.equal(panel.visible, true);
+  setBlocked(true);
+  assert.equal(panel, undefined);
+  assert.match(setBlocked(false), /Skip to content/);
+
+  launcher.onPress();
+  render();
+  assert.equal(panel.visible, true);
+  panel.select(command);
+  render();
+  assert.equal(panel.visible, false);
+  const interrupted = panel.dismissed;
+  setBlocked(true);
+  assert.equal(panel, undefined);
+  assert.match(setBlocked(false), /Skip to content/);
+  interrupted();
+  flush();
+  assert.deepEqual(visits, []);
+
+  launcher.onPress();
+  render();
+  assert.equal(panel.visible, true);
+  panel.select(command);
+  render();
+  panel.dismissed();
+  setBlocked(true);
+  setBlocked(false);
+  flush();
+  assert.deepEqual(visits, []);
+
+  launcher.onPress();
+  render();
+  panel.select(command);
+  render();
+  panel.dismissed();
+  flush();
+  assert.deepEqual(visits, [command.href]);
 });

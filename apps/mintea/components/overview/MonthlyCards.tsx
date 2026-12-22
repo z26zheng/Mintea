@@ -1,4 +1,4 @@
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Path } from 'react-native-svg';
 import {
@@ -30,7 +30,7 @@ export function LeafContours() {
 
 export function BudgetSnapshot({ total, month, summary, irregularCents, onPress, navigationHint = 'Opens this month in Budget' }: {
   total: BudgetProgress; month: string; summary?: ReturnType<typeof budgetHeadline>; irregularCents?: number;
-  onPress?: () => void; navigationHint?: string;
+  onPress?: (event: GestureResponderEvent) => void; navigationHint?: string;
 }) {
   const Surface = onPress ? Pressable : View;
   const action = onPress ? { onPress, accessibilityRole: 'button' as const, accessibilityHint: navigationHint } : {};
@@ -89,7 +89,7 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
 }
 
 export function CashSnapshot({ month, report, currency, onPress, variant = 'preview', navigationHint = 'Opens this month in Reports' }: {
-  month: string; report: PeriodSummary; currency: string; onPress?: () => void; variant?: 'overview' | 'preview'; navigationHint?: string;
+  month: string; report: PeriodSummary; currency: string; onPress?: (event: GestureResponderEvent) => void; variant?: 'overview' | 'preview'; navigationHint?: string;
 }) {
   const { colors } = useTheme();
   const Surface = onPress ? Pressable : View;

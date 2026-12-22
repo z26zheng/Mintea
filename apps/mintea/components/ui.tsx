@@ -366,7 +366,7 @@ export function Button({
   ref,
 }: {
   label: string;
-  onPress: () => void;
+  onPress: (event: GestureResponderEvent) => void;
   ref?: Ref<View>;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   disabled?: boolean;

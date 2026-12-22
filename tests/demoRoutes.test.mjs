@@ -10,6 +10,7 @@ import { createAccountFormReceipt } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
+import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
@@ -325,6 +326,7 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
     '../lib/supabase': { isSupabaseConfigured: false },
     '../lib/sample': sample,
     '../lib/formKeyboard': formKeyboard,
+    '../lib/modalRouteFocus': modalRouteFocus,
     '../lib/samplePreviewNavigation': previewNavigation,
     '../lib/useInlineFocus': { inlineEscape: () => ({}) },
     '../components/BrandMark': { MinteaLockup: empty },
@@ -362,7 +364,7 @@ function webPreview(section, width = 320) {
   const summaries = new Map();
   const focused = [];
   const frames = [];
-  const document = { activeElement: null };
+  const document = { activeElement: null, visibilityState: 'visible', querySelectorAll: () => [] };
   let index = 0;
   let lastPanel;
   let onFocus;
@@ -394,11 +396,13 @@ function webPreview(section, width = 320) {
   class Control {
     constructor(label) { this.label = label; }
     isConnected = true;
+    ownerDocument = document;
     closest() { return null; }
     getClientRects() { return [{}]; }
-    scrollIntoView() {}
+    scrollIntoView(options) { this.scrollOptions = options; }
     focus() { document.activeElement = this; focused.push(this.label); }
   }
+  document.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
   function control(label) {
     if (!current().controls.has(label)) current().controls.set(label, new Control(label));
     return current().controls.get(label);
@@ -448,6 +452,7 @@ function webPreview(section, width = 320) {
     '../lib/auth': { useAuth: () => ({ session: null }) }, '../lib/breakpoints': { useBreakpoint: () => ({ width }) },
     '../lib/supabase': { isSupabaseConfigured: true }, '../lib/sample': sample, '../lib/useInlineFocus': inline,
     '../lib/formKeyboard': formKeyboard,
+    '../lib/modalRouteFocus': modalRouteFocus,
     '../lib/samplePreviewNavigation': previewNavigation,
     '../lib/theme': theme, '../components/BrandMark': { MinteaMark: empty }, '../components/ActivityGlyph': { ActivityGlyph: empty },
     '../components/overview/Activity': { Activity: empty, ComingUp: empty }, '../components/overview/TrendPanel': { TrendPanel: empty },
@@ -459,10 +464,16 @@ function webPreview(section, width = 320) {
       IconBadge: empty, IconButton: Button, Money: ({ cents }) => money.formatMoney(cents) },
   }, { document, HTMLElement: Control, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
   return {
-    actions, fields, focused, summaries,
+    actions, fields, focused, summaries, control,
+    active: () => document.activeElement,
     params: () => current().params,
     back: () => move(index - 1), forward: () => move(index + 1),
-    press(label) { document.activeElement = control(label); actions.get(label).onPress(); },
+    press(label, input = 'keyboard') {
+      const target = control(label);
+      if (input === 'keyboard') document.activeElement = target;
+      actions.get(label).onPress({ currentTarget: input === 'keyboard' ? document : target });
+    },
+    pressSummary(page) { summaries.get(page).onPress({ currentTarget: control(page) }); },
     escape(event) { keyboard(event); },
     render() {
       slot = 0;
@@ -489,10 +500,13 @@ test('sample overview cards navigate to detail summaries that leave navigation t
     const screen = webPreview('overview');
     screen.render();
     assert.equal(screen.summaries.get(page).navigationHint, hint);
-    screen.summaries.get(page).onPress();
+    screen.pressSummary(page);
     assert.ok(screen.render().includes(`<h1>${heading}</h1>`));
     assert.equal(screen.summaries.get(page).onPress, undefined);
     assert.ok(screen.actions.get('Back to sample overview'));
+    screen.press('Back to sample overview');
+    screen.render();
+    assert.equal(screen.focused.at(-1), page);
   }
 });
 
@@ -545,7 +559,7 @@ test('web sample returns review to its source and Escape cancels a budget edit w
   assert.deepEqual(eventCalls, ['prevent', 'stop']);
   assert.equal(screen.render(), initial);
   assert.equal(screen.focused.at(-1), 'Edit Groceries limit');
-  screen.actions.get('Review unplanned purchase').onPress();
+  screen.press('Review unplanned purchase');
   assert.match(screen.render(), /<h1>Review a transaction<\/h1>/);
   assert.ok(screen.actions.get('Back to June budget'));
   screen.actions.get('Groceries').onPress();
@@ -555,7 +569,7 @@ test('web sample returns review to its source and Escape cancels a budget edit w
 test('demo Back and Forward restore the panel and retain committed edits only', () => {
   const screen = webPreview('overview');
   screen.render();
-  screen.summaries.get('budget').onPress();
+  screen.pressSummary('budget');
   assert.equal(screen.params().section, 'budget');
   assert.match(screen.render(), /<h1>June budget<\/h1>/);
   screen.press('Edit Groceries limit');
@@ -586,6 +600,21 @@ test('demo Back and Forward restore the panel and retain committed edits only', 
   assert.equal(screen.focused.at(-1), 'Review unplanned purchase');
   screen.forward();
   assert.match(screen.render(), /<h1>Review a transaction<\/h1>.*Cove Market/);
+});
+
+test('demo Back focuses the pointer opener even when the browser leaves focus elsewhere', () => {
+  const screen = webPreview('overview');
+  screen.render();
+  assert.equal(screen.focused.at(-1), 'Overview');
+  screen.press('Adjust budget', 'pointer');
+  screen.render();
+  screen.back();
+  screen.render();
+  assert.equal(screen.focused.at(-1), 'Adjust budget');
+  assert.deepEqual(screen.control('Adjust budget').scrollOptions, { block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  screen.press('Reset demo');
+  assert.match(screen.render(), /Sample restored/);
+  assert.equal(screen.active(), screen.control('Reset demo'));
 });
 
 test('demo panel links accept only known pages and fictional entries and editors', () => {

@@ -44,7 +44,7 @@ export function TrendPanel({
   onPreset: (preset: RangePreset) => void;
   error: boolean;
   retry: () => void;
-  openAccounts: () => void;
+  openAccounts: (event: GestureResponderEvent) => void;
   addHistory?: (event: GestureResponderEvent) => void;
   openCashFlow?: () => void;
   openCombined?: () => void;

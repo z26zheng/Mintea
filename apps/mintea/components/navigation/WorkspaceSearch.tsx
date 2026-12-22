@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -31,6 +31,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   const launcherRef = useRef<LauncherRef | undefined>(undefined);
   const priorFocus = useRef<HTMLElement | null>(null);
   const nextCommand = useRef<WorkspaceCommand | null>(null);
+  const afterDismiss = useRef<number | null>(null);
   const available = useRef(false);
   available.current = focused && !blocked;
 
@@ -55,18 +56,23 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
     setPhase('closing');
   }, []);
 
-  const finishClose = useCallback(() => {
-    if (phaseRef.current !== 'closing') return;
-    const command = nextCommand.current;
-    const launcher = launcherRef.current;
-    const previous = priorFocus.current;
+  const reset = useCallback(() => {
     nextCommand.current = null;
     launcherRef.current = undefined;
     priorFocus.current = null;
     phaseRef.current = 'closed';
     setPhase('closed');
+  }, []);
+
+  const finishClose = useCallback(() => {
+    if (phaseRef.current !== 'closing') return;
+    const command = nextCommand.current;
+    const launcher = launcherRef.current;
+    const previous = priorFocus.current;
+    reset();
     if (!focused) return;
-    requestAnimationFrame(() => {
+    afterDismiss.current = requestAnimationFrame(() => {
+      afterDismiss.current = null;
       if (phaseRef.current !== 'closed' || !available.current) return;
       if (command) {
         const pathname = typeof command.href === 'string' ? command.href : command.href.pathname;
@@ -84,7 +90,20 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
         AccessibilityInfo.sendAccessibilityEvent(launcher.current, 'focus');
       }
     });
-  }, [focused, remember, router]);
+  }, [focused, remember, reset, router]);
+
+  useLayoutEffect(() => {
+    // The access gate can detach the modal before its dismissal callback.
+    if (blocked && phaseRef.current !== 'closed') {
+      if (Platform.OS !== 'web') Keyboard.dismiss();
+      reset();
+    }
+    return () => {
+      if (afterDismiss.current === null) return;
+      cancelAnimationFrame(afterDismiss.current);
+      afterDismiss.current = null;
+    };
+  }, [blocked, focused, reset]);
 
   useEffect(() => {
     if (!focused) close();
@@ -113,7 +132,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   }, [close, focused, open]);
 
   return (
-    <SearchContext.Provider value={{ open, visible: phase === 'open', focused }}>
+    <SearchContext.Provider value={{ open, visible: !blocked && phase === 'open', focused }}>
       {Platform.OS === 'web' && focused && !blocked && phase === 'closed' ? (
         <a className="mintea-skip" href="#mintea-content" onClick={(event) => {
           event.preventDefault();
@@ -121,7 +140,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
         }}>Skip to content</a>
       ) : null}
       {children}
-      {phase === 'closed' ? null : (
+      {blocked || phase === 'closed' ? null : (
         <TabContent><WorkspaceSearchPanel visible={phase === 'open'} close={() => close()} dismissed={finishClose} select={close} /></TabContent>
       )}
     </SearchContext.Provider>
