@@ -110,7 +110,10 @@ function SettingsWorkspace() {
       ?? node.querySelector<HTMLElement>('[aria-expanded="true"]');
     const visibleControl = control ?? node;
     visibleControl.focus({ preventScroll: true });
-    visibleControl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // The session trigger can be in view while the choices beneath it are
+    // obscured by the phone tab bar. Reveal the whole card on a search hit.
+    const reveal = currentTopic === 'session' ? node : visibleControl;
+    reveal.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current.key, currentTopic, focused, isWeb, mountedTarget, requestedFocus, searching]);
 
   function navigate(key: SettingsSection, next: SettingsTopic | null = null) {

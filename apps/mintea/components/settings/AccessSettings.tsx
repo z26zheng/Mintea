@@ -13,10 +13,6 @@ export function AccessSettings({ topic, onTopic, targetRef, revealSession, hasDr
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   return (
     <View className="gap-4">
-      <PasswordSettings topic={topic} onTopic={onTopic} targetRef={targetRef} />
-      <SettingsLinks items={securityLinks} disabled={busy} />
-      <DeviceLockSettings targetRef={targetRef} topic={topic} onTopic={onTopic} />
-      <PushNotificationSettings disabled={busy} />
       <Card className="overflow-hidden">
         <SettingsDisclosure targetRef={topic === 'session' ? targetRef : undefined} label={settingsTopics.session.label} detail={settingsTopics.session.detail}
           icon={settingsTopics.session.icon} expanded={topic === 'session'} disabled={busy}
@@ -24,6 +20,10 @@ export function AccessSettings({ topic, onTopic, targetRef, revealSession, hasDr
           <SessionSettings hasDrafts={hasDrafts} revealSession={revealSession} />
         </SettingsDisclosure>
       </Card>
+      <PasswordSettings topic={topic} onTopic={onTopic} targetRef={targetRef} />
+      <SettingsLinks items={securityLinks} disabled={busy} />
+      <DeviceLockSettings targetRef={targetRef} topic={topic} onTopic={onTopic} />
+      <PushNotificationSettings disabled={busy} />
       <View className="gap-2">
         <SettingsHeading>Account data</SettingsHeading>
         <SettingsLinks items={exitLinks} disabled={busy} />

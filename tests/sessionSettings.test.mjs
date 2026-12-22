@@ -94,8 +94,10 @@ function setup() {
       Button: (props) => { buttons.set(props.label, props); return props.label; },
       ErrorNotice: ({ message }) => message, Card: pass, DecorativeIcon: empty, Divider: empty, Skeleton: empty,
     },
-    './SettingsLinks': { SettingsDisclosure: ({ expanded, children }) =>
-      !expanded ? null : typeof children === 'function' ? children(empty) : children, SettingsLinks: empty, SettingsHeading: pass },
+    './SettingsLinks': { SettingsDisclosure: ({ label, expanded, children }) => {
+      screen.disclosures.push(label);
+      return !expanded ? null : typeof children === 'function' ? children(empty) : children;
+    }, SettingsLinks: empty, SettingsHeading: pass },
     './settingsCatalog': catalog, './settingsDrafts': {}, './DeviceLockSettings': { DeviceLockSettings: empty },
     './PushNotificationSettings': { PushNotificationSettings: empty },
   };
@@ -115,6 +117,7 @@ function setup() {
     render({ access = false, hasDrafts = false, topic } = {}) {
       position = 0;
       buttons.clear();
+      screen.disclosures = [];
       screen.key = undefined;
       screen.layout = undefined;
       return renderToStaticMarkup(createElement(access ? Access : Profile, {
@@ -196,6 +199,18 @@ test('Apple sign-in guidance keeps email recovery separate from provider passwor
   assert.match(render(), /Manage your Google password.*Manage your Apple password.*Email me a reset link/);
   assert.equal(ui.buttons.has('Email me a reset link'), true);
   assert.deepEqual(ui.events, []);
+});
+
+test('Access puts the sign-out and account switch disclosure first, including from search', () => {
+  const ui = setup();
+  for (const topic of ['session', 'password']) {
+    ui.remount();
+    ui.render({ access: true, topic });
+    assert.deepEqual(ui.screen.disclosures.slice(0, 2), ['Sign out or switch account', 'Password and sign-in']);
+    assert.equal(ui.buttons.has('Switch account'), topic === 'session');
+    assert.equal(ui.buttons.has('Sign out'), topic === 'session');
+    assert.deepEqual(ui.events, []);
+  }
 });
 
 test('Profile always offers both actions once, including pending, failed and stale profile reads', () => {
