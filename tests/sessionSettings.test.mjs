@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
-import { createAuthTask } from '../apps/mintea/lib/authFlow.ts';
+import { createAuthTask, validateAuthEmail } from '../apps/mintea/lib/authFlow.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
 
 const require = createRequire(import.meta.url);
@@ -27,7 +27,10 @@ function setup() {
   const authTask = createAuthTask();
   authTask.setUser('reader');
   const screen = { focused: true, busy: false, profile: { id: 'reader', display_name: 'Taylor', timezone: 'UTC' } };
-  const session = { user: { id: 'reader', email: 'taylor@example.test' } };
+  const session = { user: { id: 'reader', email: 'taylor@example.test', app_metadata: { provider: 'email' } } };
+  const cooldown = {
+    seconds: 0, canResend: () => cooldown.seconds === 0, start: () => { cooldown.seconds = 60; },
+  };
   const buttons = new Map();
   const events = [];
   let pending;
@@ -52,6 +55,7 @@ function setup() {
     '@mintea/core': { profileQuery: empty },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@tanstack/react-query': {
+      onlineManager: { isOnline: () => !screen.offline },
       useIsMutating: () => Number(screen.busy),
       useQuery: () => ({ data: screen.profile, isPending: !screen.profile, isError: screen.error }),
       useQueryClient: () => ({ clear: () => events.push('clear') }),
@@ -62,14 +66,22 @@ function setup() {
           assert.equal(options.retry, false);
           assert.equal(options.meta.shareChanges, false);
           setStatus({ isPending: true });
-          pending = options.mutationFn(value).catch((error) => {
-            options.onError(error);
+          pending = options.mutationFn(value).then(() => {
+            options.onSuccess?.();
+            setStatus({ isSuccess: true });
+          }, (error) => {
+            options.onError?.(error);
             setStatus({ isError: true });
-          });
+          }).finally(() => options.onSettled?.());
         } };
       },
     },
-    '../../lib/auth': { useAuth: () => ({ session, authTask, client: {}, signOut: async () => {
+    '../../lib/authFlow': { validateAuthEmail },
+    '../auth/useEmailCooldown': { useEmailCooldown: () => cooldown },
+    '../../lib/auth': { useAuth: () => ({ session, authTask, client: {}, requestPasswordReset: async (email) => {
+      events.push(email);
+      if (screen.failReset) throw new Error('Private provider response');
+    }, signOut: async () => {
       events.push('exit');
       if (screen.offline) throw new Error('private details');
       authTask.setUser(null);
@@ -79,27 +91,71 @@ function setup() {
       Button: (props) => { buttons.set(props.label, props); return props.label; },
       ErrorNotice: ({ message }) => message, Card: pass, DecorativeIcon: empty, Divider: empty, Skeleton: empty,
     },
-    './SettingsLinks': { SettingsDisclosure: ({ expanded, children }) => expanded ? children : null, SettingsLinks: empty, SettingsHeading: pass },
+    './SettingsLinks': { SettingsDisclosure: ({ expanded, children }) =>
+      !expanded ? null : typeof children === 'function' ? children(empty) : children, SettingsLinks: empty, SettingsHeading: pass },
     './settingsCatalog': catalog, './settingsDrafts': {}, './DeviceLockSettings': { DeviceLockSettings: empty },
     './PushNotificationSettings': { PushNotificationSettings: empty },
   };
+  modules['./PasswordSettings'] = { PasswordSettings: load('PasswordSettings', modules) };
   modules['./SessionSettings'] = { SessionSettings: load('SessionSettings', modules) };
   const Profile = load('ProfileSettings', modules);
   const Access = load('AccessSettings', modules);
   return {
-    screen, buttons, events, authTask,
+    screen, buttons, events, authTask, user: session.user, cooldown,
     settled: () => pending,
     press: (name) => buttons.get(name).onPress(),
-    render({ access = false, hasDrafts = false } = {}) {
+    render({ access = false, hasDrafts = false, topic } = {}) {
       position = 0;
       buttons.clear();
       screen.key = undefined;
       return renderToStaticMarkup(createElement(access ? Access : Profile, {
-        hasDrafts, topic: access ? 'session' : 'identity', onTopic: (topic) => { screen.topic = topic; },
+        hasDrafts, topic: topic ?? (access ? 'session' : 'identity'), onTopic: (topic) => { screen.topic = topic; },
       }));
     },
   };
 }
+
+test('a password shortcut never sends an email until a user requests one and honors the cooldown', async () => {
+  const ui = setup();
+  const render = () => ui.render({ access: true, topic: 'password' });
+  assert.match(render(), /taylor@example.test.*reset link.*this browser.*authenticator/);
+  assert.deepEqual(ui.events, []);
+  ui.press('Send reset link');
+  ui.press('Send reset link');
+  await ui.settled();
+  assert.match(render(), /Check your inbox/);
+  assert.equal(ui.buttons.get('Resend in 60s').disabled, true);
+  ui.press('Resend in 60s');
+  assert.deepEqual(ui.events, ['taylor@example.test']);
+  ui.cooldown.seconds = 0;
+  render();
+  ui.press('Resend reset link');
+  await ui.settled();
+  assert.deepEqual(ui.events, ['taylor@example.test', 'taylor@example.test']);
+});
+
+test('reset is unavailable for Google-only accounts and never queues stale requests or shows provider errors', async () => {
+  const ui = setup();
+  const render = () => ui.render({ access: true, topic: 'password' });
+  ui.user.app_metadata = { providers: ['google'] };
+  assert.match(render(), /Manage your Google password/);
+  assert.equal(ui.buttons.has('Send reset link'), false);
+  ui.user.identities = [{ provider: 'email' }];
+  assert.match(render(), /Google password.*reset link/);
+  ui.screen.offline = true;
+  ui.press('Send reset link');
+  await ui.settled();
+  assert.match(render(), /Connect to the internet/);
+  assert.deepEqual(ui.events, []);
+  ui.screen.offline = false;
+  ui.screen.failReset = true;
+  ui.press('Send reset link');
+  await ui.settled();
+  assert.match(render(), /Couldn’t send a reset link/);
+  assert.doesNotMatch(render(), /Private provider response/);
+  assert.equal(ui.buttons.get('Send reset link').disabled, false);
+  assert.deepEqual(ui.events, ['taylor@example.test']);
+});
 
 test('Profile always offers both actions once, including pending, failed and stale profile reads', () => {
   const ui = setup();

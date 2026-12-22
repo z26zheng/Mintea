@@ -127,7 +127,7 @@ const help: readonly GuideTopic[] = [
     id: 'sign-in', group: 'Sign-in and access', title: 'How do I get back into my account?',
     aliases: 'login forgot password reset locked out confirmation email recovery link verify 2fa mfa two factor code',
     paragraphs: [
-      'For an email and password account, choose Forgot your password? on the sign-in screen. Open the newest email on the same device and in the same browser that requested the link. Check spam if the email is missing.',
+      'Choose Forgot your password? on the sign-in screen. If you’re signed in with email, open Settings → Access → Password and sign-in and choose Send reset link. Open the newest link in the same browser or app that requested it. Check spam if the email is missing.',
       'If you signed up through Google, try Continue with Google on the web. If you enabled two-factor sign-in, use one of your enrolled authenticators. A password reset still requires that second step.',
     ],
   },

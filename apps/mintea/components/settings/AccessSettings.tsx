@@ -2,6 +2,7 @@ import { View } from 'react-native';
 import { useIsMutating } from '@tanstack/react-query';
 
 import { Card } from '../ui';
+import { PasswordSettings } from './PasswordSettings';
 import { SessionSettings } from './SessionSettings';
 import { SettingsDisclosure, SettingsHeading, SettingsLinks, type SettingsPanelProps } from './SettingsLinks';
 import { DeviceLockSettings } from './DeviceLockSettings';
@@ -12,6 +13,7 @@ export function AccessSettings({ topic, onTopic, targetRef, hasDrafts }: Setting
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   return (
     <View className="gap-4">
+      <PasswordSettings topic={topic} onTopic={onTopic} targetRef={targetRef} />
       <SettingsLinks items={securityLinks} disabled={busy} />
       <DeviceLockSettings targetRef={targetRef} topic={topic} onTopic={onTopic} />
       <PushNotificationSettings disabled={busy} />

@@ -14,7 +14,7 @@ test('workspace results open only known settings without executing account actio
   }
   for (const [phrase, task] of [
     ['change display name', 'name'], ['time zone', 'timezone'], ['dark mode', 'appearance'],
-    ['sign out', 'session'], ['bank connections', 'connections'], ['connect bank', 'connect'],
+    ['sign out', 'session'], ['change password', 'password'], ['forgot password', 'password'], ['bank connections', 'connections'], ['connect bank', 'connect'],
   ]) {
     assert.equal(searchWorkspaceCommands(phrase)[0]?.href.params.task, task, phrase);
   }
@@ -57,6 +57,7 @@ test('search opens the matching setting rather than another form in its section'
     ['connect a bank', 'banks', 'connect'],
     ['disconnect bank', 'banks', 'connections'],
     ['switch account', 'access', 'session'],
+    ['change password', 'access', 'password'], ['reset password', 'access', 'password'],
   ];
   for (const [query, section, topic] of settings) {
     const [result] = searchSettings(query, false);

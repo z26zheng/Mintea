@@ -20,6 +20,7 @@ export const settingsTopics = {
   session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline', keywords: 'logout log off signout logoff change accounts user users different profile session end' },
   connect: { label: 'Connect a bank', detail: 'Link through Plaid.', section: 'banks', icon: 'add-circle-outline', keywords: 'add link plaid institution account different phone' },
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
+  password: { label: 'Password and sign-in', detail: 'Review your sign-in method or request a reset link.', section: 'access', icon: 'lock-open-outline', keywords: 'change forgot reset recover recovery email google login password update credentials' },
   device: { label: 'Device app lock', detail: 'Use your device biometrics or passcode.', section: 'access', icon: 'lock-closed-outline', keywords: 'screen privacy face id touch fingerprint biometrics', nativeOnly: true },
 } as const satisfies Record<string, {
   label: string;
