@@ -161,7 +161,7 @@ export function createDwollaSandboxProcessor(
     const token = object(await response.json());
     if (
       typeof token.access_token !== 'string' || !token.access_token || /\s/.test(token.access_token) ||
-      token.token_type !== 'Bearer'
+      typeof token.token_type !== 'string' || token.token_type.toLowerCase() !== 'bearer'
     ) throw new Error('Service unavailable');
     const headers = { Accept: accept, Authorization: 'Bearer ' + token.access_token };
     async function read(path: string) {

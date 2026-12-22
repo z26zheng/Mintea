@@ -125,6 +125,23 @@ function mock(changes: Record<string, unknown> = {}, now: () => number = () => D
   });
   return { processor, calls, violations, posts: () => calls.filter((c) => c.path === '/transfers') };
 }
+Deno.test('Dwolla OAuth bearer token types are case insensitive, with a canonical authorization header', async () => {
+  for (const token_type of ['bearer', 'Bearer', 'BEARER', 'bEaReR']) {
+    const { processor, violations, posts } = mock({ '/token': { access_token: 'fake-sandbox-token', token_type } });
+    equal(await processor.verifyCustomer(intent.customerReference), true);
+    equal(await processor.verifyEnrollment(intent), true);
+    equal(await processor.lookup(intent, uuid(5)), { state: 'settled', transferId: uuid(5) });
+    equal(violations, []);
+    equal(posts(), []);
+  }
+});
+Deno.test('Malformed OAuth types and other schemes stop at the token endpoint', async () => {
+  for (const token_type of [undefined, null, 1, ['Bearer'], 'Basic', ' bearer', 'Bearer ', 'Bearer Extra']) {
+    const { processor, calls } = mock({ '/token': { access_token: 'fake-sandbox-token', token_type } });
+    equal(await processor.verifyCustomer(intent.customerReference), false);
+    equal(calls.map(({ path }) => path), ['/token']);
+  }
+});
 Deno.test('Dwolla verifies two distinct same-customer banks and the available reserve before a cent-exact submission', async () => {
   const { processor, calls, violations, posts } = mock();
   equal(await processor.readAvailability(intent), { availableCents: 2807, observedAt: instant });
