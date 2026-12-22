@@ -34,7 +34,7 @@ undoing a bill status. Test the negative cases with two browser tabs, two
 logins for one fictional owner and a separate household. [Everyday tasks](PRODUCT_ROADMAP.md#everyday-tasks-come-first)
 
 The release gate requires schema contract `20261222144000` and the matching
-published Edge revision. The populated isolated run reached 201 migrations. Hosted
+published Edge revision. The populated isolated run reached 202 migrations. Hosted
 verification, provider connections and signed store review remain pending.
 [Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 

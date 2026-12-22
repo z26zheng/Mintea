@@ -115,13 +115,16 @@ integration can start a production build before GitHub Actions finishes.
    keeps the original review available for installed apps. Its
    [release check](../supabase/migrations/20261222142000_recent_manual_removal_release.sql)
    verifies that the updated function is available to authenticated readers
-   and inaccessible to anonymous callers. The [recording lookup](../supabase/migrations/20261222143000_check_manual_recording.sql)
+   and inaccessible to anonymous callers. The [bill evidence guard](../supabase/migrations/20261222142500_lock_bill_account_before_evidence.sql)
+   locks the selected account before its payments and clears the prior
+   deployment revision. The [recording lookup](../supabase/migrations/20261222143000_check_manual_recording.sql)
    binds new capture receipts to their original session. Old receipts
    retain their retry behavior. The [recording release check](../supabase/migrations/20261222144000_manual_recording_release.sql)
    requires authenticated execution, denies anonymous and service-role
    execution and clears the previous worker revision. Apply the complete
    sequence before deploying the workers.
-5. The job verifies that the exact schema is present and the guard is gone.
+5. The job verifies the schema, checks that the temporary write hold is
+   gone and confirms that the bill evidence guard is enabled.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
    integrations for email feedback and native dispatch require their own
@@ -153,12 +156,21 @@ an unrelated removal ID. Two simultaneous sends and two Undo requests
 restored one original private entry. The release tests also check that a
 previous service version with a matching Git SHA cannot promote the client.
 
-The next populated upgrade went from 199 to 201 migrations with all 16
+Before the bill guard was added, the recording upgrade kept all 16
 accounts, 306 transactions and seven memberships intact. After the upgrade
 the original login could confirm a new recording through PostgREST. An
 independent login for the same owner, an unrelated household, an unknown
 request and a receipt aged by 25 hours all returned no confirmation.
 Retrying the exact request kept one live transaction.
+
+For the final sequence an isolated PostgreSQL 17 database advanced from
+199 to 200 migrations and then to 202. The bill guard preserved the two
+accounts and payment and cleared the earlier build revision. Two sessions
+competed for the same payment. A bill that finished first blocked the move.
+A move that finished first prevented the bill from attaching the payment
+to the old account. Both operations finished without a deadlock. The second
+upgrade kept the moved payment intact. Applying the guard to the larger
+fixture also retained all 16 accounts, 310 transactions and seven memberships.
 
 The initial compatibility rehearsal used PostgreSQL 17 and Supabase CLI 2.111.0. A
 two-person fixture with six accounts and 11 transactions moved from the

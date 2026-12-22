@@ -66,7 +66,8 @@ Changing a manual limit in Mintea has no effect at the card issuer.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261222144000`. Verify the matching Edge revision before publishing the
+`20261222144000`. Verify the [bill evidence guard](../../supabase/migrations/20261222142500_lock_bill_account_before_evidence.sql)
+and matching Edge revision before publishing the
 client. Test write guards during the earlier compatibility cutover and
 the budget and transfer migrations through `20261221057000`. [Release procedure](../RELEASE.md)
 
