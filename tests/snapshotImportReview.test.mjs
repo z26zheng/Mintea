@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+
+import { reviewSnapshots, chooseSnapshotDate } from '../apps/mintea/lib/snapshotReview.ts';
+
+const directory = new URL('../packages/core/src/domain/', import.meta.url);
+const hooks = registerHooks({ resolve(specifier, context, next) {
+  if (context.parentURL?.startsWith(directory.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+    return next(specifier + '.ts', context);
+  }
+  return next(specifier, context);
+} });
+const { readBalanceHistoryCsv, prepareBalanceHistoryChanges } = await import(new URL('balanceHistory.ts', directory));
+hooks.deregister();
+
+const csv = 'Date,Balance,Currency\n2026-10-11,22.48,CAD\n2026-10-12,0,CAD\n2026-10-13,-1.25,CAD\n2026-10-14,11.09,CAD';
+const account = { is_asset: false, currency: 'CAD' };
+const today = '2026-10-15';
+const snapshots = [
+  { date: '2026-10-11', balanceCents: -2248 },
+  { date: '2026-10-12', balanceCents: -109 },
+  { date: '2026-10-14', balanceCents: -2000 },
+];
+const preview = { file: 'card.csv', changes: prepareBalanceHistoryChanges(readBalanceHistoryCsv(csv, account, today), snapshots) };
+
+test('history parsing and selection preserve signed debt, credit and zero, and leave other dates alone', () => {
+  const initial = new Set();
+  const base = reviewSnapshots(preview.changes, snapshots, initial);
+  assert.equal(base.added, 1);
+  assert.equal(base.recorded, 1);
+  assert.equal(base.different.length, 2);
+  assert.equal(base.replaced, 0);
+  assert.deepEqual(base.changes, [{ date: '2026-10-13', balanceCents: 125, expectedBalanceCents: null }]);
+  const zero = chooseSnapshotDate(initial, '2026-10-12', true);
+  assert.equal(initial.size, 0);
+  const reviewed = reviewSnapshots(preview.changes, snapshots, zero);
+  assert.deepEqual(reviewed.changes, [...base.changes, { date: '2026-10-12', balanceCents: 0, expectedBalanceCents: -109 }]);
+  assert.deepEqual(chooseSnapshotDate(zero, '2026-10-12', false), initial);
+  assert.equal(reviewed.replaced, 1);
+});
+
+test('a newer balance, disappearance or competing insert blocks a review, a matching retry needs no write', () => {
+  const all = new Set(preview.changes.map(({ date }) => date));
+  for (const latest of [
+    snapshots.slice(1),
+    [...snapshots, { date: '2026-10-13', balanceCents: 400 }],
+    [...snapshots.slice(0, 2), { date: '2026-10-14', balanceCents: 12 }],
+  ]) {
+    const review = reviewSnapshots(preview.changes, latest, all);
+    assert.equal(review.stale, true);
+    assert.deepEqual(review.changes, []);
+    const refreshed = reviewSnapshots(prepareBalanceHistoryChanges(preview.changes, latest), latest, new Set());
+    assert.equal(refreshed.stale, false);
+    assert.equal(refreshed.replaced, 0);
+  }
+  const replay = reviewSnapshots(preview.changes, preview.changes, all);
+  assert.equal(replay.recorded, 4);
+  assert.equal(replay.stale, false);
+  assert.deepEqual(replay.changes, []);
+});
+
+test('a CSV with duplicate dates, mixed currency, extra precision or today cannot reach the review', () => {
+  for (const row of ['2026-10-11,1,CAD', '2026-10-10,1,USD', '2026-10-10,1.012,CAD', '2026-10-15,1,CAD']) {
+    assert.throws(() => readBalanceHistoryCsv(csv + '\n' + row, account, today), /CSV record 6/);
+  }
+});
+
+function reviewView() {
+  const fileName = 'BalanceImportReview.tsx';
+  const source = readFileSync(new URL('../apps/mintea/components/accounts/' + fileName, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  });
+  const require = createRequire(import.meta.url);
+  const exports = {};
+  const state = [];
+  const actions = new Map();
+  const writes = [];
+  const focused = [];
+  const pass = ({ children }) => children;
+  let index;
+  const modules = {
+    react: {
+      useMemo: (derive) => derive(),
+      useState(initial) {
+        const slot = index++;
+        if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+        return [state[slot], (value) => { state[slot] = typeof value === 'function' ? value(state[slot]) : value; }];
+      },
+    },
+    'react-native': {
+      Text: pass, View: pass, Pressable: ({ children, onPress }) => {
+        actions.set(children.props.children, onPress); return children;
+      },
+    },
+    '@mintea/core': { formatFullDate: (date) => date },
+    '../../lib/useInlineFocus': { inlineEscape: () => ({}), useInlineFocus: () => ({
+      request: (key) => focused.push(key), target: () => () => {},
+    }) },
+    '../../lib/snapshotReview': { reviewSnapshots, chooseSnapshotDate },
+    '../Switch': { Switch: (props) => { actions.set(props.accessibilityLabel, props.onValueChange); return null; } },
+    '../ui': {
+      Button: ({ label, onPress, disabled }) => { if (!disabled) actions.set(label, onPress); return label; },
+      Card: pass, Money: ({ cents }) => 'CAD ' + cents, ErrorNotice: ({ message }) => message,
+    },
+  };
+  new Function('require', 'exports', outputText)((name) => modules[name] ?? require(name), exports);
+  return {
+    actions, writes, focused,
+    render(extra = {}) {
+      index = 0;
+      actions.clear();
+      return renderToStaticMarkup(createElement(exports.BalanceImportReview, {
+        account, snapshots, preview, canEdit: true, busy: false, saving: false, save: (changes) => writes.push(changes),
+        cancel: () => {}, reload: () => {}, ...extra,
+      }));
+    },
+  };
+}
+
+test('reviewing differences, undoing one replacement and confirming imports only the selected snapshot dates', () => {
+  const view = reviewView();
+  assert.match(view.render(), /1 new · 2 different · 1 already recorded/);
+  view.actions.get('Show differences (2)')();
+  assert.doesNotMatch(view.render(), /2026-10-13|2026-10-11/);
+  view.actions.get('Replace all different balances')(true);
+  assert.match(view.render(), /2 to replace/);
+  view.actions.get('Use CSV balance for 2026-10-12')(false);
+  assert.match(view.render(), /1 to replace/);
+  view.actions.get('Review changes')();
+  const final = view.render();
+  assert.match(final, /Confirm balance changes.*CAD 2000.*CAD 1109.*CAD -125/);
+  assert.doesNotMatch(final, /2026-10-12|2026-10-11/);
+  view.actions.get('Back to preview')();
+  assert.match(view.render(), /2026-10-12.*Keep saved balance/);
+  view.actions.get('Review changes')();
+  view.render();
+  assert.deepEqual(view.writes, []);
+  view.actions.get('Import 2 snapshots')();
+  assert.deepEqual(view.writes[0], preview.changes.slice(0, 2));
+  assert.match(view.render({ error: { code: '40001' } }), /Refresh and review again/);
+  assert.equal(view.actions.has('Import 2 snapshots'), false);
+});
+
+test('paging the file review focuses the first newly revealed date', () => {
+  const view = reviewView();
+  const changes = Array.from({ length: 15 }, (_, index) => ({
+    date: '2026-09-' + String(30 - index), balanceCents: index, expectedBalanceCents: null,
+  }));
+  const props = { preview: { file: 'past.csv', changes } };
+  assert.doesNotMatch(view.render(props), /2026-09-18/);
+  view.actions.get('Show more CSV rows')();
+  assert.match(view.render(props), /2026-09-18/);
+  assert.deepEqual(view.focused, ['2026-09-18']);
+});

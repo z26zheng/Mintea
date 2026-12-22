@@ -1,0 +1,403 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
+import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
+import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
+import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
+
+function load(name, modules, browser, extra = '', timers = { setTimeout, clearTimeout }) {
+  const source = readFileSync(new URL(`../apps/mintea/${name}`, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source + extra, {
+    fileName: name, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  const resolve = (specifier) => {
+    assert.ok(Object.hasOwn(modules, specifier), specifier);
+    return modules[specifier];
+  };
+  new Function('require', 'exports', 'window', 'requestAnimationFrame', 'cancelAnimationFrame',
+    'setTimeout', 'clearTimeout', outputText)(
+    resolve, exports, browser, (callback) => { callback(); return 0; }, () => {}, timers.setTimeout, timers.clearTimeout,
+  );
+  return exports;
+}
+
+function draftScreen(os, { link = null, width = 390, fontScale = 1 } = {}) {
+  const slots = [];
+  const commands = [];
+  const hardware = new Set();
+  const timed = new Set();
+  const timers = {
+    setTimeout: (run) => { timed.add(run); return run; },
+    clearTimeout: (run) => timed.delete(run),
+  };
+  const browser = new EventTarget();
+  browser.location = { href: 'http://example.test/transaction/new' };
+  browser.navigation = new EventTarget();
+  browser.navigation.currentEntry = { index: 2 };
+  browser.history = { go: (distance) => { assert.equal(removeGuard, null); commands.push(['history', distance]); } };
+  let at = 0;
+  let queue;
+  let focused = true;
+  let removeGuard = null;
+  let backAvailable = true;
+  let mutationOptions;
+  let refresh = Promise.resolve();
+  const requests = [];
+  const account = (id) => ({ id, household_id: 'household', owner_user_id: 'reader', name: id, currency: 'USD',
+    visibility: 'private', type: 'depository', is_manual: true });
+  const accounts = [account('checking'), account('savings')];
+  const catalog = { isSuccess: true, data: accounts };
+  const profile = { isSuccess: true, data: { id: 'reader', household_id: 'household', timezone: 'UTC' } };
+  const result = { status: 'idle', data: undefined, variables: undefined };
+  const useState = (initial) => {
+    const slot = at++;
+    if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial;
+    return [slots[slot], (value) => { slots[slot] = typeof value === 'function' ? value(slots[slot]) : value; }];
+  };
+  const same = (previous, deps) => deps && previous.deps && deps.length === previous.deps.length &&
+    deps.every((value, index) => Object.is(value, previous.deps[index]));
+  const useEffect = (effect, deps) => {
+    const slot = at++;
+    const previous = slots[slot];
+    if (previous && same(previous, deps)) return;
+    queue.push(() => {
+      previous?.cleanup?.();
+      slots[slot] = { deps, cleanup: effect() };
+    });
+  };
+  const useCallback = (callback, deps) => {
+    const slot = at++;
+    const previous = slots[slot];
+    if (!previous || !same(previous, deps)) slots[slot] = { deps, callback };
+    return slots[slot].callback;
+  };
+  const react = { useState, useEffect, useCallback, useRef: (current) => useState(() => ({ current }))[0] };
+  const node = (type, props) => ({ type, props });
+  const navigation = { canGoBack: () => backAvailable,
+    dispatch: (action) => { assert.equal(removeGuard, null); commands.push(['dispatch', action]); } };
+  const expo = {
+    useIsFocused: () => focused,
+    useLocalSearchParams: () => ({ accountId: link }),
+    useNavigation: () => navigation,
+    useRouter: () => ({ replace: (target) => { assert.equal(removeGuard, null); commands.push(['replace', target]); },
+      push: (target) => commands.push(['push', target]) }),
+    useFocusEffect: (effect) => useEffect(() => focused ? effect() : undefined, [effect, focused]),
+  };
+  const rn = {
+    Platform: { OS: os },
+    View: 'View', Text: 'Text', ScrollView: 'ScrollView', Pressable: 'Pressable',
+    Keyboard: { dismiss: () => commands.push(['keyboard']) },
+    BackHandler: { addEventListener: (name, listener) => {
+      assert.equal(name, 'hardwareBackPress');
+      hardware.add(listener);
+      return { remove: () => hardware.delete(listener) };
+    } },
+    useWindowDimensions: () => ({ width, fontScale }),
+  };
+  const common = { react, 'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' }, 'react-native': rn, 'expo-router': expo };
+  const { useDraftExit } = load('components/useDraftExit.tsx', {
+    ...common,
+    'expo-router/react-navigation': {
+      usePreventRemove: (blocked, callback) => useEffect(() => { removeGuard = blocked ? callback : null; }, [blocked, callback]),
+    },
+    '../lib/transactionEditorExit': { ...exitHistory,
+      editorBrowserEntry: () => ({ href: browser.location.href, index: browser.navigation.currentEntry.index }) },
+    './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
+    './ui': { Button: 'Button' },
+  }, browser, '', timers);
+  const { NewTransaction } = load('app/transaction/new.tsx', {
+    ...common,
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ left: 20, right: 10, bottom: 42 }) },
+    '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@tanstack/react-query': {
+      useQuery: (query) => query.key === 'profile' ? profile : query.key === 'accounts' ? catalog : { data: [] },
+      useQueryClient: () => ({ invalidateQueries: () => refresh }),
+      useMutation: (next) => {
+        mutationOptions = next;
+        return {
+          isPending: result.status === 'pending', isSuccess: result.status === 'success', data: result.data, variables: result.variables,
+          reset: () => { result.status = 'idle'; },
+          mutate: (request) => { result.status = 'pending'; result.variables = request; requests.push(request); },
+        };
+      },
+    },
+    '@mintea/core': { ...manualAccounts, profileQuery: () => ({ key: 'profile' }),
+      accountsQuery: () => ({ key: 'accounts' }), tagsQuery: () => [], isValidIsoDate },
+    '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
+    '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader' }) },
+    '../../lib/receiptFile': { canUseReceiptFiles: true },
+    '../../lib/breakpoints': { BREAKPOINTS: { lg: 1024 } },
+    '../../lib/formKeyboard': formKeyboard,
+    '../../lib/useDismiss': { useDismiss: () => () => { assert.equal(removeGuard, null); commands.push(['dismiss']); } },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
+    '../../components/BillDateInput': { BillDateInput: 'BillDateInput' },
+    '../../components/CategoryPicker': { CategoryPicker: 'CategoryPicker' },
+    '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../../components/TagChip': { TagList: 'TagList' },
+    '../../components/TagPicker': { TagPicker: 'TagPicker' },
+    '../../components/ui': Object.fromEntries(['Button','Card','ErrorNotice','Field','ModalHeader','Screen','SegmentedControl'].map((name) => [name, name])),
+    '../../components/TransactionAmount': { TransactionAmount: 'TransactionAmount' },
+    '../../components/TransactionFormHeader': { TransactionFormHeader: 'Header' },
+    '../../components/useDraftExit': { useDraftExit },
+    '../../components/overview/MonthlyCards': { LeafContours: 'LeafContours' },
+  }, browser, '\nexport { NewTransaction };');
+
+  function render() {
+    at = 0;
+    queue = [];
+    const tree = NewTransaction();
+    queue.forEach((effect) => effect());
+    const nodes = [];
+    function walk(element) {
+      if (Array.isArray(element)) return element.forEach(walk);
+      if (!element?.props) return;
+      nodes.push(element);
+      walk(element.props.children);
+    }
+    walk(tree);
+    return (type, label) => nodes.find((node) => (node.type === type || node.type.name === type)
+      && (label === undefined || node.props.label === label))?.props;
+  }
+  return {
+    render, commands, requests, catalog, profile,
+    expireTimers() {
+      for (const run of [...timed]) {
+        timed.delete(run);
+        run();
+      }
+    },
+    get guarded() { return Boolean(removeGuard); },
+    focus(value) { focused = value; },
+    remove(action) {
+      if (!removeGuard) { commands.push(['dispatch', action]); return; }
+      removeGuard({ data: { action } });
+    },
+    back() {
+      backAvailable = false;
+      return [...hardware].some((handle) => handle());
+    },
+    escape() {
+      browser.dispatchEvent(Object.assign(new Event('keyup', { cancelable: true }), { key: 'Escape' }));
+    },
+    browserBack() {
+      return browser.navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
+        destination: { index: 1, sameDocument: true }, navigationType: 'traverse',
+      }));
+    },
+    pauseRefresh(promise) { refresh = promise; },
+    async saved() {
+      const transaction = { transaction_id: 'saved-transaction' };
+      await mutationOptions.onSuccess(transaction, result.variables);
+      mutationOptions.onSettled();
+      result.data = transaction;
+      result.status = 'success';
+    },
+  };
+}
+
+test('direct activity entry offers a usable next step only after confirming the ledger and profile', () => {
+  const screen = draftScreen('android');
+  const [checking] = screen.catalog.data;
+  for (const rows of [[], [{ ...checking, type: 'real_estate' }], [{ ...checking, currency: 'JPY' }], [{ ...checking, is_hidden: true }]]) {
+    screen.catalog.data = rows;
+    const get = screen.render();
+    assert.equal(get('Field'), undefined);
+    assert.equal(get('Header'), undefined);
+    assert.equal(get('ModalHeader').title, 'Add activity');
+    assert.equal(!!get('Button', 'Review accounts'), !!rows[0]?.is_hidden);
+    get('Button', 'Add manual account').onPress();
+    assert.deepEqual(screen.commands.at(-1), ['push', '/account/new']);
+  }
+  for (const query of [screen.catalog, screen.profile]) {
+    for (const key of ['isError', 'isPaused', 'isFetching']) {
+      query[key] = true;
+      const get = screen.render();
+      assert.equal(get('Button', 'Add manual account'), undefined);
+      assert.equal(!!get('ErrorNotice'), key !== 'isFetching');
+      delete query[key];
+    }
+  }
+  screen.profile.data.id = 'previous';
+  assert.ok(screen.render()('ErrorNotice'));
+  assert.equal(screen.guarded, false);
+});
+
+test('changing the last eligible account does not silently retarget or erase a draft', () => {
+  const screen = draftScreen('web');
+  const [checking, savings] = screen.catalog.data;
+  screen.catalog.data = [checking];
+  const form = screen.render();
+  assert.equal(form('PickerField', 'Account').value, 'checking');
+  form('Field', 'Amount (USD)').onChangeText('12.34');
+  form('Field', 'Description').onChangeText('Coffee');
+  screen.catalog.data = [];
+  let get = screen.render();
+  assert.equal(get('Header').disabled, true);
+  assert.equal(get('Field', 'Description').value, 'Coffee');
+  assert.ok(get('Button', 'Add manual account'));
+  assert.ok(screen.guarded);
+  screen.catalog.data = [savings];
+  get = screen.render();
+  get('Header').onSave();
+  assert.equal(screen.requests.length, 0);
+  assert.match(get('PickerField', 'Account').error, /no longer available/);
+  get('AccountPicker').onSelect(savings);
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests[0].input.accountId, 'savings');
+  assert.equal(screen.requests[0].input.amountCents, 1234);
+});
+
+test('iOS modal exit confirms a changed date and replays the original gesture only after dismissal', () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  let get = screen.render();
+  assert.equal(screen.guarded, false, 'a prefilled account is clean');
+  get('BillDateInput').onChange('');
+  screen.render();
+  assert.equal(screen.guarded, true, 'clearing the default date creates a draft');
+  const gesture = { type: 'POP', target: 'root-stack' };
+  screen.remove(gesture);
+  get = screen.render();
+  assert.equal(get('Header').locked, true);
+  get('Button', 'Keep editing').onPress();
+  get = screen.render();
+  assert.equal(get('BillDateInput').value, '');
+  assert.equal(screen.guarded, true);
+  screen.remove(gesture);
+  screen.render()('Button', 'Discard changes').onPress();
+  const dialog = screen.render()('LedgerActionDialog');
+  assert.equal(dialog.visible, false);
+  assert.ok(!screen.commands.some(([type]) => type === 'dispatch'));
+  dialog.onDismiss();
+  screen.render();
+  assert.deepEqual(screen.commands.at(-1), ['dispatch', gesture]);
+});
+
+test('an interrupted iOS discard dismissal returns to the guarded draft and offers the decision again', () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  screen.render()('Field', 'Description').onChangeText('Still here');
+  screen.render();
+  const action = { type: 'POP', target: 'root-stack' };
+  screen.remove(action);
+  screen.render()('Button', 'Discard changes').onPress();
+  const interrupted = screen.render()('LedgerActionDialog');
+  assert.equal(interrupted.visible, false);
+
+  screen.expireTimers();
+  const recovered = screen.render();
+  assert.equal(recovered('LedgerActionDialog').visible, true);
+  assert.equal(recovered('Field', 'Description').value, 'Still here');
+  interrupted.onDismiss();
+  assert.equal(screen.render()('LedgerActionDialog').visible, true);
+  assert.equal(screen.guarded, true);
+  assert.ok(!screen.commands.some(([type]) => type === 'dispatch'));
+
+  screen.render()('Button', 'Discard changes').onPress();
+  screen.render()('LedgerActionDialog').onDismiss();
+  screen.render();
+  assert.deepEqual(screen.commands.at(-1), ['dispatch', action]);
+});
+
+test('Android keeps a nested picker above the draft and confirms Back when it is the root route', () => {
+  const screen = draftScreen('android');
+  let get = screen.render();
+  get('PickerField', 'Account').onPress();
+  get = screen.render();
+  assert.equal(get('AccountPicker').visible, true);
+  assert.equal(screen.guarded, true);
+  screen.remove({ type: 'POP' });
+  get = screen.render();
+  assert.equal(get('LedgerActionDialog'), undefined);
+  get('AccountPicker').onSelect({ id: 'checking' });
+  get('AccountPicker').onClose();
+  screen.render();
+  assert.equal(screen.guarded, true, 'a chosen account is part of the draft');
+  assert.equal(screen.back(), true);
+  screen.render()('Button', 'Discard changes').onPress();
+  screen.render();
+  assert.deepEqual(screen.commands.at(-1), ['dismiss']);
+});
+
+test('web Escape leaves nested pickers alone and confirmed Back replays the intercepted history step', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  let get = screen.render();
+  get('Field', 'Description').onChangeText('Coffee');
+  get = screen.render();
+  get('PickerField', 'Category (optional)').onPress();
+  get = screen.render();
+  screen.escape();
+  get = screen.render();
+  assert.equal(get('LedgerActionDialog'), undefined);
+  get('CategoryPicker').onClose();
+  screen.render();
+  assert.equal(screen.browserBack(), false);
+  screen.render()('Button', 'Keep editing').onPress();
+  assert.equal(screen.render()('Field', 'Description').value, 'Coffee');
+  screen.escape();
+  assert.equal(screen.render()('LedgerActionDialog').visible, true);
+  screen.render()('Button', 'Keep editing').onPress();
+  screen.render();
+  assert.equal(screen.browserBack(), false);
+  screen.render()('Button', 'Discard changes').onPress();
+  screen.render();
+  assert.deepEqual(screen.commands.at(-1), ['history', -1]);
+});
+
+test('record and add receipt is exclusive and hands off while the ledger refresh is still pending', async () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  let get = screen.render();
+  get('Field', 'Amount (USD)').onChangeText('12.50');
+  get('Field', 'Description').onChangeText('Coffee');
+  get = screen.render();
+  get('Button', 'Record and add receipt').onPress();
+  get('Header').onSave();
+  get('Header').onClose();
+  get = screen.render();
+  assert.equal(screen.requests.length, 1);
+  assert.equal(screen.requests[0].openReceipt, true);
+  assert.equal(screen.requests[0].input.amountCents, 1250);
+  assert.equal(get('Header').busy, true);
+  screen.remove({ type: 'POP' });
+  assert.equal(screen.render()('LedgerActionDialog'), undefined);
+  const refresh = Promise.withResolvers();
+  screen.pauseRefresh(refresh.promise);
+  screen.focus(false);
+  const finished = screen.saved();
+  assert.equal(await Promise.race([finished.then(() => 'committed'), new Promise((resolve) => setImmediate(resolve, 'waiting'))]), 'committed');
+  screen.render();
+  assert.equal(screen.guarded, false);
+  assert.ok(!screen.commands.some(([type]) => type === 'replace'));
+  screen.focus(true);
+  screen.render();
+  screen.render();
+  assert.deepEqual(screen.commands.filter(([type]) => type === 'replace'), [
+    ['replace', { pathname: '/transaction/[id]', params: { id: 'saved-transaction', focus: 'add-receipt' } }],
+  ]);
+  refresh.resolve();
+});
+
+test('an amount entered with a native decimal-comma keypad records the intended cents', () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  const form = screen.render();
+  form('Field', 'Amount (USD)').onChangeText('12,34');
+  form('Field', 'Description').onChangeText('Tea');
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests[0].input.amountCents, 1234);
+});
+
+test('large text uses one column and native form insets keep content reachable', () => {
+  const screen = draftScreen('ios', { width: 1194, fontScale: 1.5 });
+  const get = screen.render();
+  assert.doesNotMatch(get('Card').className, /flex-\[1.25\]/);
+  assert.deepEqual(get('View').style, { paddingLeft: 20, paddingRight: 10 });
+  assert.equal(get('ScrollView').contentContainerStyle.paddingBottom, 66);
+  assert.equal(get('ScrollView').automaticallyAdjustKeyboardInsets, true);
+  assert.equal(get('ScrollView').keyboardDismissMode, 'interactive');
+  const android = draftScreen('android').render();
+  assert.equal(android('ScrollView').automaticallyAdjustKeyboardInsets, false);
+  assert.equal(android('ScrollView').keyboardDismissMode, 'on-drag');
+});

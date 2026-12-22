@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { parseCsvFile } from '../packages/core/src/domain/csvImport.ts';
+import { detectHoldingImportColumns, HOLDING_IMPORT_TEMPLATE, prepareHoldingImport } from '../packages/core/src/domain/holdings.ts';
+
+const date = '2026-12-21';
+const source = (text) => parseCsvFile(HOLDING_IMPORT_TEMPLATE + text);
+const prepare = (file, currency = 'USD') => prepareHoldingImport(file, detectHoldingImportColumns(file.grid[0]), currency, date);
+
+test('the template maps all columns without containing a position to import', () => {
+  const template = source('');
+  assert.equal(template.grid.length, 1);
+  assert.equal(Object.keys(detectHoldingImportColumns(template.grid[0])).length, 8);
+  assert.match(prepare(template).problem, /at least one holding/i);
+});
+
+test('CSV quantities, prices, zero prices and optional total cost basis preserve exact units', () => {
+  const result = prepare(source(
+    '"Fund, Inc.",fund.a,ETF,1.234567,12.345678,2025-02-03,"1,234.56",usd\r\n' +
+    'Cash,,cash,9.000001,0,2025-02-04,,\r\n' +
+    'Fraction,EXT,bond,.000001,0,2025-02-05,90071992547409.91,USD',
+  ));
+  assert.equal(result.problem, null);
+  assert.deepEqual(result.issues, []);
+  assert.deepEqual(result.rows, [
+    { line: 2, name: 'Fund, Inc.', ticker: 'FUND.A', asset_class: 'fund', quantity_micros: 1234567,
+      unit_price_micros: 12345678, price_as_of: '2025-02-03', cost_basis_cents: 123456, currency: 'USD' },
+    { line: 3, name: 'Cash', ticker: null, asset_class: 'cash', quantity_micros: 9000001,
+      unit_price_micros: 0, price_as_of: '2025-02-04', cost_basis_cents: null, currency: 'USD' },
+    { line: 4, name: 'Fraction', ticker: 'EXT', asset_class: 'bond', quantity_micros: 1,
+      unit_price_micros: 0, price_as_of: '2025-02-05', cost_basis_cents: Number.MAX_SAFE_INTEGER, currency: 'USD' },
+  ]);
+});
+
+test('mis-mapped fields, ambiguous dates, unsupported precision and mismatched currencies need correction', () => {
+  const file = source('Sample,S,stock,1,1,2025-03-01,,USD');
+  assert.match(prepareHoldingImport(file, { name: 0 }, 'USD', date).problem, /assign the required columns/i);
+  assert.match(prepareHoldingImport(file, { ...detectHoldingImportColumns(file.grid[0]), price_as_of: 4 }, 'USD', date).problem, /different CSV column/i);
+  for (const [row, error] of [
+    ['Sample,S,stock,1,1,03/01/2025,,USD', /price date/],
+    ['Sample,S,stock,1,1,2025-02-29,,USD', /price date/],
+    ['Sample,S,stock,1,1,2026-12-22,,USD', /price date/],
+    ['Sample,S,stock,.0000001,1,2025-03-01,,USD', /positive quantity/],
+    ['Sample,S,stock,1,,2025-03-01,,USD', /unit price/],
+    ['Sample,S,stock,1,1e09,2025-03-01,,USD', /unit price/],
+    ['Sample,S,stock,1,1,2025-03-01,2.031,USD', /cost basis/],
+    ['Sample,S,stock,1,1,2025-03-01,,CAD', /account currency/],
+    ['Sample,S,mystery,1,1,2025-03-01,,USD', /asset class/],
+    ['Sample,S,stock,9007199254.740991,9007199254.740991,2025-03-01,,USD', /exceeds the supported amount/],
+    ['Sample,S,stock,1,1,2025-03-01', /same number of columns/],
+  ]) {
+    const result = prepare(source(row));
+    assert.deepEqual(result.rows, [], row);
+    assert.equal(result.issues[0].line, 2, row);
+    assert.match(result.issues[0].message, error, row);
+  }
+});
+
+test('ambiguous headers are left unassigned and file row numbers survive quoted newlines', () => {
+  assert.equal(detectHoldingImportColumns(['Name', 'Holding Name', 'Unit Price']).name, undefined);
+  const parsed = source('"One\nFund",OF,stock,1,2,2025-03-01,,USD\nSecond,S,stock,2,3,2025-03-02,,USD');
+  const result = prepare(parsed);
+  assert.deepEqual(result.rows.map(({ line, name }) => [line, name]), [[2, 'One Fund'], [4, 'Second']]);
+});

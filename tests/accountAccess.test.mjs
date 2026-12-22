@@ -1,0 +1,299 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { QueryClient } from '@tanstack/react-query';
+
+import { accountAccessFingerprint, createAccountAccessMonitor, createAccountFormReceipt, keepPersonalPlans, verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
+
+const household = 'family';
+const viewer = 'alex';
+const partner = 'bob';
+const members = [
+  { household_id: household, user_id: viewer, role: 'owner' },
+  { household_id: household, user_id: partner, role: 'member' },
+];
+const accounts = [
+  { household_id: household, id: 'checking', owner_user_id: viewer, plaid_item_id: null, visibility: 'family' },
+  { household_id: household, id: 'savings', owner_user_id: partner, plaid_item_id: 'synthetic-link', visibility: 'family' },
+];
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+test('access fingerprint ignores read order and detects changes that affect partner or household access', () => {
+  const shared = accountAccessFingerprint(viewer, members, accounts);
+  assert.equal(accountAccessFingerprint(viewer, [...members].reverse(), [...accounts].reverse()), shared);
+  assert.equal(accountAccessFingerprint(viewer, members, accounts.map((account) => ({ ...account, current_balance_cents: 10 }))), shared);
+  assert.notEqual(accountAccessFingerprint(viewer, members, accounts.slice(0, 1)), shared);
+  assert.notEqual(accountAccessFingerprint(viewer, members, [{ ...accounts[0], visibility: 'private' }, accounts[1]]), shared);
+  assert.notEqual(accountAccessFingerprint(viewer, members.slice(0, 1), accounts), shared);
+  assert.notEqual(accountAccessFingerprint(viewer, [{ ...members[0], role: 'member' }, members[1]], accounts), shared);
+  assert.notEqual(accountAccessFingerprint(viewer, members, [accounts[0], { ...accounts[1], owner_user_id: viewer }]), shared);
+  assert.notEqual(accountAccessFingerprint(viewer, members, [accounts[0], { ...accounts[1], plaid_item_id: null }]), shared);
+  assert.notEqual(accountAccessFingerprint(viewer, [{ ...members[0], household_id: 'next' }], []), shared);
+  assert.throws(() => accountAccessFingerprint(viewer, members.slice(1), []), /current household/);
+  assert.throws(() => accountAccessFingerprint(viewer, members, [{ ...accounts[0], household_id: 'next' }]), /household changed/);
+});
+
+test('only a confirmed scope change rotates all financial caches and retains the viewer’s personal plans', async () => {
+  const original = new QueryClient();
+  original.setQueryData(['transactions', 'partner'], ['synthetic account activity']);
+  original.setQueryData(['reports', 'totals'], { total: 42 });
+  original.setQueryData(['notifications'], { unread: 1 });
+  original.setQueryData(['personal-plans', viewer], { scenario: 'my local scenario' });
+  original.setQueryData(['personal-plans', partner], { scenario: 'different viewer' });
+  let timestamp = 150_000;
+  let scope = 'both';
+  let requests = 0;
+  const monitor = createAccountAccessMonitor({
+    initialCache: original,
+    read: async () => { requests += 1; return scope; },
+    replaceCache: (previous) => keepPersonalPlans(previous, new QueryClient(), viewer),
+    now: () => timestamp,
+  });
+
+  await monitor.activate();
+  await monitor.verify({ block: true, maxAgeMs: 10_000 });
+  assert.equal(requests, 1);
+  assert.equal(monitor.getSnapshot().cache, original);
+  timestamp += 12_000;
+  await monitor.verify({ block: true, maxAgeMs: 10_000 });
+  assert.equal(requests, 2);
+  assert.equal(monitor.getSnapshot().revision, 0);
+  assert.equal(monitor.getSnapshot().cache, original);
+
+  const late = deferred();
+  const oldRequest = original.fetchQuery({ queryKey: ['transactions', 'late'], queryFn: () => late.promise });
+  scope = 'own only';
+  await monitor.verify();
+  const rotated = monitor.getSnapshot();
+  assert.equal(rotated.status, 'ready');
+  assert.equal(rotated.revision, 1);
+  assert.notEqual(rotated.cache, original);
+  assert.deepEqual(rotated.cache.getQueryData(['personal-plans', viewer]), { scenario: 'my local scenario' });
+  assert.equal(rotated.cache.getQueryData(['personal-plans', partner]), undefined);
+  assert.equal(rotated.cache.getQueryData(['reports', 'totals']), undefined);
+  assert.equal(rotated.cache.getQueryData(['notifications']), undefined);
+  assert.equal(rotated.cache.getQueryData(['transactions', 'partner']), undefined);
+
+  late.resolve('response issued with the old account access');
+  await oldRequest;
+  assert.equal(rotated.cache.getQueryData(['transactions', 'late']), undefined);
+  original.clear();
+  rotated.cache.clear();
+});
+
+test('foreground checks coalesce, abort on pause, and ignore a late permission response', async () => {
+  const reads = [];
+  const original = {};
+  const monitor = createAccountAccessMonitor({
+    initialCache: original,
+    read: (signal) => {
+      const waiting = deferred();
+      reads.push({ ...waiting, signal });
+      return waiting.promise;
+    },
+    replaceCache: () => ({}),
+  });
+  const initial = monitor.activate();
+  assert.equal(monitor.verify({ block: true }), initial);
+  await Promise.resolve();
+  assert.equal(reads.length, 1);
+  reads[0].resolve('shared access');
+  await initial;
+  assert.equal(monitor.getSnapshot().status, 'ready');
+
+  const older = monitor.verify();
+  assert.equal(monitor.getSnapshot().status, 'ready');
+  await Promise.resolve();
+  monitor.pause();
+  assert.equal(reads[1].signal.aborted, true);
+  assert.equal(monitor.getSnapshot().status, 'checking');
+  const latest = monitor.activate();
+  await Promise.resolve();
+  reads[2].resolve('own only');
+  await latest;
+  const replacement = monitor.getSnapshot().cache;
+  assert.notEqual(replacement, original);
+  reads[1].resolve('shared access');
+  await older;
+  assert.equal(monitor.getSnapshot().cache, replacement);
+  assert.equal(monitor.getSnapshot().revision, 1);
+});
+
+test('failed and timed-out checks cover current data and retry without discarding an unchanged draft cache', async () => {
+  let mode = 'ready';
+  const original = {};
+  const monitor = createAccountAccessMonitor({
+    initialCache: original,
+    read: async () => {
+      if (mode === 'offline') throw new Error('Offline');
+      if (mode === 'hang') return new Promise(() => {});
+      return 'same scope';
+    },
+    replaceCache: () => ({}),
+    timeoutMs: 10,
+  });
+  await monitor.activate();
+  mode = 'offline';
+  await monitor.verify({ block: true });
+  assert.equal(monitor.getSnapshot().status, 'unavailable');
+  assert.equal(monitor.getSnapshot().cache, original);
+  mode = 'hang';
+  await monitor.verify({ block: true });
+  assert.equal(monitor.getSnapshot().status, 'unavailable');
+  mode = 'ready';
+  await monitor.verify({ block: true });
+  assert.equal(monitor.getSnapshot().status, 'ready');
+  assert.equal(monitor.getSnapshot().cache, original);
+  assert.equal(monitor.getSnapshot().revision, 0);
+});
+
+test('a screen gaining focus as access becomes ready cannot reopen a completed check', async () => {
+  let reads = 0;
+  const monitor = createAccountAccessMonitor({
+    initialCache: {}, read: async () => { reads += 1; return 'scope'; }, replaceCache: () => ({}),
+  });
+  const events = [];
+  monitor.subscribe(() => {
+    const { status } = monitor.getSnapshot();
+    events.push(status);
+    if (status === 'ready') void monitor.verify({ block: true, maxAgeMs: 10_000 });
+  });
+  await monitor.activate();
+  assert.equal(reads, 1);
+  assert.equal(monitor.getSnapshot().status, 'ready');
+  assert.deepEqual(events, ['ready']);
+});
+
+test('a membership retry requested from a failure listener starts a new read', async () => {
+  let reads = 0;
+  let retried;
+  const monitor = createAccountAccessMonitor({
+    initialCache: {},
+    read: async () => { if (!reads++) throw new Error('Transient'); return 'scope'; },
+    replaceCache: () => ({}),
+  });
+  monitor.subscribe(() => {
+    if (monitor.getSnapshot().status === 'unavailable') retried = monitor.verify({ block: true });
+  });
+  await monitor.activate();
+  await retried;
+  assert.equal(reads, 2);
+  assert.equal(monitor.getSnapshot().status, 'ready');
+});
+
+test('refocusing a continuously visible page leaves its pressed control mounted during a fresh access check', async () => {
+  let time = 120_000;
+  let check = deferred();
+  const monitor = createAccountAccessMonitor({
+    initialCache: {}, read: () => check.promise, replaceCache: () => ({}), now: () => time,
+  });
+  const focus = () => monitor.verify({ maxAgeMs: 1_000, blockAfterMs: 60_000 });
+  const first = monitor.activate();
+  check.resolve('original');
+  await first;
+  const ready = monitor.getSnapshot();
+  check = deferred();
+  time += 2_000;
+  const refocused = focus();
+  assert.equal(monitor.getSnapshot(), ready);
+  check.resolve('original');
+  await refocused;
+  assert.equal(monitor.getSnapshot(), ready);
+
+  // A revoked account still rotates the cache on the foreground check.
+  time += 2_000;
+  check = deferred();
+  const changed = focus();
+  check.resolve('access reduced');
+  await changed;
+  assert.equal(monitor.getSnapshot().revision, 1);
+  assert.notEqual(monitor.getSnapshot().cache, ready.cache);
+
+  // A page that was hidden must remain covered, even if it was hidden briefly.
+  monitor.pause();
+  time += 100;
+  check = deferred();
+  const resumed = monitor.activate();
+  assert.equal(focus(), resumed);
+  assert.equal(monitor.getSnapshot().status, 'checking');
+  check.resolve('access reduced');
+  await resumed;
+  assert.equal(monitor.getSnapshot().status, 'ready');
+
+  // A missed timer or a clock change can turn an in-flight tick into a barrier.
+  for (const elapsed of [60_000, -100]) {
+    check = deferred();
+    const tick = monitor.verify();
+    time += elapsed;
+    assert.equal(focus(), tick);
+    assert.equal(monitor.getSnapshot().status, 'checking');
+    check.resolve('access reduced');
+    await tick;
+    assert.equal(monitor.getSnapshot().status, 'ready');
+  }
+});
+
+test('account creation and removal return once after access verification replaces the editor cache', async () => {
+  for (const form of ['new', 'new-property', 'checking']) {
+    const receipt = createAccountFormReceipt();
+    const fingerprint = (rows) => accountAccessFingerprint(viewer, members, rows);
+    let visible = form === 'checking' ? accounts : accounts.slice(1);
+    const monitor = createAccountAccessMonitor({
+      initialCache: { id: 'first' },
+      read: async () => fingerprint(visible),
+      replaceCache: () => ({ id: 'second' }),
+    });
+    await monitor.activate();
+    assert.equal(receipt.getSnapshot(), null);
+    assert.equal(receipt.take(form), false);
+    const observed = [];
+    const unsubscribe = receipt.subscribe(() => observed.push(receipt.getSnapshot()));
+    receipt.complete(form);
+    visible = form === 'checking' ? accounts.slice(1) : accounts;
+    await monitor.verify();
+    unsubscribe();
+    assert.equal(monitor.getSnapshot().cache.id, 'second');
+    assert.equal(receipt.getSnapshot(), form);
+    assert.equal(receipt.take('another form'), false);
+    assert.equal(receipt.take(form), true);
+    receipt.complete(form);
+    assert.equal(receipt.take(form), false);
+    assert.deepEqual(observed, [form]);
+    // A later scene, including a second visit by the same reader, starts clean.
+    assert.equal(createAccountFormReceipt().take(form), false);
+  }
+});
+
+test('recovery and merge outcomes follow a single access refresh and require the verified destination owner', () => {
+  const owned = { ...accounts[0], visibility: 'private', deleted_at: null, merged_into_account_id: null };
+  for (const result of [{ kind: 'recovery' }, { kind: 'merge', moved: 3, archived: 1, bank: 'pending' }]) {
+    const scene = createAccountFormReceipt();
+    const outcome = { ...result, accountId: owned.id, viewer, householdId: household, revision: 2 };
+    const seen = [];
+    const unsubscribe = scene.subscribe(() => seen.push(scene.getOutcome()));
+    scene.report(outcome);
+    const resolve = (rows, id = viewer, revision = 3) => verifiedOutcomeAccount(scene.getOutcome(), rows, id, revision);
+    assert.equal(resolve([owned]), owned);
+    assert.equal(resolve([owned], viewer, 2), owned);
+    assert.equal(resolve([owned], partner), undefined);
+    assert.equal(resolve([owned], viewer, 4), undefined);
+    assert.equal(resolve([owned], viewer, 1), undefined);
+    assert.equal(resolve(undefined), undefined);
+    assert.equal(resolve([]), undefined);
+    for (const change of [{ owner_user_id: partner }, { household_id: 'elsewhere' }, { id: 'another' },
+      { deleted_at: 'today' }, { merged_into_account_id: 'new' }]) {
+      assert.equal(resolve([{ ...owned, ...change }]), undefined);
+    }
+    assert.equal(Boolean(resolve([{ ...owned, visibility: 'family' }])), result.kind === 'merge');
+    assert.equal(scene.getSnapshot(), null);
+    assert.equal(createAccountFormReceipt().getOutcome(), null);
+    scene.report(null);
+    unsubscribe();
+    assert.equal(resolve([owned]), undefined);
+    assert.deepEqual(seen, [outcome, null]);
+  }
+});

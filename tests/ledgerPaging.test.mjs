@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+import { createClient } from '@supabase/supabase-js';
+import { readDatabasePages } from '../supabase/functions/_shared/readDatabasePages.ts';
+
+const core = new URL('../packages/core/src/', import.meta.url);
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  if (context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+    return nextResolve(specifier + '.ts', context);
+  }
+  return nextResolve(specifier, context);
+} });
+const { fetchTagsForTransactions } = await import(new URL('db/tags.ts', core));
+const { fetchTransactionsPage } = await import(new URL('db/transactions.ts', core));
+const { fetchPlaidActivityReviews } = await import(new URL('plaid/index.ts', core));
+hooks.deregister();
+
+const id = (value) => `89000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
+const client = (fetch) => createClient('http://localhost', 'test', {
+  auth: { persistSession: false, autoRefreshToken: false },
+  global: { fetch },
+});
+
+test('a short bank review response continues until empty and a later failure never returns a partial review list', async () => {
+  const rows = Array.from({ length: 1023 }, (_, index) => ({
+    id: id(index), created_at: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+    state: index % 2 === 0 ? 'pending' : 'applied',
+  }));
+  const calls = [];
+  let failLater = false;
+  const db = client(async (url, request) => {
+    assert.equal(new URL(url).pathname, '/rest/v1/rpc/read_plaid_activity_review_page');
+    const { p_after_id, p_limit } = JSON.parse(request.body);
+    calls.push(p_after_id);
+    if (failLater && p_after_id) return Response.json({ message: 'Second page failed' }, { status: 500 });
+    return Response.json(rows.filter(({ id }) => p_after_id === null || id > p_after_id).slice(0, Math.min(p_limit, 67)));
+  });
+  const result = await fetchPlaidActivityReviews(db);
+  assert.deepEqual(result, rows.toReversed());
+  assert.equal(calls.at(-1), rows.at(-1).id);
+  failLater = true;
+  await assert.rejects(fetchPlaidActivityReviews(db), /Second page failed/);
+});
+
+test('Edge bank reads continue after short pages and reject a repeated database cursor', async () => {
+  const rows = Array.from({ length: 1201 }, (_, index) => ({ id: id(index) }));
+  const result = await readDatabasePages(async (cursor, limit) =>
+    rows.filter((row) => cursor === null || row.id > cursor).slice(0, Math.min(limit, 318)));
+  assert.deepEqual(result, rows);
+  await assert.rejects(readDatabasePages(async () => [rows[0]]), /out of order/);
+});
+
+test('tag assignments paginate by both keys and keep large ID filters bounded', async () => {
+  const txIds = Array.from({ length: 52 }, (_, index) => id(index));
+  const rows = txIds.flatMap((transaction_id, index) => Array.from({ length: index === 0 ? 1201 : 1 }, (_, t) => ({
+    transaction_id, tag_id: id(10000 + t),
+  })));
+  const db = client(async (url) => {
+    const request = new URL(url);
+    const params = request.searchParams;
+    if (request.pathname.endsWith('/transactions')) {
+      return Response.json([{ id: txIds[0], date: '2026-12-21', transaction_tags: rows.slice(0, 1000) }]);
+    }
+    const filterIds = params.get('transaction_id').slice(4, -1).split(',');
+    assert.ok(filterIds.length <= 50);
+    assert.equal(params.get('order'), 'transaction_id.asc,tag_id.asc');
+    const after = params.get('or');
+    const cursor = after?.match(/transaction_id\.gt\.([^,]+).*tag_id\.gt\.([^\)]+)/)?.slice(1).join('/');
+    const result = rows.filter((row) => filterIds.includes(row.transaction_id)
+      && (!cursor || `${row.transaction_id}/${row.tag_id}` > cursor));
+    return Response.json(result.slice(0, Math.min(1000, Number(params.get('limit')))));
+  });
+  const result = await fetchTagsForTransactions(db, [...txIds, txIds[0]]);
+  assert.equal(result.size, 52);
+  assert.equal(result.get(txIds[0]).length, 1201);
+  assert.equal(result.get(txIds[0]).at(-1), id(11200));
+  assert.deepEqual(result.get(txIds.at(-1)), [id(10000)]);
+  const page = await fetchTransactionsPage(db, { filters: { includeRowReferences: true } });
+  assert.equal(page.tagIdsByTransaction[txIds[0]].length, 1201);
+});
+
+test('the ledger cursor keeps the next older row after an earlier row disappears', async () => {
+  let rows = [6, 5, 4, 3, 2, 1].map((value) => ({ id: id(value), date: value > 2 ? '2026-12-21' : '2026-12-20' }));
+  const limits = [];
+  const db = client(async (url) => {
+    const params = new URL(url).searchParams;
+    const limit = Number(params.get('limit'));
+    limits.push(limit);
+    assert.equal(params.get('order'), 'date.desc,id.desc');
+    const after = params.get('or')?.match(/date\.lt\.([^,]+).*id\.lt\.([^\)]+)/);
+    const matching = after ? rows.filter(({ id, date }) => date < after[1] || (date === after[1] && id < after[2])) : rows;
+    return Response.json(matching.slice(Number(params.get('offset')), Number(params.get('offset')) + limit));
+  });
+  const first = await fetchTransactionsPage(db, { pageSize: 2 });
+  rows = rows.slice(1);
+  const second = await fetchTransactionsPage(db, { pageSize: 2, after: first.nextCursor });
+  assert.deepEqual(first.transactions.map(({ id }) => id), [id(6), id(5)]);
+  assert.deepEqual(second.transactions.map(({ id }) => id), [id(4), id(3)]);
+  await fetchTransactionsPage(db, { pageSize: 1500 });
+  assert.deepEqual(limits, [2, 2, 1000]);
+});
+
+test('the split-aware ledger sends all filters with its cursor and hydrates only direct tags', async () => {
+  const date = '2026-12-21';
+  const cursor = { id: id(51), date };
+  const filters = {
+    tagIds: [id(10)], categoryIds: [id(11)], merchantIds: [id(12)], accountIds: [id(13)], familyMemberId: id(14),
+    assignedReview: true, needsReview: true, search: '  Literal %_* [text]  ', startDate: date, endDate: date,
+    minCents: 21, maxCents: 100, direction: 'expense', includeRowReferences: true,
+  };
+  const db = client(async (url, request) => {
+    const endpoint = new URL(url);
+    assert.equal(endpoint.pathname, '/rest/v1/rpc/read_ledger_transaction_page');
+    assert.equal(endpoint.searchParams.get('select'), '*,ledger_merchant:merchants(*),transaction_tags(tag_id)');
+    assert.equal(endpoint.searchParams.get('order'), 'date.desc,id.desc');
+    assert.deepEqual(JSON.parse(request.body), {
+      p_limit: 1, p_offset: 0, p_before_date: date, p_before_id: cursor.id,
+      p_search: 'Literal %_* [text]', p_account_ids: [id(13)], p_category_ids: [id(11)], p_merchant_ids: [id(12)],
+      p_tag_ids: [id(10)], p_family_member_id: id(14), p_assigned_review: true, p_start_date: date, p_end_date: date,
+      p_min_cents: 21, p_max_cents: 100, p_needs_review: true, p_visibility: 'visible', p_direction: 'expense',
+    });
+    return Response.json([{
+      id: id(50), parent_id: id(45), date, amount_cents: -30,
+      ledger_merchant: { id: id(12), name: 'Merchant' }, transaction_tags: [{ tag_id: id(99) }],
+    }]);
+  });
+  const page = await fetchTransactionsPage(db, { filters, after: cursor, pageSize: 1 });
+  assert.deepEqual(page.transactions.map(({ id, parent_id, amount_cents }) => ({ id, parent_id, amount_cents })),
+    [{ id: id(50), parent_id: id(45), amount_cents: -30 }]);
+  assert.deepEqual(page.tagIdsByTransaction, { [id(50)]: [id(99)] });
+  assert.deepEqual(page.nextCursor, { id: id(50), date });
+});
+
+test('saved Activity paging always uses the authorized definition and never falls back on a stale search', async () => {
+  const savedActivitySearch = { householdId: id(15), id: id(16), revision: id(17) };
+  const cursor = { id: id(91), date: '2026-12-21' };
+  const requests = [];
+  const db = client(async (url, request) => {
+    const endpoint = new URL(url);
+    requests.push(endpoint.pathname);
+    assert.equal(endpoint.pathname, '/rest/v1/rpc/read_saved_activity_transaction_page');
+    assert.equal(endpoint.searchParams.get('select'), '*,ledger_merchant:merchants(*),transaction_tags(tag_id)');
+    assert.deepEqual(JSON.parse(request.body), {
+      p_household_id: savedActivitySearch.householdId, p_id: savedActivitySearch.id, p_revision: savedActivitySearch.revision,
+      p_limit: 1, p_before_date: cursor.date, p_before_id: cursor.id,
+    });
+    return Response.json({ code: '40001', message: 'This saved search changed or a filter is unavailable.' }, { status: 409 });
+  });
+  await assert.rejects(fetchTransactionsPage(db, { after: cursor, pageSize: 1, filters: {
+    savedActivitySearch, search: 'Unreviewed draft text', accountIds: [], includeRowReferences: true,
+  } }), { code: '40001' });
+  assert.equal(requests.length, 1);
+});

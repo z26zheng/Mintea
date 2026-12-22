@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+import * as receiptCalculations from '../packages/core/src/domain/splits.ts';
+
+function loadComponent(name, modules) {
+  const file = new URL(`../apps/mintea/components/${name}.tsx`, import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('require', 'exports', outputText)((specifier) => {
+    assert.ok(Object.hasOwn(modules, specifier), specifier);
+    return modules[specifier];
+  }, exports);
+  return exports[name];
+}
+
+const node = (type, props) => ({ type, props });
+const jsxRuntime = { jsx: node, jsxs: node, Fragment: 'Fragment' };
+
+function renderedElements(root) {
+  const elements = [];
+  function visit(element) {
+    if (Array.isArray(element)) return element.forEach(visit);
+    if (!element?.props) return;
+    elements.push(element);
+    visit(element.props.children);
+  }
+  visit(root);
+  return elements;
+}
+
+function gallery({ initiallyAdding = false, read, prepare, platform = 'ios', items = [] } = {}) {
+  const state = [];
+  const mutations = [];
+  const calls = [];
+  const bytes = new Uint8Array([1, 2, 3]).buffer;
+  const chosen = { file: bytes, name: 'fixture.jpg', contentType: 'image/jpeg' };
+  const query = { isPending: true, isPaused: true };
+  let online = false;
+  let index;
+  let effects;
+  const listeners = new Set();
+  const AppState = { currentState: 'active', addEventListener(_event, listener) {
+    listeners.add(listener);
+    return { remove: () => listeners.delete(listener) };
+  } };
+  const modules = {
+    react: {
+      useEffect(effect, deps) {
+        const slot = index++;
+        const previous = state[slot];
+        if (previous && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
+        effects.push(() => {
+          previous?.cleanup?.();
+          state[slot] = { deps, cleanup: effect() };
+        });
+      },
+      useRef(current) {
+        const slot = index++;
+        return state[slot] ??= { current };
+      },
+      useState(initial) {
+        const slot = index++;
+        if (!(slot in state)) state[slot] = initial;
+        return [state[slot], (next) => { state[slot] = next; }];
+      },
+      useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
+    },
+    'react/jsx-runtime': jsxRuntime,
+    'react-native': { AppState, Image: 'Image', Platform: { OS: platform }, Text: 'Text', View: 'View' },
+    '@expo/vector-icons': { Ionicons: 'Icon' },
+    'expo-crypto': { randomUUID: () => 'synthetic-request' },
+    '@tanstack/react-query': {
+      onlineManager: { isOnline: () => online, subscribe: () => () => {} },
+      useQuery: () => query,
+      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useMutation: (options) => {
+        mutations.push(options);
+        return { isPending: false, reset: () => {}, mutate: options.mutationFn,
+          mutateAsync(value) { calls.push(value); return options.mutationFn(value); } };
+      },
+    },
+    '@mintea/core': {
+      receiptFileTypes: { 'image/jpeg': { label: 'JPEG' } },
+      uploadGalleryReceipt: async (...args) => { calls.push(args.slice(1)); },
+      downloadTransactionReceipt: async (_client, id) => { calls.push(['download', id]); return new Blob([bytes]); },
+      receiptFileName: ({ id }) => `${id}.jpg`,
+    },
+    '../lib/auth': { useClient: () => ({}) },
+    '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: async () => chosen, prepareReceiptView: prepare,
+      saveReceiptFile: async (name, _file, type, isCurrent) => { if (isCurrent()) calls.push(['save', name, type]); } },
+    '../lib/receiptScan': { canReadReceiptImage: () => true, receiptTextReader: { available: Boolean(read), read } },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
+    './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
+    './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },
+  };
+  const TransactionReceipt = loadComponent('TransactionReceipt', modules);
+
+  return {
+    mutations, calls, chosen,
+    connect() { online = true; Object.assign(query, { isPending: false, isPaused: false, isSuccess: true, data: items }); },
+    changeAppState(value) { AppState.currentState = value; listeners.forEach((listener) => listener(value)); },
+    suspend() {
+      // React Activity tears down the effects but keeps state and refs.
+      for (const [slot, entry] of state.entries()) {
+        if (!entry?.deps) continue;
+        entry.cleanup?.();
+        delete state[slot];
+      }
+    },
+    render(scanTarget) {
+      index = 0;
+      effects = [];
+      mutations.length = 0;
+      const elements = renderedElements(TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, onClose: () => {} }));
+      const preview = elements.find(({ type }) => type.name === 'Preview');
+      if (preview) elements.push(...renderedElements(preview.type(preview.props)));
+      effects.forEach((effect) => effect());
+      return (type, label) => elements.find((element) => element.type === type &&
+        (label === undefined || element.props.label === label))?.props;
+    },
+  };
+}
+
+test('preview failures leave an authenticated save action for the receipt the user opened', async () => {
+  const items = ['first', 'second'].map((id) => ({ id, description: null, content_type: 'image/jpeg', state: 'available',
+    size_bytes: 3, created_at: '2026-12-21' }));
+  for (const [platform, label] of [['web', 'Download'], ['ios', 'Open or share']]) {
+    const view = gallery({ platform, items, prepare: async () => { throw new Error('Preview unavailable'); } });
+    view.connect();
+    assert.ok(view.render()('Button', 'Open'));
+    await view.mutations[1].mutationFn(items[1]);
+    view.render();
+    await Promise.resolve();
+    await Promise.resolve();
+    const preview = view.render();
+    assert.equal(preview('ErrorNotice').message, 'Preview unavailable');
+    preview('Button', label).onPress();
+    await Promise.resolve();
+    assert.deepEqual(view.calls, [['download', 'second'], ['download', 'second'], ['save', 'second.jpg', 'image/jpeg']]);
+  }
+});
+
+test('a paused receipt gallery shows reconnect feedback instead of indefinite loading', () => {
+  const view = gallery();
+  const get = view.render();
+  assert.equal(get('ErrorNotice').message, 'Reconnect to check your receipts.');
+  assert.equal(get('Text'), undefined);
+  assert.ok(get('Button', 'Choose a receipt'));
+});
+
+test('reading prices is an explicit offline action and only the reviewed draft items leave the dialog', async () => {
+  const reads = [];
+  const applied = [];
+  const target = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply: (items) => applied.push(items) };
+  const view = gallery({ initiallyAdding: true, read: async (image) => { reads.push(image); return 'Tea 8.00'; } });
+  await view.render(target)('Button', 'Choose a photo').onPress();
+  assert.deepEqual(reads, []);
+  assert.equal(view.render()('Button', 'Read item prices on this device'), undefined);
+  view.render(target)('Button', 'Read item prices on this device').onPress();
+  await Promise.resolve();
+  const review = view.render(target)('ReceiptPasteReview');
+  assert.equal(review.initialScannedText, 'Tea 8.00');
+  assert.equal(reads[0].file, view.chosen.file);
+  assert.deepEqual(applied, []);
+  const edits = [{ name: 'Iced tea', price: '7.25' }];
+  review.onApply(edits);
+  assert.deepEqual(applied, [edits]);
+  assert.deepEqual(view.calls, []);
+  assert.equal(view.render(target)('ReceiptPasteReview'), undefined);
+});
+
+test('finishing a receipt scan during suspension keeps the picked file and allows a new scan', async () => {
+  const first = Promise.withResolvers();
+  let reads = 0;
+  const view = gallery({ initiallyAdding: true, read: () => reads++ === 0 ? first.promise : Promise.resolve('Tea 8.00') });
+  const target = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply: () => {} };
+  await view.render(target)('Button', 'Choose a photo').onPress();
+  view.render(target)('Button', 'Read item prices on this device').onPress();
+
+  view.changeAppState('background');
+  view.suspend();
+  first.resolve('Stale scan 8.00');
+  await first.promise;
+  view.changeAppState('active');
+
+  const resumed = view.render(target);
+  assert.equal(resumed('ReceiptPasteReview'), undefined);
+  assert.equal(resumed('Button', 'Read item prices on this device').loading, false);
+  resumed('Button', 'Read item prices on this device').onPress();
+  await Promise.resolve();
+  assert.equal(view.render(target)('ReceiptPasteReview').initialScannedText, 'Tea 8.00');
+});
+
+test('scanned prices open editable review and Apply returns only the selected names and prices', () => {
+  const state = [];
+  let index = 0;
+  const applied = [];
+  const ReceiptPasteReview = loadComponent('ReceiptPasteReview', {
+    react: {
+      useEffect: () => {}, useRef: () => ({ current: null }),
+      useState(initial) {
+        const slot = index++;
+        if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+        return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
+      },
+    },
+    'react/jsx-runtime': jsxRuntime,
+    'react-native': { Keyboard: { dismiss: () => {} }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    '@mintea/core': receiptCalculations,
+    '@expo/vector-icons': { Ionicons: 'Icon' },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './transactionPresentation': { formatTransactionAmount: (cents) => String(cents) },
+    './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },
+  });
+
+  function render() {
+    index = 0;
+    const elements = renderedElements(ReceiptPasteReview({
+      currency: 'USD', postedCents: -900, initialScannedText: 'Tea 4.00\nCookie 5.00\nTOTAL 9.00',
+      existingCount: 0, existingSubtotal: 0n, incompleteDraft: false, onApply: (items) => applied.push(items),
+    }));
+    return (type, label) => elements.find((element) => element.type === type &&
+      [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label))?.props;
+  }
+
+  let get = render();
+  assert.ok(get('Text', 'Review scanned prices'));
+  get('Pressable', 'Edit line 1').onPress();
+  get = render();
+  get('Field', 'Item name').onChangeText('Iced tea');
+  get('Field', 'Price (USD)').onChangeText('4.75');
+  get('Pressable', 'Include line 2, Cookie, 500').onPress();
+  assert.deepEqual(applied, []);
+  render()('Button', 'Add 1 item to draft').onPress();
+  assert.deepEqual(applied, [[{ name: 'Iced tea', price: '4.75' }]]);
+});
+
+test('backgrounding or changing scope discards pending reads and invalidates review actions', async () => {
+  let finish;
+  const view = gallery({ initiallyAdding: true, read: () => new Promise((resolve) => { finish = resolve; }) });
+  const old = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply: () => assert.fail('stale review applied') };
+  const latest = { ...old, key: 'purchase-v2' };
+  await view.render(old)('Button', 'Choose a photo').onPress();
+  for (const invalidate of [() => {
+    view.changeAppState('background');
+    view.changeAppState('active');
+  }, () => { view.render(latest); view.render(old); }]) {
+    view.render(old)('Button', 'Read item prices on this device').onPress();
+    invalidate();
+    finish('Tea 8.00');
+    await Promise.resolve();
+    assert.equal(view.render(old)('ReceiptPasteReview'), undefined);
+  }
+  view.render(old)('Button', 'Read item prices on this device').onPress();
+  finish('Tea 8.00');
+  await Promise.resolve();
+  const review = view.render(old)('ReceiptPasteReview');
+  view.changeAppState('background');
+  review.onApply([{ name: 'Tea', price: '8.00' }]);
+  assert.equal(view.render(old)('ReceiptPasteReview'), undefined);
+  assert.deepEqual(view.calls, []);
+});
+
+test('receipt handoff can stage a photo offline and only uploads after an explicit connected tap', async () => {
+  const view = gallery({ initiallyAdding: true });
+  let get = view.render();
+  assert.equal(get('LedgerActionDialog').title, 'Add a receipt');
+  assert.equal(get('ErrorNotice').message, 'You can choose a receipt now. Reconnect to save it.');
+  await get('Button', 'Choose a photo').onPress();
+  get = view.render();
+  assert.equal(get('Button', 'Save receipt').disabled, true);
+  get('Button', 'Save receipt').onPress();
+  assert.deepEqual(view.calls, []);
+  view.connect();
+  get = view.render();
+  assert.equal(get('Button', 'Save receipt').disabled, false);
+  assert.ok(view.mutations.every(({ networkMode }) => networkMode === 'always'));
+  get('Button', 'Save receipt').onPress();
+  assert.deepEqual(view.calls[1], ['fixture', 'synthetic-request', view.chosen.file, 'image/jpeg']);
+});

@@ -3,13 +3,19 @@ import test from 'node:test';
 
 import {
   buildImportRows,
+  csvSourceAccounts,
+  defaultCsvSourceAccount,
   detectColumns,
   detectDateOrder,
+  importColumnProblem,
   parseCsv,
+  parseCsvFile,
   parseCsvAmount,
+  parseTransactionCsvFile,
   parseCsvDate,
   planImport,
   rowDateRange,
+  sumImportAmounts,
 } from '../packages/core/src/domain/csvImport.ts';
 
 test('parses a plain file', () => {
@@ -276,4 +282,484 @@ test('the duplicate window spans exactly what the file covers', () => {
     { start: '2026-01-15', end: '2026-03-04' },
   );
   assert.equal(rowDateRange([]), null);
+});
+
+test('money parsing refuses ambiguous separators, fractional cents, and unsafe amounts', () => {
+  for (const value of ['12,50', '12.001', '90071992547409.92', '10 00']) {
+    assert.equal(parseCsvAmount(value), null);
+  }
+  assert.equal(parseCsvAmount('.05'), 5);
+  assert.equal(parseCsvAmount('90071992547409.91'), Number.MAX_SAFE_INTEGER);
+});
+
+test('rejects malformed quoted records rather than dropping or combining rows', () => {
+  assert.throws(() => parseCsv('date,description\n2026-01-02,"unclosed'), /Unclosed quote/);
+  assert.throws(() => parseCsv('date,description\n2026-01-02,"quoted"other'), /Invalid CSV quote/);
+  assert.deepEqual(parseCsv('a,b\r1,2\r'), [['a', 'b'], ['1', '2']]);
+});
+
+test('mixed ISO and day-first dates are read without reinterpreting a year-first row', () => {
+  const grid = parseCsv('Date,Description,Amount\n2026-01-14,A,-20\n14/02/2026,B,-30');
+  const result = buildImportRows(grid, detectColumns(grid[0]));
+  assert.deepEqual(result.rows.map((row) => row.date), ['2026-01-14', '2026-02-14']);
+});
+
+test('statement import skips pending and allocation rows, preserves hidden state, and enforces currency', () => {
+  const grid = parseCsv(
+    'Date,Description,Amount,Currency,Hidden,Pending,Split of\n' +
+    '2026-01-15,Hidden,-10,CAD,yes,no,\n' +
+    '2026-01-16,Pending,-15,CAD,no,yes,\n' +
+    '2026-01-18,Part,-10,CAD,no,no,original\n' +
+    '2026-01-19,Foreign,-2,USD,no,no,\n' +
+    '2026-01-20,Conflicting symbol,€1,CAD,no,no,\n',
+  );
+  const result = buildImportRows(grid, detectColumns(grid[0]), { currency: 'CAD' });
+  assert.deepEqual(result.rows, [{ line: 2, date: '2026-01-15', description: 'Hidden', amountCents: -1000, hidden: true }]);
+  assert.deepEqual(result.problems.map((problem) => problem.line), [3, 4, 5, 6]);
+});
+
+test('recognizes protected Mintea file text and refuses to combine different source accounts', () => {
+  const headings = 'Date,Description,Original description,Amount,Ledger amount,Account ID,Hidden,Split of,ID\n';
+  const first = "2026-01-01,'=1+1,''Source,-5,-5,checking,no,,test\n";
+  const grid = parseCsv(headings + first);
+  assert.deepEqual(buildImportRows(grid, detectColumns(grid[0])).rows[0], {
+    line: 2, date: '2026-01-01', description: '=1+1', amountCents: -500, originalDescription: "'Source",
+  });
+  const multi = parseCsv(headings + first + '2026-01-02,Other,Other,-1,-1,savings,no,,two');
+  assert.match(buildImportRows(multi, detectColumns(multi[0])).problems[0].reason, /more than one account/);
+});
+
+test('debit and credit headers containing Amount are kept separate', () => {
+  assert.deepEqual(detectColumns(['Date', 'Description', 'Debit Amount', 'Credit Amount']), {
+    date: 0, description: 1, debit: 2, credit: 3,
+  });
+});
+
+test('user mapping resolves unknown headers and applies one confirmed sign convention', () => {
+  const grid = parseCsv('When,Details from statement,Change,Unit\n03/04/2026,Coffee,5,CAD\n04/04/2026,Return,-2,CAD');
+  const mapping = { date: 0, description: 1, amount: 2, currency: 3 };
+  assert.equal(importColumnProblem(mapping, grid[0]), null);
+  const result = buildImportRows(grid, mapping, { dateOrder: 'dmy', amountSign: 'positive-outflow', currency: 'CAD' });
+  assert.deepEqual(result.rows.map(({ date, amountCents }) => [date, amountCents]), [
+    ['2026-04-03', -500], ['2026-04-04', 200],
+  ]);
+  assert.match(importColumnProblem({ ...mapping, description: 0 }, grid[0]), /different column/);
+  assert.match(importColumnProblem({ ...mapping, debit: 3 }, grid[0]), /either a signed amount/);
+  assert.match(importColumnProblem({ ...mapping, amount: 99 }, grid[0]), /file’s header/);
+});
+
+test('explicit mapping retains recognized flags, account and currency safeguards', () => {
+  const csv = 'When,Memo,Change,Currency,Pending,Hidden,Split of,Account ID\n';
+  const grid = parseCsv(csv + '2026-02-15,Outside,-5,USD,no,no,,one\n'
+    + '2026-02-15,Pending,-5,CAD,yes,no,,one\n2026-02-15,Split,-5,CAD,no,no,parent,one\n'
+    + '2026-02-15,Hidden,-5,CAD,no,yes,,one');
+  const result = buildImportRows(grid, { date: 0, description: 1, amount: 2 }, { currency: 'CAD' });
+  assert.deepEqual(result.rows, [{ line: 5, date: '2026-02-15', description: 'Hidden', amountCents: -500, hidden: true }]);
+  assert.match(result.problems[0].reason, /Currency USD/);
+  assert.match(result.problems[1].reason, /Pending transaction skipped/);
+  assert.match(result.problems[2].reason, /Split allocation skipped/);
+  const multiple = parseCsv(csv + '2026-02-15,One,-5,CAD,no,no,,one\n2026-02-15,Two,-5,CAD,no,no,,two');
+  assert.match(buildImportRows(multiple, { date: 0, description: 1, amount: 2 }).fileProblem, /more than one account/);
+});
+
+test('physical file line numbers survive empty and multiline records', () => {
+  const { grid, lines } = parseCsvFile('Date,Description,Amount\r\n\r\n2026-02-10,"two\r\nlines",-2\r\n2026-02-11,,1');
+  assert.deepEqual(lines, [1, 3, 5]);
+  const result = buildImportRows(grid, detectColumns(grid[0]), { lines });
+  assert.equal(result.rows[0].line, 3);
+  assert.deepEqual(result.problems, [{ line: 5, reason: 'No description' }]);
+  assert.throws(() => parseCsvFile('Date,Description\n\n2026-02-10,"two\nlines'), /line 3/);
+});
+
+test('invalid or malformed dates do not settle the order for ambiguous rows', () => {
+  const grid = parseCsv('Date,Description,Amount\n03/04/2026,Coffee,-5\n99/01/2026,Invalid,-5\n01/20/2026,Invalid,-1,extra');
+  assert.equal(buildImportRows(grid, detectColumns(grid[0])).dateOrderAssumed, true);
+  assert.equal(detectDateOrder(['04/04/2026', '2026-05-04']), 'mdy');
+  assert.equal(parseCsvDate('02/01-2026', 'mdy'), null);
+  assert.equal(parseCsvDate('2026-01-0002', 'iso'), null);
+});
+
+test('amount parsing rejects contradictory signs and totals remain exact beyond safe integer cents', () => {
+  for (const value of ['(+5)', '(-5)', '-5-', '+5-', '$5$']) assert.equal(parseCsvAmount(value), null);
+  assert.equal(parseCsvAmount('−5'), -500);
+  const totals = sumImportAmounts([
+    { amountCents: Number.MAX_SAFE_INTEGER }, { amountCents: Number.MAX_SAFE_INTEGER }, { amountCents: -1 },
+  ]);
+  assert.deepEqual(totals, { inflow: 18014398509481982n, outflow: 1n, net: 18014398509481981n });
+});
+
+test('each chosen source account is scoped before date, decimal, and direction interpretation', () => {
+  const file = parseTransactionCsvFile('Date;Description;Account;Amount;Transaction Type;Currency\r\n'
+    + '25/12/2026;"First\r\nmerchant";Everyday;12,50;debit;EUR\r\n'
+    + '12/25/2026;Different account;Card;2.50;credit;CAD\r\n'
+    + '03/04/2026;Refund;Everyday;1.234,56;credit;EUR\r\n'
+    + '04/04/2026;Unclear type;Everyday;3,00;transfer;EUR\r\n'
+    + '03/04/2026;Unknown account;;5,00;debit;EUR\r\n'
+    + '03/04/2026;Malformed;Everyday;5,00;debit;EUR;extra');
+  const columns = detectColumns(file.grid[0]);
+  assert.equal(file.delimiter, ';');
+  const scope = csvSourceAccounts(file.grid, columns);
+  assert.deepEqual(scope.groups.map(({ value, count }) => [value, count]), [['Everyday', 3], ['Card', 1]]);
+  assert.equal(scope.unassigned, 2);
+  assert.match(buildImportRows(file.grid, columns, { lines: file.lines }).fileProblem, /more than one account/);
+  const everyday = buildImportRows(file.grid, columns, {
+    lines: file.lines, amountSign: 'direction-column', sourceAccountValue: 'Everyday', currency: 'EUR',
+  });
+  assert.equal(everyday.dateOrder, 'dmy');
+  assert.equal(everyday.amountFormat, 'decimal-comma');
+  assert.deepEqual(everyday.sourceScope, { selected: 3, otherAccounts: 1, unassigned: 2 });
+  assert.deepEqual(everyday.rows.map(({ line, date, amountCents }) => [line, date, amountCents]), [
+    [2, '2026-12-25', -1250], [5, '2026-04-03', 123456],
+  ]);
+  assert.match(everyday.problems[0].reason, /direction/);
+
+  const card = buildImportRows(file.grid, columns, {
+    lines: file.lines, amountSign: 'direction-column', sourceAccountValue: 'Card', currency: 'CAD',
+  });
+  assert.equal(card.dateOrder, 'mdy');
+  assert.equal(card.amountFormat, 'decimal-point');
+  assert.deepEqual(card.rows.map(({ line, date, amountCents }) => [line, date, amountCents]), [[4, '2026-12-25', 250]]);
+});
+
+test('protected account identifiers separate identical names and exact selection preserves whitespace', () => {
+  const grid = parseCsv('Date,Description,Amount,Account,Account_ID\n'
+    + '2026-12-15,From first,-5,Checking,first\n2026-12-16,From second,-5,Checking,second\n'
+    + '2026-12-17,Whitespace variant,-5,Checking,"second "\n2026-12-18,Blank,-5,Checking,');
+  const columns = { date: 0, description: 1, amount: 2, sourceAccount: 3 };
+  assert.deepEqual(csvSourceAccounts(grid, columns).groups, [
+    { value: 'first', label: 'Checking', count: 1 }, { value: 'second', label: 'Checking', count: 1 },
+    { value: 'second ', label: 'Checking', count: 1 },
+  ]);
+  assert.deepEqual(buildImportRows(grid, columns, { sourceAccountValue: 'second' }).rows.map(({ line }) => line), [3]);
+  assert.deepEqual(buildImportRows(grid, columns, { sourceAccountValue: 'second ' }).rows.map(({ line }) => line), [4]);
+  assert.match(buildImportRows(grid, columns, { sourceAccountValue: 'Checking' }).fileProblem, /choose a source account/i);
+  assert.match(buildImportRows(grid.map((row) => row.slice(0, 3)), { date: 0, description: 1, amount: 2 },
+    { sourceAccountValue: 'first' }).fileProblem, /source account column/);
+});
+
+test('a source column can be mapped explicitly, while mixed or grouping-only amounts require a format choice', () => {
+  const file = parseTransactionCsvFile('When\tDescription\tAmount\tWallet from export\n'
+    + '2026-12-15\tGrouping only\t1,234\tCash\n2026-12-15\tOther\t8.12\tCard');
+  assert.equal(file.delimiter, '\t');
+  const columns = { date: 0, description: 1, amount: 2, sourceAccount: 3 };
+  assert.equal(buildImportRows(file.grid, columns, { sourceAccountValue: 'Cash' }).amountFormatAssumed, true);
+  assert.equal(buildImportRows(file.grid, columns, { sourceAccountValue: 'Cash', amountFormat: 'decimal-point' }).rows[0].amountCents, 123400);
+  const mixed = parseCsv('Date,Description,Amount\n2026-01-02,One,10.20\n2026-01-03,Two,"10,20"');
+  const result = buildImportRows(mixed, detectColumns(mixed[0]));
+  assert.equal(result.amountFormatAssumed, true);
+  assert.equal(parseCsvAmount('€1.234,56-', 'decimal-comma'), -123456);
+  assert.equal(parseCsvAmount('90071992547409,91', 'decimal-comma'), Number.MAX_SAFE_INTEGER);
+});
+
+test('a source value that collapses distinct account names or numbers is unavailable', () => {
+  const grid = parseCsv('Date,Description,Amount,Account,Account Number\n'
+    + '2026-12-15,First,-5,Checking,1111\n2026-12-16,Second,-5,Checking,2222\n'
+    + '2026-12-17,Third,-5,Savings,1111\n2026-12-18,Fourth,-5,Savings,3333');
+  const mapping = detectColumns(grid[0]);
+  assert.equal(csvSourceAccounts(grid, mapping).groups[0].ambiguous, true);
+  assert.match(buildImportRows(grid, mapping, { sourceAccountValue: '1111' }).fileProblem, /multiple account names/);
+  assert.match(buildImportRows(grid, { ...mapping, sourceAccount: 3 }, { sourceAccountValue: 'Checking' }).fileProblem, /multiple account names, numbers, or institutions/);
+  assert.deepEqual(buildImportRows(grid, mapping, { sourceAccountValue: '2222' }).rows.map(({ line }) => line), [3]);
+});
+
+test('an Apple Card-shaped statement uses the clearing date and its declared amount currency', () => {
+  const file = parseTransactionCsvFile([
+    'Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By',
+    '12/17/2026,12/18/2026,SQ * FICTIONAL MARKET,Fictional Market,Shopping,Sale,11.25,Sample Person',
+    '12/19/2026,12/20/2026,PAYMENT,Payment,Payment,Payment,-20.00,Sample Person',
+  ].join('\n'));
+  const columns = detectColumns(file.grid[0]);
+  const options = { dateOrder: 'mdy', amountSign: 'positive-outflow' };
+  const mismatched = buildImportRows(file.grid, columns, { ...options, currency: 'CAD' });
+  assert.deepEqual(mismatched.rows, []);
+  assert.equal(mismatched.declaredCurrency, 'USD');
+  assert.match(mismatched.problems[0].reason, /USD.*CAD/);
+  const usd = buildImportRows(file.grid, columns, { ...options, currency: 'USD' });
+  assert.deepEqual(usd.rows.map(({ date, amountCents }) => [date, amountCents]), [['2026-12-18', -1125], ['2026-12-20', 2000]]);
+  const original = buildImportRows(file.grid, { ...columns, date: 0 }, { ...options, currency: 'USD' });
+  assert.deepEqual(original.rows.map(({ date }) => date), ['2026-12-17', '2026-12-19']);
+});
+
+test('row currency cannot override a conflicting explicit currency on the chosen amount column', () => {
+  const file = parseCsv('Date,Description,Amount (USD),Currency\n2026-12-19,Market,-15.00,CAD\n2026-12-20,Market,8.00,USD');
+  const result = buildImportRows(file, detectColumns(file[0]), { currency: 'USD' });
+  assert.deepEqual(result.rows.map(({ line, amountCents }) => [line, amountCents]), [[3, 800]]);
+  assert.match(result.problems[0].reason, /USD.*CAD/);
+  const cad = buildImportRows(file, detectColumns(file[0]), { currency: 'CAD' });
+  assert.deepEqual(cad.rows, []);
+  assert.match(cad.problems[0].reason, /USD.*CAD/);
+  const net = parseCsv('Date,Description,Amount (NET)\n2026-12-19,Market,-15.00');
+  const amountWithoutCurrency = buildImportRows(net, detectColumns(net[0]), { currency: 'CAD' });
+  assert.equal(amountWithoutCurrency.declaredCurrency, undefined);
+  assert.equal(amountWithoutCurrency.rows[0].amountCents, -1500);
+});
+
+test('amount header currencies work without Intl.supportedValuesOf', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Intl, 'supportedValuesOf');
+  Object.defineProperty(Intl, 'supportedValuesOf', { value: undefined, configurable: true });
+  try {
+    const offline = await import('../packages/core/src/domain/csvImport.ts?currency-fallback');
+    const file = offline.parseCsv('Date,Description,Amount [CAD]\n2026-12-20,Sample,-9.00');
+    const columns = offline.detectColumns(file[0]);
+    const usd = offline.buildImportRows(file, columns, { currency: 'USD' });
+    assert.equal(usd.declaredCurrency, 'CAD');
+    assert.deepEqual(usd.rows, []);
+    assert.match(usd.problems[0].reason, /CAD.*USD/);
+    assert.equal(offline.buildImportRows(file, columns, { currency: 'CAD' }).rows[0].amountCents, -900);
+  } finally {
+    if (descriptor) Object.defineProperty(Intl, 'supportedValuesOf', descriptor);
+    else delete Intl.supportedValuesOf;
+  }
+});
+
+test('an unrecognized currency label blocks only rows that use the affected amount column', () => {
+  const file = parseCsv('Date,Description,Debit (ZZZ),Credit (CAD),Currency\n'
+    + '2026-12-19,Unknown,15.00,,CAD\n2026-12-20,Known,0,8.00,CAD');
+  const result = buildImportRows(file, detectColumns(file[0]), { currency: 'CAD' });
+  assert.deepEqual(result.rows.map(({ line, amountCents }) => [line, amountCents]), [[3, 800]]);
+  assert.equal(result.declaredCurrency, undefined);
+  assert.deepEqual(result.problems, [{ line: 2, reason: 'Unknown currency label (ZZZ) in the amount header' }]);
+});
+
+test('a Monarch-shaped statement preserves its original statement description for deduplication', () => {
+  const file = parseCsv([
+    'Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags',
+    '2026-12-19,Renamed coffee,Coffee,Checking,SQ * FICTIONAL CAFÉ,, -5.20,',
+  ].join('\n'));
+  const columns = detectColumns(file[0]);
+  const result = buildImportRows(file, columns, { currency: 'USD' });
+  assert.equal(result.rows[0].description, 'Renamed coffee');
+  assert.equal(result.rows[0].originalDescription, 'SQ * FICTIONAL CAFÉ');
+
+  const originalOnly = parseCsv('Date,Original Statement,Amount\n2026-12-19,STATEMENT CAFÉ,-5.20');
+  const original = buildImportRows(originalOnly, detectColumns(originalOnly[0]), { currency: 'USD' });
+  assert.equal(original.rows[0].description, 'STATEMENT CAFÉ');
+  assert.equal(original.rows[0].originalDescription, 'STATEMENT CAFÉ');
+});
+
+test('delimiter detection starts with the first nonblank statement header and preserves physical row numbers', () => {
+  const file = parseTransactionCsvFile('\uFEFF\r\n   \r\nDate;Description;Amount (EUR)\r\n2026-12-19;Train ticket;12,80');
+  assert.equal(file.delimiter, ';');
+  const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { currency: 'EUR', lines: file.lines, amountSign: 'positive-outflow' });
+  assert.deepEqual(result.rows.map(({ line, amountCents }) => [line, amountCents]), [[4, -1280]]);
+});
+
+test('synthetic Mint and Rocket Money-style exports retain account scope, refund direction and reviewed dates', () => {
+  const mint = parseCsv([
+    'Date,Description,Original Description,Amount,Transaction Type,Category,Account Name,Labels,Notes',
+    '12/16/2026,Friday market,POS MARKET,29.83,debit,Groceries,House checking,,',
+    '12/17/2026,Refunded market,POS MARKET,6.21,credit,Groceries,House checking,,',
+    '12/20/2026,Coffee,POS COFFEE,4.00,debit,Dining,Rewards card,,',
+  ].join('\n'));
+  const cash = buildImportRows(mint, detectColumns(mint[0]), { sourceAccountValue: 'House checking', currency: 'USD', amountSign: 'direction-column' });
+  assert.deepEqual(cash.rows.map(({ line, amountCents }) => [line, amountCents]), [[2, -2983], [3, 621]]);
+  assert.deepEqual(cash.sourceScope, { selected: 2, otherAccounts: 1, unassigned: 0 });
+
+  const rocket = parseCsv('Date,Name,Amount,Category,Account\n12/05/2026,Fictional Cafe,-4.00,Dining,Sample card');
+  const card = buildImportRows(rocket, detectColumns(rocket[0]), {
+    sourceAccountValue: 'Sample card', dateOrder: 'mdy', currency: 'USD', amountSign: 'positive-inflow',
+  });
+  assert.deepEqual(card.rows.map(({ date, amountCents }) => [date, amountCents]), [['2026-12-05', -400]]);
+});
+
+test('only one source with all rows assigned can be selected automatically', () => {
+  const sources = (text) => {
+    const grid = parseCsv(text);
+    return csvSourceAccounts(grid, detectColumns(grid[0]));
+  };
+  const header = 'Date,Description,Amount,Account\n2026-12-19,Coffee,-4.00,Sample card';
+  assert.equal(defaultCsvSourceAccount(sources(header)), 'Sample card');
+  assert.equal(defaultCsvSourceAccount(sources(header + '\n2026-12-20,Tea,-2.25,')), undefined);
+  assert.equal(defaultCsvSourceAccount(sources(header + '\n2026-12-20,Tea,-2.25,Sample cash')), undefined);
+  assert.equal(defaultCsvSourceAccount(sources('Date,Description,Amount\n2026-12-19,Coffee,-4.00')), undefined);
+});
+
+test('a detailed Rocket Money-shaped export keeps renamed merchants and bank statement evidence', () => {
+  const grid = parseCsv([
+    'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Custom Name,Amount,Description,Category,Note',
+    '12/05/2026,12/02/2026,checking,Main checking,9981,Example Bank,Market,Saturday groceries,19.27,POS CORNER MARKET,Groceries,',
+    '12/16/2026,12/14/2026,checking,Main checking,9981,Example Bank,Market,,-4.70,POS CORNER MARKET REFUND,Groceries,',
+    '12/17/2026,12/16/2026,checking,Main checking,9981,Example Bank,,,31.00,ONLINE CARD PAYMENT,Credit Card Payment,',
+  ].join('\n'));
+  const columns = detectColumns(grid[0]);
+  const result = buildImportRows(grid, columns, { currency: 'USD', amountSign: 'positive-outflow' });
+  assert.equal(result.dateOrder, 'mdy');
+  assert.deepEqual(result.rows.map(({ date, amountCents, description, originalDescription, transferCandidate }) =>
+    [date, amountCents, description, originalDescription, transferCandidate ?? false]), [
+    ['2026-12-05', -1927, 'Saturday groceries', 'POS CORNER MARKET', false],
+    ['2026-12-16', 470, 'Market', 'POS CORNER MARKET REFUND', false],
+    ['2026-12-17', -3100, 'ONLINE CARD PAYMENT', 'ONLINE CARD PAYMENT', true],
+  ]);
+  assert.deepEqual(result.problems, []);
+});
+
+test('a Monarch-shaped export can fall back to the original statement and flags transfer categories for review', () => {
+  const grid = parseCsv([
+    'Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags',
+    '2026-12-08,,Groceries,Checking,EXAMPLE MARKET,,-18.04,',
+    '2026-12-09,Move to savings,Transfer,Checking,ONLINE SAVINGS,,-100.00,',
+    '2026-12-09,Move to savings,Transfer,Savings,ONLINE SAVINGS,,100.00,',
+  ].join('\n'));
+  const result = buildImportRows(grid, detectColumns(grid[0]), { sourceAccountValue: 'Checking', currency: 'USD', amountSign: 'positive-inflow' });
+  assert.deepEqual(result.rows.map(({ line, amountCents, description, transferCandidate }) =>
+    [line, amountCents, description, transferCandidate ?? false]), [
+    [2, -1804, 'EXAMPLE MARKET', false],
+    [3, -10000, 'Move to savings', true],
+  ]);
+  assert.deepEqual(result.sourceScope, { selected: 2, otherAccounts: 1, unassigned: 0 });
+});
+
+test('matching names and last four digits at different institutions never collapse into one inferred account', () => {
+  const grid = parseCsv([
+    'Date,Account Name,Account Number,Institution Name,Name,Description,Amount',
+    '12/01/2026,Checking,1234,Harbor Bank,Coffee,POS COFFEE,-7.15',
+    '12/02/2026,Checking,1234,Maple Bank,Tea,POS TEA,-3.10',
+  ].join('\n'));
+  const columns = detectColumns(grid[0]);
+  const scope = csvSourceAccounts(grid, columns);
+  assert.equal(scope.groups[0].ambiguous, true);
+  assert.equal(defaultCsvSourceAccount(scope), undefined);
+  assert.deepEqual(buildImportRows(grid, columns, { sourceAccountValue: '1234' }).rows, []);
+  const separated = { ...columns, sourceAccount: 3 };
+  assert.deepEqual(buildImportRows(grid, separated, { sourceAccountValue: 'Maple Bank', dateOrder: 'mdy' }).rows.map(({ line }) => line), [3]);
+
+  const differentName = grid.map((row) => [...row]);
+  differentName[2][1] = 'Savings';
+  differentName[2][3] = 'Harbor Bank';
+  assert.equal(csvSourceAccounts(differentName, separated).groups[0].ambiguous, true, 'institution alone cannot identify two accounts');
+});
+
+test('explicit posting status keeps pending, void, and unknown rows out of both import and format inference', () => {
+  const grid = parseCsv([
+    'Date,Name,Amount,Account,Transaction Status',
+    '03/04/2026,Eligible purchase,-5.35,Checking,Cleared',
+    '16/04/2026,Authorization,"18,90",Checking,Pending',
+    '17/04/2026,Voided authorization,"10,00",Checking,Voided',
+    '18/04/2026,Unrecognized export state,"10,00",Checking,Partially imported',
+  ].join('\n'));
+  const columns = detectColumns(grid[0]);
+  const result = buildImportRows(grid, columns);
+  assert.equal(result.dateOrderAssumed, true);
+  assert.equal(result.amountFormatAssumed, false);
+  assert.deepEqual(result.rows.map(({ line }) => line), [2]);
+  assert.match(result.problems[0].reason, /Pending transaction skipped/);
+  assert.match(result.problems[1].reason, /Voided.*skipped/i);
+  assert.match(result.problems[2].reason, /Unrecognized transaction status.*Partially imported/);
+
+  const flags = parseCsv('Date,Name,Amount,Pending,Posting Status\n'
+    + '2026-04-03,Settled payment,-5.35,Posted,Settled\n'
+    + '2026-04-04,Unresolved status,-10.00,Pending,Cleared');
+  const flagResult = buildImportRows(flags, detectColumns(flags[0]));
+  assert.deepEqual(flagResult.rows.map(({ line }) => line), [2]);
+  assert.match(flagResult.problems[0].reason, /Pending transaction skipped/);
+});
+
+test('a currency symbol before a leading sign preserves direction without accepting extra symbols or signs', () => {
+  assert.equal(parseCsvAmount('$-19.27'), -1927);
+  assert.equal(parseCsvAmount('€+4,70', 'decimal-comma'), 470);
+  assert.equal(parseCsvAmount('$19.27$'), null);
+  assert.equal(parseCsvAmount('$-19.27-'), null);
+});
+
+test('a generic status or Is Pending column cannot be dropped when changing mappings', () => {
+  const grid = parseCsv('Date,Name,Amount,Status,Is_Pending\n'
+    + '2026-02-04,A,-12,Pending,false\n2026-02-04,B,-18,Posted,true\n2026-02-04,C,-10,Settled,false');
+  const manual = { date: 0, description: 1, amount: 2 };
+  const result = buildImportRows(grid, manual);
+  assert.deepEqual(result.rows.map(({ description }) => description), ['C']);
+  assert.equal(result.problems.length, 2);
+  for (const column of ['Transaction Status', 'Posting Status', 'Pending']) {
+    const ambiguous = grid.map((row, index) => [...row, index === 0 ? column : 'Pending']);
+    const check = buildImportRows(ambiguous, manual);
+    assert.equal(check.rows.length, 0);
+    assert.match(check.fileProblem, /multiple (status|pending) columns/);
+  }
+});
+
+test('a foreign-currency row cannot settle the date or decimal format for the destination account', () => {
+  const { grid, lines } = parseTransactionCsvFile([
+    'Date;Description;Account;Amount;Currency',
+    '03/04/2026;Purchase at home;Travel card;-54.05;USD',
+    '21/04/2026;Foreign debit;Travel card;-19,80;EUR',
+  ].join('\r\n'));
+  const columns = detectColumns(grid[0]);
+  const options = { sourceAccountValue: 'Travel card', amountSign: 'positive-inflow', lines };
+  const usd = buildImportRows(grid, columns, { ...options, currency: 'USD' });
+  assert.equal(usd.dateOrderAssumed, true);
+  assert.equal(usd.amountFormatAssumed, false);
+  assert.equal(usd.amountFormat, 'decimal-point');
+  assert.deepEqual(usd.problems, [{ line: 3, reason: 'Currency EUR does not match the destination account (USD)' }]);
+  const confirmed = buildImportRows(grid, columns, { ...options, currency: 'USD', dateOrder: 'mdy' });
+  assert.deepEqual(confirmed.rows.map(({ line, date, amountCents }) => [line, date, amountCents]), [[2, '2026-03-04', -5405]]);
+  const eur = buildImportRows(grid, columns, { ...options, currency: 'EUR' });
+  assert.equal(eur.dateOrderAssumed, false);
+  assert.equal(eur.amountFormat, 'decimal-comma');
+  assert.deepEqual(eur.rows.map(({ line, date, amountCents }) => [line, date, amountCents]), [[3, '2026-04-21', -1980]]);
+});
+
+test('subtotals, zero amounts, missing descriptions and invalid dates cannot establish a statement format', () => {
+  const grid = parseCsv([
+    'Date,Description,Amount',
+    '03/04/2026,Purchase,-54.05',
+    '21/04/2026,Statement subtotal,N/A',
+    '22/04/2026,Verification entry,0.00',
+    '23/04/2026,,-9.05',
+    '31/02/2026,Invalid calendar date,"8,25"',
+  ].join('\n'));
+  const result = buildImportRows(grid, detectColumns(grid[0]), { amountSign: 'positive-inflow', currency: 'USD' });
+  assert.equal(result.dateOrderAssumed, true);
+  assert.equal(result.amountFormatAssumed, false);
+  assert.equal(result.amountFormat, 'decimal-point');
+  assert.deepEqual(result.rows.map(({ line, amountCents }) => [line, amountCents]), [[2, -5405]]);
+  assert.deepEqual(result.problems.map(({ line }) => line), [3, 4, 5, 6]);
+});
+
+test('the importer blocks multiple explicit currency columns instead of relabeling a conflicting amount', () => {
+  const grid = parseCsv('Date,Description,Amount,Currency,Currency Code\n2026-04-03,Foreign debit,-54.00,USD,EUR');
+  const manual = { date: 0, description: 1, amount: 2 };
+  for (const columns of [detectColumns(grid[0]), manual]) {
+    assert.match(importColumnProblem(columns, grid[0]), /multiple currency columns/);
+    const result = buildImportRows(grid, columns, { currency: 'USD' });
+    assert.deepEqual(result.rows, []);
+    assert.match(result.fileProblem, /multiple currency columns/);
+  }
+});
+
+test('bank statements default to the posted date when both transaction and post dates are present', () => {
+  const grid = parseCsv([
+    'Transaction Date,Post Date,Description,Category,Type,Amount,Memo',
+    '12/19/2026,12/21/2026,NEIGHBORHOOD MARKET,Groceries,Sale,-38.19,',
+    '12/20/2026,12/22/2026,NEIGHBORHOOD MARKET,Groceries,Return,7.45,',
+  ].join('\n'));
+  const columns = detectColumns(grid[0]);
+  const imported = buildImportRows(grid, columns, { currency: 'USD', amountSign: 'positive-inflow' });
+  assert.deepEqual(imported.rows.map(({ date, amountCents }) => [date, amountCents]), [
+    ['2026-12-21', -3819], ['2026-12-22', 745],
+  ]);
+  const withReviewedDateColumn = buildImportRows(grid, { ...columns, date: 0 }, { currency: 'USD', amountSign: 'positive-inflow' });
+  assert.equal(withReviewedDateColumn.rows[0].date, '2026-12-19');
+});
+
+test('a second recognized account-name column prevents combining distinct source accounts', () => {
+  const grid = parseCsv([
+    'Date,Description,Amount,Account Name,Account,Institution',
+    '2026-12-19,Groceries,-38.19,Checking,Main checking,Harbor Bank',
+    '2026-12-20,Refund,7.45,Checking,Bills checking,Harbor Bank',
+  ].join('\n'));
+  const columns = detectColumns(grid[0]);
+  const grouped = csvSourceAccounts(grid, columns);
+  assert.equal(grouped.groups[0].ambiguous, true);
+  assert.equal(defaultCsvSourceAccount(grouped), undefined);
+  const rejected = buildImportRows(grid, columns, { sourceAccountValue: 'Checking', currency: 'USD' });
+  assert.match(rejected.fileProblem, /multiple account names/);
+  assert.deepEqual(rejected.rows, []);
+
+  const reviewedColumns = { ...columns, sourceAccount: 4 };
+  const separated = csvSourceAccounts(grid, reviewedColumns);
+  assert.deepEqual(separated.groups.map(({ label, ambiguous }) => [label, ambiguous]), [
+    ['Main checking', undefined], ['Bills checking', undefined],
+  ]);
+  const oneAccount = buildImportRows(grid, reviewedColumns, { sourceAccountValue: 'Bills checking', currency: 'USD' });
+  assert.deepEqual(oneAccount.rows.map(({ amountCents }) => amountCents), [745]);
+  assert.equal(oneAccount.sourceScope.otherAccounts, 1);
 });
