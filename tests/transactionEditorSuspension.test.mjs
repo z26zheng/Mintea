@@ -192,6 +192,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     setMotionAllowed(value) { motionAllowed = value; },
     finishSave() { assert.ok(saveRequest); return saveRequest(); },
     restoreAccess() { unavailable = false; },
+    receiveRevision(changes) { latest = { ...latest, transaction: { ...latest.transaction, ...changes } }; },
     back(action) { assert.ok(removeGuard); removeGuard({ data: { action } }); },
     suspend() {
       for (const { cleanup } of effects.values()) cleanup?.();
@@ -460,6 +461,55 @@ test('a manual move shows the reviewed source and destination and reopens the sa
   assert.equal(saved('LedgerActionDialog'), undefined);
   assert.ok(saved('Text', ({ children }) => String(children).startsWith('Wallet')));
   assert.ok(saved('Text', ({ children }) => children === 'Transaction moved.'));
+});
+
+test('move and removal confirmations identify the exact entry before any change', () => {
+  for (const [open, amount] of [[reviewMove, -5725], [reviewRemoval, 3480]]) {
+    const screen = transactionScreen({ moveTarget: true, record: {
+      description: 'Market receipt', date: '2026-12-12', currency: 'CAD', amount_cents: amount,
+    } });
+    const review = open(screen);
+    const dialog = review('LedgerActionDialog');
+    const inside = [];
+    function visit(node) {
+      if (Array.isArray(node)) { node.forEach(visit); return; }
+      if (!node?.props) return;
+      inside.push(node);
+      visit(node.props.children);
+    }
+    visit(dialog.children);
+    const contains = (text) => inside.some(({ type, props }) => type === 'Text' && String(props.children).includes(text));
+    assert.ok(contains('Market receipt'));
+    assert.ok(contains('2026-12-12'));
+    assert.ok(contains('Checking'));
+    assert.ok(inside.some(({ type, props }) => type === 'TransactionAmount' && props.cents === amount && props.currency === 'CAD'));
+    assert.deepEqual(screen.moves, []);
+    assert.deepEqual(screen.removals, []);
+  }
+});
+
+test('a second editor changing the entry retires a move confirmation and any earlier success notice', async () => {
+  const screen = transactionScreen({ moveTarget: true });
+  reviewMove(screen)('Button', 'Move transaction').onPress();
+  await screen.finishAction();
+  const success = ({ children }) => children === 'Transaction moved.';
+  assert.ok(screen.render()('Text', success));
+  screen.receiveRevision({ account_id: 'checking', updated_at: 'changed-elsewhere' });
+  screen.render();
+  assert.equal(screen.render()('Text', success), undefined);
+});
+
+test('a removal whose entry changed elsewhere offers a new review and suppresses stale Undo promises', () => {
+  const screen = transactionScreen({ canUndoRemoval: true });
+  reviewRemoval(screen);
+  screen.receiveRevision({ amount_cents: -1500, updated_at: 'changed-elsewhere' });
+  const reviewed = screen.render();
+  const remove = reviewed('Button', (props) => props.label === 'Remove transaction' && 'loading' in props);
+  assert.equal(remove.disabled, true);
+  assert.ok(reviewed('ErrorNotice', ({ message }) => message.includes('Review it again before removing')).onRetry);
+  assert.equal(reviewed('Text', ({ children }) => /most recent removal/.test(String(children))), undefined);
+  remove.onPress();
+  assert.deepEqual(screen.removals, []);
 });
 
 test('a stale destination reloads both account labels and server choices before the next move', async () => {

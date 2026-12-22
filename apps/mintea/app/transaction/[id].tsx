@@ -505,6 +505,9 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
       || pendingOperation.current || reloadingRef.current || dialog || picker || splitOpen) return;
     if (!form && !transaction.isFetchedAfterMount) return;
     if (form && (!staleSnapshot || review?.unsaved)) return;
+    // A success notice from an earlier revision can describe the opposite
+    // change after another reader or tab corrects this transaction.
+    if (form) setStatus(null);
     initialize(transaction.data);
     setUndo(null);
     setUpdateBlocked(null);
@@ -851,7 +854,20 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
         && target.destination_id === moveDecision.request.target.destination_id
         && target.destination_revision === moveDecision.request.target.destination_revision))));
   const pairedAccount = accounts.data?.find((entry) => entry.id === pairedRecord?.account_id);
-  const reviewedRemoval = removal.isSuccess && !removal.isPaused && !removal.isFetching ? removal.data : undefined;
+  const reviewedRemoval = !staleSnapshot && !staleAction && removal.isSuccess && !removal.isPaused && !removal.isFetching
+    ? removal.data : undefined;
+  const correctionSummary = dialog === 'move' || dialog === 'remove' ? (
+    <View className="gap-1 rounded-xl bg-ink-50 px-3 py-3 dark:bg-ink-800">
+      <Text className="text-base font-semibold text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]">{current.description}</Text>
+      <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <TransactionAmount cents={current.amount_cents} currency={current.currency} size="lg" />
+        <Text className="text-sm text-ink-600 dark:text-ink-300">{formatFullDate(current.date)}</Text>
+      </View>
+      {dialog === 'remove' && accountName ? (
+        <Text className="text-sm text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">{accountName}</Text>
+      ) : null}
+    </View>
+  ) : null;
 
   function revealScannedItems() {
     if (!scrollToScannedItems.current || !receiptScanScope) return;
@@ -1043,7 +1059,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
                     void accounts.refetch();
                     setDialog('move');
                   }} /> : null}
-                <Button label="Remove transaction" variant="danger" disabled={busy || dirty} onPress={() => {
+                <Button label="Remove transaction" variant="danger" disabled={busy || dirty || staleSnapshot} onPress={() => {
                   action.reset();
                   setRemovalAttempt((previous) => previous + 1);
                   setDialog('remove');
@@ -1136,6 +1152,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
         <LedgerActionDialog title={moveDecision ? 'Move this transaction?' : 'Choose where to move this transaction'}
           contentKey={moveDecision ? 'review' : 'accounts'} onClose={() => { if (!pendingOperation.current) setDialog(null); }}>
           <DialogFocusReturn />
+          {correctionSummary}
           {moveDecision ? (
             <>
               <Text className="text-sm text-ink-700 dark:text-ink-300">From {moveDecision.source}</Text>
@@ -1186,6 +1203,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
       {dialog === 'remove' ? (
         <LedgerActionDialog title="Remove this transaction?" onClose={() => { if (!pendingOperation.current) setDialog(null); }}>
           <DialogFocusReturn />
+          {correctionSummary}
+          {staleSnapshot ? <ErrorNotice message="This transaction changed. Review it again before removing it." onRetry={requestReload} /> : null}
           <Text className="text-sm text-ink-600 dark:text-ink-400">
             {reviewedRemoval?.splitParts
               ? `This removes the original transaction and its ${reviewedRemoval.splitParts} split parts from lists and reports.`
@@ -1204,8 +1223,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
           {updateBlocked ? <ErrorNotice message={updateBlocked} /> : null}
           {action.error ? <ErrorNotice message={action.error.message} onRetry={staleAction ? requestReload : undefined} /> : null}
           <Button label="Remove transaction" variant="danger" loading={action.isPending}
-            disabled={dirty || staleSnapshot || !reviewedRemoval || staleAction} onPress={() => {
-              if (!reviewedRemoval) return;
+            disabled={busy || dirty || !reviewedRemoval} onPress={() => {
+              if (busy || dirty || !reviewedRemoval) return;
               const { rows, undoAccountRevision } = reviewedRemoval;
               mutateAction({ kind: 'remove', rows, ...(undoAccountRevision ? { removal: {
                 accountRevision: undoAccountRevision, revision: current.updated_at, requestId: randomUUID(), startedAt: Date.now(),
