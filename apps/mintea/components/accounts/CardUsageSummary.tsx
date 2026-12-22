@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -14,6 +14,7 @@ const muted = 'text-sm text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywher
 const strong = 'text-sm font-semibold text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]';
 
 type UsageGroup = ReturnType<typeof summarizeCardUsage>[number];
+type CardOpener = (id: string, event: GestureResponderEvent, returnTarget: () => View | null) => void;
 
 function UsageMeter({ owed, limit }: { owed: bigint; limit: bigint }) {
   const over = owed > limit;
@@ -28,9 +29,10 @@ function UsageMeter({ owed, limit }: { owed: bigint; limit: bigint }) {
   );
 }
 
-function CurrencyUsage({ group, onOpenCard }: {
+function CurrencyUsage({ group, onOpenCard, register }: {
   group: UsageGroup;
   onOpenCard: (id: string, event: GestureResponderEvent) => void;
+  register: (id: string, node: View | null) => void;
 }) {
   const { colors } = useTheme();
   const { currency, oldest, newest, included, cards } = group;
@@ -85,7 +87,8 @@ function CurrencyUsage({ group, onOpenCard }: {
         }
         return (
           <View key={card.id} className="border-t border-ink-100 dark:border-ink-800">
-            <Row className="min-h-12 px-3.5 py-2.5 sm:px-4" onPress={(event) => onOpenCard(card.id, event)}>
+            <Row ref={(node) => register(card.id, node)} className="min-h-12 px-3.5 py-2.5 sm:px-4"
+              onPress={(event) => onOpenCard(card.id, event)}>
               <View className="min-w-0 flex-1 gap-0.5">
                 <Text className={strong}>{card.name}</Text>
                 {detail ? <Text className={muted}>{detail}</Text> : null}
@@ -110,12 +113,23 @@ export function CardUsageSummary({
   scope: { readerId: string; householdId: string; timezone: string };
   ready: boolean;
   onRetry: () => void;
-  onOpenCard: (id: string, event: GestureResponderEvent) => void;
+  onOpenCard: CardOpener;
 }) {
   const { colors } = useTheme();
   const today = useReportingDate(scope.timezone);
   const region = useId();
   const [expanded, setExpanded] = useState(false);
+  // Returning to Accounts rechecks balances and can remount these rows.
+  // Keep focus in this disclosure while the list below it changes height.
+  const toggle = useRef<View>(null);
+  const rows = useRef(new Map<string, View>());
+  function register(id: string, node: View | null) {
+    if (node) rows.current.set(id, node);
+    else rows.current.delete(id);
+  }
+  function openCard(id: string, event: GestureResponderEvent) {
+    onOpenCard(id, event, () => rows.current.get(id) ?? toggle.current);
+  }
   const withLimits = cards.filter(hasCardLimit);
   const options = cardUsageBalancesQuery(client, scope, withLimits, today);
   const balances = useQuery({ ...options, enabled: expanded && ready && options.enabled });
@@ -128,7 +142,7 @@ export function CardUsageSummary({
 
   return (
     <Card className="overflow-hidden">
-      <Pressable accessibilityRole="button" accessibilityLabel="Card usage" accessibilityState={{ expanded }} aria-expanded={expanded}
+      <Pressable ref={toggle} accessibilityRole="button" accessibilityLabel="Card usage" accessibilityState={{ expanded }} aria-expanded={expanded}
         aria-controls={expanded ? region : undefined} onPress={() => setExpanded((open) => !open)}
         className="min-h-14 flex-row items-center gap-3 px-4 py-2 hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:hover:bg-ink-800 dark:active:bg-ink-800 dark:focus-visible:ring-mint-300">
         <IconBadge name="card-outline" size={36} />
@@ -140,7 +154,7 @@ export function CardUsageSummary({
           {!ready || balances.isPaused ? <Text accessibilityLiveRegion="polite" className={muted}>Refresh Accounts to verify card balances and limits.</Text>
             : balances.isError ? <ErrorNotice message="Couldn’t verify card balances and limits." onRetry={onRetry} />
               : !groups ? <Loading label="Checking card balances…" />
-                : groups.map((group) => <CurrencyUsage key={group.currency} group={group} onOpenCard={onOpenCard} />)}
+                : groups.map((group) => <CurrencyUsage key={group.currency} group={group} onOpenCard={openCard} register={register} />)}
         </View>
       ) : null}
     </Card>

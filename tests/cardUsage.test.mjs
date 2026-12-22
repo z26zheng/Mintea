@@ -202,11 +202,19 @@ function usageDisclosure(observations, connections = [connection]) {
   let onPress;
   const links = [];
   const detailActions = [];
+  const cardRefs = [];
+  const controls = [];
+  const returns = [];
+  let hook = 0;
   const icon = ({ name }) => createElement('i', { 'data-icon': name, 'aria-hidden': true });
   const { CardUsageSummary } = load('../apps/mintea/components/accounts/CardUsageSummary.tsx', {
-    react: { useId: () => 'usage', useState: () => [expanded, (update) => { expanded = update(expanded); }] },
+    react: {
+      useId: () => 'usage', useRef: (initial) => controls[hook++] ??= { current: initial },
+      useState: () => [expanded, (update) => { expanded = update(expanded); }],
+    },
     'react-native': {
-      Pressable: ({ children, onPress: invoke, 'aria-expanded': expanded, 'aria-controls': controls }) => {
+      Pressable: ({ children, ref, onPress: invoke, 'aria-expanded': expanded, 'aria-controls': controls }) => {
+        ref.current = 'Card usage';
         onPress = invoke;
         return createElement('button', { 'aria-expanded': expanded, 'aria-controls': controls }, children);
       },
@@ -224,7 +232,8 @@ function usageDisclosure(observations, connections = [connection]) {
     '../ui': {
       Card: ({ children }) => children,
       DecorativeIcon: icon, IconBadge: icon,
-      Row: ({ children, onPress }) => {
+      Row: ({ children, ref, onPress }) => {
+        cardRefs.push(ref);
         detailActions.push(onPress);
         return createElement('div', null, children);
       },
@@ -233,15 +242,39 @@ function usageDisclosure(observations, connections = [connection]) {
     },
   });
   return {
-    render: (cards, ready = true) => renderToStaticMarkup(createElement(CardUsageSummary, {
-      client: {}, scope, cards, ready, onOpenCard: (id) => links.push(id), onRetry() {},
-    })),
+    render(cards, ready = true) {
+      hook = 0;
+      return renderToStaticMarkup(createElement(CardUsageSummary, {
+        client: {}, scope, cards, ready, onOpenCard: (id, _event, target) => {
+          links.push(id);
+          returns.push(target);
+        }, onRetry() {},
+      }));
+    },
     toggle: () => onPress(),
     enabled: () => queryOptions.enabled,
     setQueryState: (state) => { queryState = state; },
-    links, detailActions,
+    links, detailActions, cardRefs, returns,
   };
 }
+
+test('back from a card uses the current disclosure row or its toggle during re-verification', () => {
+  const cards = [card('First'), card('Second')];
+  const { render, toggle, cardRefs, detailActions, returns } = usageDisclosure(cards.map((c) => observation(c)));
+  render(cards);
+  toggle();
+  render(cards);
+  cardRefs[0]('old first');
+  cardRefs[1]('old second');
+  detailActions[1]({});
+  assert.equal(returns[0](), 'old second');
+  cardRefs[1](null);
+  render(cards, false);
+  assert.equal(returns[0](), 'Card usage');
+  render(cards);
+  cardRefs[3]('new second');
+  assert.equal(returns[0](), 'new second');
+});
 
 test('the disclosure opens on demand, links cards and only meters verified usage', () => {
   const linked = card('Travel rewards', { current_balance_cents: -186_451, limit_cents: 1_250_000 });

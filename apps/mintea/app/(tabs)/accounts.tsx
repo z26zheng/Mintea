@@ -189,10 +189,9 @@ export default function Accounts() {
   const matchCount = showing.length + hiddenMatches.length;
   const connectionHealth = connections.map((item) => ({ item, health: assessConnection(item, new Date()) }));
   const retry = () => { void profile.refetch(); void accounts.refetch(); void institutions.refetch(); void properties.refetch(); };
-  function openAccount(id: string, opener: unknown) {
-    // Card usage removes its controls while the balances are reverified.
+  function openAccount(id: string, opener: unknown, returnTarget?: () => View | null) {
     openModal({ pathname: '/account/[id]', params: { id } }, opener, () =>
-      accountRows.current.get(id) ?? heading.current ??
+      returnTarget?.() ?? accountRows.current.get(id) ?? heading.current ??
       (Platform.OS === 'web' ? document.getElementById('mintea-content') : null));
   }
   const rows = (items: AccountWithInstitution[]) => (
@@ -270,7 +269,7 @@ export default function Accounts() {
                 <CardUsageSummary key={JSON.stringify([cardScope.readerId, cardScope.householdId])}
                   client={client} cards={cards} scope={cardScope}
                   ready={cardUsageReady} onRetry={() => { void accounts.refetch(); }}
-                  onOpenCard={(id, event) => openAccount(id, event.currentTarget)} />
+                  onOpenCard={(id, event, returnTarget) => openAccount(id, event.currentTarget, returnTarget)} />
               ) : null}
               {showSearch || canGroup || zeros || hidden.length ? (
                 <View className="gap-2">
