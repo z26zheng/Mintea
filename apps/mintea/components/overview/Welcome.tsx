@@ -1,12 +1,13 @@
-import { useRef, type ReactNode, type RefObject } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useRouter } from 'expo-router';
-import { Platform, Text, View } from 'react-native';
+import { Platform, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useRouteModal } from '../../lib/routeModal';
-import { Button, Card, IconBadge, Screen } from '../ui';
+import { Button, Card, Screen } from '../ui';
 import { PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { FirstBankAction } from './FirstBankAction';
+import { WelcomeIllustration } from './WelcomeIllustration';
 
 export function Welcome({ householdId, page, nextFocus, children }: {
   householdId: string;
@@ -16,6 +17,9 @@ export function Welcome({ householdId, page, nextFocus, children }: {
 }) {
   const router = useRouter();
   const open = useRouteModal();
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
+  const illustrated = width / Math.max(1, fontScale) >= 720;
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
   const fallback = (opener: RefObject<View | null>) => opener.current ?? nextFocus?.current ??
@@ -23,37 +27,41 @@ export function Welcome({ householdId, page, nextFocus, children }: {
 
   return (
     <SafeAreaView edges={['left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
-      <Screen scroll maxWidth="5xl">
-        <View className="w-full max-w-2xl gap-4 self-center px-4 pt-5 sm:gap-5 sm:px-8 sm:pt-10">
+      <Screen scroll maxWidth="6xl">
+        <View className="w-full max-w-5xl self-center px-4 pb-6 pt-4 sm:px-8 sm:pt-8">
           <Text accessibilityRole="header" aria-level={1}
-            className="text-lg font-semibold text-ink-900 dark:text-ink-50">
+            className="mb-3 text-base font-semibold text-ink-700 dark:text-ink-200 sm:mb-4">
             {page}
           </Text>
           <PlaidConnectionFeedback />
           {children}
-          <View className="items-start gap-2">
-            <IconBadge name="wallet-outline" size={42} />
-            <Text accessibilityRole="header" aria-level={2}
-              className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50 sm:text-4xl">
-              Add your first account
-            </Text>
-            <Text className="max-w-xl text-base leading-6 text-ink-600 dark:text-ink-300">
-              Start with a current balance for cash, a bank account, or a credit card. You can record or import transactions later.
-            </Text>
+          <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+            <Card className={`overflow-hidden ${illustrated ? 'flex-row items-stretch' : ''}`}>
+              <View className={`min-w-0 ${illustrated ? 'flex-[1.2] justify-center gap-5 p-8' : 'gap-4 p-4 sm:p-6'}`}>
+                <View className="gap-2">
+                  <Text accessibilityRole="header" aria-level={2}
+                    className={`font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${illustrated ? 'text-[43px] leading-[47px] tracking-[-1.4px]' : 'text-3xl tracking-tight'}`}>
+                    Add your first account
+                  </Text>
+                  <Text className="max-w-md text-base text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
+                    Start with a cash, bank, or card balance. You can record or import transactions later.
+                  </Text>
+                </View>
+                <Button ref={manual} label="Add manual account" className={illustrated ? 'self-start' : undefined}
+                  onPress={() => open('/account/new', manual.current, () => fallback(manual))} />
+                <FirstBankAction householdId={householdId} fitContent={illustrated} />
+              </View>
+              {illustrated ? <WelcomeIllustration /> : null}
+            </Card>
           </View>
-          <Card className="gap-4 p-4 sm:p-5">
-            <Button ref={manual} label="Add manual account"
-              onPress={() => open('/account/new', manual.current, () => fallback(manual))} />
-            <FirstBankAction householdId={householdId} />
-          </Card>
-          <View className="gap-1">
-            <View className="flex-row flex-wrap gap-x-2 gap-y-0.5">
-              <Button ref={property} label="Add real estate" variant="ghost"
+          <View className="mt-2">
+            <View className="flex-row flex-wrap gap-x-1 gap-y-0.5">
+              <Button ref={property} label="Add real estate" variant="ghost" className="px-2.5"
                 onPress={() => open('/account/new-property', property.current, () => fallback(property))} />
-              <Button label="Open Budget" variant="ghost"
+              <Button label="Open Budget" variant="ghost" className="px-2.5"
                 onPress={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: '1' } })} />
             </View>
-            <Text className="px-2 text-sm leading-5 text-ink-600 dark:text-ink-300">
+            <Text className="max-w-md px-2.5 text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
               You can set spending limits before adding an account.
             </Text>
           </View>

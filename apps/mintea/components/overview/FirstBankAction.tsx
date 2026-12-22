@@ -9,7 +9,7 @@ import { Button } from '../ui';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
-export function FirstBankAction({ householdId }: { householdId: string }) {
+export function FirstBankAction({ householdId, fitContent = false }: { householdId: string; fitContent?: boolean }) {
   const { client, session } = useAuth();
   const router = useRouter();
   const connections = useQuery({ ...plaidItemsQuery(client), refetchOnMount: 'always' });
@@ -28,14 +28,16 @@ export function FirstBankAction({ householdId }: { householdId: string }) {
   } else if (connections.data.some((item) => item.owner_user_id === viewer)) {
     action = <>
       <Text className={detail}>You have a bank connection. Review it to check whether its accounts finished importing.</Text>
-      <Button label="Review bank connections" variant="secondary"
+      <Button label="Review bank connections" variant="secondary" className={fitContent ? 'self-start' : undefined}
         onPress={() => router.navigate({ pathname: '/(tabs)/settings', params: { section: 'banks' } })} />
     </>;
   } else {
     action = <>
-      <LinkAccountButton label="Connect a bank with Plaid" variant="secondary" />
-      <Text className={detail}>Optional. Plaid can import balances and transactions from supported institutions.</Text>
+      <View className={fitContent ? 'max-w-full self-start' : undefined}>
+        <LinkAccountButton label="Connect a bank with Plaid" variant="secondary" />
+      </View>
+      <Text className={detail}>Optional. Sync balances and transactions from supported banks.</Text>
     </>;
   }
-  return <View className="gap-2 border-t border-ink-100 pt-4 dark:border-ink-800">{action}</View>;
+  return <View className="gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800">{action}</View>;
 }

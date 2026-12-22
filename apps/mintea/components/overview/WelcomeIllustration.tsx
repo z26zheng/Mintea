@@ -1,0 +1,60 @@
+import { useId } from 'react';
+import { View } from 'react-native';
+import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+
+import { useTheme } from '../../lib/theme';
+
+/** The artwork is shared by the signed-in Accounts and Overview welcome. */
+export function WelcomeIllustration() {
+  const { isDark } = useTheme();
+  const finish = 'welcome-paper-' + useId().replace(/[^a-zA-Z0-9_-]/g, '');
+
+  return (
+    <View aria-hidden accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      pointerEvents="none" className="relative min-h-[315px] min-w-0 flex-1 overflow-hidden border-l border-mint-200/60 bg-mint-50 dark:border-mint-800/50 dark:bg-mint-950">
+      <View className="absolute inset-0">
+        <Svg width="100%" height="100%" viewBox="0 0 400 340">
+          <Defs>
+            <LinearGradient id={finish} x1="0%" y1="0%" x2="100%" y2="100%">
+              <Stop offset="0" stopColor={isDark ? '#DBF8E9' : '#FAFFFC'} />
+              <Stop offset="1" stopColor={isDark ? '#A6D3BB' : '#CCE9D8'} />
+            </LinearGradient>
+          </Defs>
+
+          <Circle cx={200} cy={166} r={118} fill={isDark ? '#183D31' : '#DCF1E5'} />
+          <Circle cx={200} cy={166} r={137} fill="none" stroke={isDark ? '#2E5143' : '#CFE6D9'} strokeWidth={1} />
+          <Ellipse cx={206} cy={267} rx={125} ry={17} fill={isDark ? '#031F17' : '#74AB93'} opacity={isDark ? 0.5 : 0.17} />
+
+          <G rotation={-13} originX={180} originY={141}>
+            <Rect x={83} y={90} width={181} height={117} rx={17} fill="#115440" />
+            <Rect x={80} y={84} width={181} height={117} rx={17} fill={isDark ? '#24785E' : '#32866C'} stroke={isDark ? '#52967D' : '#216B53'} strokeWidth={1} />
+            <Path d="M97 98H242" stroke="#ABDECA" strokeOpacity={0.52} strokeWidth={1.5} strokeLinecap="round" />
+            <Rect x={98} y={115} width={24} height={19} rx={5} fill="#A4D1BA" />
+            <Path d="M99 124H121M110 116V133" stroke="#579982" strokeWidth={1} />
+            <Path d="M99 171H157M99 180H127" fill="none" stroke="#B4DDC9" strokeWidth={3} strokeLinecap="round" />
+          </G>
+
+          <G rotation={9} originX={220} originY={182}>
+            <Rect x={122} y={133} width={192} height={117} rx={17} fill={isDark ? '#3F7B65' : '#70AB91'} />
+            <Rect x={118} y={127} width={192} height={117} rx={17} fill={`url(#${finish})`} stroke={isDark ? '#89B5A0' : '#B2D3C1'} strokeWidth={1} />
+            <Path d="M135 137H292" stroke="#FFFFFF" strokeOpacity={0.7} strokeWidth={1.5} strokeLinecap="round" />
+            <Rect x={138} y={151} width={41} height={7} rx={3.5} fill="#235943" />
+            <Rect x={260} y={150} width={29} height={9} rx={4.5} fill="#8FBBA6" />
+            <Path d="M138 175H290M138 205H290" fill="none" stroke="#76A790" strokeOpacity={0.45} />
+            <Circle cx={145} cy={190} r={5} fill="#258767" />
+            <Circle cx={145} cy={221} r={5} fill="#6DA58F" />
+            <Path d="M158 190H199M158 221H190M261 190H287M261 221H282" fill="none" stroke="#4B7C66" strokeWidth={3} strokeLinecap="round" />
+          </G>
+
+          <G rotation={-12} originX={292} originY={235}>
+            <Circle cx={295} cy={240} r={31} fill={isDark ? '#2C7058' : '#579A7D'} />
+            <Circle cx={292} cy={235} r={31} fill={isDark ? '#8DCCAA' : '#B2E0C6'} stroke={isDark ? '#B4DFC8' : '#92C7AB'} strokeWidth={1} />
+            <Circle cx={292} cy={235} r={25} fill="none" stroke="#ECFBF1" strokeOpacity={0.78} strokeWidth={1.5} />
+            <Path d="M283 244C280 228 295 225 302 224C301 236 295 243 283 244ZM281 247L296 231"
+              fill="none" stroke="#26634E" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+          </G>
+        </Svg>
+      </View>
+    </View>
+  );
+}

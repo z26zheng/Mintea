@@ -163,26 +163,54 @@ test('Overview and Accounts share first-account choices and remember both editor
   const next = { current: {} };
   const routes = [];
   let refIndex = 0;
+  let width = 0;
+  let fontScale = 1;
+  let layout;
+  let manualStyle;
+  let compactBank;
   const { Welcome } = loadOverview('Welcome.tsx', {
-    react: { useRef: () => [manual, property][refIndex++] },
+    react: { useRef: () => [manual, property][refIndex++], useState: () => [width, (value) => { width = value; }] },
     'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }) },
-    'react-native': { Platform: { OS: 'web' }, Text: ({ children, 'aria-level': level }) =>
-      createElement(level ? 'h' + level : 'span', null, children), View: pass },
+    'react-native': {
+      Platform: { OS: 'web' }, useWindowDimensions: () => ({ fontScale }),
+      Text: ({ children, 'aria-level': level }) => createElement(level ? 'h' + level : 'span', null, children),
+      View: ({ children, onLayout }) => { if (onLayout) layout = onLayout; return children; },
+    },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
-    '../ui': { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
-      Card: pass, Screen: pass, IconBadge: empty },
+    '../ui': { Button: ({ label, onPress, className }) => {
+      if (label === 'Add manual account') manualStyle = className;
+      actions.set(label, onPress);
+      return label;
+    }, Card: pass, Screen: pass },
     '../PlaidConnectOptions': { PlaidConnectionFeedback: () => 'Bank sync status' },
-    './FirstBankAction': { FirstBankAction: ({ householdId }) => `Bank option for ${householdId}` },
+    './FirstBankAction': { FirstBankAction: ({ householdId, fitContent }) => {
+      compactBank = fitContent;
+      return `Bank option for ${householdId}`;
+    } },
+    './WelcomeIllustration': { WelcomeIllustration: () => 'Balance illustration' },
   });
-  for (const page of ['Overview', 'Accounts']) {
+  const render = (page = 'Accounts') => {
     refIndex = 0;
-    const welcome = renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page, nextFocus: next },
+    return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page, nextFocus: next },
       page === 'Accounts' ? 'Recently removed account' : undefined));
+  };
+  for (const page of ['Overview', 'Accounts']) {
+    const welcome = render(page);
     assert.ok(welcome.startsWith(`<h1>${page}</h1>`));
     assert.match(welcome, /Bank sync status.*<h2>Add your first account<\/h2>.*Add manual account.*Bank option for home.*Add real estate.*Open Budget/);
     assert.equal(welcome.match(/Add manual account/g).length, 1);
     assert.equal(welcome.includes('Recently removed account'), page === 'Accounts');
+  }
+
+  for (const [contentWidth, scale, isWide] of [[288, 1, false], [288, 2, false], [950, 1, true], [950, 1.75, false]]) {
+    layout({ nativeEvent: { layout: { width: contentWidth } } });
+    fontScale = scale;
+    const welcome = render();
+    assert.equal(welcome.includes('Balance illustration'), isWide);
+    assert.equal(compactBank, isWide);
+    assert.equal(manualStyle, isWide ? 'self-start' : undefined);
+    assert.match(welcome, /Add manual account.*Bank option for home.*Add real estate.*Open Budget/);
   }
 
   actions.get('Add manual account')();
@@ -215,11 +243,13 @@ test('first-account setup keeps manual and budget actions available while bank a
     '../PlaidLink': { LinkAccountButton: ({ label }) => label }, '../ui': ui,
   });
   const { Welcome } = loadOverview('Welcome.tsx', {
-    'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
+    'expo-router': { useRouter: () => router }, 'react-native': {
+      Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }),
+    },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
     '../PlaidConnectOptions': { PlaidConnectionFeedback: empty },
-    './FirstBankAction': { FirstBankAction }, '../ui': ui,
+    './FirstBankAction': { FirstBankAction }, './WelcomeIllustration': { WelcomeIllustration: empty }, '../ui': ui,
   });
   const render = (read) => {
     bankRead = read;
@@ -242,6 +272,28 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.deepEqual(routes.at(-1), { pathname: '/(tabs)/settings', params: { section: 'banks' } });
   assert.doesNotMatch(render({ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }), /Connect a bank with Plaid/);
   assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Open Budget/);
+});
+
+test('the first-visit artwork is one static decorative vector with light and dark materials', () => {
+  let isDark = false;
+  const { WelcomeIllustration } = loadOverview('WelcomeIllustration.tsx', {
+    'react-native': { View: ({ children, 'aria-hidden': hidden, pointerEvents }) =>
+      createElement('div', { 'aria-hidden': hidden, 'data-pointer-events': pointerEvents }, children) },
+    'react-native-svg': { __esModule: true, default: 'svg', Circle: 'circle', Defs: 'defs',
+      Ellipse: 'ellipse', G: pass, LinearGradient: 'linearGradient', Path: 'path', Rect: 'rect', Stop: 'stop' },
+    '../../lib/theme': { useTheme: () => ({ isDark }) },
+  });
+  const render = () => renderToStaticMarkup(createElement('section', null, createElement(WelcomeIllustration), createElement(WelcomeIllustration)));
+  const light = render();
+  assert.equal((light.match(/aria-hidden="true" data-pointer-events="none"/g) ?? []).length, 2);
+  assert.match(light, /viewBox="0 0 400 340"/);
+  const finishes = [...light.matchAll(/<linearGradient id="([^"]+)"/g)].map(([, id]) => id);
+  assert.equal(new Set(finishes).size, 2);
+  for (const id of finishes) assert.ok(light.includes('fill="url(#' + id + ')"'));
+  assert.doesNotMatch(light, /<image|<animate|aria-label=/);
+  assert.match(light, /stop-color="#FAFFFC"/);
+  isDark = true;
+  assert.match(render(), /stop-color="#DBF8E9"/);
 });
 
 test('the empty activity prompt needs a settled empty page and a usable manual ledger', () => {
