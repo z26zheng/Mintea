@@ -5,6 +5,7 @@ import { useRouter, type ErrorBoundaryProps } from 'expo-router';
 // still leaves a way to reload. It contains no URL or account data.
 export function finishWebStartup() {
   document.getElementById('mintea-opening')?.remove();
+  document.documentElement.removeAttribute('data-mintea-opening-theme');
 }
 
 /** Keep the other tabs and their drafts mounted when just one route fails. */

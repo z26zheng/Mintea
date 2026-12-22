@@ -3,11 +3,12 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { Appearance } from "react-native";
+import { Appearance, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { colorScheme, useColorScheme } from "nativewind";
 
@@ -60,6 +61,20 @@ const dark: ThemeColors = {
 };
 
 const THEME_STORAGE_KEY = "mintea.theme-preference";
+const web = Platform.OS === "web";
+const useAppearanceEffect = web ? useLayoutEffect : useEffect;
+
+function initialPreference(): ThemePreference {
+  if (web) {
+    // AsyncStorage uses this same localStorage key on web. Match the HTML
+    // startup surface before the first React frame, even on a direct link.
+    try {
+      const stored = globalThis.window?.localStorage.getItem(THEME_STORAGE_KEY);
+      if (isThemePreference(stored)) return stored;
+    } catch { /* Use the system theme when storage is blocked. */ }
+  }
+  return "system";
+}
 
 type ThemeContextValue = {
   preference: ThemePreference;
@@ -74,11 +89,12 @@ const ThemeContext = createContext<ThemeContextValue>({
 });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [preference, setPreferenceState] = useState<ThemePreference>("system");
-  const [isReady, setIsReady] = useState(false);
+  const [preference, setPreferenceState] = useState<ThemePreference>(initialPreference);
+  const [isReady, setIsReady] = useState(web);
   const changedBeforeLoad = useRef(false);
 
   useEffect(() => {
+    if (web) return;
     let active = true;
 
     void AsyncStorage.getItem(THEME_STORAGE_KEY)
@@ -97,7 +113,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  useEffect(() => {
+  useAppearanceEffect(() => {
     const apply = () => {
       colorScheme.set(
         resolveThemePreference(preference, Appearance.getColorScheme()),

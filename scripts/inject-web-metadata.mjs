@@ -38,6 +38,24 @@ if (!html.includes('property="og:title"')) {
 // loads. A manual reload preserves the current path and query. Never replay
 // a sign-in callback automatically or echo the address in the page.
 if (!html.includes('id="mintea-opening"')) {
+  // Seed the same color class NativeWind uses, before any route code runs.
+  const theme = `
+    <script id="mintea-startup-theme">
+      (() => {
+        let preference;
+        try { preference = localStorage.getItem('mintea.theme-preference'); } catch {}
+        const dark = preference === 'dark' ||
+          (preference !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        const root = document.documentElement;
+        root.classList.toggle('dark', dark);
+        root.setAttribute('data-mintea-opening-theme', dark ? 'dark' : 'light');
+      })();
+    </script>
+    <style>
+      html[data-mintea-opening-theme="light"] { background: #f5f7f6; color-scheme: light; }
+      html[data-mintea-opening-theme="dark"] { background: #0d1411; color-scheme: dark; }
+    </style>`;
+  html = html.replace('<head>', `<head>${theme}`);
   const opening = `
     <style>
       #mintea-opening {
@@ -51,8 +69,9 @@ if (!html.includes('id="mintea-opening"')) {
         visibility: hidden; animation: mintea-slow-start 0s 8s forwards;
       }
       @keyframes mintea-slow-start { to { visibility: visible; } }
+      html.dark #mintea-opening { background: #0d1411; color: #edfaf3; }
       @media (prefers-color-scheme: dark) {
-        #mintea-opening { background: #0d1411; color: #edfaf3; }
+        html:not([data-mintea-opening-theme]) #mintea-opening { background: #0d1411; color: #edfaf3; }
       }
     </style>
     <noscript><style>#mintea-opening { display: none; }</style></noscript>

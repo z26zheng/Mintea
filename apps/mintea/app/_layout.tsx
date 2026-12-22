@@ -1,8 +1,8 @@
 import "../global.css";
 
-import { useEffect } from "react";
+import { useEffect, useMemo, type PropsWithChildren } from "react";
 import { activateChoiceWithSpace } from "../lib/choiceKeyboard";
-import { Redirect, Stack } from "expo-router";
+import { DarkTheme, DefaultTheme, Redirect, Stack, ThemeProvider as NavigationThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -46,6 +46,23 @@ function makeQueryClient() {
 function ThemedStatusBar() {
   const { isDark } = useTheme();
   return <StatusBar style={isDark ? "light" : "dark"} />;
+}
+
+function WebNavigationTheme({ children }: PropsWithChildren) {
+  const { colors, isDark } = useTheme();
+  // Expo paints its own full-screen background outside the Stack's contentStyle.
+  const theme = useMemo(() => ({
+    ...(isDark ? DarkTheme : DefaultTheme),
+    colors: {
+      background: colors.background,
+      card: colors.surface,
+      text: colors.text,
+      border: colors.border,
+      primary: colors.accent,
+      notification: colors.negative,
+    },
+  }), [colors, isDark]);
+  return <NavigationThemeProvider value={theme}>{children}</NavigationThemeProvider>;
 }
 
 function HomeShortcuts() {
@@ -145,7 +162,7 @@ export default function RootLayout() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       {stack}
     </KeyboardAvoidingView>
-  ) : stack;
+  ) : Platform.OS === "web" ? <WebNavigationTheme>{stack}</WebNavigationTheme> : stack;
 
   return (
     <SafeAreaProvider>

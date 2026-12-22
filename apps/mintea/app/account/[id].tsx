@@ -331,7 +331,16 @@ function AccountDetail({ id }: { id: string }) {
     if (done && focused && !working && take()) dismiss();
   }, [done, focused, working, dismiss, take]);
 
-  if (accounts.isPending || done) return <Loading />;
+  if (done) return <Loading />;
+  if (accounts.isPending) {
+    if (Platform.OS !== 'web') return <Loading />;
+    return (
+      <Screen>
+        <ModalHeader title="Account details" onClose={exit.close} closeDisabled={working} />
+        <Loading label="Loading account details…" />
+      </Screen>
+    );
+  }
   if (!account) {
     return (
       <Screen>

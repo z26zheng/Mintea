@@ -45,9 +45,12 @@ function findElement(node, type) {
 
 const previewNavigation = loadRoute('lib/samplePreviewNavigation.ts', { './sample': sample });
 
-function loadRoot(platform, client, onShortcut = unexpected) {
+function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
   let layout;
   let titleWriters = 0;
+  const navigationThemes = [];
+  const colors = { background: isDark ? '#0D1411' : '#F5F7F6', surface: 'surface', text: 'text',
+    border: 'border', accent: 'accent', negative: 'negative' };
   const Stack = Object.assign(({ screenLayout }) => {
     layout = screenLayout;
     return null;
@@ -57,7 +60,10 @@ function loadRoot(platform, client, onShortcut = unexpected) {
   const ReportingTimeZoneBoundary = client ? ({ children }) => children : unexpected;
   const WebDetailScene = ({ children }) => children;
   const { default: Root } = loadRoute('app/_layout.tsx', {
-    'expo-router': { Stack, Redirect },
+    'expo-router': {
+      Stack, Redirect, DefaultTheme: { dark: false }, DarkTheme: { dark: true },
+      ThemeProvider: ({ value, children }) => { navigationThemes.push(value); return children; },
+    },
     'expo-status-bar': { StatusBar: empty },
     'react-native': { Platform: { OS: platform }, KeyboardAvoidingView: ({ behavior, children }) => {
       assert.equal(platform, 'android');
@@ -78,13 +84,13 @@ function loadRoot(platform, client, onShortcut = unexpected) {
     '../lib/supabase': { supabase: client },
     '../lib/clientNetwork': { watchClientNetwork: empty },
     '../lib/useHomeShortcuts': { useHomeShortcuts: onShortcut },
-    '../lib/theme': { ThemeProvider: pass, ...theme },
+    '../lib/theme': { ThemeProvider: pass, useTheme: () => ({ isDark, colors }) },
   });
   // Render the layout through React so setup hooks run in their normal context.
   renderToStaticMarkup(createElement(Root));
   assert.equal(titleWriters, platform === 'web' ? 1 : 0, platform);
   assert.equal(typeof layout, 'function');
-  return { layout, Redirect, AccountAccessScene, ReportingTimeZoneBoundary, WebDetailScene };
+  return { layout, Redirect, AccountAccessScene, ReportingTimeZoneBoundary, WebDetailScene, navigationThemes };
 }
 
 test('a second Family link on an existing route starts a new review without exposing tokens in keys', () => {
@@ -142,6 +148,14 @@ test('without a Supabase client, only welcome, guides and preview can mount on w
       assert.equal(redirect.props.href, '/');
     }
   }
+});
+
+test('the web Stack background follows the active Mintea theme before a detail route paints', () => {
+  assert.deepEqual(loadRoot('web', {}, unexpected, true).navigationThemes, [{ dark: true, colors: {
+    background: '#0D1411', card: 'surface', text: 'text', border: 'border', primary: 'accent', notification: 'negative',
+  } }]);
+  assert.equal(loadRoot('web', {}).navigationThemes[0].colors.background, '#F5F7F6');
+  assert.deepEqual(loadRoot('ios', {}, empty).navigationThemes, []);
 });
 
 test('configured preview keeps the existing platform-specific account access behavior', () => {

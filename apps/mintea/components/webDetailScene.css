@@ -4,6 +4,12 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: #f5f7f6;
+  outline-offset: -3px;
+}
+
+.dark .mintea-detail-scene {
+  background: #0d1411;
 }
 
 .mintea-detail-loading {
@@ -13,12 +19,10 @@
 .mintea-detail-loading:only-child {
   display: grid;
   flex: 1;
-  place-items: center;
-}
-
-.mintea-detail-loading:only-child:not(:empty) {
+  place-items: safe center;
+  min-height: 0;
+  overflow: auto;
   padding: 24px;
-  background: #f5f7f6;
   color: #495851;
 }
 
@@ -30,19 +34,19 @@
   border: 1px solid #d6e5de;
   border-radius: 16px;
   background: #fff;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.45;
   text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .mintea-detail-loading span:first-child {
   color: #093e30;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 650;
 }
 
-.dark .mintea-detail-loading:only-child:not(:empty) {
-  background: #0d1411;
+.dark .mintea-detail-loading {
   color: #c6d0cb;
 }
 
