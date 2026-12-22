@@ -8,8 +8,26 @@ plugins {
 group = 'expo.modules.receipttext'
 version = new groovy.json.JsonSlurper().parse(file('../package.json')).version
 
-def receiptOcrVersion = '4.9.0'
-def receiptOcrDependency = "cz.adaptech.tesseract4android:tesseract4android:${receiptOcrVersion}"
+def receiptOcrVersion = '4.9.0-mintea.1'
+def receiptOcrGroup = 'app.mintea.thirdparty'
+def receiptOcrName = 'tesseract4android'
+def receiptOcrDependency = "${receiptOcrGroup}:${receiptOcrName}:${receiptOcrVersion}"
+def receiptOcrRepository = layout.projectDirectory.dir('vendor/maven')
+def receiptOcrAar = receiptOcrRepository.file(
+  "${receiptOcrGroup.replace('.', '/')}/${receiptOcrName}/${receiptOcrVersion}/${receiptOcrName}-${receiptOcrVersion}.aar",
+)
+
+// The consuming app resolves this AAR on its own runtime classpath.
+rootProject.allprojects {
+  repositories {
+    exclusiveContent {
+      forRepository {
+        maven { url = uri(receiptOcrRepository.asFile) }
+      }
+      filter { includeVersion(receiptOcrGroup, receiptOcrName, receiptOcrVersion) }
+    }
+  }
+}
 
 android {
   namespace 'expo.modules.receipttext'
@@ -23,31 +41,21 @@ android {
   }
 }
 
-configurations {
-  receiptOcrArtifact {
-    canBeConsumed = false
-    transitive = false
-  }
-}
-
 dependencies {
-  // Expo's Android template already defines JitPack.
   implementation(receiptOcrDependency) {
     version { strictly receiptOcrVersion }
     transitive = false
   }
-  receiptOcrArtifact "${receiptOcrDependency}@aar"
   androidTestImplementation 'androidx.test:runner:1.7.0'
 }
 
 def receiptOcrModel = layout.projectDirectory.file('src/main/assets/mintea-receipt-ocr/eng.traineddata')
-def receiptOcrAar = configurations.named('receiptOcrArtifact').map { it.singleFile }
 def verifyReceiptOcr = tasks.register('verifyReceiptOcr') {
   inputs.files(receiptOcrAar, receiptOcrModel)
   doLast {
     // Pin the native code and model used in every Android build. See docs/ANDROID_RECEIPTS.md.
     def expectedHashes = [
-      (receiptOcrAar.get()): 'bce5d6413a1a5ae3d7240033fbbc851ba3217d0a08d9769400e17a077f42cb2a',
+      (receiptOcrAar.asFile): '1221e2a1510a76855f7cf586b3c5afcd6c59b8c85fc4b37bf1f9383ce032b760',
       (receiptOcrModel.asFile): '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2',
     ]
     expectedHashes.each { artifact, expected ->

@@ -1,0 +1,130 @@
+Mintea changes to Tesseract4Android 4.9.0
+Disable the optional PNG codec and loader, and pin the build inputs.
+
+--- a/build.gradle
++++ b/build.gradle
+@@ -19 +18,0 @@
+-        mavenLocal()
+@@ -22 +20,0 @@
+-        maven { url 'https://jitpack.io' }
+--- a/gradle/wrapper/gradle-wrapper.properties
++++ b/gradle/wrapper/gradle-wrapper.properties
+@@ -6,0 +7 @@
++distributionSha256Sum=89d4e70e4e84e2d2dfbb63e4daa53e21b25017cc70c37e4eea31ee51fb15098a
+--- a/tesseract4android/build.gradle
++++ b/tesseract4android/build.gradle
+@@ -20 +20 @@
+-				//targets "jpeg", "pngx", "leptonica", "tesseract"
++				//targets "jpeg", "leptonica", "tesseract"
+@@ -24 +24,3 @@
+-				arguments "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
++				arguments "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
++						"-DCMAKE_JOB_POOLS=receipt_ocr=3",
++						"-DCMAKE_JOB_POOL_COMPILE=receipt_ocr", "-DCMAKE_JOB_POOL_LINK=receipt_ocr"
+--- a/tesseract4android/src/main/cpp/CMakeLists.txt
++++ b/tesseract4android/src/main/cpp/CMakeLists.txt
+@@ -29,0 +30,3 @@
++# Keep source paths independent of the checkout location.
++add_compile_options("-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=tesseract4android/cpp")
++
+@@ -32 +34,0 @@
+-add_subdirectory(libpng)
+--- a/tesseract4android/src/main/cpp/leptonica/CMakeLists.txt
++++ b/tesseract4android/src/main/cpp/leptonica/CMakeLists.txt
+@@ -31 +30,0 @@
+-set(PNG_PATH "../libpng/src/")
+@@ -69 +67,0 @@
+-include_directories(${PNG_PATH})
+@@ -74 +72 @@
+-add_definitions(-DHAVE_LIBPNG=1)
++add_definitions(-DHAVE_LIBPNG=0)
+@@ -94 +91,0 @@
+-        pngx
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/AdaptiveMap.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/AdaptiveMap.java
+@@ -29 +28,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Binarize.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Binarize.java
+@@ -31 +30,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Box.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Box.java
+@@ -34 +33,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Boxa.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Boxa.java
+@@ -34 +33,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Clip.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Clip.java
+@@ -25 +24,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Convert.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Convert.java
+@@ -28 +27,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Edge.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Edge.java
+@@ -33 +32,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Enhance.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Enhance.java
+@@ -29 +28,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/GrayQuant.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/GrayQuant.java
+@@ -23 +22,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/JpegIO.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/JpegIO.java
+@@ -37 +36,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/MorphApp.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/MorphApp.java
+@@ -33 +32,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Pix.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Pix.java
+@@ -39 +38,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Pixa.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Pixa.java
+@@ -39 +38,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/ReadFile.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/ReadFile.java
+@@ -34 +33,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Rotate.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Rotate.java
+@@ -29 +28,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Scale.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Scale.java
+@@ -28 +27,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/Skew.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/Skew.java
+@@ -29 +28,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/leptonica/android/WriteFile.java
++++ b/tesseract4android/src/main/java/com/googlecode/leptonica/android/WriteFile.java
+@@ -31 +30,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/tesseract/android/PageIterator.java
++++ b/tesseract4android/src/main/java/com/googlecode/tesseract/android/PageIterator.java
+@@ -27 +26,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/tesseract/android/ResultIterator.java
++++ b/tesseract4android/src/main/java/com/googlecode/tesseract/android/ResultIterator.java
+@@ -38 +37,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/tesseract/android/TessBaseAPI.java
++++ b/tesseract4android/src/main/java/com/googlecode/tesseract/android/TessBaseAPI.java
+@@ -59 +58,0 @@
+-		System.loadLibrary("pngx");
+--- a/tesseract4android/src/main/java/com/googlecode/tesseract/android/TessPdfRenderer.java
++++ b/tesseract4android/src/main/java/com/googlecode/tesseract/android/TessPdfRenderer.java
+@@ -32 +31,0 @@
+-		System.loadLibrary("pngx");

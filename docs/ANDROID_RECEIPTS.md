@@ -16,13 +16,12 @@ Apple Vision. The web app supports manually entered and pasted prices.
 ## Engine and artifacts
 
 Android uses [Tesseract4Android 4.9.0][wrapper], built from commit
-`15c534717b1cb58261b58d4e4c1200c7f81f668c`. The [pinned AAR][aar] uses the
-standard, single-threaded variant of Tesseract 5.5.1 with Leptonica 1.85.0,
-IJG libjpeg v9f and libpng 1.6.48. Expo's existing JitPack repository supplies
-the AAR at build time. The AAR manifest contains only its minimum SDK. Mintea
-decodes bounded image bytes using Android before passing pixels to Tesseract.
-Its JNI calls use the bitmap, text recognition and line bounds APIs. The
-wrapper bundles libpng 1.6.48, which predates [upstream security fixes][libpng].
+`15c534717b1cb58261b58d4e4c1200c7f81f668c`. Mintea bundles a rebuild of the
+standard, single-threaded variant of Tesseract 5.5.1 with Leptonica 1.85.0 and
+IJG libjpeg v9f. The native build disables Leptonica's PNG codec and removes
+the wrapper's PNG library loader. Android decodes JPEG and PNG files as
+bitmaps. Tesseract receives the pixels and returns text and line bounds.
+The AAR comes from a version-scoped Maven repository inside the receipt module.
 
 The [official English tessdata_fast 4.1.0 model][model] comes from commit
 `65727574dfcd264acbb0c3e07860e4e9e9b22185`. Mintea bundles it unchanged and
@@ -40,8 +39,33 @@ changing the model. The packaged notices are in
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `tesseract4android-4.9.0.aar` | `bce5d6413a1a5ae3d7240033fbbc851ba3217d0a08d9769400e17a077f42cb2a` |
+| `tesseract4android-4.9.0-mintea.1.aar` | `1221e2a1510a76855f7cf586b3c5afcd6c59b8c85fc4b37bf1f9383ce032b760` |
 | `eng.traineddata` | `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2` |
+
+### Rebuild the Android AAR
+
+Use Python 3.12+, JDK 21, Android SDK 35, NDK 27.2.12479018, and CMake 3.22.1.
+The [build recipe](../scripts/release/build-receipt-ocr.py) checks the [official
+source archive][source] against its pinned SHA-256 before it extracts the
+source. It applies the [Mintea patch](../scripts/release/receipt-ocr-no-png.patch),
+builds the standard variant with the pinned upstream Gradle wrapper, and
+prints the output AAR checksum. The native build uses up to three compile or
+link jobs at a time.
+
+```sh
+scratch=$(mktemp -d)
+curl --fail --location \
+  https://codeload.github.com/adaptech-cz/Tesseract4Android/tar.gz/15c534717b1cb58261b58d4e4c1200c7f81f668c \
+  --output "$scratch/tesseract4android.tar.gz"
+python3 scripts/release/build-receipt-ocr.py \
+  "$scratch/tesseract4android.tar.gz" "$scratch/tesseract4android-4.9.0-mintea.1.aar"
+python3 scripts/check-android-receipts.py "$scratch/tesseract4android-4.9.0-mintea.1.aar"
+```
+
+The AAR check covers all four Android ABIs, the permission-free manifest,
+the Java wrapper's library loader, and ELF compatibility and dependencies.
+Keep the source pin, patch, local Maven version, binary checksum, and notices
+in sync when changing the dependency.
 
 ## Privacy and Play Data safety
 
@@ -94,17 +118,16 @@ parser tests cover explicit reading, review, cancellation and parsing. See the
 for local SDK setup and host compiler flags.
 
 Run `python3 scripts/check-android-receipts.py <path-to-apk-or-aab>` on the
-actual distribution file. This checks for the model, license notices, native
-libraries and 16 KB ELF segment alignment. Use Android's `zipalign -c -P 16 4`
-for APK ZIP alignment and verify APK/AAB signatures and app-wide permissions
-separately. On a device, check the receipt UI end to end, including denying
+actual distribution file. This checks the model, license notices, native
+libraries, absence of OCR PNG dependencies, and 16 KB ELF segment alignment.
+Use Android's `zipalign -c -P 16 4` for APK ZIP alignment and verify APK/AAB
+signatures and app-wide permissions separately. On a device, check the receipt UI end to end, including denying
 camera permission, picking a picture, scanning while offline, returning from
 review, replacing the file, reviewing a split and saving a receipt.
 
 [wrapper]: https://github.com/adaptech-cz/Tesseract4Android/tree/15c534717b1cb58261b58d4e4c1200c7f81f668c
-[aar]: https://jitpack.io/cz/adaptech/tesseract4android/tesseract4android/4.9.0/tesseract4android-4.9.0.aar
 [model]: https://github.com/tesseract-ocr/tessdata_fast/tree/65727574dfcd264acbb0c3e07860e4e9e9b22185
-[libpng]: https://github.com/pnggroup/libpng/blob/v1.6.59/CHANGES
+[source]: https://codeload.github.com/adaptech-cz/Tesseract4Android/tar.gz/15c534717b1cb58261b58d4e4c1200c7f81f668c
 [mlkit]: https://developers.google.com/ml-kit/vision/text-recognition/v2/android
 [mlkit-privacy]: https://developers.google.com/ml-kit/android-data-disclosure
 [picker]: https://developer.android.com/training/data-storage/shared/photopicker
