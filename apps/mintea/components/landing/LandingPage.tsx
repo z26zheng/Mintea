@@ -50,7 +50,7 @@ function SampleBalance({ size, scale }: { size: number; scale: number }) {
   );
 }
 
-export function LandingPage(_props: { isAuthenticated?: boolean }) {
+export function LandingPage({ configured = true }: { configured?: boolean; isAuthenticated?: boolean }) {
   const router = useRouter();
   const { width, height, fontScale } = useWindowDimensions();
   const { top, bottom, left, right } = useSafeAreaInsets();
@@ -85,10 +85,13 @@ export function LandingPage(_props: { isAuthenticated?: boolean }) {
     <View className="gap-2.5">
       <Button label="Explore a sample household" onPress={() => router.push('/preview')} />
       <Text className="text-center text-sm leading-5 text-ink-600 dark:text-ink-300">
-        Try Mintea with fictional data. No sign-in needed.
+        {configured ? 'Try Mintea with fictional data. No sign-in needed.'
+          : 'This demo uses fictional data. Changes reset when you exit. Personal accounts are unavailable here.'}
       </Text>
-      <Button label="Create a free account" variant="secondary"
-        onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } })} />
+      {configured ? (
+        <Button label="Create a free account" variant="secondary"
+          onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } })} />
+      ) : null}
       <View className="flex-row flex-wrap justify-center gap-x-3">
         <AuthTextButton label="Help" onPress={() => router.push('/help')} />
         <AuthTextButton label="Privacy and data" onPress={() => router.push('/privacy')} />
@@ -104,7 +107,9 @@ export function LandingPage(_props: { isAuthenticated?: boolean }) {
           style={chartFirst ? { minHeight: Math.min(availableHeight, 930), justifyContent: 'space-between' } : undefined}>
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <MinteaLockup compact />
-            <AuthTextButton label="Sign in" onPress={() => router.push('/(auth)/sign-in')} />
+            {configured ? <AuthTextButton label="Sign in" onPress={() => router.push('/(auth)/sign-in')} /> : (
+              <Text className="text-sm font-medium text-mint-800 dark:text-mint-300">Interactive demo</Text>
+            )}
           </View>
           {sideBySide ? (
             <View className="flex-row items-center gap-7">

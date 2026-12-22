@@ -205,6 +205,19 @@ test('native welcome puts a disclosed sample before account creation and reflows
   assert.equal(landscape.classes.includes('flex-row items-center gap-7'), true);
 });
 
+test('offline releases keep the native chart and sample without personal account actions', () => {
+  for (const platform of ['ios', 'android']) {
+    const demo = view('components/landing/LandingPage.tsx', { configured: false, platform });
+    const welcome = demo.render();
+    assert.match(welcome, /Interactive demo.*Sample net worth.*fictional data.*Personal accounts are unavailable/s);
+    assert.doesNotMatch(welcome, /Sign in|Create a free account/);
+    demo.actions.get('Explore a sample household').onPress();
+    demo.actions.get('Help').onPress();
+    demo.actions.get('Privacy and data').onPress();
+    assert.deepEqual(demo.calls, [['push', '/preview'], ['push', '/help'], ['push', '/privacy']]);
+  }
+});
+
 test('the shared landing plot uses actual balances at both ends of each sample range', () => {
   const history = sample.sampleHistory();
   for (const start of ['2025-06-20', '2026-01-20', '2026-05-20']) {

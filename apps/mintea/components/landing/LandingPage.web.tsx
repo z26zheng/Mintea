@@ -82,6 +82,12 @@ const questions = [
   ['Can I take my data with me?', 'Yes. Export accounts and transactions as CSV files. The export includes the records you have access to, with a separate ledger amount to keep transaction splits from counting twice.'],
 ] as const;
 
+const demoQuestions = [
+  ['What can I try?', 'Explore a fictional household. Categorize a purchase, adjust a budget, mark bills paid and compare dates for a savings goal.'],
+  ['Will my changes be saved?', 'Your changes stay in the demo. Select Reset to start over or Exit demo to leave without saving them.'],
+  ['Can I use my own data?', 'This preview only uses sample data. Personal accounts, bank connections and imports are unavailable here.'],
+] as const;
+
 function ClosingScene({ primary, label }: { primary: string; label: string }) {
   const section = useRef<HTMLElement>(null);
   const getProgress = useCallback(() => {
@@ -103,7 +109,7 @@ function ClosingScene({ primary, label }: { primary: string; label: string }) {
   );
 }
 
-export function LandingPage({ isAuthenticated = false }: { isAuthenticated?: boolean }) {
+export function LandingPage({ configured = true, isAuthenticated = false }: { configured?: boolean; isAuthenticated?: boolean }) {
   // On a direct visit the SPA resolves the session before mounting the
   // landing sections. The browser's initial fragment jump may already have run.
   useEffect(() => {
@@ -113,8 +119,9 @@ export function LandingPage({ isAuthenticated = false }: { isAuthenticated?: boo
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ behavior: 'instant', block: 'start' });
   }, []);
-  const primary = isAuthenticated ? '/dashboard' : '/sign-in?mode=sign-up';
-  const label = isAuthenticated ? 'Open app' : 'Start free';
+  const signedIn = configured && isAuthenticated;
+  const primary = !configured ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
+  const label = !configured ? 'Open demo' : signedIn ? 'Open app' : 'Start free';
   return (
     <div className="mintea-landing">
       <a className="mt-skip" href="#main-content">Skip to content</a>
@@ -126,7 +133,9 @@ export function LandingPage({ isAuthenticated = false }: { isAuthenticated?: boo
           <a href="#questions">FAQ</a>
         </nav>
         <div className="mt-account">
-          <a className="mt-plain" href={isAuthenticated ? '/preview' : '/sign-in'}>{isAuthenticated ? 'Try demo' : 'Sign in'}</a>
+          {configured ? (
+            <a className="mt-plain" href={signedIn ? '/preview' : '/sign-in'}>{signedIn ? 'Try demo' : 'Sign in'}</a>
+          ) : <a className="mt-plain" href="/help">Help</a>}
           <a className="mt-pill" href={primary}>{label}<Arrow /></a>
         </div>
       </header>
@@ -134,13 +143,15 @@ export function LandingPage({ isAuthenticated = false }: { isAuthenticated?: boo
         <section className="mt-shell mt-hero" aria-labelledby="headline">
           <div className="mt-intro">
             <h1 id="headline">Your money,<br /><em>in focus.</em></h1>
-            <p>See what you own, what you owe, and what’s left to spend. Track it all for free with Mintea.</p>
+            <p>{configured
+              ? 'See what you own, what you owe, and what’s left to spend. Track it all for free with Mintea.'
+              : 'See what’s left to spend, plan for bills, and save for a trip. This preview uses a fictional household.'}</p>
             <div className="mt-actions">
-              <a className="mt-pill mt-green" href={isAuthenticated ? primary : '/preview'}>
-                {isAuthenticated ? 'Open app' : 'Try the demo'}<Arrow />
+              <a className="mt-pill mt-green" href={signedIn ? primary : '/preview'}>
+                {signedIn ? 'Open app' : 'Try the demo'}<Arrow />
               </a>
-              <a className="mt-plain" href={isAuthenticated ? '/preview' : primary}>
-                {isAuthenticated ? 'Try the demo' : 'Start free'}<Arrow />
+              <a className="mt-plain" href={!configured ? '#how' : signedIn ? '/preview' : primary}>
+                {!configured ? 'Take a tour' : signedIn ? 'Try the demo' : 'Start free'}<Arrow />
               </a>
             </div>
           </div>
@@ -151,7 +162,7 @@ export function LandingPage({ isAuthenticated = false }: { isAuthenticated?: boo
         <section className="mt-shell mt-faq" id="questions" tabIndex={-1} aria-labelledby="faq-title">
           <h2 id="faq-title">Common questions.</h2>
           <div>
-            {questions.map(([title, answer]) => (
+            {(configured ? questions : demoQuestions).map(([title, answer]) => (
               <details key={title}>
                 <summary>{title}<span aria-hidden="true" /></summary>
                 <p>{answer}</p>
@@ -167,7 +178,7 @@ export function LandingPage({ isAuthenticated = false }: { isAuthenticated?: boo
           <a href="/preview">Demo</a>
           <a href="/help">Help</a>
           <a href="/privacy">Privacy</a>
-          <a href={isAuthenticated ? '/dashboard' : '/sign-in'}>{isAuthenticated ? 'Overview' : 'Sign in'}</a>
+          {configured ? <a href={signedIn ? '/dashboard' : '/sign-in'}>{signedIn ? 'Overview' : 'Sign in'}</a> : null}
         </nav>
       </footer>
     </div>

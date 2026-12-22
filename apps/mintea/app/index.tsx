@@ -14,7 +14,11 @@ import { LandingPage } from '../components/landing/LandingPage';
  * conditionally — when Supabase isn't configured there is no provider above us.
  */
 export default function Index() {
-  if (!isSupabaseConfigured) return <SetupScreen />;
+  if (!isSupabaseConfigured) {
+    // Production previews should show the product without offering unavailable
+    // sign-in routes. Keep setup instructions local to the developer build.
+    return __DEV__ ? <SetupScreen /> : <LandingPage configured={false} />;
+  }
   return <AuthGate />;
 }
 

@@ -9,6 +9,7 @@ import ts from 'typescript';
 import { createAccountFormReceipt } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
+import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
@@ -287,6 +288,39 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   focusedRoute();
   assert.deepEqual(navigation, ['/(auth)/sign-in', '/(tabs)/budget']);
   assert.equal(authTask.peek(), null);
+});
+
+test('release previews show the entire welcome page without offering unavailable account actions', () => {
+  const { LandingPage } = loadRoute('components/landing/LandingPage.web.tsx', {
+    '../../landing.css': {}, '../BrandMark': { MinteaMark: empty },
+    './sampleGraph': graph, '../../lib/sample': sample,
+    '@mintea/core': { ...money, ...dates },
+    './MoneyStories.web': { Arrow: empty, MoneyStories: () => 'interactive examples' },
+    './HowItWorks.web': { HowItWorks: () => 'tour' },
+    './FinalTeaScene.web': { FinalTeaScene: () => 'closing scene' },
+  });
+  const { default: Home } = loadRoute('app/index.tsx', {
+    'expo-router': { Redirect: unexpected, useFocusEffect: unexpected },
+    'react-native': { Platform: { OS: 'web' } },
+    '../lib/supabase': { isSupabaseConfigured: false },
+    '../lib/auth': { useAuth: unexpected }, '../components/ui': { Loading: unexpected },
+    '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
+    '../components/SetupScreen': { SetupScreen: unexpected },
+    '../components/landing/LandingPage': { LandingPage },
+  });
+  const offline = renderToStaticMarkup(createElement(Home));
+  assert.match(offline, /fictional household/);
+  assert.match(offline, /\$76,502\.68.*interactive examples.*tour.*closing scene/s);
+  assert.match(offline, /href="\/preview">Try the demo/);
+  assert.match(offline, /href="#how">Take a tour/);
+  assert.match(offline, /Personal accounts, bank connections and imports are unavailable/);
+  assert.doesNotMatch(offline, /sign-in|dashboard|Start free|Developer setup|Supabase/);
+  const configured = renderToStaticMarkup(createElement(LandingPage));
+  assert.match(configured, /href="\/sign-in">Sign in/);
+  assert.match(configured, /href="\/sign-in\?mode=sign-up">Start free/);
+  const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
+  assert.match(signedIn, /href="\/dashboard">Open app/);
+  assert.doesNotMatch(signedIn, /href="\/sign-in/);
 });
 
 test('welcome opens the sample and its exit dismisses back to welcome without auth', () => {
