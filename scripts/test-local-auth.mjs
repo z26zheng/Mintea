@@ -117,6 +117,7 @@ function mountProvider({ client, storage, storageKey, href, makeSdk, env, webFet
     './supabase': supabase,
     './authSession': authSession,
     './authFlow': authFlow,
+    './webSignInRecovery': loadModule(compileLib('webSignInRecovery.ts'), {}, browser, env),
     './assuranceState': assurance,
     './nativeAuth': nativeAuth,
     './homeShortcuts': {},
