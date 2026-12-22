@@ -251,6 +251,23 @@ test('a failed profile refresh preserves CSV mapping and blocks actions until re
   assert.equal(view.requests[0].input.rows[0].date, '2026-03-04');
 });
 
+test('the statement uses the household year and explains how to correct a rejected short date', async () => {
+  const view = workflow([account], [
+    'Date,Description,Account,Amount,Currency',
+    '12/31/26,Current statement,Travel card,-54.05,USD',
+    '01/15/27,Future short year,Travel card,-19.80,USD',
+  ].join('\n'));
+  await view.show().button('Choose CSV file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  const screen = view.show();
+  assert.deepEqual(screen.preview.rows.map(({ date }) => date), ['2026-12-31']);
+  assert.match(screen.preview.skipped[0].reason, /four-digit year/);
+  assert.equal(screen.button('Preview import').disabled, false);
+  screen.button('Preview import').onPress();
+  assert.deepEqual(view.requests[0].input.rows.map(({ date }) => date), ['2026-12-31']);
+});
+
 test('CSV offers only available two-decimal ledgers, including linked accounts', () => {
   const bank = { ...account, id: 'linked', is_manual: false, plaid_item_id: 'institution' };
   const unusable = [{ ...account, id: 'hidden', is_hidden: true }, { ...bank, id: 'yen', currency: 'JPY' },

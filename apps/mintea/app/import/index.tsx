@@ -149,8 +149,9 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const needsSign = columns.amount !== undefined && !fromMintea &&
     (!selectedAmountSign || (selectedAmountSign === 'direction-column' && columns.direction === undefined));
   const destinationIdentity = selected ? csvImportDestinationIdentity(selected) : undefined;
+  const reportingYear = Number(today.slice(0, 4));
   const reviewKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, selected?.name, resolvedSourceValue, confirmedSingleAccount,
-    columns, dateOrder, selectedAmountSign, amountFormat]);
+    columns, dateOrder, selectedAmountSign, amountFormat, reportingYear]);
   const activeReview = review?.key === reviewKey ? review : null;
   const plan = activeReview?.plan ?? null;
   const approvedRows = useMemo(() => {
@@ -163,8 +164,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     lines: source.lines,
     requireSourceAccount: true, sourceAccountValue: resolvedSourceValue,
     dateOrder: dateOrder ?? undefined, amountSign: selectedAmountSign, amountFormat: amountFormat ?? undefined,
-    currency,
-  }) : null, [columnError, columns, currency, dateOrder, selectedAmountSign, amountFormat, source, sourceConfirmed, resolvedSourceValue]);
+    currency, reportingYear,
+  }) : null, [columnError, columns, currency, dateOrder, selectedAmountSign, amountFormat, reportingYear, source, sourceConfirmed, resolvedSourceValue]);
   const limitExceeded = (parsed?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
   const formatConfirmed = parsed && !parsed.dateOrderAssumed && !parsed.amountFormatAssumed && !needsSign;
   const categoryLabels = parsed?.sourceReview?.categoryByLine;

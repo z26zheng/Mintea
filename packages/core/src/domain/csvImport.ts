@@ -274,12 +274,12 @@ export function detectColumns(header: string[]): ColumnMapping {
   return mapping;
 }
 
-export function parseTransactionCsvFile(text: string) {
+function parseCsvWithDelimiter(text: string, matchesHeader?: (fields: string[]) => boolean) {
   const header = /^(?:[^\S\r\n]*(?:\r\n?|\n))*([^\r\n]*)/.exec(stripBom(text))?.[1] ?? '';
   const candidates = [',', ';', '\t'].flatMap((delimiter) => {
     try {
       const fields = parseCsvFile(header, delimiter).grid[0] ?? [];
-      return fields.length > 1 ? [{ delimiter, mapped: importColumnProblem(detectColumns(fields), fields) === null }] : [];
+      return fields.length > 1 ? [{ delimiter, mapped: matchesHeader?.(fields) }] : [];
     } catch {
       return [];
     }
@@ -288,6 +288,14 @@ export function parseTransactionCsvFile(text: string) {
   const delimiter = mapped.length === 1 ? mapped[0]!.delimiter
     : candidates.length === 1 ? candidates[0]!.delimiter : ',';
   return { ...parseCsvFile(text, delimiter), delimiter };
+}
+
+export function parseDelimitedCsvFile(text: string) {
+  return parseCsvWithDelimiter(text);
+}
+
+export function parseTransactionCsvFile(text: string) {
+  return parseCsvWithDelimiter(text, (fields) => importColumnProblem(detectColumns(fields), fields) === null);
 }
 
 export type CsvSourceAccount = {
@@ -428,18 +436,22 @@ export function parseCsvAmount(raw: string, format: CsvAmountFormat = 'decimal-p
   if (trailingSign) text = text.slice(0, -1).trim();
   const negative = parenthesized || leadingSign === '-' || trailingSign === '-';
 
-  // Validate the thousands groups before removing commas so a decimal-comma
-  // value such as 12,50 cannot silently become 1,250 units of the currency.
+  // Require a nonzero first thousands group. In particular, 0,250 must
+  // never be interpreted as 250 units of the currency.
   text = text.replace(/^[$£€¥]\s*|\s*[$£€¥]$/, '');
   const decimalComma = format === 'decimal-comma';
   const parts = text.match(decimalComma
-    ? /^(\d+|\d{1,3}(?:\.\d{3})+)?(?:,(\d{1,2}))?$/
-    : /^(\d+|\d{1,3}(?:,\d{3})+)?(?:\.(\d{1,2}))?$/);
+    ? /^(\d+|[1-9]\d{0,2}(?:\.\d{3})+)?(?:,(\d{1,2}))?$/
+    : /^(\d+|[1-9]\d{0,2}(?:,\d{3})+)?(?:\.(\d{1,2}))?$/);
   if (!parts || !(parts[1] || parts[2])) return null;
   const units = BigInt((parts[1] ?? '0').replaceAll(decimalComma ? '.' : ',', ''));
   const cents = Number(units * 100n + BigInt((parts[2] ?? '').padEnd(2, '0')));
   if (!Number.isSafeInteger(cents)) return null;
   return negative ? -cents : cents;
+}
+
+function isCsvZero(value: string) {
+  return parseCsvAmount(value, 'decimal-point') === 0 || parseCsvAmount(value, 'decimal-comma') === 0;
 }
 
 export type DateOrder = 'iso' | 'mdy' | 'dmy';
@@ -466,10 +478,14 @@ export function detectCsvAmountFormat(samples: string[]): CsvAmountFormat | null
   let comma = false;
   let uncertainGrouping = false;
   for (const sample of samples) {
+    const pointCents = parseCsvAmount(sample, 'decimal-point');
+    const commaCents = parseCsvAmount(sample, 'decimal-comma');
+    // An unused debit or credit field can carry a zero in an unrelated format.
+    if (pointCents === 0 || commaCents === 0) continue;
     const magnitude = sample.replace(/[()$£€¥+−-]/g, '').trim();
-    if (/\.\d{1,2}$/.test(magnitude) && parseCsvAmount(sample, 'decimal-point') !== null) point = true;
-    else if (/,\d{1,2}$/.test(magnitude) && parseCsvAmount(sample, 'decimal-comma') !== null) comma = true;
-    else if (parseCsvAmount(sample, 'decimal-point') !== parseCsvAmount(sample, 'decimal-comma')) uncertainGrouping = true;
+    if (/\.\d{1,2}$/.test(magnitude) && pointCents !== null) point = true;
+    else if (/,\d{1,2}$/.test(magnitude) && commaCents !== null) comma = true;
+    else if (pointCents !== commaCents) uncertainGrouping = true;
   }
   if (point && comma) return null;
   if (point) return 'decimal-point';
@@ -521,9 +537,17 @@ function pad(value: number): string {
   return String(value).padStart(2, '0');
 }
 
+const csvDatePattern = /^(\d{1,2}|\d{4})([/\-.])(\d{1,2})\2(\d{1,2}|\d{4})$/;
+
+function shortYearNeedsCorrection(raw: string, reportingYear: number | undefined) {
+  if (reportingYear === undefined) return false;
+  const [, first, , , last] = csvDatePattern.exec(raw.trim()) ?? [];
+  return first?.length !== 4 && last?.length === 2 && 2000 + Number(last) > reportingYear;
+}
+
 /** An ISO date, or null if the text is not a date in the given order. */
 export function parseCsvDate(raw: string, order: DateOrder): string | null {
-  const match = raw.trim().match(/^(\d{1,2}|\d{4})([/\-.])(\d{1,2})\2(\d{1,2}|\d{4})$/);
+  const match = csvDatePattern.exec(raw.trim());
   if (!match) return null;
 
   const [, a, , b, c] = match as unknown as [string, string, string, string, string];
@@ -542,7 +566,7 @@ export function parseCsvDate(raw: string, order: DateOrder): string | null {
     year = Number(c);
     month = order === 'mdy' ? Number(a) : Number(b);
     day = order === 'mdy' ? Number(b) : Number(a);
-    // Two-digit years: banks do not export 19xx statements.
+    // Import callers with a reporting year screen out future expansions.
     if (year < 100) year += 2000;
   }
 
@@ -695,7 +719,7 @@ export function buildImportRows(
   mapping: ColumnMapping,
   options: {
     dateOrder?: DateOrder; hasHeader?: boolean; currency?: string; amountSign?: AmountSign; amountFormat?: CsvAmountFormat;
-    lines?: number[]; sourceAccountValue?: string; requireSourceAccount?: boolean;
+    lines?: number[]; sourceAccountValue?: string; requireSourceAccount?: boolean; reportingYear?: number;
   } = {},
 ): ParseResult {
   const hasHeader = options.hasHeader ?? true;
@@ -764,13 +788,12 @@ export function buildImportRows(
   const destinationCurrency = options.currency?.trim().toUpperCase();
   const read = (cells: readonly string[], column: number | undefined) =>
     column === undefined ? '' : (cells[column] ?? '').trim();
-  function currencyProblem(cells: readonly string[], format?: CsvAmountFormat) {
+  function currencyProblem(cells: readonly string[]) {
     const currency = read(cells, mapping.currency).toUpperCase();
     if (currency && !currencyCodes.has(currency)) return `Unknown row currency (${currency})`;
     const activeColumns = amountColumns.flatMap(({ column, labels, symbols }) => {
       const value = read(cells, column);
-      if (!value || (format ? parseCsvAmount(value, format) === 0
-        : parseCsvAmount(value, 'decimal-point') === 0 || parseCsvAmount(value, 'decimal-comma') === 0)) return [];
+      if (!value || isCsvZero(value)) return [];
       return [{ labels, symbols: [...symbols, ...currencySymbols(value)] }];
     });
     const usedCurrencies = [...new Set(activeColumns.flatMap(({ labels }) => labels))];
@@ -793,10 +816,12 @@ export function buildImportRows(
 
   function readAmount(cells: readonly string[], format: CsvAmountFormat): number | null {
     if (mapping.amount !== undefined) return parseCsvAmount(read(cells, mapping.amount), format);
-    const debit = read(cells, mapping.debit);
-    const credit = read(cells, mapping.credit);
-    const debitCents = debit ? parseCsvAmount(debit, format) : 0;
-    const creditCents = credit ? parseCsvAmount(credit, format) : 0;
+    const readColumn = (column: number | undefined) => {
+      const value = read(cells, column);
+      return value ? parseCsvAmount(value, format) ?? (isCsvZero(value) ? 0 : null) : 0;
+    };
+    const debitCents = readColumn(mapping.debit);
+    const creditCents = readColumn(mapping.credit);
     if (debitCents === null || creditCents === null || (debitCents !== 0 && creditCents !== 0)) return null;
     return debitCents ? -Math.abs(debitCents) : Math.abs(creditCents);
   }
@@ -848,14 +873,16 @@ export function buildImportRows(
   const scopedBody = scopedRows.map((row) => {
     const { hidden, skip, allocation } = readCsvRowState(row.cells, mapping);
     const ledgerProblem = minteaLedgerProblem(row.cells);
-    return { ...row, hidden, skip: ledgerProblem ?? skip, allocation: allocation && !ledgerProblem };
+    const dateProblem = shortYearNeedsCorrection(read(row.cells, dateColumn), options.reportingYear)
+      ? 'This two-digit year reads as a future year. Use a four-digit year in the CSV.' : undefined;
+    return { ...row, hidden, skip: ledgerProblem ?? skip ?? dateProblem, allocation: allocation && !ledgerProblem };
   });
   const fixedFormat = isMinteaExport ? 'decimal-point' : options.amountFormat;
   const usesDirection = mapping.amount !== undefined && options.amountSign === 'direction-column' && !isMinteaExport;
   const sampleFormats: CsvAmountFormat[] = fixedFormat ? [fixedFormat] : ['decimal-point', 'decimal-comma'];
   const sampleOrders: DateOrder[] = options.dateOrder ? [options.dateOrder] : ['mdy', 'dmy'];
   const formatSamples = scopedBody.filter(({ cells, skip }) => !skip && (!header || cells.length === header.length) &&
-    !currencyProblem(cells, fixedFormat) && readDescription(cells).description &&
+    !currencyProblem(cells) && readDescription(cells).description &&
     (!usesDirection || csvDirection(read(cells, mapping.direction)) !== null) &&
     sampleOrders.some((order) => parseCsvDate(cells[dateColumn] ?? '', order)) &&
     sampleFormats.some((format) => Boolean(readAmount(cells, format))));
@@ -884,7 +911,7 @@ export function buildImportRows(
       problems.push({ line, reason: skip });
       return;
     }
-    const incompatibleCurrency = currencyProblem(cells, amountFormat);
+    const incompatibleCurrency = currencyProblem(cells);
     if (incompatibleCurrency) {
       problems.push({ line, reason: incompatibleCurrency });
       return;

@@ -13,6 +13,7 @@ import {
   parseCsv,
   parseCsvFile,
   parseCsvAmount,
+  parseDelimitedCsvFile,
   parseTransactionCsvFile,
   parseCsvDate,
   planImport,
@@ -26,6 +27,16 @@ test('parses a plain file', () => {
     ['a', 'b'],
     ['1', '2'],
   ]);
+});
+
+test('generic CSV selects a unique header delimiter while statements can recognize a mapped header', () => {
+  assert.deepEqual(parseDelimitedCsvFile('Date;Balance;Currency\n2026-12-20;123,45;EUR'), {
+    grid: [['Date', 'Balance', 'Currency'], ['2026-12-20', '123,45', 'EUR']], lines: [1, 2], delimiter: ';',
+  });
+  assert.equal(parseDelimitedCsvFile('Name\tQuantity\nExample\t1.5').delimiter, '\t');
+  const ambiguous = 'Date;Description;Amount;Memo,Text\n2026-01-02;Coffee;2.50;misc';
+  assert.equal(parseDelimitedCsvFile(ambiguous).delimiter, ',');
+  assert.equal(parseTransactionCsvFile(ambiguous).delimiter, ';');
 });
 
 test('a quoted field may contain the delimiter', () => {
@@ -122,6 +133,28 @@ test('parses dates in the order it is told', () => {
 
 test('expands a two-digit year into this century', () => {
   assert.equal(parseCsvDate('03/04/26', 'mdy'), '2026-03-04');
+});
+
+test('future two-digit years need an explicit century and cannot establish the statement format', () => {
+  const grid = parseCsv([
+    'Date;Description;Amount',
+    '12/31/99;Archived US expense;-12.50',
+    '31/12/99;Archived EU expense;-12.50',
+    '13/04/26;Day-first date;-15,20',
+    '03/04/26;Ambiguous date;-5,35',
+    '31/12/1999;Corrected historic date;-12,50',
+  ].join('\n'), ';');
+  const result = buildImportRows(grid, detectColumns(grid[0]), { reportingYear: 2026 });
+  assert.equal(result.dateOrder, 'dmy');
+  assert.equal(result.dateOrderAssumed, false);
+  assert.equal(result.amountFormat, 'decimal-comma');
+  assert.equal(result.amountFormatAssumed, false);
+  assert.deepEqual(result.rows.map(({ date }) => date), ['2026-04-13', '2026-04-03', '1999-12-31']);
+  assert.deepEqual(result.problems.map(({ line }) => line), [2, 3]);
+  assert.ok(result.problems.every(({ reason }) => /four-digit year/.test(reason)));
+
+  const explicit = parseCsv('Date,Description,Amount\n2027-01-01,Explicit future date,-12.50');
+  assert.equal(buildImportRows(explicit, detectColumns(explicit[0]), { reportingYear: 2026 }).rows[0].date, '2027-01-01');
 });
 
 test('rejects a day that does not exist in that month', () => {
@@ -664,6 +697,36 @@ test('a source column can be mapped explicitly, while mixed or grouping-only amo
   assert.equal(result.amountFormatAssumed, true);
   assert.equal(parseCsvAmount('€1.234,56-', 'decimal-comma'), -123456);
   assert.equal(parseCsvAmount('90071992547409,91', 'decimal-comma'), Number.MAX_SAFE_INTEGER);
+});
+
+test('inactive debit and credit zeros never choose a decimal separator for the statement', () => {
+  const { grid } = parseTransactionCsvFile([
+    'Date;Description;Debit;Credit;Currency',
+    '2026-12-19;Expense;12,50;0.00;EUR',
+    '2026-12-20;Refund;0.00;1.234,56;EUR',
+  ].join('\n'));
+  const result = buildImportRows(grid, detectColumns(grid[0]), { currency: 'EUR' });
+  assert.deepEqual(result.problems, []);
+  assert.equal(result.amountFormat, 'decimal-comma');
+  assert.equal(result.amountFormatAssumed, false);
+  assert.deepEqual(result.rows.map(({ amountCents }) => amountCents), [-1250, 123456]);
+
+  const grouped = parseCsv('Date;Description;Debit;Credit\n2026-12-19;Grouping only;1,250;0.00', ';');
+  const columns = detectColumns(grouped[0]);
+  assert.equal(buildImportRows(grouped, columns).amountFormatAssumed, true);
+  assert.equal(buildImportRows(grouped, columns, { amountFormat: 'decimal-point' }).rows[0].amountCents, -125000);
+});
+
+test('a leading zero cannot be the first thousands group in either decimal format', () => {
+  for (const value of ['0,250', '00,250', '0,250.00', '€-0,250']) assert.equal(parseCsvAmount(value), null);
+  for (const value of ['0.250', '-0.250', '0.250,00']) assert.equal(parseCsvAmount(value, 'decimal-comma'), null);
+  assert.equal(parseCsvAmount('0.25'), 25);
+  assert.equal(parseCsvAmount('0,25', 'decimal-comma'), 25);
+
+  const grid = parseCsv('Date;Description;Debit;Credit;Currency\n2026-12-19;European expense;0,250;0.00;EUR', ';');
+  const result = buildImportRows(grid, detectColumns(grid[0]), { currency: 'EUR', amountFormat: 'decimal-point' });
+  assert.deepEqual(result.rows, []);
+  assert.match(result.problems[0].reason, /valid debit or credit/);
 });
 
 test('a source value that collapses distinct account names or numbers is unavailable', () => {
