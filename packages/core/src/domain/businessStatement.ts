@@ -35,6 +35,8 @@ export type BusinessMonth = ActivityTotals & {
 
 type StatementEntry = Omit<BusinessCategory, 'cents'> & { exactCents: bigint | null };
 
+const bankAdjustmentGroup = { id: 'bank-split-amount-adjustments', name: 'Bank split amount adjustments' };
+
 export type BusinessStatementData = ActivityTotals & {
   activity: BusinessActivity[];
   incomeCategories: BusinessCategory[];
@@ -112,12 +114,15 @@ export function buildBusinessStatement({ data, filters, currency, accountIds, ho
     const tags = [...matchingTags].flatMap((id) => tagNames.has(id) ? [tagNames.get(id)!] : []).sort();
     const category = transaction.category;
     const type = category && category.system_key !== 'uncategorized' ? types.get(category.id) : undefined;
-    const section = type === 'income' || type === 'expense' ? type : 'uncategorized';
+    const categorySection = type === 'income' || type === 'expense' ? type : undefined;
+    const adjustmentSection = transaction.splitAdjustmentIsIncome === undefined ? 'uncategorized'
+      : transaction.splitAdjustmentIsIncome ? 'income' : 'expense';
+    const section = categorySection ?? adjustmentSection;
     const month = months.get(transaction.date.slice(0, 7) + '-01')!;
     activity.push({ transaction, section, tags });
     month.transactions.push(transaction);
 
-    if (section === 'uncategorized' || !category) {
+    if (section === 'uncategorized') {
       uncategorized.push(transaction);
       continue;
     }
@@ -126,7 +131,8 @@ export function buildBusinessStatement({ data, filters, currency, accountIds, ho
     total[section] = add(total[section], cents);
     month[section] = add(month[section], cents);
     const breakdown = section === 'income' ? incomeCategories : expenseCategories;
-    const entry = breakdown.get(category.id) ?? { id: category.id, name: category.name, exactCents: 0n, transactions: [] };
+    const { id, name } = categorySection && category ? category : bankAdjustmentGroup;
+    const entry = breakdown.get(id) ?? { id, name, exactCents: 0n, transactions: [] };
     entry.exactCents = add(entry.exactCents, cents);
     entry.transactions.push(transaction);
     breakdown.set(entry.id, entry);
@@ -156,6 +162,7 @@ const csvColumns: CsvColumn<BusinessActivity>[] = [
   { header: 'Income', value: ({ section, transaction }) => section === 'income' ? centsToCsvAmount(transaction.amount_cents) : null },
   { header: 'Expenses', value: ({ section, transaction }) => section === 'expense' ? centsToCsvAmount(-transaction.amount_cents) : null },
   { header: 'Uncategorized activity', value: ({ section, transaction }) => section === 'uncategorized' ? centsToCsvAmount(transaction.amount_cents) : null },
+  { header: 'Bank split amount adjustment', value: ({ transaction }) => transaction.plaid_split_adjustment ? 'Yes' : null },
 ];
 
 export function businessStatementCsv(statement: BusinessStatementData): string {

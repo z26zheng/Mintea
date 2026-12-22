@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 
-import { EMPTY_REPORT_FILTERS, inPersonalReportScope } from '../packages/core/src/domain/reports.ts';
+import { buildGroupTypeByCategoryId, EMPTY_REPORT_FILTERS, filterReportTransactions, inPersonalReportScope, summarizePeriod } from '../packages/core/src/domain/reports.ts';
 
 const location = new URL('../packages/core/src/domain/businessStatement.ts', import.meta.url).href;
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -75,6 +75,69 @@ test('expense credits and income reversals net by category across the selected c
     ['2026-01-01', 175_000, 100_000, 75_000], ['2026-02-01', 0, -15_000, 15_000],
     ['2026-03-01', 0, 0, 0], ['2026-04-01', 0, 9_999, -9_999],
   ]);
+});
+
+test('a tagged business statement includes the known income and expense sides of bank split corrections', () => {
+  const rows = [
+    activity('repair original', -9000, { has_splits: true, tags: [studioTag] }),
+    activity('materials', -7000, { parent_id: 'repair original', tags: [] }),
+    activity('other costs', -3000, { parent_id: 'repair original', tags: [] }),
+    activity('expense correction', 1000, { category: null, parent_id: 'repair original', tags: [], plaid_split_adjustment: true }),
+    activity('rent original', 15000, { category: rent, has_splits: true, tags: [rentTag] }),
+    activity('first rent', 10000, { category: rent, parent_id: 'rent original', tags: [] }),
+    activity('second rent', 7000, { category: rent, parent_id: 'rent original', tags: [] }),
+    activity('income correction', -2000, { category: null, parent_id: 'rent original', tags: [], plaid_split_adjustment: true }),
+  ];
+  const groupTypes = buildGroupTypeByCategoryId(categories, groups);
+  const matches = filterReportTransactions(rows, groupTypes, filters, 'USD', visible, householdId);
+  const report = summarizePeriod(matches, groupTypes);
+  assert.deepEqual([report.incomeCents, report.spendingCents, report.netCents], [15000, 9000, 6000]);
+  const result = statement(rows);
+  assert.deepEqual([result.incomeCents, result.expenseCents, result.netCents], [15000, 9000, 6000]);
+  assert.deepEqual(result.uncategorized, []);
+  assert.deepEqual([result.months[0].incomeCents, result.months[0].expenseCents], [15000, 9000]);
+  assert.deepEqual(result.activity.filter(({ transaction }) => transaction.plaid_split_adjustment)
+    .map(({ transaction, section }) => [transaction.id, section]), [['expense correction', 'expense'], ['income correction', 'income']]);
+  assert.deepEqual(result.incomeCategories.map(({ name, cents }) => [name, cents]), [
+    ['Bank split amount adjustments', -2000], ['Rent collected', 17000],
+  ]);
+  assert.deepEqual(result.expenseCategories.map(({ name, cents }) => [name, cents]), [
+    ['Bank split amount adjustments', -1000], ['Repairs', 10000],
+  ]);
+  const csv = businessStatementCsv(result);
+  assert.match(csv, /Bank split amount adjustment\r\n/);
+  assert.match(csv, /expense correction,Checking,Uncategorized,Studio,USD,Yes,,-10\.00,,Yes/);
+  assert.match(csv, /income correction,Checking,Uncategorized,Rental,USD,Yes,-20\.00,,,Yes/);
+
+  const repairsOnly = statement(rows, { filters: { ...filters, categoryIds: [repairs.id] } });
+  assert.equal(repairsOnly.expenseCents, 10000);
+  assert.deepEqual(repairsOnly.activity.map(({ transaction }) => transaction.id), ['materials', 'other costs']);
+});
+
+test('business split corrections respect explicit categories and the original tag scope', () => {
+  const rows = [
+    activity('shared purchase', -10000, { has_splits: true, tags: [] }),
+    activity('tagged allocation', -6000, { parent_id: 'shared purchase', tags: [studioTag] }),
+    activity('untagged allocation', -5000, { category: utilities, parent_id: 'shared purchase', tags: [] }),
+    activity('unattributed correction', 1000, { category: null, parent_id: 'shared purchase', tags: [], plaid_split_adjustment: true }),
+    activity('studio purchase', -900, { has_splits: true, tags: [studioTag] }),
+    activity('studio charge', -1000, { parent_id: 'studio purchase', tags: [] }),
+    activity('explicitly categorized correction', 100, { category: rent, parent_id: 'studio purchase', tags: [], plaid_split_adjustment: true }),
+    activity('ordinary uncategorized inflow', 123, { category: null, tags: [studioTag] }),
+  ];
+  const result = statement(rows, { filters: { ...filters, tagIds: [studioTag.id] } });
+  assert.deepEqual([result.incomeCents, result.expenseCents, result.netCents], [100, 7000, -6900]);
+  assert.deepEqual(result.activity.map(({ transaction }) => transaction.id), [
+    'tagged allocation', 'studio charge', 'explicitly categorized correction', 'ordinary uncategorized inflow',
+  ]);
+  assert.deepEqual(result.incomeCategories.map(({ name, cents }) => [name, cents]), [['Rent collected', 100]]);
+  assert.deepEqual(result.expenseCategories.map(({ name, cents }) => [name, cents]), [['Repairs', 7000]]);
+  assert.deepEqual(result.uncategorized.map(({ id }) => id), ['ordinary uncategorized inflow']);
+  const csv = businessStatementCsv(result);
+  assert.match(csv, /explicitly categorized correction,Checking,Rent collected,Studio,USD,Yes,1\.00,,,Yes/);
+  assert.match(csv, /ordinary uncategorized inflow,Checking,Uncategorized,Studio,USD,No,,,1\.23,/);
+  assert.doesNotMatch(csv, /untagged allocation|unattributed correction/);
+  assert.deepEqual(statement(rows, { filters: { ...filters, tagIds: [rentTag.id] } }).activity, []);
 });
 
 test('hiding the account list row leaves reports and CSV intact while transaction privacy stays enforced', () => {

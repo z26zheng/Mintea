@@ -483,31 +483,37 @@ test('business monthly totals disclose contributing transactions and count uncat
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
   }, { expand: ['CategorySection'] });
   const income = { id: 'income' };
+  const adjustment = { id: 'bank-adjustment' };
   const uncategorized = { id: 'uncategorized' };
   const totals = { incomeCents: 2000, expenseCents: 0, netCents: 2000 };
   const zero = { incomeCents: 0, expenseCents: 0, netCents: 0 };
   const screen = render({
     currency: 'USD',
     statement: {
-      ...totals, tags: ['Rental'], activity: [{ transaction: income }, { transaction: uncategorized }],
-      incomeCategories: [], expenseCategories: [], uncategorized: [uncategorized],
+      ...totals, tags: ['Rental'], activity: [income, adjustment, uncategorized].map((transaction) => ({ transaction })),
+      incomeCategories: [
+        { id: 'rent', name: 'Rent collected', cents: 2500, transactions: [income] },
+        { id: 'bank-split-amount-adjustments', name: 'Bank split amount adjustments', cents: -500, transactions: [adjustment] },
+      ],
+      expenseCategories: [], uncategorized: [uncategorized],
       months: [
         { date: '2026-10-01', ...zero, transactions: [] },
-        { date: '2026-11-01', ...totals, transactions: [income, uncategorized] },
+        { date: '2026-11-01', ...totals, transactions: [income, adjustment, uncategorized] },
         { date: '2026-12-01', ...zero, transactions: [uncategorized] },
       ],
     },
   });
   assert.deepEqual(screen.headings, [
-    [2, 'Business & rental statement'], [3, 'Income by category'],
-    [3, 'Expenses by category'], [3, 'Months with posted activity'],
+    [2, 'Business & rental statement'], [3, 'Income breakdown'],
+    [3, 'Expense breakdown'], [3, 'Months with posted activity'],
   ]);
   assert.equal(screen.find('ActivityDisclosure', '2026-10-01'), undefined);
-  assert.deepEqual(screen.find('ActivityDisclosure', '2026-11-01').transactions, [income]);
+  assert.deepEqual(screen.find('ActivityDisclosure', '2026-11-01').transactions, [income, adjustment]);
   assert.equal(screen.find('ActivityDisclosure', '2026-11-01').outsideTotals, 1);
   assert.deepEqual(screen.find('ActivityDisclosure', '2026-12-01').transactions, []);
   assert.equal(screen.find('ActivityDisclosure', '2026-12-01').outsideTotals, 1);
   assert.deepEqual(screen.find('ActivityDisclosure', 'Needs an income or expense category').transactions, [uncategorized]);
+  assert.deepEqual(screen.find('ActivityDisclosure', 'Bank split amount adjustments').transactions, [adjustment]);
 });
 
 test('business CSV handoff stops when the native Reports visit ends', async () => {

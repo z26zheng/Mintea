@@ -161,8 +161,8 @@ export function BusinessStatement({ statement, currency, filename, canExport, ve
 
       {count ? <>
         <View className={`gap-4 sm:gap-5 ${fontScale <= 1.4 ? 'sm:flex-row sm:items-start' : ''}`}>
-          <CategorySection label="Income by category" rows={statement.incomeCategories} currency={currency} />
-          <CategorySection label="Expenses by category" rows={statement.expenseCategories} currency={currency} />
+          <CategorySection label="Income breakdown" rows={statement.incomeCategories} currency={currency} />
+          <CategorySection label="Expense breakdown" rows={statement.expenseCategories} currency={currency} />
         </View>
         <Card className="overflow-hidden sm:rounded-[22px]">
           <Text accessibilityRole="header" aria-level={3} className={`${heading} px-4 py-4 sm:px-5`}>Months with posted activity</Text>
