@@ -12,7 +12,7 @@ const KEYCHAIN_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
-type AuthStorage = SessionStorage & Partial<Pick<ReturnType<typeof createWebAuthStorage>, 'removeIfCurrent'>>;
+type AuthStorage = SessionStorage & Partial<Pick<ReturnType<typeof createWebAuthStorage>, 'removeIfCurrent' | 'setIfCurrent'>>;
 
 export const sessionStorage: AuthStorage = Platform.OS === 'web' ? createWebAuthStorage() : createNativeSessionStorage({
   getItem: (key) => SecureStore.getItemAsync(key, KEYCHAIN_OPTIONS),

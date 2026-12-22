@@ -62,6 +62,12 @@ export function createWebAuthStorage(
   return {
     getItem: (key: string) => accessStorage(() => readStore().getItem(key)),
     setItem: (key: string, value: string) => write(() => readStore().setItem(key, value)),
+    setIfCurrent: (key: string, value: string, matches: (raw: string | null) => boolean) => write(() => {
+      const storage = readStore();
+      if (!matches(storage.getItem(key))) return false;
+      storage.setItem(key, value);
+      return true;
+    }),
     removeItem: (key: string) => write(() => readStore().removeItem(key)),
     removeIfCurrent: (key: string, matches: (raw: string | null) => boolean, related: readonly string[]) => write(() => {
       const storage = readStore();

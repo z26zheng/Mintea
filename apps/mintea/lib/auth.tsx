@@ -12,7 +12,7 @@ import {
 } from '@mintea/core';
 
 import { sessionStorage } from './sessionStorage';
-import { authSessionKey, sessionDataClient } from './supabase';
+import { authSessionKey, sessionDataClient, withWebOAuthClient } from './supabase';
 import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, recoverySessionId, storedAccessToken } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
@@ -102,6 +102,8 @@ const AuthContext = createContext<AuthState | null>(null);
 const APP_SCHEME = Constants.expoConfig?.scheme;
 const INTENT_KEY = 'mintea.auth-intent';
 const TASK_KEY = 'mintea.auth-task';
+const WEB_OAUTH_KEY = `${authSessionKey}-web-oauth`;
+const WEB_OAUTH_TTL_MS = 10 * 60_000;
 const RECOVERY_KEY = 'mintea.auth-recovery';
 const SIGNED_IN_RESET_KEY = 'mintea.auth-signed-in-reset';
 const NATIVE_OAUTH_KEY = `${authSessionKey}-native-oauth`;
@@ -166,6 +168,27 @@ function writeTaskStorage(value: string | null) {
   } catch { /* Browsers can deny storage. */ }
 }
 
+type WebOAuthAttempt = { id: string; verifier: string; expiresAt: number; invite: string | null };
+
+function readWebOAuthAttempt(id: string | null): WebOAuthAttempt | null {
+  if (!id) return null;
+  try {
+    const attempt: Partial<WebOAuthAttempt> | null = JSON.parse(window.sessionStorage.getItem(WEB_OAUTH_KEY) ?? 'null');
+    if (attempt?.id === id && typeof attempt.verifier === 'string' && attempt.verifier &&
+        typeof attempt.expiresAt === 'number') {
+      return { id, verifier: attempt.verifier, expiresAt: attempt.expiresAt, invite: normalizeInviteToken(attempt.invite) };
+    }
+  } catch { /* An unreadable attempt can't authorize a return. */ }
+  return null;
+}
+
+function clearWebOAuthAttempt(id?: string) {
+  if (Platform.OS !== 'web') return;
+  try {
+    if (!id || readWebOAuthAttempt(id)) window.sessionStorage.removeItem(WEB_OAUTH_KEY);
+  } catch { /* Storage may be unavailable. */ }
+}
+
 function writeAuthTaskIntent(intent: AuthTaskIntent | null) {
   taskStorage = taskStorage.then(() => writeTaskStorage(intent && JSON.stringify(intent)));
   return taskStorage;
@@ -174,22 +197,23 @@ function writeAuthTaskIntent(intent: AuthTaskIntent | null) {
 function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
   const operation = taskStorage.then(async () => {
     const path = readAuthTaskIntent(await readTaskStorage(), info, Date.now(), Platform.OS === 'web');
-    // Once this tab handles a web return, a prior attempt cannot claim a later sign-in.
-    if (path || Platform.OS === 'web') await writeTaskStorage(null);
+    // A stale OAuth return must leave the current attempt's task available.
+    if (path || (Platform.OS === 'web' && info.flow !== 'oauth')) await writeTaskStorage(null);
     return path;
   });
   taskStorage = operation.then(() => undefined);
   return operation;
 }
 
-async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>, resetSessionId?: string): Promise<string> {
+async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>,
+  { resetSessionId, webOAuthAttempt }: { resetSessionId?: string; webOAuthAttempt?: string } = {}): Promise<string> {
   const token = normalizeInviteToken(invite);
   const pending = token ? null : task.peekForExternalFlow();
   const destination = flow === 'recovery' && typeof pending !== 'string' ? null : pending;
   // Correlate the local continuation with its return. Supabase independently
   // authenticates the callback using its authorization code and PKCE verifier.
-  const nonce = token || destination || resetSessionId
-    ? globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}` : undefined;
+  const nonce = webOAuthAttempt ?? (token || destination || resetSessionId
+    ? globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}` : undefined);
   const attempt = resetSessionId ? SIGNED_IN_RESET_PREFIX + nonce : nonce;
   const intent: AuthIntent | null = token && attempt
     ? { flow, attempt, invite: token, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }
@@ -198,7 +222,7 @@ async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnTy
     ? { flow, attempt, path: destination, expiresAt: Date.now() + (typeof destination === 'string' ? AUTH_INTENT_TTL_MS : WEB_TASK_TTL_MS) }
     : null;
   await Promise.all([
-    writeFlowStorage(INTENT_KEY, intent && JSON.stringify(intent)),
+    webOAuthAttempt ? undefined : writeFlowStorage(INTENT_KEY, intent && JSON.stringify(intent)),
     writeAuthTaskIntent(taskIntent),
     flow === 'recovery' ? writeFlowStorage(SIGNED_IN_RESET_KEY, resetSessionId
       ? JSON.stringify({ attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }) : null) : undefined,
@@ -307,6 +331,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const canceledNativeOAuth = useRef<string | null>(null);
   const receiveSession = useRef<((event: AuthChangeEvent, session: Session | null) => void) | null>(null);
   const webReturn = useRef(initialWebReturn);
+  const launchedWebOAuth = useRef<string | null>(null);
   const webExchange = useRef<Promise<Awaited<ReturnType<MinteaClient['auth']['exchangeCodeForSession']>> | null> | null>(null);
   const [authTask] = useState(() => createAuthTask(Date.now,
     initialWebLocation ? webAuthTask(initialWebLocation.pathname, initialWebLocation.search) : null,
@@ -316,6 +341,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const runSignInCommand = useCallback(<T,>(command: () => Promise<T>) => {
     if (Platform.OS === 'web') clearWebSignInRecovery();
     return runAuthCommand(async () => {
+      clearWebOAuthAttempt();
       const cancel = Platform.OS === 'web' ? authTask.beginWebSignIn(window.location) : undefined;
       try { return await command(); }
       catch (error) {
@@ -362,10 +388,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     taskEpoch: number,
     expectedCallback: number,
     nativeAttempt?: NativeOAuthAttempt,
+    webOAuthInvite?: string | null,
   ) => {
     const start = boundary.snapshot();
     if (expectedCallback !== callbackEpoch.current || nextSession && start.session?.access_token !== nextSession.access_token) return;
-    const invite = nativeAttempt ? nativeAttempt.invite : await getReturnIntent(info);
+    const invite = nativeAttempt ? nativeAttempt.invite : webOAuthInvite === undefined ? await getReturnIntent(info) : webOAuthInvite;
     const reader = nextSession?.user.id ?? null;
     const savedPath = nativeAttempt ? nativeAttempt.destination
       : Platform.OS === 'web' || (!invite && info.attempt) ? await takeAuthTaskIntent(info) : null;
@@ -474,7 +501,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   useEffect(() => {
     initialWebLocation = null;
     authTask.clearInactiveWebSignIn();
-    if (Platform.OS === 'web' && !webReturn.current) void writeAuthTaskIntent(null);
+    if (Platform.OS === 'web' && !webReturn.current) {
+      clearWebOAuthAttempt();
+      void writeAuthTaskIntent(null);
+    }
     let active = true;
     let initialized = false;
     let stopRenewal: ReturnType<typeof watchNativeTokenRefresh> | undefined;
@@ -490,6 +520,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (event === 'SIGNED_OUT') {
         signedOut = true;
         callbackEpoch.current++;
+        clearWebOAuthAttempt();
         // Capture draft guards before the signed-out render removes protected forms.
         if (Platform.OS === 'web' && initialized && previous.session && !next) {
           noteWebSignOut(authSessionKey, authTask.signInStatus(),
@@ -609,21 +640,47 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       authTask.setUser(bootSession?.user.id ?? null);
       if (callback && !signedOut) {
         const code = webAuthCode(callback.href);
+        const isOAuth = callback.info.flow === 'oauth';
+        const oauth = isOAuth ? readWebOAuthAttempt(callback.info.attempt) : null;
         if (code && !webExchange.current) {
-          webExchange.current = runAuthCommand(async () =>
-            signedOut || !await canExchangeReturn(client, callback.info) ? null : client.auth.exchangeCodeForSession(code));
+          const exchange = runAuthCommand(async () => {
+            if (signedOut) return null;
+            if (!isOAuth) {
+              return await canExchangeReturn(client, callback.info) ? client.auth.exchangeCodeForSession(code) : null;
+            }
+            if (!authSessionKey || !oauth || bootSession) return null;
+            const isCurrent = () => oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
+              expectedCallback === callbackEpoch.current &&
+              readWebOAuthAttempt(oauth.id)?.verifier === oauth.verifier;
+            if (!isCurrent() || await sessionStorage.getItem(authSessionKey) !== null || !isCurrent()) return null;
+            const result = await withWebOAuthClient(oauth.verifier, (auth) => auth.exchangeCodeForSession(code));
+            const linked = result.data.session;
+            if (result.error || !linked) return null;
+            // A tab can sign in while the exchange is in flight. Check again
+            // under the same write lock used for ordinary SDK session writes.
+            if (!await sessionStorage.setIfCurrent?.(authSessionKey, JSON.stringify(linked), (raw) => raw === null && isCurrent())) return null;
+            const stored = storedAccessToken(await sessionStorage.getItem(authSessionKey));
+            const current = boundary.snapshot().session;
+            if (stored !== linked.access_token || expectedCallback !== callbackEpoch.current ||
+                (current && current.access_token !== linked.access_token)) return null;
+            receiveSession.current?.('SIGNED_IN', linked);
+            return result;
+          });
+          webExchange.current = isOAuth ? exchange.catch(() => null) : exchange;
         }
         const exchanged = await webExchange.current;
         if (!active) return;
         initialWebReturn = null;
         webReturn.current = null;
         webExchange.current = null;
+        if (oauth) clearWebOAuthAttempt(oauth.id);
         const linked = exchanged?.data.session ?? null;
         const current = boundary.snapshot();
         const recovering = current.recovering && current.session?.access_token === linked?.access_token;
         const flow = recovering ? 'recovery' : callback.info.flow;
         const next = exchanged?.error || (flow === 'recovery' && !recovering) ? null : linked;
-        await finishLink({ ...callback.info, flow }, next, taskEpoch, expectedCallback);
+        await finishLink({ ...callback.info, flow }, next, taskEpoch, expectedCallback, undefined,
+          isOAuth ? oauth?.invite ?? null : undefined);
       }
 
       const next = sessionEvent === undefined ? data.session : sessionEvent;
@@ -696,6 +753,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     clearLinkError: () => setLinkError(null),
     cancelWebSignIn: () => {
       if (Platform.OS !== 'web') return;
+      if (launchedWebOAuth.current) clearWebOAuthAttempt(launchedWebOAuth.current);
+      launchedWebOAuth.current = null;
       authTask.discardPublicTask();
       void writeAuthTaskIntent(null);
     },
@@ -740,11 +799,30 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (Platform.OS === 'web') {
         return runSignInCommand(async () => {
           if (switching) authTask.discardPublicTask();
-          const { error } = await client.auth.signInWithOAuth({ provider, options: {
-            redirectTo: await redirectFor('oauth', invite, authTask),
-            ...(queryParams && { queryParams }),
-          } });
-          if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
+          if (boundary.snapshot().session || await sessionStorage.getItem(authSessionKey) !== null) {
+            throw new AuthActionError('Your session changed. Try again.');
+          }
+          const id = Crypto.randomUUID();
+          launchedWebOAuth.current = id;
+          const redirectTo = await redirectFor('oauth', invite, authTask, { webOAuthAttempt: id });
+          const { url, verifier } = await withWebOAuthClient(null, async (auth, readVerifier) => {
+            const { data, error } = await auth.signInWithOAuth({ provider, options: {
+              redirectTo, skipBrowserRedirect: true, ...(queryParams && { queryParams }),
+            } });
+            if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
+            return { url: data.url, verifier: readVerifier() };
+          });
+          if (launchedWebOAuth.current !== id) return;
+          if (!url || !verifier) throw new AuthActionError('Could not reach Google. Try again.');
+          try {
+            window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
+              id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(invite),
+            } satisfies WebOAuthAttempt));
+            window.location.assign(url);
+          } catch {
+            clearWebOAuthAttempt(id);
+            throw new AuthActionError('Could not open Google sign-in. Allow site data for Mintea and try again.');
+          }
         });
       }
 
@@ -823,6 +901,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       nativeLinkSession.current += 1;
       callbackEpoch.current++;
       androidAuthReturn.current?.cancel();
+      clearWebOAuthAttempt();
       const endSession = () => runAuthCommand(async () => {
         // An in-flight provider exchange or another tab can finish signing
         // out before this queued command starts. Never apply it to a new login.
@@ -868,7 +947,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     },
 
     requestPasswordReset: (email, invite) => runAuthCommand(async () => {
-      if (Platform.OS === 'web') authTask.discardPublicTask();
+      if (Platform.OS === 'web') {
+        clearWebOAuthAttempt();
+        authTask.discardPublicTask();
+      }
       const address = normalizeEmail(email);
       const expected = session?.access_token ?? null;
       async function verifyReader() {
@@ -888,7 +970,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!resetSessionId) throw new AuthActionError('Could not verify your session. Try again.');
       }
       await clearNativeOAuth();
-      const redirectTo = await redirectFor('recovery', session ? null : invite ?? null, authTask, resetSessionId);
+      const redirectTo = await redirectFor('recovery', session ? null : invite ?? null, authTask, { resetSessionId });
       await verifyReader();
       const { error } = await client.auth.resetPasswordForEmail(
         address,

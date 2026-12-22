@@ -122,6 +122,7 @@ test('denied browser storage never falls back to an uncoordinated delete or disp
   };
   await assert.rejects(forgetLocalSession(storage, key, 'fixture-only'), safeError);
   await assert.rejects(storage.setItem(key, 'new'), safeError);
+  await assert.rejects(storage.setIfCurrent(key, 'new', () => true), safeError);
   await assert.rejects(createWebAuthStorage(blocked).getItem(key), safeError);
   assert.equal(writes, 0);
 });

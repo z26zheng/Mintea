@@ -22,7 +22,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 
 function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange, revokeSession, beforeStorageWrite,
-  beforePasswordRequest, passwordResult,
+  beforePasswordRequest, passwordResult, beforeOAuthExchange, afterSessionRead,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = new Map(stored);
@@ -33,10 +33,13 @@ function authProvider(path, first, callback, {
   const calls = [];
   const passwordUpdates = [];
   const authorizations = [];
+  const oauthExchanges = [];
+  const redirects = [];
   const browserOpen = Promise.withResolvers();
   let linkingListener;
   let cachedUrl = initialUrl;
   const location = new URL(`https://example.test${path}`);
+  location.assign = (url) => redirects.push(url);
   const browser = {
     location,
     localStorage: { getItem: (item) => items.get(item) ?? null },
@@ -56,10 +59,22 @@ function authProvider(path, first, callback, {
   let offline = false;
   let passwordSession;
   function store(next) { if (next) items.set(key, JSON.stringify(next)); else items.delete(key); }
+  function authorize(credentials) {
+    authorizations.push(credentials);
+    const params = new URLSearchParams({
+      provider: credentials.provider, redirect_to: credentials.options.redirectTo, code_challenge_method: 's256',
+      code_challenge: 'a'.repeat(43),
+    });
+    return { data: { url: `https://example.test/auth/v1/authorize?${params}` }, error: null };
+  }
   const client = { auth: {
     onAuthStateChange(listener) { authEvent = listener; return { data: { subscription: { unsubscribe() {} } } }; },
     initialize: async () => ({}),
-    getSession: async () => ({ data: { session: JSON.parse(items.get(key) ?? 'null') } }),
+    getSession: async () => {
+      const session = JSON.parse(items.get(key) ?? 'null');
+      afterSessionRead?.();
+      return { data: { session } };
+    },
     exchangeCodeForSession: async (code) => {
       calls.push([code, browser.location.href]);
       if (deferExchange) await deferExchange;
@@ -69,7 +84,11 @@ function authProvider(path, first, callback, {
       authEvent(platform === 'web' && flow.readAuthReturn(browser.location.href).flow === 'recovery' ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', callback);
       return { error: null, data: { session: callback } };
     },
-    resetPasswordForEmail: async (email, options) => { calls.push([email, options.redirectTo]); return { error: null }; },
+    resetPasswordForEmail: async (email, options) => {
+      items.set(`${key}-code-verifier`, 'recovery-verifier');
+      calls.push([email, options.redirectTo]);
+      return { error: null };
+    },
     signInWithPassword: async () => {
       if (!passwordSession) return { error: { message: 'Invalid login credentials' } };
       store(passwordSession);
@@ -82,13 +101,13 @@ function authProvider(path, first, callback, {
       return { error: null };
     },
     signInWithOAuth: async (credentials) => {
-      authorizations.push(credentials);
       items.set(`${key}-code-verifier`, 'fixture-verifier');
-      const params = new URLSearchParams({
-        provider: credentials.provider, redirect_to: credentials.options.redirectTo, code_challenge_method: 's256',
-        code_challenge: 'a'.repeat(43),
-      });
-      return { data: { url: `https://example.test/auth/v1/authorize?${params}` }, error: null };
+      return authorize(credentials);
+    },
+    signUp: async ({ email, options }) => {
+      items.set(`${key}-code-verifier`, 'confirmation-verifier');
+      calls.push([email, options.emailRedirectTo]);
+      return { error: null, data: { session: null } };
     },
     admin: { signOut: (token, scope) => { assert.equal(offline, false); return revokeSession(token, scope); } },
     signOut: async () => {
@@ -134,7 +153,7 @@ function authProvider(path, first, callback, {
       browserOpen.options = args[2];
       return browserOpen.promise;
     } },
-    '@mintea/core': { parseAuthLink, readMfaStatus: async () => mfaStatus },
+    '@mintea/core': { parseAuthLink, readMfaStatus: async () => mfaStatus, getDeviceTimeZone: () => 'UTC' },
     './authFlow': flow, './authSession': boundaries, './assuranceState': assurance,
     './nativeAuth': native,
     './webSignInRecovery': webRecovery,
@@ -149,7 +168,23 @@ function authProvider(path, first, callback, {
       setItem: async (item, value) => { items.set(item, value); },
       removeItem: async (item) => { items.delete(item); },
     } },
-    './supabase': { authSessionKey: key, sessionDataClient: (_client, accessToken) => ({ accessToken }) },
+    './supabase': {
+      authSessionKey: key,
+      sessionDataClient: (_client, accessToken) => ({ accessToken }),
+      withWebOAuthClient: (verifier, run) => run({
+        signInWithOAuth: async (credentials) => {
+          verifier = randomUUID();
+          return authorize(credentials);
+        },
+        exchangeCodeForSession: async (code) => {
+          beforeOAuthExchange?.();
+          oauthExchanges.push([code, verifier]);
+          if (deferExchange) await deferExchange;
+          return callback ? { data: { session: callback }, error: null }
+            : { data: { session: null }, error: { message: 'Expired' } };
+        },
+      }, () => verifier),
+    },
   };
   const exports = {};
   new Function('require', 'exports', 'window', 'process', 'globalThis', compiled)((specifier) => {
@@ -176,8 +211,11 @@ function authProvider(path, first, callback, {
     },
   });
   return {
-    calls, items, tabItems, key, store, authorizations, browserOpen, passwordUpdates, browser,
-    visit(path) { browser.location = new URL(`https://example.test${path}`); },
+    calls, items, tabItems, key, store, authorizations, oauthExchanges, redirects, browserOpen, passwordUpdates, browser,
+    visit(path) {
+      browser.location = new URL(`https://example.test${path}`);
+      browser.location.assign = location.assign;
+    },
     setPasswordSession(next) { passwordSession = next; },
     cacheLink(url) { cachedUrl = url; },
     link(url) { linkingListener({ url }); },
@@ -543,25 +581,33 @@ test('web OAuth keeps a public task out of the callback URL and resumes it only 
   await tick();
   const signInPath = openTaskSignIn(launch);
   await launch.render().signInWithProvider('google');
-  const callback = new URL(launch.authorizations[0].options.redirectTo);
+  const { options } = launch.authorizations[0];
+  const callback = new URL(options.redirectTo);
   assert.deepEqual([...callback.searchParams.keys()], ['flow', 'attempt']);
+  assert.equal(options.queryParams.prompt, 'select_account');
+  assert.equal(options.skipBrowserRedirect, true);
+  assert.equal(launch.redirects.length, 1);
   assert.equal(launch.items.has('mintea.auth-task'), false);
+  assert.equal(launch.items.has(`${launch.key}-code-verifier`), false);
   assert.equal(launch.tabItems.has('mintea.web-sign-in-task'), false);
   const task = JSON.parse(launch.tabItems.get('mintea.auth-task'));
   assert.deepEqual(task.path, { kind: 'budget-month', month: '2027-04' });
 
   const reader = knownSession('oauth-reader');
-  for (const attempt of [task.attempt, 'different-attempt']) {
-    const view = authProvider(`/auth/callback?flow=oauth&attempt=${attempt}&code=sample`, null, reader, { tabStored: launch.tabItems });
-    view.render();
-    await tick();
-    assert.deepEqual(view.render().finishAuthTask(reader.user.id)?.path, attempt === task.attempt ? task.path : null);
-    assert.equal(view.tabItems.has('mintea.auth-task'), false);
-  }
+  const view = authProvider(`/auth/callback?flow=oauth&attempt=${task.attempt}&code=sample`, null, reader, { tabStored: launch.tabItems });
+  view.render();
+  await tick();
+  assert.equal(view.render().session.user.id, reader.user.id);
+  assert.deepEqual(view.render().finishAuthTask(reader.user.id).path, task.path);
+  assert.equal(view.tabItems.has('mintea.auth-task'), false);
+  assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
 
   const failed = authProvider(`/auth/callback?flow=oauth&attempt=${task.attempt}&code=expired`, null, null, { tabStored: launch.tabItems });
+  failed.items.set(`${failed.key}-code-verifier`, 'new-recovery-verifier');
   failed.render();
   await tick();
+  assert.equal(failed.oauthExchanges.length, 1);
+  assert.equal(failed.items.get(`${failed.key}-code-verifier`), 'new-recovery-verifier');
   assert.equal(failed.render().authTask.peek(), null);
   assert.equal(failed.tabItems.has('mintea.auth-task'), false);
 
@@ -570,6 +616,125 @@ test('web OAuth keeps a public task out of the callback URL and resumes it only 
   await tick();
   assert.equal(cancelled.tabItems.has('mintea.auth-task'), false);
   assert.equal(cancelled.render().authTask.peek(), null);
+});
+
+function webOAuthReturn(launch, index = 0) {
+  const callback = new URL(launch.authorizations[index].options.redirectTo);
+  return `${callback.pathname}${callback.search}&code=oauth-fixture`;
+}
+
+test('a web OAuth return cannot replace a browser session that is already active', async () => {
+  const launch = authProvider('/sign-in', null);
+  launch.render();
+  await tick();
+  await launch.render().signInWithProvider('google');
+  const replacement = knownSession('replacement');
+  const view = authProvider(webOAuthReturn(launch), replacement, knownSession('old-oauth'), { tabStored: launch.tabItems });
+  view.items.set(`${view.key}-code-verifier`, 'replacement-recovery-verifier');
+  view.render();
+  await tick();
+  assert.equal(view.render().session.user.id, replacement.user.id);
+  assert.deepEqual(view.oauthExchanges, []);
+  assert.deepEqual(view.calls, []);
+  assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-recovery-verifier');
+});
+
+test('a replacement login wins a web OAuth race even without Web Locks', async () => {
+  const launch = authProvider('/sign-in', null);
+  launch.render();
+  await tick();
+  await launch.render().signInWithProvider('google');
+  const replacement = knownSession('replacement');
+  for (const stage of ['after bootstrap', 'after preflight', 'during exchange', 'during write']) {
+    const exchange = Promise.withResolvers();
+    const view = authProvider(webOAuthReturn(launch), null, knownSession('old-oauth'), {
+      tabStored: launch.tabItems,
+      afterSessionRead: () => { if (stage === 'after bootstrap') replace(); },
+      beforeOAuthExchange: () => { if (stage === 'after preflight') replace(); },
+      deferExchange: exchange.promise,
+      beforeStorageWrite: () => { if (stage === 'during write') replace(); },
+    });
+    function replace() {
+      view.store(replacement);
+      view.items.set(`${view.key}-code-verifier`, 'replacement-recovery-verifier');
+    }
+    view.render();
+    await tick();
+    assert.equal(view.oauthExchanges.length, stage === 'after bootstrap' ? 0 : 1, stage);
+    if (stage === 'during exchange') replace();
+    exchange.resolve();
+    await tick();
+    assert.deepEqual(JSON.parse(view.items.get(view.key)), replacement, stage);
+    assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-recovery-verifier', stage);
+    assert.equal(view.render().authReturn.outcome, 'failed', stage);
+  }
+});
+
+test('Back, a replacement sign-in and restarting OAuth retire only the old browser attempt', async () => {
+  const reader = knownSession('oauth-reader');
+  for (const exit of ['Back restores form', 'Back reloads form', 'password', 'recovery', 'new OAuth']) {
+    const launch = authProvider('/sign-in', null);
+    launch.render();
+    await tick();
+    await launch.render().signInWithProvider('google');
+    const callback = webOAuthReturn(launch);
+    let signIn = launch;
+    if (exit === 'Back restores form') launch.render().cancelWebSignIn();
+    else if (exit === 'Back reloads form') {
+      signIn = authProvider('/sign-in', null, null, { tabStored: launch.tabItems });
+      signIn.render();
+      await tick();
+    } else if (exit === 'password') {
+      launch.setPasswordSession(knownSession('replacement'));
+      await launch.render().signIn('replacement@example.test', 'Fictional password');
+      launch.store(null); // The old authorization stays retired after this session ends.
+    } else if (exit === 'recovery') await launch.render().requestPasswordReset('replacement@example.test');
+    else await launch.render().signInWithProvider('google');
+
+    const view = authProvider(callback, null, reader, { stored: signIn.items, tabStored: signIn.tabItems });
+    view.render();
+    await tick();
+    assert.equal(view.render().session, null, exit);
+    assert.deepEqual(view.oauthExchanges, [], exit);
+    assert.deepEqual(view.calls, [], exit);
+    assert.equal(view.items.get(`${view.key}-code-verifier`), exit === 'recovery' ? 'recovery-verifier' : undefined, exit);
+    assert.equal(view.tabItems.get(`${view.key}-web-oauth`), exit === 'new OAuth' ? signIn.tabItems.get(`${view.key}-web-oauth`) : undefined, exit);
+    if (exit === 'new OAuth') {
+      const current = authProvider(webOAuthReturn(launch, 1), null, reader, { tabStored: view.tabItems });
+      current.render();
+      await tick();
+      assert.equal(current.render().session.user.id, reader.user.id);
+    }
+  }
+});
+
+test('Google and email confirmation each preserve their family invitation', async () => {
+  const confirmationInvite = 'a'.repeat(64);
+  const googleInvite = 'b'.repeat(64);
+  const launch = authProvider('/sign-in', null);
+  launch.render();
+  await tick();
+  assert.equal((await launch.render().signUp('reader@example.test', 'Fictional password', confirmationInvite)).status,
+    'confirmation-required');
+  const confirmation = new URL(launch.calls[0][1]);
+  const confirmationIntent = launch.items.get('mintea.auth-intent');
+  await launch.render().signInWithProvider('google', googleInvite);
+  assert.equal(launch.items.get('mintea.auth-intent'), confirmationIntent);
+  assert.equal(launch.items.get(`${launch.key}-code-verifier`), 'confirmation-verifier');
+  assert.equal(webOAuthReturn(launch).includes(googleInvite), false);
+
+  const google = authProvider(webOAuthReturn(launch), null, knownSession('google'), { stored: launch.items, tabStored: launch.tabItems });
+  google.render();
+  await tick();
+  assert.equal(google.render().authReturn.invite, googleInvite);
+  assert.equal(google.items.get(`${launch.key}-code-verifier`), 'confirmation-verifier');
+  const confirmed = authProvider(`${confirmation.pathname}${confirmation.search}&code=confirm-fixture`, null, knownSession('confirmed'),
+    { stored: launch.items });
+  confirmed.render();
+  await tick();
+  assert.equal(confirmed.render().session.user.id, 'confirmed');
+  assert.equal(confirmed.render().authReturn.invite, confirmationInvite);
+  assert.deepEqual(confirmed.calls, [['confirm-fixture', 'https://example.test/auth/callback?flow=signup']]);
 });
 
 test('the provider retires an old data client and can clear current credentials offline', async () => {

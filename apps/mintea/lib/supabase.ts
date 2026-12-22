@@ -2,7 +2,7 @@ import 'react-native-url-polyfill/auto';
 
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
-import { createClient } from '@supabase/supabase-js';
+import { AuthClient, createClient } from '@supabase/supabase-js';
 import { createMinteaClient, type Database, type MinteaClient } from '@mintea/core';
 
 import { sessionStorage } from './sessionStorage';
@@ -38,6 +38,34 @@ export const supabase: MinteaClient | null = isSupabaseConfigured
       detectSessionInUrl: false,
     })
   : null;
+
+/** Run a web OAuth operation without write access to any shared credential. */
+export async function withWebOAuthClient<T>(verifier: string | null,
+  run: (auth: Pick<MinteaClient['auth'], 'signInWithOAuth' | 'exchangeCodeForSession'>,
+    readVerifier: () => string | null) => Promise<T>): Promise<T> {
+  const storageKey = `${authSessionKey}-web-oauth-${Crypto.randomUUID()}`;
+  const verifierKey = `${storageKey}-code-verifier`;
+  const auth = new AuthClient({
+    url: new URL('auth/v1', `${url.replace(/\/$/, '')}/`).href,
+    headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}`, 'X-Client-Info': 'mintea/ledger-v2' },
+    flowType: 'pkce',
+    detectSessionInUrl: false,
+    autoRefreshToken: false,
+    skipAutoInitialize: true,
+    persistSession: true,
+    storageKey,
+    storage: {
+      getItem: (key) => key === verifierKey ? verifier : null,
+      setItem: (key, value) => { if (key === verifierKey) verifier = value; },
+      removeItem: (key) => { if (key === verifierKey) verifier = null; },
+    },
+  });
+  try {
+    return await run(auth, () => verifier);
+  } finally {
+    await auth.dispose();
+  }
+}
 
 /** Data requests retain their reader. Authentication uses the single storage-owning client. */
 export function sessionDataClient(client: MinteaClient, accessToken: () => Promise<string | null>): MinteaClient {
