@@ -96,6 +96,7 @@ export * from './property';
 
 export * from './db/recurring';
 export * from './domain/assistedBills';
+export * from './domain/billProviderGuides';
 export * from './db/assistedBills';
 export * from './domain/cardStatements';
 export * from './domain/cardStatementDraft';

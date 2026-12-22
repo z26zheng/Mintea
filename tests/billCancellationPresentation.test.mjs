@@ -29,6 +29,7 @@ function cancellation() {
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './BillDateInput': { BillDateInput: 'BillDateInput' },
     './BillEditor': { BillDialog: 'BillDialog' },
+    './BillProviderDirectory': { BillProviderDirectory: 'BillProviderDirectory', PublicBillGuideLink: 'PublicBillGuideLink' },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice' },
   };
   const exports = {};
@@ -60,17 +61,13 @@ function cancellation() {
   };
 }
 
-test('store instructions use fixed billing destinations and the direct provider stays user-chosen', () => {
+test('store shortcuts resolve public guides and direct provider search stays user-chosen', () => {
   const ui = cancellation();
-  for (const [channel, destination] of [
-    ['Apple App Store', 'https://apps.apple.com/account/subscriptions'],
-    ['Google Play', 'https://play.google.com/store/account/subscriptions'],
-  ]) {
-    const props = ui.instructions(channel)('Pressable', 'link');
-    assert.equal(props.href, destination);
-    assert.deepEqual(props.hrefAttrs, { target: '_blank', rel: 'noopener noreferrer' });
+  for (const [channel, providerId] of [['Apple App Store', 'apple'], ['Google Play', 'google-play']]) {
+    assert.deepEqual(ui.instructions(channel)('PublicBillGuideLink'), { providerId, kind: 'cancel' });
   }
-  assert.equal(ui.instructions('Provider')('Pressable', 'link'), undefined);
+  assert.equal(ui.instructions('Provider')('PublicBillGuideLink'), undefined);
+  assert.equal(ui.dialog()('BillProviderDirectory').kind, 'cancel');
 });
 
 test('a cancellation record binds to the entered date and the current schedule without losing the date on reload', () => {

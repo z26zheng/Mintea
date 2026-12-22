@@ -6,6 +6,12 @@ The concierge works through the provider’s verified billing channel. In a prov
 
 Use **Bill requests** to check status, see what the concierge did, withdraw permission, or record what the provider confirmed. Outcomes update request history. After recording a confirmed cancellation or accepted offer, use the link from the request to review the tracked schedule. A cancellation effective date still goes through the schedule’s confirmation step. Review a negotiated price alongside the next bill before editing the recurring schedule.
 
+## Self-service provider directory
+
+Cancellation options, negotiation preparation, and the concierge fallback link to a searchable directory for common US billers. Start with the company or store on the receipt. Guide selection uses the biller you choose and is independent of concierge coverage. When a provider is missing, use the billing channel on the receipt.
+
+The [guide catalog](../packages/core/src/domain/billProviderGuides.ts) covers direct streaming subscriptions, app stores, internet and TV, wireless, and other subscriptions including software, gaming and memberships. Each entry links to the biller’s own public instructions or billing help. Sources were checked on December 22, 2026 via unauthenticated HTTPS document requests and visible article titles. When updating entries, verify the canonical destination and its guidance. Keep customer details, query parameters, sign-in destinations, direct action endpoints, and provider messaging links out of the catalog.
+
 ## Availability and operation
 
 Intake and desk work start disabled. The migration seeds one disabled setting and no providers or staff. There is no external vendor, scheduled job, messaging integration, or payment integration. This first version supports monthly quotes with a verified fixed price, currency, taxes, fees, intro rate, term, renewal, and offer deadline. A provider that can’t confirm all material terms can still receive a verified next-step handoff.

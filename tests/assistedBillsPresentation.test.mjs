@@ -62,6 +62,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
     '../lib/saveFile': { saveTextFile: async (...args) => { calls.saves.push(args.slice(0, 3)); return true; } },
     './BillPrivateRequest': { BillPrivateRequest: 'BillPrivateRequest' },
+    './BillProviderDirectory': { BillProviderDirectory: 'BillProviderDirectory' },
     './BillDateInput': { BillDateInput: 'BillDateInput' },
     './budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
     './ui': ui,
@@ -108,7 +109,11 @@ test('intake requires explicit action-specific consent and keeps the self-servic
   const props = { target, name: 'Private schedule label', currency: 'CAD', current: true, close() {}, history() {} };
   const fallback = off.render('AssistedBillIntake', props);
   assert.match(fallback.text, /Concierge help is unavailable/);
+  assert.equal(fallback.get('BillProviderDirectory').kind, 'negotiate');
   assert.ok(fallback.get('BillPrivateRequest'));
+  const cancel = harness('AssistedBillIntake', { providers: [] }).render('AssistedBillIntake', { ...props, target: { ...target, kind: 'cancel' } });
+  assert.equal(cancel.get('BillProviderDirectory').kind, 'cancel');
+  assert.equal(cancel.get('BillPrivateRequest').kind, 'cancel');
 
   const available = harness('AssistedBillIntake');
   const screen = () => available.render('AssistedBillIntake', { ...props, history: (id) => available.calls.view.push(id) });

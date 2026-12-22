@@ -10,6 +10,7 @@ import {
 import { decimalFormAmount } from '../lib/formKeyboard';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { BILL_CANCELLATION_CHANNELS } from './BillCancellationDialog';
+import { BillProviderDirectory } from './BillProviderDirectory';
 import { BillDateInput } from './BillDateInput';
 import { BILL_CADENCE_LABELS } from './RecurringBills';
 import { Button, ErrorNotice, Field, Loading, Money } from './ui';
@@ -285,6 +286,7 @@ export function BillSavingsDialog({
               {'\n\n'}Are there setup or cancellation fees, service changes or a minimum contract term? Could you send me the full terms in writing?
             </Text>
           </View>
+          <BillProviderDirectory kind="negotiate" />
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: cancellation }} aria-expanded={cancellation}
             onPress={() => setCancellation((open) => !open)}
             className="min-h-11 justify-center self-start rounded-xl px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">

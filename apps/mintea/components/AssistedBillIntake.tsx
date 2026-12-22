@@ -7,6 +7,7 @@ import { assistedBillOptions, submitAssistedBill, type AssistedBillProvider, typ
 import { useAuth } from '../lib/auth';
 import { useTheme } from '../lib/theme';
 import { BillPrivateRequest } from './BillPrivateRequest';
+import { BillProviderDirectory } from './BillProviderDirectory';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { Button, DecorativeIcon, ErrorNotice, Field, Loading } from './ui';
 
@@ -130,6 +131,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
             <Text className={detail}>{cancellation
               ? 'Open the subscription in the provider or app store account that bills you. Check the notice deadline, any final charges, and the effective date.'
               : 'Open your provider’s official app or website. Find billing or retention support and ask for a written quote for the same service.'}</Text>
+            <BillProviderDirectory kind={target.kind} />
             <BillPrivateRequest kind={target.kind} />
           </View>
           <Button label="View my bill requests" variant="ghost" className="self-start" onPress={() => history()} />

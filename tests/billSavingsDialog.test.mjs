@@ -55,6 +55,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }) {
     '@mintea/core': { ...budget, ...dates, ...money, ...savings },
     '../lib/formKeyboard': keyboard,
     './budget/BudgetDialog': { BudgetDialog: ({ children, title, visible }) => visible ? createElement('section', { 'aria-label': title }, children) : null },
+    './BillProviderDirectory': { BillProviderDirectory: ({ kind }) => 'Official provider directory for ' + kind },
     './BillCancellationDialog': { BILL_CANCELLATION_CHANNELS: [{ label: 'Provider', steps: 'Check your billing settings.' }] },
     './RecurringBills': { BILL_CADENCE_LABELS: { weekly: 'Weekly', biweekly: 'Every two weeks', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' } },
     './BillDateInput': { BillDateInput: ({ label, onChange }) => { inputs.set(label, onChange); return null; } },
@@ -87,6 +88,7 @@ test('negotiation notes work before a quote, reflect edited offer terms, and res
   screen.press('Prepare to negotiate');
   let guide = screen.render();
   assert.match(guide, /\$24\.00 monthly or less/);
+  assert.match(guide, /Official provider directory for negotiate/);
   const notes = guide.match(/<blockquote>(.*?)<\/blockquote>/s)[1];
   assert.doesNotMatch(notes, /12345/);
   assert.equal(notes.split('\n\n').length, 4);
@@ -116,6 +118,7 @@ test('negotiation notes work before a quote, reflect edited offer terms, and res
   screen.press('Prepare to negotiate');
   guide = screen.render();
   assert.match(guide, /\$24\.00 monthly or less/);
+  assert.match(guide, /Official provider directory for negotiate/);
   assert.doesNotMatch(guide, /June 30|\$25\.00|\$15\.00/);
 });
 

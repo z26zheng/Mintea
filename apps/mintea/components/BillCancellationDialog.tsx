@@ -1,42 +1,27 @@
 import { useState, type ReactNode } from 'react';
-import { Linking, Platform, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatFullDate, isValidIsoDate, type VisibleBill } from '@mintea/core';
 import { useTheme } from '../lib/theme';
 import { BillDateInput } from './BillDateInput';
 import { BillDialog } from './BillEditor';
+import { BillProviderDirectory, PublicBillGuideLink } from './BillProviderDirectory';
 import { Button, ErrorNotice } from './ui';
 
 export const BILL_CANCELLATION_CHANNELS = [
-  { label: 'Provider', steps: 'Use the provider’s app or the website where you pay. Open your account’s billing settings and find the subscription. Use the support option in that account if you need help.', link: null },
-  { label: 'Apple App Store', steps: 'Sign in with the Apple Account used to subscribe. On iPhone or iPad, you can also open Settings, tap your name, and choose Subscriptions.', link: 'https://apps.apple.com/account/subscriptions' },
-  { label: 'Google Play', steps: 'Sign in with the Google Account used to subscribe. In the Play Store app, tap your profile, then Payments & subscriptions and Subscriptions.', link: 'https://play.google.com/store/account/subscriptions' },
+  { label: 'Provider', steps: 'Use the provider’s app or the website where you pay. Open your account’s billing settings and find the subscription. Use the support option in that account if you need help.', providerId: null },
+  { label: 'Apple App Store', steps: 'Sign in with the Apple Account used to subscribe. On iPhone or iPad, you can also open Settings, tap your name, and choose Subscriptions.', providerId: 'apple' },
+  { label: 'Google Play', steps: 'Sign in with the Google Account used to subscribe. In the Play Store app, tap your profile, then Payments & subscriptions and Subscriptions.', providerId: 'google-play' },
 ] as const;
 type CancellationChannel = (typeof BILL_CANCELLATION_CHANNELS)[number]['label'];
 
 export function CancellationChannelInstructions({ channel }: { channel: CancellationChannel }) {
-  const { colors } = useTheme();
-  const [failedLink, setFailedLink] = useState<CancellationChannel | null>(null);
   const option = BILL_CANCELLATION_CHANNELS.find(({ label }) => label === channel);
   if (!option) return null;
-  const link = option.link;
   return (
     <View className="gap-1.5">
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{option.steps}</Text>
-      {link ? (
-        <Pressable accessibilityRole="link"
-          className="min-h-11 flex-row items-center gap-1.5 self-start rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
-          {...(Platform.OS === 'web' ? { href: link, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' } } : {
-            onPress: () => {
-              setFailedLink(null);
-              void Linking.openURL(link).catch(() => setFailedLink(channel));
-            },
-          })}>
-          <Text className="shrink text-sm font-semibold text-mint-800 dark:text-mint-300">Open {channel} subscriptions</Text>
-          <Ionicons aria-hidden name="open-outline" size={16} color={colors.accent} accessible={false} />
-        </Pressable>
-      ) : null}
-      {failedLink === channel ? <ErrorNotice message="Couldn’t open the store. Follow the steps above to find your subscription." /> : null}
+      {option.providerId ? <PublicBillGuideLink providerId={option.providerId} kind="cancel" /> : null}
     </View>
   );
 }
@@ -124,6 +109,7 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
             ))}
           </View>
           <CancellationChannelInstructions key={channel} channel={channel} />
+          <BillProviderDirectory kind="cancel" />
           {request}
           <View className="flex-row flex-wrap gap-2">
             <Button label="I have confirmation" variant="secondary" disabled={stale} onPress={() => setRecording(true)} />
