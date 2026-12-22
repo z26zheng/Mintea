@@ -18,9 +18,9 @@ Use two unrelated fictional households and start one of them empty.
 | Leave or switch accounts | Profile offers **Switch account** and **Sign out**. Open Profile from the sidebar or **More**. Find both actions in Search or **Settings → Access**. | Cancel with a draft open. Then switch and try Back, a second tab and a cold start. No earlier household data should appear. |
 | Start with a budget | Overview shows the current budget before the first account exists. **Skip for now** hides account setup until reopened or the view remounts. | Set the first limit, revisit Overview, add a manual account and check the first purchase against the plan. |
 | Get back in | A signed-in reader can choose password settings or switch accounts when a link no longer applies. An expired signup link offers a fresh confirmation email. Email users can request a reset from **Password and sign-in** or the sign-in screen. Native social providers are opt-in build choices. | Test recovery on the requesting device, expired links, a replacement session, MFA and a lost connection. |
-| Choose a bank connection | Accounts, Settings and disconnect review distinguish repeated institution names. Owners see unique phone endings where available. Other matches have numbered labels. | Try two connections at one institution, matching account masks and a second reader. Verify the selected connection before removing it. |
+| Choose a bank connection | Accounts, Settings and disconnect review distinguish repeated institution names. Owners see unique phone endings where available. Other matches have numbered labels. Search finds visible accounts across currencies without changing the net-worth currency. | Try two connections at one institution, matching account masks and a second reader. Verify the selected connection before removing it. |
 | Record money once | Add an account manually, choose a CSV or start a bank connection. Activity carries a single eligible account into a new transaction. Both forms guard against unconfirmed saves. | Lose a confirmation, retry the original save and verify a single account or transaction. |
-| Find and fix a mistake | Search managed bills across lists. Reveal a newly created category group. Undo the latest eligible private manual removal for up to ten minutes while the confirmation is open. | Check a different bill list, a filtered category tree and an ineligible shared transaction. Confirm totals after Undo. |
+| Find and fix a mistake | Search managed bills across lists. Reveal a newly created category group. Move eligible purchases between private manual accounts. Recover the most recent eligible removal in Activity for up to ten minutes, even after closing the confirmation. | Check a different bill list, a filtered category tree and an ineligible shared transaction. Confirm totals after Undo. |
 | Take data with you | Import, export and archive keep Close within reach on phones. | Check keyboard focus, draft cancellation, filenames and the contents of the exported files. |
 
 ## What works in the development branch
@@ -33,7 +33,7 @@ the compatibility cutover and a failed worker rollout with a simulated deploymen
 All 61 local API scenarios passed, including transfer removals, duplicate
 subscriptions, split bill payments, concurrent category imports and cross-household access checks.
 The services run reached 191 migrations. The populated database now has
-194 migrations through contract `20261222133000`. Hosted rollout and
+197 migrations through contract `20261222140000`. Hosted rollout and
 independent review remain open. Current
 iOS simulator and integrated QA are in progress. Physical device tests are deferred.
 
@@ -95,7 +95,7 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
-| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Publish only after `20261222133000` and the matching worker revision are verified. |
+| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Publish only after `20261222140000` and the matching worker revision are verified. |
 | Service records and deletion | Check that unresolved credit cleanup or a pending test transfer blocks deletion before bank and receipt cleanup. Retry after resolution. Verify that private credit entries, consent metadata, bill requests and attached files are removed in the authorized scope. [Credit center](CREDIT_CENTER.md) · [Assisted bills](ASSISTED_BILLS.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Matched bank transfers | With [transfer removal review](../supabase/migrations/20261221057000_review_removed_bank_transfers.sql), remove one side of a matched $12 transfer. Confirm that only the owner can approve, withdraw and retry. An unchanged repost should restore the match and zero both totals. A $13 repost should remain separate for review. |
 | Split payments | Divide a posted $140 payment into $85 and $55. Check that Weekly review, the calendar and Before payday still count it as paid. Reject and restore the match, then remove the split. |

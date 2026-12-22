@@ -13,14 +13,31 @@ locked in the open form. **Retry recording** reuses the same request ID,
 amount, date, account and receipt choice after checking the reader. A
 definitive rejection of the first request allows corrections.
 
+### Correct the account on a purchase
+
+For an eligible manual entry, open **Actions → Move to another account**.
+Choose a destination, check both names and confirm **Move transaction**.
+The original entry, its tags and its private receipts stay together. Account
+balances are recorded separately. To reverse a move, review a move back.
+
+Both accounts must be active, private manual accounts belonging to the
+same person and household, in the same currency. Property and investment
+accounts are excluded. The entry must be posted and recorded in Mintea.
+Linked, split, hidden or assigned entries and recorded payment evidence
+are ineligible. A matching entry at the destination blocks that choice.
+A changed account or transaction requires a fresh review.
+[Move checks](../../supabase/migrations/20261222134000_move_manual_transaction.sql)
+
 ### Undo a manual removal
 
-Review the confirmation before removing an entry. When it offers Undo,
-keep it open to restore the original transaction within ten minutes.
-Only the latest qualifying removal by the owner is recoverable. Closing
-the confirmation ends this route to Undo. The server rechecks the
-membership, account, original revision and tags. A rejected or lost
-response can be checked using the same removal ID.
+When the confirmation offers Undo, restore the original entry there or
+return to **Activity → Recently removed** within ten minutes. The owner
+can review the description, account, amount, date and original visibility
+before restoring. Only the latest qualifying removal is recoverable.
+Closing the confirmation or refreshing the page does not reset the timer.
+The server rechecks membership, account, original revision and tags.
+A rejected or lost response can be checked using the same removal ID.
+[Review after closing](../../supabase/migrations/20261222135000_recent_manual_removal.sql)
 
 This option requires a posted entry recorded directly in Mintea on an
 eligible private manual account. It excludes shared or linked accounts,

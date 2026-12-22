@@ -71,7 +71,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Custom category tree | Shipped | Core | Premium — 2 free |
 | Category group management | Shipped | Core | Premium |
 | Tags | Shipped | Core | Premium |
-| Manual entry and removal | Implemented — single-account prefill, retry after an interrupted save and up to ten minutes to undo the most recent eligible private manual removal while the confirmation stays open | Undo scope unverified | Undo scope unverified |
+| Manual entry and removal | Implemented — single-account prefill, retry after an interrupted save, reviewed moves between eligible private manual accounts and ten-minute Undo for the latest eligible removal from Activity | Undo scope unverified | Undo scope unverified |
 | Transaction splits | Implemented — fixed, percentage and receipt items with revision checks | Core | Premium |
 | Categorization rules | Implemented — merchant, category, tag and flag actions with account, text, amount, currency and direction. Review proposed changes before applying them to history | Core | Premium |
 | Merchant normalization | Shipped | Core | Premium |

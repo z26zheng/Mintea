@@ -66,7 +66,7 @@ Changing a manual limit in Mintea has no effect at the card issuer.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261222133000`. Verify the matching Edge revision before publishing the
+`20261222140000`. Verify the matching Edge revision before publishing the
 client. Test write guards during the earlier compatibility cutover and
 the budget and transfer migrations through `20261221057000`. [Release procedure](../RELEASE.md)
 
@@ -170,7 +170,10 @@ retry without clearing drafts.
 When account access or household membership changes, Mintea replaces the
 financial cache and opens screens with fresh data. Earlier requests stay with
 the retired cache. Personal plans on the device stay with the signed-in user.
-Unchanged access keeps mounted drafts. Changes made on another device can take
+Unchanged access keeps mounted drafts. When a browser tab confirms a save, it asks other tabs to verify access
+before loading any update. The signal contains no account information.
+If browser messaging and temporary storage are both unavailable, the
+regular checks remain in place. Changes made on another device can take
 up to the next foreground check to appear.
 
 ## Sign-in and recovery
