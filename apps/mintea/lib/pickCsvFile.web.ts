@@ -1,7 +1,14 @@
 import type { PickedCsvFile } from './pickCsvFile';
-import { MAX_CSV_BYTES } from './filePolicy';
+import { checkedCsv, checkFileSize, MAX_CSV_BYTES } from './filePolicy';
 
 export const canPickCsvFiles = true;
+
+async function readSelection(file: File): Promise<PickedCsvFile> {
+  checkFileSize(file.size, MAX_CSV_BYTES, 'csv');
+  const text = await file.text().catch(() => { throw new Error('Could not read the selected CSV file.'); });
+  // Blob.text() replaces malformed UTF-8 with U+FFFD. Reject it before previewing any rows.
+  return { name: file.name, text: checkedCsv(file.name, text) };
+}
 
 export function pickCsvFile(): Promise<PickedCsvFile | null> {
   return new Promise((resolve, reject) => {
@@ -17,13 +24,7 @@ export function pickCsvFile(): Promise<PickedCsvFile | null> {
       const file = input.files?.[0];
       cleanup();
       if (!file) { resolve(null); return; }
-      if (file.size > MAX_CSV_BYTES) {
-        reject(new Error('Choose a CSV file up to 10 MB or split it into smaller files.'));
-        return;
-      }
-      void file.text().then((text) => resolve({ name: file.name, text }), () => {
-        reject(new Error('Could not read the selected file.'));
-      });
+      void readSelection(file).then(resolve, reject);
     }, { once: true });
     try {
       input.click();

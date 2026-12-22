@@ -73,19 +73,20 @@ function mockNativeModules() {
 }
 const restoreNativeModules = mockNativeModules();
 const { pickCsvFile } = await import('../apps/mintea/lib/pickCsvFile.ts');
+const webCsv = await import('../apps/mintea/lib/pickCsvFile.web.ts');
 const { saveTextFile } = await import('../apps/mintea/lib/saveFile.ts');
 const { pickReceiptFile, prepareReceiptView, saveReceiptFile } = await import('../apps/mintea/lib/receiptFile.ts');
 const webReceipt = await import('../apps/mintea/lib/receiptFile.web.ts');
 const { canReadReceiptImage, createReceiptTextReader, receiptTextFromRegions } = await import('../apps/mintea/lib/receiptScanData.ts');
 restoreNativeModules();
 
-test('web receipt selection uses the bytes when the browser has no specific MIME type', async () => {
+function webFilePicker(t, selection) {
   const previous = globalThis.document;
-  let selected;
   const mounted = new Set();
   globalThis.document = {
     body: { appendChild: (element) => mounted.add(element) },
     createElement() {
+      const selected = selection();
       return Object.assign(new EventTarget(), {
         files: selected ? [selected] : [],
         click() { this.dispatchEvent(new Event(selected ? 'change' : 'cancel')); },
@@ -93,25 +94,45 @@ test('web receipt selection uses the bytes when the browser has no specific MIME
       });
     },
   };
-  try {
-    for (const type of ['', 'application/octet-stream']) {
-      selected = new globalThis.File(['%PDF-1.7'], 'fixture.pdf', { type });
-      assert.deepEqual(await webReceipt.pickReceiptFile(), { file: selected, name: selected.name, contentType: 'application/pdf' });
-      assert.equal(mounted.size, 0);
-    }
-    selected = new globalThis.File(['%PDF-1.7'], 'fixture.png', { type: 'image/png' });
-    await assert.rejects(webReceipt.pickReceiptFile(), /matches its file type/);
-    selected = new globalThis.File(['unsupported'], 'fixture.pdf');
-    await assert.rejects(webReceipt.pickReceiptFile(), /matches its file type/);
-    selected = new globalThis.File([new Uint8Array(5 * 1024 * 1024 + 1)], 'large.pdf');
-    await assert.rejects(webReceipt.pickReceiptFile(), /up to 5 MB/);
-    selected = undefined;
-    assert.equal(await webReceipt.pickReceiptFile(), null);
-    assert.equal(mounted.size, 0);
-  } finally {
+  t.after(() => {
     if (previous === undefined) delete globalThis.document;
     else globalThis.document = previous;
+    assert.equal(mounted.size, 0);
+  });
+}
+
+test('web CSV selection rejects lossy bank exports and preserves UTF-8 payees on retry', async (t) => {
+  const row = 'Date,Payee,Amount\n2026-01-05,Caf';
+  let selected = new globalThis.File([row, Uint8Array.of(0xe9), ',-4.50'], 'bank.csv');
+  webFilePicker(t, () => selected);
+  await assert.rejects(webCsv.pickCsvFile(), /UTF-8/);
+  selected = new globalThis.File(['\uFEFF', row, 'é 茶,-4.50'], 'bank.CSV');
+  assert.deepEqual(await webCsv.pickCsvFile(), { name: 'bank.CSV', text: row + 'é 茶,-4.50' });
+  selected = new globalThis.File([row, '\0,-4.50'], 'binary.csv');
+  await assert.rejects(webCsv.pickCsvFile(), /UTF-8/);
+  selected = new globalThis.File([], 'empty.csv');
+  await assert.rejects(webCsv.pickCsvFile(), /with content/);
+  selected = { name: 'huge.csv', size: 10 * 1024 * 1024 + 1 };
+  await assert.rejects(webCsv.pickCsvFile(), /10 MB/);
+  selected = undefined;
+  assert.equal(await webCsv.pickCsvFile(), null);
+});
+
+test('web receipt selection uses the bytes when the browser has no specific MIME type', async (t) => {
+  let selected;
+  webFilePicker(t, () => selected);
+  for (const type of ['', 'application/octet-stream']) {
+    selected = new globalThis.File(['%PDF-1.7'], 'fixture.pdf', { type });
+    assert.deepEqual(await webReceipt.pickReceiptFile(), { file: selected, name: selected.name, contentType: 'application/pdf' });
   }
+  selected = new globalThis.File(['%PDF-1.7'], 'fixture.png', { type: 'image/png' });
+  await assert.rejects(webReceipt.pickReceiptFile(), /matches its file type/);
+  selected = new globalThis.File(['unsupported'], 'fixture.pdf');
+  await assert.rejects(webReceipt.pickReceiptFile(), /matches its file type/);
+  selected = new globalThis.File([new Uint8Array(5 * 1024 * 1024 + 1)], 'large.pdf');
+  await assert.rejects(webReceipt.pickReceiptFile(), /up to 5 MB/);
+  selected = undefined;
+  assert.equal(await webReceipt.pickReceiptFile(), null);
 });
 
 test('web receipt downloads verify the saved format before creating a browser URL', async (t) => {
