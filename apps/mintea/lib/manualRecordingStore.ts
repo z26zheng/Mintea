@@ -60,5 +60,9 @@ export function createManualRecordingStore(storage: Storage, now = Date.now) {
     async forget(scope: string, requestId: string) {
       await update((markers) => markers.filter((marker) => marker.scope !== scope || marker.requestId !== requestId));
     },
+    async forgetReviewed(reviewed: Marker, isCurrent: () => boolean) {
+      await update((markers) => isCurrent() ? markers.filter((marker) =>
+        marker.scope !== reviewed.scope || marker.requestId !== reviewed.requestId || marker.expiresAt !== reviewed.expiresAt) : markers);
+    },
   };
 }

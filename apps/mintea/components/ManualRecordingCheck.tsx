@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, View } from 'react-native';
 import { useIsFocused, useNavigation } from 'expo-router';
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
@@ -12,132 +12,180 @@ import { Button } from './ui';
 
 type Marker = NonNullable<Awaited<ReturnType<typeof manualRecordingStore.latest>>>;
 type Result = { kind: 'unconfirmed' } | { kind: 'recorded'; transactionId: string };
-type Props = { householdId: string; className?: string };
+type Scene = {
+  scope: string;
+  householdId: string;
+  monitor: NonNullable<ReturnType<typeof useAccountAccess>>['monitor'];
+  revision: number;
+};
+type Attachment = { scene: Scene };
 const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200';
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
 
-export function ManualRecordingCheck(props: Props) {
-  const { session, queryViewer } = useAuth();
+export function useManualRecordingCheck(householdId: string | undefined) {
+  const { client, session, queryViewer } = useAuth();
   const focused = useIsFocused();
-  const access = useAccountAccess();
-  const scope = manualRecordingScope(session, queryViewer, props.householdId);
-  if (!focused || !scope || access?.status !== 'ready') return null;
-  return <RecordingCheck key={`${scope}:${access.revision}`} {...props} scope={scope} access={access} />;
-}
-
-function RecordingCheck({ householdId, className, scope, access }: Props & {
-  scope: string; access: NonNullable<ReturnType<typeof useAccountAccess>>;
-}) {
-  const { client } = useAuth();
   const navigation = useNavigation();
-  const openModal = useRouteModal();
+  const access = useAccountAccess();
+  const { monitor, revision, status } = access ?? {};
+  const scope = manualRecordingScope(session, queryViewer, householdId);
+  const scene = useMemo(() => focused && scope && householdId && status === 'ready' && monitor && revision !== undefined
+    ? { scope, householdId, monitor, revision } : null, [focused, householdId, monitor, revision, scope, status]);
   const queries = useQueryClient();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
-  const [marker, setMarker] = useState<Marker | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
-  const [checking, setChecking] = useState(false);
-  const attachment = useRef<object | null>(null);
+  const [loaded, setLoaded] = useState<{ scene: Scene; marker: Marker | null; failed?: boolean } | null>(null);
+  const [checked, setChecked] = useState<{ marker: Marker; result: Result } | null>(null);
+  const [busy, setBusy] = useState<Scene | null>(null);
+  const [differentEntry, setDifferentEntry] = useState<Scene | null>(null);
+  const [dismissError, setDismissError] = useState<Marker | null>(null);
+  const attachment = useRef<Attachment | null>(null);
   const running = useRef<AbortController | null>(null);
-  const view = useRef<View>(null);
-  const { monitor, revision } = access;
+  const current = loaded?.scene === scene ? loaded : null;
+  const marker = current?.marker ?? null;
+  const result = marker && checked?.marker === marker ? checked.result : null;
+  const loading = Boolean(scene && !current);
+  const startingDifferent = scene && differentEntry?.scope === scene.scope && differentEntry.monitor === scene.monitor &&
+    differentEntry.revision === scene.revision;
+  const blocksEntry = Boolean(scene && !startingDifferent && (loading || marker));
 
-  const load = useCallback(async (scene: object) => {
-    const next = await manualRecordingStore.latest(scope).catch(() => null);
-    if (attachment.current === scene) setMarker(next);
-  }, [scope]);
+  const load = useCallback(async (target: Attachment) => {
+    try {
+      const next = await manualRecordingStore.latest(target.scene.scope);
+      if (attachment.current === target) setLoaded({ scene: target.scene, marker: next });
+    } catch {
+      if (attachment.current === target) setLoaded({ scene: target.scene, marker: null, failed: true });
+    }
+  }, []);
 
   useLayoutEffect(() => {
-    const scene = {};
-    attachment.current = scene;
-    void load(scene);
+    if (!scene) return;
+    const target = { scene };
+    attachment.current = target;
+    setBusy(null);
+    setLoaded(null);
+    void load(target);
     return () => {
       attachment.current = null;
       running.current?.abort();
       running.current = null;
     };
-  }, [load, monitor]);
+  }, [load, scene]);
 
   useEffect(() => {
-    const scene = attachment.current;
-    if (!marker || !scene) return;
+    const target = attachment.current;
+    if (!target || target.scene !== scene || !marker) return;
     const expiry = setTimeout(() => {
+      if (attachment.current !== target) return;
       running.current?.abort();
       running.current = null;
-      setChecking(false);
-      setMarker(null);
-      setResult(null);
-      void load(scene);
+      setBusy(null);
+      setLoaded(null);
+      void load(target);
     }, Math.max(0, marker.expiresAt - Date.now()));
     return () => clearTimeout(expiry);
-  }, [load, marker]);
+  }, [load, marker, scene]);
 
-  function isCurrent(scene: object) {
-    const snapshot = monitor.getSnapshot();
-    return attachment.current === scene && navigation.isFocused() && snapshot.status === 'ready' && snapshot.revision === revision;
+  function isCurrent(target: Attachment | null) {
+    if (!scene || !target || target.scene !== scene || attachment.current !== target || !navigation.isFocused()) return false;
+    const snapshot = scene.monitor.getSnapshot();
+    return snapshot.status === 'ready' && snapshot.revision === scene.revision;
   }
 
   async function check() {
-    const scene = attachment.current;
-    if (!scene || !marker || marker.expiresAt <= Date.now() || running.current || !onlineManager.isOnline() || !isCurrent(scene)) return;
+    const target = attachment.current;
+    if (!scene || !marker || marker.expiresAt <= Date.now() || running.current || !onlineManager.isOnline() || !isCurrent(target)) return;
     const controller = new AbortController();
     running.current = controller;
-    setChecking(true);
+    setBusy(scene);
     const stillReviewing = () => !controller.signal.aborted && marker.expiresAt > Date.now() &&
-      onlineManager.isOnline() && isCurrent(scene);
+      onlineManager.isOnline() && isCurrent(target);
     try {
-      const transactionId = await checkManualRecording(client, householdId, marker.requestId, controller.signal);
+      const transactionId = await checkManualRecording(client, scene.householdId, marker.requestId, controller.signal);
       if (!stillReviewing()) return;
-      if (transactionId) {
-        await manualRecordingStore.forget(scope, marker.requestId).catch(() => {});
-        if (!stillReviewing()) return;
-        setMarker(null);
-        setResult({ kind: 'recorded', transactionId });
-        void queries.invalidateQueries({ queryKey: ['transactions'] });
-      } else {
-        setResult({ kind: 'unconfirmed' });
-      }
+      setChecked({ marker, result: transactionId ? { kind: 'recorded', transactionId } : { kind: 'unconfirmed' } });
+      if (transactionId) void queries.invalidateQueries({ queryKey: ['transactions'] });
     } catch {
-      if (stillReviewing()) setResult({ kind: 'unconfirmed' });
+      if (stillReviewing()) setChecked({ marker, result: { kind: 'unconfirmed' } });
     } finally {
       if (running.current === controller) {
         running.current = null;
-        if (isCurrent(scene)) setChecking(false);
+        setBusy(null);
       }
     }
   }
 
   async function dismiss() {
-    const scene = attachment.current;
-    if (!scene || running.current || !isCurrent(scene)) return;
-    if (marker) {
-      const controller = new AbortController();
-      running.current = controller;
-      setChecking(true);
-      await manualRecordingStore.forget(scope, marker.requestId).catch(() => {});
-      if (running.current === controller) running.current = null;
-      if (!isCurrent(scene)) return;
-      setChecking(false);
+    const target = attachment.current;
+    if (!scene || !target || !marker || !result || running.current || !isCurrent(target)) return;
+    const controller = new AbortController();
+    running.current = controller;
+    setBusy(scene);
+    setDismissError(null);
+    try {
+      await manualRecordingStore.forgetReviewed(marker, () => !controller.signal.aborted && isCurrent(target));
+      if (isCurrent(target)) {
+        setLoaded(null);
+        void load(target);
+      }
+    } catch {
+      if (isCurrent(target)) setDismissError(marker);
+    } finally {
+      if (running.current === controller) {
+        running.current = null;
+        setBusy(null);
+      }
     }
-    setResult(null);
-    void load(scene);
   }
 
-  if (!marker && !result) return null;
+  function startDifferent() {
+    if (!scene || !isCurrent(attachment.current)) return false;
+    setDifferentEntry(scene);
+    return true;
+  }
+
+  return {
+    blocksEntry, loading, marker, result, online, check, dismiss, startDifferent,
+    checking: busy === scene && scene !== null,
+    loadFailed: Boolean(current?.failed), dismissFailed: Boolean(marker && dismissError === marker),
+    viewable: () => Boolean(marker && marker.expiresAt > Date.now() && isCurrent(attachment.current)),
+  };
+}
+
+export function ManualRecordingCheck({ householdId, className }: { householdId: string; className?: string }) {
+  const review = useManualRecordingCheck(householdId);
+  return <ManualRecordingReview review={review} className={className} />;
+}
+
+export function ManualRecordingReview({ review, className, forEntry = false, onStartDifferent }: {
+  review: ReturnType<typeof useManualRecordingCheck>; className?: string; forEntry?: boolean; onStartDifferent?: () => void;
+}) {
+  const openModal = useRouteModal();
+  const view = useRef<View>(null);
+  const { marker, result, online, checking, loading, loadFailed, dismissFailed } = review;
+  if (!marker && !(forEntry && (loading || loadFailed))) return null;
   const recorded = result?.kind === 'recorded' ? result.transactionId : null;
-  const status = recorded ? 'Transaction was recorded.'
-    : result?.kind === 'unconfirmed' ? 'Couldn’t confirm this recording. Check Transactions before entering it again.'
-      : 'Check whether your earlier recording reached Transactions.';
+  const status = loadFailed ? 'Couldn’t check for an earlier recording. Review Transactions before entering it again.'
+    : loading ? 'Checking for an earlier recording…'
+      : recorded ? 'Transaction was recorded.'
+        : !online ? 'Reconnect to check your earlier recording.'
+          : result?.kind === 'unconfirmed' ? 'Couldn’t confirm this recording. Check Transactions before entering it again.'
+            : 'Check whether your earlier recording reached Transactions.';
 
   return <View className={`gap-1.5 rounded-xl bg-ink-100 p-3 dark:bg-ink-900 ${className ?? ''}`}>
-    <Text role="status" accessibilityLiveRegion="polite" className={detail}>{online || recorded ? status : 'Reconnect to check your earlier recording.'}</Text>
+    <Text role="status" accessibilityLiveRegion="polite" className={detail}>{status}</Text>
+    {dismissFailed ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>Couldn’t clear this check. Try again.</Text> : null}
     <View className="flex-row flex-wrap gap-2">
-      {recorded ? <Button ref={view} label="View transaction" variant="secondary" onPress={() => {
-        const scene = attachment.current;
-        if (scene && isCurrent(scene)) openModal({ pathname: '/transaction/[id]', params: { id: recorded } }, view.current, () => view.current);
-      }} /> : <Button label={result?.kind === 'unconfirmed' ? 'Check again' : 'Check recording'}
-        variant="secondary" loading={checking} disabled={!online} onPress={check} />}
-      {result ? <Button label={recorded ? 'Done' : 'Dismiss check'} variant="ghost" disabled={checking} onPress={dismiss} /> : null}
+      {recorded ? <Button ref={view} label="View transaction" variant="secondary" disabled={checking} onPress={() => {
+        if (review.viewable()) openModal({ pathname: '/transaction/[id]', params: { id: recorded } }, view.current, () => view.current);
+      }} /> : marker ? <Button label={result?.kind === 'unconfirmed' ? 'Check again' : 'Check recording'}
+        variant="secondary" loading={checking} disabled={!online} onPress={review.check} /> : null}
+      {result ? <Button label={recorded ? 'Done' : 'Dismiss check'} variant="ghost" disabled={checking} onPress={review.dismiss} /> : null}
+      {forEntry && review.blocksEntry ? (
+        <Button label="Start a different entry" variant="ghost" onPress={() => {
+          if (review.startDifferent()) onStartDifferent?.();
+        }} />
+      ) : null}
     </View>
   </View>;
 }

@@ -53,6 +53,8 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
   let reportingDay = '2026-12-21';
   let motionAllowed = false;
   let online = true;
+  let blocksEarlierRecording = false;
+  let sessionScope = {};
   const requests = [];
   const persisted = [];
   const cleared = [];
@@ -101,7 +103,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     useEffect(effect, deps);
   };
   const react = { useState, useEffect, useLayoutEffect, useCallback, useRef: (current) => useState(() => ({ current }))[0] };
-  const node = (type, props) => ({ type, props });
+  const node = (type, props, key) => ({ type, props, key });
   const navigation = { canGoBack: () => backAvailable,
     dispatch: (action) => { assert.equal(removeGuard, null); commands.push(['dispatch', action]); } };
   const expo = {
@@ -136,7 +138,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './ui': { Button: 'Button' },
   }, browser, '', timers);
-  const { NewTransaction } = load('app/transaction/new.tsx', {
+  const { default: NewTransactionRoute, NewTransaction } = load('app/transaction/new.tsx', {
     ...common,
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ left: 20, right: 10, bottom: 42 }) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
@@ -158,7 +160,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
       accountsQuery: () => ({ key: 'accounts' }), tagsQuery: () => [], isValidIsoDate,
       captureManualTransaction: async (_client, input) => { captured.push(input); } },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
-    '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader' }) },
+    '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader', sessionScope }) },
     '../../lib/accountAccessBoundary': { useTransferAccountSetup: () => ({ handoff, scene, monitor, revision: accessRevision }) },
     '../../lib/manualRecording': { manualRecordingScope: () => 'reader:household:session', manualRecordingStore: {
       remember(scope, requestId) { persisted.push([scope, requestId]); return stage; },
@@ -180,7 +182,8 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/BillDateInput': { BillDateInput: 'BillDateInput' },
     '../../components/CategoryPicker': { CategoryPicker: 'CategoryPicker' },
-    '../../components/ManualRecordingCheck': { ManualRecordingCheck: 'ManualRecordingCheck' },
+    '../../components/ManualRecordingCheck': { ManualRecordingReview: 'ManualRecordingReview',
+      useManualRecordingCheck: (householdId) => ({ householdId, blocksEntry: blocksEarlierRecording }) },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/TagChip': { TagList: 'TagList' },
     '../../components/TagPicker': { TagPicker: 'TagPicker' },
@@ -220,6 +223,9 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale } = {
     setMotionAllowed(value) { motionAllowed = value; },
     setReportingDay(value) { reportingDay = value; },
     setOnline(value) { online = value; },
+    blockEarlierRecording(value) { blocksEarlierRecording = value; },
+    changeSession() { sessionScope = {}; },
+    renderRoute() { at = 0; return NewTransactionRoute(); },
     suspendLayout() {
       for (const slot of layoutSlots) {
         slots[slot]?.cleanup?.();
@@ -731,13 +737,13 @@ test('the capture retains only its request key before dispatch and clears it on 
   const screen = draftScreen('web', { link: 'checking' });
   const staged = Promise.withResolvers();
   screen.waitForStage(staged.promise);
-  assert.equal(screen.render()('ManualRecordingCheck').householdId, 'household');
+  assert.equal(screen.render()('ManualRecordingReview').review.householdId, 'household');
   fillRecording(screen)('Header').onSave();
   const request = screen.requests[0];
   const sending = screen.dispatchCapture();
   assert.deepEqual(screen.persisted, [['reader:household:session', request.input.requestId]]);
   assert.deepEqual(screen.captured, []);
-  assert.equal(screen.render()('ManualRecordingCheck'), undefined);
+  assert.equal(screen.render()('ManualRecordingReview'), undefined);
   staged.resolve();
   await sending;
   assert.deepEqual(screen.captured, [request.input]);
@@ -757,6 +763,32 @@ test('the capture retains only its request key before dispatch and clears it on 
   await rejected.dispatchCapture();
   rejected.failed(Object.assign(new Error('Account unavailable'), { code: 'P0002' }));
   assert.deepEqual(rejected.cleared, rejected.persisted);
+});
+
+test('an earlier recording blocks both add actions until the user explicitly continues', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  screen.blockEarlierRecording(true);
+  const blocked = fillRecording(screen);
+  assert.equal(blocked('Header').disabled, true);
+  assert.equal(blocked('Button', 'Record and add receipt').disabled, true);
+  blocked('Header').onSave();
+  blocked('Button', 'Record and add receipt').onPress();
+  assert.deepEqual(screen.requests, []);
+  screen.blockEarlierRecording(false);
+  const enabled = screen.render();
+  assert.equal(enabled('Header').disabled, false);
+  enabled('Button', 'Record and add receipt').onPress();
+  assert.equal(screen.requests.length, 1);
+  assert.equal(screen.requests[0].openReceipt, true);
+});
+
+test('a replacement sign-in starts a fresh editor even for the same user', () => {
+  const screen = draftScreen('web');
+  assert.equal(screen.renderRoute().props.children.key, 0);
+  assert.equal(screen.renderRoute().props.children.key, 0);
+  screen.changeSession();
+  assert.equal(screen.renderRoute(), null);
+  assert.equal(screen.renderRoute().props.children.key, 1);
 });
 
 test('an unconfirmed recording locks the draft and retries the original request including its receipt handoff', async () => {

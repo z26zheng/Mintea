@@ -86,13 +86,13 @@ const { outputText } = ts.transpileModule(readFileSync(new URL(`../apps/mintea/$
   fileName: file, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
 
-function screen(store) {
+function screen(store, forEntry = false) {
   const reads = [];
   const opened = [];
-  let slots = [];
+  const slots = [];
+  const layouts = new Set();
   let renderIndex;
   let effects;
-  let key;
   let focused = true;
   let online = true;
   let workspace = scope;
@@ -124,7 +124,19 @@ function screen(store) {
         slots[i] = { callback, deps };
         return callback;
       },
-      useEffect, useLayoutEffect: useEffect, useSyncExternalStore: (_, read) => read(),
+      useMemo(calculate, deps) {
+        const i = renderIndex++;
+        const old = slots[i];
+        if (old && deps.every((value, index) => Object.is(value, old.deps[index]))) return old.value;
+        const value = calculate();
+        slots[i] = { value, deps };
+        return value;
+      },
+      useEffect, useLayoutEffect(effect, deps) {
+        layouts.add(renderIndex);
+        useEffect(effect, deps);
+      },
+      useSyncExternalStore: (_, read) => read(),
     },
     'react/jsx-runtime': { jsx: node, jsxs: node },
     'react-native': { Text: 'Text', View: 'View' },
@@ -142,7 +154,7 @@ function screen(store) {
     '../lib/routeModal': { useRouteModal: () => (route) => opened.push(route) },
     './ui': { Button: 'Button' },
   };
-  const { ManualRecordingCheck } = (() => {
+  const { useManualRecordingCheck, ManualRecordingReview } = (() => {
     const exports = {};
     new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)(
       (specifier) => { assert.ok(modules[specifier], specifier); return modules[specifier]; }, exports, () => 1, () => {});
@@ -150,14 +162,9 @@ function screen(store) {
   })();
 
   function render() {
-    const child = ManualRecordingCheck({ householdId: 'household' });
-    if (child?.key !== key) {
-      slots.forEach((slot) => slot?.cleanup?.());
-      slots = [];
-      key = child?.key;
-    }
     renderIndex = 0;
     effects = [];
+    const review = useManualRecordingCheck('household');
     const nodes = [];
     function flatten(value) {
       if (Array.isArray(value)) value.forEach(flatten);
@@ -166,11 +173,12 @@ function screen(store) {
         flatten(value.props?.children);
       }
     }
-    flatten(child?.type(child.props));
+    flatten(ManualRecordingReview({ review, forEntry }));
     effects.forEach((effect) => effect());
     return {
       button: (label) => nodes.find((entry) => entry.type === 'Button' && entry.props.label === label)?.props,
       text: nodes.filter((entry) => typeof entry === 'string').join(' '),
+      blocksEntry: review.blocksEntry,
     };
   }
 
@@ -181,10 +189,16 @@ function screen(store) {
     setScope: (value) => { workspace = value; render(); },
     setFocus: (value) => { focused = value; render(); },
     revokeAccess: () => { status = 'unavailable'; revision++; render(); },
+    suspendLayout() {
+      for (const layout of layouts) {
+        slots[layout]?.cleanup?.();
+        delete slots[layout];
+      }
+    },
   };
 }
 
-test('a reopened recording can check a server result, clear just its marker and open the exact transaction', async () => {
+test('opening a confirmed transaction keeps its marker until Done clears only that recording', async () => {
   const storage = disk();
   const writer = createManualRecordingStore(storage);
   await writer.remember(scope, first);
@@ -202,14 +216,79 @@ test('a reopened recording can check a server result, clear just its marker and 
   ui.respondWith(async () => 'confirmed-transaction');
   await ui.render().button('Check recording').onPress();
   assert.deepEqual(ui.reads.map(({ householdId, requestId }) => ({ householdId, requestId })), [{ householdId: 'household', requestId: next }]);
-  assert.equal((await reader.latest(scope)).requestId, first);
+  assert.equal((await reader.latest(scope)).requestId, next);
   assert.equal(ui.invalidations(), 1);
   assert.match(ui.render().text, /Transaction was recorded/);
   ui.render().button('View transaction').onPress();
   assert.deepEqual(ui.opened, [{ pathname: '/transaction/[id]', params: { id: 'confirmed-transaction' } }]);
+  ui.setFocus(false);
+  ui.setFocus(true);
+  await passEvent();
+  assert.equal((await reader.latest(scope)).requestId, next);
+  await ui.render().button('Check recording').onPress();
   await ui.render().button('Done').onPress();
   await passEvent();
+  assert.equal((await reader.latest(scope)).requestId, first);
   assert.ok(ui.render().button('Check recording'));
+});
+
+test('starting a different entry works offline and leaves an unconfirmed receipt available', async () => {
+  const store = createManualRecordingStore(disk());
+  await store.remember(scope, first);
+  const ui = screen(store, true);
+  assert.equal(ui.render().blocksEntry, true);
+  await passEvent();
+  assert.equal(ui.render().blocksEntry, true);
+  await ui.render().button('Check recording').onPress();
+  assert.match(ui.render().text, /Couldn’t confirm/);
+  assert.equal(ui.render().blocksEntry, true);
+  ui.setOnline(false);
+  ui.render().button('Start a different entry').onPress();
+  assert.equal(ui.render().blocksEntry, false);
+  assert.equal(ui.render().button('Check again').disabled, true);
+  assert.equal((await store.latest(scope)).requestId, first);
+  ui.setFocus(false);
+  ui.setFocus(true);
+  await passEvent();
+  assert.equal(ui.render().blocksEntry, false);
+  const reopened = screen(store, true);
+  reopened.render();
+  await passEvent();
+  assert.equal(reopened.render().blocksEntry, true);
+});
+
+test('a storage read failure releases the form and leaves the earlier recording warning', async () => {
+  const storage = disk();
+  storage.getItem = () => { throw new Error('Storage unavailable'); };
+  const ui = screen(createManualRecordingStore(storage), true);
+  const loading = ui.render();
+  assert.equal(loading.blocksEntry, true);
+  assert.ok(loading.button('Start a different entry'));
+  await passEvent();
+  assert.equal(ui.render().blocksEntry, false);
+  assert.match(ui.render().text, /Couldn’t check for an earlier recording/);
+  assert.deepEqual(ui.reads, []);
+});
+
+test('an explicit Done waiting on storage cannot dismiss a check after the viewer goes away', async () => {
+  const storage = disk();
+  const { getItem } = storage;
+  const store = createManualRecordingStore(storage);
+  await store.remember(scope, first);
+  const ui = screen(store);
+  ui.render();
+  await passEvent();
+  ui.respondWith(async () => 'confirmed-transaction');
+  await ui.render().button('Check recording').onPress();
+  const pending = Promise.withResolvers();
+  storage.getItem = () => pending.promise;
+  const completing = ui.render().button('Done').onPress();
+  await passEvent();
+  ui.setFocus(false);
+  pending.resolve(getItem());
+  await completing;
+  storage.getItem = getItem;
+  assert.equal((await store.latest(scope)).requestId, first);
 });
 
 test('missing, failed and late results never confirm a recording or discard another scope’s marker', async () => {
@@ -266,4 +345,24 @@ test('losing focus or account access cancels the status read and ignores a late 
     assert.equal(ui.invalidations(), 0);
     assert.equal((await store.latest(scope)).requestId, first);
   }
+});
+
+test('a suspended editor can check again even when it returns with the same scope and focus', async () => {
+  const store = createManualRecordingStore(disk());
+  await store.remember(scope, first);
+  const ui = screen(store, true);
+  ui.render();
+  await passEvent();
+  const delayed = Promise.withResolvers();
+  ui.respondWith(() => delayed.promise);
+  const checking = ui.render().button('Check recording').onPress();
+  ui.suspendLayout();
+  ui.render();
+  await passEvent();
+  assert.equal(ui.reads[0].signal.aborted, true);
+  assert.equal(ui.render().button('Check recording').loading, false);
+  delayed.resolve('prior-reading');
+  await checking;
+  assert.doesNotMatch(ui.render().text, /was recorded/);
+  assert.equal((await store.latest(scope)).requestId, first);
 });

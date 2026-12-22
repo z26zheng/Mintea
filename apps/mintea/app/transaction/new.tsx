@@ -1,6 +1,6 @@
 import { useReportingDate } from '../../lib/useReportingDate';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
-import { Keyboard, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -35,7 +35,7 @@ import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { AccountPicker } from '../../components/AccountPicker';
 import { BillDateInput } from '../../components/BillDateInput';
 import { CategoryPicker } from '../../components/CategoryPicker';
-import { ManualRecordingCheck } from '../../components/ManualRecordingCheck';
+import { ManualRecordingReview, useManualRecordingCheck } from '../../components/ManualRecordingCheck';
 import { RequireAuth } from '../../components/RequireAuth';
 import { TagList } from '../../components/TagChip';
 import { TagPicker } from '../../components/TagPicker';
@@ -133,6 +133,8 @@ function NewTransaction() {
   const tags = useQuery(tagsQuery(client));
   const householdId = profile.data?.household_id;
   const ownerId = profile.data?.id;
+  const earlierRecording = useManualRecordingCheck(profile.isSuccess && !profile.isPlaceholderData && ownerId === queryViewer
+    ? householdId : undefined);
   const accountQualifiers = useAccountDisambiguation(accounts.data, ownerId, profile.isSuccess && !profile.isPaused ? householdId : undefined);
   const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
   const today = ownerId === queryViewer && profile.data?.timezone && profile.isSuccess ? householdDay : '';
@@ -273,7 +275,7 @@ function NewTransaction() {
   const checking = !accounts.isSuccess || !profile.isSuccess || accounts.isFetching || profile.isFetching;
   const noTransferAccounts = !checking && !queryError && isTransfer && transferSources.length === 0;
   const setup = !checking && !queryError ? entry?.setup : null;
-  const recordDisabled = returningFromSetup || !!queryError || checking || sourceOptions.length === 0;
+  const recordDisabled = returningFromSetup || !!queryError || checking || sourceOptions.length === 0 || earlierRecording.blocksEntry;
   const exit = useDraftExit({
     dirty: !create.isSuccess && dirty,
     busy: recording || returningFromSetup || picker !== null,
@@ -392,10 +394,19 @@ function NewTransaction() {
       : 'Could not verify your accounts and reporting settings.'}
       onRetry={() => void Promise.all([accounts.refetch(), profile.refetch()])} />
   ) : null;
+  const earlierRecordingNotice = <ManualRecordingReview review={earlierRecording} forEntry onStartDifferent={() => {
+    requestAnimationFrame(() => {
+      const target = accountTrigger.current ?? manualAccountTrigger.current;
+      if (!target) return;
+      if (native) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+      else target.focus();
+    });
+  }} />;
   const form = !dirty && !busy && !picker && !exit.confirmation && (queryError || !eligible.length) ? (
     <>
       <ModalHeader title="Add activity" onClose={exit.close} />
       <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-4 px-4 py-6 sm:px-6">
+        {earlierRecordingNotice}
         {errorNotice ?? (setup ? (
           <Card className="gap-4 p-5 sm:p-6">
             <Ionicons aria-hidden name="wallet-outline" size={26} color={colors.accent} accessible={false} />
@@ -421,9 +432,7 @@ function NewTransaction() {
         contentContainerStyle={native ? { paddingBottom: Math.max(56, insets.bottom + 24) } : undefined}
         contentContainerClassName="gap-4 px-4 py-5 pb-14 sm:px-6">
         {errorNotice}
-        {householdId && !checking && !queryError && !busy && !pendingRequest.current ? (
-          <ManualRecordingCheck householdId={householdId} />
-        ) : null}
+        {!busy && !pendingRequest.current ? earlierRecordingNotice : null}
         {returningFromSetup ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
           Checking the new account…
         </Text> : null}
@@ -649,5 +658,11 @@ function PreviewLeg({ name, currency, amountCents }: { name: string; currency: s
 }
 
 export default function NewTransactionRoute() {
-  return <RequireAuth><NewTransaction /></RequireAuth>;
+  const { sessionScope } = useAuth();
+  const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  if (scene.scope !== sessionScope) {
+    setScene({ scope: sessionScope, revision: scene.revision + 1 });
+    return null;
+  }
+  return <RequireAuth><NewTransaction key={scene.revision} /></RequireAuth>;
 }
