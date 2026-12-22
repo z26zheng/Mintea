@@ -5,6 +5,7 @@ import { Redirect, useRouter } from 'expo-router';
 import { AuthButton, AuthFrame, AuthNotice, AuthTextButton, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
 import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { AuthPasswordField } from '../../components/auth/AuthPasswordField';
+import { SignedInAccountHelp } from '../../components/auth/SignedInAccountHelp';
 import { FinishSignIn } from '../../components/auth/FinishSignIn';
 import { Loading } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
@@ -56,14 +57,15 @@ function PasswordResetForm() {
   }, [completed, mfaStatus, resumeInvite]);
 
   if (isLoading || mfaStatus === 'checking') return <Loading label={completed ? 'Finishing sign-in…' : 'Checking your reset link…'} />;
-  if (session && (isRecoveringPassword || completed) && mfaStatus !== 'ready') {
+  if (session && mfaStatus !== 'ready') {
     return <Redirect href="/(auth)/verify-mfa" />;
   }
   if (completed) return <FinishSignIn invite={completed.invite} />;
   if (busy === 'save' && session && !isRecoveringPassword) return <Loading label="Saving your password…" />;
 
+  if (session && !isRecoveringPassword) return <SignedInAccountHelp password linkError={linkError} />;
   const invite = authReturn?.flow === 'recovery' ? authReturn.invite : null;
-  if (!session || !isRecoveringPassword) {
+  if (!session) {
     return (
       <AuthFrame
         title="Get a new reset link"

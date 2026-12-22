@@ -5,11 +5,21 @@ import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-
 import { useAuth } from '../../lib/auth';
 import { validateAuthEmail } from '../../lib/authFlow';
 import { AuthButton, AuthFrame, AuthNotice, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
+import { SignedInAccountHelp } from '../../components/auth/SignedInAccountHelp';
 import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
 import { Field, Loading } from '../../components/ui';
 
 export default function ForgotPassword() {
-  const { isLoading, isRecoveringPassword, requestPasswordReset, resumedInvite,
+  const { session, isLoading, isRecoveringPassword, mfaStatus } = useAuth();
+  if (isLoading || mfaStatus === 'checking') return <Loading label="Opening Mintea…" />;
+  if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
+  if (session && mfaStatus !== 'ready') return <Redirect href="/(auth)/verify-mfa" />;
+  if (session) return <SignedInAccountHelp password />;
+  return <ResetRequest />;
+}
+
+function ResetRequest() {
+  const { requestPasswordReset, resumedInvite,
     passwordResetDraft, setPasswordResetDraft } = useAuth();
   const router = useRouter();
   const { resume } = useLocalSearchParams<{ resume?: string }>();
@@ -33,9 +43,6 @@ export default function ForgotPassword() {
     setTouched(false);
     setPasswordResetDraft('');
   }, [passwordResetDraft, setPasswordResetDraft]));
-
-  if (isLoading) return <Loading label="Opening Mintea…" />;
-  if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
 
   function backToSignIn() {
     router.dismissTo({

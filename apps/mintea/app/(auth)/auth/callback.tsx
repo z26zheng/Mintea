@@ -3,6 +3,7 @@ import { Platform, TextInput, View } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 
 import { AuthButton, AuthFrame, AuthNotice, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../../components/auth/AuthFrame';
+import { SignedInAccountHelp } from '../../../components/auth/SignedInAccountHelp';
 import { FinishSignIn } from '../../../components/auth/FinishSignIn';
 import { useEmailCooldown } from '../../../components/auth/useEmailCooldown';
 import { Field, Loading } from '../../../components/ui';
@@ -21,6 +22,7 @@ export default function AuthCallback() {
     return <FinishSignIn invite={authReturn.invite} />;
   }
 
+  if (session) return <SignedInAccountHelp linkError={linkError} />;
   const isSignup = authReturn?.flow === 'signup';
   const invite = authReturn?.invite ?? null;
   function goToSignIn() {
@@ -32,7 +34,7 @@ export default function AuthCallback() {
     });
   }
 
-  if (!session && isSignup && authReturn.outcome === 'failed' && linkError) {
+  if (isSignup && authReturn.outcome === 'failed' && linkError) {
     return (
       <RequestConfirmationLink
         linkError={linkError}
@@ -44,7 +46,7 @@ export default function AuthCallback() {
 
   const googleIncomplete = authReturn?.flow === 'oauth' && authReturn.outcome === 'failed';
   const title = googleIncomplete ? 'Google sign-in didn’t finish'
-    : isSignup ? (linkError ? 'Confirmation link unavailable' : 'Confirm your email') : 'Continue to Mintea';
+    : isSignup ? 'Confirm your email' : 'Continue to Mintea';
   return (
     <AuthFrame
       title={title}

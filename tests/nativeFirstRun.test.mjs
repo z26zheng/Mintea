@@ -168,11 +168,17 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     );
     return exports;
   }
-  if (path === 'app/(auth)/sign-in.tsx' || path === 'app/(auth)/auth/callback.tsx') {
+  if (path.startsWith('app/(auth)/')) {
     module['../../components/auth/AuthFrame'].AuthFrame = load('components/auth/AuthFrame.tsx').AuthFrame;
   }
+  if (['app/(auth)/forgot-password.tsx', 'app/(auth)/reset-password.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
+    module['../../components/auth/SignedInAccountHelp'] = load('components/auth/SignedInAccountHelp.tsx', {
+      ...module, './AuthFrame': module['../../components/auth/AuthFrame'],
+      '../../lib/appDestinations': load('lib/appDestinations.ts'),
+    });
+  }
   if (path === 'app/(auth)/auth/callback.tsx') {
-    for (const name of ['lib/auth', 'lib/authFlow', 'components/ui', 'components/auth/AuthFrame',
+    for (const name of ['lib/auth', 'lib/authFlow', 'components/ui', 'components/auth/AuthFrame', 'components/auth/SignedInAccountHelp',
       'components/auth/FinishSignIn', 'components/auth/useEmailCooldown']) {
       module[`../../../${name}`] = module[`../../${name}`];
     }
@@ -599,17 +605,59 @@ test('a confirmation resend failure leaves the entered email available to retry'
   assert.equal(requests, 2);
 });
 
-test('failed provider callbacks and signed-in sessions do not show the confirmation resend form', () => {
-  for (const auth of [
-    { authReturn: { flow: 'oauth', outcome: 'failed', invite: null } },
-    { authReturn: { flow: 'signup', outcome: 'failed', invite: null }, session: {}, mfaStatus: 'ready' },
-  ]) {
-    const screen = view('app/(auth)/auth/callback.tsx', { auth: { linkError: 'Could not open link.', ...auth } });
-    screen.render();
+test('a failed signed-out provider callback returns to sign-in without a signup resend', () => {
+  const screen = view('app/(auth)/auth/callback.tsx', { auth: {
+    linkError: 'Could not open link.', authReturn: { flow: 'oauth', outcome: 'failed', invite: null },
+  } });
+  screen.render();
+  assert.equal(screen.fields.size, 0);
+  assert.equal(screen.actions.has('Send confirmation email'), false);
+  assert.equal(screen.actions.has('Go to sign in'), true);
+});
+
+test('inactive links with a session offer a deliberate account choice instead of a misleading sign-in or email form', () => {
+  for (const path of ['forgot-password', 'reset-password', 'auth/callback']) {
+    const signup = path === 'auth/callback';
+    const auth = {
+      session: { user: { id: 'reader', email: 'private@example.test' } }, mfaStatus: 'ready',
+      linkError: 'This link expired.', authReturn: { flow: signup ? 'signup' : 'recovery', outcome: 'failed', invite: null },
+      requestPasswordReset: () => assert.fail('No link requested'), signOut: () => assert.fail('No sign-out requested'),
+    };
+    const screen = view(`app/(auth)/${path}.tsx`, { auth });
+    const text = screen.render();
+    assert.match(text, /already signed in/i);
+    assert.doesNotMatch(text, /private@example|Back to sign in|Go to sign in|Send confirmation email/);
     assert.equal(screen.fields.size, 0);
-    assert.equal(screen.actions.has('Send confirmation email'), false);
-    assert.equal(screen.actions.has('Go to sign in'), true);
+    assert.deepEqual(screen.calls, []);
+    screen.actions.get('Open Profile to switch').onPress();
+    assert.deepEqual(screen.calls.pop(), ['replace', { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } }]);
+    screen.actions.get(signup ? 'Continue to Mintea' : 'Open password settings').onPress();
+    assert.deepEqual(screen.calls.pop(), ['replace', signup ? '/(tabs)/dashboard'
+      : { pathname: '/(tabs)/settings', params: { section: 'access', task: 'password' } }]);
+    const locked = view(`app/(auth)/${path}.tsx`, { auth: { ...auth, mfaStatus: 'required' } });
+    locked.render();
+    assert.deepEqual(locked.calls, [['redirect', '/(auth)/verify-mfa']]);
+    assert.equal(locked.actions.size, 0);
   }
+});
+
+test('a signed-out recovery retains email entry, invitation context and a way back', () => {
+  const invite = 'f'.repeat(64);
+  const calls = [];
+  const route = view('app/(auth)/reset-password.tsx', { auth: {
+    authReturn: { flow: 'recovery', outcome: 'failed', invite }, resumeInvite: (token) => calls.push(token),
+  } });
+  route.render();
+  route.actions.get('Request a reset link').onPress();
+  assert.deepEqual(calls, [invite]);
+  assert.deepEqual(route.calls, [['replace', { pathname: '/(auth)/forgot-password', params: { resume: 'family' } }]]);
+  const form = view('app/(auth)/forgot-password.tsx', {
+    auth: { resumedInvite: invite, passwordResetDraft: '' }, params: { resume: 'family' },
+  });
+  form.render();
+  assert.equal(form.fields.get('Email address').value, '');
+  form.actions.get('Back to sign in').onPress();
+  assert.deepEqual(form.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { resume: 'family' } }]]);
 });
 
 test('native recovery and MFA still take priority over the sign-in form', () => {
