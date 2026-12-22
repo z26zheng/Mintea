@@ -1,4 +1,4 @@
-import { useMemo, useState, type Ref } from 'react';
+import { useMemo, type Ref } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import {
   formatFullDate, type AccountRow, type BalanceHistoryChange, type BalanceSnapshot,
@@ -16,9 +16,18 @@ const title = 'text-base font-semibold text-ink-900 dark:text-ink-50';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600';
 type Mode = 'all' | 'differences' | 'review';
 export type CsvPreview = { file: string; changes: BalanceHistoryChange[] };
+export type BalanceReviewControls = { mode: Mode; limit: number; replacements: ReadonlySet<string> };
 
-export function BalanceImportReview({ preview, snapshots, account, busy, canEdit, saving, error, save, cancel, reload, heading }: {
+export function initialBalanceReviewControls(): BalanceReviewControls {
+  return { mode: 'all', limit: pageSize, replacements: new Set() };
+}
+
+export function BalanceImportReview({
+  preview, controls, updateControls, snapshots, account, busy, canEdit, saving, error, save, cancel, reload, heading,
+}: {
   preview: CsvPreview;
+  controls: BalanceReviewControls;
+  updateControls: (update: (previous: BalanceReviewControls) => BalanceReviewControls) => void;
   snapshots: readonly BalanceSnapshot[];
   account: Pick<AccountRow, 'currency' | 'is_asset'>;
   busy: boolean;
@@ -31,10 +40,9 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
   heading: Ref<Text>;
 }) {
   const step = useInlineFocus();
-  const [mode, setMode] = useState<Mode>('all');
-  const [limit, setLimit] = useState(pageSize);
-  const [replacements, setReplacements] = useState<ReadonlySet<string>>(() => new Set());
-  const model = useMemo(() => reviewSnapshots(preview.changes, snapshots, replacements), [preview, snapshots, replacements]);
+  const { changes } = preview;
+  const { mode, limit, replacements } = controls;
+  const model = useMemo(() => reviewSnapshots(changes, snapshots, replacements), [changes, snapshots, replacements]);
   const direction = account.is_asset ? 1 : -1;
   const blocked = model.stale || error?.code === '40001';
   const reviewing = mode === 'review' && !blocked;
@@ -44,8 +52,7 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
   const needsCurrencyReview = model.different.some((row) => row.currencyChange);
   function show(next: Mode) {
     step.request('step');
-    setLimit(pageSize);
-    setMode(next);
+    updateControls((previous) => ({ ...previous, mode: next, limit: pageSize }));
   }
   const headingTarget = step.target<Text>('step');
   return (
@@ -89,7 +96,9 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
                 <View className="flex-row items-center gap-2">
                   <Text className={muted}>Replace all</Text>
                   <Switch accessibilityLabel="Replace all different balances" value={model.replaced === model.different.length}
-                    disabled={busy} onValueChange={(on) => setReplacements(new Set(on ? model.different.map(({ change }) => change.date) : []))} />
+                    disabled={busy} onValueChange={(on) => updateControls((previous) => ({
+                      ...previous, replacements: new Set(on ? model.different.map(({ change }) => change.date) : []),
+                    }))} />
                 </View>
               ) : null}
             </View>
@@ -131,7 +140,9 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
                 <View className="flex-row items-center justify-between gap-3 rounded-xl bg-ink-50 px-3 dark:bg-ink-950">
                   <Text className={`min-w-0 flex-1 ${muted}`}>{action}</Text>
                   <Switch accessibilityLabel={`${action} for ${date}`} value={state === 'replace'} disabled={busy}
-                    onValueChange={(on) => setReplacements((previous) => chooseSnapshotDate(previous, change.date, on))} />
+                    onValueChange={(on) => updateControls((previous) => ({
+                      ...previous, replacements: chooseSnapshotDate(previous.replacements, change.date, on),
+                    }))} />
                 </View>
               ) : null}
             </View>
@@ -140,7 +151,7 @@ export function BalanceImportReview({ preview, snapshots, account, busy, canEdit
         {limit < visible.length ? (
           <Button label="Show more CSV rows" variant="secondary" onPress={() => {
             step.request(visible[limit]!.change.date);
-            setLimit(limit + pageSize);
+            updateControls((previous) => ({ ...previous, limit: previous.limit + pageSize }));
           }} />
         ) : null}
         {blocked ? (

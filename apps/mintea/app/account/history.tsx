@@ -27,7 +27,9 @@ import {
 } from '@mintea/core';
 
 import { BalanceHistorySummary } from '../../components/accounts/BalanceHistorySummary';
-import { BalanceImportReview, type CsvPreview } from '../../components/accounts/BalanceImportReview';
+import {
+  BalanceImportReview, initialBalanceReviewControls, type BalanceReviewControls, type CsvPreview,
+} from '../../components/accounts/BalanceImportReview';
 import { BalanceDateComparison } from '../../components/accounts/BalanceDateComparison';
 import { BalanceSnapshotValue } from '../../components/accounts/BalanceSnapshotValue';
 import { BillDateInput } from '../../components/BillDateInput';
@@ -47,6 +49,7 @@ const PAGE_SIZE = 20;
 
 type Editor = { date: string; amount: string; original?: BalanceSnapshot };
 type PendingFile = { file: PickedCsvFile; sample: CsvNumberChoice; format?: CsvAmountFormat };
+type CsvDraft = CsvPreview & { controls: BalanceReviewControls };
 
 function originalInput(original: BalanceSnapshot, account: AccountRow) {
   return original.currency && original.currency !== account.currency
@@ -59,20 +62,30 @@ function AccountHistoryScreen() {
   const dismiss = useDismiss('/(tabs)/accounts');
   const accountList = useQuery({ ...accountsQuery(client), refetchOnMount: 'always' });
   const account = typeof id === 'string' ? accountList.data?.find((entry) => entry.id === id) : undefined;
+  const accountError = accountList.isPaused ? 'Reconnect to check this account.'
+    : accountList.isError ? 'Could not load this account.' : null;
+  const retryAccount = () => { void accountList.refetch(); };
 
   return (
     <Screen maxWidth="5xl">
-      {!account || !session || accountList.isError ? <ModalHeader title="Balance history" headingLevel={1} onClose={dismiss} /> : null}
-      {accountList.isPending && accountList.isPaused ? <ErrorNotice message="Reconnect to check this account." onRetry={() => void accountList.refetch()} /> :
-        accountList.isPending ? <Loading label="Loading account" /> :
-        accountList.isError ? <ErrorNotice message="Could not load this account." onRetry={() => void accountList.refetch()} /> :
-          account && session ? <AccountHistory key={JSON.stringify([session.user.id, account.id, account.currency, account.is_asset])} account={account} viewerId={session.user.id} startAdd={add === '1'} /> :
-            <EmptyState icon="wallet-outline" title="Account unavailable" message="Choose an available account from Accounts." />}
+      {account && session ? (
+        <AccountHistory key={JSON.stringify([session.user.id, account.household_id, account.id, account.owner_user_id, account.currency, account.is_asset])}
+          account={account} viewerId={session.user.id} startAdd={add === '1'} accountError={accountError} retryAccount={retryAccount} />
+      ) : (
+        <>
+          <ModalHeader title="Balance history" headingLevel={1} onClose={dismiss} />
+          {accountError ? <ErrorNotice message={accountError} onRetry={retryAccount} /> :
+            accountList.isPending ? <Loading label="Loading account" /> :
+              <EmptyState icon="wallet-outline" title="Account unavailable" message="Choose an available account from Accounts." />}
+        </>
+      )}
     </Screen>
   );
 }
 
-function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; viewerId: string; startAdd: boolean }) {
+function AccountHistory({ account, viewerId, startAdd, accountError, retryAccount }: {
+  account: AccountRow; viewerId: string; startAdd: boolean; accountError: string | null; retryAccount: () => void;
+}) {
   const { client } = useAuth();
   const focused = useIsFocused();
   const { isLarge } = useBreakpoint();
@@ -103,7 +116,8 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   const [listLimit, setListLimit] = useState(PAGE_SIZE);
   const [editor, setEditor] = useState<Editor | null>(() => startAdd && canManage ? { date: '', amount: '' } : null);
   const [editorError, setEditorError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<CsvPreview | null>(null);
+  // Keep the file and its selections together when a refresh hides the review.
+  const [preview, setPreview] = useState<CsvDraft | null>(null);
   const [pendingFile, setPendingFile] = useState<PendingFile | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
   const [reloading, setReloading] = useState(false);
@@ -119,7 +133,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
   const sameDate = editor && !editor.original ? snapshots.find((row) => row.date === editor.date) : undefined;
   const unchangedNew = !!sameDate && sameDate.currency === account.currency && entered === sameDate.balanceCents * direction;
 
-  const canEdit = canManage && Boolean(today) && history.isSuccess && !history.isPaused && !history.isFetching;
+  const canEdit = canManage && !accountError && Boolean(today) && history.isSuccess && !history.isPaused && !history.isFetching;
   const csvContext = useRef({ today, canEdit, snapshots });
   useLayoutEffect(() => { csvContext.current = { today, canEdit, snapshots }; }, [today, canEdit, snapshots]);
   const save = useMutation({
@@ -245,14 +259,18 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
       }
       page.request('file', origin);
       setPendingFile(null);
-      setPreview({ file: picked.name, changes: prepareBalanceHistoryChanges(incoming.snapshots, latest.snapshots) });
-      setPreviewRevision((revision) => revision + 1);
+      openPreview(picked.name, prepareBalanceHistoryChanges(incoming.snapshots, latest.snapshots));
     } catch (error) {
       page.cancel();
       setFileError(error instanceof Error ? error.message : 'Could not read the CSV.');
     } finally {
       setReadingFile(false);
     }
+  }
+
+  function openPreview(file: string, changes: BalanceHistoryChange[]) {
+    setPreview({ file, changes, controls: initialBalanceReviewControls() });
+    setPreviewRevision((revision) => revision + 1);
   }
 
   async function reloadHistory() {
@@ -263,8 +281,7 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
     if (!refreshed.isSuccess || refreshed.isPaused) return;
     if (preview) {
       page.request('file');
-      setPreview({ file: preview.file, changes: prepareBalanceHistoryChanges(preview.changes, refreshed.data) });
-      setPreviewRevision((revision) => revision + 1);
+      openPreview(preview.file, prepareBalanceHistoryChanges(preview.changes, refreshed.data));
       save.reset();
       return;
     }
@@ -278,10 +295,12 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
 
   const header = (
     <>
-      <ModalHeader title="Balance history" headingLevel={1} subtitle={account.name} onClose={exit.close} closeDisabled={busy} />
+      <ModalHeader title="Balance history" headingLevel={1} subtitle={accountError ? undefined : account.name}
+        onClose={exit.close} closeDisabled={busy} />
       {exit.confirmation}
     </>
   );
+  if (accountError) return <>{header}<ErrorNotice message={accountError} onRetry={retryAccount} /></>;
   if (history.isPaused) return <>{header}<ErrorNotice message="Reconnect to check this balance history." onRetry={() => void history.refetch()} /></>;
   if (history.isPending) return <>{header}<Loading label="Loading balance history" /></>;
   if (history.isError) return <>{header}<ErrorNotice message="Could not verify this account and its balance history. Refresh to check again."
@@ -385,8 +404,10 @@ function AccountHistory({ account, viewerId, startAdd }: { account: AccountRow; 
           ) : null}
         </View>
 
-        {preview ? (
+        {preview && canManage && today ? (
           <BalanceImportReview key={previewRevision} preview={preview} snapshots={snapshots} account={account}
+            controls={preview.controls} updateControls={(update) => setPreview((current) => current?.changes === preview.changes
+              ? { ...current, controls: update(current.controls) } : current)}
             heading={page.target('file')} busy={busy} canEdit={canEdit} saving={save.isPending} error={save.error}
             save={saveChanges} reload={() => { void reloadHistory(); }}
             cancel={() => exit.confirmReset(() => { setPreview(null); save.reset(); })} />

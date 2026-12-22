@@ -96,21 +96,12 @@ function reviewView() {
   });
   const require = createRequire(import.meta.url);
   const exports = {};
-  const state = [];
   const actions = new Map();
   const writes = [];
   const focused = [];
   const pass = ({ children }) => children;
-  let index;
   const modules = {
-    react: {
-      useMemo: (derive) => derive(),
-      useState(initial) {
-        const slot = index++;
-        if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
-        return [state[slot], (value) => { state[slot] = typeof value === 'function' ? value(state[slot]) : value; }];
-      },
-    },
+    react: { useMemo: (derive) => derive() },
     'react-native': {
       Text: pass, View: pass, Pressable: ({ children, onPress }) => {
         actions.set(children.props.children, onPress); return children;
@@ -130,13 +121,14 @@ function reviewView() {
     },
   };
   new Function('require', 'exports', outputText)((name) => modules[name] ?? require(name), exports);
+  let controls = exports.initialBalanceReviewControls();
   return {
-    actions, writes, focused,
+    actions, writes, focused, initialBalanceReviewControls: exports.initialBalanceReviewControls,
     render(extra = {}) {
-      index = 0;
       actions.clear();
       return renderToStaticMarkup(createElement(exports.BalanceImportReview, {
         account, snapshots, preview, canEdit: true, busy: false, saving: false, save: (changes) => writes.push(changes),
+        controls, updateControls: (update) => { controls = update(controls); },
         cancel: () => {}, reload: () => {}, ...extra,
       }));
     },
@@ -195,6 +187,131 @@ test('equal cents with an unverified or foreign denomination need explicit per-d
   const retry = reviewSnapshots(changes, incoming, selected);
   assert.equal(retry.recorded, 2);
   assert.deepEqual(retry.changes, []);
+});
+
+function historyView(saved) {
+  const view = reviewView();
+  const file = new URL('../apps/mintea/app/account/history.tsx', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  });
+  const owner = { ...account, id: 'card', name: 'Card', household_id: 'home', owner_user_id: 'reader', is_manual: true };
+  const accounts = { isSuccess: true, data: [owner] };
+  const history = { isSuccess: true, data: saved, refetch: async () => history };
+  const profile = { isSuccess: true, isFetchedAfterMount: true, data: { id: 'reader', household_id: 'home', timezone: 'UTC' } };
+  const writes = [];
+  const hooks = [];
+  let slot;
+  let key;
+  const require = createRequire(import.meta.url);
+  const exports = {};
+  const modules = {
+    react: {
+      useState(initial) {
+        const index = slot++;
+        if (!(index in hooks)) hooks[index] = typeof initial === 'function' ? initial() : initial;
+        return [hooks[index], (next) => { hooks[index] = typeof next === 'function' ? next(hooks[index]) : next; }];
+      },
+      useRef: (value) => hooks[slot++] ??= { current: value },
+      useEffect: () => {},
+      useLayoutEffect: (effect) => effect(),
+    },
+    'react-native': { Platform: { OS: 'android' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
+    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ id: owner.id }) },
+    '@tanstack/react-query': {
+      useQuery: ({ result }) => result, useQueryClient: () => ({}),
+      useMutation: () => ({ mutate: (changes) => writes.push(changes), reset: () => {} }),
+    },
+    '@mintea/core': {
+      accountsQuery: () => ({ result: accounts }), accountBalanceHistoryQuery: () => ({ result: history }),
+      profileQuery: () => ({ result: profile }), isManualAccountCurrency: () => true,
+      isHistoricalBalanceDate: () => true, formatFullDate: (date) => date,
+      previewBalanceHistoryCsv, prepareBalanceHistoryChanges,
+    },
+    '../../components/accounts/BalanceImportReview': {
+      BalanceImportReview: 'BalanceImportReview', initialBalanceReviewControls: view.initialBalanceReviewControls,
+    },
+    '../../lib/useReportingDate': { useReportingDate: () => today },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
+    '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => ({ text: csv, name: 'history.csv' }) },
+    '../../components/useDraftExit': { useDraftExit: ({ dismiss }) => ({ close: dismiss }) },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ captureOrigin() {}, cancel() {}, request() {}, target() {} }) },
+    '../../lib/useDismiss': { useDismiss: () => () => {} },
+  };
+  const hosts = new Proxy({}, { get: (_, name) => name });
+  new Function('require', 'exports', outputText)((name) =>
+    modules[name] ?? (name === 'react/jsx-runtime' ? require(name) : hosts), exports);
+  function find(node, type, label) {
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const found = find(child, type, label);
+        if (found) return found;
+      }
+    } else if (node?.type === type && (label === undefined || node.props.label === label)) {
+      return node.props;
+    } else if (node?.props) {
+      return find(node.props.children, type, label);
+    }
+  }
+  function render() {
+    slot = 0;
+    const screen = exports.default().props.children.type().props.children;
+    if (screen.key !== key || typeof screen.type !== 'function') hooks.length = 0;
+    key = screen.key;
+    const tree = typeof screen.type === 'function' ? screen.type(screen.props) : screen;
+    const review = find(tree, 'BalanceImportReview');
+    return {
+      button: (label) => find(tree, 'Button', label),
+      error: find(tree, 'ErrorNotice')?.message,
+      review: review ? view.render(review) : null,
+    };
+  }
+  return { accounts, history, writes, render, actions: view.actions };
+}
+
+test('a temporary account or history refresh failure hides the review and restores the confirmed dates on recovery', async () => {
+  const saved = snapshots.map((row) => ({ ...row, currency: 'USD' }));
+  const flow = historyView(saved);
+  await flow.render().button('Choose balance-history CSV').onPress();
+  flow.render();
+  const chooseOriginalDate = flow.actions.get('Use CSV balance and confirm CAD for 2026-10-14');
+  chooseOriginalDate(true);
+  flow.render();
+  flow.actions.get('Review changes')();
+  assert.match(flow.render().review, /Confirm balance changes.*Replace balance and confirm CAD/);
+
+  for (const [query, unavailable] of [
+    [flow.history, { isPaused: true }],
+    [flow.history, { isError: true, isSuccess: false }],
+    [flow.accounts, { isError: true, isSuccess: false }],
+  ]) {
+    Object.assign(query, unavailable);
+    const hidden = flow.render();
+    assert.ok(hidden.error);
+    assert.equal(hidden.review, null);
+    assert.deepEqual(flow.writes, []);
+    Object.assign(query, { isPaused: false, isError: false, isSuccess: true });
+    flow.history.isFetching = true;
+    assert.match(flow.render().review, /Confirm balance changes/);
+    assert.equal(flow.actions.has('Import 2 snapshots'), false);
+    flow.history.isFetching = false;
+    assert.match(flow.render().review, /Confirm balance changes.*Replace balance and confirm CAD/);
+  }
+
+  flow.actions.get('Import 2 snapshots')();
+  assert.deepEqual(flow.writes[0], prepareBalanceHistoryChanges(readBalanceHistoryCsv(csv, account, today), saved).slice(0, 2));
+
+  flow.history.data = [{ ...saved[0] }, saved[1], { ...saved[2], currency: 'EUR' }];
+  assert.match(flow.render().review, /Refresh and review again/);
+  assert.equal(flow.actions.has('Import 2 snapshots'), false);
+  await flow.actions.get('Refresh and review again')();
+  chooseOriginalDate(true);
+  assert.match(flow.render().review, /Review snapshots.*1 to add · 0 to replace/);
+  assert.doesNotMatch(flow.render().review, /Replace balance and confirm CAD/);
+
+  flow.accounts.data = [];
+  assert.equal(flow.render().review, null);
 });
 
 test('out-of-range history stays visible without offering a rounded replacement', () => {
