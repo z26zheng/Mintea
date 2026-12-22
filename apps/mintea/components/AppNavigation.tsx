@@ -132,9 +132,9 @@ export function AppNavigation({ current }: { current?: string }) {
 
   const rail = width < 1060;
   const usableHeight = height - insets.top - insets.bottom;
-  const compactHeight = usableHeight < 864;
+  const compactHeight = usableHeight < 964;
   // Pack the scrollable links on short screens while keeping Profile pinned.
-  const short = usableHeight < 752;
+  const short = usableHeight < 852;
   const rowGap = short ? 'gap-0' : compactHeight ? 'gap-0.5' : 'gap-1';
   const sideItem = rail
     ? `justify-center ${short ? 'min-h-11 gap-0.5 py-1' : compactHeight ? 'min-h-12 gap-1 py-1' : 'min-h-12 gap-1 py-2'}`
@@ -201,8 +201,8 @@ export function AppNavigation({ current }: { current?: string }) {
       <Pressable accessibilityRole="link" accessibilityLabel="Mintea overview"
         className={`min-h-11 justify-center rounded-xl ${focus} ${rail
           ? short ? 'mb-1 items-center' : 'mb-3 items-center py-1'
-          : short ? 'shrink-0 px-1' : compactHeight ? 'my-3 pl-3' : 'mb-6 mt-7 pl-3'}`}>
-        {rail ? <MinteaMark size={34} /> : <MinteaLockup compact />}
+          : short ? 'w-11 shrink-0 items-center' : compactHeight ? 'my-3 pl-3' : 'mb-6 mt-7 pl-3'}`}>
+        {rail || short ? <MinteaMark size={34} /> : <MinteaLockup compact />}
       </Pressable>
     </Link>
   );
@@ -214,7 +214,7 @@ export function AppNavigation({ current }: { current?: string }) {
       style={{ width: (rail ? 100 : 236) + insets.left, paddingLeft: insets.left, paddingTop: insets.top, paddingBottom: insets.bottom }}>
       <ScrollView className="min-h-0 flex-1" contentContainerStyle={{ flexGrow: 1 }}
         contentContainerClassName={rail ? (short ? 'px-1.5 py-2' : 'px-1.5 py-4') : short ? 'px-4 pb-2 pt-1' : 'px-4 pb-5'}>
-        {short && !rail ? <View className="mb-1 flex-row flex-wrap items-center justify-between gap-2">{brand}{search}</View> : <>{brand}{search}</>}
+        {short && !rail ? <View className="mb-1 flex-row items-center gap-2">{brand}{search}</View> : <>{brand}{search}</>}
         <View className={rowGap}>{daily.map(item)}</View>
         <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'my-1' : compactHeight ? 'my-2' : 'my-5'}`} />
         <View className={rowGap}>{planning.map(item)}</View>

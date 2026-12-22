@@ -111,7 +111,13 @@ test('short sidebars and rails conserve height while keeping Search and every ma
     assert.match(brand.props.children.props.className, /min-h-11/);
     assert.equal(search.type, 'Search');
     assert.equal(search.props.short, true);
-    if (width === 1280) assert.match(top.props.className, /flex-row flex-wrap/);
+    if (width === 1280) {
+      assert.match(top.props.className, /flex-row/);
+      assert.doesNotMatch(top.props.className, /flex-wrap/);
+      assert.match(brand.props.children.props.className, /w-11/);
+      assert.equal(brand.props.children.props.children.props.size, 34);
+      assert.equal(brand.props.children.props.accessibilityLabel, 'Mintea overview');
+    }
     const items = [];
     function visit(node) {
       if (Array.isArray(node)) return node.forEach(visit);
