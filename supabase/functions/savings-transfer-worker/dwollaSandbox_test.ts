@@ -7,7 +7,8 @@ const uuid = (n: number) => 'aaaaaaaa-0000-4000-8000-' + String(n).padStart(12, 
 const origin = 'https://api-sandbox.dwolla.com';
 const item = (path: string) => ({ href: origin + path });
 const customer = '/customers/' + uuid(2);
-const bank = (n: number) => '/funding-sources/' + uuid(n);
+const funding = (n: number) => '/funding-sources/' + uuid(n);
+const wallet = funding(10);
 const leg = (n: number) => '/transfers/' + uuid(n);
 const instant = '2026-12-19T15:20:00.000Z';
 const amount = { value: '3.07', currency: 'USD' };
@@ -29,8 +30,10 @@ const first = {
   correlationId: intent.id,
   _links: {
     self: item(leg(5)),
-    source: item(bank(3)),
+    source: item(customer),
+    'source-funding-source': item(funding(3)),
     destination: item(customer),
+    'destination-funding-source': item(wallet),
     'funded-transfer': item(leg(6)),
   },
 };
@@ -42,9 +45,25 @@ const second = {
   _links: {
     self: item(leg(6)),
     source: item(customer),
-    destination: item(bank(4)),
+    'source-funding-source': item(wallet),
+    destination: item(customer),
+    'destination-funding-source': item(funding(4)),
     'funding-transfer': item(leg(5)),
   },
+};
+// Dwolla's Me-to-Me guide also shows earlier responses that link the
+// bank directly and represent the Balance by the owning customer URL.
+const legacyFirst = {
+  ...first,
+  _links: { self: item(leg(5)), source: item(funding(3)), destination: item(customer), 'funded-transfer': item(leg(6)) },
+};
+const legacySecond = {
+  ...second,
+  _links: { self: item(leg(6)), source: item(customer), destination: item(funding(4)), 'funding-transfer': item(leg(5)) },
+};
+const walletAccount = {
+  id: uuid(10), type: 'balance', status: 'verified', removed: false,
+  _links: { self: item(wallet), customer: item(customer) },
 };
 const account = (n: number) => ({
   id: uuid(n),
@@ -54,17 +73,20 @@ const account = (n: number) => ({
   bankAccountType: n === 3 ? 'checking' : 'savings',
   removed: false,
   fingerprint: 'fixture-bank-' + n,
-  _links: { self: item(bank(n)), customer: item(customer) },
+  _links: { self: item(funding(n)), customer: item(customer) },
 });
 const available = {
-  _links: { self: item(bank(3) + '/balance'), 'funding-source': item(bank(3)) },
+  _links: { self: item(funding(3) + '/balance'), 'funding-source': item(funding(3)) },
   lastUpdated: instant,
   available: { value: '28.07', currency: 'USD' },
 };
 const owner = { id: uuid(2), type: 'personal', status: 'verified', _links: { self: item(customer) } };
 const list = customer + '/funding-sources?removed=false';
 const history = customer + '/transfers?correlationId=' + intent.id;
-const funds = (...entries: unknown[]) => ({ _embedded: { 'funding-sources': entries } });
+const funds = (...entries: unknown[]) => ({
+  _links: { self: item(list), customer: item(customer) },
+  _embedded: { 'funding-sources': entries },
+});
 const ledger = (...entries: unknown[]) => ({ total: entries.length, _embedded: { transfers: entries } });
 const response = (path: string) => new Response(null, { status: 201, headers: { Location: path } });
 function mock(changes: Record<string, unknown> = {}, now: () => number = () => Date.parse(instant)) {
@@ -72,8 +94,8 @@ function mock(changes: Record<string, unknown> = {}, now: () => number = () => D
   const routes: Record<string, unknown> = {
     '/token': { access_token: 'fake-sandbox-token', token_type: 'Bearer' },
     [customer]: owner,
-    [list]: funds(account(3), account(4)),
-    [bank(3) + '/balance']: available,
+    [list]: funds(walletAccount, account(3), account(4)),
+    [funding(3) + '/balance']: available,
     '/transfers': response(origin + leg(5)),
     [history]: ledger(second, first),
     [leg(5)]: first,
@@ -113,11 +135,115 @@ Deno.test('Dwolla verifies two distinct same-customer banks and the available re
   const payload = posts()[0].init;
   equal(new Headers(payload.headers).get('Idempotency-Key'), intent.id);
   equal(JSON.parse(String(payload.body)), {
-    _links: { source: item(bank(3)), destination: item(bank(4)) },
+    _links: { source: item(funding(3)), destination: item(funding(4)) },
     amount,
     correlationId: intent.id,
   });
 });
+Deno.test('The documented Me-to-Me response with direct bank links also validates across all paths', async () => {
+  const { processor, posts, violations } = mock({
+    [history]: ledger(legacySecond, legacyFirst),
+    [leg(5)]: legacyFirst,
+    [leg(6)]: legacySecond,
+  });
+  equal(await processor.submit(intent, authorizeBy, instant), { state: 'pending', transferId: uuid(5), linkedCreditSeen: true });
+  equal(await processor.lookup(intent, null), { state: 'settled', transferId: uuid(5) });
+  equal(await processor.lookup(intent, uuid(5)), { state: 'settled', transferId: uuid(5) });
+  equal(posts().length, 1);
+  equal(violations, []);
+});
+
+Deno.test('Correlation can return only the modern debit while retrieval reports the older linked pair', async () => {
+  const { processor, posts, violations } = mock({
+    [history]: ledger(first),
+    [leg(5)]: legacyFirst,
+    [leg(6)]: { ...legacySecond, correlationId: undefined },
+  });
+  equal(await processor.lookup(intent, null), { state: 'settled', transferId: uuid(5) });
+  equal(posts(), []);
+  equal(violations, []);
+});
+
+Deno.test('An explicit funding route requires customer, bank and Balance links to agree before a debit is bound', async () => {
+  const { 'destination-funding-source': _balanceLink, ...missingModernBalance } = first._links;
+  const { 'source-funding-source': _bankLink, ...missingModernBank } = first._links;
+  for (const links of [
+    { ...first._links, source: item('/customers/' + uuid(8)) },
+    { ...first._links, destination: item('/customers/' + uuid(8)) },
+    { ...first._links, 'source-funding-source': item(funding(4)) },
+    { ...first._links, 'destination-funding-source': item(funding(9)) },
+    { ...first._links, 'source-funding-source': { href: 'https://outside.invalid' + funding(3) } },
+    { ...first._links, 'funded-transfer': { href: 'https://outside.invalid' + leg(6) } },
+    { ...first._links, 'funded-transfer': item(leg(5)) },
+    { ...first._links, 'funding-transfer': item(leg(8)) },
+    { ...first._links, self: item(leg(8)) },
+    missingModernBalance,
+    missingModernBank,
+    { ...legacyFirst._links, 'source-funding-source': item(funding(4)) },
+    { ...legacyFirst._links, 'destination-funding-source': null },
+  ]) {
+    const maliciousDebit = { ...first, _links: links };
+    const { processor, posts, calls, violations } = mock({
+      [history]: ledger(maliciousDebit, second),
+      [leg(5)]: maliciousDebit,
+    });
+    equal(await processor.submit(intent, authorizeBy, instant), { state: 'unknown', transferId: null });
+    equal(await processor.lookup(intent, null), { state: 'unknown', transferId: null });
+    equal(await processor.lookup(intent, uuid(5)), { state: 'unknown', transferId: uuid(5) });
+    equal(posts().length, 1);
+    equal(calls.some(({ path }) => path === leg(6)), false);
+    equal(violations, []);
+  }
+});
+
+Deno.test('Neither correlation recovery nor direct lookup accepts a mismatched credit party, Balance or bank', async () => {
+  const { 'destination-funding-source': _bankLink, ...missingModernBank } = second._links;
+  const { 'source-funding-source': _balanceLink, ...missingModernBalance } = second._links;
+  for (const links of [
+    { ...second._links, source: item('/customers/' + uuid(8)) },
+    { ...second._links, destination: item('/customers/' + uuid(8)) },
+    { ...second._links, 'source-funding-source': item(funding(9)) },
+    { ...second._links, 'destination-funding-source': item(funding(3)) },
+    { ...second._links, 'destination-funding-source': { href: 'https://api-sandbox.dwolla.com.evil.test' + funding(4) } },
+    { ...second._links, 'funded-transfer': item(leg(7)) },
+    { ...second._links, 'funding-transfer': item(leg(7)) },
+    { ...second._links, self: item(leg(7)) },
+    missingModernBank,
+    missingModernBalance,
+    { ...legacySecond._links, 'destination-funding-source': item(funding(3)) },
+  ]) {
+    const maliciousCredit = { ...second, _links: links };
+    const { processor, posts, violations } = mock({
+      [history]: ledger(first, maliciousCredit),
+      [leg(6)]: maliciousCredit,
+    });
+    equal(await processor.lookup(intent, null), { state: 'unknown', transferId: null });
+    equal(await processor.lookup(intent, uuid(5)), { state: 'unknown', transferId: uuid(5) });
+    equal(posts(), []);
+    equal(violations, []);
+  }
+});
+
+Deno.test('A missing, ambiguous or foreign Balance blocks submission and recovery without trusting its URL', async () => {
+  for (const page of [
+    funds(account(3), account(4)),
+    funds(walletAccount, { ...walletAccount, id: uuid(9), _links: { ...walletAccount._links, self: item(funding(9)) } }, account(3), account(4)),
+    funds(walletAccount, { ...account(4), id: walletAccount.id }, account(3), account(4)),
+    funds({ ...walletAccount, status: 'unverified' }, account(3), account(4)),
+    funds({ ...walletAccount, removed: true }, account(3), account(4)),
+    funds({ ...walletAccount, _links: { ...walletAccount._links, customer: item('/customers/' + uuid(8)) } }, account(3), account(4)),
+    funds({ ...walletAccount, _links: { ...walletAccount._links, self: { href: 'https://outside.invalid' + wallet } } }, account(3), account(4)),
+    { ...funds(walletAccount, account(3), account(4)), _links: { customer: item('/customers/' + uuid(8)) } },
+  ]) {
+    const { processor, posts, calls, violations } = mock({ [list]: page });
+    equal(await processor.submit(intent, authorizeBy, instant), { state: 'failed', transferId: null });
+    equal(await processor.lookup(intent, uuid(5)), { state: 'unknown', transferId: uuid(5) });
+    equal(posts(), []);
+    equal(calls.some(({ path }) => path === leg(5) || path === wallet), false);
+    equal(violations, []);
+  }
+});
+
 Deno.test('Malformed, overlapping, oversized and live intents cannot reach any HTTP endpoint', async () => {
   const { processor, calls } = mock();
   for (
@@ -152,12 +278,12 @@ Deno.test('Unverified, revoked, duplicate and substituted banks fail closed befo
       { [customer]: { ...owner, status: 'unverified' } },
       { [customer]: { ...owner, type: 'business' } },
       { [customer]: { ...owner, id: uuid(12) } },
-      { [list]: funds(account(3), account(4), account(4)) },
-      { [list]: funds(account(4)) },
+      { [list]: funds(walletAccount, account(3), account(4), account(4)) },
+      { [list]: funds(walletAccount, account(4)) },
       {
-        [list]: funds(account(3), {
+        [list]: funds(walletAccount, account(3), {
           ...account(4),
-          _links: { self: item(bank(4)), customer: item('/customers/' + uuid(9)) },
+          _links: { self: item(funding(4)), customer: item('/customers/' + uuid(9)) },
         }),
       },
       ...[
@@ -169,8 +295,8 @@ Deno.test('Unverified, revoked, duplicate and substituted banks fail closed befo
         { bankAccountType: 'checking' },
         { fingerprint: ' ' },
         { fingerprint: account(3).fingerprint },
-        { _links: { self: item(bank(3)), customer: item(customer) } },
-      ].map((fields) => ({ [list]: funds(account(3), { ...account(4), ...fields }) })),
+        { _links: { self: item(funding(3)), customer: item(customer) } },
+      ].map((fields) => ({ [list]: funds(walletAccount, account(3), { ...account(4), ...fields }) })),
     ]
   ) {
     const { processor, posts, violations } = mock(patch);
@@ -186,7 +312,7 @@ Deno.test('Stale, future, missing, impossible or malformed available balances an
       ...['2026-12-19T15:14:59.999Z', '2026-12-19T15:19:59Z', '2026-12-19T15:20:00.001Z', '2026-12-19T15:19:60Z', '2026-12-19', 'bad'].map(
         (lastUpdated) => ({ lastUpdated }),
       ),
-      { _links: { ...available._links, 'funding-source': item(bank(4)) } },
+      { _links: { ...available._links, 'funding-source': item(funding(4)) } },
       { available: null },
       { available: { currency: 'CAD', value: '30.00' } },
       ...['28.06', '28.070', '10000000000.01', '-50', 'NaN', '2e3', '1,000.00', 40].map((value) => ({
@@ -194,7 +320,7 @@ Deno.test('Stale, future, missing, impossible or malformed available balances an
       })),
     ]
   ) {
-    const { processor, posts } = mock({ [bank(3) + '/balance']: { ...available, ...fields } });
+    const { processor, posts } = mock({ [funding(3) + '/balance']: { ...available, ...fields } });
     equal(await processor.submit(intent, authorizeBy, instant), { state: 'failed', transferId: null });
     equal(posts(), []);
   }
@@ -207,7 +333,7 @@ Deno.test('Ambiguous POST, redirects or foreign resource URLs require read-only 
       new Response(null, { status: 503 }),
       response('https://api.dwolla.com' + leg(5)),
       response(origin + leg(5) + '?redirect=1'),
-      response(origin + bank(3)),
+      response(origin + funding(3)),
     ]
   ) {
     const { processor, posts, violations } = mock({ '/transfers': result });
@@ -225,10 +351,11 @@ Deno.test('Reconciliation rejects conflicting, duplicate, unbound, incorrectly p
       ledger(first, first),
       ledger(first, second, first),
       { ...ledger(first), total: 2 },
+      { ...ledger(first), _links: { next: item(history + '&offset=1') } },
       ledger(first, { ...second, id: uuid(7) }),
       ledger(first, { ...second, correlationId: uuid(9) }),
       ledger({ ...first, amount: { value: '3.70', currency: 'USD' } }),
-      ledger(first, { ...second, _links: { ...second._links, destination: item(bank(3)) } }),
+      ledger(first, { ...second, _links: { ...second._links, 'destination-funding-source': item(funding(3)) } }),
     ]
   ) {
     const { processor, posts } = mock({ [history]: page });
@@ -237,7 +364,7 @@ Deno.test('Reconciliation rejects conflicting, duplicate, unbound, incorrectly p
   }
 });
 Deno.test('Only reciprocal processed legs for the authorized amount, currency, customer and banks can settle', async () => {
-  const debitOnly = { self: item(leg(5)), source: item(bank(3)), destination: item(customer) };
+  const { 'funded-transfer': _creditLink, ...debitOnly } = first._links;
   for (
     const [status, changes, linkedCreditSeen] of [
       ['settled', {}],
@@ -264,7 +391,7 @@ Deno.test('Only reciprocal processed legs for the authorized amount, currency, c
         { correlationId: uuid(9) },
         { amount: { value: '3.08', currency: 'USD' } },
         { amount: { value: '3.07', currency: 'EUR' } },
-        ...[{ source: item(bank(3)) }, { destination: item(bank(3)) }, { 'funding-transfer': item(leg(7)) }].map(
+        ...[{ source: item(funding(3)) }, { destination: item(funding(3)) }, { 'funding-transfer': item(leg(7)) }].map(
           (links) => ({ _links: { ...second._links, ...links } }),
         ),
       ]

@@ -60,7 +60,11 @@ function dependencies({ operatorAttested = true, accountEligible = true, fundsFr
         _links: { self: href(path) },
       });
       if (path === `/customers/${customer}/funding-sources`) return Response.json({
-        _embedded: { 'funding-sources': [bank(from, 'checking'), bank(to, 'savings')] },
+        _links: { customer: href(`/customers/${customer}`) },
+        _embedded: { 'funding-sources': [{
+          id: id(11), type: 'balance', status: 'verified', removed: false,
+          _links: { customer: href(`/customers/${customer}`), self: href(`/funding-sources/${id(11)}`) },
+        }, bank(from, 'checking'), bank(to, 'savings')] },
       });
       if (path === `/funding-sources/${from}/balance`) return Response.json({
         _links: { 'funding-source': href(`/funding-sources/${from}`), self: href(path) },

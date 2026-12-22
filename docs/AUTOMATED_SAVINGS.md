@@ -77,15 +77,17 @@ continues for settled Sandbox records while the goal exists.
   is resolved. The worker rechecks ordinary pending outcomes every five
   minutes and backs off repeated unresolved lookups up to six hours.
 - The simulator stores its test debits, holds, credits and returns in dedicated
-  tables. Dwolla Sandbox uses paired transfers. Both verified legs must succeed
-  for settlement. A submission response's transfer reference is accepted only
-  after verifying that it matches the authorized debit. The worker can
-  recover an unverified reference using the original correlation key.
-  The worker rechecks settled Dwolla Sandbox transfers daily for 65 days.
+  tables. Dwolla Sandbox moves funds from checking into the verified customer's
+  Dwolla Balance, then into savings. Both verified legs must succeed for
+  settlement. The worker checks the customer and funding-source links before
+  accepting the debit reference or settling the transfer. It can recover an
+  unverified reference using the original correlation key. The worker rechecks
+  settled Dwolla Sandbox transfers daily for 65 days.
   Confirmed contradictory leg outcomes require operator review, including when
   a provider later shows a failed debit after previously exposing a linked
   credit. A later ordinary status response cannot release that reservation
-  on its own.
+  on its own. [Dwolla Me-to-Me guide](https://developers.dwolla.com/docs/transfer-money-me-to-me) ·
+  [Dwolla transfer links](https://developers.dwolla.com/docs/api-reference/transfers)
 - Pause a single rule in Goals. For an operational pause, set the workspace's
   program `active` field to false and keep the processor worker running for
   reconciliation. Disabling the adapter stops provider calls, including
