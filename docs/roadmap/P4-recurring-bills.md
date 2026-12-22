@@ -33,7 +33,10 @@ records local results separately from hosted rollout and device checks.
 Schedules and date marks belong to their owner in the current household.
 Bills refreshes household, account access, date, and payment history on return.
 When linked account access cannot be verified, unlinked schedules remain
-available. Tracking and marking dates leave the ledger alone.
+available. While the payment history check is pending, partial or unavailable,
+Bills withholds totals and the empty-agenda message. A repeated payment ID
+across pages or account batches requires a new read. Tracking and marking
+dates leave the ledger alone.
 
 ### Calendar reminders
 

@@ -1,6 +1,6 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
-Updated December 21, 2026. The Mintea column includes the current local branch
+Updated December 22, 2026. The Mintea column includes the current local branch
 and the [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation.
 
 ## Method and findings
@@ -43,7 +43,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
 | Guided duplicate-account merge | Implemented — owner review tied to records and settings, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
 | CSV import | Implemented — per-source checklist, header currency checks, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
-| CSV export | Implemented — account and date scope, browser download or system share sheet | Core | Premium |
+| CSV export | Implemented — scoped downloads or native sharing, signed ledger and split columns, transfer hints and import consistency checks | Core | Premium |
 
 ### B · Accounts and net worth
 
@@ -53,7 +53,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Net worth tracking | Implemented — original balances plus an optional current estimate in 25 currencies using dated ECB rates | Core | Premium |
 | Balance and net-worth history | Implemented — recorded and carried dates, changes by account, two-date currency comparisons and links to source balances | Core | Premium |
 | Account grouping and visibility | Shipped | Core | Premium |
-| Credit utilization | Shipped | Core | Free |
+| Credit utilization | Implemented — dated usage by currency, positive manual limits, credit balances and over-limit warnings. No bureau data | Core | Free |
 | Automatic property valuation | Implemented — optional RentCast with consent | Core | Absent |
 
 ### C · Transactions
@@ -83,7 +83,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Merchant and account breakdowns | Shipped | Core | Premium |
 | Tag-based reporting | Implemented — filters, private tag caps and tagged statements | Core | Absent |
 | Monthly trends and multi-period comparison | Implemented — linked chart and entry selection, date comparisons and a spending calendar | Core | Premium |
-| Sankey cash-flow diagram | Implemented — interactive with supporting entries | Core — web | Absent |
+| Sankey cash-flow diagram | Implemented — numbered inflows and outflows with transaction drilldowns on web and phones | Core — web | Absent |
 | Saved reports and sharing | Implemented locally — private views, withdrawable Family reports and locally rendered PNGs with optional amounts | Core | Absent |
 | Customizable dashboard | Implemented — per-reader card order, visibility and an Overview control to hide amounts, names and charts on this device | Core | Premium |
 
@@ -91,7 +91,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Category budgets | Implemented — grouped limits, reviewed resets, weekly pacing and posted credits | Core | Premium |
+| Category budgets | Implemented — grouped limits, reviewed resets, weekly pacing, posted credits and purchase previews | Core | Premium |
 | Flex / non-category budgeting | Implemented — flexible pool, fixed reserves, repeating targets, upcoming expenses by month, exact dates, private funding checks and refill estimates, opt-in in-app reminders, weekly plan, daily room through month end and independent tag caps | Core | Absent |
 | Budget rollover and exclusion | Implemented — reviewed carry and exclusions | Core | Premium |
 | Recurring stream detection | Implemented — history-based estimates | Core | Free — signature feature |

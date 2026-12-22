@@ -1,6 +1,6 @@
 # Product, bug and design review
 
-December 21, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
+December 22, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
 
 ## Scope and method
 
@@ -24,23 +24,35 @@ production record was changed by these checks.
 
 On PostgreSQL 17, Supabase CLI 2.111.0 found an extra `supabase/` in two
 notification template paths. With the paths corrected, the CLI installed
-the original 19 migrations and upgraded to 170 through `20261221048000`.
+the original 19 migrations and upgraded to 172 through `20261221050000`.
 A synthetic household retained six accounts, 11 transactions and both
 members. The rehearsal counted 22 guarded tables and checked representative
 signed-in and service writes. A partial upgrade kept the guards in place.
-The compatibility migration released the guards. A checkout still missing
-the household calendar fix stopped before deploying any workers. A second
-push with the full set preserved the records.
+The compatibility migration released the guards. The job still refused to
+deploy workers until the calendar, credit limit and removed account changes
+were all installed. A second push with the full set preserved the records.
 
 The rehearsal used simulated Edge rollouts. A failed rollout cleared the
 published revision and a retry published the expected SHA. The preflight
 rejected a blank database override and a missing MFA hook. See the
 [release and recovery procedure](RELEASE.md) for hosted checks.
 
-All 55 local integration scenarios passed against PostgreSQL and PostgREST.
+All 57 local integration scenarios passed against PostgreSQL and PostgREST.
 The data and identity service were local. Tests of external messaging, bank
 events, receipt storage and failed worker deployments used substitutes.
 They do not establish bank availability, email delivery or production readiness.
+
+### December 22 follow-up
+
+| Workflow | Finding and verification |
+|---|---|
+| Removed Family accounts | The list hid a removed account while a direct request could still return its balance. The new policy excludes deleted and merged sources from live reads and writes. PostgREST returned no card or balance history after removal. Owner recovery restored the card privately with its original limit and history. Previously downloaded copies remain outside Mintea. |
+| Manual credit limits | In the phone browser, reducing the limit from $12,500 to $12,000 moved usage from 14.9% to 15.5%. Restoring the limit restored 14.9%. The $1,864.51 owed, all 451 balance snapshots and their database revisions stayed unchanged. A separate CAD fixture exercised stale requests, credits, over-limit balances and clearing the limit. |
+| Decimal input | The French web Add activity form could interpret `1,234` as 123,400 cents. Money forms now reject that three-place amount in comma-decimal locales. The browser blocked Save for this limit and treated `12500,00` as the existing $12,500.00. Investment quantities still allow six places. Saved Activity filters retain their original cents. |
+| Budget preview | A $400.57 grocery test raised net spending from $303.48 to $704.05, $24.05 over the limit. Flexible room fell from $1,198.28 to $797.71 and daily room from $108.93 to $72.51 over 11 days. Repeated resizing and closing left one summary. The preview created no transaction. |
+| CSV review | Clearing the parent reference in an exported split could add $25 of an allocation to its $100 parent. Generated CSV tests now withhold inconsistent rows and repeated IDs. A linked transfer retains a review hint without identifying its counterpart. Relinking remains manual. |
+| Browser controls | At 390px the report period sheet focused the selected row. Escape kept the original month and returned focus. The entrance measured 250ms normally and 0ms with reduced motion. With a simulated slow request, Edit account and its access check both used the dark surface. |
+| Calendar recovery | A suspended dialog could intercept clicks on Retry. After simulated loss of calendar access, retry was clickable and restored the report start date. A Family report retained its title, account and proposed reader but required sharing review again. |
 
 ### Release review
 

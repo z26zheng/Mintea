@@ -26,6 +26,14 @@ Preview again for each source. The review leaves the other accounts out
 and flags currency mismatches. Repeat an import to check duplicate handling
 before accepting any additional entries.
 
+For a Mintea transaction export, keep the original ledger columns. The
+preview skips split allocations and checks the signed `Ledger amount`
+against the source amount. A missing parent reference cannot make a blank
+ledger amount count as a new purchase. Conflicting amounts, contradictory
+split labels and repeated transaction IDs within the selected account need
+review. A `Linked transfer` hint prompts a manual check. The CSV cannot
+reconstruct the private side of a transfer or restore the original links.
+
 A file with one fully identified source selects that source automatically.
 Use the account and date controls to review Mint-style debit/credit exports
 and signed exports. A currency named in an amount header, such as Apple Card’s

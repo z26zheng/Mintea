@@ -1,6 +1,6 @@
 # Capability Sequence
 
-Updated December 21, 2026. **Shipped** refers to the earlier inventory on main
+Updated December 22, 2026. **Shipped** refers to the earlier inventory on main
 at `f19c439`. **Implemented** describes additional work in this development
 branch. Hosted, provider and store checks are separate.
 
@@ -43,7 +43,7 @@ The rest of the product depends on an accurate ledger.
 | 11 | Merchant normalization | Shipped |
 | 12 | Category group management | Shipped |
 | 13 | Account grouping and visibility | Implemented — search by name, currency, institution, mask or access, group by bank and reveal hidden accounts |
-| 14 | Credit utilization | Shipped |
+| 14 | Credit utilization | Implemented — dated balances, manual card limits, coverage and over-limit amounts by currency |
 | 15 | Full data export | Implemented — scoped CSV and reviewed JSON archive v2, including owner-only receipt metadata. Download files separately |
 | 16 | Self-service account deletion | Implemented with scope review and resumable deletion |
 
@@ -131,8 +131,8 @@ These improvements simplify the tasks people repeat most often.
 | 52 | Debt payoff planning | Implemented — compare one debt, avalanche and snowball against fixed minimums and preview the extra cash needed alongside regular payments | Fixed APR and monthly payment assumptions |
 | 53 | Holdings and securities | Partial — manual positions and reviewed CSV import with duplicate and conflict checks | Automatic import needs provider coverage |
 | 54 | Allocation and performance | Partial — allocation, concentration, dated prices and quantities, recorded values, Modified Dietz, time-weighted account returns and a same-period benchmark the reader enters | Verified trades and market benchmark feeds |
-| 55 | Flex / non-category budgeting | Implemented — fixed and flexible limits, repeating irregular targets, a weekly cap planner and independent tag caps | 36 |
-| 56 | Sankey cash-flow diagram | Implemented — inspect gross posted movements separately from net totals and balancing amounts | Complete scope |
+| 55 | Flex / non-category budgeting | Implemented — fixed and flexible limits, category purchase previews, repeating irregular targets, a weekly cap planner and independent tag caps | 36 |
+| 56 | Sankey cash-flow diagram | Implemented — inspect numbered posted movements separately from net totals and balancing amounts | Complete scope |
 | 57 | Learned auto-categorization | Partial — private corrections can suggest a category. Accepting it edits a draft and requires review | 42 |
 | 58 | Receipt capture and attachments | Implemented — multiple private JPEG, PNG or PDF attachments with descriptions and native photos | Device verification under 29 |
 

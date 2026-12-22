@@ -51,6 +51,20 @@ the household and its reporting time zone when you return.
   targets intact. Ineligible categories, active targets, and nonpositive
   averages stay out of the proposal. Stale inputs require a fresh review.
 
+### Try a purchase
+
+For the current month, choose **Test a purchase**. Enter a positive USD
+amount and choose an eligible expense category. **Compare budget** shows
+current and projected net spending, category room and the effect on
+flexible and daily room where available. The preview identifies a missing
+limit or an overrun. It leaves the plan and posted transactions unchanged.
+Mintea rechecks the month, activity and limits after reconnecting. An
+incomplete review cannot support a new comparison.
+
+**All categories** filters the list by fixed, flexible or irregular
+spending. The headline and the purchase preview still use the full plan.
+Use **Options** for last month’s limits or a reset from spending history.
+
 ### When a weekly target and a category limit differ
 
 Weekly pace uses Monday through Sunday within the selected month. A

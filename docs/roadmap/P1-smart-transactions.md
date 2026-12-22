@@ -12,6 +12,13 @@ individual split. **Review original** opens the purchase that owns the review
 flag. Ordinary Activity still opens the individual split. A refund, loan
 payment, split or shared purchase cannot supply a private category suggestion.
 
+Money fields support a decimal comma in the browser and on both phone
+keyboards. A French keyboard can enter `12,34` for 12.34. Entering `1,234`
+in that locale exceeds money precision, so the form asks for a correction.
+In a US locale the same spelling remains a thousands group. Saved amount
+filters reopen using the exact cents from the original search. Importing a
+statement has its own decimal and column review.
+
 Scope:
 
 - **Shipped** — merchant editing and consolidation

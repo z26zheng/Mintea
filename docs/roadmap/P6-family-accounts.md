@@ -15,6 +15,20 @@ synced goals and saved reports across an invitation. Review account visibility
 after joining. The bank connection owner's phone remains private even when
 another member can see the account.
 
+### Access after removal
+
+The [live account policy](../../supabase/migrations/20261221050000_hide_removed_account_records.sql)
+excludes removed accounts and merged source rows. Their former Family
+readers lose access to the balance, limit and any history left on those
+rows. The connection name cannot remain visible solely because of that
+former sharing. History moved to a surviving account follows that account’s
+visibility. Hiding an active account from lists keeps its existing access.
+
+An owner can still review an eligible removal or merge through the private
+history tools. Recovery restores a manual account as private. To share it
+again, review the current readers. Existing exported copies cannot be
+withdrawn by changing visibility.
+
 "Family" is the customer-facing name for the existing `household` data boundary.
 A solo user already has a family of one. Enabling Family Sharing adds members to
 that household, while each bank or manual account keeps an individual owner and

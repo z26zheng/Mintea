@@ -38,6 +38,23 @@ can require a fresh review. Verify the other leg of a transfer remains
 available as a separate entry after removal. Disconnecting a bank and
 removing a manual account have separate workflows.
 
+### Card usage and manual limits
+
+In Accounts, expand **Card usage** for the amount owed, total limit and usage
+by currency. A card needs a positive limit and a matching balance observation
+from today or the previous four household dates. A linked card also needs an
+active connection and valid consent. A missing, stale or unverified balance
+stays outside the percentage. Credits appear separately and never cancel a
+different card’s debt. Review individual cards for over-limit amounts even
+when combined usage is below 100%. This measures recorded balances only.
+It provides no credit score or credit bureau report.
+
+The owner can open a manual card to set a positive **Credit limit**, update
+it or clear it with an empty field. The [reviewed edit](../../supabase/migrations/20261221049000_review_manual_card_credit_limits.sql)
+checks the saved revision and currency and can save the balance and limit
+together. A limit-only edit leaves the last balance date and history intact.
+Changing a manual limit in Mintea has no effect at the card issuer.
+
 ### During an upgrade
 
 Keep direct writes paused until the [release procedure](../RELEASE.md)
@@ -420,6 +437,10 @@ to get a total without counting split allocations twice. `Amount` retains the
 value of each allocation and `Split of` identifies its original transaction.
 `Account ID` distinguishes accounts with the same name. Files include a UTF-8
 byte-order mark and prefix formula-like text so spreadsheets open it as text.
+The `Linked transfer` column marks a paired row without identifying the
+other account. Review both sides and link them manually after importing.
+The [import checks](P8-connectivity.md#multi-account-statement-import)
+describe what happens when a spreadsheet changes split or ledger fields.
 
 Web downloads the file. iOS and Android open the system share sheet for
 saving or sending a copy. Dismissing the sheet does not confirm a save.

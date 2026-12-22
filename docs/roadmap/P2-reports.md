@@ -8,6 +8,12 @@ its settings within a Family. Exports remain a separate decision.
 
 ### Coverage and comparisons
 
+**Report period** opens at the current selection. On the web use arrows
+to move through the choices, Return to apply and Escape to keep the current
+period. The phone sheet honors reduced motion. When a calendar check fails
+during custom date entry, a successful retry restores the draft for the
+same reader and Family. Sharing a restored report requires a fresh review.
+
 If a saved account becomes unavailable, the report pauses. Choose to keep
 the remaining accounts or use all currently available accounts before viewing
 the new total. A currency that appears only in the comparison period is still
@@ -29,6 +35,10 @@ Enter or Space on a date to open its posted entries. The day and week steps
 move the selected period and stay within the report dates. A quiet Family
 period still lets the reader switch analysis views. Save and Share hold the
 reviewed settings through verification.
+
+In **Posted cash movements**, match the numbered ends of the bands to the
+inflow and outflow rows. Open a row to see its posted transactions.
+Surplus and shortfall are balancing amounts without their own ledger rows.
 
 The Sankey explains gross movements. For $100 income, $20 of reversed income,
 $50 spending and a $10 refund, gross inflows are $110 and outflows are $70.
