@@ -10,7 +10,7 @@ import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as editor from '../packages/core/src/domain/transactionEditor.ts';
 
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
-  canUndoRemoval = false, loseRemovalResponse = false } = {}) {
+  canUndoRemoval = false, loseRemovalResponse = false, visibility = 'private', preview = {}, previewStatus = {} } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -55,7 +55,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   };
   const node = (type, props) => ({ type, props });
   const query = () => ({ queryKey: [] });
-  const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner, visibility: 'private' }];
+  const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner, visibility }];
   const editorResult = () => ({
     isSuccess: !unavailable, isError: unavailable, isFetchedAfterMount: true,
     data: unavailable ? undefined : initial, refetch: async () => editorResult(),
@@ -79,10 +79,11 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => true },
       useQuery: ({ queryKey }) => queryKey[1] === 'editor' ? editorResult()
-        : ({ isSuccess: true, data: queryKey[0] === 'accounts' ? accountRows
+        : ({ isSuccess: true, ...(queryKey[0] === 'transaction-removal-preview' ? previewStatus : {}),
+          data: queryKey[0] === 'accounts' ? accountRows
           : queryKey[0] === 'transaction-removal-preview' ? {
             rows: [{ id: initial.transaction.id, updated_at: initial.transaction.updated_at }],
-            undoAccountRevision: canUndoRemoval ? 'account-revision' : null,
+            undoAccountRevision: canUndoRemoval ? 'account-revision' : null, ...preview,
           } : [] }),
       useQueryClient: () => ({
         getQueryData: () => initial, cancelQueries: async () => {}, setQueryData() {}, invalidateQueries: async () => {},
@@ -394,13 +395,48 @@ test('ordinary transactions retain the receipt button and Record and add receipt
   assert.equal(pending.render()('TransactionReceipt'), undefined);
 });
 
-function confirmRemoval(screen) {
+function reviewRemoval(screen) {
   screen.render();
   screen.render()('SegmentedControl').onChange('actions');
   screen.render()('Button', 'Remove transaction').onPress();
-  screen.render()('Button', (props) => props.label === 'Remove transaction' && 'loading' in props).onPress();
+  return screen.render();
+}
+
+function confirmRemoval(screen) {
+  reviewRemoval(screen)('Button', (props) => props.label === 'Remove transaction' && 'loading' in props).onPress();
   return screen.finishAction();
 }
+
+test('shared removals state who loses the entry, what happens to related rows and whether Undo is possible', () => {
+  for (const preview of [{}, { splitParts: 3 }, { linked: true }]) {
+    const screen = transactionScreen({ visibility: 'family', preview });
+    const get = reviewRemoval(screen);
+    const explanation = get('Text', (props) => String(props.children).includes('everyone who can see this account'));
+    assert.ok(explanation);
+    if (preview.splitParts) assert.match(String(explanation.children), /3 split parts/);
+    if (preview.linked) assert.match(String(explanation.children), /stay in the ledger and become unlinked/);
+    assert.ok(get('Text', (props) => props.children === 'You can’t undo this removal.'));
+    get('Button', 'Cancel removal').onPress();
+    assert.equal(screen.render()('Button', 'Cancel removal'), undefined);
+    assert.deepEqual(screen.removals, []);
+  }
+  const eligible = reviewRemoval(transactionScreen({ canUndoRemoval: true }));
+  assert.ok(eligible('Text', (props) => String(props.children).includes('most recent removal for up to 10 minutes')));
+  assert.equal(eligible('Text', (props) => /everyone who can see|can’t undo/.test(String(props.children))), undefined);
+});
+
+test('an incomplete removal preview never promises Undo or allows a stale review to be submitted', () => {
+  for (const previewStatus of [{ isPaused: true }, { isFetching: true },
+    { isSuccess: false, isPending: true }, { isSuccess: false, isError: true }]) {
+    const screen = transactionScreen({ canUndoRemoval: true, previewStatus });
+    const get = reviewRemoval(screen);
+    assert.equal(get('Text', (props) => /most recent removal|can’t undo/.test(String(props.children))), undefined);
+    const button = get('Button', (props) => props.label === 'Remove transaction' && 'loading' in props);
+    assert.equal(button.disabled, true);
+    button.onPress();
+    assert.deepEqual(screen.removals, []);
+  }
+});
 
 test('a recoverable removal offers Undo and Done even after the editor record disappears', async () => {
   const screen = transactionScreen({ canUndoRemoval: true });

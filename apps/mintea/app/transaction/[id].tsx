@@ -782,6 +782,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
 
   const account = accounts.data?.find((entry) => entry.id === record.account_id);
   const accountName = account?.name;
+  const reviewedRemoval = removal.isSuccess && !removal.isPaused && !removal.isFetching ? removal.data : undefined;
 
   function revealScannedItems() {
     if (!scrollToScannedItems.current || !receiptScanScope) return;
@@ -1057,23 +1058,26 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
         <LedgerActionDialog title="Remove this transaction?" onClose={() => { if (!pendingOperation.current) setDialog(null); }}>
           <DialogFocusReturn />
           <Text className="text-sm text-ink-600 dark:text-ink-400">
-            {removal.data?.splitParts
-              ? `This removes the original transaction and its ${removal.data.splitParts} split parts from lists and reports.`
+            {reviewedRemoval?.splitParts
+              ? `This removes the original transaction and its ${reviewedRemoval.splitParts} split parts from lists and reports.`
               : 'This transaction will disappear from lists and reports.'}
-            {removal.data?.linked ? ' Its matching transaction will stay in the ledger and become unlinked.' : ''}
+            {account?.visibility === 'family' ? ' This affects everyone who can see this account.' : ''}
+            {reviewedRemoval?.linked ? ' Its matching transaction will stay in the ledger and become unlinked.' : ''}
           </Text>
-          {removal.data?.undoAccountRevision ? <Text className="text-sm text-ink-600 dark:text-ink-400">
-            After removing it, you’ll have up to 10 minutes to undo while the confirmation stays open.
+          {reviewedRemoval ? <Text accessibilityLiveRegion="polite" className="text-sm font-medium text-ink-800 dark:text-ink-200">
+            {reviewedRemoval.undoAccountRevision
+              ? 'You can undo your most recent removal for up to 10 minutes while the confirmation stays open.'
+              : 'You can’t undo this removal.'}
           </Text> : null}
-          {removal.isPending ? <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-400">Checking related entries…</Text> : null}
+          {(removal.isPending || removal.isFetching) && !removal.isPaused ? <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-400">Checking related entries…</Text> : null}
           {removal.isError ? <ErrorNotice message="Could not review the transaction and its related entries." onRetry={requestReload} /> : null}
           {removal.isPaused ? <ErrorNotice message="Reconnect to review the transaction before removing it." /> : null}
           {updateBlocked ? <ErrorNotice message={updateBlocked} /> : null}
           {action.error ? <ErrorNotice message={action.error.message} onRetry={staleAction ? requestReload : undefined} /> : null}
           <Button label="Remove transaction" variant="danger" loading={action.isPending}
-            disabled={dirty || staleSnapshot || !removal.isSuccess || removal.isPaused || removal.isFetching || staleAction} onPress={() => {
-              if (!removal.data) return;
-              const { rows, undoAccountRevision } = removal.data;
+            disabled={dirty || staleSnapshot || !reviewedRemoval || staleAction} onPress={() => {
+              if (!reviewedRemoval) return;
+              const { rows, undoAccountRevision } = reviewedRemoval;
               mutateAction({ kind: 'remove', rows, ...(undoAccountRevision ? { removal: {
                 accountRevision: undoAccountRevision, revision: current.updated_at, requestId: randomUUID(), startedAt: Date.now(),
               } } : {}) });
