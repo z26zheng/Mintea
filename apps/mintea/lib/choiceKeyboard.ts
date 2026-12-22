@@ -34,7 +34,11 @@ export function movePickerFocus(event: GroupKeyEvent) {
   moveChoice(event, 'button');
 }
 
-function moveChoice(event: GroupKeyEvent, role: 'radio' | 'button') {
+export function movePickerRadioFocus(event: GroupKeyEvent) {
+  moveChoice(event, 'radio', false);
+}
+
+function moveChoice(event: GroupKeyEvent, role: 'radio' | 'button', apply = role === 'radio') {
   const { key, currentTarget: group, nativeEvent } = event;
   if (event.defaultPrevented || nativeEvent.isComposing || nativeEvent.altKey ||
       nativeEvent.ctrlKey || nativeEvent.metaKey || nativeEvent.shiftKey) return;
@@ -50,5 +54,5 @@ function moveChoice(event: GroupKeyEvent, role: 'radio' | 'button') {
   const next = key === 'Home' ? 0 : key === 'End' ? choices.length - 1 : (index + step + choices.length) % choices.length;
   const target = choices[next]!;
   target.focus();
-  if (role === 'radio' && target.getAttribute('aria-checked') !== 'true') target.click();
+  if (apply && target.getAttribute('aria-checked') !== 'true') target.click();
 }

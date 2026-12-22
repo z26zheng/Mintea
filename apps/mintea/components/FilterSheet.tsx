@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -13,6 +13,8 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { SceneModal } from './SceneModal';
+import { PickerBackdrop } from './PickerModal';
+import { movePickerRadioFocus } from '../lib/choiceKeyboard';
 import { useTheme } from '../lib/theme';
 import { DecorativeIcon, Field } from './ui';
 
@@ -73,6 +75,30 @@ export const FilterChip = forwardRef<
   );
 });
 
+type FocusableFilterControl = { focus: () => void };
+
+export function useFilterInitialFocus(
+  visible: boolean,
+  initial: RefObject<FocusableFilterControl | null> | undefined,
+  fallback: RefObject<FocusableFilterControl | null>,
+) {
+  const frame = useRef<number | null>(null);
+  useLayoutEffect(() => () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+  }, [visible]);
+
+  return () => {
+    if (Platform.OS !== 'web' || !visible) return;
+    // RNW activates the focus trap after its onShow callback.
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      (initial?.current ?? fallback.current)?.focus();
+    });
+  };
+}
+
 /** Modal shell shared by every filter sheet. */
 function Sheet({
   visible,
@@ -80,6 +106,8 @@ function Sheet({
   onClose,
   onDismiss,
   onReset,
+  bounded = false,
+  initialFocus,
   children,
 }: {
   visible: boolean;
@@ -87,24 +115,17 @@ function Sheet({
   onClose: () => void;
   onDismiss?: () => void;
   onReset?: () => void;
+  bounded?: boolean;
+  initialFocus?: RefObject<FocusableFilterControl | null>;
   children: ReactNode;
 }) {
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !visible) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeRef.current();
-    };
-    globalThis.addEventListener('keydown', onKeyDown);
-    return () => globalThis.removeEventListener('keydown', onKeyDown);
-  }, [visible]);
-
   const native = Platform.OS !== 'web';
+  const closeButton = useRef<NativeView>(null);
+  const focus = useFilterInitialFocus(visible, initialFocus, closeButton);
   const content = (
-    <View accessibilityViewIsModal className="flex-1 bg-ink-50 dark:bg-ink-950">
-      <View className="min-h-14 flex-row items-center justify-between gap-2 border-b border-ink-200 px-4 py-1 dark:border-ink-800">
-        <Pressable onPress={onReset} disabled={!onReset}
+    <View accessibilityViewIsModal className={bounded ? 'min-h-0 shrink' : 'flex-1 bg-ink-50 dark:bg-ink-950'}>
+      <View className="min-h-14 shrink-0 flex-row items-center justify-between gap-2 border-b border-ink-200 px-4 py-1 dark:border-ink-800">
+        {!bounded || onReset ? <Pressable onPress={onReset} disabled={!onReset}
           className="min-h-11 min-w-11 max-w-[30%] justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300"
           aria-hidden={!onReset}
           accessibilityElementsHidden={!onReset}
@@ -113,35 +134,45 @@ function Sheet({
           <Text className={`text-base ${onReset ? 'text-ink-500 dark:text-ink-400' : 'text-transparent'}`}>
             Reset
           </Text>
-        </Pressable>
+        </Pressable> : null}
 
-        <Text accessibilityRole="header"
-          className="min-w-0 flex-1 text-center text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+        <Text accessibilityRole="header" aria-level={2}
+          className={`min-w-0 flex-1 font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${bounded ? 'text-lg' : 'text-center text-base'}`}>
           {title}
         </Text>
 
-        <Pressable onPress={onClose} accessibilityRole="button"
-          className="min-h-11 min-w-11 max-w-[30%] items-end justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300">
-          <Text className="text-base font-semibold text-mint-600 dark:text-mint-400">
+        <Pressable ref={closeButton} onPress={onClose} accessibilityRole="button" accessibilityLabel={`Close ${title} filter`}
+          className={`min-h-11 min-w-11 max-w-[30%] items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300 ${bounded ? 'bg-ink-100 px-3 dark:bg-ink-800' : ''}`}>
+          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
             Done
           </Text>
         </Pressable>
       </View>
 
-      <View className="flex-1 w-full max-w-3xl self-center">{children}</View>
+      <View className={`min-h-0 w-full max-w-3xl self-center ${bounded ? 'shrink' : 'flex-1'}`}>{children}</View>
     </View>
   );
+  const surface = 'max-h-[82%] w-full max-w-xl shrink self-center overflow-hidden rounded-t-3xl border border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900';
+  const compact = bounded ? (
+    <View className="flex-1 justify-end">
+      <PickerBackdrop onPress={onClose} className="absolute inset-0 bg-ink-950/45" />
+      {native ? <SafeAreaView edges={['left', 'right', 'bottom']} className={surface}>{content}</SafeAreaView>
+        : <View className={`${surface} web:pb-[env(safe-area-inset-bottom)]`}>{content}</View>}
+    </View>
+  ) : null;
   return (
-    <SceneModal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose} onDismiss={onDismiss}>
+    <SceneModal visible={visible} animationType="slide" transparent={bounded}
+      statusBarTranslucent={bounded} navigationBarTranslucent={bounded} accessibilityLabel={`${title} filter`}
+      onRequestClose={onClose} onDismiss={onDismiss} onShow={initialFocus ? focus : undefined}>
       {native ? (
         <SafeAreaProvider>
-          <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950">
+          {compact ?? <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950">
             <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1">
               {content}
             </KeyboardAvoidingView>
-          </SafeAreaView>
+          </SafeAreaView>}
         </SafeAreaProvider>
-      ) : content}
+      ) : compact ?? content}
     </SceneModal>
   );
 }
@@ -307,6 +338,76 @@ export function MultiSelectSheet({
   );
 }
 
+export type FilterChoiceOption<T extends string> = { value: T; label: string; description?: string };
+
+export function FilterChoiceList<T extends string>({
+  title,
+  options,
+  value,
+  onSelect,
+  initialFocus,
+  compact = false,
+  desktop = false,
+}: {
+  title: string;
+  options: FilterChoiceOption<T>[];
+  value: T;
+  onSelect: (next: T) => void;
+  initialFocus: RefObject<NativeView | null>;
+  compact?: boolean;
+  desktop?: boolean;
+}) {
+  const { colors } = useTheme();
+  const web = Platform.OS === 'web';
+  const [focused, setFocused] = useState<T>();
+  const first = options.find((option) => option.value === value) ?? options[0];
+  const tabStop = options.some((option) => option.value === focused) ? focused : first?.value;
+
+  return (
+    <ScrollView
+      style={compact ? { flexGrow: 0, flexShrink: 1 } : undefined}
+      keyboardShouldPersistTaps="handled"
+      contentContainerClassName={compact ? 'p-2' : 'pb-16'}
+    >
+      <View accessibilityRole="radiogroup" accessibilityLabel={title}
+        {...(web ? { onKeyDown: movePickerRadioFocus } : {})}>
+        {options.map((option) => {
+          const checked = option.value === value;
+          return (
+            <Pressable
+              key={option.value}
+              ref={option === first ? initialFocus : undefined}
+              onPress={() => onSelect(option.value)}
+              accessibilityRole="radio"
+              accessibilityLabel={option.description ? `${option.label}, ${option.description}` : option.label}
+              accessibilityState={{ checked }}
+              aria-checked={checked}
+              {...(web ? { tabIndex: option.value === tabStop ? 0 : -1, onFocus: () => setFocused(option.value) } : {})}
+              className={`min-h-11 flex-row items-center gap-3 px-3 py-2.5 ${compact ? 'rounded-xl' : 'mx-1 rounded-lg'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300 ${checked
+                ? 'bg-mint-50 dark:bg-mint-950'
+                : 'hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-800'}`}
+            >
+              <View className="min-w-0 flex-1">
+                <Text className={`${desktop ? 'text-sm' : 'text-base'} web:[overflow-wrap:anywhere] ${checked
+                  ? 'font-semibold text-mint-800 dark:text-mint-200'
+                  : 'text-ink-900 dark:text-ink-50'}`}>
+                  {option.label}
+                </Text>
+                {option.description ? (
+                  <Text className={`mt-0.5 ${desktop ? 'text-xs' : 'text-sm'} text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]`}>
+                    {option.description}
+                  </Text>
+                ) : null}
+              </View>
+              {checked ? <DecorativeIcon name="checkmark" size={18} color={colors.accent} /> : null}
+            </Pressable>
+          );
+        })}
+      </View>
+    </ScrollView>
+  );
+}
+
 /** Single-choice sheet, for mutually exclusive filters like direction. */
 export function ChoiceSheet<T extends string>({
   visible,
@@ -319,54 +420,18 @@ export function ChoiceSheet<T extends string>({
 }: {
   visible: boolean;
   title: string;
-  options: Array<{ value: T; label: string; description?: string }>;
+  options: FilterChoiceOption<T>[];
   value: T;
   onChange: (next: T) => void;
   onClose: () => void;
   onDismiss?: () => void;
 }) {
+  const bounded = options.length > 0 && options.length <= 8;
+  const initialFocus = useRef<NativeView>(null);
   return (
-    <Sheet visible={visible} title={title} onClose={onClose} onDismiss={onDismiss}>
-      <ScrollView contentContainerClassName="pb-16">
-        {options.map((option) => {
-          const active = option.value === value;
-
-          return (
-            <Pressable
-              key={option.value}
-              onPress={() => {
-                onChange(option.value);
-                onClose();
-              }}
-              accessibilityRole="radio"
-              accessibilityLabel={option.description ? `${option.label}, ${option.description}` : option.label}
-              accessibilityState={{ checked: active }}
-              aria-checked={active}
-              className="min-h-11 flex-row items-center gap-3 px-4 py-3.5 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:active:bg-ink-800 dark:focus-visible:ring-mint-300"
-            >
-              <View className="min-w-0 flex-1">
-                <Text
-                  className={`text-base ${
-                    active
-                      ? 'font-semibold text-mint-600 dark:text-mint-400'
-                      : 'text-ink-900 dark:text-ink-50'
-                  }`}
-                >
-                  {option.label}
-                </Text>
-                {option.description ? (
-                  <Text className="text-sm text-ink-500 dark:text-ink-400 mt-0.5">
-                    {option.description}
-                  </Text>
-                ) : null}
-              </View>
-              {active ? (
-                <DecorativeIcon name="checkmark" size={20} color="#1FA678" />
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+    <Sheet visible={visible} title={title} onClose={onClose} onDismiss={onDismiss} bounded={bounded} initialFocus={initialFocus}>
+      <FilterChoiceList title={title} options={options} value={value} initialFocus={initialFocus} compact={bounded}
+        onSelect={(next) => { onChange(next); onClose(); }} />
     </Sheet>
   );
 }

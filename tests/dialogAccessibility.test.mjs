@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
+import { movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { authKeyboardSubmission } from '../apps/mintea/lib/authFlow.ts';
 
 const app = new URL('../apps/mintea/', import.meta.url);
@@ -79,6 +80,122 @@ test('a picker backdrop stays pointer-dismissable without taking keyboard or ini
   assert.equal(native.props.accessibilityElementsHidden, true);
   native.props.onPress();
   assert.equal(dismissed, 2);
+});
+
+function filterPickers(OS, focused = []) {
+  const Platform = { OS };
+  const mocks = {
+    react: {
+      forwardRef: (render) => render,
+      useLayoutEffect() {},
+      useMemo: (compute) => compute(),
+      useRef: (current) => ({ current }),
+      useState: (value) => [value, () => {}],
+    },
+    'react-native': {
+      Platform, Pressable: 'pressable', View: 'view', Text: 'text', TextInput: 'input',
+      ScrollView: 'scroll', SectionList: 'sectionList', KeyboardAvoidingView: 'keyboard',
+      StyleSheet: { absoluteFill: {} }, useWindowDimensions: () => ({ width: 1200, height: 800 }),
+    },
+    'react-native-safe-area-context': { SafeAreaProvider: 'safeAreaProvider', SafeAreaView: 'safeAreaView' },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './SceneModal': { SceneModal: 'modal' },
+    './PickerModal': { PickerBackdrop: 'backdrop' },
+    '../lib/choiceKeyboard': { movePickerRadioFocus },
+    './ui': { DecorativeIcon: 'icon' },
+  };
+  const sheet = load('components/FilterSheet.tsx', mocks);
+  const desktop = load('components/DesktopFilterDropdown.tsx', { ...mocks, './FilterSheet': sheet });
+  function render(element) {
+    if (Array.isArray(element)) return element.map(render);
+    if (!element?.props) return element;
+    if (typeof element.type === 'function') return render(element.type(element.props));
+    const { ref, accessibilityLabel, children } = element.props;
+    if (ref) ref.current = { focus: () => focused.push(accessibilityLabel) };
+    return { ...element, props: { ...element.props, children: render(children) } };
+  }
+  return { ...sheet, ...desktop, render };
+}
+
+const periodOptions = ['This month', 'Last month', 'Quarter to date', 'This year', 'All time', 'Custom dates']
+  .map((label) => ({ value: label, label }));
+
+for (const OS of ['web', 'ios', 'android']) {
+  test(`${OS} short filter choices use a bounded bottom sheet and long lists stay scrollable`, () => {
+    const { ChoiceSheet, render } = filterPickers(OS);
+    const calls = [];
+    const args = { title: 'Period', visible: true, value: 'Last month', options: periodOptions,
+      onChange: (value) => calls.push(value), onClose: () => calls.push('closed') };
+    const short = render(ChoiceSheet(args));
+    assert.equal(short.props.accessibilityLabel, 'Period filter');
+    assert.equal(short.props.transparent, true);
+    assert.ok(find(short, (props) => props.className?.includes('max-h-[82%]')));
+    if (OS !== 'web') {
+      assert.deepEqual(find(short, (props) => props.edges).edges, ['left', 'right', 'bottom']);
+    }
+    assert.deepEqual(find(short, (props) => props.keyboardShouldPersistTaps).style, { flexGrow: 0, flexShrink: 1 });
+    const { children: choices } = find(short, (props) => props.accessibilityRole === 'radiogroup');
+    assert.equal(choices.length, 6);
+    assert.deepEqual(choices.filter(({ props }) => props['aria-checked']).map(({ props }) => props.accessibilityLabel), ['Last month']);
+    choices.at(-1).props.onPress();
+    assert.deepEqual(calls, ['Custom dates', 'closed']);
+    short.props.onRequestClose();
+    assert.equal(calls.at(-1), 'closed');
+
+    const long = render(ChoiceSheet({ ...args, options: [...periodOptions,
+      ...Array.from({ length: 5 }, (_, i) => ({ value: `other-${i}`, label: `Other ${i}` }))] }));
+    assert.equal(long.props.transparent, false);
+    assert.equal(find(long, (props) => props.edges), undefined);
+    assert.equal(find(long, (props) => props.keyboardShouldPersistTaps).style, undefined);
+    assert.equal(find(long, (props) => props.accessibilityRole === 'radiogroup').children.length, 11);
+  });
+}
+
+test('desktop filters name the dialog and focus the selected option, search or the first amount field', (t) => {
+  const frames = [];
+  const focused = [];
+  const originalFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
+  t.after(() => { globalThis.requestAnimationFrame = originalFrame; });
+  const { DesktopChoiceDropdown, DesktopMultiSelectDropdown, DesktopAmountDropdown, render } = filterPickers('web', focused);
+  let closed = 0;
+  const args = { title: 'Period', visible: true, anchor: { x: 30, y: 720, width: 120, height: 40 },
+    onClose: () => { closed++; }, onChange() {} };
+  const choices = render(DesktopChoiceDropdown({ ...args, options: periodOptions, value: 'Last month' }));
+  const panel = find(choices, ({ testID }) => testID === 'desktop-filter-dropdown-period');
+  assert.equal(choices.props.accessibilityLabel, 'Period filter');
+  assert.equal(panel.accessibilityRole, undefined);
+  assert.equal(panel.style.bottom, 88);
+  assert.ok(panel.style.maxHeight > 0);
+  assert.equal(panel.style.height, undefined);
+  assert.ok(find(panel.children, ({ accessibilityLabel }) => accessibilityLabel === 'Close Period filter'));
+  const radioGroup = find(choices, ({ accessibilityRole }) => accessibilityRole === 'radiogroup');
+  assert.equal(radioGroup.accessibilityLabel, 'Period');
+  assert.equal(radioGroup.onKeyDown, movePickerRadioFocus);
+  assert.deepEqual(radioGroup.children.map(({ props }) => props.tabIndex), [-1, 0, -1, -1, -1, -1]);
+  choices.props.onShow();
+  assert.deepEqual(focused, []);
+  frames.shift()();
+  assert.deepEqual(focused, ['Last month']);
+  choices.props.onRequestClose();
+  assert.equal(closed, 1);
+
+  const multi = render(DesktopMultiSelectDropdown({ ...args, title: 'Accounts', options: [
+    { id: 'a', label: 'Checking', group: 'Checking' }, { id: 'b', label: 'Savings', group: 'Savings' },
+  ], selected: ['a'], searchPlaceholder: 'Search accounts' }));
+  multi.props.onShow();
+  frames.shift()();
+  assert.equal(focused.at(-1), 'Search accounts');
+  const sections = find(multi, (props) => props.sections);
+  assert.deepEqual(sections.sections.map(({ title }) => title), ['Checking', 'Savings']);
+  assert.equal(sections.renderItem({ item: sections.sections[0].data[0] }).props.accessibilityRole, 'checkbox');
+  assert.equal(sections.keyboardShouldPersistTaps, 'handled');
+
+  const amount = render(DesktopAmountDropdown({ ...args, min: '', max: '' }));
+  amount.props.onShow();
+  frames.shift()();
+  assert.equal(focused.at(-1), 'At least');
+  assert.ok(find(amount, ({ accessibilityLabel }) => accessibilityLabel === 'At most'));
 });
 
 test('a hidden scene cannot recreate a portal over recovery, and visibility changes still reach the system dialog', () => {
