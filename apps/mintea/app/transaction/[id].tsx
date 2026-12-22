@@ -218,7 +218,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const [undo, setUndo] = useState<SaveRequest | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
   const [reloading, setReloading] = useState(false);
-  const [leaving, setLeaving] = useState(false);
+  const [{ attempt: discardAttempt, closing: leaving }, setDiscardTransition] = useState({ attempt: 0, closing: false });
+  const closingDiscard = useRef<number | null>(null);
   const [reloadError, setReloadError] = useState(false);
   const [updateBlocked, setUpdateBlocked] = useState<string | null>(null);
   const removal = useQuery({
@@ -405,6 +406,19 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     }
   }, [clearReceiptSeed, receiptScanScope, receiptSeed]);
   useEffect(() => { if (loadError) setSplitOpen(false); }, [loadError]);
+  const completeDiscardTransition = useCallback((attempt: number) => {
+    if (closingDiscard.current !== attempt) return false;
+    closingDiscard.current = null;
+    setDiscardTransition({ attempt: attempt + 1, closing: false });
+    return true;
+  }, []);
+  useEffect(() => {
+    if (!leaving) return;
+    // A suspended scene may detach the iOS modal before it reports dismissal.
+    // Reopen the confirmation with a fresh modal and retain the draft.
+    const recovery = setTimeout(() => completeDiscardTransition(discardAttempt), 1_000);
+    return () => clearTimeout(recovery);
+  }, [completeDiscardTransition, discardAttempt, leaving]);
   const removeSucceeded = action.isSuccess && action.variables?.kind === 'remove';
   const confirmationOpen = dialog === 'discard' || dialog === 'reload';
   const activeDialog = confirmationOpen || (!loadError && (dialog !== 'receipt' || canManageReceipts)) ? dialog : null;
@@ -468,7 +482,6 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   }
 
   function finishDiscard() {
-    setLeaving(false);
     const intended = blockedAction.current;
     if (!intended || !navigation.isFocused()) return;
     blockedAction.current = null;
@@ -479,7 +492,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   }
 
   function discardChanges() {
-    if (pendingOperation.current || reloadingRef.current || busy || leaving) return;
+    if (pendingOperation.current || reloadingRef.current || busy || closingDiscard.current !== null) return;
     if (Platform.OS === 'web' && blockedTraversal.current !== null && form) {
       confirmedTraversal.current = blockedTraversal.current;
       blockedTraversal.current = null;
@@ -489,8 +502,10 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
       return;
     }
     if (!blockedAction.current) return;
-    if (Platform.OS === 'ios') setLeaving(true);
-    else finishDiscard();
+    if (Platform.OS === 'ios') {
+      closingDiscard.current = discardAttempt;
+      setDiscardTransition({ attempt: discardAttempt, closing: true });
+    } else finishDiscard();
   }
 
   function requestReload() {
@@ -500,8 +515,10 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   }
 
   const confirmation = confirmationOpen ? (
-    <LedgerActionDialog title={dialog === 'reload' ? 'Reload latest transaction?' : 'Discard changes?'}
-      visible={!leaving} onClose={keepEditing} onDismiss={() => { if (leaving) finishDiscard(); }}>
+    <LedgerActionDialog key={discardAttempt} title={dialog === 'reload' ? 'Reload latest transaction?' : 'Discard changes?'}
+      visible={!leaving} onClose={keepEditing} onDismiss={() => {
+        if (leaving && completeDiscardTransition(discardAttempt)) finishDiscard();
+      }}>
       <DialogFocusReturn />
       <Text className="text-sm text-ink-600 dark:text-ink-400">Confirm to discard your unsaved edits.</Text>
       {dialog === 'reload' && reloadError ? <ErrorNotice message="Could not reload the latest transaction. Your edits are still here." /> : null}
