@@ -8,6 +8,7 @@ import ts from 'typescript';
 
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { formSubmitProps } from '../apps/mintea/lib/formKeyboard.ts';
+import { movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 
 const require = createRequire(import.meta.url);
 const container = ({ children }) => createElement('div', null, children);
@@ -54,8 +55,12 @@ function loadComponent(file, additional = {}) {
 }
 
 const ui = loadComponent('ui.tsx');
+const scene = { SceneModal: container };
+const picker = loadComponent('PickerModal.tsx', {
+  './SceneModal': scene, '../lib/modalRouteFocus': {},
+});
 const { AmountSheet, ChoiceSheet, MultiSelectSheet } = loadComponent('FilterSheet.tsx', {
-  './ui': ui, './SceneModal': { SceneModal: container },
+  './ui': ui, './SceneModal': scene, './PickerModal': picker, '../lib/choiceKeyboard': { movePickerRadioFocus },
 });
 
 test('financial values preserve the exact sign and cents at the largest supported size', () => {

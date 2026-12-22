@@ -41,6 +41,7 @@ function screen(file, component, platform = 'web', locale = 'en-US', query = {})
       decimalKeyboardUnits: (value, device) => keyboard.decimalKeyboardUnits(value, device, locale),
     },
     '../DateInput': { DateInput: 'DateInput' },
+    '../SceneModal': { SceneModal: 'SceneModal' },
     '../ui': { Button: 'Button', Card: 'Card', Field: 'Field', ErrorNotice: 'ErrorNotice', Skeleton: 'Skeleton' },
     '../FinancialChart': { FinancialChart: 'FinancialChart' },
     '../overview/MonthlyCards': { LeafContours: 'LeafContours' },
@@ -236,6 +237,7 @@ test('the holding editor previews and saves native decimal quantities, rejecting
   const props = { accounts: [{ id: 'brokerage', currency: 'USD' }], startingAccountId: 'brokerage',
     visible: true, today: '2026-12-21', busy: false, onSave: (...values) => saves.push(values) };
   const input = (label, value) => render(props).find('Field', label).onChangeText(value);
+  assert.equal(render(props).find('SceneModal').visible, true);
   input('Name', 'Index fund');
   input('Quantity', '1,234');
   input('Unit price (USD)', '10,000001');
