@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { inverseTransactionEdit } from '../packages/core/src/domain/transactionEditor.ts';
+import { summarizePeriod } from '../packages/core/src/domain/reports.ts';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const id = (number) => `77000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
@@ -1080,6 +1081,141 @@ test('a bank correction pauses an invalid paired transfer before changing either
   assert.deepEqual((await db.query('select amount_cents::int, transfer_pair_id from transactions where id in ($1,$2) order by id', [root, peer])).rows, [
     { amount_cents: -1400, transfer_pair_id: null }, { amount_cents: 1200, transfer_pair_id: null },
   ]);
+}));
+
+test('a paired removal waits for current owner approval and an exact repost restores the original pair once', () => withDatabase(async (db) => {
+  const root = id(120);
+  const peer = id(121);
+  await db.query('insert into profiles (id, household_id) values ($1,$2)', [user, household]);
+  await db.query(`insert into transactions (id,household_id,account_id,date,description,amount_cents,currency,plaid_transaction_id,transfer_pair_id,needs_review)
+    values ($1,$3,$4,'2026-12-20','Outgoing',-1200,'USD','paired-bank', $2,false),
+      ($2,$3,$5,'2026-12-21','Private counterpart',1200,'USD','peer', $1,false)`, [root, peer, household, account, otherAccount]);
+  await apply(db, { changes: [change({ plaid_transaction_id: 'unpaired' })] });
+  const reviews = async () => (await db.query('select * from read_plaid_activity_review_page(null,100)')).rows;
+  const approve = (review) => db.query('select set_plaid_activity_review_approval($1,$2,true)', [review.id, review.revision]);
+  const ledger = async () => (await db.query(`select * from transactions where id in ($1,$2) order by id`, [root, peer])).rows;
+  const amounts = async () => summarizePeriod((await ledger()).map((row) => ({ ...row, category: null })), new Map());
+  const removal = async () => reviewedApply(db, 'first-cursor', 'removed-cursor', [], ['paired-bank', 'paired-bank', 'unpaired']);
+  assert.equal((await amounts()).countedTransactions, 0);
+  assert.equal((await removal()).review_required, true);
+  assert.equal(await cursor(db), 'first-cursor');
+  assert.equal((await db.query('select count(*)::int from transactions where deleted_at is null')).rows[0].count, 3);
+  const [requested] = await reviews();
+  assert.equal(requested.kind, 'transfer_removal');
+  assert.deepEqual(requested.allocations, []);
+  assert.doesNotMatch(JSON.stringify(requested), /Private counterpart|2026-12-21/);
+  assert.ok(!JSON.stringify(requested).includes(peer));
+  const partner = id(119);
+  await db.query('insert into auth.users (id,email) values ($1,$2)', [partner, 'paired-partner@example.test']);
+  await db.query('insert into household_members (household_id,user_id,role) values ($1,$2,$3)', [household, partner, 'member']);
+  await db.query('insert into profiles (id,household_id) values ($1,$2)', [partner, household]);
+  await db.exec(`create or replace function auth.uid() returns uuid language sql stable as $$ select '${partner}'::uuid $$;`);
+  try {
+    assert.deepEqual(await reviews(), []);
+    await assert.rejects(approve(requested), /bank update is unavailable/i);
+  } finally {
+    await db.exec(`create or replace function auth.uid() returns uuid language sql stable as $$ select '${user}'::uuid $$;`);
+  }
+  await db.query("update transactions set notes = 'Reviewed independently' where id = $1", [peer]);
+  await assert.rejects(approve(requested), /saved activity changed/);
+  assert.equal((await removal()).review_required, true);
+  const [revised] = await reviews();
+  assert.equal(revised.id, requested.id);
+  assert.notEqual(revised.revision, requested.revision);
+  await approve(revised);
+  const applied = await apply(db, { start: 'first-cursor', next: 'removed-cursor', removed: ['paired-bank', 'unpaired'] });
+  assert.deepEqual([applied.applied, applied.removed, await cursor(db)], [true, 2, 'removed-cursor']);
+  assert.deepEqual((await ledger()).map((r) => [Boolean(r.deleted_at), r.transfer_pair_id, r.needs_review]), [
+    [true, null, false], [false, null, true],
+  ]);
+  assert.equal((await amounts()).incomeCents, 1200);
+  assert.equal((await reviews())[0].state, 'applied');
+
+  const repost = change({ plaid_transaction_id: 'paired-bank' });
+  const firstRepost = await reviewedApply(db, 'removed-cursor', 'returned-cursor', [repost]);
+  assert.deepEqual([firstRepost.applied, firstRepost.added, firstRepost.modified], [true, 0, 1]);
+  assert.deepEqual((await ledger()).map((r) => [r.id, r.transfer_pair_id, r.needs_review]), [
+    [root, peer, false], [peer, root, false],
+  ]);
+  assert.equal((await amounts()).countedTransactions, 0);
+  assert.equal((await reviews())[0].state, 'restored');
+  assert.equal((await reviewedApply(db, 'removed-cursor', 'returned-cursor', [repost])).applied, false);
+  assert.equal((await reviewedApply(db, 'returned-cursor', 'another-removal', [], ['paired-bank'])).review_required, true);
+  const nextReview = (await reviews()).find((row) => row.state === 'pending');
+  assert.notEqual(nextReview.id, requested.id);
+  await approve(nextReview);
+  assert.equal((await reviewedApply(db, 'returned-cursor', 'another-removal', [], ['paired-bank'])).applied, true);
+  assert.equal((await reviewedApply(db, 'another-removal', 'another-return', [repost])).applied, true);
+  assert.equal((await ledger())[0].transfer_pair_id, peer);
+  assert.deepEqual((await reviews()).map((row) => row.state), ['restored', 'restored']);
+
+  const removeAgain = () => reviewedApply(db, 'another-return', 'last-removal', [], ['paired-bank']);
+  assert.equal((await removeAgain()).review_required, true);
+  await approve((await reviews()).find((row) => row.state === 'pending'));
+  assert.equal((await removeAgain()).applied, true);
+  // This fixture models an administrative ownership change between refreshes.
+  await db.exec('create or replace function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;');
+  try {
+    await db.query('update plaid_items set owner_user_id = $1 where id = $2', [partner, otherItem]);
+    await db.query('update accounts set owner_user_id = $1 where id = $2', [partner, otherAccount]);
+  } finally {
+    await db.exec(`create or replace function auth.uid() returns uuid language sql stable as $$ select '${user}'::uuid $$;`);
+  }
+  assert.equal((await reviewedApply(db, 'last-removal', 'last-return', [repost])).applied, true);
+  assert.deepEqual((await ledger()).map((r) => [r.id, r.transfer_pair_id, r.needs_review]), [
+    [root, null, true], [peer, null, true],
+  ]);
+  assert.deepEqual((await reviews()).map((row) => row.state).sort(), ['applied', 'restored', 'restored']);
+}));
+
+test('paired removal sync distinguishes changed peers, replacements, corrections, and pending adoptions', () => withDatabase(async (db) => {
+  await db.query('insert into profiles (id, household_id) values ($1,$2)', [user, household]);
+  await db.query('update accounts set plaid_item_id = $1 where id = $2', [item, otherAccount]);
+  const names = ['peer-changed', 'both-removed', 'replacement', 'changed-repost', 'pending-adopted', 'peer-edited'];
+  for (const [index, name] of names.entries()) {
+    const root = id(140 + 2 * index);
+    const peer = id(141 + 2 * index);
+    await db.query(`insert into transactions (id,household_id,account_id,date,description,amount_cents,currency,plaid_transaction_id,transfer_pair_id,needs_review)
+      values ($1,$3,$4,'2026-12-20',$6,-1200,'USD',$6,$2,false),
+        ($2,$3,$5,'2026-12-21',$7,1200,'USD',$7,$1,false)`, [root, peer, household, account, otherAccount, name, 'peer-' + name]);
+  }
+  const changedPeer = change({ plaid_transaction_id: 'peer-peer-changed', plaid_account_id: 'another-fixture-account',
+    amount_cents: 1250, date: '2026-12-21', operation: 'modified' });
+  const removed = [...names, 'peer-both-removed'];
+  const remove = () => reviewedApply(db, null, 'removed', [changedPeer], removed);
+  assert.equal((await remove()).review_required, true);
+  const pending = (await db.query("select id,revision,kind from read_plaid_activity_reviews() where state = 'pending'")).rows;
+  assert.equal(pending.length, 8);
+  assert.equal(pending.filter((review) => review.kind === 'transfer_change').length, 1);
+  for (const review of pending) await db.query('select set_plaid_activity_review_approval($1,$2,true)', [review.id, review.revision]);
+  assert.equal((await remove()).applied, true);
+  await db.query("update transactions set needs_review = false where plaid_transaction_id = 'peer-peer-edited'");
+
+  await apply(db, { start: 'removed', next: 'pending', changes: [
+    change({ plaid_transaction_id: 'new-pending', is_pending: true }),
+    change({ plaid_transaction_id: 'different-provider-id' }),
+  ] });
+  const result = await reviewedApply(db, 'pending', 'return', [
+    change({ plaid_transaction_id: 'peer-changed' }),
+    change({ plaid_transaction_id: 'both-removed' }),
+    change({ plaid_transaction_id: 'peer-both-removed', plaid_account_id: 'another-fixture-account', amount_cents: 1200, date: '2026-12-21' }),
+    change({ plaid_transaction_id: 'changed-repost', amount_cents: -1500 }),
+    change({ plaid_transaction_id: 'pending-adopted', pending_transaction_id: 'new-pending' }),
+    change({ plaid_transaction_id: 'peer-edited' }),
+  ]);
+  assert.equal(result.applied, true);
+  assert.deepEqual((await db.query("select id, needs_review, transfer_pair_id from transactions where plaid_transaction_id = 'pending-adopted' and deleted_at is null")).rows,
+    [{ id: id(148), needs_review: true, transfer_pair_id: null }]);
+  assert.deepEqual((await db.query("select deleted_at is not null as archived from transactions where plaid_transaction_id = 'new-pending'")).rows,
+    [{ archived: true }]);
+  assert.deepEqual((await db.query("select deleted_at is null as active, transfer_pair_id from transactions where plaid_transaction_id in ('replacement','different-provider-id') order by plaid_transaction_id")).rows,
+    [{ active: true, transfer_pair_id: null }, { active: false, transfer_pair_id: null }]);
+  assert.equal((await db.query('select count(*)::int from transactions where transfer_pair_id is not null')).rows[0].count, 0);
+  assert.equal((await db.query("select needs_review from transactions where plaid_transaction_id = 'peer-peer-edited'")).rows[0].needs_review, false);
+  const corrected = change({ plaid_transaction_id: 'changed-repost', operation: 'modified' });
+  assert.equal((await reviewedApply(db, 'return', 'corrected', [corrected])).applied, true);
+  assert.deepEqual((await db.query("select amount_cents::int, transfer_pair_id from transactions where plaid_transaction_id = 'changed-repost'")).rows,
+    [{ amount_cents: -1200, transfer_pair_id: null }]);
 }));
 
 test('a removed pending split still has a review path when it posts in another currency', () => withDatabase(async (db) => {

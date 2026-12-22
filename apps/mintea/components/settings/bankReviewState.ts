@@ -4,6 +4,30 @@ export type BankReviewAction = 'approve' | 'revoke' | 'sync' | 'restore';
 
 export function bankReviewStatus(review: Pick<PlaidActivityReview, 'state' | 'kind' | 'can_restore'>) {
   const split = review.kind === 'split_currency';
+  if (review.kind === 'transfer_removal') {
+    switch (review.state) {
+      case 'pending':
+        return {
+          label: 'Needs review',
+          message: 'Approving removes this bank entry on the next refresh. Any remaining entry will be unlinked and flagged in Activity. It may count as income or spending. Mintea can restore the match if the exact bank entry returns and both entries and accounts still qualify.',
+        };
+      case 'approved':
+        return {
+          label: 'Approved',
+          message: 'The removal will take effect on the next refresh. You can withdraw approval until then.',
+        };
+      case 'applied':
+        return {
+          label: 'Applied',
+          message: 'The bank entry was removed. Review any remaining entry in Activity.',
+        };
+      case 'restored':
+        return {
+          label: 'Transfer restored',
+          message: 'The bank returned the original entry and Mintea restored the match.',
+        };
+    }
+  }
   switch (review.state) {
     case 'pending':
       return {

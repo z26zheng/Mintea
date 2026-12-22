@@ -56,6 +56,7 @@ function ReviewCard({ review, request, changed, fallback }: {
     }
   }, [changed, request, review.id, review.state]);
   const isSplit = review.kind === 'split_currency';
+  const isRemoval = review.kind === 'transfer_removal';
   const mutation = useMutation({
     mutationKey: ['settings', 'bank-activity-review'],
     mutationFn: async (action: BankReviewAction) => {
@@ -94,7 +95,8 @@ function ReviewCard({ review, request, changed, fallback }: {
       </View>
       <View className="flex-row flex-wrap gap-3 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950/70 sm:p-4">
         <CorrectionAmount label="Saved" amount={review.old_amount} currency={review.old_currency} date={review.old_date} />
-        <CorrectionAmount label="Bank" amount={review.bank_amount} currency={review.bank_currency} date={review.bank_date} />
+        {isRemoval ? <Text className={body}>Bank reported this entry removed</Text>
+          : <CorrectionAmount label="Bank" amount={review.bank_amount} currency={review.bank_currency} date={review.bank_date} />}
       </View>
       {isSplit ? (
         <View className="gap-1.5">
@@ -112,7 +114,8 @@ function ReviewCard({ review, request, changed, fallback }: {
       {notice ? <Text accessibilityLiveRegion="polite" className={body}>{notice}</Text> : null}
       <View className="flex-row flex-wrap gap-2">
         {review.state === 'pending' ? (
-          <Button label="Approve bank correction" loading={mutation.isPending} onPress={() => mutation.mutate('approve')} />
+          <Button label={isRemoval ? 'Approve bank removal' : 'Approve bank correction'}
+            loading={mutation.isPending} onPress={() => mutation.mutate('approve')} />
         ) : review.state === 'approved' ? (
           <>
             <Button label="Refresh this bank" disabled={mutation.isPending} onPress={() => mutation.mutate('sync')} />

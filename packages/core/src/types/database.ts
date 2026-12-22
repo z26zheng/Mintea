@@ -262,7 +262,7 @@ export type PlaidActivityReview = {
   item_id: string | null;
   account_name: string;
   description: string;
-  kind: 'split_currency' | 'transfer_change';
+  kind: 'split_currency' | 'transfer_change' | 'transfer_removal';
   revision: string;
   state: 'pending' | 'approved' | 'applied' | 'restored';
   old_amount: number;
