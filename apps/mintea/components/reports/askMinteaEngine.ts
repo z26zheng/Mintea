@@ -769,8 +769,16 @@ function spendingByDayAnswer(main: AskPeriod, partialDay: string): AskAnswer {
   };
 }
 
-function hasUsablePostedActivity(period: AskPeriod, range: DateRange) {
-  return period.posted.some(({ date, amount_cents }) => range.start <= date && date <= range.end && Number.isSafeInteger(amount_cents));
+function isPurchaseDebit({ amount_cents, plaid_split_adjustment }: TransactionView) {
+  // A bank adjustment reconciles an existing split, even when it reduces a refund.
+  return amount_cents < 0 && !plaid_split_adjustment;
+}
+
+function purchaseDayDataStatus(period: AskPeriod, range: DateRange) {
+  const inRange = ({ date, plaid_split_adjustment }: TransactionView) =>
+    range.start <= date && date <= range.end && !plaid_split_adjustment;
+  if (period.expenses.some((row) => inRange(row) && !Number.isSafeInteger(row.amount_cents))) return 'unreadable';
+  return period.posted.some((row) => inRange(row) && Number.isSafeInteger(row.amount_cents)) ? 'ready' : 'empty';
 }
 
 function longestPurchaseGap(range: DateRange, purchaseDates: ReadonlySet<string>) {
@@ -788,11 +796,12 @@ function longestPurchaseGap(range: DateRange, purchaseDates: ReadonlySet<string>
 }
 
 function purchaseDaysAnswer(main: AskPeriod, view: PurchaseDayView, partialDay: string): AskAnswer {
-  if (main.expenses.some(({ amount_cents }) => !Number.isSafeInteger(amount_cents))) return unsupportedRange();
-  if (!hasUsablePostedActivity(main, main.range)) return unsupported('No posted activity in these dates',
-    'Choose completed dates with posted activity under the current report filters.');
+  const dataStatus = purchaseDayDataStatus(main, main.range);
+  if (dataStatus === 'unreadable') return unsupportedRange();
+  if (dataStatus === 'empty') return unsupported('No posted activity in these dates',
+    'Choose completed dates with posted activity under the current report filters. Bank split adjustments alone cannot establish purchase days.');
 
-  const transactions = main.expenses.filter(({ amount_cents }) => amount_cents < 0);
+  const transactions = main.expenses.filter(isPurchaseDebit);
   const purchaseDates = new Set(transactions.map(({ date }) => date));
   const total = duration(main.range) / DAY_MS + 1;
   const withPurchases = { label: 'Days with recorded purchases', unit: 'count' as const, value: purchaseDates.size };
@@ -810,7 +819,7 @@ function purchaseDaysAnswer(main: AskPeriod, view: PurchaseDayView, partialDay: 
     occurrences: gap.ties,
   } : undefined;
   const explanation = gap?.length === 0 ? 'Every completed day had a recorded purchase.'
-    : 'Each day with a posted purchase counts once, even after a refund.';
+    : 'Each day with a posted purchase counts once, even after a refund. Bank split adjustments are excluded.';
   return {
     status: 'answer', title, requestedRange: main.range, figures: [primary], breakdown, longestGap,
     note: `${explanation} Cash spending may be missing.${partialDay ? ' Today and future dates are excluded.' : ''}`,
@@ -940,7 +949,7 @@ function merchantPurchases(period: AskPeriod) {
   const merchants = new Map<string, { label: string; debits: TransactionView[]; purchases: Map<string, TransactionView[]> }>();
   for (const { id, label, transactions } of period.merchant) {
     if (id === 'uncategorized') continue;
-    const debits = transactions.filter(({ amount_cents }) => amount_cents < 0);
+    const debits = transactions.filter(isPurchaseDebit);
     if (!debits.length) continue;
     const purchases = new Map<string, TransactionView[]>();
     for (const row of debits) {
@@ -1026,7 +1035,7 @@ function comparePurchasePattern(query: PatternQuestion, main: AskPeriod, prior: 
   const current = merchantPurchases(main);
   const previous = merchantPurchases(prior);
   const summary = { status: 'answer' as const, comparison, figures: [], evidence: [] };
-  const debitsNote = 'Uses posted expense debits. Matching split allocations count as one purchase per merchant. Refunds are excluded.';
+  const debitsNote = 'Uses posted expense debits. Matching split allocations count as one purchase per merchant. Refunds and bank split adjustments are excluded.';
   if (query.entity) {
     const resolved = resolveEntity(context, query, [main, prior], main.range, comparison);
     if (resolved.error) return resolved.error;
@@ -1064,7 +1073,7 @@ function comparePurchasePattern(query: PatternQuestion, main: AskPeriod, prior: 
   const result = largerPurchases(current, previous, comparison);
   if (!result) return unsupportedRange();
   const { rows, comparisons } = result;
-  const rule = `A merchant needs at least ${MIN_COMPARISON_PURCHASES} purchases in the earlier period. Amounts sum matching split debits and exclude refunds.`;
+  const rule = `A merchant needs at least ${MIN_COMPARISON_PURCHASES} purchases in the earlier period. Amounts sum matching split debits and exclude refunds and bank split adjustments.`;
   const note = !comparisons ? `No named merchant with a current purchase had enough earlier purchases to compare. ${rule}`
     : rows.length ? `Up to ${PATTERN_LIMIT} purchases that exceeded the earlier high at the same merchant. ${rule}`
     : `No purchase exceeded the earlier high among the merchants with enough purchase history. ${rule}`;
@@ -1209,8 +1218,7 @@ export function suggestAskQuestions(context: AskContext, draft = ''): AnswerChoi
     const rate = { label: 'Average daily spending', question: SPENDING_RATE_PROMPT };
     const split = { label: 'Weekend vs weekday spending', question: SPENDING_BY_DAY_PROMPT };
     const purchaseDays = { label: 'Days without recorded purchases', question: NO_PURCHASE_DAYS_PROMPT };
-    const hasActivity = hasUsablePostedActivity(current, completed) && !current.expenses.some(({ date, amount_cents }) =>
-      completed.start <= date && date <= completed.end && !Number.isSafeInteger(amount_cents));
+    const hasActivity = purchaseDayDataStatus(current, completed) === 'ready';
     choices.splice(2, 0, ...(hasActivity ? [purchaseDays] : []), rate, ...(!days.weekend || !days.weekday ? [] : [split]));
     const daysRequest = purchaseDaysRequest(asked);
     if (hasActivity && daysRequest && daysRequest !== 'longest-gap') {

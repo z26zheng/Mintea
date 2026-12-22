@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import {
   breakdownByCategory, breakdownByMerchant, EMPTY_REPORT_FILTERS, filterReportTransactions,
-  reportableTransactions,
+  reportableTransactions, reportSpendingByDay,
 } from '../packages/core/src/domain/reports.ts';
 
 const askUrl = new URL('../apps/mintea/components/reports/askMinteaEngine.ts', import.meta.url).href;
@@ -1088,6 +1088,52 @@ test('purchase days count each completed household date once and preserve posted
   assert.ok(!next.some(({ question }) => question === suggestion.question));
   assert.equal(answerMinteaQuestion(next[0].question, context).longestGap.occurrences, 2);
   assert.ok(!suggestAskQuestions(context, next[0].question).some(({ question }) => question === next[0].question));
+});
+
+test('a bank correction to a split refund changes net spending without creating a purchase day', () => {
+  const range = { start: '2026-12-01', end: '2026-12-03' };
+  const onRefundDay = (id, cents, extra = {}) => transaction(id, cents, { date: '2026-12-02', ...extra });
+  const adjustment = onRefundDay('bank-adjustment', -500, {
+    parent_id: 'split-refund', plaid_split_adjustment: true,
+    category_id: null, category: null, merchant_id: null, merchant: null,
+  });
+  const entries = [
+    onRefundDay('split-refund', 1500, { has_splits: true }),
+    onRefundDay('first-refund-allocation', 1200, { parent_id: 'split-refund' }),
+    onRefundDay('second-refund-allocation', 800, { parent_id: 'split-refund' }),
+    adjustment,
+  ];
+  const context = spendingDaysView(entries, range, '2026-12-04');
+  const day = reportSpendingByDay(entries, typeById, range).get(adjustment.date);
+  assert.deepEqual([day.chargesCents, day.creditsCents, day.netCents], [500, 2000, -1500]);
+  const spending = answerMinteaQuestion('How much did I spend?', context);
+  assert.deepEqual(spending.figures.map(({ value }) => value), [-1500, 2000]);
+  assert.deepEqual(ids(spending.evidence[0]), ['first-refund-allocation', 'second-refund-allocation', 'bank-adjustment']);
+
+  const count = answerMinteaQuestion('How many no-spend days did I have?', context);
+  assert.equal(count.figures[0].value, 3);
+  assert.deepEqual(count.breakdown.map(({ value }) => value), [0, 3]);
+  assert.deepEqual(ids(count.evidence[0]), []);
+  const streak = answerMinteaQuestion('What was my longest no-spend streak?', context);
+  assert.deepEqual(streak.longestGap, { range, occurrences: 1 });
+
+  const onlyAdjustment = spendingDaysView(entries, range, '2026-12-04', {
+    ...EMPTY_REPORT_FILTERS, categoryIds: ['uncategorized'],
+  });
+  assert.equal(answerMinteaQuestion('How many no-spend days did I have?', onlyAdjustment).title, 'No posted activity in these dates');
+  assert.ok(!suggestAskQuestions(onlyAdjustment).some(({ label }) => label === 'Days without recorded purchases'));
+});
+
+test('merchant purchase comparisons exclude a split bank adjustment even when it has a merchant', () => {
+  const entries = [
+    transaction('split-refund', 1500, { has_splits: true }),
+    transaction('refund-allocation', 2000, { parent_id: 'split-refund' }),
+    transaction('bank-adjustment', -500, { parent_id: 'split-refund', plaid_split_adjustment: true, category_id: null, category: null }),
+  ];
+  const context = { ...view(), today: currentRange.end, current: buildPeriod(entries, currentRange) };
+  const count = answerMinteaQuestion('Did I shop at Café Market more often?', context);
+  assert.deepEqual(count.figures.map(({ value }) => value), [0, 1, -1]);
+  assert.deepEqual(count.evidence.map(ids), [[], ['previous-purchase']]);
 });
 
 test('purchase days preserve explicit dates, account, currency, and inherited split tag filters', () => {
