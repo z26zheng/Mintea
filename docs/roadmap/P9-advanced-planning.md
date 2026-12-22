@@ -40,6 +40,11 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   Settings task under the current account's access. On native, **Home**
   returns from sign-in to the welcome screen, and navigation exposes the
   selected destination to screen readers.
+- **Public support.** Help, Privacy and account deletion information have
+  bookmarkable browser routes. Open the deletion review from the public page
+  and return there after sign-in. Complete the typed confirmation only in
+  the authenticated review. Verify publisher contact and deployed URLs before
+  store submission. [Store submission](../STORE_SUBMISSION.md)
 - **Check the week.** Weekly review compares the latest seven reporting
   dates with the previous seven. Today uses activity posted so far. Pick an
   available currency and open the transactions behind the largest spending

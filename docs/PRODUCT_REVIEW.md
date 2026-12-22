@@ -13,6 +13,18 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
 
+### Current release candidate
+
+| Area | Observed evidence | Pending |
+|---|---|---|
+| Schema and Edge | A fresh isolated database applied all 191 migrations through `20261222130000`. The earlier populated rehearsal below reached `20261221057000`. | Verify the hosted upgrade, matching Edge revision, auth returns, actual provider sync and controlled delivery. [Release procedure](RELEASE.md) |
+| Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
+| Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
+| Receipt scanning | Four offline Android instrumentation tests passed on API 36. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry after invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Current iOS simulator and integrated QA are in progress. Physical capture, assistive technology, file destinations and store-signed runs are deferred. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
+| Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Earlier hosted observations
+
 The production website served the August build. Read-only checks confirmed
 that the authentication settings advertise email and Google sign-in and
 that Plaid sync and webhook preflights respond. Plaid sync answered in

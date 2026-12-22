@@ -337,8 +337,10 @@ activity and splits, categories and tags, manual holdings and price history, acc
 budgets, bills and personal goals, contributions, kept local plans and
 personal saved reports. It adds receipt metadata for the owner, correction
 summaries, private tag caps and the reader’s explicit alert preferences.
-It omits Family publications, provider credentials, sign-in data, receipt files, removed
-accounts and unkept drafts. Download receipts individually as their owner.
+It omits Family publications, provider credentials, sign-in data, receipt files,
+private credit history, removed accounts and unkept drafts. Download receipts
+individually as their owner. Export credit entries separately from
+[Credit center](../CREDIT_CENTER.md).
 
 An archive covers all dates and may include Family accounts, pending entries
 and hidden activity. Keep the file private. Mintea rechecks the current user,

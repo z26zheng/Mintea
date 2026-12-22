@@ -20,9 +20,11 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   calendar and payment evidence. Weekly review compares posted spending with the prior week, checks unusually large purchases against private history and shows upcoming bills. Monthly spending limits, savings goals and debt payoff scenarios are also free. Daily forecasts show
   when projected cash could dip below zero. Keep the schedule inspectable
   and make omissions clear when the history is incomplete.
-- **Service work has different prerequisites.** Assisted bill negotiation, credit data,
-  automatic transfers and assisted cancellation require partner agreements,
-  controls or staffing. Estimating a recurring charge does not cancel it.
+- **Self-service is in the candidate.** Users can follow official bill guides,
+  compare documented offers, track private credit scores and record savings.
+  Concierge intake starts disabled. Provider credit reports and automated
+  transfers are restricted to enrolled test households. Live services require
+  separate authorization and verification. [Release roadmap](PRODUCT_ROADMAP.md)
 - **The current Mintea product is free.** Earlier subscription designs are
   deferred. Neither account access nor roadmap sequencing depends on them.
 
@@ -70,7 +72,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Transfer detection and pairing | Implemented — reviewed pairing, revision checks and recovery after an eligible exact bank repost | Core | Premium |
 | Bulk editing | Implemented — reviewed batches and selective undo, including tag behavior and eligible review assignments | Core | Premium |
 | Review queue | Implemented — personal and assigned Family reviews, plus unusually high private purchases with earlier posted evidence | Core | Absent |
-| Receipt capture and attachments | Partial — private files, photos and reviewed on-device text on iOS. Android scanning disabled by default | Core — AI scan | Absent |
+| Receipt capture and attachments | Implemented — private files and photos, plus reviewed on-device price extraction on iOS and Android. [Android receipts](ANDROID_RECEIPTS.md) | Core — AI scan | Absent |
 | Item-level retail categorization | Partial — manual, pasted or scanned prices, category review, proportional tax and discount allocation | Core | Absent |
 | Learned auto-categorization | Partial — suggests categories after consistent private corrections. The reader decides whether to save | Core | Free |
 
@@ -99,7 +101,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Expected-vs-actual matching, amount-change alerts | Partial — matching, past-due review, private renewal flags, a first-year cost preview, a rolling 12-month calendar, cancellation records and payment history across reviewed price changes | Core | Free |
 | Savings goals | Implemented — private goals, deadline pacing, budget preview, linked balances, recurring reviews, retry-safe contributions, transfer receipts and opt-in Family contributions | Core | Premium |
 | Debt payoff planning | Implemented — single and multi-debt strategies, estimated time and interest saved against fixed minimums, and dated extra payments in daily cash flow | Core | Absent |
-| Automated savings transfers | **Absent** | Absent | Premium |
+| Automated savings transfers | Test-only schedules using synthetic accounts in the simulator or separately gated Dwolla Sandbox. [Test scope](AUTOMATED_SAVINGS.md) | Absent | Premium |
 | Forecasting and scenario modelling | Implemented — pooled and single-account forecasts, paycheck checks that distinguish categorized refunds, a test cushion on the first shortfall, a purchase test with spending history checks, daily shortfalls, alternative amounts and dates against a cash minimum, and dated scenario comparisons | Plus | Absent |
 
 ### F · Investments
@@ -136,17 +138,17 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Subscription cancellation concierge | Self-service guide, records and a comparison of potential 12-month subscription savings. Users cancel with providers | Absent | Premium — signature feature |
-| Bill negotiation | Self-service comparison of rates, fees and promotions with a discussion guide | Absent | Free to start, 35–60% success fee |
-| Credit score | Absent | Absent | Free |
-| Full credit report | Absent | Absent | Premium — FICO 2, Experian |
+| Subscription cancellation concierge | Self-service provider guides, templates and cancellation records. Advisory concierge starts disabled. Users confirm changes with providers. [Assisted bills](ASSISTED_BILLS.md) | Absent | Premium — signature feature |
+| Bill negotiation | Self-service price and fee comparison. Disabled-by-default concierge can collect a nonbinding quote after authorized testing | Absent | Free to start, 35–60% success fee |
+| Credit score | Private journal for manually entered scores with a separate export. [Credit center](CREDIT_CENTER.md) | Absent | Free |
+| Full credit report | Official consumer report links and a one-time fictional report for enrolled testers. Live bureau access pending | Absent | Premium — FICO 2, Experian |
 
 ### J · Account security and portability
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
 | Multi-factor authentication | Implemented — TOTP, pending hosted checks | Core | Free |
-| Self-service account deletion | Implemented — scope review, safeguards and retry | Core | Free |
+| Self-service account deletion | Implemented — public web entry, authenticated scope review, service cleanup checks and retry | Core | Free |
 | Full data export | Implemented — scoped CSV and reviewed JSON, receipt files excluded | Core | Premium |
 
 ## The wider field

@@ -528,14 +528,11 @@ split stores category totals. **Save receipt** is the separate action that
 uploads the selected file. Applying prices to the draft closes file selection.
 Choose the photo again if you also want to attach it.
 
-iOS uses [Apple Vision](https://developer.apple.com/documentation/vision/vnrecognizetextrequest).
-Android builds use a stub by default. For a local Android evaluation build,
-set `ORG_GRADLE_PROJECT_minteaEnableReceiptMlKit=true` in the native build
-environment. It includes the [bundled Latin text recognizer](https://developers.google.com/ml-kit/vision/text-recognition/v2/android),
-so recognition can start without downloading a model. Review SDK diagnostics,
-including app and device metadata and usage and performance data, and confirm
-the applicable Google Play Data safety disclosures before enabling it for
-distribution. [ML Kit Android data disclosure](https://developers.google.com/ml-kit/android-data-disclosure)
+iOS uses Apple Vision. Android includes a bundled English Tesseract scanner.
+Four offline instrumentation tests passed on an API 36 emulator. Physical
+camera and end-to-end file checks remain deferred. Verify Play declarations
+and the exact release bundle’s dependencies and permissions.
+[Apple Vision](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) · [Android receipts](../ANDROID_RECEIPTS.md)
 
 ### Private receipts
 

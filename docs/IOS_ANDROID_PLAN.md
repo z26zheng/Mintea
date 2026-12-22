@@ -31,6 +31,12 @@ different example clears unfinished text and keeps saved sample changes.
 | Local native verification | Xcode 27.0 built and installed Debug and Release on an arm64 iPhone 17e simulator running iOS 27.0. A locally signed Hermes test build verified Keychain, local sign-in, ledger totals and Apple Vision receipt text. | An ARM64 Release test APK built locally, passed signature and packaged permission checks, and ran on an Android 16 Pixel 8 emulator. Checked the fictional sample, local sign-in, posted and pending activity, the launcher icon and a home screen widget. |
 | Distribution | TestFlight, physical hardware and App Store review outstanding | Play internal testing, physical hardware and Play review outstanding |
 
+Four Android receipt instrumentation tests passed on API 36 with an offline
+test host. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry
+after invalid input. The current iOS simulator run and integrated QA remain in
+progress. Physical capture, assistive technology and distribution checks are
+deferred. [Android receipts](ANDROID_RECEIPTS.md) · [Verification log](PRODUCT_REVIEW.md)
+
 On an iPhone 17e simulator the Release app opened the sample household. Assigning the $86.42 Cove Market purchase to Groceries left $781.90 in planned categories. Marking Radio Wave paid reduced expected bills by $14.99 to $1,920.99. Both changes survived navigation between sample screens.
 
 After a simulator startup interruption, a dedicated iPhone 17 running
@@ -309,8 +315,9 @@ navigation and real hosted returns for the device review.
   the tax, heading and total, and rejected invalid bytes. Check skewed and
   low-light photos on hardware. Review the text before applying the draft.
   Applying items closes the file selection. To attach the receipt, select it
-  again and choose **Save receipt**. Android recognition is disabled in
-  ordinary builds pending a review of ML Kit diagnostics and disclosures.
+  again and choose **Save receipt**. Android uses bundled offline English
+  recognition. Check the exact Play artifact for the model, libraries,
+  permissions and declarations. [Android receipts](ANDROID_RECEIPTS.md)
 - **Review files.** Import positions from a holdings CSV into one
   investment account. Check the column mapping, invalid rows, duplicates
   and totals before confirming. No account balance changes.
@@ -440,10 +447,10 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse populated migrations, RLS, authentication assurance,
-   private storage and all 14 Edge Functions. Validate the backend before
-   distributing a client that calls its new RPCs. Verify email delivery and
-   suppressions in a controlled staging environment.
+1. **Staging.** Rehearse a populated upgrade through `20261222130000` and
+   verify row access, authentication assurance, private storage and the
+   deployed Edge revision. Verify email delivery and suppression in staging
+   before enabling hosted delivery. [Release procedure](RELEASE.md)
 2. **Authentication.** Confirm the hosted redirect allow-list, including the
    custom scheme and the intended callback and reset paths. Check SMTP,
    templates and expiry. Local TOML cannot establish hosted configuration.
@@ -457,11 +464,10 @@ when changing SDK dependencies.
    store builds. Verify the intended Expo project, environments, public
    backend settings, signing credentials and versioning. Run TestFlight and
    Play internal testing before a public release.
-5. **Distribution.** Verify privacy and support links, account deletion,
-   permission prompts, screenshots, accessibility and store review notes.
-   Complete Apple privacy details and Google Play Data safety for the actual
-   services and SDKs in each binary. Live data, real bank logins and payment
-   actions have no place in a review fixture.
+5. **Distribution.** Verify live support, privacy and account deletion URLs,
+   publisher contact, permissions, screenshots and accessibility. Complete
+   Apple privacy details and Google Play Data safety for each signed build.
+   Use authorized synthetic review records. [Store builds](STORE_BUILDS.md) · [Store submission](STORE_SUBMISSION.md)
 
 ## References
 

@@ -4,6 +4,12 @@
 
 Plan in the development branch includes savings tracking and debt payoff estimates.
 
+Automated savings schedules are test-only. Enrolled households use verified
+synthetic accounts in a simulator or separately gated Dwolla Sandbox. Keep
+ordinary savings on linked balances and recorded contributions. External
+Sandbox integration, processor approval and live transfer operations are
+pending. [Automated savings](../AUTOMATED_SAVINGS.md)
+
 - **Implemented** — named savings goals with a target amount, optional target date,
   monthly contribution, manual contribution recording, and progress.
   A small positive contribution is visible below 1%. Only a fully funded

@@ -23,6 +23,11 @@ additional policies for new tables and end-to-end tests for each new
 service-role call as part of implementation. Reset financial caches while a
 new identity or sign-in assurance is being established.
 
+The release gate requires schema contract `20261222130000` and the matching
+published Edge revision. A fresh isolated run applied 191 migrations. Hosted
+verification, provider connections and signed store review remain pending.
+[Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
+
 ## 1. Architecture
 
 ### 1.1 Stack
@@ -71,7 +76,10 @@ bundle or decompiled APK, and it grants access to every Item in the account. The
 true of the per-Item `access_token`.
 
 So a thin server tier is mandatory. It lives inside Supabase as Edge Functions, which means
-the app can call a managed runtime for provider operations and delivery. Deploy these 14 functions with the matching schema.
+the app can call a managed runtime for provider operations and delivery. Deploy
+the 16 functions with the matching schema. The production publication probe
+checks the revision on 14 endpoints by preflight. Verify asynchronous
+delivery and provider operations separately. [Readiness probe](../scripts/verify-production-readiness.mjs)
 
 | Function | Responsibility |
 |---|---|
@@ -88,13 +96,18 @@ the app can call a managed runtime for provider operations and delivery. Deploy 
 | `notification-email-feedback` | Verify signed provider events and suppress product alerts after permanent bounces or complaints |
 | `native-push-dispatch` | Check current enrollment and topic preferences, send generic notices and verify receipts |
 | `email-welcome` | Send welcome mail for eligible signups |
-| `delete-account` | Check the impact, revoke connections and resume deletion across database and Auth |
+| `delete-account` | Review scope and pending service cleanup, remove receipts and connections, and resume deletion across database and Auth |
+| `credit-report` | Run consent-bound fictional report sessions and recover cleanup for enrolled Sandbox testers. [Credit center](CREDIT_CENTER.md) |
+| `savings-transfer-worker` | Process authorized synthetic transfers, reconcile ambiguous outcomes and check returns. [Automated savings](AUTOMATED_SAVINGS.md) |
 
 Access tokens live in `plaid_item_secrets`, a table with RLS enabled and **zero policies** —
 unreachable from any client JWT, readable only by the service role inside Edge Functions.
 
 Routine ledger, category, budget and goal operations go
 straight from the app to Postgres over PostgREST, protected by RLS.
+The same boundary serves the private score journal and the advisory bill desk.
+Staff work requires a current verified session, shift, assignment and owner
+authorization. Intake starts disabled. [Assisted bills](ASSISTED_BILLS.md)
 
 ### 1.4 Data conventions
 

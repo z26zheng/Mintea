@@ -46,8 +46,12 @@ from today or the previous four household dates. A linked card also needs an
 active connection and valid consent. A missing, stale or unverified balance
 stays outside the percentage. Credits appear separately and never cancel a
 different card’s debt. Review individual cards for over-limit amounts even
-when combined usage is below 100%. This measures recorded balances only.
-It provides no credit score or credit bureau report.
+when combined usage is below 100%. Card usage measures recorded balances.
+Use Credit center to keep a private history of scores
+you enter and mark when you reviewed a report. It has a separate export.
+Enrolled Sandbox testers can authorize one fictional report with MFA. Resolved
+test consent expires 30 days after provider cleanup. Older unresolved sessions
+retain the minimum needed for cleanup. Live bureau access remains pending. [Credit center](../CREDIT_CENTER.md)
 
 The owner can open a manual card to set a positive **Credit limit**, update
 it or clear it with an empty field. The [reviewed edit](../../supabase/migrations/20261221049000_review_manual_card_credit_limits.sql)
@@ -57,10 +61,13 @@ Changing a manual limit in Mintea has no effect at the card issuer.
 
 ### During an upgrade
 
-Keep direct writes paused until the [release procedure](../RELEASE.md)
-reaches backend contract `20261221057000`. Apply the budget correction in
-`20261221056000` first. An older client can still read permitted
-records. It must reopen an editor in a current client to change a name,
+Apply the ordered migrations through backend contract
+`20261222130000`. Verify the matching Edge revision before publishing the
+client. Test write guards during the earlier compatibility cutover and
+the budget and transfer migrations through `20261221057000`. [Release procedure](../RELEASE.md)
+
+An older client can still read permitted records. Reopen an editor in a
+current client to change a name,
 share an account, replace a spending plan or remove records when its request
 lacks a reviewed revision. Recheck the retained balance and both members’
 access after each conflict. A bank disconnection needs an explicit choice
@@ -181,14 +188,17 @@ link must exchange a code using the verifier on the requesting device.
 
 ## Resume account deletion
 
-Open Settings → Access → Review deletion to see the records affected. Download
-receipt files from Activity before deletion. The portable archive includes
-receipt metadata for accessible transactions. If
+Start at public `/delete-account` or open **Settings → Access → Review account deletion**.
+Sign in to review the affected records and give typed confirmation. Unresolved
+credit cleanup or an outstanding test transfer blocks deletion until resolved.
+Download receipt files from Activity and the private score journal from Credit
+center before deleting. The portable archive includes receipt metadata. If
 household data was deleted before Mintea could remove your sign-in, sign in
 with the same account and select **Check account deletion status** on the
 account access screen. Mintea verifies the session and requires fresh typed
 confirmation before resuming a deletion already in progress. Financial screens
 remain covered while account access is unavailable.
+[Store submission checks](../STORE_SUBMISSION.md)
 
 ## Review manual account removal
 

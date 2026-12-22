@@ -13,12 +13,12 @@ also includes services that require outside partners.
 
 | Outcome | Prerequisites |
 |---|---|
-| Trustworthy numbers | Visible, posted activity with transfers excluded, refunds reconciled and full date ranges. Apply split budget correction `20261221056000` before the current backend contract `20261221057000` |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261222130000` and verify the matching Edge revision before publishing a client |
 | A useful first visit | Product preview, account setup, working auth return and correct empty/error states |
 | Bills and planning | Enough eligible history for estimates, explicit assumptions for projections and correction controls |
 | Safe alerts | Per-recipient visibility, current conditions, idempotency, preferences and suppression before scheduled delivery |
-| Native files | Native picker, camera and sharing adapters implemented. Verify cancellation, cleanup and file integrity on devices, including Android providers that label CSV files as generic data |
-| Store release | Signed builds, privacy and support links, provider registration, verified device flows and a release decision |
+| Native files | Native pickers, camera, sharing and on-device receipt scanning implemented. Verify physical camera, permissions, file integrity and cleanup. [Android receipt verification](ANDROID_RECEIPTS.md) |
+| Store release | Verify signed builds, public Help, Privacy and account deletion URLs, publisher contact, provider registration and device flows. [Builds](STORE_BUILDS.md) · [Submission](STORE_SUBMISSION.md) |
 | Portfolio analysis | Holdings and price history before allocation, performance and tax lots |
 
 Free access applies to the current release. Items 47–50 are parked proposals.
@@ -44,8 +44,8 @@ The rest of the product depends on an accurate ledger.
 | 12 | Category group management | Shipped |
 | 13 | Account grouping and visibility | Implemented — search by name, currency, institution, mask or access, group by bank, reveal hidden accounts and reflow the account and currency pickers for larger text |
 | 14 | Credit utilization | Implemented — dated balances, manual card limits, coverage and over-limit amounts by currency |
-| 15 | Full data export | Implemented — scoped CSV and reviewed JSON archive v2, including owner-only receipt metadata. Download files separately |
-| 16 | Self-service account deletion | Implemented with scope review and resumable deletion |
+| 15 | Full data export | Implemented — scoped CSV and reviewed JSON archive v2 with owner-only receipt metadata. Download receipt files and private credit history separately |
+| 16 | Self-service account deletion | Implemented — public request route, authenticated scope review, service cleanup checks and resumable deletion |
 
 Keep export available to everyone, even if the pricing model changes.
 
@@ -72,7 +72,7 @@ These features need regression coverage whenever the definition of posted activi
 |---|---|---|---|
 | 27 | Monthly budget accuracy | Implemented — posted spending, exclusions, splits, credits, weekly cap reviews, daily room through month end, exact dates, upcoming target timeline, private funding checks, upcoming expense reminders, private refill calculations and savings previews | Compare filtered breakdowns across month boundaries |
 | 28 | Notification delivery | Implemented — common connection checks, signed email feedback and independent push dispatch | Verify scheduled evaluation and delayed delivery on staging |
-| 29 | Native release | iOS 27 simulator verified signed-in reports and read synthetic receipts. Android 16 emulator ran the Release test APK and reconciled a sample budget | Test rebuilt clients and provider redirects. Store submission remains separate |
+| 29 | Native release | Earlier signed test builds ran on an iOS 27 simulator and Android 16 emulator. Four Android receipt instrumentation tests passed offline on API 36 | Current iOS simulator and integrated QA in progress. Physical devices, hosted provider redirects and store review remain pending |
 | 30 | Family joining with existing data | Partial — invitation preview shows whether personal goals, reports and saved searches can move. Caps for deleted tags and open Family goals protect the original household | Review populated moves and ownership |
 
 ## Phase 3 — Reach the user · 31–35
@@ -106,7 +106,7 @@ These improvements simplify the tasks people repeat most often.
 
 | # | Capability | Status |
 |---|---|---|
-| 40 | Transaction splits — percentages | Implemented — fixed, percentage and reviewed receipt items, including pasted prices, iOS scanning and explicit exclusions |
+| 40 | Transaction splits — percentages | Implemented — fixed, percentage and reviewed receipt items, including pasted prices, iOS and Android scanning and explicit exclusions |
 | 41 | Bulk editing beyond adding a tag | Implemented — review, categorize, change tags and merchants, restore hidden items and undo just the affected rows of a mixed selection |
 | 42 | Categorization rules — richer conditions, retroactive runs | Implemented — same-account text, amount, currency and direction with reviewed merchant, category, tag and flag actions |
 | 43 | Tag-based reporting | Implemented — personal reports, tagged statements, tag budgets and scoped Family reports |
@@ -148,23 +148,14 @@ not apply changes automatically or use accepted suggestions as new evidence.
 | 60 | Fund analysis and diversification | Partial — concentration by entered investment, account and class. No look-through to securities inside funds | Requires verified fund data |
 | 61 | Gains, losses and tax lots | Partial — annual recorded sales export with known and unknown basis separated, explicit reconciliation with open lots and private receipts | Provider reconciliation and tax adjustments |
 | 62 | Business and rental tracking | Partial — tagged personal income and expense statements with monthly detail and reviewed CSV | Monarch Plus |
-| 63 | Item-level retail categorization | Partial — manual or pasted prices, reviewed iOS receipt scans and exact adjustments | Automated item extraction needs a verified source |
+| 63 | Item-level retail categorization | Partial — manual or pasted prices, reviewed on-device scans on iOS and Android, exact adjustments | Physical camera, split review and upload checks. [Android verification](ANDROID_RECEIPTS.md) |
 | 64 | Natural-language assistant | Partial — local comparisons, ranked entries, gross movements, net cash flow, spending changes by merchant or category, named merchant frequency, days with no recorded purchases and supporting transactions | Extend deterministic coverage with traceable answers |
 | 65 | User-selectable data provider | Absent | Only once connection-failure data justifies a second aggregator — P8.1 |
 | 66 | Multi-currency | Partial — original currencies plus current and two-date estimates with source readings in Accounts | Hosted ECB monitoring, longer history and planning policy |
 | 67 | Advisor / professional access | Absent | **Explicit non-goal** in P6 |
 
-### Partner and regulatory dependencies
+### Self-service and restricted services
 
-These services require additional agreements, staff or regulatory work.
-
-- **Subscription cancellation concierge** — needs staff on phones
-- **Negotiating on the customer’s behalf** — requires provider relationships and authority. Self-service price comparison is available.
-- **Credit score** and **full credit report** — need a bureau agreement and its
-  compliance surface
-- **Automated savings transfers** — moves customer money, which is a different
-  regulatory product
-
-The engineering work can still help users see payment history, identify a price
-change or plan a manual contribution. Avoid suggesting that a provider has
-canceled a service, negotiated a bill or moved money without confirmation.
+- **Bills.** Users can find provider guides, compare quotes and record provider-confirmed results. The advisory concierge desk starts disabled. Live intake requires verified provider channels, trained staff and authorized handoff testing. Confirm any change with the provider. [Assisted bills](ASSISTED_BILLS.md)
+- **Credit.** Users can keep a private journal of manually entered scores and export it separately. One-time fictional reports use an enrolled simulator or Spinwheel Sandbox session with consent and MFA. Live reports require provider agreements, approval and verified operations. [Credit center](CREDIT_CENTER.md)
+- **Savings.** Users can track private or shared goals and record contributions. Automated schedules use verified synthetic accounts in the simulator or separately gated Dwolla Sandbox. Live money movement requires a processor relationship, approval and financial operations. [Automated savings](AUTOMATED_SAVINGS.md)

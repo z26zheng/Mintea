@@ -57,6 +57,20 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   together. A suspended screen can miss a focus or keyboard event. On
   return, restore the tab bar and recheck payment history before reporting
   that an agenda is empty. Preserve the ability to retry.
+- **Bills and service desk.** Offer **Cancellation options** from eligible
+  expanded rows. Keep payment actions first and restore focus to the opener
+  or the surviving row. Return from concierge review to the provider or
+  request row. Use arrow navigation for quote choices and stack fields at
+  larger text sizes. Confirm provider outcomes explicitly. Concierge intake
+  starts disabled. [Assisted bills](ASSISTED_BILLS.md)
+- **Public support and deletion.** Keep Help, Privacy and the deletion request
+  accessible while signed out. Return from authentication to the private
+  deletion review, which requires explicit typed confirmation. Verify the live
+  URLs and publisher contact before submission. [Store submission](STORE_SUBMISSION.md)
+- **Credit and receipts.** Keep manual scores private with a separate
+  export. Label fictional report sessions and test transfers at the decision.
+  Review receipt prices on-device before saving split totals. Attach an
+  image through a separate action. [Credit center](CREDIT_CENTER.md) · [Android receipts](ANDROID_RECEIPTS.md)
 
 ### Design principles
 

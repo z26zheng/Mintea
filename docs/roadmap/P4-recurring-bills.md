@@ -152,6 +152,9 @@ changes cannot be reconstructed from the current amount alone.
 
 ### Record a cancellation
 
+Expand an eligible tracked subscription in Upcoming, Calendar or Manage and
+open **Cancellation options**. Subscription Review offers the same flow.
+Choose a verified provider guide or copy a private request template.
 Cancel with the provider or store. Once confirmed there, record the
 effective date in Mintea. The remaining dates before it can still appear
 in the total, be moved within that period, or prompt a price or renewal review.
@@ -251,9 +254,18 @@ leaves out paid or skipped dates, possible matches, overlaps, and plans
 already marked to end. Both previews leave schedules and provider
 accounts unchanged.
 
+## Advisory concierge
+
+The branch implements private requests, a staff desk and owner withdrawal.
+Intake and desk work start disabled. A maintainer must verify each provider’s
+authorized billing channel and handoff, provision staff with MFA, and test
+scope changes before opening intake. The owner confirms cancellations or
+accepts quotes with the provider and reviews any schedule change separately.
+[Assisted bills](../ASSISTED_BILLS.md)
+
 ## Planned
 
-- Verified provider-specific links and confirmed missed-payment alerts.
+- Expand verified provider coverage and add confirmed missed-payment alerts.
 - Authorized bill and statement imports.
 - Push reminders. See [Alerts](P11-notifications.md) for in-app due
   reminders and delivery checks.
