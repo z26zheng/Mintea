@@ -67,6 +67,18 @@ def check_client_strings(strings, url, key):
     require(hosted_projects == {url.rstrip("/").encode()}, "The bundle references a different Supabase project.")
 
 
+def check_native_sign_in(config, platform, env):
+    key, switch = {
+        "android": ("androidGoogle", "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN"),
+        "ios": ("iosGoogleAndApple", "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN"),
+    }[platform]
+    expected = env.get(switch) or "false"
+    require(expected in {"true", "false"}, "Set native sign-in switches to true or false.")
+    settings = config.get("extra", {}).get("nativeSignIn", {})
+    require(settings.get(key, False) is (expected == "true"),
+            "The embedded Expo configuration has an unexpected native sign-in setting.")
+
+
 def check_bundle(data, url, key):
     require(data.startswith(HERMES_MAGIC), "Expected the release Hermes entry bundle.")
     platform = {"darwin": "osx-bin", "linux": "linux64-bin", "win32": "win64-bin"}.get(sys.platform)
@@ -122,6 +134,7 @@ def check_android(bundle, bundletool, build_number, url, key):
         require(manifests == {"base/manifest/AndroidManifest.xml"}, "Expected only the Mintea base module.")
         run(["java", str(SCRIPTS / "release/VerifyBundleSigner.java"), str(bundle), fingerprint],
             "The AAB must be fully signed by the approved, current Android upload certificate.")
+        check_native_sign_in(json.loads(archive.read("base/assets/app.config")), "android", os.environ)
         check_bundle(archive.read("base/assets/index.android.bundle"), url, key)
         for name in names:
             if re.fullmatch(r"base/lib/(arm64-v8a|x86_64)/[^/]+\.so", name):
@@ -226,6 +239,7 @@ def check_ios_app(app, build_number, url, key):
     extensions = list((app / "PlugIns").glob("*.appex"))
     require(len(extensions) == 1, "Expected one iOS app extension.")
     check_ios_product(extensions[0], f"{identifier}.widgets", build_number, team, widget=True)
+    check_native_sign_in(json.loads((app / "EXConstants.bundle" / "app.config").read_bytes()), "ios", os.environ)
     check_bundle((app / "main.jsbundle").read_bytes(), url, key)
 
 

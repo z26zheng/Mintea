@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import * as Crypto from 'expo-crypto';
+import * as WebBrowser from 'expo-web-browser';
 import { AppState, Platform } from 'react-native';
 import { onlineManager } from '@tanstack/react-query';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
@@ -14,7 +15,10 @@ import { sessionStorage } from './sessionStorage';
 import { authSessionKey, sessionDataClient } from './supabase';
 import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, recoverySessionId, storedAccessToken } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
-import { createNativeLinkQueue, initialNativeUrl, watchNativeTokenRefresh } from './nativeAuth';
+import {
+  createNativeLinkQueue, initialNativeUrl, isNativeOAuthPath, NATIVE_OAUTH_CALLBACK, NATIVE_OAUTH_TTL_MS,
+  readNativeOAuthReturn, socialProviders, waitForAndroidAuthReturn, watchNativeTokenRefresh, type SocialProvider,
+} from './nativeAuth';
 import { homeShortcutInbox } from './homeShortcuts';
 import { sessionAccess, transitionAssurance, transitionCredential, type Assurance, type CredentialState } from './assuranceState';
 import {
@@ -31,12 +35,14 @@ import {
   readAuthIntent,
   readAuthReturn,
   readAuthTaskIntent,
+  readNativeOAuthAttempt,
   readRecoveryRecord,
   signOutCurrentDevice,
   webAuthCode,
   type AuthFlow,
   type AuthIntent,
   type AuthTaskIntent,
+  type NativeOAuthAttempt,
 } from './authFlow';
 
 export type SignUpResult = { status: 'signed-in' } | { status: 'confirmation-required' };
@@ -77,7 +83,8 @@ type AuthState = {
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, invite?: string | null) => Promise<SignUpResult>;
   resendConfirmation: (email: string, invite?: string | null) => Promise<void>;
-  signInWithGoogle: (invite?: string | null) => Promise<void>;
+  providers: readonly SocialProvider[];
+  signInWithProvider: (provider: SocialProvider, invite: string | null, switching: boolean) => Promise<void>;
   signOut: () => Promise<void>;
   requestPasswordReset: (email: string, invite?: string | null) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
@@ -91,7 +98,23 @@ const INTENT_KEY = 'mintea.auth-intent';
 const TASK_KEY = 'mintea.auth-task';
 const RECOVERY_KEY = 'mintea.auth-recovery';
 const SIGNED_IN_RESET_KEY = 'mintea.auth-signed-in-reset';
+const NATIVE_OAUTH_KEY = `${authSessionKey}-native-oauth`;
+const NATIVE_VERIFIER_KEY = `${authSessionKey}-code-verifier`;
 const LINK_FAILED = authReturnFailureMessage(null);
+const PROVIDERS = socialProviders(
+  Constants.executionEnvironment === 'storeClient' ? 'expo-go' : Platform.OS,
+  Constants.expoConfig?.extra?.nativeSignIn,
+);
+
+// All reads and writes that can authorize an exchange run in the auth queue.
+// Replacing an OAuth attempt also retires its verifier before any new flow.
+async function clearNativeOAuth(expected?: string) {
+  if (Platform.OS === 'web' || !authSessionKey) return;
+  const raw = await sessionStorage.getItem(NATIVE_OAUTH_KEY);
+  if (!raw || (expected && readNativeOAuthAttempt(raw)?.id !== expected)) return;
+  await sessionStorage.removeItem(NATIVE_OAUTH_KEY);
+  await sessionStorage.removeItem(NATIVE_VERIFIER_KEY);
+}
 
 // Expo can replace the address before the auth effect runs. Consume the
 // callback once and remove its parameters from browser history before exchanging.
@@ -253,6 +276,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const [passwordResetDraft, setPasswordResetDraft] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
   const [queueLink] = useState(createNativeLinkQueue);
+  const [pendingNativeLinks, setPendingNativeLinks] = useState(0);
   const nativeLinkSession = useRef(0);
   const callbackEpoch = useRef(0);
   const receiveSession = useRef<((event: AuthChangeEvent, session: Session | null) => void) | null>(null);
@@ -295,12 +319,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     nextSession: Session | null,
     taskEpoch: number,
     expectedCallback: number,
+    nativeAttempt?: NativeOAuthAttempt,
   ) => {
     const start = boundary.snapshot();
     if (expectedCallback !== callbackEpoch.current || nextSession && start.session?.access_token !== nextSession.access_token) return;
-    const invite = await getReturnIntent(info);
+    const invite = nativeAttempt ? nativeAttempt.invite : await getReturnIntent(info);
     const reader = nextSession?.user.id ?? null;
-    const path = !invite && info.attempt
+    const path = nativeAttempt ? nativeAttempt.destination : !invite && info.attempt
       ? await takeAuthTaskIntent(info)
       : null;
     // Link and storage operations can finish after another account takes over.
@@ -310,7 +335,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (info.flow) {
       setAuthReturn({ flow: info.flow, outcome: nextSession ? 'success' : 'failed', invite, userId: reader });
     }
-    setLinkError(nextSession ? null : authReturnFailureMessage(info.flow));
+    const provider = nativeAttempt?.provider === 'apple' ? 'Apple' : 'Google';
+    setLinkError(nextSession ? null : nativeAttempt ? `Could not finish ${provider} sign-in. Try again.` : authReturnFailureMessage(info.flow));
     if (info.flow === 'recovery' && nextSession) {
       setRecoveryScope(start.scope);
       await rememberRecovery(client, nextSession, invite, restored ? path : null, () => boundary.snapshot().scope === start.scope);
@@ -320,18 +346,54 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const handleNativeLink = useCallback((url: string | null): Promise<void> | undefined => {
     const scheme = Array.isArray(APP_SCHEME) ? APP_SCHEME[0] : APP_SCHEME;
     if (!url || !scheme) return;
+    const expectedCallback = callbackEpoch.current;
+    if (isNativeOAuthPath(url)) {
+      const callback = readNativeOAuthReturn(url);
+      if (!callback || !PROVIDERS.length || !authSessionKey) return;
+      return runAuthCommand(async () => {
+        if (expectedCallback !== callbackEpoch.current || boundary.snapshot().session) return;
+        const attempt = readNativeOAuthAttempt(await sessionStorage.getItem(NATIVE_OAUTH_KEY));
+        if (!attempt || attempt.id !== callback.attempt || !PROVIDERS.includes(attempt.provider)) return;
+        const { data: restored, error } = await client.auth.getSession();
+        if (error || restored.session || expectedCallback !== callbackEpoch.current) return;
+        const taskEpoch = authTask.getEpoch();
+        // Consume the attempt before exchanging. The app and the browser can
+        // both deliver the same URL, including while the network is slow.
+        await sessionStorage.removeItem(NATIVE_OAUTH_KEY);
+        let next: Session | null = null;
+        if (callback.code && attempt.expiresAt > Date.now() && expectedCallback === callbackEpoch.current) {
+          const result = await client.auth.exchangeCodeForSession(callback.code).catch(() => null);
+          if (result && !result.error) next = result.data.session;
+        } else {
+          await sessionStorage.removeItem(NATIVE_VERIFIER_KEY);
+        }
+        if (next && expectedCallback !== callbackEpoch.current && boundary.snapshot().session?.access_token === next.access_token) {
+          // Sign-out can be requested while the SDK is finishing its exchange.
+          // Retire only that result before releasing the queue or loading gate.
+          const token = next.access_token;
+          await signOutCurrentDevice(client, async () => {
+            if (!await forgetLocalSession(sessionStorage, authSessionKey, token)) return false;
+            if (boundary.snapshot().session?.access_token === token) receiveSession.current?.('SIGNED_OUT', null);
+            return true;
+          });
+          return;
+        }
+        await finishLink({ flow: 'oauth', attempt: attempt.id, hasCode: Boolean(callback.code), hasTokens: false, hasError: !callback.code },
+          next, taskEpoch, expectedCallback, attempt);
+      });
+    }
     const link = parseAuthLink(url, { scheme });
     if (link.kind === 'none') return;
 
     const info = readAuthReturn(url);
+    if (info.flow === 'oauth') return;
     const linkSession = nativeLinkSession.current;
-    const expectedCallback = callbackEpoch.current;
     // Only a code bound to a verifier on this device may start a new session.
     // Accepting tokens supplied by another app could switch the active reader.
     return queueLink(
       () => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, link.kind === 'code' ? link.code : url),
       () => runAuthCommand(async () => {
-        if (linkSession !== nativeLinkSession.current) return false;
+        if (await sessionStorage.getItem(NATIVE_OAUTH_KEY) || linkSession !== nativeLinkSession.current) return false;
         const taskEpoch = authTask.getEpoch();
         if (link.kind !== 'code' || info.hasError || info.hasTokens || !await canExchangeReturn(client, info)) {
           await finishLink(info, null, taskEpoch, expectedCallback);
@@ -349,10 +411,16 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     );
   }, [authTask, boundary, client, finishLink, queueLink, runAuthCommand]);
 
+  const receiveNativeLink = useCallback((url: string) => {
+    const pending = handleNativeLink(url);
+    if (!pending) return;
+    setPendingNativeLinks((count) => count + 1);
+    return pending.finally(() => setPendingNativeLinks((count) => count - 1));
+  }, [handleNativeLink]);
+
   useEffect(() => {
     let active = true;
     let initialized = false;
-    let pendingLinks = 0;
     let stopRenewal: ReturnType<typeof watchNativeTokenRefresh> | undefined;
     let signedOut = false;
     let sessionEvent: Session | null | undefined;
@@ -508,26 +576,19 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       initialized = true;
       setDataScope(boundary.snapshot().scope);
       setCredential((previous) => transitionCredential(previous, 'INITIAL_SESSION', current));
-      setIsLoading(pendingLinks > 0);
+      setIsLoading(false);
     };
 
     void initialize().catch(() => {
       if (!active) return;
       initialized = true;
       setLinkError('Could not restore your session. Sign in to continue.');
-      setIsLoading(pendingLinks > 0);
+      setIsLoading(false);
     });
 
     const links = Platform.OS === 'web' ? null : Linking.addEventListener('url', ({ url }) => {
       authTask.receiveNative(url);
-      const pending = handleNativeLink(url);
-      if (!pending) return;
-      pendingLinks++;
-      setIsLoading(true);
-      void pending.catch(() => { if (active) setLinkError(LINK_FAILED); }).finally(() => {
-        pendingLinks--;
-        if (active && initialized && !pendingLinks) setIsLoading(false);
-      });
+      void receiveNativeLink(url)?.catch(() => { if (active) setLinkError(LINK_FAILED); });
     });
     return () => {
       active = false;
@@ -541,13 +602,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       void stopRenewal?.();
       subscription.subscription.unsubscribe();
     };
-  }, [authTask, boundary, client, finishLink, handleNativeLink, runAuthCommand]);
+  }, [authTask, boundary, client, finishLink, handleNativeLink, receiveNativeLink, runAuthCommand]);
 
   const value = useMemo<AuthState>(() => ({
     client: dataClient,
     session,
     credentialScope,
-    isLoading,
+    isLoading: isLoading || pendingNativeLinks > 0,
     isRecoveringPassword,
     mfaStatus,
     retainingSession,
@@ -569,11 +630,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     clearLinkError: () => setLinkError(null),
 
     signIn: (email, password) => runAuthCommand(async () => {
+      await clearNativeOAuth();
       const { error } = await client.auth.signInWithPassword({ email: normalizeEmail(email), password });
       if (error) throw friendlyAuthError(error, 'Could not sign in. Try again.');
     }),
 
     signUp: (email, password, invite) => runAuthCommand(async () => {
+      await clearNativeOAuth();
       const { data, error } = await client.auth.signUp({
         email: normalizeEmail(email),
         password,
@@ -590,6 +653,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     }),
 
     resendConfirmation: (email, invite) => runAuthCommand(async () => {
+      await clearNativeOAuth();
       const { error } = await client.auth.resend({
         type: 'signup',
         email: normalizeEmail(email),
@@ -598,16 +662,77 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (error) throw friendlyAuthError(error, 'Could not send the confirmation link. Try again.');
     }),
 
-    signInWithGoogle: (invite) => runAuthCommand(async () => {
-      const { error } = await client.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: await redirectFor('oauth', invite ?? null, authTask),
-          queryParams: { prompt: 'select_account' },
-        },
-      });
-      if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
-    }),
+    providers: PROVIDERS,
+    signInWithProvider: async (provider, invite, switching) => {
+      if (!PROVIDERS.includes(provider)) throw new AuthActionError('This sign-in option is unavailable.');
+      const queryParams = provider === 'google' ? { prompt: 'select_account' } : undefined;
+      if (Platform.OS === 'web') {
+        return runAuthCommand(async () => {
+          const { error } = await client.auth.signInWithOAuth({ provider, options: {
+            redirectTo: await redirectFor('oauth', invite, authTask),
+            ...(queryParams && { queryParams }),
+          } });
+          if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
+        });
+      }
+
+      const providerName = provider === 'apple' ? 'Apple' : 'Google';
+      const failed = `Could not open ${providerName} sign-in. Try again.`;
+      const id = Crypto.randomUUID();
+      const expectedCallback = callbackEpoch.current;
+      try {
+        const authorizeUrl = await runAuthCommand(async () => {
+          if (!authSessionKey || boundary.snapshot().session || expectedCallback !== callbackEpoch.current) {
+            throw new AuthActionError('Your session changed. Try again.');
+          }
+          await clearNativeOAuth();
+          const token = normalizeInviteToken(invite);
+          const attempt = { id, provider, expiresAt: Date.now() + NATIVE_OAUTH_TTL_MS, invite: token,
+            destination: token ? null : authTask.peekForExternalFlow() } satisfies NativeOAuthAttempt;
+          await sessionStorage.setItem(NATIVE_OAUTH_KEY, JSON.stringify(attempt));
+
+          const redirectTo = `${NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${id}`;
+          const { data, error } = await client.auth.signInWithOAuth({ provider, options: {
+            redirectTo,
+            skipBrowserRedirect: true,
+            ...(queryParams && { queryParams }),
+          } });
+          if (error) throw friendlyAuthError(error, failed);
+          const url = new URL(data.url);
+          const backend = new URL(process.env.EXPO_PUBLIC_SUPABASE_URL ?? '');
+          if (url.protocol !== 'https:' || url.origin !== backend.origin || url.pathname !== '/auth/v1/authorize' ||
+              url.username || url.password || url.searchParams.get('redirect_to') !== redirectTo ||
+              url.searchParams.get('provider') !== provider || url.searchParams.get('code_challenge_method') !== 's256' ||
+              !/^[a-zA-Z0-9_-]{43}$/.test(url.searchParams.get('code_challenge') ?? '')) {
+            throw new AuthActionError(failed);
+          }
+          return url.href;
+        });
+        if (expectedCallback !== callbackEpoch.current) return;
+
+        // Release the auth queue while the system browser is open. Its URL
+        // event needs that same queue to complete the PKCE exchange.
+        const result = await WebBrowser.openAuthSessionAsync(authorizeUrl, NATIVE_OAUTH_CALLBACK, {
+          preferEphemeralSession: switching,
+        });
+        if (result.type === 'success') {
+          if (readNativeOAuthReturn(result.url)?.attempt !== id) throw new AuthActionError(failed);
+          await receiveNativeLink(result.url);
+        } else if (result.type === 'cancel' || result.type === 'dismiss') {
+          await waitForAndroidAuthReturn(Platform.OS, result.type);
+          if (Platform.OS === 'android' && result.type === 'dismiss') {
+            const cached = Linking.getLinkingURL();
+            if (cached && readNativeOAuthReturn(cached)?.attempt === id) await receiveNativeLink(cached);
+          }
+        } else {
+          throw new AuthActionError(failed);
+        }
+      } catch (error) {
+        throw error instanceof AuthActionError ? error : new AuthActionError(failed);
+      } finally {
+        await runAuthCommand(() => clearNativeOAuth(id)).catch(() => {});
+      }
+    },
 
     signOut: () => {
       const changed = () => new AuthActionError('Your session changed. Try again.');
@@ -617,6 +742,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       nativeLinkSession.current += 1;
       callbackEpoch.current++;
       const endSession = () => runAuthCommand(async () => {
+        // An in-flight provider exchange or another tab can finish signing
+        // out before this queued command starts. Never apply it to a new login.
+        const queued = boundary.snapshot();
+        if (queued.scope !== dataScope) {
+          if (!queued.session) return;
+          throw changed();
+        }
         async function currentToken() {
           const token = boundary.snapshot().session?.access_token;
           const stored = authSessionKey ? storedAccessToken(await sessionStorage.getItem(authSessionKey)) : token ?? null;
@@ -624,6 +756,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           return token;
         }
         await currentToken();
+        await clearNativeOAuth();
         authTask.suppress();
         await writeAuthTaskIntent(null);
         await revokeNativePushForSignOut();
@@ -660,6 +793,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         resetSessionId = await authSessionId(client, session) ?? undefined;
         if (!resetSessionId) throw new AuthActionError('Could not verify your session. Try again.');
       }
+      await clearNativeOAuth();
       const redirectTo = await redirectFor('recovery', session ? null : invite ?? null, authTask, resetSessionId);
       await verifyReader();
       const { error } = await client.auth.resetPasswordForEmail(
@@ -686,7 +820,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setRecoveryScope((current) => current === dataScope ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
     }),
-  }), [authReturn, authTask, boundary, client, credentialScope, dataClient, dataScope, isLoading, isRecoveringPassword, linkError, mfaStatus, passwordResetDraft, queryViewer, recheckMfa, resumedInvite, retainingSession, runAuthCommand, session]);
+  }), [authReturn, authTask, boundary, client, credentialScope, dataClient, dataScope, isLoading, isRecoveringPassword, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, session]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

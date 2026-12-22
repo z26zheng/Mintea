@@ -3,6 +3,7 @@ import { Platform, Text, TextInput, View } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { AuthActionError, useAuth } from '../../lib/auth';
+import type { SocialProvider } from '../../lib/nativeAuth';
 import {
   MIN_PASSWORD_LENGTH,
   familyInviteDestination,
@@ -24,12 +25,13 @@ import { FinishSignIn } from '../../components/auth/FinishSignIn';
 import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
 import { Field, Loading } from '../../components/ui';
 
-type Action = 'password' | 'google' | 'resend';
+type Action = 'password' | SocialProvider | 'resend';
 
 export default function SignIn() {
   const {
     session, isLoading, isRecoveringPassword, mfaStatus, signIn, signUp,
-    resendConfirmation, signInWithGoogle, linkError, clearLinkError, resumedInvite, resumeInvite, authTask, setPasswordResetDraft,
+    resendConfirmation, providers, signInWithProvider, authReturn, linkError, clearLinkError,
+    resumedInvite, resumeInvite, authTask, setPasswordResetDraft,
   } = useAuth();
   const router = useRouter();
   const params = useLocalSearchParams<{
@@ -40,12 +42,12 @@ export default function SignIn() {
     resume?: string;
   }>();
   const invite = familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite) ??
-    (params.resume === 'family' ? resumedInvite : null);
+    (params.resume === 'family' ? resumedInvite ?? authReturn?.invite : null) ??
+    (authReturn?.flow === 'oauth' && authReturn.outcome === 'success' ? authReturn.invite : null);
   const mode = normalizeAuthMode(params.mode);
   const isSignUp = mode === 'sign-up';
   const statusKey = normalizeSignInStatus(params.status);
-  const googleAvailable = Platform.OS === 'web';
-  const status = isSignUp ? null : signInStatusCopy(statusKey, googleAvailable);
+  const status = isSignUp ? null : signInStatusCopy(statusKey, providers.includes('google'), providers.includes('apple'));
   const emailInput = useRef<TextInput>(null);
   const passwordInput = useRef<TextInput>(null);
   const activeAction = useRef<Action | null>(null);
@@ -54,7 +56,7 @@ export default function SignIn() {
   const [emailTouched, setEmailTouched] = useState(false);
   const [passwordTouched, setPasswordTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [googleError, setGoogleError] = useState<string | null>(null);
+  const [providerError, setProviderError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(status?.notice ?? null);
   const [busy, setBusy] = useState<Action | null>(null);
   const [confirmation, setConfirmation] = useState<{ email: string; sent: boolean } | null>(null);
@@ -73,7 +75,7 @@ export default function SignIn() {
     setConfirmation(null);
     setEmailTouched(false);
     setError(null);
-    setGoogleError(null);
+    setProviderError(null);
     setNotice(status?.notice ?? null);
   }, [mode, status?.notice]);
 
@@ -93,7 +95,9 @@ export default function SignIn() {
 
   if (isLoading || mfaStatus === 'checking') return <Loading label="Opening Mintea…" />;
   if (session && mfaStatus !== 'ready') {
-    return <Redirect href={familyInviteDestination('/(auth)/verify-mfa', invite, Platform.OS === 'web')} />;
+    // Native provider returns already hold their invitation in AuthProvider.
+    const routeInvite = Platform.OS !== 'web' && authReturn?.flow === 'oauth' && authReturn.invite === invite ? null : invite;
+    return <Redirect href={familyInviteDestination('/(auth)/verify-mfa', routeInvite, Platform.OS === 'web')} />;
   }
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
   if (session) return <FinishSignIn invite={invite} />;
@@ -107,7 +111,7 @@ export default function SignIn() {
     activeAction.current = action;
     setBusy(action);
     setError(null);
-    setGoogleError(null);
+    setProviderError(null);
     setNotice(null);
     clearLinkError();
     return true;
@@ -182,15 +186,18 @@ export default function SignIn() {
     }
   }
 
-  async function continueWithGoogle() {
-    if (!start('google')) return;
+  async function continueWithProvider(provider: SocialProvider) {
+    if (!start(provider)) return;
+    dismissNativeAuthKeyboard();
     clearPassword();
     try {
-      await signInWithGoogle(invite);
+      await signInWithProvider(provider, invite, statusKey === 'switch-account');
     } catch (caught) {
-      setGoogleError(caught instanceof AuthActionError ? caught.message : 'Could not open Google sign-in. Try again.');
+      setProviderError(caught instanceof AuthActionError ? caught.message : 'Could not open sign-in. Try again.');
       finish();
+      return;
     }
+    if (Platform.OS !== 'web') finish();
   }
 
   if (confirmation) {
@@ -220,12 +227,16 @@ export default function SignIn() {
     );
   }
 
-  const googleFirst = statusKey === 'switch-account' && !isSignUp;
-  const google = googleAvailable ? (
+  const providersFirst = statusKey === 'switch-account' && !isSignUp;
+  const providerButtons = providers.length ? (
     <View className="gap-2">
-      {googleError ? <AuthNotice error>{googleError}</AuthNotice> : null}
-      <AuthButton label={status?.googleLabel ?? 'Continue with Google'} icon="logo-google" onPress={continueWithGoogle}
-        secondary loading={busy === 'google'} disabled={Boolean(busy && busy !== 'google')} />
+      {providerError ? <AuthNotice error>{providerError}</AuthNotice> : null}
+      {providers.map((provider) => (
+        <AuthButton key={provider}
+          label={provider === 'google' ? status?.googleLabel ?? 'Continue with Google' : 'Sign in with Apple'}
+          icon={provider === 'google' ? 'logo-google' : 'logo-apple'} onPress={() => continueWithProvider(provider)}
+          secondary loading={busy === provider} disabled={Boolean(busy && busy !== provider)} />
+      ))}
     </View>
   ) : null;
 
@@ -238,7 +249,7 @@ export default function SignIn() {
     >
       {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
       {notice ? <AuthNotice>{notice}</AuthNotice> : null}
-      {googleFirst && google ? <>{google}<AuthDivider /></> : null}
+      {providersFirst && providerButtons ? <>{providerButtons}<AuthDivider /></> : null}
       <Field
         ref={emailInput}
         label="Email address"
@@ -308,7 +319,7 @@ export default function SignIn() {
           disabled={Boolean(busy)}
         />
       </View>
-      {!googleFirst && google ? <><AuthDivider />{google}</> : null}
+      {!providersFirst && providerButtons ? <><AuthDivider />{providerButtons}</> : null}
 
       <View className="flex-row flex-wrap justify-center gap-x-3">
         <AuthTextButton label="Help" disabled={Boolean(busy)} onPress={() => router.push('/help')} />

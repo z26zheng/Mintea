@@ -23,7 +23,7 @@ export default function Index() {
 }
 
 function AuthGate() {
-  const { session, isLoading, isRecoveringPassword, linkError, mfaStatus, authTask } = useAuth();
+  const { session, isLoading, isRecoveringPassword, linkError, mfaStatus, authTask, authReturn } = useAuth();
 
   useFocusEffect(useCallback(() => {
     if (Platform.OS === 'web' && !isLoading && !session) authTask.abandon();
@@ -39,9 +39,10 @@ function AuthGate() {
     if (session) {
       if (mfaStatus === 'checking') return <Loading label="Checking your sign-in…" />;
       if (mfaStatus !== 'ready') return <Redirect href="/(auth)/verify-mfa" />;
-      return <FinishSignIn />;
+      return <FinishSignIn invite={authReturn?.invite ?? null} />;
     }
-    if (linkError || authTask.peek()) return <Redirect href="/(auth)/sign-in" />;
+    if (linkError || authTask.peek()) return <Redirect href={{ pathname: '/(auth)/sign-in',
+      ...(authReturn?.invite ? { params: { resume: 'family' } } : {}) }} />;
   }
 
   return <LandingPage isAuthenticated={Boolean(session)} />;

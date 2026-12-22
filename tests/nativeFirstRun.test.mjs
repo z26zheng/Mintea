@@ -127,7 +127,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...budget, ...dates, ...money, ...planning, addBillDays, addBillMonths },
     '../../lib/formKeyboard': keyboard, '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../../lib/sample': sample,
-    '../../lib/auth': { useAuth: () => ({ authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth }) },
+    '../../lib/auth': { useAuth: () => ({
+      providers: platform === 'web' ? ['google'] : [], authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth,
+    }) },
     '../../lib/authFlow': authFlow,
     '../../components/auth/AuthFrame': {
       AuthFrame: pass, AuthButton: button, AuthTextButton: button, AuthDivider: empty, AuthNotice: pass,
@@ -437,6 +439,29 @@ test('native sign-in and signup offer an accessible link back to welcome', () =>
       assert.equal(home.accessibilityState.disabled, false);
     }
   }
+});
+
+test('the account switch form releases provider and password actions after browser cancellation', async () => {
+  const browser = Promise.withResolvers();
+  const starts = [];
+  const screen = view('app/(auth)/sign-in.tsx', {
+    params: { status: 'switch-account' }, platform: 'ios',
+    auth: {
+      providers: ['google', 'apple'],
+      signInWithProvider: (...args) => { starts.push(args); return browser.promise; },
+    },
+  });
+  screen.render();
+  const pending = screen.actions.get('Choose a Google account').onPress();
+  screen.render();
+  assert.equal(screen.actions.get('Sign in with Apple').disabled, true);
+  assert.equal(screen.actions.get('Sign in').disabled, true);
+  browser.resolve();
+  await pending;
+  screen.render();
+  assert.equal(screen.actions.get('Sign in with Apple').disabled, false);
+  assert.equal(screen.actions.get('Sign in').disabled, false);
+  assert.deepEqual(starts, [['google', null, true]]);
 });
 
 test('native Home is disabled while submitting signup and returns on email confirmation', async () => {

@@ -71,7 +71,7 @@ export const deletionSections = [
   {
     title: 'If you can’t sign in or finish',
     paragraphs: [
-      'Use Forgot your password? on the sign-in screen or use the original Google sign-in on the web. If you enabled two-factor sign-in, use an enrolled authenticator.',
+      'Use Forgot your password? on the sign-in screen or sign in with the Google or Apple account you originally used. If you enabled two-factor sign-in, use an enrolled authenticator.',
       'If you already confirmed deletion and it was interrupted, sign in with the same account and reopen the review or choose Check account deletion status when it appears.',
     ],
   },

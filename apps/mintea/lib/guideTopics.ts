@@ -128,7 +128,7 @@ const help: readonly GuideTopic[] = [
     aliases: 'login forgot password reset locked out confirmation email recovery link verify 2fa mfa two factor code',
     paragraphs: [
       'Choose Forgot your password? on the sign-in screen. If you’re signed in with email, open Settings → Access → Password and sign-in and choose Send reset link. Open the newest link in the same browser or app that requested it. Check spam if the email is missing.',
-      'If you signed up through Google, try Continue with Google on the web. If you enabled two-factor sign-in, use one of your enrolled authenticators. A password reset still requires that second step.',
+      'If you used Google or Apple to sign up, use the same provider and account. Google is available on the web. Provider options in the app depend on your version. If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
     ],
   },
   {
@@ -136,7 +136,7 @@ const help: readonly GuideTopic[] = [
     aliases: 'logout log off signout logoff switch user users change account profile session',
     paragraphs: [
       'Open Settings → Profile. Next to your name, choose Sign out or Switch account and confirm. You can also find both options under Settings → Access.',
-      'Switch account signs you out here and opens sign-in. Use the other account’s email and password or choose a different Google account on the web. Other devices stay signed in and your bank connections stay in place.',
+      'Switch account signs you out here and opens sign-in. Enter the other account’s email and password, or use a sign-in provider shown on that screen. Other devices stay signed in and your bank connections stay in place.',
     ], command: 'session',
   },
   {
@@ -178,7 +178,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
     aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in',
     paragraphs: [
-      'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. Your email identifies your sign-in. A profile name can be visible to your Family. If you choose Google sign-in on the web, Google handles that step.',
+      'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. A profile name can be visible to your Family.',
       'Your browser stores your sign-in session locally. The mobile apps keep the session in device secure storage. You can sign out under Settings → Profile or Settings → Access.',
     ], command: 'session',
   },

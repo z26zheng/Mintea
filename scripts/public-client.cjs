@@ -48,4 +48,21 @@ function assertPublicClient(env, requiredProject) {
   throw new Error('Only a Supabase publishable key or the project’s legacy anon key may be bundled in Mintea.');
 }
 
-module.exports = { assertPublicClient, checkProductionClientTarget, isStoreBuild };
+function nativeSignInConfig(env) {
+  const android = env.EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN;
+  const ios = env.EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN;
+  if ([android, ios].some((value) => value && value !== 'true' && value !== 'false')) {
+    throw new Error('Set native sign-in switches to true or false.');
+  }
+  if (android !== 'true' && ios !== 'true') return;
+
+  const url = env.EXPO_PUBLIC_SUPABASE_URL;
+  const target = url && URL.parse(url);
+  if (!target || target.protocol !== 'https:' || target.pathname !== '/' || !env.EXPO_PUBLIC_SUPABASE_ANON_KEY) {
+    throw new Error('Native provider sign-in requires a configured HTTPS Supabase project.');
+  }
+  assertPublicClient(env);
+  return { androidGoogle: android === 'true', iosGoogleAndApple: ios === 'true' };
+}
+
+module.exports = { assertPublicClient, checkProductionClientTarget, isStoreBuild, nativeSignInConfig };

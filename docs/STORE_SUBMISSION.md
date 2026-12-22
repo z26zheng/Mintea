@@ -42,10 +42,11 @@ security constraint with prior approval. Google requires access details for
 restricted portions even when public content is available.
 [Apple review, §2.1(a)](https://developer.apple.com/app-store/review/guidelines/#app-completeness) · [Google App access](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
 
-Native sign-in uses Mintea email and password in this candidate. The Google
-button is gated to web. Verify the signed iOS build retains that behavior.
-Adding third-party native sign-in would require reviewing Apple's equivalent
-login options. In the release, Plaid syncs account activity read-only. Credit
+Native sign-in uses Mintea email and password with both store switches off.
+An opted-in Android build adds Google. An opted-in iOS build pairs Google
+with Sign in with Apple. Complete the provider, account deletion and device
+checks before enabling the applicable [store build switch](STORE_BUILDS.md#native-provider-sign-in).
+In the release, Plaid syncs account activity read-only. Credit
 scores are entered manually and savings goals track progress. Spinwheel and
 Dwolla integrations run in restricted test configurations and must stay
 unavailable to ordinary production accounts.

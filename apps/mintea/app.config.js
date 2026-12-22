@@ -1,7 +1,14 @@
-const { isStoreBuild } = require('../../scripts/public-client.cjs');
+const { isStoreBuild, nativeSignInConfig } = require('../../scripts/public-client.cjs');
 
 module.exports = ({ config }) => {
   const store = isStoreBuild(process.env);
+  const nativeSignIn = nativeSignInConfig(process.env);
+  if (nativeSignIn) {
+    if (config.scheme !== 'mintea' || !config.plugins?.includes('expo-web-browser')) {
+      throw new Error('Native provider sign-in requires the Mintea callback scheme and system browser plugin.');
+    }
+    config = { ...config, extra: { ...config.extra, nativeSignIn } };
+  }
   if (store) {
     const infoPlist = config.ios?.infoPlist;
     config = {

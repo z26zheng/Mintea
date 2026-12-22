@@ -21,6 +21,34 @@ store Android project rejects a fallback debug keystore. A generated store
 iOS project requires a device Release build with a distribution identity.
 The artifact check confirms the signing and embedded configuration.
 
+## Native provider sign-in
+
+Store and preview builds offer email and password by default. Set
+`EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN=true` for Google on Android or
+`EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN=true` for Google and Apple together
+on iOS only after verifying the build's Supabase environment. Keep both
+switches off in any environment without working provider and callback setup.
+
+- In Supabase Auth, allow a native redirect of the form
+  `mintea://auth/native-callback?flow=oauth&attempt=<uuid>`. Test the allowlist
+  with a generated attempt. At Google, authorize the Supabase HTTPS
+  `/auth/v1/callback` and verify the consent screen permits the release audience.
+  A browser OAuth client handles Android and web.
+- For iOS, configure Sign in with Apple for the application and its associated
+  Services ID in Apple Developer. Register the same Supabase HTTPS provider
+  callback and set the Services ID and client secret in Supabase Auth. Verify
+  Hide My Email and private relay delivery, service credential rotation and
+  Apple token revocation on Mintea account deletion. The current deletion
+  function does not revoke Apple tokens. Keep the iOS switch off for store
+  builds until that integration is deployed and verified. [Apple login rules](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Apple account deletion](https://developer.apple.com/support/offering-account-deletion-in-your-app/)
+- In the exact signed device build, check provider sign-in when enabled and
+  email/password when disabled. Test account switching, returning after
+  cancelling, and fresh and existing accounts. Verify cold and warm returns,
+  authenticator MFA, invitation continuation and a protected-page continuation.
+  Confirm an old browser return after sign-out or retry cannot change the reader.
+  For Apple, check both sharing and hiding the account email before updating the
+  review notes and the [privacy worksheet](store/privacy-worksheet.md).
+
 ## Version numbers
 
 Set the user-facing marketing version in `apps/mintea/app.json`. EAS
@@ -67,6 +95,8 @@ provisioning profiles, entitlements, versions, and app privacy settings. Both
 checks inspect the actual Hermes entry for the intended public backend
 configuration. A successful check prints the platform, version, and build
 number. The Android checker also reports the verified receipt engine ABIs.
+Set the same native sign-in switch used to build the app. The verifier checks
+the actual package's embedded Expo settings for the selected platform.
 [Bundletool][bundletool] · [Android 16 KiB pages][page-size]
 
 Run `python3 -m unittest discover -s tests -p test_store_build.py` after

@@ -103,15 +103,17 @@ test('production builds use remote store signing and remote per-platform build c
   assert.equal(build.simulator.ios.simulator, true);
 });
 
-test('store iOS configuration closes local ATS exceptions and selects production push only if enabled', () => {
-  const { expo } = require('../apps/mintea/app.json');
+const { expo } = require('../apps/mintea/app.json');
+function evaluateExpoConfig(env, config = expo) {
   const source = readFileSync(new URL('../apps/mintea/app.config.js', import.meta.url), 'utf8');
   const publicClient = require('../scripts/public-client.cjs');
-  const evaluate = (env) => {
-    const module = {};
-    new Function('process', 'module', 'require', source)({ env }, module, () => publicClient);
-    return module.exports({ config: expo });
-  };
+  const module = {};
+  new Function('process', 'module', 'require', source)({ env }, module, () => publicClient);
+  return module.exports({ config });
+}
+
+test('store iOS configuration closes local ATS exceptions and selects production push only if enabled', () => {
+  const evaluate = evaluateExpoConfig;
   assert.deepEqual(evaluate({}), expo);
   const store = evaluate({ MINTEA_STORE_BUILD: '1' });
   assert.deepEqual(store.ios.infoPlist.NSAppTransportSecurity, {
@@ -122,6 +124,20 @@ test('store iOS configuration closes local ATS exceptions and selects production
   const push = evaluate({ MINTEA_STORE_BUILD: '1', EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true',
     EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: '00000000-0000-0000-0000-000000000001' });
   assert.equal(push.plugins.find((plugin) => plugin[0] === 'expo-notifications')[1].mode, 'production');
+});
+
+test('native provider build switches default off and require the configured HTTPS project and callback scheme', () => {
+  const android = { EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN: 'true' };
+  const ios = { EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN: 'true' };
+  assert.equal(evaluateExpoConfig(hosted).extra?.nativeSignIn, undefined);
+  assert.deepEqual(evaluateExpoConfig({ ...hosted, ...android }).extra.nativeSignIn,
+    { androidGoogle: true, iosGoogleAndApple: false });
+  assert.deepEqual(evaluateExpoConfig({ ...production, ...ios, MINTEA_STORE_BUILD: '1' }).extra.nativeSignIn,
+    { androidGoogle: false, iosGoogleAndApple: true });
+  assert.throws(() => evaluateExpoConfig(ios), /configured HTTPS/);
+  assert.throws(() => evaluateExpoConfig({ ...local, ...android }), /configured HTTPS/);
+  assert.throws(() => evaluateExpoConfig({ ...hosted, ...ios }, { ...expo, scheme: 'other' }), /callback scheme/);
+  assert.throws(() => evaluateExpoConfig({ ...hosted, EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN: '1' }), /true or false/);
 });
 
 test('the export check inspects referenced web and Hermes entries, ignoring stale neighbor files', () => {

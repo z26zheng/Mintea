@@ -1,4 +1,5 @@
 import type { MinteaClient } from '@mintea/core';
+import type { SocialProvider } from './nativeAuth';
 import productionSupabase from '../../../scripts/production-supabase.json' with { type: 'json' };
 
 export type SignInStatus = 'signed-out' | 'switch-account';
@@ -36,12 +37,13 @@ export function normalizeSignInStatus(
 export function signInStatusCopy(
   status: SignInStatus | null,
   googleAvailable: boolean,
+  appleAvailable = false,
 ): SignInStatusCopy | null {
   if (status === 'switch-account') {
     return {
       googleLabel: 'Choose a Google account',
       notice: 'You’re signed out of Mintea on this device.',
-      subtitle: googleAvailable
+      subtitle: appleAvailable ? 'Choose another Google or Apple account, or enter another email.' : googleAvailable
         ? 'Use a different Google account or enter another email.'
         : 'Enter the email and password for the other account.',
     };
@@ -355,6 +357,32 @@ export function matchesSignedInReset(raw: string | null, attempt: string, sessio
       typeof intent.expiresAt === 'number' && intent.expiresAt > now;
   } catch {
     return false;
+  }
+}
+
+export type NativeOAuthAttempt = {
+  id: string;
+  provider: SocialProvider;
+  expiresAt: number;
+  invite: string | null;
+  destination: AccountPath | null;
+};
+
+export function readNativeOAuthAttempt(raw: string | null): NativeOAuthAttempt | null {
+  if (!raw) return null;
+  try {
+    const record: Partial<NativeOAuthAttempt> | null = JSON.parse(raw);
+    if (typeof record?.id !== 'string' || (record.provider !== 'google' && record.provider !== 'apple') ||
+        typeof record.expiresAt !== 'number' || !Number.isFinite(record.expiresAt)) return null;
+    return {
+      id: record.id,
+      provider: record.provider,
+      expiresAt: record.expiresAt,
+      invite: typeof record.invite === 'string' ? normalizeInviteToken(record.invite) : null,
+      destination: typeof record.destination === 'string' ? accountReturnPath(record.destination) : null,
+    };
+  } catch {
+    return null;
   }
 }
 

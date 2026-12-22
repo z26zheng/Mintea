@@ -1,6 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createNativeLinkQueue, initialNativeUrl, installNativeAuthPrimitives, watchNativeTokenRefresh } from '../apps/mintea/lib/nativeAuth.ts';
+import {
+  createNativeLinkQueue, initialNativeUrl, installNativeAuthPrimitives, NATIVE_OAUTH_CALLBACK, readNativeOAuthReturn,
+  socialProviders, watchNativeTokenRefresh,
+} from '../apps/mintea/lib/nativeAuth.ts';
+
+test('native browser providers default off and iOS exposes Google and Apple together', () => {
+  assert.deepEqual(socialProviders('web'), ['google']);
+  assert.deepEqual(socialProviders('ios'), []);
+  assert.deepEqual(socialProviders('android'), []);
+  assert.deepEqual(socialProviders('ios', { androidGoogle: true }), []);
+  assert.deepEqual(socialProviders('android', { iosGoogleAndApple: true }), []);
+  assert.deepEqual(socialProviders('android', { androidGoogle: true }), ['google']);
+  assert.deepEqual(socialProviders('ios', { iosGoogleAndApple: true }), ['google', 'apple']);
+});
+
+test('native browser returns require the issued scheme, route, flow and one attempt', () => {
+  const attempt = 'e573e40f-5241-4b8f-a2b7-98b39268dcd5';
+  const callback = `${NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${attempt}`;
+  assert.deepEqual(readNativeOAuthReturn(`${callback}&code=fixture`), { attempt, code: 'fixture' });
+  assert.deepEqual(readNativeOAuthReturn(`${callback.replace('://', ':///')}&code=fixture`), { attempt, code: 'fixture' });
+  for (const url of [
+    `${callback.replace('mintea:', 'other:')}&code=fixture`,
+    `${callback.replace('/native-callback', '/callback')}&code=fixture`,
+    `${callback.replace('flow=oauth', 'flow=recovery')}&code=fixture`,
+    `${callback.replace(attempt, 'missing')}&code=fixture`,
+    `${callback}&attempt=${attempt}&code=fixture`,
+    `${callback}&flow=oauth&code=fixture`,
+    `${callback}#attempt=${attempt}&code=fixture`,
+  ]) assert.equal(readNativeOAuthReturn(url), null, url);
+  for (const suffix of [
+    '&code=one&code=two', '&code=one#code=two', '&code=one&access_token=fixture',
+    '&code=one&type=recovery', '#error_description=untrusted', '#code=fixture',
+  ]) assert.deepEqual(readNativeOAuthReturn(`${callback}${suffix}`), { attempt, code: null });
+});
 
 const settle = () => new Promise((done) => setImmediate(done));
 function app(initial) {

@@ -2,6 +2,7 @@ import { getLinkingURL } from 'expo-linking';
 import type { NativeIntent } from 'expo-router';
 import { Platform } from 'react-native';
 import { homeShortcutInbox, isHomeShortcutUrl } from '../lib/homeShortcuts';
+import { isNativeOAuthPath } from '../lib/nativeAuth';
 
 export const redirectSystemPath: NonNullable<NativeIntent['redirectSystemPath']> = ({ path, initial }) => {
   // Expo Router can fall back to the root when React Native's Android read
@@ -9,8 +10,10 @@ export const redirectSystemPath: NonNullable<NativeIntent['redirectSystemPath']>
   if (initial && Platform.OS === 'android' && /^(?:mintea:\/\/\/?|\/)$/.test(path)) {
     path = getLinkingURL() ?? path;
   }
-  // Keep the old bills URL working for sessions already signed in. Leave
-  // all auth/provider callbacks to Expo Router and the existing auth receiver.
+  // AuthProvider receives the raw OS URL directly. Keep provider credentials
+  // out of the router and leave the current screen in place on warm returns.
+  if (isNativeOAuthPath(path)) return null;
+  // Keep the old bills URL working for sessions already signed in.
   if (/^(?:mintea:\/\/\/?|\/)billing\/?(?:[?#].*)?$/i.test(path)) return '/bills';
   if (!isHomeShortcutUrl(path)) return path;
   homeShortcutInbox.receive(path, { initial });

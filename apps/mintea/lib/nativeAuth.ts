@@ -46,6 +46,52 @@ export async function initialNativeUrl(platform: string, links: {
   return cached ?? (platform === 'android' ? null : links.getInitialURL());
 }
 
+export type SocialProvider = 'google' | 'apple';
+
+export function socialProviders(platform: string, flags?: {
+  androidGoogle?: unknown;
+  iosGoogleAndApple?: unknown;
+}): readonly SocialProvider[] {
+  if (platform === 'web') return ['google'];
+  if (platform === 'android' && flags?.androidGoogle === true) return ['google'];
+  if (platform === 'ios' && flags?.iosGoogleAndApple === true) return ['google', 'apple'];
+  return [];
+}
+
+export const NATIVE_OAUTH_CALLBACK = 'mintea://auth/native-callback';
+export const NATIVE_OAUTH_TTL_MS = 10 * 60_000;
+const ATTEMPT_ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+
+// Expo Router can receive either spelling, or a path without its scheme. The
+// raw OS URL is handled by AuthProvider and must stay out of navigation state.
+export function isNativeOAuthPath(url: string): boolean {
+  return /^(?:mintea:\/\/\/?|\/)auth\/native-callback\/?(?:[?#].*)?$/i.test(url);
+}
+
+export function readNativeOAuthReturn(url: string) {
+  if (!isNativeOAuthPath(url) || !url.startsWith('mintea://')) return null;
+  const { searchParams, hash } = new URL(url);
+  const attempts = searchParams.getAll('attempt');
+  const flows = searchParams.getAll('flow');
+  if (attempts.length !== 1 || !ATTEMPT_ID.test(attempts[0]!) || flows.length !== 1 || flows[0] !== 'oauth') return null;
+
+  const fragment = new URLSearchParams(hash.slice(1));
+  if (fragment.has('attempt') || fragment.has('flow')) return null;
+  const has = (key: string) => searchParams.has(key) || fragment.has(key);
+  const codes = searchParams.getAll('code');
+  const valid = codes.length === 1 && codes[0] && !fragment.has('code') && ![
+    'error', 'error_code', 'error_description', 'access_token', 'refresh_token',
+    'provider_token', 'provider_refresh_token', 'type',
+  ].some(has);
+  return { attempt: attempts[0]!, code: valid ? codes[0]! : null };
+}
+
+/** Android can report Activity activation before delivering the URL event. */
+export function waitForAndroidAuthReturn(platform: string, type: string, wait = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms))) {
+  if (platform === 'android' && type === 'dismiss') return wait(750);
+}
+
 type MobileCrypto = {
   getRandomValues?: (values: Uint32Array<ArrayBuffer>) => Uint32Array<ArrayBuffer>;
   randomUUID?: () => string;

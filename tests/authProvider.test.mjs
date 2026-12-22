@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import * as flow from '../apps/mintea/lib/authFlow.ts';
 import * as boundaries from '../apps/mintea/lib/authSession.ts';
 import * as assurance from '../apps/mintea/lib/assuranceState.ts';
+import * as native from '../apps/mintea/lib/nativeAuth.ts';
+import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
 
 const knownSession = (id) => ({ user: { id, email: `${id}@example.test` }, access_token: `header.${Buffer.from(JSON.stringify({ sub: id, session_id: `${id}-session` })).toString('base64url')}.signature` });
 const source = new URL('../apps/mintea/lib/auth.tsx', import.meta.url);
@@ -12,12 +15,18 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
   fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-function webProvider(path, first, callback) {
+function authProvider(path, first, callback, {
+  platform = 'web', flags, initialUrl = null, stored = [], mfaStatus = 'ready', deferAndroidReturn, deferExchange,
+} = {}) {
   const key = 'sb-project-auth-token';
-  const items = new Map([[key, JSON.stringify(first)]]);
+  const items = new Map(stored);
+  if (first) items.set(key, JSON.stringify(first));
   const listeners = new Map();
   const slots = [];
   const calls = [];
+  const authorizations = [];
+  const browserOpen = Promise.withResolvers();
+  let linkingListener;
   const browser = {
     location: { origin: 'https://example.test', href: `https://example.test${path}`, pathname: path.split('?')[0] },
     history: { replaceState(_state, _title, url) { browser.location.href = `https://example.test${url}`; } },
@@ -35,13 +44,31 @@ function webProvider(path, first, callback) {
     getSession: async () => ({ data: { session: JSON.parse(items.get(key) ?? 'null') } }),
     exchangeCodeForSession: async (code) => {
       calls.push([code, browser.location.href]);
+      if (deferExchange) await deferExchange;
+      items.delete(`${key}-code-verifier`);
       if (!callback) return { error: { message: 'Expired' }, data: { session: null } };
       store(callback);
-      authEvent('PASSWORD_RECOVERY', callback);
+      authEvent(platform === 'web' ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', callback);
       return { error: null, data: { session: callback } };
     },
-    signOut: async () => assert.fail('offline sign-out should not contact the server'),
     resetPasswordForEmail: async (email, options) => { calls.push([email, options.redirectTo]); return { error: null }; },
+    signInWithOAuth: async (credentials) => {
+      authorizations.push(credentials);
+      items.set(`${key}-code-verifier`, 'fixture-verifier');
+      const params = new URLSearchParams({
+        provider: credentials.provider, redirect_to: credentials.options.redirectTo, code_challenge_method: 's256',
+        code_challenge: 'a'.repeat(43),
+      });
+      return { data: { url: `https://example.test/auth/v1/authorize?${params}` }, error: null };
+    },
+    signOut: async () => {
+      assert.notEqual(platform, 'web', 'offline sign-out should not contact the server');
+      store(null);
+      authEvent('SIGNED_OUT', null);
+      return { error: null };
+    },
+    startAutoRefresh: async () => {},
+    stopAutoRefresh: async () => {},
     mfa: { getAuthenticatorAssuranceLevel: async () => ({}) },
   } };
   function memo(create, deps) {
@@ -61,12 +88,31 @@ function webProvider(path, first, callback) {
       useEffect(effect, deps) { memo(() => { effects.push(effect); }, deps); },
     },
     'react/jsx-runtime': { jsx: (_type, props) => props.value },
-    'react-native': { Platform: { OS: 'web' } },
+    'react-native': { Platform: { OS: platform }, AppState: {
+      currentState: 'active', addEventListener: () => ({ remove() {} }),
+    } },
     '@tanstack/react-query': { onlineManager: { isOnline: () => !offline } },
-    'expo-constants': { default: { expoConfig: {} } }, 'expo-linking': {}, 'expo-crypto': {},
-    '@mintea/core': { readMfaStatus: async () => 'ready' },
+    'expo-constants': { __esModule: true, default: { expoConfig: { scheme: 'mintea', extra: { nativeSignIn: flags } } } },
+    'expo-linking': {
+      getLinkingURL: () => initialUrl, getInitialURL: async () => null,
+      addEventListener(_event, listener) { linkingListener = listener; return { remove() {} }; },
+    },
+    'expo-crypto': { randomUUID },
+    'expo-web-browser': { openAuthSessionAsync: (...args) => {
+      assert.match(args[0], /^https:\/\/example\.test\/auth\/v1\/authorize\?/);
+      assert.equal(args[1], native.NATIVE_OAUTH_CALLBACK);
+      browserOpen.options = args[2];
+      return browserOpen.promise;
+    } },
+    '@mintea/core': { parseAuthLink, readMfaStatus: async () => mfaStatus },
     './authFlow': flow, './authSession': boundaries, './assuranceState': assurance,
-    './nativeAuth': { createNativeLinkQueue: () => () => {} }, './homeShortcuts': {},
+    './nativeAuth': {
+      ...native,
+      waitForAndroidAuthReturn: deferAndroidReturn
+        ? (os, result) => native.waitForAndroidAuthReturn(os, result, () => deferAndroidReturn)
+        : native.waitForAndroidAuthReturn,
+    },
+    './homeShortcuts': { homeShortcutInbox: { receive() {}, duringSignOut: (endSession) => endSession() } },
     './pushEnrollment': { revokeNativePushForSignOut: async () => {} },
     './sessionStorage': { sessionStorage: {
       getItem: async (item) => items.get(item) ?? null,
@@ -76,12 +122,13 @@ function webProvider(path, first, callback) {
     './supabase': { authSessionKey: key, sessionDataClient: (_client, accessToken) => ({ accessToken }) },
   };
   const exports = {};
-  new Function('require', 'exports', 'window', compiled)((specifier) => {
+  new Function('require', 'exports', 'window', 'process', compiled)((specifier) => {
     assert.ok(Object.hasOwn(modules, specifier), specifier);
     return modules[specifier];
-  }, exports, browser);
+  }, exports, browser, { env: { EXPO_PUBLIC_SUPABASE_URL: 'https://example.test' } });
   return {
-    calls, items, key, store,
+    calls, items, key, store, authorizations, browserOpen,
+    link(url) { linkingListener({ url }); },
     signIn(next) { store(next); authEvent('SIGNED_IN', next); },
     disconnect() { offline = true; },
     render() {
@@ -99,7 +146,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 test('browser recovery removes the code before exchange and keeps financial requests blocked', async () => {
   const first = knownSession('first');
   const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
-  const view = webProvider(`/reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`, first, first);
+  const view = authProvider(`/reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`, first, first);
   view.items.set('mintea.auth-signed-in-reset', JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 1000 }));
   assert.equal(view.render().isLoading, true);
   await tick();
@@ -114,7 +161,7 @@ test('browser recovery removes the code before exchange and keeps financial requ
 test('the provider retires an old data client and can clear current credentials offline', async () => {
   const first = knownSession('first');
   const next = knownSession('next');
-  const view = webProvider('/dashboard', first);
+  const view = authProvider('/dashboard', first);
   view.render();
   await tick();
   const prior = view.render();
@@ -135,9 +182,23 @@ test('the provider retires an old data client and can clear current credentials 
   await assert.rejects(current.client.accessToken(), /session changed/);
 });
 
+test('a sign-out queued before a new login cannot clear the replacement session or its verifier', async () => {
+  const view = authProvider('/settings', knownSession('first'));
+  view.render();
+  await tick();
+  const prior = view.render();
+  const signOut = prior.signOut();
+  const next = knownSession('next');
+  view.signIn(next);
+  view.items.set(`${view.key}-code-verifier`, 'new-verifier');
+  await assert.rejects(signOut, /session changed/);
+  assert.equal(view.render().session.user.id, 'next');
+  assert.equal(view.items.get(`${view.key}-code-verifier`), 'new-verifier');
+});
+
 test('a signed-in reset requires the current verified email and attaches a session-bound attempt', async () => {
   const first = knownSession('first');
-  const view = webProvider('/settings', first);
+  const view = authProvider('/settings', first);
   view.render();
   await tick();
   view.render();
@@ -162,7 +223,7 @@ test('a signed-in reset requires the current verified email and attaches a sessi
 
 test('a signed-in reset link cannot exchange under a different browser session', async () => {
   const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
-  const view = webProvider(`/reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`, knownSession('next'), knownSession('first'));
+  const view = authProvider(`/reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`, knownSession('next'), knownSession('first'));
   view.items.set('mintea.auth-signed-in-reset', JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 1000 }));
   view.render();
   await tick();
@@ -170,4 +231,122 @@ test('a signed-in reset link cannot exchange under a different browser session',
   assert.equal(auth.session.user.id, 'next');
   assert.equal(auth.isRecoveringPassword, false);
   assert.deepEqual(view.calls, []);
+});
+
+const ios = { platform: 'ios', flags: { iosGoogleAndApple: true } };
+const android = { platform: 'android', flags: { androidGoogle: true } };
+
+test('native provider sign-in accepts an iOS browser result without a Linking event and retains its MFA invitation', async () => {
+  const invite = 'a'.repeat(64);
+  const view = authProvider('/', null, knownSession('apple-reader'), { ...ios, mfaStatus: 'required' });
+  view.render();
+  await tick();
+  const auth = view.render();
+  assert.deepEqual(auth.providers, ['google', 'apple']);
+  const opened = auth.signInWithProvider('apple', invite, true);
+  await tick();
+  const [{ provider, options }] = view.authorizations;
+  assert.equal(provider, 'apple');
+  assert.equal(options.skipBrowserRedirect, true);
+  assert.equal(options.queryParams, undefined);
+  assert.doesNotMatch(options.redirectTo, new RegExp(invite));
+  assert.equal(view.browserOpen.options.preferEphemeralSession, true);
+  view.browserOpen.resolve({ type: 'success', url: `${options.redirectTo}&code=fixture-apple` });
+  await opened;
+  view.render();
+  await tick();
+  const signedIn = view.render();
+  assert.equal(signedIn.mfaStatus, 'required');
+  assert.equal(signedIn.authReturn.invite, invite);
+  assert.equal(signedIn.session.user.id, 'apple-reader');
+});
+
+test('Google sign-in accepts a delayed Android URL after browser dismissal and exchanges it once', async () => {
+  const grace = Promise.withResolvers();
+  const view = authProvider('/', null, knownSession('google-reader'), { ...android, deferAndroidReturn: grace.promise });
+  view.render();
+  await tick();
+  const opened = view.render().signInWithProvider('google', null, true);
+  await tick();
+  const [{ options }] = view.authorizations;
+  assert.deepEqual(options.queryParams, { prompt: 'select_account' });
+  view.browserOpen.resolve({ type: 'dismiss' });
+  await tick();
+  const result = `${options.redirectTo}&code=fixture-google`;
+  view.link(result);
+  view.link(result);
+  grace.resolve();
+  await opened;
+  await tick();
+  assert.deepEqual(view.calls.map(([code]) => code), ['fixture-google']);
+  assert.equal(view.render().session.user.id, 'google-reader');
+});
+
+test('cancel and sign-out retire the attempt and reject old native returns during a retry', async () => {
+  const view = authProvider('/', null, knownSession('unexpected'), ios);
+  view.render();
+  await tick();
+  const auth = view.render();
+  const first = auth.signInWithProvider('google', null, false);
+  await tick();
+  const oldReturn = `${view.authorizations[0].options.redirectTo}&code=stale`;
+  view.browserOpen.resolve({ type: 'cancel' });
+  await first;
+  assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+
+  // A retry must use a new attempt. Neither an earlier URL nor a result
+  // delivered after sign-out can consume its verifier or start a session.
+  const retry = auth.signInWithProvider('google', null, false);
+  view.link(oldReturn);
+  await tick();
+  const nextReturn = `${view.authorizations[1].options.redirectTo}&code=after-sign-out`;
+  await view.render().signOut();
+  view.link(nextReturn);
+  await retry;
+  await tick();
+  assert.deepEqual(view.calls, []);
+  assert.equal(view.render().session, null);
+});
+
+test('a cold native provider return restores only a fresh matching continuation', async () => {
+  const attempt = randomUUID();
+  const initialUrl = `${native.NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${attempt}&code=cold`;
+  for (const expired of [false, true]) {
+    const stored = [['sb-project-auth-token-native-oauth', JSON.stringify({
+      id: attempt, provider: 'google', expiresAt: Date.now() + (expired ? -1 : 60_000), destination: '/bills',
+    })]];
+    const view = authProvider('/', null, knownSession('cold-reader'), { ...android, initialUrl, stored });
+    assert.equal(view.render().isLoading, true);
+    await tick();
+    const auth = view.render();
+    assert.equal(auth.isLoading, false);
+    if (expired) {
+      assert.equal(auth.session, null);
+      assert.equal(view.calls.length, 0);
+      assert.match(auth.linkError, /Could not finish Google/);
+    } else {
+      assert.equal(auth.session.user.id, 'cold-reader');
+      assert.deepEqual(auth.finishAuthTask('cold-reader'), { path: '/bills' });
+    }
+  }
+});
+
+test('sign-out during a native exchange retires the result before it can open the account', async () => {
+  const exchange = Promise.withResolvers();
+  const view = authProvider('/', null, knownSession('stale-reader'), { ...ios, deferExchange: exchange.promise });
+  view.render();
+  await tick();
+  const auth = view.render();
+  const opened = auth.signInWithProvider('google', null, false);
+  await tick();
+  const [{ options }] = view.authorizations;
+  view.browserOpen.resolve({ type: 'success', url: `${options.redirectTo}&code=in-flight` });
+  await tick();
+  assert.equal(view.calls.length, 1);
+  const signedOut = auth.signOut();
+  exchange.resolve();
+  await Promise.all([opened, signedOut]);
+  assert.equal(view.render().session, null);
+  assert.equal(view.items.has(view.key), false);
+  assert.equal(view.render().authReturn, null);
 });

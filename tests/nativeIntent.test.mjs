@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import { createHomeShortcutInbox, isHomeShortcutUrl } from '../apps/mintea/lib/homeShortcuts.ts';
+import { isNativeOAuthPath } from '../apps/mintea/lib/nativeAuth.ts';
 
 test('native launch routing keeps auth callbacks and ordinary links intact while queuing only known shortcuts', async () => {
   const file = new URL('../apps/mintea/app/+native-intent.tsx', import.meta.url);
@@ -16,6 +17,7 @@ test('native launch routing keeps auth callbacks and ordinary links intact while
     'expo-linking': { getLinkingURL: () => cachedLaunchUrl },
     'react-native': { Platform: { get OS() { return platform; } } },
     '../lib/homeShortcuts': { homeShortcutInbox: inbox, isHomeShortcutUrl },
+    '../lib/nativeAuth': { isNativeOAuthPath },
   };
   const exports = {};
   new Function('require', 'exports', outputText)((id) => modules[id], exports);
@@ -41,6 +43,11 @@ test('native launch routing keeps auth callbacks and ordinary links intact while
   platform = 'android';
   cachedLaunchUrl = null;
   assert.equal(route('mintea:///', true), 'mintea:///');
+  const nativeCallback = 'mintea:///auth/native-callback?flow=oauth&attempt=fixture&code=fixture';
+  assert.equal(route(nativeCallback), null);
+  assert.equal(route('/auth/native-callback#code=fixture'), null);
+  cachedLaunchUrl = nativeCallback;
+  assert.equal(route('mintea:///', true), null);
 
   assert.equal(route('mintea://billing'), '/bills');
   assert.equal(route('mintea:///billing/'), '/bills');

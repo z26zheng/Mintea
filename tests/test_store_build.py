@@ -40,6 +40,20 @@ def ios_info(identifier=IPHONE):
 
 
 class TestStoreBuild(unittest.TestCase):
+    def test_native_sign_in_must_match_the_embedded_platform_configuration(self):
+        check = script["check_native_sign_in"]
+        for platform, key, switch in (
+            ("android", "androidGoogle", "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN"),
+            ("ios", "iosGoogleAndApple", "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN"),
+        ):
+            config = {"extra": {"nativeSignIn": {key: True}}}
+            check({}, platform, {})
+            check(config, platform, {switch: "true"})
+            with self.assertRaisesRegex(SystemExit, "unexpected native sign-in setting"):
+                check(config, platform, {switch: "false"})
+            with self.assertRaisesRegex(SystemExit, "unexpected native sign-in setting"):
+                check({}, platform, {switch: "true"})
+
     def test_android_accepts_reviewed_manifest_and_rejects_other_settings(self):
         check = script["check_android_manifest"]
         check(android_manifest(), BUILD)
