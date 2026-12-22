@@ -7,10 +7,100 @@ import {
 } from '@mintea/core';
 
 import { useReportingDate } from '../../lib/useReportingDate';
-import { Card, ErrorNotice, Loading, Row } from '../ui';
+import { useTheme } from '../../lib/theme';
+import { Card, DecorativeIcon, ErrorNotice, IconBadge, Loading, Row } from '../ui';
 
-const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const muted = 'text-sm text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]';
 const strong = 'text-sm font-semibold text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]';
+
+type UsageGroup = ReturnType<typeof summarizeCardUsage>[number];
+
+function UsageMeter({ owed, limit }: { owed: bigint; limit: bigint }) {
+  const over = owed > limit;
+  // Convert only the bounded share to a number so whole-cent totals stay exact.
+  const width = over ? 100 : Number(owed * 10_000n / limit) / 100;
+  return (
+    <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      className="h-2 overflow-hidden rounded-full bg-ink-200 dark:bg-ink-700">
+      <View className={`h-full rounded-full ${over ? 'bg-red-600 dark:bg-red-400' : 'bg-mint-600 dark:bg-mint-400'}`}
+        style={{ width: `${width}%` }} />
+    </View>
+  );
+}
+
+function CurrencyUsage({ group, onOpenCard }: {
+  group: UsageGroup;
+  onOpenCard: (id: string, event: GestureResponderEvent) => void;
+}) {
+  const { colors } = useTheme();
+  const { currency, oldest, newest, included, cards } = group;
+  const money = (cents: bigint) => formatExactMoney(cents, currency);
+  const sharedDate = oldest && oldest === newest ? oldest : null;
+  const creditedCards = cards.filter((card) => card.state === 'included' && card.creditCents > 0n).length;
+
+  return (
+    <View className="overflow-hidden rounded-xl border border-ink-200 dark:border-ink-700">
+      <View className="gap-2 bg-ink-50 px-3.5 py-3 dark:bg-ink-950/50 sm:px-4">
+        <Text accessibilityRole="header" aria-level={2} className={strong}>{currency}</Text>
+        {included > 0 ? (
+          <>
+            <View className="flex-row flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+              <Text className="max-w-full shrink text-2xl font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                {formatCardUsage(group.owedCents, group.limitCents)} used
+              </Text>
+              <Text className={`max-w-full shrink tabular-nums ${strong}`}>
+                {money(group.owedCents)} of {money(group.limitCents)}
+              </Text>
+            </View>
+            <UsageMeter owed={group.owedCents} limit={group.limitCents} />
+            <Text className={muted}>
+              {included < cards.length ? `${included} of ${cards.length} cards included · ` : ''}
+              {sharedDate ? `${included === 1 ? 'Balance' : 'Balances'} dated ${formatFullDate(sharedDate)}` : 'Balance dates vary by card'}
+            </Text>
+            {group.overLimit > 0 ? <Text className="text-sm font-medium text-negative dark:text-red-300 web:[overflow-wrap:anywhere]">
+              {group.overLimit === 1 ? '1 card' : `${group.overLimit} cards`} over limit by {money(group.excessCents)}
+            </Text> : null}
+            {group.creditCents > 0n ? <Text className={muted}>
+              {included === 1 || creditedCards > 1
+                ? `${money(group.creditCents)} in card credits, excluded from amount owed`
+                : 'Card credits are excluded from amount owed'}
+            </Text> : null}
+          </>
+        ) : <Text className={muted}>No verified usage</Text>}
+      </View>
+      {cards.map((card) => {
+        let detail: string | undefined;
+        switch (card.state) {
+          case 'missing-limit': detail = 'No limit on file'; break;
+          case 'unavailable-connection': detail = 'Connection unavailable'; break;
+          case 'unverified-balance': detail = 'Balance date or amount couldn’t be verified'; break;
+          case 'stale-balance': detail = `Balance out of date · ${formatFullDate(card.date)}`; break;
+          case 'included':
+            if (included > 1) {
+              const balance = card.creditCents > 0n ? `${money(card.creditCents)} credit` : `${money(card.owedCents)} owed`;
+              detail = `${balance} · ${money(card.limitCents)} limit`;
+              if (card.excessCents > 0n) detail += group.overLimit > 1 ? ` · ${money(card.excessCents)} over limit` : ' · Over limit';
+            }
+            break;
+        }
+        return (
+          <View key={card.id} className="border-t border-ink-100 dark:border-ink-800">
+            <Row className="min-h-12 px-3.5 py-2.5 sm:px-4" onPress={(event) => onOpenCard(card.id, event)}>
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text className={strong}>{card.name}</Text>
+                {detail ? <Text className={muted}>{detail}</Text> : null}
+                {card.state === 'included' && !sharedDate ? <Text className={muted}>
+                  {card.manual ? 'Manual balance dated' : 'Balance dated'} {formatFullDate(card.date)}
+                </Text> : null}
+              </View>
+              <DecorativeIcon name="chevron-forward" size={16} color={colors.textMuted} />
+            </Row>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
 
 export function CardUsageSummary({
   client, cards, scope, ready, onRetry, onOpenCard,
@@ -22,6 +112,7 @@ export function CardUsageSummary({
   onRetry: () => void;
   onOpenCard: (id: string, event: GestureResponderEvent) => void;
 }) {
+  const { colors } = useTheme();
   const today = useReportingDate(scope.timezone);
   const region = useId();
   const [expanded, setExpanded] = useState(false);
@@ -36,76 +127,20 @@ export function CardUsageSummary({
   }) : null;
 
   return (
-    <Card className="overflow-hidden rounded-2xl">
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}
+    <Card className="overflow-hidden">
+      <Pressable accessibilityRole="button" accessibilityLabel="Card usage" accessibilityState={{ expanded }} aria-expanded={expanded}
         aria-controls={expanded ? region : undefined} onPress={() => setExpanded((open) => !open)}
-        className="min-h-12 flex-row items-center justify-between gap-3 px-4 py-2 hover:bg-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 dark:hover:bg-ink-800">
-        <Text className={strong}>Card usage</Text>
-        <Text className={muted} aria-hidden>{expanded ? 'Hide' : 'Show'}</Text>
+        className="min-h-14 flex-row items-center gap-3 px-4 py-2 hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:hover:bg-ink-800 dark:active:bg-ink-800 dark:focus-visible:ring-mint-300">
+        <IconBadge name="card-outline" size={36} />
+        <Text className="min-w-0 flex-1 text-base font-semibold text-ink-900 dark:text-ink-100">Card usage</Text>
+        <DecorativeIcon name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
       </Pressable>
       {expanded ? (
         <View nativeID={region} className="gap-3 border-t border-ink-100 px-4 py-3 dark:border-ink-800">
           {!ready || balances.isPaused ? <Text accessibilityLiveRegion="polite" className={muted}>Refresh Accounts to verify card balances and limits.</Text>
             : balances.isError ? <ErrorNotice message="Couldn’t verify card balances and limits." onRetry={onRetry} />
               : !groups ? <Loading label="Checking card balances…" />
-                : (
-                  <>
-                    <Text className={muted}>Based on balances and limits recorded in Mintea. Cards may have different balance dates.</Text>
-                    {groups.map((group) => {
-                      const { currency, oldest, newest, included, missingLimit, cards } = group;
-                      const money = (cents: bigint) => formatExactMoney(cents, currency);
-                      const unavailable = cards.length - included - missingLimit;
-                      return (
-                        <View key={currency} className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
-                          <Text accessibilityRole="header" aria-level={2} className={strong}>{currency}</Text>
-                          {included > 0 ? (
-                            <View className="flex-row flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                              <Text className="max-w-full text-lg font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-                                {formatCardUsage(group.owedCents, group.limitCents)} used
-                              </Text>
-                              <Text className={strong}>{money(group.owedCents)} of {money(group.limitCents)}</Text>
-                            </View>
-                          ) : <Text className={strong}>No verified usage</Text>}
-                          <Text className={muted}>
-                            {included} of {cards.length} {cards.length === 1 ? 'card' : 'cards'} included
-                            {missingLimit ? ` · ${missingLimit} without a limit` : ''}
-                            {unavailable ? ` · ${unavailable} need a balance check` : ''}
-                          </Text>
-                          {oldest && newest ? (
-                            <Text className={muted}>Included balances recorded {oldest === newest ? formatFullDate(oldest)
-                              : `${formatFullDate(oldest)} to ${formatFullDate(newest)}`}.</Text>
-                          ) : null}
-                          {group.overLimit > 0 ? <Text className="text-sm text-negative dark:text-red-300">
-                            {group.overLimit} {group.overLimit === 1 ? 'card' : 'cards'} over limit by {money(group.excessCents)} total
-                          </Text> : null}
-                          {group.creditCents > 0n ? <Text className={muted}>{money(group.creditCents)} in card credits, shown separately from usage.</Text> : null}
-                          {missingLimit ? <Text className={muted}>
-                            Linked limits appear when the bank supplies them. Manual card limits are unavailable.
-                          </Text> : null}
-                          {cards.map((card) => (
-                            <Row key={card.id} className="min-h-12 px-0"
-                              onPress={(event) => onOpenCard(card.id, event)}>
-                              <View className="min-w-0 flex-1 gap-0.5">
-                                <Text className={strong}>{card.name}</Text>
-                                <Text className={muted}>
-                                  {card.state === 'missing-limit' ? 'No limit on file'
-                                    : card.state === 'unavailable-connection' ? 'Connection unavailable'
-                                      : card.state === 'unverified-balance' ? 'Balance date or amount couldn’t be verified'
-                                        : card.state === 'stale-balance' ? `Balance too old · ${formatFullDate(card.date)}`
-                                          : `${card.creditCents > 0n ? `${money(card.creditCents)} credit` : `${money(card.owedCents)} owed`} · ${money(card.limitCents)} limit${card.excessCents > 0n ? ` · ${money(card.excessCents)} over` : ''}`}
-                                </Text>
-                                {card.state === 'included' ? <Text className={muted}>
-                                  {card.manual ? 'Manual balance dated' : 'Balance recorded'} {formatFullDate(card.date)}
-                                </Text> : null}
-                              </View>
-                              <Text className="text-sm font-medium text-mint-700 dark:text-mint-300">Details</Text>
-                            </Row>
-                          ))}
-                        </View>
-                      );
-                    })}
-                  </>
-                )}
+                : groups.map((group) => <CurrencyUsage key={group.currency} group={group} onOpenCard={onOpenCard} />)}
         </View>
       ) : null}
     </Card>

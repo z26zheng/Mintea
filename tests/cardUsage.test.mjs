@@ -170,29 +170,60 @@ test('usage fails closed when the verified account revision changed or disappear
   }
 });
 
-test('the disclosure opens on demand, links cards, and hides amounts when verification is paused', () => {
-  const linked = card('Linked card');
-  const manual = card('Manual card', { is_manual: true, plaid_item_id: null, limit_cents: null });
+test('the credit row and aggregate share exact usage formatting for safe balances and limits', () => {
+  const { AccountRow } = load('../apps/mintea/components/AccountRow.tsx', {
+    'react-native': { Text: 'span', View: ({ children }) => children },
+    '@expo/vector-icons/Ionicons': () => null,
+    '@mintea/core': { ...usage, ...load('../packages/core/src/domain/accounts.ts', {}) },
+    '../lib/theme': { useTheme: () => ({ isDark: false }) },
+    './ui': { Badge: () => null, Money: () => null, Row: ({ children }) => children },
+  });
+  const render = (patch) => renderToStaticMarkup(createElement(AccountRow, {
+    account: card('Travel rewards', { current_balance_cents: -186_451, limit_cents: 1_250_000, ...patch }),
+  }));
+  assert.match(render(), /14\.9% used/);
+  assert.match(render({ current_balance_cents: 500 }), /0% used/);
+  assert.match(render({ current_balance_cents: -1_250_001 }), /&gt;100% used/);
+  assert.match(render({ current_balance_cents: -1 }), /&lt;0.1% used/);
+  for (const invalid of [null, 0, -1, 100.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.doesNotMatch(render({ limit_cents: invalid }), /% used/);
+  }
+  for (const invalid of [NaN, -1.5, -Number.MAX_SAFE_INTEGER - 1]) {
+    assert.doesNotMatch(render({ current_balance_cents: invalid }), /% used/);
+  }
+  assert.doesNotMatch(render({ type: 'loan' }), /% used/);
+  assert.doesNotMatch(render({ is_asset: true }), /% used/);
+});
+
+function usageDisclosure(observations, connections = [connection]) {
   let expanded = false;
   let queryOptions;
+  let queryState = {};
   let onPress;
   const links = [];
   const detailActions = [];
+  const icon = ({ name }) => createElement('i', { 'data-icon': name, 'aria-hidden': true });
   const { CardUsageSummary } = load('../apps/mintea/components/accounts/CardUsageSummary.tsx', {
     react: { useId: () => 'usage', useState: () => [expanded, (update) => { expanded = update(expanded); }] },
     'react-native': {
-      Pressable: ({ children, onPress: invoke }) => { onPress = invoke; return children; },
+      Pressable: ({ children, onPress: invoke, 'aria-expanded': expanded, 'aria-controls': controls }) => {
+        onPress = invoke;
+        return createElement('button', { 'aria-expanded': expanded, 'aria-controls': controls }, children);
+      },
       Text: ({ children }) => createElement('span', null, children),
-      View: ({ children }) => createElement('div', null, children),
+      View: ({ children, style, className, nativeID, 'aria-hidden': hidden }) =>
+        createElement('div', { style, className, id: nativeID, 'aria-hidden': hidden }, children),
     },
     '@tanstack/react-query': { useQuery(options) {
       queryOptions = options;
-      return { isSuccess: true, isFetchedAfterMount: true, data: { observations: [observation(linked)], connections: [connection] } };
+      return { isSuccess: true, isFetchedAfterMount: true, data: { observations, connections }, ...queryState };
     } },
     '@mintea/core': { ...usage, formatFullDate, formatExactMoney, cardUsageBalancesQuery },
     '../../lib/useReportingDate': { useReportingDate: () => today },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../ui': {
       Card: ({ children }) => children,
+      DecorativeIcon: icon, IconBadge: icon,
       Row: ({ children, onPress }) => {
         detailActions.push(onPress);
         return createElement('div', null, children);
@@ -201,23 +232,74 @@ test('the disclosure opens on demand, links cards, and hides amounts when verifi
       ErrorNotice: ({ message }) => message,
     },
   });
-  const render = (ready, cards = [linked, manual]) => renderToStaticMarkup(createElement(CardUsageSummary, {
-    client: {}, scope, cards, ready, onOpenCard: (id) => links.push(id), onRetry() {},
-  }));
-  assert.doesNotMatch(render(true), /Linked card|30% used/);
-  assert.equal(queryOptions.enabled, false);
-  onPress();
-  const shown = render(true);
-  assert.equal(queryOptions.enabled, true);
+  return {
+    render: (cards, ready = true) => renderToStaticMarkup(createElement(CardUsageSummary, {
+      client: {}, scope, cards, ready, onOpenCard: (id) => links.push(id), onRetry() {},
+    })),
+    toggle: () => onPress(),
+    enabled: () => queryOptions.enabled,
+    setQueryState: (state) => { queryState = state; },
+    links, detailActions,
+  };
+}
+
+test('the disclosure opens on demand, links cards and only meters verified usage', () => {
+  const linked = card('Travel rewards', { current_balance_cents: -186_451, limit_cents: 1_250_000 });
+  const manual = card('Manual card', { is_manual: true, plaid_item_id: null, limit_cents: null });
+  const { render, toggle, enabled, setQueryState, links, detailActions } = usageDisclosure([observation(linked)]);
+  const accounts = [linked, manual];
+  const closed = render(accounts);
+  assert.doesNotMatch(closed, /Travel rewards|14.9% used|width:/);
+  assert.match(closed, /aria-expanded="false"/);
+  assert.match(closed, /data-icon="card-outline"/);
+  assert.match(closed, /data-icon="chevron-down"/);
+  assert.equal(enabled(), false);
+  toggle();
+  const shown = render(accounts);
+  assert.equal(enabled(), true);
+  assert.match(shown, /aria-expanded="true" aria-controls="usage"/);
+  assert.match(shown, /id="usage"/);
+  assert.match(shown, /data-icon="chevron-up"/);
   assert.match(shown, /1 of 2 cards included/);
-  assert.match(shown, /30% used/);
-  assert.match(shown, /Balance recorded December 20, 2026/);
-  assert.match(shown, /Manual card limits are unavailable/);
-  assert.match(shown, /Details/);
+  assert.match(shown, /14\.9% used/);
+  assert.match(shown, /width:14\.91%/);
+  assert.deepEqual(shown.match(/\$1,864\.51/g), ['$1,864.51']);
+  assert.deepEqual(shown.match(/\$12,500\.00/g), ['$12,500.00']);
+  assert.deepEqual(shown.match(/December 20, 2026/g), ['December 20, 2026']);
+  assert.match(shown, /No limit on file/);
   detailActions[0]({});
   assert.deepEqual(links, [linked.id]);
-  assert.doesNotMatch(render(false), /Linked card|30% used/);
-  assert.equal(queryOptions.enabled, false);
-  assert.match(render(true, [manual]), /0 of 1 card included/);
-  assert.equal(queryOptions.enabled, false);
+  assert.doesNotMatch(render(accounts, false), /Travel rewards|14\.9% used|width:/);
+  assert.equal(enabled(), false);
+  for (const state of [{ isPaused: true }, { isPlaceholderData: true }, { isFetching: true }]) {
+    setQueryState(state);
+    assert.doesNotMatch(render(accounts), /Travel rewards|14\.9% used|width:/);
+  }
+  setQueryState({});
+  assert.match(render([manual]), /No verified usage/);
+  assert.doesNotMatch(render([manual]), /width:/);
+  assert.equal(enabled(), false);
+});
+
+test('the disclosure caps over-limit fill and shows credit and older balance dates with their cards', () => {
+  const over = card('Over', { current_balance_cents: -35_000 });
+  const credit = card('Credit', { current_balance_cents: 1_250 });
+  const stale = card('Stale');
+  const accounts = [over, credit, stale];
+  const { render, toggle } = usageDisclosure([
+    observation(over), observation(credit, '2026-12-18'), observation(stale, '2026-12-12'),
+  ]);
+  render(accounts);
+  toggle();
+  const shown = render(accounts);
+  assert.match(shown, /175% used/);
+  assert.match(shown, /width:100%[^>]*bg-red-600 dark:bg-red-400/);
+  assert.match(shown, /1 card over limit by \$250\.00/);
+  assert.match(shown, /Card credits are excluded from amount owed/);
+  assert.deepEqual(shown.match(/\$12\.50 credit/g), ['$12.50 credit']);
+  assert.match(shown, /Balance dates vary by card/);
+  assert.deepEqual(shown.match(/December \d+, 2026/g), ['December 20, 2026', 'December 18, 2026', 'December 12, 2026']);
+  assert.match(shown, /Balance out of date · December 12, 2026/);
+  assert.match(render([credit]), /0% used/);
+  assert.match(render([credit]), /width:0%/);
 });
