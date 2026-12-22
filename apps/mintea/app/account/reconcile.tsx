@@ -1,0 +1,353 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, View, type TextInput } from 'react-native';
+import { useIsFocused, useLocalSearchParams } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
+import {
+  accountsQuery, addBillDays, canReconcileManualAccount, filterStatementRows, formatFullDate, formatShortDate,
+  formatStatementCents, isStatementDate, parseManualAccountAmount, readStatementLedger,
+  profileQuery, statementComparison, type AccountRow, type DateRange, type StatementBalances,
+  type StatementLedgerRow, type StatementRowFilter,
+} from '@mintea/core';
+
+import { DateInput } from '../../components/DateInput';
+import { RequireAuth } from '../../components/RequireAuth';
+import { Button, Card, EmptyState, ErrorNotice, Field, Loading, ModalHeader, Screen } from '../../components/ui';
+import { useAuth } from '../../lib/auth';
+import { normalizeOpeningBalance } from '../../lib/manualAccountEntry';
+import { useReportingDate } from '../../lib/useReportingDate';
+import { useRouteModal } from '../../lib/routeModal';
+import { useDraftExit } from '../../components/useDraftExit';
+import { useDismiss } from '../../lib/useDismiss';
+
+const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const heading = 'text-lg font-semibold text-ink-900 dark:text-ink-50';
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
+const PAGE_SIZE = 25;
+const FILTERS: { value: StatementRowFilter; label: string }[] = [
+  { value: 'all', label: 'All' }, { value: 'posted', label: 'Posted' }, { value: 'pending', label: 'Pending' },
+  { value: 'hidden', label: 'Hidden' }, { value: 'transfers', label: 'Linked transfers' },
+  { value: 'otherCurrency', label: 'Other currency' },
+];
+
+type Draft = { start: string; end: string; opening: string; ending: string };
+type ReviewRequest = { range: DateRange; balances: StatementBalances };
+type ReviewResult = { request: ReviewRequest; rows: StatementLedgerRow[] } | { request: ReviewRequest; error: string };
+
+function StatementReview({ account, viewerId }: { account: AccountRow; viewerId: string }) {
+  const { client } = useAuth();
+  const focused = useIsFocused();
+  const dismiss = useDismiss('/(tabs)/accounts');
+  const openModal = useRouteModal();
+  const scroll = useRef<ScrollView>(null);
+  const startInput = useRef<TextInput>(null);
+  const endInput = useRef<TextInput>(null);
+  const openingInput = useRef<TextInput>(null);
+  const endingInput = useRef<TextInput>(null);
+  const reviewHeading = useRef<Text>(null);
+  const searchInput = useRef<TextInput>(null);
+  const nextFocus = useRef<'edit' | 'result' | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [draft, setDraft] = useState<Draft>({ start: '', end: '', opening: '', ending: '' });
+  const [attempted, setAttempted] = useState(false);
+  const [request, setRequest] = useState<ReviewRequest | null>(null);
+  const [result, setResult] = useState<ReviewResult | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState<StatementRowFilter>('all');
+  const [search, setSearch] = useState('');
+  const [shown, setShown] = useState(PAGE_SIZE);
+  const { currency } = account;
+  const profile = useQuery(profileQuery(client));
+  const timezone = profile.data?.id === viewerId && profile.data.household_id === account.household_id ? profile.data.timezone : undefined;
+  const today = useReportingDate(timezone ?? 'UTC');
+  const thisMonth = today.slice(0, 7) + '-01';
+
+  useEffect(() => {
+    if (!focused || !request) return;
+    const controller = new AbortController();
+    void readStatementLedger(client, account, viewerId, request.range, controller.signal)
+      .then((rows) => {
+        if (controller.signal.aborted) return;
+        setResult({ request, rows });
+        setRefreshing(false);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setResult({ request, error: error instanceof Error ? error.message : 'Could not check the statement.' });
+        setRefreshing(false);
+      });
+    return () => controller.abort();
+  }, [account, client, focused, request, viewerId]);
+
+  const current = result && result.request === request ? result : null;
+  const rows = current && 'rows' in current ? current.rows : null;
+  const comparison = useMemo(() => rows && request ? statementComparison(rows, request.balances, currency) : null,
+    [rows, request, currency]);
+  const visible = useMemo(() => rows ? filterStatementRows(rows, filter, search, currency) : [],
+    [rows, filter, search, currency]);
+  const resultCount = rows && visible.length < rows.length
+    ? `${visible.length.toLocaleString()} ${visible.length === 1 ? 'match' : 'matches'} · ${rows.length.toLocaleString()} total`
+    : visible.length.toLocaleString();
+  const checking = request !== null && (!current || refreshing);
+  const startValid = isStatementDate(draft.start);
+  const endValid = isStatementDate(draft.end);
+  const reversed = startValid && endValid && draft.start > draft.end;
+  const openingCents = parseManualAccountAmount(normalizeOpeningBalance(draft.opening, Platform.OS));
+  const endingCents = parseManualAccountAmount(normalizeOpeningBalance(draft.ending, Platform.OS));
+
+  useEffect(() => {
+    if (!focused || !nextFocus.current || (request && !current)) return;
+    const frame = requestAnimationFrame(() => {
+      const mode = nextFocus.current;
+      nextFocus.current = null;
+      scroll.current?.scrollTo({ y: 0, animated: false });
+      if (mode === 'edit') startInput.current?.focus();
+      else if (reviewHeading.current) {
+        if (Platform.OS === 'web') reviewHeading.current.focus();
+        else AccessibilityInfo.sendAccessibilityEvent(reviewHeading.current, 'focus');
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focused, current, request]);
+
+  function resetFilters() {
+    setFilter('all');
+    setSearch('');
+    setShown(PAGE_SIZE);
+  }
+
+  function edit(field: keyof Draft, value: string) {
+    setDraft((prior) => ({ ...prior, [field]: value }));
+    if (field === 'start' || field === 'end') resetFilters();
+  }
+
+  function setPeriod(previous: boolean) {
+    const end = previous ? addBillDays(thisMonth, -1) : today;
+    setDraft((prior) => ({ ...prior, start: end.slice(0, 7) + '-01', end }));
+    resetFilters();
+    openingInput.current?.focus();
+  }
+
+  function editDetails() {
+    nextFocus.current = 'edit';
+    setRequest(null);
+    setResult(null);
+    setRefreshing(false);
+    setAttempted(false);
+  }
+
+  function compare() {
+    setAttempted(true);
+    if (checking) return;
+    if (!startValid) { startInput.current?.focus(); return; }
+    if (!endValid || reversed) { endInput.current?.focus(); return; }
+    if (openingCents === null) { openingInput.current?.focus(); return; }
+    if (endingCents === null) { endingInput.current?.focus(); return; }
+    Keyboard.dismiss();
+    nextFocus.current = 'result';
+    setResult(null);
+    setRequest({ range: { start: draft.start, end: draft.end }, balances: { openingCents, endingCents } });
+  }
+
+  const exit = useDraftExit({
+    dirty: !rows && Boolean(draft.start || draft.end || draft.opening || draft.ending),
+    dismiss,
+    message: 'The statement dates and balances you entered will be cleared. Your account stays unchanged.',
+    onSave: request ? undefined : compare,
+  });
+
+  return (
+    <>
+      <ModalHeader title="Statement reconciliation" subtitle={account.name} onClose={exit.close} />
+      {exit.confirmation}
+      <ScrollView ref={scroll} contentContainerClassName="gap-4 p-4 pb-16 sm:p-6" keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
+        {!request ? (
+          <Card className="gap-3 p-4 sm:gap-4 sm:p-5">
+            <Text className={detail}>Compare your statement with posted activity. These details stay here and won’t change your saved balance.</Text>
+            {timezone ? (
+              <View className="flex-row flex-wrap gap-2">
+                {(['Last month', 'Month to date'] as const).map((label) => (
+                  <Pressable key={label} accessibilityRole="button" onPress={() => setPeriod(label === 'Last month')}
+                    className={`min-h-11 max-w-full justify-center rounded-xl bg-mint-50 px-2.5 hover:bg-mint-100 dark:bg-mint-950 dark:hover:bg-mint-900 ${focus}`}>
+                    <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">{label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            <View className="gap-3 sm:flex-row sm:items-start">
+              <View className="min-w-0 flex-1">
+                <DateInput ref={startInput} label="First statement date" value={draft.start} today={today} onChange={(value) => edit('start', value)}
+                  returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => endInput.current?.focus()}
+                  error={attempted && !startValid ? 'Enter a valid first date.' : undefined} />
+              </View>
+              <View className="min-w-0 flex-1">
+                <DateInput ref={endInput} label="Last statement date" value={draft.end} today={today} onChange={(value) => edit('end', value)}
+                  returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => openingInput.current?.focus()}
+                  error={attempted && (!endValid || reversed) ? reversed ? 'Use the first date or a later date.' : 'Enter a valid last date.' : undefined} />
+              </View>
+            </View>
+            <View className="gap-3 sm:flex-row sm:items-start">
+              <Field ref={openingInput} label={`Opening balance (${currency})`} description="Before the first day’s activity."
+                returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => endingInput.current?.focus()}
+                value={draft.opening} onChangeText={(value) => edit('opening', value)} keyboardType="numbers-and-punctuation"
+                maxLength={24} className="min-w-0 flex-1" error={attempted && openingCents === null ? 'Enter a balance with up to two decimal places.' : undefined} />
+              <Field ref={endingInput} label={`Closing balance (${currency})`} description="After the last day’s activity."
+                returnKeyType="done" submitBehavior="submit" onSubmitEditing={compare}
+                value={draft.ending} onChangeText={(value) => edit('ending', value)} keyboardType="numbers-and-punctuation"
+                maxLength={24} className="min-w-0 flex-1" error={attempted && endingCents === null ? 'Enter a balance with up to two decimal places.' : undefined} />
+            </View>
+            <Text className={detail}>Use a minus sign for an overdraft.</Text>
+            <Button label="Compare statement" onPress={compare} />
+          </Card>
+        ) : !current ? (
+          <Loading label="Checking ledger…" />
+        ) : (
+          <Card className="gap-3 p-4 sm:p-5">
+            <View className="gap-0.5">
+              <Text ref={reviewHeading} tabIndex={-1} accessibilityRole="header" aria-level={2} className={heading}>
+                {refreshing ? 'Previous comparison' : 'Statement comparison'}
+              </Text>
+              <Text className={detail}>
+                {formatShortDate(request.range.start)}{request.range.start.slice(0, 4) !== request.range.end.slice(0, 4)
+                  ? `, ${request.range.start.slice(0, 4)}` : ''} – {formatShortDate(request.range.end)}, {request.range.end.slice(0, 4)}
+              </Text>
+            </View>
+            {refreshing ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>Checking for ledger changes…</Text> : null}
+            {'error' in current ? <ErrorNotice message={current.error} /> : null}
+            {comparison ? (
+              <>
+                {comparison.totals ? (
+                  <>
+                    <View className={`gap-1 rounded-2xl p-3 ${comparison.totals.differenceCents === 0n
+                      ? 'bg-mint-50 dark:bg-mint-950' : 'bg-amber-50 dark:bg-amber-950/50'}`}>
+                      <Text className="text-sm font-medium text-ink-800 dark:text-ink-100">Difference</Text>
+                      <Text className="max-w-full text-2xl font-semibold tracking-tight tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                        {formatStatementCents(comparison.totals.differenceCents, currency, true)}
+                      </Text>
+                      <Text role="status" accessibilityLiveRegion="polite" className={detail}>
+                        {comparison.totals.differenceCents === 0n ? 'The closing balances match.'
+                          : comparison.totals.differenceCents > 0n ? 'Your statement closes higher than expected.'
+                            : 'Your statement closes lower than expected.'}
+                      </Text>
+                    </View>
+                    <View className="gap-2">
+                      <BalanceLine label="Opening balance" cents={BigInt(request.balances.openingCents)} currency={currency} />
+                      <BalanceLine label="Posted activity" cents={comparison.totals.movementCents} currency={currency} signed />
+                      <View className="gap-2 border-t border-ink-100 pt-2 dark:border-ink-800">
+                        <BalanceLine label="Expected closing" cents={comparison.totals.expectedEndingCents} currency={currency} />
+                        <BalanceLine label="Statement closing" cents={BigInt(request.balances.endingCents)} currency={currency} />
+                      </View>
+                    </View>
+                  </>
+                ) : (
+                  <ErrorNotice message={`Posted entries in ${comparison.otherCurrencies.join(', ')} prevent a ${currency} comparison. Review Other currency below.`} />
+                )}
+                <View className="flex-row flex-wrap items-center justify-between gap-x-2">
+                  <Text className={detail}>{comparison.postedCount.toLocaleString()} posted · {comparison.pendingCount.toLocaleString()} pending</Text>
+                  <Pressable accessibilityRole="button" aria-expanded={expanded} accessibilityState={{ expanded }}
+                    onPress={() => setExpanded(!expanded)} className={`min-h-11 justify-center rounded-lg px-1 ${focus}`}>
+                    <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">{expanded ? 'Hide details' : 'What counts?'}</Text>
+                  </Pressable>
+                </View>
+                {expanded ? <Text className={detail}>
+                  Both dates count. Posted transfers and hidden entries count on this account. A split counts once at its full amount.
+                  Pending and removed entries are excluded. The difference is your statement closing balance minus the expected closing balance.
+                </Text> : null}
+              </>
+            ) : null}
+            <View className="flex-row flex-wrap gap-2">
+              <Button label="Edit statement" variant="secondary" onPress={editDetails} />
+              <Pressable accessibilityRole="button" accessibilityLabel="Refresh comparison" disabled={checking} onPress={compare}
+                className={`min-h-11 justify-center rounded-xl px-2 hover:bg-mint-50 disabled:opacity-40 dark:hover:bg-mint-950 ${focus}`}>
+                <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Refresh</Text>
+              </Pressable>
+            </View>
+          </Card>
+        )}
+
+        {rows ? (
+          <Card className="gap-3 p-4 sm:p-5">
+            <Text accessibilityRole="header" aria-level={2} className={heading}>Statement activity</Text>
+            <Field ref={searchInput} label="Find a transaction" value={search} onChangeText={(value) => { setSearch(value); setShown(PAGE_SIZE); }}
+              placeholder="Search descriptions" />
+            <View role="group" accessibilityLabel="Filter statement activity" className="flex-row flex-wrap gap-2">
+              {FILTERS.map(({ value, label }) => (
+                <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: filter === value }}
+                  aria-pressed={filter === value} onPress={() => { setFilter(value); setShown(PAGE_SIZE); }}
+                  className={`min-h-11 justify-center rounded-xl border px-3 ${focus} ${filter === value
+                    ? 'border-mint-600 bg-mint-50 dark:border-mint-400 dark:bg-mint-950'
+                    : 'border-ink-200 dark:border-ink-700'}`}>
+                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text role="status" accessibilityLiveRegion="polite" className={detail}>
+              {visible.length ? `Showing ${Math.min(shown, visible.length).toLocaleString()} of ${resultCount}`
+                : rows.length ? 'No transactions match this filter.' : 'No transactions were recorded in this period.'}
+            </Text>
+            {filter !== 'all' || search ? (
+              <Button label="Clear filters" variant="ghost" className="self-start"
+                onPress={() => { resetFilters(); searchInput.current?.focus(); }} />
+            ) : null}
+            {visible.slice(0, shown).map((row) => (
+              <Pressable key={row.id} accessibilityRole="button" accessibilityHint="Opens transaction details"
+                onPress={(event) => {
+                  setRefreshing(true);
+                  openModal({ pathname: '/transaction/[id]', params: { id: row.id } }, event.currentTarget, () => searchInput.current);
+                }}
+                className={`min-h-12 flex-row flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border border-ink-200 px-3 py-2.5 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800 ${focus}`}>
+                <View className="min-w-0 max-w-full grow basis-[150px] gap-0.5">
+                  <Text className="font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{row.description}</Text>
+                  <Text className={detail}>
+                    {[formatFullDate(row.date), row.is_pending ? 'Pending' : 'Posted', row.is_hidden ? 'Hidden' : null,
+                      row.has_splits ? 'Split total' : null, row.transfer_pair_id ? 'Linked transfer' : null,
+                      row.currency !== currency ? 'Other currency' : null].filter(Boolean).join(' · ')}
+                  </Text>
+                </View>
+                <Text className="min-w-0 max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                  {formatStatementCents(BigInt(row.amount_cents), row.currency, true)}
+                </Text>
+              </Pressable>
+            ))}
+            {shown < visible.length ? (
+              <Button label="Show more transactions" variant="secondary" className="self-start" onPress={() => setShown((prior) => prior + PAGE_SIZE)} />
+            ) : null}
+          </Card>
+        ) : null}
+      </ScrollView>
+    </>
+  );
+}
+
+function BalanceLine({ label, cents, currency, signed }: { label: string; cents: bigint; currency: string; signed?: boolean }) {
+  return (
+    <View className="flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <Text className={detail}>{label}</Text>
+      <Text className="min-w-0 max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{formatStatementCents(cents, currency, signed)}</Text>
+    </View>
+  );
+}
+
+function StatementReconciliation() {
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { client, session } = useAuth();
+  const dismiss = useDismiss('/(tabs)/accounts');
+  const accounts = useQuery(accountsQuery(client));
+  const account = accounts.data?.find((row) => row.id === id);
+  const viewerId = session?.user.id;
+  const eligible = account && viewerId && canReconcileManualAccount(account, viewerId);
+  return (
+    <Screen>
+      {!eligible || accounts.isError ? <ModalHeader title="Statement reconciliation" onClose={dismiss} /> : null}
+      {accounts.isPending ? <Loading label="Loading account" />
+        : accounts.isError ? <ErrorNotice message="Could not load this account." onRetry={() => void accounts.refetch()} />
+          : eligible ? <StatementReview key={`${viewerId}:${account.id}:${account.currency}`} account={account} viewerId={viewerId} />
+            : <EmptyState icon="wallet-outline" title="Account unavailable"
+              message="Open an owned manual depository account to reconcile its statement." />}
+    </Screen>
+  );
+}
+
+export default function StatementReconciliationRoute() {
+  return <RequireAuth><StatementReconciliation /></RequireAuth>;
+}

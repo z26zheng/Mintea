@@ -1,317 +1,261 @@
-import { useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formKeyboardDismissMode } from '../../lib/formKeyboard';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { useIsFocused, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  createManualAccount,
-  isAssetType,
-  parseMoney,
-  profileQuery,
-  type AccountType,
-} from "@mintea/core";
+  createManualAccount, fetchManualAccountCurrency, formatMoney, isManualAccountCurrency,
+  manualAccountContribution, parseManualAccountAmount, profileQuery, type AccountType,
+  type AccountVisibility, type CreateManualAccountInput,
+} from '@mintea/core';
 
-import { useClient } from "../../lib/auth";
-import {
-  Badge,
-  Card,
-  ErrorNotice,
-  Field,
-  IconBadge,
-  Money,
-  ModalHeader,
-  Screen,
-  SegmentedControl,
-} from "../../components/ui";
-import { RequireAuth } from "../../components/RequireAuth";
-import { useBreakpoint } from "../../lib/breakpoints";
-import { useDismiss } from "../../lib/useDismiss";
-import { useTheme } from "../../lib/theme";
+import { ManualCurrencyPicker } from '../../components/ManualCurrencyPicker';
+import { RequireAuth } from '../../components/RequireAuth';
+import { NewAccountAudience, useNewAccountAudience } from '../../components/family/NewAccountAudience';
+import { Button, Card, ErrorNotice, Field, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
+import { useClient } from '../../lib/auth';
+import { useBreakpoint } from '../../lib/breakpoints';
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
+import { useDraftExit } from '../../components/useDraftExit';
+import { useAccountFormReceipt } from '../../lib/accountAccessBoundary';
+import { useDismiss } from '../../lib/useDismiss';
+import { accountTypeColumns, normalizeOpeningBalance } from '../../lib/manualAccountEntry';
+import { useTheme } from '../../lib/theme';
 
-type IconName = React.ComponentProps<typeof Ionicons>["name"];
-
-const TYPES: Array<{
-  value: AccountType;
-  label: string;
-  hint: string;
-  icon: IconName;
+const accountTypes: Array<{
+  key: string;
+  type: AccountType;
+  isAsset: boolean;
+  name: string;
+  icon: ComponentProps<typeof Ionicons>['name'];
 }> = [
-  {
-    value: "depository",
-    label: "Cash",
-    hint: "Checking, savings, or cash on hand",
-    icon: "wallet-outline",
-  },
-  {
-    value: "investment",
-    label: "Investment",
-    hint: "Brokerage, retirement, or crypto",
-    icon: "trending-up-outline",
-  },
-  {
-    value: "other",
-    label: "Other asset",
-    hint: "Vehicle, valuables, or private holdings",
-    icon: "diamond-outline",
-  },
-  {
-    value: "credit",
-    label: "Credit",
-    hint: "A credit-card balance you owe",
-    icon: "card-outline",
-  },
-  {
-    value: "loan",
-    label: "Loan",
-    hint: "Mortgage, student, or vehicle loan",
-    icon: "document-text-outline",
-  },
+  { key: 'cash', type: 'depository', isAsset: true, name: 'Cash or bank', icon: 'wallet-outline' },
+  { key: 'investment', type: 'investment', isAsset: true, name: 'Investment', icon: 'trending-up-outline' },
+  { key: 'asset', type: 'other', isAsset: true, name: 'Other asset', icon: 'diamond-outline' },
+  { key: 'card', type: 'credit', isAsset: false, name: 'Credit card', icon: 'card-outline' },
+  { key: 'loan', type: 'loan', isAsset: false, name: 'Loan', icon: 'document-text-outline' },
+  { key: 'debt', type: 'other', isAsset: false, name: 'Other debt', icon: 'receipt-outline' },
 ];
+const cash = accountTypes[0]!;
 
-/**
- * Manual accounts cover everything Plaid can't see — a house, a car, a private
- * investment. They still contribute to net worth and get balance snapshots, so
- * the chart treats them exactly like linked accounts.
- */
 function NewAccount() {
   const client = useClient();
   const router = useRouter();
-  const dismiss = useDismiss("/(tabs)/accounts");
+  const focused = useIsFocused();
+  const { colors } = useTheme();
+  const dismiss = useDismiss('/(tabs)/accounts');
   const queryClient = useQueryClient();
   const { isLarge } = useBreakpoint();
-  const { colors } = useTheme();
-
+  const { fontScale } = useWindowDimensions();
+  const [typeWidth, setTypeWidth] = useState(0);
+  const columns = accountTypeColumns(typeWidth, fontScale);
   const profile = useQuery(profileQuery(client));
-
-  const [name, setName] = useState("");
-  const [type, setType] = useState<AccountType>("depository");
-  const [balance, setBalance] = useState("");
-  const [visibility, setVisibility] = useState<"family" | "private">("private");
-  const [error, setError] = useState<string | null>(null);
-
-  const balanceCents = parseMoney(balance);
-  const isAsset = isAssetType(type);
-  const canSave = name.trim().length > 0 && balanceCents !== null;
+  const householdId = profile.data?.household_id;
+  const defaultCurrency = useQuery({
+    queryKey: ['manual-account-currency', householdId],
+    queryFn: () => fetchManualAccountCurrency(client, householdId!),
+    enabled: Boolean(householdId),
+  });
+  const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
+  const currency = selectedCurrency ?? defaultCurrency.data;
+  const canUseCurrency = Boolean(currency && isManualAccountCurrency(currency));
+  const [kind, setKind] = useState(cash);
+  const [name, setName] = useState('');
+  const [balance, setBalance] = useState('');
+  const [reverse, setReverse] = useState<'usual' | 'reverse'>('usual');
+  const [visibility, setVisibility] = useState<AccountVisibility>('private');
+  const audience = useNewAccountAudience(client, profile.data, visibility);
+  const [balanceTouched, setBalanceTouched] = useState(false);
+  const [nameTouched, setNameTouched] = useState(false);
+  const requestId = useRef<string | null>(null);
+  const saving = useRef(false);
+  const { completed, finish, take } = useAccountFormReceipt('new');
+  const nameInput = useRef<TextInput>(null);
+  const balanceInput = useRef<TextInput>(null);
+  const visibilityChoice = useRef<View>(null);
+  const magnitude = parseManualAccountAmount(normalizeOpeningBalance(balance, Platform.OS));
+  const balanceValid = magnitude !== null && magnitude >= 0;
+  const enteredCents = balanceValid ? (reverse === 'reverse' ? -magnitude : magnitude) : 0;
+  const contribution = manualAccountContribution(enteredCents, kind.isAsset);
+  const setupError = profile.isError || defaultCurrency.isError;
+  const householdReady = Boolean(householdId && defaultCurrency.data) && !setupError;
+  const canSave = householdReady && canUseCurrency && Boolean(name.trim()) && balanceValid &&
+    (visibility === 'private' || audience.expectedReaders !== undefined);
 
   const create = useMutation({
-    mutationFn: async () => {
-      if (!profile.data) throw new Error("Profile not loaded yet");
-      if (balanceCents === null) throw new Error("Enter a valid balance");
-
-      return createManualAccount(client, {
-        householdId: profile.data.household_id,
-        name: name.trim(),
-        type,
-        balanceCents,
-        isAsset,
-        visibility,
-      });
+    mutationFn: (input: CreateManualAccountInput) => createManualAccount(client, input),
+    networkMode: 'always',
+    onSuccess: () => {
+      finish();
+      return queryClient.invalidateQueries();
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries();
-      dismiss();
+    onError: (error: Error & { code?: string }, input) => {
+      // A rejected validation or permission check did not create an account.
+      // Keep the original key when the outcome may be unknown after a lost response.
+      if (error.code === '22023' || error.code === '42501') requestId.current = null;
+      if (error.code === '40001' && input.visibility === 'family') void audience.refresh();
     },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : "Could not save"),
+    onSettled: () => { saving.current = false; },
   });
+  const exit = useDraftExit({
+    dirty: !completed && Boolean(name.trim() || balance.trim() || kind !== cash ||
+      visibility !== 'private' || reverse !== 'usual' || (selectedCurrency && selectedCurrency !== defaultCurrency.data)),
+    busy: create.isPending, dismiss, onSave: save,
+    message: 'The new account and its opening balance haven’t been saved.',
+  });
+  useEffect(() => {
+    if (completed && focused && !create.isPending && take()) dismiss();
+  }, [completed, create.isPending, focused, dismiss, take]);
 
-  const selected = TYPES.find((option) => option.value === type);
+  function reviewVisibility() {
+    if (saving.current || completed) return;
+    setBalanceTouched(true);
+    if (!balanceValid) {
+      balanceInput.current?.focus();
+      return;
+    }
+    const choice = visibilityChoice.current;
+    if (!choice) return;
+    if (Platform.OS === 'web') choice.focus();
+    else {
+      Keyboard.dismiss();
+      AccessibilityInfo.sendAccessibilityEvent(choice, 'focus');
+    }
+  }
+
+  function save() {
+    if (saving.current || completed || !householdReady || !canUseCurrency) return;
+    setBalanceTouched(true);
+    setNameTouched(true);
+    if (!name.trim()) {
+      nameInput.current?.focus();
+      return;
+    }
+    if (!balanceValid) {
+      balanceInput.current?.focus();
+      return;
+    }
+    if (!canSave || !householdId || !currency) return;
+
+    saving.current = true;
+    Keyboard.dismiss();
+    requestId.current ??= `account-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    create.mutate({
+      householdId,
+      requestId: requestId.current,
+      name,
+      type: kind.type,
+      isAsset: kind.isAsset,
+      balanceCents: enteredCents,
+      currency,
+      expectedDefaultCurrency: defaultCurrency.data,
+      visibility,
+      ...(audience.expectedReaders ? { expectedReaders: audience.expectedReaders } : {}),
+    });
+  }
+
+  function reloadSetup() {
+    if (create.isPending) return;
+    if (profile.isError) void profile.refetch();
+    if (householdId) void defaultCurrency.refetch();
+  }
+
+  const usualLabel = kind.isAsset ? 'Balance held' : 'Amount owed';
+  const reverseLabel = kind.isAsset ? 'Overdrawn balance' : 'Credit balance';
 
   return (
     <Screen maxWidth="5xl">
-      <ModalHeader
-        title="Add account"
-        subtitle="Track something that is not connected through Plaid"
-        onClose={() => dismiss()}
-        action={{
-          label: create.isPending ? "Saving…" : "Save",
-          onPress: () => {
-            setError(null);
-            create.mutate();
-          },
-          disabled: !canSave || create.isPending,
-        }}
-      />
-
-      <ScrollView
-        contentContainerClassName="p-4 pb-16"
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {error ? <ErrorNotice message={error} /> : null}
-
-        <View className={`gap-4 ${isLarge ? "flex-row items-start" : ""}`}>
-          <View className={isLarge ? "w-[330px] shrink-0 gap-4" : "gap-4"}>
-            <Card className="overflow-hidden">
-              <View
-                className={`h-1 ${isAsset ? "bg-mint-500" : "bg-amber-500"}`}
-              />
-              <View className="p-4">
-                <View className="flex-row items-start justify-between gap-3">
-                  <IconBadge
-                    name={selected?.icon ?? "wallet-outline"}
-                    size={44}
-                    tone={isAsset ? "accent" : "warning"}
-                  />
-                  <Badge
-                    label={isAsset ? "Asset" : "Liability"}
-                    tone={isAsset ? "accent" : "warning"}
-                  />
-                </View>
-                <Text className="mt-4 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
-                  {isAsset ? "Current value" : "Amount owed"}
-                </Text>
-                <Money
-                  cents={Math.abs(balanceCents ?? 0)}
-                  currency={profile.data?.currency ?? "USD"}
-                  size="xl"
-                  className="mt-1"
-                />
-                <Text className="mt-2 text-sm leading-5 text-ink-500 dark:text-ink-400">
-                  {isAsset
-                    ? "This balance increases household net worth."
-                    : "This balance is shown as money owed and reduces household net worth."}
+      <ModalHeader title="Add manual account" closeDisabled={create.isPending}
+        onClose={() => { if (!saving.current) exit.close(); }} />
+      {exit.confirmation}
+      <ScrollView contentContainerClassName="gap-3 p-4 pb-16" keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+        keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}>
+        {setupError ? (
+          <ErrorNotice message="Could not load your household currency." onRetry={reloadSetup} />
+        ) : null}
+        {currency && !canUseCurrency ? <ErrorNotice message={`${currency} isn’t supported for manual balances. Choose an account currency with two decimal places.`} /> : null}
+        <View className={`gap-4 ${isLarge ? 'flex-row items-start' : ''}`}>
+          <Card className={`gap-5 p-5 ${isLarge ? 'min-w-0 flex-1' : ''}`}>
+            <Field ref={nameInput} label="Account name" value={name} onChangeText={setName} onBlur={() => setNameTouched(true)}
+              editable={!create.isPending} placeholder="Emergency fund" returnKeyType="next" submitBehavior="submit"
+              onSubmitEditing={() => { setNameTouched(true); if (name.trim()) balanceInput.current?.focus(); }}
+              error={nameTouched && !name.trim() ? 'Enter an account name.' : undefined} />
+            <View>
+              <Text className="mb-2 text-sm font-medium text-ink-700 dark:text-ink-300">Account type</Text>
+              <View accessibilityRole="radiogroup" accessibilityLabel="Account type"
+                onLayout={(event) => setTypeWidth(event.nativeEvent.layout.width)}
+                {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})} className="flex-row flex-wrap gap-2">
+                {accountTypes.map((option) => {
+                  const selected = option.key === kind.key;
+                  return (
+                    <Pressable key={option.key} accessibilityRole="radio" accessibilityLabel={option.name}
+                      tabIndex={Platform.OS === 'web' ? (selected && !create.isPending ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: create.isPending }}
+                      disabled={create.isPending} onPress={() => { setKind(option); setReverse('usual'); }}
+                      style={{ flexBasis: columns === 3 ? '30%' : columns === 2 ? '45%' : '100%' }}
+                      className={`min-w-0 grow gap-2 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 ${columns === 1 ? 'min-h-12 flex-row items-center' : 'min-h-20 justify-center'} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-950'}`}>
+                      <Ionicons name={option.icon} size={20} color={colors.accent} accessible={false} aria-hidden />
+                      <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">{option.name}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+            {defaultCurrency.data && currency ? (
+              <ManualCurrencyPicker value={currency} household={defaultCurrency.data}
+                disabled={create.isPending} onSelect={(code) => {
+                  if (code !== currency) {
+                    setSelectedCurrency(code);
+                    setBalance('');
+                    setBalanceTouched(false);
+                  }
+                }} />
+            ) : null}
+            <View className="gap-2">
+              <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Opening balance</Text>
+              <SegmentedControl options={[{ label: usualLabel, value: 'usual' }, { label: reverseLabel, value: 'reverse' }]}
+                value={reverse} disabled={create.isPending} onChange={(value) => { if (!create.isPending) setReverse(value); }} />
+              <Field ref={balanceInput} label={`${reverse === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
+                value={balance} onChangeText={setBalance} onBlur={() => setBalanceTouched(true)} placeholder="0.00"
+                returnKeyType="next" submitBehavior="submit" onSubmitEditing={reviewVisibility}
+                inputMode="decimal" keyboardType="decimal-pad" editable={!create.isPending && canUseCurrency}
+                error={balanceTouched && !balanceValid ? 'Enter 0 or a positive amount with up to two decimal places.' : undefined}
+                description={canUseCurrency ? 'Enter 0 if you’re starting with an empty account.' : undefined} />
+              <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
+                {canUseCurrency ? 'Balance history starts today.' : !setupError && !currency ? 'Loading household currency…' : null}
+              </Text>
+            </View>
+            <View className="gap-2">
+              <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Who can see this account?</Text>
+              <SegmentedControl selectedRef={visibilityChoice} options={[{ value: 'private', label: 'Only me' }, { value: 'family', label: 'Family' }]}
+                value={visibility} disabled={create.isPending} onChange={(value) => { if (!create.isPending) setVisibility(value); }} />
+              {visibility === 'family' ? <NewAccountAudience audience={audience} busy={create.isPending} records="this account and its transactions" /> : (
+                <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">Only you can see this account and its transactions.</Text>
+              )}
+            </View>
+          </Card>
+          <View className={`gap-4 ${isLarge ? 'w-[296px]' : ''}`}>
+            <Card className="gap-3 border-mint-200 bg-mint-50 p-5 dark:border-mint-900 dark:bg-mint-950">
+              <IconBadge name={kind.icon} size={42} />
+              <View>
+                <Text className="text-sm font-semibold text-mint-900 dark:text-mint-100">Net worth contribution</Text>
+                <Text accessibilityLiveRegion="polite" aria-live="polite" className="mt-1 max-w-full text-3xl font-semibold tabular-nums tracking-tight web:[overflow-wrap:anywhere] text-ink-950 dark:text-ink-50">
+                  {balanceValid && currency && canUseCurrency ? formatMoney(contribution, { currency }) : '—'}
                 </Text>
               </View>
             </Card>
-
-            {/* Real estate has its own flow because the address drives an
-                automatic valuation instead of a one-time balance. */}
-            <Pressable
-              onPress={() => router.replace("/account/new-property")}
-              accessibilityRole="button"
-              className="min-h-20 flex-row items-center gap-3 rounded-2xl border border-mint-200 bg-mint-50 p-4 shadow-sm hover:bg-mint-100 active:bg-mint-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-mint-900 dark:bg-mint-950/50 dark:hover:bg-mint-950"
-            >
-              <IconBadge name="home-outline" size={42} />
-              <View className="min-w-0 flex-1">
-                <Text className="text-sm font-semibold text-mint-900 dark:text-mint-100">
-                  Adding real estate?
-                </Text>
-                <Text className="mt-0.5 text-xs leading-4 text-mint-800 dark:text-mint-200">
-                  Search by address and keep its estimated value up to date.
-                </Text>
-              </View>
-              <Ionicons
-                name="chevron-forward"
-                size={18}
-                color={colors.accent}
-              />
+            {create.isError ? <ErrorNotice message={create.error.message}
+              onRetry={create.error.code === '22023' ? reloadSetup : undefined} /> : null}
+            <Button label={create.isPending ? 'Adding account…' : 'Add account'} onPress={save}
+              loading={create.isPending} disabled={!householdReady || !canUseCurrency || completed ||
+                (visibility === 'family' && !audience.expectedReaders)} />
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: create.isPending }}
+              onPress={() => { if (!saving.current) router.replace('/account/new-property'); }} disabled={create.isPending}
+              className="min-h-11 justify-center rounded-xl px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600">
+              <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Add a property instead</Text>
             </Pressable>
           </View>
-
-          <Card className={isLarge ? "min-w-0 flex-1 p-4" : "p-4"}>
-            <View className="flex-row items-start gap-3">
-              <IconBadge name="create-outline" size={40} />
-              <View className="min-w-0 flex-1">
-                <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50">
-                  Manual account details
-                </Text>
-                <Text className="mt-0.5 text-sm leading-5 text-ink-500 dark:text-ink-400">
-                  You can edit the name and value whenever they change.
-                </Text>
-              </View>
-            </View>
-
-            <Field
-              label="Account name"
-              value={name}
-              onChangeText={setName}
-              placeholder="Emergency fund"
-              autoFocus
-              className="mt-6"
-            />
-
-            <Text className="mb-2 mt-6 text-sm font-medium text-ink-600 dark:text-ink-300">
-              Account type
-            </Text>
-            <View
-              accessibilityRole="radiogroup"
-              className="flex-row flex-wrap gap-2"
-            >
-              {TYPES.map((option) => {
-                const active = type === option.value;
-
-                return (
-                  <Pressable
-                    key={option.value}
-                    onPress={() => setType(option.value)}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: active }}
-                    aria-checked={active}
-                    className={`min-h-20 min-w-28 flex-1 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                      active
-                        ? "border-mint-500 bg-mint-50 shadow-sm dark:bg-mint-950/50"
-                        : "border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700"
-                    }`}
-                  >
-                    <Ionicons
-                      name={option.icon}
-                      size={19}
-                      color={active ? colors.accent : colors.textMuted}
-                    />
-                    <Text
-                      className={`mt-2 text-sm font-semibold ${
-                        active
-                          ? "text-mint-700 dark:text-mint-300"
-                          : "text-ink-800 dark:text-ink-100"
-                      }`}
-                    >
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            {selected ? (
-              <Text className="mt-2 text-xs text-ink-500 dark:text-ink-400">
-                {selected.hint}
-              </Text>
-            ) : null}
-
-            <Field
-              label={isAsset ? "Current balance" : "Amount owed"}
-              value={balance}
-              onChangeText={setBalance}
-              placeholder="0.00"
-              keyboardType="decimal-pad"
-              inputMode="decimal"
-              className="mt-6"
-              error={
-                balance.length > 0 && balanceCents === null
-                  ? "Enter a number, like 1250.00"
-                  : undefined
-              }
-            />
-
-            <View className="mt-3 flex-row items-start gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-              <Ionicons
-                name="information-circle-outline"
-                size={18}
-                color={colors.textMuted}
-              />
-              <Text className="min-w-0 flex-1 text-xs leading-4 text-ink-500 dark:text-ink-400">
-                {isAsset
-                  ? "Enter what this account is worth today. Mintea creates the first balance-history point when you save."
-                  : "Enter a positive number. Mintea displays it as money owed and subtracts it from net worth."}
-              </Text>
-            </View>
-
-            <Text className="mb-2 mt-6 text-sm font-medium text-ink-600 dark:text-ink-300">
-              Family visibility
-            </Text>
-            <SegmentedControl
-              options={[
-                { value: "private" as const, label: "Private" },
-                { value: "family" as const, label: "Family" },
-              ]}
-              value={visibility}
-              onChange={setVisibility}
-            />
-            <Text className="mt-2 text-xs leading-4 text-ink-500 dark:text-ink-400">
-              Private accounts stay with you. Family accounts appear in shared
-              views for every active family member.
-            </Text>
-          </Card>
         </View>
       </ScrollView>
     </Screen>
@@ -319,9 +263,5 @@ function NewAccount() {
 }
 
 export default function NewAccountRoute() {
-  return (
-    <RequireAuth>
-      <NewAccount />
-    </RequireAuth>
-  );
+  return <RequireAuth><NewAccount /></RequireAuth>;
 }

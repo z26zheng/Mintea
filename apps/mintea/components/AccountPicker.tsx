@@ -1,6 +1,4 @@
 import {
-  useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -8,7 +6,6 @@ import {
 } from "react";
 import {
   FlatList,
-  Modal,
   Platform,
   Pressable,
   Text,
@@ -24,6 +21,7 @@ import {
 
 import { useBreakpoint } from "../lib/breakpoints";
 import { useTheme } from "../lib/theme";
+import { PickerBackdrop, PickerModal, usePickerReturnFocus } from "./PickerModal";
 import { IconBadge, Money } from "./ui";
 
 const TYPE_LABELS: Record<AccountType, string> = {
@@ -42,6 +40,7 @@ export function AccountPicker({
   onSelect,
   onClose,
   returnFocusRef,
+  subtitle = "Where this transaction should live",
 }: {
   visible: boolean;
   accounts: AccountRow[];
@@ -49,11 +48,13 @@ export function AccountPicker({
   onSelect: (account: AccountRow) => void;
   onClose: () => void;
   returnFocusRef?: RefObject<unknown>;
+  subtitle?: string;
 }) {
   const { isWide } = useBreakpoint();
   const { colors } = useTheme();
   const [search, setSearch] = useState("");
-  const lastFocusedRef = useRef<HTMLElement | null>(null);
+  const searchInput = useRef<TextInput>(null);
+  const restoreFocus = usePickerReturnFocus(visible, returnFocusRef);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -66,86 +67,29 @@ export function AccountPicker({
     );
   }, [accounts, search]);
 
-  const restoreFocus = useCallback(() => {
-    if (Platform.OS === "web") {
-      const explicitTarget = returnFocusRef?.current as {
-        focus?: () => void;
-      } | null;
-      const target =
-        typeof explicitTarget?.focus === "function"
-          ? explicitTarget
-          : lastFocusedRef.current;
-      requestAnimationFrame(() => target?.focus?.());
-    }
-  }, [returnFocusRef]);
-
   const close = () => {
     setSearch("");
     onClose();
-    restoreFocus();
   };
 
-  useEffect(() => {
-    if (visible || Platform.OS !== "web") return;
-
-    const rememberFocus = (event: FocusEvent) => {
-      if (
-        event.target instanceof HTMLElement &&
-        !event.target.closest('[role="dialog"], [aria-modal="true"]')
-      ) {
-        lastFocusedRef.current = event.target;
-      }
-    };
-
-    if (
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement !== document.body
-    ) {
-      lastFocusedRef.current = document.activeElement;
-    }
-
-    document.addEventListener("focus", rememberFocus, true);
-    return () => document.removeEventListener("focus", rememberFocus, true);
-  }, [visible]);
-
-  useEffect(() => {
-    if (!visible || Platform.OS !== "web") return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setSearch("");
-      onClose();
-      restoreFocus();
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, restoreFocus, visible]);
-
   return (
-    <Modal
+    <PickerModal
+      surface={isWide ? "bg-ink-950/55" : "bg-ink-50 dark:bg-ink-950"}
+      aria-label="Choose an account"
       visible={visible}
       transparent={isWide}
       animationType={isWide ? "fade" : "slide"}
       onRequestClose={close}
+      onDismiss={restoreFocus}
     >
       <View
         className={`flex-1 ${
           isWide
-            ? "items-center justify-center bg-ink-950/55 p-6"
+            ? `items-center justify-center p-6 ${Platform.OS === "web" ? "bg-ink-950/55" : ""}`
             : "bg-ink-50 dark:bg-ink-950"
         }`}
       >
-        {isWide ? (
-          <Pressable
-            onPress={close}
-            accessible={false}
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            className="absolute inset-0"
-          />
-        ) : null}
+        {isWide ? <PickerBackdrop onPress={close} /> : null}
 
         <View
           accessibilityViewIsModal
@@ -167,12 +111,13 @@ export function AccountPicker({
             <View className="min-w-0 flex-1">
               <Text
                 accessibilityRole="header"
+                aria-level={2}
                 className="text-base font-semibold text-ink-900 dark:text-ink-50"
               >
                 Choose an account
               </Text>
               <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                Where this transaction should live
+                {subtitle}
               </Text>
             </View>
           </View>
@@ -181,22 +126,23 @@ export function AccountPicker({
             <View className="h-12 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white px-3 focus-within:border-mint-500 focus-within:ring-2 focus-within:ring-mint-500/20 dark:border-ink-700 dark:bg-ink-900">
               <Ionicons name="search" size={18} color={colors.textMuted} />
               <TextInput
+                ref={searchInput}
                 value={search}
                 onChangeText={setSearch}
-                onKeyPress={(event) => {
-                  if (event.nativeEvent.key === "Escape") close();
-                }}
                 placeholder="Search accounts"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
-                autoFocus={isWide}
+                autoFocus={isWide && Platform.OS === "web"}
                 accessibilityLabel="Search accounts"
                 className="min-w-0 flex-1 text-base text-ink-900 outline-none dark:text-ink-50"
               />
               {search ? (
                 <Pressable
-                  onPress={() => setSearch("")}
+                  onPress={() => {
+                    setSearch("");
+                    if (Platform.OS === "web") searchInput.current?.focus();
+                  }}
                   accessibilityRole="button"
                   accessibilityLabel="Clear account search"
                   className="h-9 w-9 items-center justify-center rounded-lg"
@@ -297,6 +243,6 @@ export function AccountPicker({
           />
         </View>
       </View>
-    </Modal>
+    </PickerModal>
   );
 }

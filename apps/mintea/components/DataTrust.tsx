@@ -5,7 +5,7 @@ import {
   formatFullDate,
   formatMoney,
   formatPlaidPhoneNumber,
-  type AccountMergePreviewRow,
+  type AccountMergeReview,
   type AccountWithInstitution,
   type DuplicateAccountCandidate,
   type TransactionRow,
@@ -197,11 +197,12 @@ export function DuplicateReviewCard({
   onPreview,
   onMerge,
   onCancelPreview,
+  onBackup,
 }: {
   candidate: DuplicateAccountCandidate;
   keepId: string;
   onKeepChange: (id: string) => void;
-  preview?: AccountMergePreviewRow | null;
+  preview?: AccountMergeReview | null;
   previewing?: boolean;
   merging?: boolean;
   disabled?: boolean;
@@ -209,12 +210,18 @@ export function DuplicateReviewCard({
   onPreview: () => void;
   onMerge: () => void;
   onCancelPreview: () => void;
+  onBackup: () => void;
 }) {
   const keep =
     candidate.first.id === keepId ? candidate.first : candidate.second;
   const archive =
     candidate.first.id === keepId ? candidate.second : candidate.first;
   const interactionLocked = disabled || previewing || merging;
+  const settings = preview ? [
+    [preview.source_rules, "transaction rules"], [preview.source_bills, "bill schedules"],
+    [preview.source_savings_links, "savings links"], [preview.source_alerts, "account alerts"],
+  ] as const : [];
+  const retainedSettings = settings.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`);
 
   return (
     <Card className="overflow-hidden">
@@ -291,16 +298,18 @@ export function DuplicateReviewCard({
             <View className="flex-row flex-wrap gap-2 mt-2">
               <ImpactStat
                 value={preview.transaction_count_to_move}
-                label="unique transactions moved"
+                label="transactions moved"
               />
               <ImpactStat
                 value={preview.overlapping_transaction_count}
-                label="duplicate transactions archived"
+                label="overlapping bank transactions archived"
               />
               <ImpactStat
                 value={preview.balance_dates_to_copy}
                 label="balance-history days copied"
               />
+              {preview.receipts_to_move ? <ImpactStat value={preview.receipts_to_move} label="receipt files kept on matching transactions" /> : null}
+              {preview.transfers_to_unlink ? <ImpactStat value={preview.transfers_to_unlink} label="transfer links removed" /> : null}
             </View>
 
             <View className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 p-3 mt-3">
@@ -308,13 +317,18 @@ export function DuplicateReviewCard({
                 <Text className="font-semibold">
                   {archive.name} ({plaidProfileLabel(archive)})
                 </Text>{" "}
-                will stop syncing and stop contributing to net worth. Its
-                archived data and merge audit stay available, but Mintea does
-                not have an undo button yet.
+                will stop syncing and leave net worth. This merge can’t be undone.
               </Text>
+              {retainedSettings.length ? <Text className="mt-1.5 text-sm text-amber-900 dark:text-amber-200">
+                Records tied to the old account stay there ({retainedSettings.join(", ")}). Save the details before merging if you want to set them up again.
+              </Text> : null}
+              {preview.transfers_to_unlink ? <Text className="mt-1.5 text-sm text-amber-900 dark:text-amber-200">
+                Unlinked entries stay in Activity and may count separately in reports.
+              </Text> : null}
               {preview.source_item_will_be_empty ? (
                 <Text className="text-xs text-amber-700 dark:text-amber-300 mt-1.5">
-                  This is the last active account on that Plaid connection.
+                  This is the last active account on the old bank connection.
+                  Confirming will disconnect that connection and keep the other one active.
                 </Text>
               ) : null}
             </View>
@@ -327,6 +341,13 @@ export function DuplicateReviewCard({
               transaction details.
             </Text>
 
+            <View className="mt-3 items-start gap-1">
+              <Button label="Back up before merging" variant="secondary" onPress={onBackup} disabled={interactionLocked} />
+              <Text className="text-xs text-ink-500 dark:text-ink-400">
+                The archive saves your account data. Save any receipt files you want separately from Activity.
+              </Text>
+            </View>
+
             <View className="flex-col sm:flex-row gap-3 mt-4">
               <Button
                 label="Cancel"
@@ -336,7 +357,7 @@ export function DuplicateReviewCard({
                 className="w-full sm:flex-1 px-2"
               />
               <Button
-                label="Merge accounts"
+                label={preview.source_item_will_be_empty ? "Merge and disconnect" : "Merge accounts"}
                 onPress={onMerge}
                 loading={merging}
                 disabled={disabled}
@@ -369,7 +390,7 @@ export function DuplicateReviewCard({
   );
 }
 
-export function TransferMatchPanel({
+export function TransferMatchPanel<Candidate extends TransferCandidateRow>({
   transaction,
   pairedTransaction,
   pairedAccountName,
@@ -378,18 +399,20 @@ export function TransferMatchPanel({
   error,
   matchingId,
   unlinking = false,
+  disabled = false,
   onMatch,
   onUnlink,
 }: {
   transaction: TransactionRow;
   pairedTransaction?: TransactionRow | null;
   pairedAccountName?: string | null;
-  candidates: TransferCandidateRow[];
+  candidates: Candidate[];
   loading?: boolean;
   error?: string | null;
   matchingId?: string | null;
   unlinking?: boolean;
-  onMatch: (candidate: TransferCandidateRow) => void;
+  disabled?: boolean;
+  onMatch: (candidate: Candidate) => void;
   onUnlink: () => void;
 }) {
   if (!transaction.transfer_pair_id && !error && candidates.length === 0) {
@@ -401,7 +424,7 @@ export function TransferMatchPanel({
       <View className="p-4">
         <View className="flex-row items-start justify-between gap-3">
           <View className="flex-1">
-            <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
+            <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
               {transaction.transfer_pair_id
                 ? "Linked transfer"
                 : "Possible transfer"}
@@ -445,7 +468,7 @@ export function TransferMatchPanel({
                 <Text className="text-sm text-ink-500 dark:text-ink-400">
                   {loading
                     ? "Loading the other side…"
-                    : "The other side is unavailable. Unlink this match to repair it."}
+                    : "Both transactions must be available to change this match."}
                 </Text>
               )}
             </View>
@@ -455,6 +478,7 @@ export function TransferMatchPanel({
               variant="secondary"
               onPress={onUnlink}
               loading={unlinking}
+              disabled={disabled}
               className="mt-3"
             />
           </View>
@@ -501,7 +525,7 @@ export function TransferMatchPanel({
                   variant="secondary"
                   onPress={() => onMatch(candidate)}
                   loading={matchingId === candidate.id}
-                  disabled={Boolean(matchingId && matchingId !== candidate.id)}
+                  disabled={disabled || Boolean(matchingId && matchingId !== candidate.id)}
                   className="mt-3"
                 />
               </View>

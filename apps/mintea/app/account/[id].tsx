@@ -1,21 +1,31 @@
-import { useEffect, useState } from 'react';
-import { ScrollView, Switch, Text, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
+import { Switch } from '../../components/Switch';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  accountDisplayBalance,
   accountsWithInstitutionsQuery,
+  canReconcileManualAccount,
   formatPlaidPhoneNumber,
   formatMoney,
-  parseMoney,
-  removePlaidItem,
-  setManualBalance,
-  setPropertyValue,
+  removeReviewedManualAccount,
+  type ManualAccountRemovalReview,
+  isManualAccountCurrency,
+  manualAccountAmountInput,
+  reviewAccountEdits,
+  disconnectPlaidItem,
+  removePlaidAccount,
+  type PlaidDisconnectMode,
+  saveManualAccount,
   softDeleteAccount,
   updateAccount,
-  type AccountVisibility,
+  type AccountRow,
 } from '@mintea/core';
 
+import { AccountSummary, AccountShortcut } from '../../components/AccountSummary';
+import { ManualRemovalDialog } from '../../components/ManualRemovalDialog';
+import { normalizeOpeningBalance } from '../../lib/manualAccountEntry';
 import { useAuth, useClient } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
 import {
@@ -28,30 +38,71 @@ import {
   Loading,
   ModalHeader,
   Screen,
-  SegmentedControl,
   SettingRow,
 } from '../../components/ui';
 import { RequireAuth } from '../../components/RequireAuth';
+import { useDraftExit } from '../../components/useDraftExit';
+import { useAccountFormReceipt } from '../../lib/accountAccessBoundary';
 import { useDismiss } from '../../lib/useDismiss';
+import { useRouteModal } from '../../lib/routeModal';
 import { LinkAccountButton } from '../../components/PlaidLink';
+import { DisconnectBank } from '../../components/settings/DisconnectBank';
 import { PropertyCard } from '../../components/PropertyCard';
+import { AccountVisibilityReview } from '../../components/family/FamilyVisibility';
 
-function AccountDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+type DisconnectReview = { itemId: string; expectedLastAccountId?: string };
+
+function AccountDetail({ id }: { id: string }) {
   const client = useClient();
+  const router = useRouter();
+  const openModal = useRouteModal();
   const { session } = useAuth();
   const dismiss = useDismiss('/(tabs)/accounts');
   const queryClient = useQueryClient();
   const { colors } = useTheme();
+  const focused = useIsFocused();
+  const { completed: done, finish, take } = useAccountFormReceipt(id);
+  function finishWrite() {
+    finish();
+    return queryClient.invalidateQueries();
+  }
+  const saving = useRef(false);
+  const removing = useRef(false);
+  const nameInput = useRef<TextInput>(null);
+  const balanceInput = useRef<TextInput>(null);
+  const removeButton = useRef<View>(null);
+  const scroll = useRef<ScrollView>(null);
+  const [propertyState, setPropertyState] = useState({ editing: false, dirty: false, busy: false });
+  const [refreshing, setRefreshing] = useState(false);
 
   const accounts = useQuery(accountsWithInstitutionsQuery(client));
   const account = accounts.data?.find((candidate) => candidate.id === id);
+  const statementsButton = useRef<View>(null);
+  const historyButton = useRef<View>(null);
+  const reconcileButton = useRef<View>(null);
+  const holdingsButton = useRef<View>(null);
+  const heading = useRef<Text>(null);
+  const restoreStatementFocus = useRef(false);
+  useFocusEffect(useCallback(() => {
+    if (!restoreStatementFocus.current) return;
+    const frame = requestAnimationFrame(() => {
+      restoreStatementFocus.current = false;
+      const target = statementsButton.current;
+      if (!target) return;
+      AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []));
 
   const [name, setName] = useState('');
   const [balance, setBalance] = useState('');
+  const [draft, setDraft] = useState<{ id: string; updatedAt: string; name: string; balance: string } | null>(null);
+  const [reloadNeeded, setReloadNeeded] = useState(false);
+  const [visibilityBusy, setVisibilityBusy] = useState(false);
   const [destructiveAction, setDestructiveAction] = useState<
-    'account' | 'institution' | null
+    'account' | DisconnectReview | null
   >(null);
+  const disconnectReview = destructiveAction === 'account' ? null : destructiveAction;
   const [error, setError] = useState<string | null>(null);
 
   const linkedAccounts =
@@ -61,146 +112,259 @@ function AccountDetail() {
         )
       : [];
 
-  // Seed the inputs once the account arrives, without clobbering edits in
-  // progress when the query refetches in the background.
+  function loadDraft(next: AccountRow) {
+    const initial = Number.isSafeInteger(next.current_balance_cents)
+      ? manualAccountAmountInput(next.current_balance_cents, next.is_asset) : '';
+    setDraft({ id: next.id, updatedAt: next.updated_at, name: next.name, balance: initial });
+    setName(next.name);
+    setBalance(initial);
+    setReloadNeeded(false);
+  }
+
+  const edits = draft && draft.id === id ? reviewAccountEdits(draft, name, normalizeOpeningBalance(balance, Platform.OS)) : null;
+  const editing = edits?.dirty ?? false;
+  // Keep a changed draft tied to its original revision. An untouched form
+  // should follow the current account after a refresh, import or value edit.
   useEffect(() => {
-    if (!account) return;
-    setName((current) => (current === '' ? account.name : current));
-    setBalance((current) =>
-      current === ''
-        ? String(Math.abs(account.current_balance_cents) / 100)
-        : current,
-    );
-  }, [account]);
+    if (account && (draft?.id !== account.id ||
+        (!editing && !destructiveAction && account.updated_at !== draft.updatedAt))) {
+      loadDraft(account);
+    }
+  }, [account, draft, editing, destructiveAction]);
+
+  async function reloadDraft() {
+    if (refreshing) return;
+    setRefreshing(true);
+    const result = await accounts.refetch();
+    setRefreshing(false);
+    if (result.isError) {
+      setError('Could not reload this account. Try again.');
+      return;
+    }
+    const refreshed = result.data?.find((entry) => entry.id === id);
+    if (refreshed) {
+      loadDraft(refreshed);
+      setError(null);
+    }
+  }
 
   const save = useMutation({
+    networkMode: 'always',
     mutationFn: async () => {
-      if (!account) throw new Error('Account not found');
-      if (!name.trim()) throw new Error('Account name is required');
-
-      if (name.trim() !== account.name) {
-        await updateAccount(client, account.id, { name: name.trim() });
+      if (!account || !draft || draft.id !== account.id) throw new Error('Account not found');
+      if (!edits || edits.invalidName) throw new Error('Account name is required.');
+      if (edits.invalidBalance) throw new Error('Enter a valid balance.');
+      if (account.is_manual && account.type !== 'real_estate') {
+        if (edits.dirty) await saveManualAccount(client, { ...account, updated_at: draft.updatedAt }, edits.changes);
+        return;
       }
 
-      if (account.is_manual) {
-        const cents = parseMoney(balance);
-        if (cents === null) throw new Error('Enter a valid balance');
-
-        if (Math.abs(cents) !== Math.abs(account.current_balance_cents)) {
-          // A property routes through setPropertyValue, which also flips its
-          // valuation source back to manual — otherwise the next automatic
-          // refresh would silently overwrite the figure the user just typed.
-          if (account.type === 'real_estate') {
-            await setPropertyValue(client, {
-              householdId: account.household_id,
-              accountId: account.id,
-              valueCents: cents,
-            });
-          } else {
-            await setManualBalance(client, account, cents);
-          }
+      if (edits.changes.name !== undefined) {
+        if (account.type === 'real_estate' && account.owner_user_id !== session?.user.id) {
+          throw new Error('Only the owner can rename a property.');
         }
+        await updateAccount(client, account.id, { name: edits.changes.name }, draft.updatedAt);
       }
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries();
-      dismiss();
+    onSuccess: finishWrite,
+    onError: (caught: Error & { code?: string }) => {
+      saving.current = false;
+      setReloadNeeded(caught.code === '40001' || caught.message.includes('changed while you were editing'));
+      setError(caught.message);
+      scroll.current?.scrollTo({ y: 0, animated: false });
     },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : 'Could not save'),
   });
 
   const toggle = useMutation({
+    networkMode: 'always',
     mutationFn: (patch: {
       is_hidden?: boolean;
       include_in_net_worth?: boolean;
-      visibility?: AccountVisibility;
-    }) =>
-      updateAccount(client, id, patch),
-    onSuccess: () => queryClient.invalidateQueries(),
+    }) => {
+      if (!draft || draft.id !== id) throw new Error('Account not loaded.');
+      return updateAccount(client, id, patch, draft.updatedAt);
+    },
+    onMutate: () => setError(null),
+    onSuccess: (updated) => {
+      // Track our own write before the refreshed query arrives.
+      setDraft((current) => current?.id === updated.id ? { ...current, updatedAt: updated.updated_at } : current);
+      return queryClient.invalidateQueries();
+    },
+    onError: (caught: Error & { code?: string }) => {
+      saving.current = false;
+      setReloadNeeded(caught.code === '40001' || caught.message.includes('changed while you were editing'));
+      setError(caught.message);
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    },
   });
 
   const removeAccount = useMutation({
-    mutationFn: async () => {
-      if (!account) throw new Error('Account not found');
+    networkMode: 'always',
+    mutationFn: async (review: ManualAccountRemovalReview | null) => {
+      if (!account || account.owner_user_id !== session?.user.id) throw new Error('Only the account owner can remove it.');
 
-      // A Plaid Item is no longer useful when its final active account is
-      // removed. Disconnect that last Item so it cannot keep syncing or incur
-      // Plaid usage, then retain the local account as a removal tombstone.
-      if (account.plaid_item_id && linkedAccounts.length === 1) {
-        await removePlaidItem(client, account.plaid_item_id);
+      if (account.plaid_item_id) {
+        const { outcome } = await removePlaidAccount(client, account.id, account.plaid_item_id);
+        if (outcome === 'requires-disconnect') {
+          return { outcome, review: { itemId: account.plaid_item_id, expectedLastAccountId: account.id } };
+        }
+        return { outcome };
       }
-
-      await softDeleteAccount(client, account.id);
+      if (account.is_manual && account.type !== 'real_estate') {
+        if (!review || review.account_updated_at !== account.updated_at) throw new Error('Review the latest account first.');
+        await removeReviewedManualAccount(client, account.id, review);
+      } else {
+        if (review) throw new Error('This account changed. Review its current details.');
+        await softDeleteAccount(client, account.id);
+      }
+      return { outcome: 'removed' as const };
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      if (result.outcome === 'removed') { await finishWrite(); return; }
       await queryClient.invalidateQueries();
-      dismiss();
+      setDestructiveAction(result.review);
     },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : 'Could not remove'),
+    onSettled: () => { removing.current = false; },
   });
 
   const disconnectInstitution = useMutation({
-    mutationFn: async () => {
-      if (!account?.plaid_item_id) throw new Error('Connection not found');
-      await removePlaidItem(client, account.plaid_item_id);
+    networkMode: 'always',
+    mutationFn: async ({ mode, review }: { mode: PlaidDisconnectMode; review: DisconnectReview }) => {
+      if (!account || account.owner_user_id !== session?.user.id) {
+        throw new Error('Only the connection owner can disconnect it.');
+      }
+      // A completed disconnect can detach the account before its receipt is retried.
+      if ((account.plaid_item_id && account.plaid_item_id !== review.itemId) ||
+          (review.expectedLastAccountId && account.id !== review.expectedLastAccountId)) {
+        throw new Error('This connection has changed. Reload it before disconnecting.');
+      }
+      return disconnectPlaidItem(client, review.itemId, mode, { expectedLastAccountId: review.expectedLastAccountId });
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries();
-      dismiss();
-    },
-    onError: (caught) =>
-      setError(
-        caught instanceof Error ? caught.message : 'Could not disconnect',
-      ),
+    onSuccess: finishWrite,
+    onError: () => queryClient.invalidateQueries(),
   });
 
-  if (accounts.isPending) return <Loading />;
+  const ownsAccount = Boolean(account && account.owner_user_id === session?.user.id);
+  const manualRemoval = Boolean(account?.is_manual && !account.plaid_item_id && account.type !== 'real_estate');
+  const working = refreshing || save.isPending || toggle.isPending || removeAccount.isPending ||
+    disconnectInstitution.isPending || propertyState.busy || visibilityBusy;
+  const stale = Boolean(editing && account && draft?.updatedAt !== account.updated_at);
+  const accountBusy = working || reloadNeeded || stale || done;
+  const settingsBusy = accountBusy || destructiveAction !== null || propertyState.editing;
+  const canRename = account?.type !== 'real_estate' || ownsAccount;
+  const canEditBalance = Boolean(account?.is_manual && account.type !== 'real_estate' &&
+    Number.isSafeInteger(account.current_balance_cents) && isManualAccountCurrency(account.currency));
+  const parsedBalance = edits?.changes.balanceCents;
+  const invalidBalance = edits?.invalidBalance ?? false;
+  const canSave = canRename && !settingsBusy && editing && !invalidBalance && Boolean(name.trim());
 
+  function submit() {
+    if (settingsBusy || saving.current || removing.current) return;
+    if (!name.trim()) { nameInput.current?.focus(); return; }
+    if (invalidBalance) { balanceInput.current?.focus(); return; }
+    if (!canSave) return;
+    saving.current = true;
+    Keyboard.dismiss();
+    setError(null);
+    save.mutate();
+  }
+
+  function remove(review: ManualAccountRemovalReview | null) {
+    if (accountBusy || saving.current || removing.current || editing || !ownsAccount ||
+        destructiveAction !== 'account' || Boolean(review) !== manualRemoval) return;
+    removing.current = true;
+    removeAccount.mutate(review);
+  }
+
+  function startDisconnectReview() {
+    if (!account?.plaid_item_id) return;
+    setDestructiveAction({
+      itemId: account.plaid_item_id,
+      expectedLastAccountId: linkedAccounts.length === 1 ? account.id : undefined,
+    });
+  }
+
+  function cancelRemoval() {
+    if (working || removing.current) return;
+    disconnectInstitution.reset();
+    removeAccount.reset();
+    setDestructiveAction(null);
+    if (Platform.OS === 'web') requestAnimationFrame(() => removeButton.current?.focus());
+  }
+
+  const exit = useDraftExit({
+    dirty: Boolean(account && !done && (editing || propertyState.dirty)),
+    busy: working,
+    dismiss,
+    onEscape: destructiveAction ? cancelRemoval : undefined,
+    onSave: settingsBusy ? undefined : submit,
+    message: propertyState.editing ? 'Your unsaved property changes will be cleared.'
+      : 'Your changes to the account name or balance haven’t been saved.',
+  });
+
+  useEffect(() => {
+    if (done && focused && !working && take()) dismiss();
+  }, [done, focused, working, dismiss, take]);
+
+  if (accounts.isPending || done) return <Loading />;
   if (!account) {
     return (
       <Screen>
-        <ModalHeader title="Account" onClose={() => dismiss()} />
-        <ErrorNotice message="That account no longer exists." />
+        <ModalHeader title="Account" onClose={exit.close} closeDisabled={working} />
+        {accounts.isError ? <ErrorNotice message="The account couldn’t load." onRetry={() => void accounts.refetch()} />
+          : <ErrorNotice message="This account is no longer available." />}
       </Screen>
     );
   }
 
-  const { cents, isOwed } = accountDisplayBalance(account);
   const broken =
     account.institution?.status === 'login_required' ||
     account.institution?.status === 'error' ||
     account.institution?.status === 'revoked';
-  const ownsAccount = account.owner_user_id === session?.user.id;
-
+  const shortcutsLocked = settingsBusy || editing;
   return (
     <Screen>
       <ModalHeader
-        title="Edit account"
-        onClose={() => dismiss()}
-        action={{
+        title={canRename ? 'Edit account' : 'Account'}
+        titleRef={heading}
+        closeDisabled={working}
+        onClose={exit.close}
+        action={canRename ? {
           label: save.isPending ? 'Saving…' : 'Save',
-          onPress: () => {
-            setError(null);
-            save.mutate();
-          },
-          disabled: save.isPending || name.trim().length === 0,
-        }}
+          onPress: submit,
+          disabled: !canSave,
+        } : undefined}
       />
+      {exit.confirmation}
 
-      <ScrollView contentContainerClassName="p-4 pb-16">
-        {error ? <ErrorNotice message={error} /> : null}
-
-        <View className="items-center py-6">
-          <Text className="text-4xl font-bold tabular-nums text-ink-900 dark:text-ink-50">
-            {formatMoney(cents, { currency: account.currency })}
-          </Text>
-          <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1">
-            {isOwed ? 'Currently owed' : 'Current balance'}
-            {account.institution?.name ? ` · ${account.institution.name}` : ''}
-          </Text>
-        </View>
+      <ScrollView ref={scroll} contentContainerClassName="p-4 pb-16 sm:p-6" keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
+        {error || stale ? (
+          <ErrorNotice message={stale ? 'This account changed while you were editing. Reload to see the latest details.' : error!}
+            onRetry={(reloadNeeded || stale) && !working ? () => exit.confirmReset(() => { void reloadDraft(); }) : undefined} />
+        ) : null}
+        <AccountSummary account={account}>
+          <AccountShortcut label="Activity" title="View transactions" icon="swap-horizontal-outline" disabled={shortcutsLocked} onPress={() =>
+            router.dismissTo({ pathname: '/(tabs)/transactions', params: { accountId: account.id, resetFilters: '1' } })} />
+          <AccountShortcut ref={historyButton} label="History" title="Balance history" icon="stats-chart-outline" disabled={shortcutsLocked} onPress={() =>
+            openModal({ pathname: '/account/history', params: { id } }, historyButton.current, () => heading.current)} />
+          {session && canReconcileManualAccount(account, session.user.id) ? (
+            <AccountShortcut ref={reconcileButton} label="Reconcile" title="Reconcile statement" icon="checkbox-outline" disabled={shortcutsLocked}
+              onPress={() => openModal({ pathname: '/account/reconcile', params: { id } }, reconcileButton.current, () => heading.current)} />
+          ) : null}
+          {account.type === 'credit' && !account.is_asset && !account.is_hidden &&
+            !account.deleted_at && !account.merged_into_account_id ? (
+              <AccountShortcut ref={statementsButton} label="Statements" title="Card statements" icon="document-text-outline" disabled={shortcutsLocked}
+                onPress={() => {
+                  restoreStatementFocus.current = Platform.OS !== 'web';
+                  openModal({ pathname: '/account/statement', params: { id } }, statementsButton.current, () => heading.current);
+                }} />
+            ) : null}
+          {account.type === 'investment' && !account.is_hidden ? (
+            <AccountShortcut ref={holdingsButton} label="Holdings" title="Investment holdings" icon="pie-chart-outline" disabled={shortcutsLocked}
+              onPress={() => openModal({ pathname: '/holdings', params: { accountId: id, currency: account.currency } }, holdingsButton.current, () => heading.current)} />
+          ) : null}
+        </AccountSummary>
 
         {broken ? (
           <Card className="p-4 mb-4 border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40">
@@ -223,48 +387,73 @@ function AccountDetail() {
                 The connection owner must reconnect this institution.
               </Text>
             )}
-        </Card>
+          </Card>
         ) : null}
 
         {account.type === 'real_estate' ? (
-          <PropertyCard account={account} />
+          <PropertyCard account={account} disabled={accountBusy || editing || destructiveAction !== null} onState={setPropertyState} confirmReset={exit.confirmReset} />
         ) : null}
 
-        <Field
-          label="Name"
-          value={name}
-          onChangeText={setName}
-          className="mb-5"
-        />
-
-        {account.is_manual ? (
+        <View className="gap-4 sm:flex-row sm:items-start">
           <Field
-            label={
-              account.type === 'real_estate'
-                ? 'Override the value'
-                : account.is_asset
-                  ? 'Current value'
-                  : 'Amount owed'
-            }
-            value={balance}
-            onChangeText={setBalance}
-            keyboardType="decimal-pad"
-            inputMode="decimal"
-            className="mb-5"
-            error={
-              balance.length > 0 && parseMoney(balance) === null
-                ? 'Enter a number'
-                : undefined
-            }
+            ref={nameInput}
+            label="Name"
+            maxLength={180}
+            returnKeyType={canEditBalance ? 'next' : 'done'}
+            submitBehavior="submit"
+            onSubmitEditing={() => {
+              if (canEditBalance && name.trim()) balanceInput.current?.focus();
+              else submit();
+            }}
+            value={name}
+            editable={!settingsBusy && canRename}
+            error={editing && !name.trim() ? 'Enter an account name.' : undefined}
+            onChangeText={setName}
+            className="min-w-0 sm:flex-1"
           />
-        ) : null}
 
+          {canEditBalance ? (
+            <View className="min-w-0 gap-1.5 sm:flex-1">
+              <Field
+                ref={balanceInput} returnKeyType="done" submitBehavior="submit" onSubmitEditing={submit}
+                label={account.is_asset
+                  ? `Current balance (${account.currency})` : `Amount owed or credit (${account.currency})`}
+                value={balance}
+                maxLength={26}
+                onChangeText={setBalance}
+                editable={!settingsBusy}
+                keyboardType="numbers-and-punctuation"
+                error={invalidBalance
+                  ? 'Enter a number with up to two decimal places.' : undefined}
+              />
+              <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
+                {account.is_asset ? 'Use a minus sign for an overdraft.'
+                  : 'Enter a positive amount owed or a negative credit.'}
+              </Text>
+            </View>
+          ) : account.is_manual && account.type !== 'real_estate' ? (
+            <Text className="mb-5 text-sm text-ink-600 dark:text-ink-300">
+              This balance can’t be edited with Mintea’s two-decimal entry.
+            </Text>
+          ) : null}
+        </View>
+        {editing && !settingsBusy && draft ? (
+          <View className="mt-3 flex-row flex-wrap items-center justify-between gap-x-3 rounded-2xl bg-mint-50 px-3 py-1.5 dark:bg-mint-950">
+            <Text className="min-w-[140px] flex-1 text-sm leading-5 text-mint-900 dark:text-mint-100">
+              {parsedBalance !== undefined
+                ? `Saving updates today’s balance to ${formatMoney(Math.abs(parsedBalance), { currency: account.currency })}${account.is_asset ? (parsedBalance < 0 ? ' overdrawn' : '') : parsedBalance < 0 ? ' in credit' : ' owed'}.`
+                : 'Save or reset your edits before continuing.'}
+            </Text>
+            <Button label="Reset" variant="ghost" onPress={() => exit.confirmReset(() => { loadDraft(account); setError(null); })} />
+          </View>
+        ) : null}
+        <Text accessibilityRole="header" aria-level={2} className="mb-2 mt-5 text-base font-semibold text-ink-900 dark:text-ink-50">Visibility</Text>
         <Card className="overflow-hidden">
-          {account.institution ? (
+          {account.institution && ownsAccount ? (
             <>
               <SettingRow
                 label="Plaid phone number"
-                description="Shared by every account from this Plaid connection."
+                description="Your private label for this connection."
                 right={
                   <Text
                     numberOfLines={1}
@@ -285,20 +474,21 @@ function AccountDetail() {
             label="Family visibility"
             description={
               ownsAccount
-                ? 'Family accounts appear in shared views; Private accounts stay with you.'
+                ? (account.visibility === 'family' ? 'Visible to your Family.' : 'Only you can see it.')
                 : 'Only the account owner can change this privacy choice.'
             }
             right={
-              ownsAccount ? (
-                <SegmentedControl
-                  options={[
-                    { value: 'family' as const, label: 'Family' },
-                    { value: 'private' as const, label: 'Private' },
-                  ]}
-                  value={account.visibility}
-                  onChange={(value) => toggle.mutate({ visibility: value })}
-                  className="w-44"
-                />
+              ownsAccount && draft ? (
+                <AccountVisibilityReview key={account.id} client={client} account={account} expectedVersion={draft.updatedAt}
+                  disabled={accountBusy || editing || propertyState.editing || destructiveAction !== null || accounts.isError || draft.id !== account.id} onBusy={setVisibilityBusy}
+                  onApplied={(updated) => {
+                    setError(null);
+                    setDraft((current) => current?.id === updated.account_id ? { ...current, updatedAt: updated.updated_at } : current);
+                  }}
+                  onFailure={(caught) => {
+                    setReloadNeeded(/^(This account changed|An account changed)/.test(caught.message));
+                    setError(caught.message);
+                  }} />
               ) : (
                 <Badge
                   label={account.visibility === 'family' ? 'Family' : 'Private'}
@@ -309,10 +499,12 @@ function AccountDetail() {
           />
           <Divider />
           <SettingRow
-            label="Hide from lists"
-            description="Keeps the account out of the accounts and transactions views."
+            label="Hide from Accounts"
+            description={`${account.visibility === 'family' ? 'For everyone. ' : ''}Hide in lists, Bills${account.type === 'investment' ? ', Holdings' : ''} and forecasts. Reports keep the activity. Use Show hidden to find it.`}
             right={
               <Switch
+                accessibilityLabel="Hide account from Accounts"
+                disabled={shortcutsLocked}
                 value={account.is_hidden}
                 onValueChange={(value) => toggle.mutate({ is_hidden: value })}
                 trackColor={{ true: colors.accent }}
@@ -322,9 +514,13 @@ function AccountDetail() {
           <Divider />
           <SettingRow
             label="Include in net worth"
-            description="Turn off for accounts you track but don't own, like a shared card."
+            description={account.visibility === 'family'
+              ? 'Counts for your Family even when hidden.'
+              : 'Counts this balance even when the account is hidden.'}
             right={
               <Switch
+                accessibilityLabel="Include account in net worth"
+                disabled={shortcutsLocked}
                 value={account.include_in_net_worth}
                 onValueChange={(value) =>
                   toggle.mutate({ include_in_net_worth: value })
@@ -335,86 +531,81 @@ function AccountDetail() {
           />
         </Card>
 
-        <View className="mt-8">
-          {destructiveAction ? (
-            <Card className="p-4 border-red-300 dark:border-red-900">
-              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-                {destructiveAction === 'institution'
-                  ? 'Disconnect this institution?'
-                  : 'Remove this account?'}
+        {ownsAccount ? <View className="mt-6">
+          {disconnectReview ? (
+            <Card className="gap-3 p-4">
+              <DisconnectBank key={disconnectReview.itemId} busy={accountBusy} submitting={disconnectInstitution.isPending}
+                lastAccount={Boolean(disconnectReview.expectedLastAccountId)}
+                onCancel={cancelRemoval}
+                onConfirm={(mode) => { setError(null); disconnectInstitution.mutate({ mode, review: disconnectReview }); }} />
+              {disconnectInstitution.isError ? <ErrorNotice message={disconnectInstitution.error.message} /> : null}
+            </Card>
+          ) : destructiveAction === 'account' && !manualRemoval ? (
+            <Card className="gap-3 border-red-300 p-4 dark:border-red-900">
+              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
+                Remove this account?
               </Text>
-              <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1 mb-4">
-                {destructiveAction === 'institution'
-                  ? 'Every account from this institution stops syncing. Your existing transactions and history are kept.'
-                  : account.plaid_item_id && linkedAccounts.length === 1
-                    ? 'This account and its transactions will disappear from Mintea lists and reports. Because it is the last account on this connection, the Plaid connection will also be disconnected.'
-                    : account.plaid_item_id
-                      ? `This account and its transactions will disappear from Mintea lists and reports. The other ${linkedAccounts.length - 1} ${
-                          linkedAccounts.length - 1 === 1
-                            ? 'account'
-                            : 'accounts'
-                        } on this Plaid connection will keep syncing.`
-                      : 'This account and its transactions will disappear from Mintea lists and reports.'}
+              <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                This account and its activity will disappear from lists, reports and exports for everyone who can see it.
+                {account.plaid_item_id ? ' Other accounts on this bank connection will keep syncing.' : ''}
               </Text>
-              <View className="flex-row gap-3">
-                <Button
-                  label="Cancel"
-                  variant="secondary"
-                  onPress={() => setDestructiveAction(null)}
-                  className="flex-1"
-                />
-                <Button
-                  label={
-                    removeAccount.isPending || disconnectInstitution.isPending
-                      ? destructiveAction === 'institution'
-                        ? 'Disconnecting…'
-                        : 'Removing…'
-                      : destructiveAction === 'institution'
-                        ? 'Disconnect'
-                        : 'Remove'
-                  }
-                  variant="danger"
-                  disabled={
-                    removeAccount.isPending || disconnectInstitution.isPending
-                  }
-                  onPress={() => {
-                    setError(null);
-                    if (destructiveAction === 'institution') {
-                      disconnectInstitution.mutate();
-                    } else {
-                      removeAccount.mutate();
-                    }
-                  }}
-                  className="flex-1"
-                />
+              {removeAccount.isError ? <ErrorNotice message={removeAccount.error.message} /> : null}
+              <View className="flex-row flex-wrap justify-end gap-2">
+                <Button label="Export first" variant="ghost" disabled={accountBusy} onPress={() => router.push('/export')} />
+                <Button label="Cancel" disabled={working} variant="secondary" onPress={cancelRemoval} />
+                <Button label="Remove" variant="danger" loading={removeAccount.isPending} disabled={accountBusy}
+                  onPress={() => remove(null)} />
               </View>
             </Card>
           ) : (
             <View className="gap-3">
-              <Button
-                label="Remove account"
-                variant="secondary"
-                onPress={() => setDestructiveAction('account')}
-              />
+              {linkedAccounts.length !== 1 ? (
+                <Pressable ref={removeButton} accessibilityRole="button" accessibilityLabel="Remove account"
+                  disabled={shortcutsLocked} accessibilityState={{ disabled: shortcutsLocked }}
+                  onPress={() => setDestructiveAction('account')}
+                  className="min-h-11 flex-row items-center gap-2 self-center rounded-xl px-3 py-2 hover:bg-red-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:bg-red-950">
+                  <Ionicons name="trash-outline" size={17} color={colors.negative} aria-hidden accessible={false} />
+                  <Text className="text-sm font-medium text-negative dark:text-red-300">Remove account</Text>
+                </Pressable>
+              ) : null}
               {account.plaid_item_id ? (
-                <Button
-                  label="Disconnect institution"
-                  variant="ghost"
-                  onPress={() => setDestructiveAction('institution')}
-                />
+                <Button label="Disconnect bank" variant="secondary" disabled={shortcutsLocked}
+                  onPress={startDisconnectReview} />
               ) : null}
             </View>
           )}
-        </View>
+        </View> : null}
       </ScrollView>
+      {ownsAccount && manualRemoval && destructiveAction === 'account' ? (
+        <ManualRemovalDialog key={account.id} account={account} busy={removeAccount.isPending}
+          failure={removeAccount.error} onRemove={remove} onCancel={cancelRemoval}
+          onExport={() => {
+            setDestructiveAction(null);
+            removeAccount.reset();
+            openModal('/export', removeButton.current, () => heading.current);
+          }}
+          onOpenReceipts={(transactionId) => {
+            setDestructiveAction(null);
+            removeAccount.reset();
+            openModal({ pathname: '/transaction/[id]', params: { id: transactionId, focus: 'receipt' } },
+              removeButton.current, () => heading.current);
+          }}
+          onReload={async () => {
+            removeAccount.reset();
+            const latest = await accounts.refetch({ throwOnError: true });
+            const row = latest.data?.find((candidate) => candidate.id === id);
+            if (row) loadDraft(row);
+          }} />
+      ) : null}
     </Screen>
   );
 }
 
 export default function AccountDetailRoute() {
+  const { id } = useLocalSearchParams<{ id: string }>();
   return (
     <RequireAuth>
-      <AccountDetail />
+      <AccountDetail key={id} id={id} />
     </RequireAuth>
   );
 }
