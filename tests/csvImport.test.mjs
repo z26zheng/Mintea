@@ -711,7 +711,8 @@ test('row currency cannot override a conflicting explicit currency on the chosen
 
 test('explicit currency codes and symbols in mapped amount headings protect the ledger currency', () => {
   for (const [header, currency] of [
-    ['Amount CAD', 'CAD'], ['EUR Amount', 'EUR'], ['Amount in CAD', 'CAD'], ['Amount (€)', 'EUR'], ['£ Amount', 'GBP'],
+    ['Amount CAD', 'CAD'], ['CAD Amount', 'CAD'], ['Amount cad', 'CAD'], ['Cad Amount', 'CAD'],
+    ['EUR Amount', 'EUR'], ['Amount in CAD', 'CAD'], ['Amount (€)', 'EUR'], ['£ Amount', 'GBP'],
   ]) {
     const grid = parseCsv(`Date,Description,${header}\n2026-12-19,Market,-15.00\n2026-12-20,Refund,8.00`);
     const mapping = detectColumns(grid[0]);
@@ -728,13 +729,42 @@ test('explicit currency codes and symbols in mapped amount headings protect the 
   assert.deepEqual(buildImportRows(conflicting, detectColumns(conflicting[0]), { currency: 'USD' }).problems,
     [{ line: 2, reason: 'An amount header contains conflicting currencies' }]);
 
-  const dollar = parseCsv('Date,Description,Amount ($)\n2026-12-19,Market,-15.00');
-  const columns = detectColumns(dollar[0]);
-  for (const currency of ['USD', 'CAD']) {
-    const approved = buildImportRows(dollar, columns, { currency });
-    assert.equal(approved.declaredCurrency, undefined);
-    assert.equal(approved.rows.length, 1);
+  for (const header of ['Amount all', 'AMOUNT ALL', 'Amount net']) {
+    const grid = parseCsv(`Date,Description,${header}\n2026-12-19,Market,-15.00`);
+    const result = buildImportRows(grid, detectColumns(grid[0]), { currency: 'CAD' });
+    assert.equal(result.declaredCurrency, undefined);
+    assert.equal(result.rows[0].amountCents, -1500);
   }
+
+  const bracketed = parseCsv('Date,Description,Amount (ALL)\n2026-12-19,Market,-15.00');
+  assert.equal(buildImportRows(bracketed, detectColumns(bracketed[0]), { currency: 'CAD' }).declaredCurrency, 'ALL');
+});
+
+test('a shared currency symbol in an active amount header must agree with the row or destination currency', () => {
+  for (const [symbol, compatible] of [['$', ['USD', 'CAD']], ['¥', ['JPY', 'CNY']]]) {
+    const grid = parseCsv(`Date,Description,Amount (${symbol})\n2026-12-19,Market,-15.00`);
+    const columns = detectColumns(grid[0]);
+    for (const currency of compatible) {
+      const approved = buildImportRows(grid, columns, { currency });
+      assert.equal(approved.declaredCurrency, undefined);
+      assert.equal(approved.rows[0].amountCents, -1500);
+    }
+    const rejected = buildImportRows(grid, columns, { currency: 'EUR' });
+    assert.deepEqual(rejected.rows, []);
+    assert.match(rejected.problems[0].reason, /Amount symbol.*currency/);
+
+    const withCurrency = parseCsv(`Date,Description,Amount (${symbol}),Currency\n2026-12-19,Market,-15.00,EUR`);
+    const mismatched = buildImportRows(withCurrency, detectColumns(withCurrency[0]));
+    assert.deepEqual(mismatched.rows, []);
+    assert.match(mismatched.problems[0].reason, /Amount symbol.*currency/);
+  }
+
+  const split = parseCsv('Date,Description,Debit ($),Credit (¥)\n2026-12-19,Purchase,15.00,0\n2026-12-20,Refund,0,8.00');
+  const mapping = detectColumns(split[0]);
+  const cad = buildImportRows(split, mapping, { currency: 'CAD' });
+  const cny = buildImportRows(split, mapping, { currency: 'CNY' });
+  assert.deepEqual(cad.rows.map(({ line, amountCents }) => [line, amountCents]), [[2, -1500]]);
+  assert.deepEqual(cny.rows.map(({ line, amountCents }) => [line, amountCents]), [[3, 800]]);
 });
 
 test('only the used debit or credit heading constrains each currency', () => {

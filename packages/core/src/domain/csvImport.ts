@@ -132,25 +132,31 @@ const baselineCurrencyCodes = (
 ).split(' ');
 const currencyCodes = new Set([...baselineCurrencyCodes, ...(Intl.supportedValuesOf?.('currency') ?? [])]);
 const amountHeaderAnnotations = new Set(['AMT', 'FEE', 'NET', 'TAX']);
+const currencyWords = new Set(['ALL', 'BAM', 'BOB', 'COP', 'CUP', 'GEL', 'MAD', 'MOP', 'PEN', 'TOP', 'TRY']);
 const symbolCurrencies = { '€': 'EUR', '£': 'GBP', '¥': 'JPY CNY', '$': 'USD CAD AUD NZD SGD HKD MXN TWD ARS CLP COP' };
 
 function currencySymbols(text: string) {
   return [...text].filter((symbol): symbol is keyof typeof symbolCurrencies => Object.hasOwn(symbolCurrencies, symbol));
 }
 
-function amountHeaderCurrencies(heading: string) {
-  // Require uppercase for bare currency codes to distinguish them from words like "all".
-  const labels = new Set(heading.split(/[^a-z]/i).filter((word) => currencyCodes.has(word)));
+function amountHeaderCurrency(heading: string) {
+  const isBareCurrency = (word: string) => currencyCodes.has(word) && !currencyWords.has(word);
+  const labels = new Set(heading.split(/[^a-z]/i).filter(isBareCurrency));
+  // Accept mixed case next to an explicit amount heading. Codes that are also words need brackets.
+  const adjacent = /^(?:(?:transaction )?amount (?:in )?([a-z]{3})|([a-z]{3}) (?:transaction )?amount)$/.exec(normalizedHeader(heading));
+  const adjacentCode = (adjacent?.[1] ?? adjacent?.[2])?.toUpperCase();
+  if (adjacentCode && isBareCurrency(adjacentCode)) labels.add(adjacentCode);
   const bracketed = heading.matchAll(/\(\s*([a-z]{3})\s*\)|\[\s*([a-z]{3})\s*\]/gi);
   for (const [match, parenthesized, squareBracketed] of bracketed) {
     const code = (parenthesized ?? squareBracketed ?? '').toUpperCase();
     if (code && !amountHeaderAnnotations.has(code) && (currencyCodes.has(code) || heading.trimEnd().endsWith(match))) labels.add(code);
   }
-  for (const symbol of currencySymbols(heading)) {
+  const symbols = currencySymbols(heading);
+  for (const symbol of symbols) {
     const code = symbolCurrencies[symbol];
     if (!code.includes(' ')) labels.add(code);
   }
-  return [...labels];
+  return { labels: [...labels], symbols };
 }
 
 /** Header names seen across common bank exports, lowercased. */
@@ -732,7 +738,7 @@ export function buildImportRows(
 
   const dateColumn = mapping.date!;
   const amountColumns = (mapping.amount === undefined ? [mapping.debit, mapping.credit] : [mapping.amount])
-    .flatMap((column) => column === undefined ? [] : [{ column, labels: amountHeaderCurrencies(header?.[column] ?? '') }]);
+    .flatMap((column) => column === undefined ? [] : [{ column, ...amountHeaderCurrency(header?.[column] ?? '') }]);
   const commonAmountCode = amountColumns[0]?.labels[0];
   const declaredCurrency = commonAmountCode && currencyCodes.has(commonAmountCode) &&
     amountColumns.every(({ labels }) => labels.length === 1 && labels[0] === commonAmountCode) ? commonAmountCode : undefined;
@@ -742,11 +748,11 @@ export function buildImportRows(
   function currencyProblem(cells: readonly string[], format?: CsvAmountFormat) {
     const currency = read(cells, mapping.currency).toUpperCase();
     if (currency && !currencyCodes.has(currency)) return `Unknown row currency (${currency})`;
-    const activeColumns = amountColumns.flatMap(({ column, labels }) => {
+    const activeColumns = amountColumns.flatMap(({ column, labels, symbols }) => {
       const value = read(cells, column);
       if (!value || (format ? parseCsvAmount(value, format) === 0
         : parseCsvAmount(value, 'decimal-point') === 0 || parseCsvAmount(value, 'decimal-comma') === 0)) return [];
-      return [{ labels, value }];
+      return [{ labels, symbols: [...symbols, ...currencySymbols(value)] }];
     });
     const usedCurrencies = [...new Set(activeColumns.flatMap(({ labels }) => labels))];
     const unknownLabel = usedCurrencies.find((code) => !currencyCodes.has(code));
@@ -762,7 +768,7 @@ export function buildImportRows(
       return `Currency ${statementCurrency} does not match the destination account (${destinationCurrency})`;
     }
     const rowCurrency = statementCurrency || destinationCurrency;
-    return rowCurrency && activeColumns.some(({ value }) => currencySymbols(value).some((symbol) => !symbolCurrencies[symbol].split(' ').includes(rowCurrency)))
+    return rowCurrency && activeColumns.some(({ symbols }) => symbols.some((symbol) => !symbolCurrencies[symbol].split(' ').includes(rowCurrency)))
       ? 'Amount symbol does not match the destination currency' : null;
   }
 
