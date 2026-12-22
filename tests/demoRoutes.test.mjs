@@ -91,6 +91,7 @@ function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
     '../lib/nativePush': { NativePushProvider: client ? pass : unexpected },
     '../lib/supabase': { supabase: client },
     '../lib/clientNetwork': { watchClientNetwork: empty },
+    '../lib/tabRefresh': { createTabRefreshMutationCache: empty },
     '../lib/useHomeShortcuts': { useHomeShortcuts: onShortcut },
     '../lib/theme': { ThemeProvider: pass, useTheme: () => ({ isDark, colors }) },
   });

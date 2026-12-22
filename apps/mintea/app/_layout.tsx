@@ -20,6 +20,7 @@ import { supabase } from "../lib/supabase";
 import { watchClientNetwork } from "../lib/clientNetwork";
 import { ThemeProvider, useTheme } from "../lib/theme";
 import { useHomeShortcuts } from "../lib/useHomeShortcuts";
+import { createTabRefreshMutationCache } from "../lib/tabRefresh";
 
 // Production web routes load on demand. Handle a missing page inside its
 // navigator, and keep a separate fallback for a missing nested layout.
@@ -28,6 +29,7 @@ export const ErrorBoundary = Platform.OS === "web" ? WebRouteRecovery : undefine
 
 function makeQueryClient() {
   return new QueryClient({
+    mutationCache: Platform.OS === "web" ? createTabRefreshMutationCache() : undefined,
     defaultOptions: {
       // Never put an implicit financial write in an offline queue. Local
       // drafts can run, and remote operations must succeed or fail now.
