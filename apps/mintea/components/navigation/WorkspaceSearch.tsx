@@ -1,0 +1,161 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View } from 'react-native';
+import { useIsFocused, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useRememberRouteModal } from '../../lib/routeModal';
+import { useTheme } from '../../lib/theme';
+import { TabContent, useTabAccess } from '../../lib/accountAccessBoundary';
+import { isWorkspaceSearchShortcut, type WorkspaceCommand } from '../../lib/workspaceCommands';
+import { WorkspaceSearchPanel } from './WorkspaceSearchPanel';
+
+type LauncherRef = RefObject<View | null>;
+type Search = { open: (launcher?: LauncherRef) => boolean; visible: boolean; focused: boolean };
+const SearchContext = createContext<Search | null>(null);
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+
+type Phase = 'closed' | 'open' | 'closing';
+
+function workspaceFocusFallback() {
+  return document.getElementById('workspace-search-launcher')
+    ?? document.getElementById('workspace-search-more')
+    ?? document.querySelector<HTMLElement>('a[aria-current="page"]');
+}
+
+export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const remember = useRememberRouteModal();
+  const focused = useIsFocused();
+  const blocked = useTabAccess()?.blocked;
+  const [phase, setPhase] = useState<Phase>('closed');
+  const phaseRef = useRef<Phase>('closed');
+  const launcherRef = useRef<LauncherRef | undefined>(undefined);
+  const priorFocus = useRef<HTMLElement | null>(null);
+  const nextCommand = useRef<WorkspaceCommand | null>(null);
+  const available = useRef(false);
+  available.current = focused && !blocked;
+
+  const open = useCallback((launcher?: LauncherRef) => {
+    if (!focused || blocked || phaseRef.current !== 'closed') return false;
+    if (Platform.OS === 'web') {
+      if (document.querySelector('[aria-modal="true"]')) return false;
+      const active = document.activeElement;
+      priorFocus.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    }
+    launcherRef.current = launcher;
+    phaseRef.current = 'open';
+    setPhase('open');
+    return true;
+  }, [blocked, focused]);
+
+  const close = useCallback((command?: WorkspaceCommand) => {
+    if (phaseRef.current !== 'open') return;
+    phaseRef.current = 'closing';
+    nextCommand.current = command ?? null;
+    if (Platform.OS !== 'web') Keyboard.dismiss();
+    setPhase('closing');
+  }, []);
+
+  const finishClose = useCallback(() => {
+    if (phaseRef.current !== 'closing') return;
+    const command = nextCommand.current;
+    const launcher = launcherRef.current;
+    const previous = priorFocus.current;
+    nextCommand.current = null;
+    launcherRef.current = undefined;
+    priorFocus.current = null;
+    phaseRef.current = 'closed';
+    setPhase('closed');
+    if (!focused) return;
+    requestAnimationFrame(() => {
+      if (phaseRef.current !== 'closed' || !available.current) return;
+      if (command) {
+        const pathname = typeof command.href === 'string' ? command.href : command.href.pathname;
+        if (pathname.startsWith('/(tabs)/')) router.navigate(command.href);
+        else {
+          remember(command.href, launcher?.current ?? previous, workspaceFocusFallback);
+          router.push(command.href);
+        }
+      } else if (Platform.OS === 'web') {
+        const target = launcher?.current as unknown as HTMLElement | null | undefined;
+        if (target?.getClientRects().length) target.focus({ preventScroll: true });
+        else if (previous?.getClientRects().length) previous.focus({ preventScroll: true });
+        else workspaceFocusFallback()?.focus({ preventScroll: true });
+      } else if (launcher?.current) {
+        AccessibilityInfo.sendAccessibilityEvent(launcher.current, 'focus');
+      }
+    });
+  }, [focused, remember, router]);
+
+  useEffect(() => {
+    if (!focused) close();
+  }, [close, focused]);
+
+  useEffect(() => {
+    // Android does not provide Modal.onDismiss. The next frame is after the
+    // non-animated modal is hidden, so a destination can present its own UI.
+    if (Platform.OS !== 'android' || phase !== 'closing') return;
+    const frame = requestAnimationFrame(finishClose);
+    return () => cancelAnimationFrame(frame);
+  }, [finishClose, phase]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !focused) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isWorkspaceSearchShortcut(event)) return;
+      if (phaseRef.current === 'open') close();
+      else if (!open()) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    // React Native Web text fields stop keydown before it bubbles to window.
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [close, focused, open]);
+
+  return (
+    <SearchContext.Provider value={{ open, visible: phase === 'open', focused }}>
+      {Platform.OS === 'web' && focused && !blocked && phase === 'closed' ? (
+        <a className="mintea-skip" href="#mintea-content" onClick={(event) => {
+          event.preventDefault();
+          document.getElementById('mintea-content')?.focus({ preventScroll: true });
+        }}>Skip to content</a>
+      ) : null}
+      {children}
+      {phase === 'closed' ? null : (
+        <TabContent><WorkspaceSearchPanel visible={phase === 'open'} close={() => close()} dismissed={finishClose} select={close} /></TabContent>
+      )}
+    </SearchContext.Provider>
+  );
+}
+
+export function WorkspaceSearchButton({ placement }: { placement: 'sidebar' | 'rail' | 'more' }) {
+  const search = useContext(SearchContext);
+  const launcher = useRef<View>(null);
+  const { colors } = useTheme();
+  if (!search) return null;
+  const compact = placement === 'rail';
+  const card = placement === 'more';
+  const web = Platform.OS === 'web';
+  const shortcut = web && typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+
+  return (
+    <Pressable ref={launcher} nativeID={!search.focused ? undefined : card ? 'workspace-search-more' : 'workspace-search-launcher'}
+      accessibilityRole="button" accessibilityLabel="Search Mintea"
+      accessibilityState={{ expanded: search.visible }} aria-expanded={search.visible}
+      {...(web ? { 'aria-haspopup': 'dialog', 'aria-keyshortcuts': 'Meta+K Control+K' } : {})}
+      onPress={() => { search.open(launcher); }}
+      className={`min-h-11 rounded-xl border border-ink-200 bg-ink-50 dark:border-ink-700 dark:bg-ink-800 hover:bg-ink-100 dark:hover:bg-ink-700 ${focus} ${compact
+        ? 'items-center justify-center gap-0.5 py-1' : 'flex-row items-center gap-2 px-3'} ${card ? 'mx-4 mb-3 min-h-14 bg-white dark:bg-ink-900' : 'mb-4'}`}>
+      <Ionicons name="search-outline" size={20} color={colors.accent} accessible={false} />
+      {compact ? <Text className="text-[11px] font-medium text-ink-800 dark:text-ink-100">Search</Text> : (
+        <Text className={`min-w-0 flex-1 font-semibold text-ink-800 dark:text-ink-100 ${card ? 'text-base' : 'text-sm'}`}>
+          {card ? 'Find pages and tasks' : 'Search'}
+        </Text>
+      )}
+      {web && compact ? <Text aria-hidden className="text-[10px] text-ink-600 dark:text-ink-300">{shortcut}</Text> : null}
+      {web && placement === 'sidebar' ? (
+        <Text aria-hidden className="rounded-md border border-ink-200 px-1.5 py-0.5 text-xs font-medium text-ink-600 dark:border-ink-700 dark:text-ink-300">{shortcut}</Text>
+      ) : null}
+    </Pressable>
+  );
+}

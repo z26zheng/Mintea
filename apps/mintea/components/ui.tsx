@@ -1,11 +1,12 @@
 import {
   useEffect,
-  useRef,
+  useState,
+  useId,
+  type Ref,
   type ComponentProps,
   type ReactNode,
 } from 'react';
 import {
-  AccessibilityInfo,
   ActivityIndicator,
   Animated,
   Easing,
@@ -15,6 +16,7 @@ import {
   Text,
   TextInput,
   View,
+  type GestureResponderEvent,
   type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,6 +25,8 @@ import { formatMoney, type Cents } from '@mintea/core';
 import { cssInterop } from 'nativewind';
 
 import { useTheme } from '../lib/theme';
+import { useMotionAllowed } from '../lib/useMotionAllowed';
+import { formSubmitProps } from '../lib/formKeyboard';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 const AnimatedView = cssInterop(Animated.View, { className: 'style' });
@@ -42,12 +46,13 @@ export function Screen({
   children: ReactNode;
   scroll?: boolean;
   className?: string;
-  maxWidth?: '3xl' | '5xl' | '6xl';
+  maxWidth?: '3xl' | '5xl' | '6xl' | 'workspace';
 }) {
   const maxWidthClass = {
     '3xl': 'max-w-3xl',
     '5xl': 'max-w-5xl',
     '6xl': 'max-w-6xl',
+    workspace: 'max-w-[1272px]',
   }[maxWidth];
 
   const body = scroll ? (
@@ -87,7 +92,7 @@ export function Card({
   return (
     <View
       testID={testID}
-      className={`bg-white dark:bg-ink-900 rounded-2xl border border-ink-200/90 dark:border-ink-800 shadow-sm shadow-ink-950/5 ${className}`}
+      className={`bg-white dark:bg-ink-900 rounded-[22px] border border-ink-200/70 dark:border-ink-800/70 shadow-sm shadow-ink-950/[0.035] ${className}`}
     >
       {children}
     </View>
@@ -96,17 +101,19 @@ export function Card({
 
 export function SectionHeading({ children }: { children: ReactNode }) {
   return (
-    <Text className="text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400 px-4 pt-6 pb-2">
+    <Text className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50 px-4 pt-6 pb-2">
       {children}
     </Text>
   );
 }
 
-export function Title({ children }: { children: ReactNode }) {
+export function Title({ children, ref }: { children: ReactNode; ref?: Ref<Text> | undefined }) {
   return (
     <Text
+      ref={ref}
+      tabIndex={ref ? -1 : undefined}
       accessibilityRole="header"
-      className="text-3xl font-bold tracking-tight text-ink-900 dark:text-ink-50"
+      className="text-3xl sm:text-[34px] sm:leading-10 font-semibold tracking-[-1px] text-ink-900 dark:text-ink-50"
     >
       {children}
     </Text>
@@ -115,12 +122,14 @@ export function Title({ children }: { children: ReactNode }) {
 
 export function PageHeader({
   title,
+  titleRef,
   eyebrow,
   subtitle,
   action,
   className = '',
 }: {
   title: string;
+  titleRef?: Ref<Text>;
   eyebrow?: string;
   subtitle?: string;
   action?: ReactNode;
@@ -128,15 +137,15 @@ export function PageHeader({
 }) {
   return (
     <View
-      className={`flex-row items-start justify-between gap-4 px-4 pt-7 pb-4 ${className}`}
+      className={`flex-row flex-wrap items-center justify-between gap-3 px-4 pt-6 sm:pt-9 pb-5 ${className}`}
     >
-      <View className="min-w-0 flex-1">
+      <View className="min-w-[150px] flex-1">
         {eyebrow ? (
           <Text className="mb-1 text-xs font-semibold uppercase tracking-[1.5px] text-mint-700 dark:text-mint-300">
             {eyebrow}
           </Text>
         ) : null}
-        <Title>{title}</Title>
+        <Title ref={titleRef}>{title}</Title>
         {subtitle ? (
           <Text className="mt-1.5 max-w-2xl text-sm leading-5 text-ink-500 dark:text-ink-400">
             {subtitle}
@@ -146,6 +155,12 @@ export function PageHeader({
       {action ? <View className="shrink-0 pt-0.5">{action}</View> : null}
     </View>
   );
+}
+
+/** Use for glyphs whose meaning is already conveyed by text or control state. */
+export function DecorativeIcon(props: ComponentProps<typeof Ionicons>) {
+  return <Ionicons {...props} aria-hidden accessible={false}
+    accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />;
 }
 
 export function IconBadge({
@@ -176,12 +191,13 @@ export function IconBadge({
       className={`shrink-0 items-center justify-center rounded-xl ${background}`}
       style={{ width: size, height: size }}
     >
-      <Ionicons name={name} size={Math.round(size * 0.48)} color={color} />
+      <DecorativeIcon name={name} size={Math.round(size * 0.48)} color={color} />
     </View>
   );
 }
 
 export function IconButton({
+  ref,
   name,
   label,
   onPress,
@@ -189,6 +205,7 @@ export function IconButton({
   disabled = false,
   className = '',
 }: {
+  ref?: Ref<View>;
   name: IconName;
   label: string;
   onPress: () => void;
@@ -213,6 +230,7 @@ export function IconButton({
 
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
@@ -222,75 +240,8 @@ export function IconButton({
         disabled ? 'opacity-40' : ''
       } ${className}`}
     >
-      <Ionicons name={name} size={18} color={color} />
+      <DecorativeIcon name={name} size={18} color={color} />
     </Pressable>
-  );
-}
-
-/**
- * Small entrance transition used to establish hierarchy, not decorate every
- * row. It follows the platform's Reduce Motion setting and leaves layout
- * untouched while animating.
- */
-export function Reveal({
-  children,
-  delay = 0,
-  distance = 8,
-  className = '',
-}: {
-  children: ReactNode;
-  delay?: number;
-  distance?: number;
-  className?: string;
-}) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(distance)).current;
-  const animation = useRef<Animated.CompositeAnimation | null>(null);
-
-  useEffect(() => {
-    let live = true;
-
-    void AccessibilityInfo.isReduceMotionEnabled().then((reduceMotion) => {
-      if (!live) return;
-
-      if (reduceMotion) {
-        opacity.setValue(1);
-        translateY.setValue(0);
-        return;
-      }
-
-      animation.current = Animated.parallel([
-        Animated.timing(opacity, {
-          toValue: 1,
-          duration: 220,
-          delay,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(translateY, {
-          toValue: 0,
-          duration: 260,
-          delay,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ]);
-      animation.current.start();
-    });
-
-    return () => {
-      live = false;
-      animation.current?.stop();
-    };
-  }, [delay, distance, opacity, translateY]);
-
-  return (
-    <AnimatedView
-      className={className}
-      style={{ opacity, transform: [{ translateY }] }}
-    >
-      {children}
-    </AnimatedView>
   );
 }
 
@@ -301,42 +252,21 @@ export function Skeleton({
   className?: string;
   rounded?: 'full' | 'xl' | '2xl';
 }) {
-  const pulse = useRef(new Animated.Value(0.45)).current;
-  const animation = useRef<Animated.CompositeAnimation | null>(null);
-
+  const motion = useMotionAllowed();
+  const [pulse] = useState(() => new Animated.Value(0.62));
   useEffect(() => {
-    let live = true;
-
-    void AccessibilityInfo.isReduceMotionEnabled().then((reduceMotion) => {
-      if (!live || reduceMotion) {
-        pulse.setValue(0.62);
-        return;
-      }
-
-      animation.current = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulse, {
-            toValue: 0.82,
-            duration: 760,
-            easing: Easing.inOut(Easing.cubic),
-            useNativeDriver: Platform.OS !== 'web',
-          }),
-          Animated.timing(pulse, {
-            toValue: 0.42,
-            duration: 760,
-            easing: Easing.inOut(Easing.cubic),
-            useNativeDriver: Platform.OS !== 'web',
-          }),
-        ]),
-      );
-      animation.current.start();
+    if (!motion) {
+      pulse.setValue(0.62);
+      return;
+    }
+    const timing = (toValue: number) => Animated.timing(pulse, {
+      toValue, duration: 800, easing: Easing.inOut(Easing.cubic),
+      useNativeDriver: Platform.OS !== 'web', isInteraction: false,
     });
-
-    return () => {
-      live = false;
-      animation.current?.stop();
-    };
-  }, [pulse]);
+    const animation = Animated.loop(Animated.sequence([timing(0.84), timing(0.42)]));
+    animation.start();
+    return () => animation.stop();
+  }, [motion, pulse]);
 
   const radius = {
     full: 'rounded-full',
@@ -345,7 +275,8 @@ export function Skeleton({
   }[rounded];
 
   return (
-    <Animated.View
+    <AnimatedView
+      aria-hidden
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       className={`bg-ink-200 dark:bg-ink-800 ${radius} ${className}`}
@@ -385,7 +316,7 @@ export function Money({
   hideCents = false,
   className = '',
 }: {
-  cents: Cents;
+  cents: Cents | null;
   currency?: string;
   size?: 'sm' | 'base' | 'lg' | 'xl';
   colorize?: 'none' | 'income-only' | 'both';
@@ -399,6 +330,10 @@ export function Money({
     xl: 'text-4xl',
   } as const;
 
+  if (cents === null || !Number.isSafeInteger(cents)) {
+    return <Text className="min-w-0 max-w-full shrink text-sm text-ink-600 dark:text-ink-300" accessibilityLabel="Amount outside the supported range">Out of range</Text>;
+  }
+
   let tone = 'text-ink-900 dark:text-ink-50';
 
   if (colorize === 'income-only' && cents > 0) {
@@ -410,15 +345,13 @@ export function Money({
         : 'text-negative dark:text-red-400';
   }
 
+  const amount = formatMoney(cents, { currency });
   return (
     <Text
-      accessibilityLabel={formatMoney(cents, { currency, hideCents })}
-      adjustsFontSizeToFit
-      minimumFontScale={0.72}
-      numberOfLines={1}
-      className={`${sizes[size]} font-semibold tabular-nums ${tone} ${className}`}
+      accessibilityLabel={amount}
+      className={`min-w-0 max-w-full shrink font-semibold tabular-nums web:[overflow-wrap:anywhere] ${sizes[size]} ${tone} ${className}`}
     >
-      {formatMoney(cents, { currency, hideCents })}
+      {hideCents ? formatMoney(cents, { currency, hideCents }) : amount}
     </Text>
   );
 }
@@ -430,25 +363,29 @@ export function Button({
   disabled = false,
   loading = false,
   className = '',
+  ref,
 }: {
   label: string;
   onPress: () => void;
+  ref?: Ref<View>;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   disabled?: boolean;
   loading?: boolean;
   className?: string;
 }) {
+  const { colors } = useTheme();
+  const progressColor = variant === 'secondary' ? colors.text : variant === 'ghost' ? colors.accent : '#fff';
   const surface = {
     primary:
       'bg-mint-600 hover:bg-mint-700 active:bg-mint-800 shadow-sm shadow-mint-950/15',
     secondary:
-      'bg-white dark:bg-ink-800 border border-ink-300 dark:border-ink-700 hover:bg-ink-50 dark:hover:bg-ink-700 active:bg-ink-100',
+      'bg-white dark:bg-ink-800 border border-ink-300 dark:border-ink-700 hover:bg-ink-50 dark:hover:bg-ink-700 active:bg-ink-100 dark:active:bg-ink-600',
     danger: 'bg-negative hover:opacity-90 active:opacity-80',
     ghost:
       'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700',
   }[variant];
 
-  const label_ = {
+  const labelStyle = {
     primary: 'text-white',
     secondary: 'text-ink-900 dark:text-ink-50',
     danger: 'text-white',
@@ -459,21 +396,27 @@ export function Button({
 
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: isInactive, busy: loading }}
       aria-busy={loading}
       disabled={isInactive}
       onPress={onPress}
-      className={`h-12 rounded-xl items-center justify-center flex-row px-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-ink-950 ${surface} ${
-        isInactive ? 'opacity-50' : ''
+      className={`min-h-12 min-w-11 max-w-full rounded-2xl items-center justify-center flex-row px-5 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-ink-950 ${surface} ${
+        disabled && !loading ? 'opacity-50' : ''
       } ${className}`}
     >
+      {/* Keep the label in layout so adjacent actions stay put during a request. */}
+      <Text className={`min-w-0 shrink text-center text-base font-semibold web:[overflow-wrap:anywhere] ${labelStyle} ${loading ? 'opacity-0' : ''}`}>
+        {label}
+      </Text>
       {loading ? (
-        <ActivityIndicator color={variant === 'secondary' ? '#54606E' : '#fff'} />
-      ) : (
-        <Text className={`text-base font-semibold ${label_}`}>{label}</Text>
-      )}
+        <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+          className="absolute inset-0 items-center justify-center">
+          <ActivityIndicator color={progressColor} />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -481,9 +424,36 @@ export function Button({
 export function Field({
   label,
   error,
+  description,
+  accessory,
+  submitBehavior,
   className = '',
   ...props
-}: TextInputProps & { label?: string; error?: string; className?: string }) {
+}: TextInputProps & {
+  ref?: Ref<TextInput> | undefined;
+  label?: string;
+  error?: string;
+  description?: string;
+  accessory?: ReactNode;
+  className?: string;
+}) {
+  const messageId = useId();
+  const message = error || description;
+  const { colors } = useTheme();
+  const input = (
+    <TextInput
+      accessibilityLabel={label || props.placeholder}
+      accessibilityHint={message}
+      placeholderTextColor={colors.textMuted}
+      {...(Platform.OS === 'web' && message ? { 'aria-describedby': messageId } : {})}
+      {...(Platform.OS === 'web' && error ? { 'aria-invalid': true } : {})}
+      className={`min-h-12 px-4 py-2.5 rounded-xl bg-white dark:bg-ink-900 border text-base text-ink-900 dark:text-ink-50 focus:border-mint-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500/30 ${
+        error ? 'border-negative' : 'border-ink-300 dark:border-ink-700'
+      }`}
+      {...props}
+      {...formSubmitProps(Platform.OS, submitBehavior)}
+    />
+  );
   return (
     <View className={className}>
       {label ? (
@@ -492,16 +462,18 @@ export function Field({
         </Text>
       ) : null}
 
-      <TextInput
-        placeholderTextColor="#A4ADB8"
-        className={`h-12 px-4 rounded-xl bg-white dark:bg-ink-900 border text-base text-ink-900 dark:text-ink-50 focus:border-mint-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500/30 ${
-          error ? 'border-negative' : 'border-ink-300 dark:border-ink-700'
-        }`}
-        {...props}
-      />
+      {accessory ? (
+        <View className="flex-row items-center gap-2">
+          <View className="min-w-0 flex-1">{input}</View>
+          {accessory}
+        </View>
+      ) : input}
 
-      {error ? (
-        <Text className="text-sm text-negative mt-1.5">{error}</Text>
+      {message ? (
+        <Text nativeID={messageId} {...(error ? { accessibilityRole: 'alert', accessibilityLiveRegion: 'polite' } as const : {})}
+          className={`mt-1.5 text-sm leading-5 ${error ? 'text-negative dark:text-red-300' : 'text-ink-600 dark:text-ink-300'}`}>
+          {message}
+        </Text>
       ) : null}
     </View>
   );
@@ -513,21 +485,25 @@ export function EmptyState({
   message,
   action,
 }: {
-  icon: string;
+  icon: IconName;
   title: string;
   message: string;
   action?: ReactNode;
 }) {
+  const { colors } = useTheme();
   return (
-    <View className="items-center justify-center py-16 px-8">
-      <Text className="text-5xl mb-4">{icon}</Text>
-      <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50 text-center">
+    <View className="w-full max-w-[500px] items-center justify-center self-center px-5 py-9 sm:px-8 sm:py-12">
+      <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-mint-50 dark:bg-mint-950">
+        <Ionicons name={icon} size={26} color={colors.accent} />
+      </View>
+      <Text accessibilityRole="header" className="text-center text-xl font-semibold leading-7 tracking-tight text-ink-900 dark:text-ink-50">
         {title}
       </Text>
-      <Text className="text-base text-ink-500 dark:text-ink-400 text-center mt-1.5">
+      <Text className="mt-2 max-w-sm text-center text-sm leading-5 text-ink-600 dark:text-ink-300">
         {message}
       </Text>
-      {action ? <View className="mt-6">{action}</View> : null}
+      {action ? <View className="mt-5 max-w-full">{action}</View> : null}
     </View>
   );
 }
@@ -554,9 +530,9 @@ export function ErrorNotice({
 }) {
   return (
     <View className="m-4 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900">
-      <Text className="text-sm text-red-700 dark:text-red-300">{message}</Text>
+      <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{message}</Text>
       {onRetry ? (
-        <Pressable onPress={onRetry} className="mt-3 self-start">
+        <Pressable accessibilityRole="button" onPress={onRetry} className="mt-1 min-h-11 justify-center self-start rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 dark:focus-visible:ring-red-300">
           <Text className="text-sm font-semibold text-red-700 dark:text-red-300">
             Try again
           </Text>
@@ -572,7 +548,7 @@ export function Row({
   className = '',
 }: {
   children: ReactNode;
-  onPress?: () => void;
+  onPress?: (event: GestureResponderEvent) => void;
   className?: string;
 }) {
   const content = (
@@ -606,13 +582,19 @@ export function Divider() {
  */
 export function ModalHeader({
   title,
+  titleRef,
+  headingLevel = 1,
   subtitle,
   onClose,
+  closeDisabled,
   action,
 }: {
   title: string;
+  titleRef?: Ref<Text>;
+  headingLevel?: 1 | 2 | 3;
   subtitle?: string;
   onClose: () => void;
+  closeDisabled?: boolean | undefined;
   action?: { label: string; onPress: () => void; disabled?: boolean };
 }) {
   const { colors } = useTheme();
@@ -621,26 +603,28 @@ export function ModalHeader({
     <View className="min-h-16 shrink-0 flex-row items-center gap-3 border-b border-ink-200/90 bg-white/95 px-4 py-2.5 dark:border-ink-800 dark:bg-ink-900/95">
       <Pressable
         onPress={onClose}
+        disabled={closeDisabled}
+        accessibilityState={{ disabled: closeDisabled }}
         accessibilityRole="button"
         accessibilityLabel={`Close ${title}`}
-        hitSlop={6}
-        className="h-10 w-10 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700"
+        className={`h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${closeDisabled ? "opacity-50" : ""}`}
       >
-        <Ionicons name="close" size={21} color={colors.textMuted} />
+        <DecorativeIcon name="close" size={21} color={colors.textMuted} />
       </Pressable>
 
       <View className="min-w-0 flex-1">
         <Text
+          ref={titleRef}
+          tabIndex={titleRef ? -1 : undefined}
           accessibilityRole="header"
-          numberOfLines={1}
-          className="text-base font-semibold text-ink-900 dark:text-ink-50"
+          aria-level={headingLevel}
+          className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]"
         >
           {title}
         </Text>
         {subtitle ? (
           <Text
-            numberOfLines={1}
-            className="mt-0.5 text-xs text-ink-500 dark:text-ink-400"
+            className="mt-0.5 text-xs text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]"
           >
             {subtitle}
           </Text>
@@ -652,16 +636,18 @@ export function ModalHeader({
           onPress={action.onPress}
           disabled={action.disabled}
           accessibilityRole="button"
-          className={`min-h-10 items-center justify-center rounded-xl px-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+          accessibilityLabel={action.label}
+          accessibilityState={{ disabled: action.disabled }}
+          className={`min-h-11 min-w-11 max-w-[40%] shrink-0 items-center justify-center rounded-xl px-2.5 py-2 sm:px-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
             action.disabled
               ? 'bg-ink-100 dark:bg-ink-800'
               : 'bg-mint-600 shadow-sm shadow-mint-950/15 hover:bg-mint-700 active:bg-mint-800'
           }`}
         >
           <Text
-            className={`text-sm font-semibold ${
+            className={`min-w-0 text-center text-sm font-semibold web:[overflow-wrap:anywhere] ${
               action.disabled
-                ? 'text-ink-400 dark:text-ink-500'
+                ? 'text-ink-500 dark:text-ink-400'
                 : 'text-white'
             }`}
           >
@@ -675,19 +661,23 @@ export function ModalHeader({
 
 /** Horizontal single-choice control, used for type pickers and date ranges. */
 export function SegmentedControl<T extends string>({
+  selectedRef,
   options,
   value,
   onChange,
+  disabled = false,
   className = '',
 }: {
+  selectedRef?: Ref<View>;
   options: Array<{ value: T; label: string }>;
+  disabled?: boolean;
   value: T;
   onChange: (value: T) => void;
   className?: string;
 }) {
   return (
     <View
-      className={`flex-row bg-ink-100 dark:bg-ink-800 rounded-xl p-1 ${className}`}
+      className={`flex-row flex-wrap bg-ink-100 dark:bg-ink-800 rounded-xl p-1 ${className}`}
     >
       {options.map((option) => {
         const selected = option.value === value;
@@ -695,17 +685,21 @@ export function SegmentedControl<T extends string>({
         return (
           <Pressable
             key={option.value}
+            ref={selected ? selectedRef : undefined}
             onPress={() => onChange(option.value)}
+            disabled={disabled}
             accessibilityRole="button"
-            accessibilityState={{ selected }}
-            className={`flex-1 py-2 rounded-lg items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+            accessibilityLabel={option.label}
+            accessibilityState={{ selected, disabled }}
+            aria-pressed={selected}
+            className={`flex-1 min-h-11 min-w-11 justify-center rounded-lg items-center px-1.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300 ${
               selected
                 ? 'bg-white shadow-sm dark:bg-ink-700'
                 : 'hover:bg-white/60 dark:hover:bg-ink-700/60'
             }`}
           >
             <Text
-              className={`text-sm font-medium ${
+              className={`min-w-0 max-w-full text-center text-sm font-medium web:[overflow-wrap:anywhere] ${
                 selected
                   ? 'text-ink-900 dark:text-ink-50'
                   : 'text-ink-500 dark:text-ink-400'

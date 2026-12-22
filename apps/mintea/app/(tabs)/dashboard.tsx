@@ -1,654 +1,460 @@
-import { useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
-import { useRouter, type Href } from 'expo-router';
+import { transactionCategoryLabel } from '../../components/transactionPresentation';
+import { useReportingDate } from '../../lib/useReportingDate';
+import { CombinedBalanceLink } from '../../components/overview/TrendControls';
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
+import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
-  useInfiniteQuery,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
-import {
-  accountsQuery,
-  accountsWithInstitutionsQuery,
-  buildFinancialChartSeries,
-  categoriesQuery,
-  chartGranularityForPreset,
-  earliestFinancialActivityQuery,
-  financialChartChange,
-  financialChartQuery,
-  financialMetricHeadline,
-  FINANCIAL_METRIC_DEFINITIONS,
-  FINANCIAL_METRICS,
-  formatMoney,
-  hydrateTransactions,
-  merchantsQuery,
-  profileQuery,
-  resolveRange,
-  summarizeNetWorth,
-  syncPlaidItem,
-  toIsoDateInTimeZone,
-  transactionsQuery,
-  RANGE_PRESETS,
-  type FinancialMetric,
-  type RangePreset,
+  accountsQuery, ACTIVITY_SETUP_HELP, BUDGET_CURRENCY, breakdownByCategory, budgetMonthCapQuery,
+  budgetIrregularTargetsQuery, budgetPlansQuery, monthlyBudget,
+  buildGroupTypeByCategoryId, categoriesQuery, estimateSavingsGoal, fetchEarliestFinancialActivityDate,
+  fetchFinancialChartSeries, fetchReportPeriod, formatFullDate, formatMoney, formatMonthLabel,
+  fromIsoDate, hydrateTransactions,
+  isBudgetCategory, isManualAccountCurrency, manualActivityAccounts, profileQuery, queryKeys, reportCurrencyCode,
+  resolveRange, savingsGoalForProjection, summarizeNetWorth, summarizePeriod,
+  transactionsQuery, type AccountRow, type ProfileRow, type RangePreset,
 } from '@mintea/core';
 
-import { useClient } from '../../lib/auth';
-import { useBreakpoint } from '../../lib/breakpoints';
+import { useAuth, useClient } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
+import { useRouteModal } from '../../lib/routeModal';
 import {
-  Card,
-  Divider,
-  EmptyState,
-  Money,
-  PageHeader,
-  Reveal,
-  Skeleton,
-} from '../../components/ui';
-import { MinteaMark } from '../../components/BrandMark';
-import {
-  FinancialChart,
-  type FinancialChartType,
-} from '../../components/FinancialChart';
-import { TransactionRow } from '../../components/TransactionRow';
-import { PlaidConnectOptions } from '../../components/PlaidConnectOptions';
+  accountCurrencies, activeCurrency, overviewAccountsMatch, overviewPageMatches, overviewState, unavailableRead,
+} from '../../lib/overview';
+import { useRecurringBills } from '../../lib/recurringBills';
+import { usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
+import { Button, Card, ErrorNotice, IconButton, Screen, Skeleton } from '../../components/ui';
+import { initialGoalLocation } from '../../components/planning/planNavigation';
+import { overviewCardsForActivity, overviewRowLayout, overviewRows, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
+import { useOverviewLayout } from '../../components/overview/OverviewLayoutEditor';
+import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyProvider';
+import { PrivateOverview } from '../../components/overview/PrivateOverview';
+import { useInlineFocus } from '../../lib/useInlineFocus';
+import { OverviewActions } from '../../components/overview/OverviewActions';
+import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../../components/overview/overviewReadScope';
+import { BalanceChanges } from '../../components/overview/BalanceChanges';
+import { AccountBalances, TopSpending } from '../../components/overview/OverviewDetails';
+import { DEFAULT_TREND_DISPLAY, TrendPanel } from '../../components/overview/TrendPanel';
+import { BudgetSnapshot, CashSnapshot } from '../../components/overview/MonthlyCards';
+import { Activity, ComingUp } from '../../components/overview/Activity';
+import { RefreshFeedback, useAccountRefresh } from '../../components/AccountRefresh';
+import { PlaidConnectionFeedback } from '../../components/PlaidConnectOptions';
+import { OverviewWelcome } from '../../components/overview/OverviewWelcome';
 
-type IconName = React.ComponentProps<typeof Ionicons>['name'];
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
-function SummaryCard({
-  label,
-  cents,
-  icon,
-  compact,
-}: {
-  label: string;
-  cents: number;
-  icon: IconName;
-  compact: boolean;
-}) {
-  const { colors } = useTheme();
-
+function BusyPanel() {
   return (
-    <Card className="min-w-0 flex-1 p-4">
-      <View className="mb-3 h-9 w-9 items-center justify-center rounded-xl bg-mint-50 dark:bg-mint-950">
-        <Ionicons name={icon} size={18} color={colors.accent} />
-      </View>
-      <Text className="text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
-        {label}
-      </Text>
-      <Money
-        cents={cents}
-        size="lg"
-        hideCents={compact}
-        className="mt-1"
-      />
-    </Card>
+    <View className="gap-3 p-5">
+      <Skeleton className="h-4 w-32" />
+      <Skeleton className="h-8 w-44 max-w-full" />
+      <Skeleton className="h-3 w-full" />
+      <Skeleton className="h-3 w-4/5" />
+    </View>
   );
 }
 
-function ActionCard({
-  title,
-  description,
-  icon,
-  onPress,
-  accent = false,
-}: {
-  title: string;
-  description: string;
-  icon: IconName;
-  onPress: () => void;
-  accent?: boolean;
-}) {
-  const { colors } = useTheme();
-
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      className="rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
-    >
-      <Card
-        className={`flex-row items-center gap-3 px-4 py-3.5 ${
-          accent
-            ? 'border-mint-300 bg-mint-50 dark:border-mint-800 dark:bg-mint-950'
-            : ''
-        }`}
-      >
-        <View
-          className={`h-10 w-10 items-center justify-center rounded-xl ${
-            accent
-              ? 'bg-white dark:bg-mint-900'
-              : 'bg-ink-100 dark:bg-ink-800'
-          }`}
-        >
-          <Ionicons name={icon} size={20} color={colors.accent} />
-        </View>
-        <View className="min-w-0 flex-1">
-          <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-            {title}
-          </Text>
-          <Text
-            numberOfLines={2}
-            className="mt-0.5 text-sm leading-5 text-ink-500 dark:text-ink-400"
-          >
-            {description}
-          </Text>
-        </View>
-        <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
-      </Card>
-    </Pressable>
-  );
-}
-
-function DashboardSkeleton({ large }: { large: boolean }) {
-  return (
-    <ScrollView
-      className="flex-1 bg-ink-50 dark:bg-ink-950"
-      contentContainerClassName="pb-16"
-    >
-      <View className="w-full max-w-6xl self-center">
-        <View className="px-4 pt-8 pb-5">
-          <Skeleton className="h-3 w-36" rounded="full" />
-          <Skeleton className="mt-3 h-9 w-52" />
-          <Skeleton className="mt-3 h-4 w-72 max-w-full" rounded="full" />
-        </View>
-        <View className={large ? 'flex-row gap-4 px-4' : ''}>
-          <Card className={`${large ? 'flex-[1.7]' : 'mx-4'} overflow-hidden p-4`}>
-            <Skeleton className="h-4 w-32" rounded="full" />
-            <Skeleton className="mt-5 h-10 w-64 max-w-full" />
-            <Skeleton className="mt-8 h-48 w-full" rounded="2xl" />
-            <Skeleton className="mt-5 h-9 w-full" />
-          </Card>
-          <View
-            className={`${large ? 'flex-1' : 'mt-4 px-4'} flex-row flex-wrap gap-3`}
-          >
-            <Skeleton className="h-32 min-w-[140px] flex-1" rounded="2xl" />
-            <Skeleton className="h-32 min-w-[140px] flex-1" rounded="2xl" />
-            <Skeleton className="h-20 w-full" rounded="2xl" />
-            <Skeleton className="h-20 w-full" rounded="2xl" />
-          </View>
-        </View>
-      </View>
-    </ScrollView>
-  );
-}
-
-/**
- * The authenticated overview has its own public URL so the marketing page can
- * remain available at `/`, even when a visitor already has a Mintea session.
- */
 export default function Dashboard() {
-  const client = useClient();
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const { colors } = useTheme();
-  const { isCompact, isLarge } = useBreakpoint();
-
-  const [preset, setPreset] = useState<RangePreset>('6M');
-  const [metric, setMetric] = useState<FinancialMetric>('netWorth');
-  const [chartType, setChartType] = useState<FinancialChartType>('line');
-  const [refreshing, setRefreshing] = useState(false);
-
-  const accounts = useQuery(accountsWithInstitutionsQuery(client));
-  const earliest = useQuery(earliestFinancialActivityQuery(client));
-  const profile = useQuery(profileQuery(client));
-  const reportingToday = toIsoDateInTimeZone(
-    new Date(),
-    profile.data?.timezone ?? 'UTC',
-  );
-
-  const range = useMemo(
-    () =>
-      resolveRange(preset, {
-        todayIso: reportingToday,
-        ...(earliest.data ? { earliest: earliest.data } : {}),
-      }),
-    [preset, earliest.data, reportingToday],
-  );
-
-  const financialHistory = useQuery(financialChartQuery(client, range));
-
-  const recent = useInfiniteQuery(transactionsQuery(client, {}));
-  const categories = useQuery(categoriesQuery(client));
-  const merchants = useQuery(merchantsQuery(client));
-  const allAccounts = useQuery(accountsQuery(client));
-
-  const reviewQueue = useInfiniteQuery(
-    transactionsQuery(client, { needsReview: true }),
-  );
-
-  const transactions = useMemo(() => {
-    if (!recent.data || !categories.data || !merchants.data || !allAccounts.data) {
-      return [];
-    }
-
-    return hydrateTransactions(
-      recent.data.pages.flatMap((page) => page.transactions).slice(0, 6),
-      {
-        categories: categories.data,
-        merchants: merchants.data,
-        accounts: allAccounts.data,
-      },
-    );
-  }, [recent.data, categories.data, merchants.data, allAccounts.data]);
-
-  const granularity = chartGranularityForPreset(preset);
-  const chartSeries = useMemo(
-    () =>
-      buildFinancialChartSeries(
-        financialHistory.data ?? [],
-        metric,
-        granularity,
-      ),
-    [financialHistory.data, granularity, metric],
-  );
-
-  const refresh = async () => {
-    setRefreshing(true);
-    try {
-      await syncPlaidItem(client);
-      await queryClient.invalidateQueries();
-    } catch {
-      // The accounts tab surfaces sync errors; pull-to-refresh stays quiet.
-    } finally {
-      setRefreshing(false);
-    }
+  const { client, queryViewer } = useAuth();
+  const addAction = useRef<View>(null);
+  const accounts = useQuery({ ...accountsQuery(client), refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
+  const profile = useQuery({ ...profileQuery(client), refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
+  const unavailable = unavailableRead(accounts) || unavailableRead(profile);
+  const state = overviewState({ pending: accounts.isPending, unavailable, count: accounts.data?.length });
+  const changed = profile.data && accounts.data && !overviewAccountsMatch(queryViewer, profile.data, accounts.data);
+  const retry = () => {
+    void accounts.refetch();
+    void profile.refetch();
   };
-
-  if (accounts.isPending || profile.isPending) {
-    return <DashboardSkeleton large={isLarge} />;
-  }
-
-  const summary = summarizeNetWorth(accounts.data ?? []);
-  const metricDefinition = FINANCIAL_METRIC_DEFINITIONS[metric];
-  const headlineCents = financialMetricHeadline(chartSeries, metric);
-  const change = financialChartChange(chartSeries);
-  const favorableChange =
-    metric === 'liabilities'
-      ? change.changeCents <= 0
-      : change.changeCents >= 0;
-  const needsReview = reviewQueue.data?.pages[0]?.transactions.length ?? 0;
-
-  if ((accounts.data?.length ?? 0) === 0) {
+  if (changed || state === 'failed' || (unavailableRead(profile) && !profile.data)) {
     return (
-      <ScrollView className="flex-1 bg-ink-50 dark:bg-ink-950">
-        <View className="w-full max-w-5xl self-center">
-          <PageHeader
-            eyebrow="Welcome"
-            title="Let's see the whole picture"
-            subtitle="Connect an institution or add an account manually to build your financial overview."
-            action={<MinteaMark size={40} />}
-          />
-          <EmptyState
-            icon="✦"
-            title="Your dashboard is ready"
-            message="Balances, trends, reports, and recent activity will appear here as soon as an account is connected."
-            action={
-              <View className="w-72 gap-3">
-                <Pressable
-                  onPress={() => router.push('/budget' as Href)}
-                  accessibilityRole="button"
-                  className="rounded-2xl border border-mint-200 bg-mint-50 p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-mint-900 dark:bg-mint-950"
-                >
-                  <View className="flex-row items-center gap-3">
-                    <View className="h-10 w-10 items-center justify-center rounded-xl bg-white dark:bg-mint-900">
-                      <Ionicons name="wallet-outline" size={20} color={colors.accent} />
-                    </View>
-                    <View className="min-w-0 flex-1">
-                      <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                        Monthly budget
-                      </Text>
-                      <Text className="mt-0.5 text-sm leading-5 text-ink-600 dark:text-ink-300">
-                        Set category limits and start planning today.
-                      </Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
-                  </View>
-                </Pressable>
-                <PlaidConnectOptions />
-                <Pressable
-                  onPress={() => router.push('/account/new')}
-                  accessibilityRole="button"
-                  className="py-2"
-                >
-                  <Text className="text-center text-sm font-semibold text-mint-600 dark:text-mint-400">
-                    Add manually
-                  </Text>
-                </Pressable>
-              </View>
-            }
-          />
+      <Screen scroll>
+        <View className="mx-4 mt-12">
+          <Text accessibilityRole="header" className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Overview</Text>
         </View>
-      </ScrollView>
+        <ErrorNotice message={changed ? 'Your account access changed. Refresh to check it again.'
+          : accounts.isPaused || profile.isPaused ? 'Reconnect to load your overview.'
+            : accounts.isError ? 'Your accounts couldn’t load.' : 'Your profile couldn’t load.'} onRetry={retry} />
+      </Screen>
     );
   }
+  if (state === 'loading' || !accounts.data || !profile.data) {
+    return (
+      <Screen scroll maxWidth="6xl">
+        <View className="mx-4 mt-8 gap-5">
+          <Skeleton className="h-10 w-52" />
+          <Card><BusyPanel /><Skeleton className="m-5 h-48" /></Card>
+          <Card><BusyPanel /></Card>
+        </View>
+      </Screen>
+    );
+  }
+  if (state === 'welcome') return <OverviewWelcome householdId={profile.data.household_id} overviewAction={addAction} />;
+  return <Overview key={`${profile.data.id}.${profile.data.household_id}`}
+    verified={!unavailable && !accounts.isFetching && !profile.isFetching}
+    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} />;
+}
 
-  return (
-    <ScrollView
-      className="flex-1 bg-ink-50 dark:bg-ink-950"
-      contentContainerClassName="pb-16"
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={refresh}
-          tintColor={colors.accent}
-        />
-      }
-    >
-      <View className="w-full max-w-6xl self-center">
-        <PageHeader
-          eyebrow="Financial overview"
-          title="Dashboard"
-          subtitle="Your balances, trends, and the next things worth reviewing."
-          action={<MinteaMark size={40} />}
-        />
+function Overview({ accounts, profile, unavailable, retry, addAction, verified }: {
+  accounts: AccountRow[]; profile: ProfileRow; unavailable: boolean; retry: () => void; verified: boolean;
+  addAction: RefObject<View | null>;
+}) {
+  const router = useRouter();
+  const open = useRouteModal();
+  const importTrigger = useRef<View>(null);
+  const activityHeading = useRef<Text>(null);
+  const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const [contentWidth, setContentWidth] = useState(0);
+  const layoutWidth = contentWidth / Math.max(1, fontScale);
+  const headerWidth = (contentWidth || width - 32) / Math.max(1, fontScale);
+  const prefs = useOverviewLayout(profile.id);
+  const privacy = useOverviewPrivacy(profile.id);
+  const privacyFocus = useInlineFocus();
+  const details = privacy.ready && !privacy.hidden;
+  const reveal = () => {
+    privacyFocus.request('privacy');
+    void privacy.setHidden(false);
+  };
+  const client = useClient();
+  const sync = useAccountRefresh(accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id));
+  const { refreshing, refresh } = sync;
+  const [chosen, choose] = useState<string | null>(null);
+  const [preset, setPreset] = useState<RangePreset>('6M');
+  const [trendDisplay, setTrendDisplay] = useState(DEFAULT_TREND_DISPLAY);
+  const currencies = accountCurrencies(accounts);
+  const currency = activeCurrency(currencies, chosen, profile.currency);
+  const visible = visibleOverviewCards(prefs.layout, currency === BUDGET_CURRENCY);
+  const chartVisible = details && visible.includes('trend');
+  const budgetVisible = visible.includes('budget');
+  const activityVisible = details && visible.includes('activity');
+  const monthlyVisible = details ? visible.some(usesMonthlyActivity) : budgetVisible || visible.includes('cash');
+  const currencyAccounts = accounts.filter((account) => reportCurrencyCode(account.currency) === currency);
+  const summary = currencyAccounts.some((account) => account.include_in_net_worth) ? summarizeNetWorth(currencyAccounts) : null;
+  const manual = currencyAccounts.find((account) => account.owner_user_id === profile.id && account.is_manual &&
+    !account.plaid_item_id && !account.is_hidden && account.include_in_net_worth && account.type !== 'real_estate' &&
+    Number.isSafeInteger(account.current_balance_cents) && isManualAccountCurrency(account.currency) &&
+    (trendDisplay.metric === 'cash' ? account.is_asset && account.type === 'depository'
+      : trendDisplay.metric === 'assets' ? account.is_asset
+      : trendDisplay.metric === 'liabilities' ? !account.is_asset : trendDisplay.metric === 'netWorth'));
+  const today = useReportingDate(profile.timezone);
+  const month = today.slice(0, 7) + '-01';
+  const monthName = new Intl.DateTimeFormat('en-US', { month: 'long' }).format(fromIsoDate(today));
+  const household = profile.household_id;
+  const historyScope = useMemo(() => overviewHistoryScope(profile.id, household, accounts), [accounts, household, profile.id]);
+  const earliest = useQuery({ queryKey: [...queryKeys.earliestFinancialActivity, currency, 'overview', historyScope],
+    queryFn: () => fetchEarliestFinancialActivityDate(client, currency),
+    enabled: chartVisible && !unavailable && preset === 'ALL', refetchOnReconnect: 'always', refetchOnWindowFocus: 'always' });
+  const range = resolveRange(preset, { todayIso: today, ...(earliest.data && earliest.data <= today ? { earliest: earliest.data } : {}) });
+  const chart = useQuery({ queryKey: [...queryKeys.financialChart(range, currency), 'overview', historyScope],
+    queryFn: () => fetchFinancialChartSeries(client, range, currency),
+    enabled: chartVisible && !unavailable && (preset !== 'ALL' || earliest.isSuccess),
+    refetchOnReconnect: 'always', refetchOnWindowFocus: 'always' });
+  const monthlyAccounts = useMemo(() => new Set(accounts.filter((account) => account.household_id === household &&
+    !account.deleted_at && !account.merged_into_account_id && (account.visibility === 'family' || account.owner_user_id === profile.id))
+    .map(({ id }) => id)), [accounts, household, profile.id]);
+  const monthlyAccountKey = useMemo(() => [...monthlyAccounts].sort().join(','), [monthlyAccounts]);
+  const period = useQuery({
+    queryKey: ['reports', 'overview', profile.id, household, monthlyAccountKey, currency, month, today],
+    queryFn: ({ signal }) => fetchReportPeriod(client, { start: month, end: today }, false, { householdId: household, accountIds: monthlyAccounts, currency, signal }),
+    enabled: monthlyVisible && !unavailable,
+    refetchOnReconnect: 'always',
+    refetchOnWindowFocus: 'always',
+  });
+  const plans = useQuery({ ...budgetPlansQuery(client, month, household), enabled: budgetVisible && !!household });
+  const monthCap = useQuery({ ...budgetMonthCapQuery(client, household, month), enabled: budgetVisible && !!household });
+  const targets = useQuery({ ...budgetIrregularTargetsQuery(client, household), enabled: budgetVisible && !!household });
+  const recurring = useRecurringBills();
+  const workspace = usePlanningWorkspace();
+  const goalLocation = initialGoalLocation({
+    syncLoading: workspace.sync.loading,
+    syncAvailable: workspace.sync.available && !workspace.sync.loadError,
+    syncedCount: workspace.sync.goals.length,
+    hasLocalPlan: workspace.localGoals.length > 0 || Boolean(workspace.data?.scenario),
+  });
+  const syncedGoal = goalLocation === 'synced' ? workspace.sync.goals[0] : undefined;
+  const goal = unavailable ? undefined : goalLocation === 'local' ? workspace.localGoals[0] : syncedGoal;
+  const goalPending = workspace.isPending || goalLocation === null;
+  const goalError = unavailable || workspace.error || (!goal && workspace.sync.loadError);
+  const projection = goal && !goalError ? savingsGoalForProjection(goal, syncedGoal?.funding) : null;
+  const estimate = projection ? estimateSavingsGoal(projection, today) : null;
+  const recent = useInfiniteQuery({ ...transactionsQuery(client, { includeRowReferences: true }), enabled: activityVisible });
+  const review = useInfiniteQuery({ ...transactionsQuery(client, { needsReview: true, includeRowReferences: true }), enabled: details });
+  const categories = useQuery({ ...categoriesQuery(client), enabled: activityVisible });
+  const reviewEntries = review.data?.pages[0]?.transactions;
+  const reviewChanged = reviewEntries && !overviewPageMatches(household, monthlyAccounts, reviewEntries, true);
+  const reviewFailed = reviewChanged || unavailableRead(review);
+  const reviewAction = overviewReviewAction({ verified: !unavailable && !reviewFailed, count: reviewEntries?.length,
+    hasMore: review.data?.pages[0]?.nextPage != null });
+  const page = recent.data?.pages[0];
+  const activityChanged = page && !overviewPageMatches(household, monthlyAccounts, page.transactions);
+  const rows = useMemo(() => {
+    if (!page || !categories.data || activityChanged) return [];
+    return hydrateTransactions(page.transactions.slice(0, 6), {
+      accounts, categories: categories.data, merchants: page.merchants,
+    }).map((entry) => ({
+      id: entry.id, name: entry.merchant?.name ?? entry.description, date: entry.date,
+      category: entry.transfer_pair_id ? 'Transfer' : entry.has_splits ? 'Split'
+        : transactionCategoryLabel(entry.category_id, entry.category?.name),
+      account: entry.account?.name, amountCents: entry.amount_cents,
+      currency: entry.currency, pending: entry.is_pending,
+    }));
+  }, [accounts, page, categories.data, activityChanged]);
 
-        <View className={isLarge ? 'flex-row items-start gap-4 px-4' : ''}>
-          <Reveal className={isLarge ? 'flex-[1.7]' : ''}>
-            <Card
-              className={`${isLarge ? '' : 'mx-4'} overflow-hidden pb-4`}
-              testID="dashboard-financial-trends"
-            >
-              <View className="h-1 bg-mint-500" />
-              <View className="flex-row items-center justify-between px-4 pt-4 pb-3">
-                <View className="min-w-0 flex-1 pr-3">
-                  <Text className="text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
-                    Financial trends
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    className="mt-0.5 text-xs text-ink-400 dark:text-ink-500"
-                  >
-                    Tap or drag across the chart for details
-                  </Text>
-                </View>
+  const monthly = useMemo(() => {
+    if (!period.data || period.data.truncated) return null;
+    const { transactions, categories: all, groups } = period.data;
+    const types = buildGroupTypeByCategoryId(all, groups);
+    const eligible = new Set(all.filter((c) => c.household_id === household && isBudgetCategory(c, types.get(c.id) ?? '')).map((c) => c.id));
+    const scoped = transactions.filter((row) => reportCurrencyCode(row.currency) === currency && row.household_id === household && monthlyAccounts.has(row.account_id));
+    const activity = breakdownByCategory(scoped, types);
+    const report = summarizePeriod(scoped, types);
+    const budget = currency === BUDGET_CURRENCY ? monthlyBudget({
+      month, eligible, capCents: monthCap.data?.cap_cents ?? null,
+      plans: plans.data ?? [], targets: targets.data ?? [], activity: activity.rows,
+    }) : null;
+    return { budget, report, spending: activity.rows };
+  }, [monthlyAccounts, household, currency, month, period.data, plans.data, monthCap.data, targets.data]);
 
-                <View
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel="Chart type"
-                  className="flex-row rounded-xl bg-ink-100 p-1 dark:bg-ink-800"
-                >
-                  {(['line', 'bar'] as const).map((option) => (
-                    <Pressable
-                      key={option}
-                      onPress={() => setChartType(option)}
-                      accessibilityRole="radio"
-                      accessibilityLabel={`${option} chart`}
-                      accessibilityState={{ checked: chartType === option }}
-                      aria-checked={chartType === option}
-                      className={`rounded-lg px-3 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                        chartType === option
-                          ? 'bg-white shadow-sm dark:bg-ink-700'
-                          : 'hover:bg-white/60 dark:hover:bg-ink-700/60'
-                      }`}
-                    >
-                      <Text
-                        className={`text-xs font-semibold ${
-                          chartType === option
-                            ? 'text-mint-700 dark:text-mint-300'
-                            : 'text-ink-500 dark:text-ink-400'
-                        }`}
-                      >
-                        {option === 'line' ? 'Line' : 'Bars'}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
+  const reviewQueue = () => router.navigate({ pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
+  const activity = () => router.navigate({ pathname: '/(tabs)/transactions', params: { fromOverview: '1' } });
+  const openAccounts = () => router.navigate({ pathname: '/(tabs)/accounts', params: { currency } });
+  const openCombined = () => router.navigate({ pathname: '/(tabs)/accounts', params: { currency: 'combined' } });
+  const reports = () => router.navigate({ pathname: '/(tabs)/reports', params: { currency, fromOverview: '1' } });
+  const cashFlowReport = () => router.navigate({ pathname: '/(tabs)/reports', params: { currency, reportStart: range.start, reportEnd: range.end } });
+  const budget = () => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
+  const entryAccounts = manualActivityAccounts(accounts, household, profile.id);
+  const setup = verified ? entryAccounts.setup : null;
+  const add = () => open(setup ? '/account/new' : '/transaction/new', addAction.current, () => addAction.current);
+  const activityFailed = unavailable || activityChanged || unavailableRead(recent) || unavailableRead(categories);
+  const bills = recurring.data?.upcoming ?? [];
+  const billAccessChanged = recurring.data && !recurring.data.truncated &&
+    !overviewBillScopeMatches(accounts, recurring.data.accounts, bills);
+  const periodError = unavailable || unavailableRead(period) || Boolean(period.data?.truncated);
+  const earliestFailed = preset === 'ALL' && unavailableRead(earliest);
+  const emptyActivity = overviewEmptyActivity({ page, accounts: entryAccounts.eligible, viewer: profile.id,
+    verified: verified && activityVisible && !activityFailed && recent.isSuccess && !recent.isFetching && categories.isSuccess });
+  const firstTransaction = !!emptyActivity?.firstManualCurrency && isManualAccountCurrency(emptyActivity.firstManualCurrency);
+  const compactCards: OverviewCard[] = [];
+  if (emptyActivity) compactCards.push('activity');
+  if (!periodError && monthly?.spending.every(({ amountCents }) => amountCents === 0)) compactCards.push('spending');
+  const periodFallback = unavailable || period.isPaused ? (
+    <Card><ErrorNotice message="Reconnect to check this month’s activity." onRetry={() => {
+      retry();
+      if (!unavailable) void period.refetch();
+    }} /></Card>
+  ) : period.data?.truncated ? (
+    <Card className="gap-3 p-5">
+      <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">Too many entries for a complete monthly summary.</Text>
+      <Button label="Open Reports" variant="secondary" onPress={reports} />
+    </Card>
+  ) : period.isError ? (
+    <Card><ErrorNotice message="This month’s activity couldn’t load." onRetry={() => { retry(); void period.refetch(); }} /></Card>
+  ) : !monthly ? <Card><BusyPanel /></Card> : null;
+  const budgetQueries = [monthCap, plans, targets];
+  const monthlyBudgetAmounts = monthly?.budget;
+  const inlineActions = headerWidth >= 944 && !reviewFailed;
+  const actions = (
+    <OverviewActions readableWidth={headerWidth} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
+      weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget, () => addAction.current)}
+      review={reviewAction} queue={reviewQueue}
+      issue={!unavailable && reviewFailed ? (reviewChanged ? 'Account access changed.' : 'Review count unavailable.') : null}
+      retry={() => { if (reviewChanged) retry(); void review.refetch(); }} />
+  );
+  const cards: Record<OverviewCard, ReactNode> = {
+    trend: (
+      <TrendPanel data={unavailable ? undefined : chart.data} summary={summary} currency={currency} currencies={currencies}
+        onCurrency={choose} preset={preset} onPreset={setPreset}
+        error={unavailableRead(chart) || earliestFailed}
+        balancesStale={unavailable}
+        retry={() => earliestFailed ? earliest.refetch() : chart.refetch()}
+        addHistory={manual ? (event) => open({ pathname: '/account/history', params: { id: manual.id, add: '1' } },
+          event.currentTarget, () => addAction.current) : undefined}
+        openAccounts={openAccounts} openCombined={openCombined} openCashFlow={preset !== 'ALL' || earliest.isSuccess ? cashFlowReport : undefined}
+        balanceDetails={!unavailable && household ? (details) => (
+          <BalanceChanges key={`${details.metric}-${currency}-${preset}-${details.first.date}-${details.last.date}`}
+            scope={{ ...details, viewerId: profile.id, householdId: household }} accounts={accounts}
+            chartVersion={chart.dataUpdatedAt} refresh={() => { retry(); void chart.refetch(); }} />
+        ) : undefined}
+        display={trendDisplay} onDisplay={setTrendDisplay} historyScope={historyScope} fill />
+    ),
+    budget: periodFallback ?? (budgetQueries.some(unavailableRead) ? (
+      <Card><ErrorNotice message={budgetQueries.some((query) => query.isPaused) ? 'Reconnect to check your budget.' : 'Your budget couldn’t load.'} onRetry={() => budgetQueries.forEach((query) => { void query.refetch(); })} /></Card>
+    ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : monthlyBudgetAmounts?.room &&
+      (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
+      <BudgetSnapshot total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
+        irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget} />
+    ) : (
+      <Card className="gap-3 p-5">
+        <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">This month’s budget exceeds the supported range.</Text>
+        <Button label="Review limits" variant="secondary" onPress={budget} />
+      </Card>
+    )),
+    cash: periodFallback ?? (monthly && <CashSnapshot variant="overview" report={monthly.report} month={monthName} currency={currency} onPress={reports} />),
+    activity: (
+      <Activity rows={rows} today={today} onAll={!activityFailed && rows.length > 0 ? activity : undefined}
+        heading={activityHeading} onRow={(id, opener) => open({ pathname: '/transaction/[id]', params: { id } },
+          opener, () => activityHeading.current ?? addAction.current)}
+        fallback={activityFailed ? (
+          <ErrorNotice message={unavailable ? 'Refresh to verify recent activity.' : activityChanged ? 'Your accounts changed. Refresh to check recent activity.'
+            : recent.isPaused || categories.isPaused ? 'Reconnect to load recent activity.' : 'Recent transactions couldn’t load.'}
+            onRetry={() => { if (unavailable || activityChanged) retry(); else { void recent.refetch(); void categories.refetch(); } }} />
+        ) : emptyActivity ? (
+          <View className="gap-3 px-5 pb-3 pt-1 sm:px-6">
+            <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+              {setup ? ACTIVITY_SETUP_HELP[setup] : firstTransaction ? 'No transactions yet. Your opening balance is recorded separately.' : emptyActivity.hasLinkedLedger
+                ? 'No transactions yet. Bank activity appears here after it syncs.' : 'Recorded transactions will appear here.'}
+            </Text>
+            {emptyActivity.canImport ? <Button ref={importTrigger} variant="secondary" label="Import transactions from CSV" className="self-start"
+              onPress={() => open('/import', importTrigger.current, () => importTrigger.current ?? addAction.current)} /> : null}
+          </View>
+        ) : recent.isPending || categories.isPending || rows.length === 0 ? <BusyPanel /> : null} />
+    ),
+    bills: (
+      <ComingUp entries={bills} today={recurring.data?.today ?? today}
+        onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } })}
+        onDay={(billDay) => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billDay } })}
+        onAdd={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'add' } })}
+        fallback={unavailable || billAccessChanged ? <ErrorNotice message="Refresh to verify the upcoming bill schedule."
+          onRetry={() => { retry(); if (!unavailable) void recurring.refetch(); }} />
+          : recurring.isError ? <ErrorNotice message={recurring.offline ? 'Reconnect to check upcoming bills.' : 'Bill estimates couldn’t load.'} onRetry={() => recurring.refetch()} />
+          : recurring.isPending ? <BusyPanel /> : recurring.data?.truncated ? (
+            <Text className="p-5 text-sm text-ink-600 dark:text-ink-400">Some history is unavailable. Check Bills for partial estimates.</Text>
+          ) : null} />
+    ),
+    goal: (
+      <Card className="overflow-hidden">
+        <Pressable onPress={() => router.navigate({ pathname: '/(tabs)/plan', params: { section: 'goals', goalLocation: goalLocation ?? 'auto' } })}
+          accessibilityRole="button" className={`gap-3 rounded-[22px] p-5 hover:bg-ink-50 dark:hover:bg-ink-800 sm:p-6 ${focus}`}>
+          <View className="flex-row items-center gap-3">
+            <Ionicons name="flag-outline" color={colors.accent} size={20} accessible={false} aria-hidden />
+            <Text className="flex-1 text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+              {goal?.name ?? (goalError || goalPending ? 'Savings goals' : 'Set a savings goal')}
+            </Text>
+            <Ionicons name="arrow-forward" color={colors.textMuted} size={18} accessible={false} aria-hidden />
+          </View>
+          {estimate && projection ? (
+            <>
+              <View className="h-2 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
+                <View className="h-full rounded-full bg-mint-600 dark:bg-mint-400" style={{ width: `${estimate.progress * 100}%` }} />
               </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerClassName="gap-2 px-4 pb-4"
-              >
-                <View
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel="Financial metric"
-                  className="flex-row gap-2"
-                >
-                  {FINANCIAL_METRICS.map((option) => {
-                    const selected = metric === option;
-                    const definition = FINANCIAL_METRIC_DEFINITIONS[option];
-
-                    return (
-                      <Pressable
-                        key={option}
-                        onPress={() => setMetric(option)}
-                        accessibilityRole="radio"
-                        accessibilityLabel={`${definition.label} metric`}
-                        accessibilityState={{ checked: selected }}
-                        aria-checked={selected}
-                        className={`rounded-full px-3.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                          selected
-                            ? 'bg-mint-600 shadow-sm shadow-mint-950/15'
-                            : 'bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700'
-                        }`}
-                      >
-                        <Text
-                          className={`text-xs font-semibold ${
-                            selected
-                              ? 'text-white'
-                              : 'text-ink-600 dark:text-ink-300'
-                          }`}
-                        >
-                          {definition.shortLabel}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </ScrollView>
-
-              {financialHistory.isPending ? (
-                <View className="px-4 py-4">
-                  <Skeleton className="h-4 w-28" rounded="full" />
-                  <Skeleton className="mt-2 h-10 w-60 max-w-full" />
-                  <Skeleton className="mt-6 h-44 w-full" rounded="2xl" />
-                </View>
-              ) : financialHistory.isError ? (
-                <View className="px-4 py-8 items-start">
-                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-                    Could not load financial history
-                  </Text>
-                  <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1">
-                    {financialHistory.error instanceof Error
-                      ? financialHistory.error.message
-                      : 'Try loading the chart again.'}
-                  </Text>
-                  <Pressable
-                    onPress={() => financialHistory.refetch()}
-                    accessibilityRole="button"
-                    className="mt-3 rounded-lg py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
-                  >
-                    <Text className="text-sm font-semibold text-mint-600 dark:text-mint-400">
-                      Try again
-                    </Text>
-                  </Pressable>
-                </View>
-              ) : chartSeries.length === 0 || headlineCents === null ? (
-                <View className="px-4 py-8">
-                  <View className="mb-4 h-11 w-11 items-center justify-center rounded-2xl bg-mint-50 dark:bg-mint-950">
-                    <Ionicons
-                      name="analytics-outline"
-                      size={22}
-                      color={colors.accent}
-                    />
-                  </View>
-                  <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                    No {metricDefinition.label.toLowerCase()} history yet
-                  </Text>
-                  <Text className="text-sm text-ink-500 dark:text-ink-400 mt-2">
-                    {metricDefinition.emptyMessage}
-                  </Text>
-                </View>
-              ) : (
-                <Reveal
-                  key={`${metric}-${preset}-${chartType}`}
-                  distance={4}
-                >
-                  <FinancialChart
-                    series={chartSeries}
-                    chartType={chartType}
-                    granularity={granularity}
-                    label={metricDefinition.label}
-                    headlineLabel={metricDefinition.periodLabel}
-                    headlineCents={headlineCents}
-                    includeZero={metric === 'cashFlow'}
-                  />
-
-                  {metric === 'cashFlow' ? (
-                    <Text className="text-xs text-ink-500 dark:text-ink-400 px-4 pt-2">
-                      Posted income minus spending. Transfers and hidden
-                      transactions are excluded.
-                    </Text>
-                  ) : chartSeries.length > 1 ? (
-                    <View className="flex-row flex-wrap items-center px-4 pt-2 gap-2">
-                      <Text
-                        className={`text-sm font-semibold ${
-                          favorableChange
-                            ? 'text-positive dark:text-emerald-400'
-                            : 'text-negative dark:text-red-400'
-                        }`}
-                      >
-                        {change.changeCents >= 0 ? '↑' : '↓'}{' '}
-                        {formatMoney(Math.abs(change.changeCents))}
-                      </Text>
-                      {change.changeRatio !== null ? (
-                        <Text className="text-sm text-ink-500 dark:text-ink-400">
-                          ({Math.abs(change.changeRatio * 100).toFixed(1)}%)
-                        </Text>
-                      ) : null}
-                      <Text className="text-sm text-ink-500 dark:text-ink-400">
-                        this period
-                      </Text>
-                    </View>
-                  ) : null}
-                </Reveal>
-              )}
-
-              <View
-                accessibilityRole="radiogroup"
-                accessibilityLabel="Financial chart date range"
-                className="flex-row gap-1.5 px-4 pt-4"
-              >
-                {RANGE_PRESETS.map((option) => (
-                  <Pressable
-                    key={option}
-                    onPress={() => setPreset(option)}
-                    accessibilityRole="radio"
-                    accessibilityLabel={`${option} financial chart range`}
-                    accessibilityState={{ checked: preset === option }}
-                    aria-checked={preset === option}
-                    className={`flex-1 items-center rounded-lg py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                      preset === option
-                        ? 'bg-mint-600'
-                        : 'bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700'
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-semibold ${
-                        preset === option
-                          ? 'text-white'
-                          : 'text-ink-600 dark:text-ink-300'
-                      }`}
-                    >
-                      {option}
-                    </Text>
+              <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+                {formatMoney(projection.savedCents)} of {formatMoney(projection.targetCents)}{currency !== 'USD' ? ' USD' : ''}
+                {estimate.remainingCents === 0 ? ' · Goal reached' : estimate.completionDate ? ` · Estimated ${formatMonthLabel(estimate.completionDate)}` : ''}
+              </Text>
+              {syncedGoal?.funding ? (
+                <Text className="text-xs text-ink-600 dark:text-ink-400">
+                  {syncedGoal.funding.accountName ?? 'Linked account'}
+                  {syncedGoal.funding.observedOn ? ` · As of ${formatFullDate(syncedGoal.funding.observedOn)}` : ''}
+                </Text>
+              ) : null}
+            </>
+          ) : !goalPending || goalError ? (
+            <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">
+              {goalError ? 'Open Plan to reload your goals.'
+                : syncedGoal?.funding ? 'Progress paused. Check the linked account in Plan.'
+                  : 'See how much to put aside each month for a target date.'}
+            </Text>
+          ) : null}
+        </Pressable>
+      </Card>
+    ),
+    spending: periodFallback ?? (monthly && <TopSpending key={currency} rows={monthly.spending} currency={currency} month={monthName} onReport={reports} />),
+    balances: <AccountBalances accounts={accounts} currency={currency} openAccounts={openAccounts} stale={unavailable} />,
+  };
+  return (
+    <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+      <ScrollView contentContainerClassName="pb-16"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
+        <View className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
+          <View className="flex-row flex-wrap items-center justify-between gap-3 pb-3 pt-4 sm:pb-5 sm:pt-7">
+            <View className="min-w-[112px] max-w-full flex-1">
+              <Text accessibilityRole="header" className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
+              <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(fromIsoDate(today)) : formatFullDate(today)}</Text>
+            </View>
+            {details && inlineActions ? actions : null}
+            <View className="max-w-full flex-row flex-wrap items-center gap-1 sm:gap-2">
+              <IconButton ref={privacyFocus.target('privacy')} label={details ? 'Hide overview details' : 'Show overview details'}
+                name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
+                disabled={!privacy.ready} onPress={() => { void privacy.setHidden(details); }} />
+              <IconButton ref={prefs.trigger} label="Edit overview" name="options-outline" disabled={!prefs.ready} onPress={prefs.edit} />
+              <IconButton label={refreshing ? 'Refreshing' : 'Refresh overview'} name="refresh-outline" onPress={refresh} disabled={refreshing} />
+            </View>
+          </View>
+          {details && !inlineActions ? <View className="pb-3 sm:pb-5">{actions}</View> : null}
+          {privacy.error ? (
+            <ErrorNotice message={privacy.error === 'read' ? 'Couldn’t read your preference. Details are hidden until you show them.'
+              : 'Couldn’t save this view on your device. It may change when you reopen Mintea.'}
+              onRetry={() => { void privacy.setHidden(privacy.hidden); }} />
+          ) : null}
+          {unavailable ? <ErrorNotice message={details && summary ? 'Showing last loaded balances. Refresh to verify balances and activity.'
+            : 'Refresh to verify accounts and activity.'} onRetry={retry} /> : null}
+          {details ? <><PlaidConnectionFeedback /><RefreshFeedback state={sync} /></>
+            : sync.notice?.severity === 'warning' ? <ErrorNotice message="Bank activity may be out of date." onRetry={refresh} /> : null}
+          {details && !chartVisible && (currencies.length > 1 || currency !== 'USD') ? (
+            <View className="mb-4 flex-row flex-wrap items-center gap-2">
+              <View className="flex-row flex-wrap items-center gap-2" accessibilityRole="radiogroup" accessibilityLabel="Overview currency"
+                {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+                {currencies.map((option) => (
+                  <Pressable key={option} accessibilityRole="radio" aria-checked={currency === option}
+                    tabIndex={Platform.OS === 'web' ? currency === option ? 0 : -1 : undefined}
+                    accessibilityState={{ checked: currency === option }} onPress={() => choose(option)}
+                    className={`min-h-11 justify-center rounded-full px-4 ${currency === option
+                      ? 'bg-ink-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300 dark:bg-mint-300 dark:focus-visible:ring-ink-950'
+                      : `bg-ink-100 dark:bg-ink-800 ${focus}`}`}>
+                    <Text className={`text-sm font-semibold ${currency === option ? 'text-white dark:text-ink-950' : 'text-ink-700 dark:text-ink-200'}`}>{option}</Text>
                   </Pressable>
                 ))}
               </View>
-            </Card>
-          </Reveal>
-
-          <Reveal
-            delay={70}
-            className={`${isLarge ? 'flex-1' : 'mt-4 px-4'} gap-3`}
-          >
-            <View className="flex-row gap-3">
-              <SummaryCard
-                label="Assets"
-                cents={summary.assetsCents}
-                icon="trending-up"
-                compact={isCompact}
-              />
-              <SummaryCard
-                label="Liabilities"
-                cents={Math.abs(summary.liabilitiesCents)}
-                icon="card-outline"
-                compact={isCompact}
-              />
+              {currencies.length > 1 ? <CombinedBalanceLink onPress={openCombined} /> : null}
             </View>
-
-            {needsReview > 0 ? (
-              <ActionCard
-                title={`${needsReview}${needsReview === 50 ? '+' : ''} to review`}
-                description="Confirm categories on new transactions."
-                icon="checkmark-done-outline"
-                accent
-                onPress={() => router.push('/(tabs)/transactions')}
-              />
-            ) : null}
-
-            <ActionCard
-              title="Budget"
-              description="Plan this month and see what is left in every category."
-              icon="wallet-outline"
-              onPress={() => router.push('/budget' as Href)}
-            />
-
-            <ActionCard
-              title="Reports"
-              description="See income, spending, and where your money went."
-              icon="pie-chart-outline"
-              onPress={() => router.push('/reports' as Href)}
-            />
-          </Reveal>
-        </View>
-
-        <Reveal delay={130}>
-          <View className="flex-row items-center justify-between px-5 mt-9 mb-2">
-            <View>
-              <Text className="text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
-                Recent activity
-              </Text>
-              <Text className="mt-0.5 text-sm text-ink-400 dark:text-ink-500">
-                Your latest posted and pending transactions
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => router.push('/(tabs)/transactions')}
-              accessibilityRole="button"
-              className="rounded-lg px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
-            >
-              <Text className="text-sm font-semibold text-mint-600 dark:text-mint-400">
-                See all
-              </Text>
-            </Pressable>
-          </View>
-
-          <Card className="mx-4 overflow-hidden">
-            {transactions.length === 0 ? (
-              <View className="p-6">
-                <Text className="text-sm text-ink-500 dark:text-ink-400 text-center">
-                  No transactions yet.
+          ) : null}
+          <View className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}>
+            {!prefs.ready || !privacy.ready ? <Card><BusyPanel /></Card> : !details ? (
+              <PrivateOverview visible={visible} month={monthName} currency={currency} width={layoutWidth} reveal={reveal}
+                budget={periodError || budgetQueries.some(unavailableRead) ? 'unavailable'
+                  : period.isFetching || period.isPending || budgetQueries.some((query) => query.isFetching || query.isPending) ? 'checking'
+                  : !monthlyBudgetAmounts?.room ? 'unavailable' : monthlyBudgetAmounts.headline ??
+                    (monthlyBudgetAmounts.cap.status !== 'unplanned' || monthlyBudgetAmounts.total.status !== 'unplanned' ? 'unavailable'
+                      : monthlyBudgetAmounts.irregularCents !== undefined ? 'irregular' : 'unplanned')}
+                cash={periodError ? 'unavailable' : period.isFetching || period.isPending ? 'checking' : monthly?.report ?? 'unavailable'}
+                bills={unavailable || billAccessChanged || recurring.isError || recurring.data?.truncated ? 'unavailable'
+                  : recurring.isPending || recurring.isRefreshing ? 'checking' : !recurring.data ? 'unavailable'
+                  : { tracked: bills.some(({ bill }) => !!bill.plan), estimated: bills.some(({ bill }) => !bill.plan) }} />
+            ) : !visible.length ? (
+              <Card className="gap-4 p-5">
+                <Text className="text-base leading-6 text-ink-700 dark:text-ink-200">
+                  Budgets are in USD. Choose other cards to see your {currency} activity.
                 </Text>
-              </View>
-            ) : (
-              transactions.map((transaction, index) => (
-                <View key={transaction.id}>
-                  {index > 0 ? <Divider /> : null}
-                  <TransactionRow
-                    transaction={transaction}
-                    onPress={() =>
-                      router.push(`/transaction/${transaction.id}`)
-                    }
-                  />
+                <Button label="Edit overview" onPress={prefs.edit} />
+              </Card>
+            ) : overviewRows(overviewCardsForActivity(visible, periodError), true, compactCards).map((row) => {
+              const { horizontal, pairSummaries, monthlyStack } = overviewRowLayout(row, layoutWidth);
+              return (
+                <View key={row.first[0]} className={`gap-3 sm:gap-5 ${horizontal ? `flex-row ${monthlyStack ? 'items-stretch' : 'items-start'}` : ''}`}>
+                  {(['first', 'second'] as const).map((side) => {
+                    const column = row[side];
+                    if (!column.length) return null;
+                    const pairs = pairSummaries && column.length === 2;
+                    return (
+                      <View key={side} className={`min-w-0 gap-3 sm:gap-5 ${horizontal ? (row.weight === side ? 'flex-[1.65]' : 'flex-1') : pairs ? 'flex-row' : ''}`}>
+                        {column.map((id) => (
+                          <View key={id} className={`min-w-0 ${pairs ? 'flex-1' : monthlyStack ? 'grow' : ''}`}>{cards[id]}</View>
+                        ))}
+                      </View>
+                    );
+                  })}
                 </View>
-              ))
-            )}
-          </Card>
-        </Reveal>
-      </View>
-    </ScrollView>
+              );
+            })}
+          </View>
+        </View>
+      </ScrollView>
+      {prefs.editor}
+    </SafeAreaView>
   );
 }

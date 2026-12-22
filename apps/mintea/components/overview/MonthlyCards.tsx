@@ -1,0 +1,173 @@
+import { Pressable, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Svg, { Path } from 'react-native-svg';
+import {
+  formatMoney,
+  type budgetHeadline,
+  type BudgetProgress,
+  type PeriodSummary,
+} from '@mintea/core';
+import { useTheme } from '../../lib/theme';
+import { cashFlowBars } from '../../lib/overview';
+import { spendingDisplay } from '../reports/spendingDisplay';
+import { Card, Money } from '../ui';
+
+const savingsPercent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2 });
+
+/** Fine arcs echo the leaf on the welcome page. They carry no data. */
+export function LeafContours() {
+  return (
+    <View style={{ pointerEvents: 'none' }} className="absolute bottom-0 right-0 opacity-20">
+      <Svg width={240} height={210} viewBox="0 0 240 210" aria-hidden={true}>
+        {Array.from({ length: 15 }, (_, i) => (
+          <Path key={i} d={`M ${-90 + i * 14} 254 Q ${178 + i * 6} ${272 - i * 9}, 272 ${-80 + i * 15}`}
+            stroke="#82EDAC" fill="none" strokeWidth={0.85} />
+        ))}
+      </Svg>
+    </View>
+  );
+}
+
+export function BudgetSnapshot({ total, month, summary, irregularCents, onPress, navigationHint = 'Opens this month in Budget' }: {
+  total: BudgetProgress; month: string; summary?: ReturnType<typeof budgetHeadline>; irregularCents?: number;
+  onPress?: () => void; navigationHint?: string;
+}) {
+  const Surface = onPress ? Pressable : View;
+  const action = onPress ? { onPress, accessibilityRole: 'button' as const, accessibilityHint: navigationHint } : {};
+  const hasPlan = !!summary || total.status !== 'unplanned';
+  const remaining = summary?.remainingCents ?? total.remainingCents;
+  const over = remaining < 0;
+  const planned = summary?.limitCents ?? total.plannedCents;
+  const posted = summary?.postedCents ?? total.spentCents;
+  const reserved = (summary?.fixedCents ?? 0) + (summary?.irregularCents ?? 0);
+  const basis = summary?.basis;
+  const caption = basis === 'cap' ? `${over ? 'Over the cap' : 'Left under the cap'}${reserved > 0 ? ' after reserves' : ''}`
+    : basis === 'flexible' ? over ? 'Over flexible limits' : 'Left for flexible spending'
+      : over ? 'Over planned limits' : 'Left in planned categories';
+  const used = planned ? Math.max(0, (posted + reserved) / planned) : 0;
+  return (
+    <Surface {...action}
+      className={`min-h-[160px] min-w-0 grow justify-between gap-3 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 dark:bg-[#104734] sm:p-6 ${
+        onPress ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300 hover:bg-[#0D503D] active:opacity-90' : ''}`}>
+      <LeafContours />
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="flex-1 text-lg font-semibold tracking-tight text-white">{month} budget</Text>
+        {onPress ? <Ionicons name="arrow-forward" size={18} color="#B4FADA" accessible={false} aria-hidden /> : null}
+      </View>
+      {hasPlan ? (
+        <>
+          <View className="gap-1">
+              <Text className={`max-w-full text-[30px] font-semibold leading-10 tracking-[-1px] tabular-nums web:[overflow-wrap:anywhere] ${over ? 'text-orange-200' : 'text-white'}`}>
+                {formatMoney(Math.abs(remaining))}
+              </Text>
+              <Text className="text-sm leading-5 text-mint-100">{caption}</Text>
+          </View>
+          <View className="gap-2">
+            {planned > 0 ? <View aria-hidden className="h-1.5 overflow-hidden rounded-full bg-white/20">
+              <View className={`h-full rounded-full ${over ? 'bg-orange-200' : 'bg-mint-300'}`} style={{ width: `${Math.min(used, 1) * 100}%` }} />
+            </View> : null}
+            <View className="flex-row flex-wrap gap-x-3 gap-y-0.5">
+              <Text className="text-xs leading-5 tabular-nums text-mint-100 sm:text-sm">{posted < 0 ? `${formatMoney(-posted)} net credit` : `${formatMoney(posted)} spent`}</Text>
+              {reserved > 0 ? <Text className="text-xs leading-5 tabular-nums text-mint-100 sm:text-sm">{formatMoney(reserved)} reserved</Text> : null}
+              <Text className="text-xs leading-5 tabular-nums text-mint-100 sm:text-sm">{formatMoney(planned)} limit</Text>
+            </View>
+          </View>
+        </>
+      ) : irregularCents !== undefined ? (
+        <View className="my-4 gap-1">
+          <Text className="max-w-full text-[30px] font-semibold tracking-[-1px] tabular-nums text-white web:[overflow-wrap:anywhere]">{formatMoney(irregularCents)}</Text>
+          <Text className="text-sm leading-5 text-mint-100">Planned for irregular expenses this month</Text>
+        </View>
+      ) : (
+        <View className="mt-6 gap-2">
+          <Text className="text-2xl font-semibold tracking-tight text-white">Set your first limit</Text>
+          <Text className="max-w-xs text-sm leading-5 text-mint-100">Pick a category and decide how much you want to spend this month.</Text>
+        </View>
+      )}
+    </Surface>
+  );
+}
+
+export function CashSnapshot({ month, report, currency, onPress, variant = 'preview', navigationHint = 'Opens this month in Reports' }: {
+  month: string; report: PeriodSummary; currency: string; onPress?: () => void; variant?: 'overview' | 'preview'; navigationHint?: string;
+}) {
+  const { colors } = useTheme();
+  const Surface = onPress ? Pressable : View;
+  const action = onPress ? { onPress, accessibilityRole: 'button' as const, accessibilityHint: navigationHint } : {};
+  const overview = variant === 'overview';
+  const validNet = Number.isSafeInteger(report.netCents);
+  const savings = validNet && Number.isSafeInteger(report.incomeCents) && report.incomeCents > 0 &&
+    report.savingsRate !== null && Number.isFinite(report.savingsRate) ? savingsPercent.format(report.savingsRate) : null;
+  const net = overview ? (
+    <View className="gap-1">
+      {validNet ? (
+        <Text
+          className="max-w-full text-[30px] font-semibold leading-10 tracking-[-1px] tabular-nums text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]"
+        >
+          {formatMoney(report.netCents, { currency, signDisplay: 'exceptZero' })}
+        </Text>
+      ) : <Money cents={report.netCents} currency={currency} />}
+      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        Net from posted income and spending
+      </Text>
+    </View>
+  ) : (
+    <View className="flex-row flex-wrap items-center justify-between gap-1 border-t border-ink-100 pt-3 dark:border-ink-800">
+      <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Net cash flow</Text>
+      <Money cents={report.netCents} currency={currency} colorize={report.netCents === 0 ? 'none' : 'both'} />
+    </View>
+  );
+  return (
+    <Card className="min-w-0 grow overflow-hidden">
+      <Surface {...action}
+        className={`grow justify-between gap-4 rounded-[22px] p-4 sm:p-6 ${onPress
+          ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 hover:bg-ink-50 active:bg-ink-100 dark:focus-visible:ring-mint-300 dark:hover:bg-ink-800' : ''}`}>
+        <View className="flex-row items-center justify-between gap-2">
+          <Text className="flex-1 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{month} cash flow</Text>
+          {onPress ? <Ionicons name="arrow-forward" size={20} color={colors.textMuted} accessible={false} aria-hidden /> : null}
+        </View>
+        {report.countedTransactions ? (
+          <>
+            {overview ? net : null}
+            <View className={overview ? 'gap-3.5' : 'gap-3'}>
+              {cashFlowBars(report).map(({ kind, label, amount, width }) => (
+                <View key={kind} className="gap-1.5">
+                  <View className="flex-row flex-wrap items-center justify-between gap-1">
+                    <Text className="max-w-full text-sm text-ink-600 dark:text-ink-400">
+                      {kind === 'spending' && amount < 0 ? 'Net credit' : label}
+                    </Text>
+                    {kind === 'spending' && amount < 0 && Number.isSafeInteger(amount) ? (
+                      <Text className="max-w-full text-sm font-semibold tabular-nums text-sky-700 dark:text-sky-300 web:[overflow-wrap:anywhere]">
+                        {spendingDisplay(amount, currency).amount}
+                      </Text>
+                    ) : <Money size="sm" cents={amount} currency={currency} />}
+                  </View>
+                  {width === null ? null : (
+                    <View aria-hidden className="h-[7px] overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
+                      <View className={`h-full rounded-full ${kind === 'income' ? 'bg-mint-600 dark:bg-mint-400'
+                        : amount < 0 ? 'bg-sky-600 dark:bg-sky-300' : 'bg-[#7A89DE] dark:bg-[#9BAAF9]'}`}
+                        style={{ width: `${width}%` }} />
+                    </View>
+                  )}
+                </View>
+              ))}
+            </View>
+            {overview ? (
+              <View className="flex-row flex-wrap items-center justify-between gap-1 border-t border-ink-100 pt-3 dark:border-ink-800">
+                <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">{savings ? 'Savings rate' : 'Posted entries'}</Text>
+                <Text className="max-w-full text-base font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                  {savings ?? report.countedTransactions.toLocaleString()}
+                </Text>
+              </View>
+            ) : net}
+          </>
+        ) : overview ? (
+          <View className="grow justify-center gap-2 py-1">
+            <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">No posted activity yet</Text>
+            <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Posted income and expenses appear here.</Text>
+          </View>
+        ) : <Text className="py-5 text-sm leading-5 text-ink-500 dark:text-ink-400">No posted income or spending yet. Pending charges and transfers stay out of these totals.</Text>}
+      </Surface>
+    </Card>
+  );
+}

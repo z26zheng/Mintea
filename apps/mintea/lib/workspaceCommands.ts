@@ -1,0 +1,96 @@
+import type { ComponentProps } from 'react';
+import type { Ionicons } from '@expo/vector-icons';
+import type { Href } from 'expo-router';
+
+export type WorkspaceCommand = {
+  id: string;
+  label: string;
+  detail: string;
+  icon: ComponentProps<typeof Ionicons>['name'];
+  href: Href;
+  keywords: string;
+  quick?: boolean;
+};
+
+// This catalog contains only app destinations. A command never runs a mutation.
+export const workspaceCommands: readonly WorkspaceCommand[] = [
+  { id: 'add-transaction', label: 'Add transaction', detail: 'Open a new transaction form', icon: 'add-circle-outline', href: '/transaction/new', keywords: 'record manual purchase income expense refund transfer', quick: true },
+  { id: 'overview', label: 'Overview', detail: 'Balances and recent activity', icon: 'grid-outline', href: '/(tabs)/dashboard', keywords: 'home dashboard net worth balance chart', quick: true },
+  { id: 'transactions', label: 'Transactions', detail: 'Find and review posted activity', icon: 'swap-horizontal-outline', href: '/(tabs)/transactions', keywords: 'activity ledger purchases transaction expenses history saved searches receipts split filters undo bulk edit', quick: true },
+  { id: 'accounts', label: 'Accounts', detail: 'Balances, cards and loans', icon: 'wallet-outline', href: '/(tabs)/accounts', keywords: 'bank account savings checking loan credit', quick: true },
+  { id: 'all-currencies', label: 'All currencies', detail: 'Accounts → Combined net worth', icon: 'globe-outline', href: { pathname: '/(tabs)/accounts', params: { currency: 'combined' } }, keywords: 'converted combined exchange rates currency conversion foreign fx ecb balance net worth' },
+  { id: 'budget', label: 'Budget', detail: 'Spending limits and weekly pace', icon: 'pie-chart-outline', href: '/(tabs)/budget', keywords: 'plan cap categories weekly target rollover spending irregular fund set aside tag plans carry forward', quick: true },
+  { id: 'settings', label: 'Settings', detail: 'Profile, banks, tools and access', icon: 'settings-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } }, keywords: 'preferences options configuration', quick: true },
+  { id: 'bills', label: 'Bill calendar', detail: 'Upcoming bills and subscriptions', icon: 'calendar-outline', href: { pathname: '/(tabs)/bills', params: { fromOverview: 'calendar' } }, keywords: 'bills recurring calendar due dates subscriptions payments renewals cancellation compare prices agenda' },
+  { id: 'plan', label: 'Plan', detail: 'Goals, debt payoff and cash outlook', icon: 'flag-outline', href: '/(tabs)/plan', keywords: 'planning forecast goals debt cash flow' },
+  { id: 'reports', label: 'Reports', detail: 'Income, spending and trends', icon: 'stats-chart-outline', href: '/(tabs)/reports', keywords: 'analytics reports spending breakdown saved report graphs ask mintea question merchants cash flow business rental sankey calendar' },
+  { id: 'notifications', label: 'Alerts and notifications', detail: 'Inbox and alert preferences', icon: 'notifications-outline', href: '/(tabs)/notifications', keywords: 'inbox notification emails reminders alert settings unread' },
+  { id: 'weekly-review', label: 'Weekly review', detail: 'See what changed and what is due', icon: 'list-outline', href: '/review', keywords: 'overview review recap week wrap up recent spending' },
+  { id: 'review-transactions', label: 'Review transactions', detail: 'Open activity that needs review', icon: 'file-tray-outline', href: { pathname: '/(tabs)/transactions', params: { review: '1', resetFilters: '1' } }, keywords: 'uncategorized transaction review queue check imports' },
+  { id: 'add-account', label: 'Add account manually', detail: 'Open the new account form', icon: 'wallet-outline', href: '/account/new', keywords: 'new manual account add balance checking cash loan' },
+  { id: 'add-property', label: 'Add real estate', detail: 'Open the property form', icon: 'home-outline', href: '/account/new-property', keywords: 'new property home valuation mortgage net worth' },
+  { id: 'add-bill', label: 'Add bill', detail: 'Open a new bill form', icon: 'calendar-outline', href: { pathname: '/(tabs)/bills', params: { fromOverview: 'add' } }, keywords: 'new recurring payment bill scheduled expense' },
+  { id: 'goals', label: 'Savings goals', detail: 'Plan → Goals', icon: 'flag-outline', href: { pathname: '/(tabs)/plan', params: { section: 'goals' } }, keywords: 'save savings goal target vacation progress contributions recurring schedule transfer evidence' },
+  { id: 'cash-outlook', label: 'Cash outlook', detail: 'Plan → Cash outlook', icon: 'trending-up-outline', href: { pathname: '/(tabs)/plan', params: { section: 'cashflow' } }, keywords: 'cash flow forecast scenarios projection' },
+  { id: 'debt-payoff', label: 'Debt payoff', detail: 'Plan → Debt', icon: 'calculator-outline', href: { pathname: '/(tabs)/plan', params: { section: 'debt' } }, keywords: 'loan credit card interest snowball avalanche payoff calculator' },
+  { id: 'profile-settings', label: 'Display name', detail: 'Settings → Profile', icon: 'person-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'name' } }, keywords: 'edit change profile name identity' },
+
+  { id: 'time-zone', label: 'Reporting time zone', detail: 'Settings → Profile', icon: 'time-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'timezone' } }, keywords: 'timezone calendar day city location' },
+
+  { id: 'appearance', label: 'Appearance', detail: 'Settings → Profile', icon: 'contrast-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'appearance' } }, keywords: 'display dark light mode theme system' },
+
+  { id: 'connect-bank', label: 'Connect a bank', detail: 'Settings → Banks', icon: 'add-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } }, keywords: 'link bank institution plaid add account' },
+
+  { id: 'session', label: 'Sign out or switch account', detail: 'Settings → Access', icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } }, keywords: 'logout signout log off change accounts' },
+  { id: 'bank-settings', label: 'Bank connections', detail: 'Settings → Banks', icon: 'business-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, keywords: 'bank plaid connections sync refresh institution edit change phone number disconnect reconnect' },
+  { id: 'tool-settings', label: 'Organization and data tools', detail: 'Settings → Tools', icon: 'options-outline', href: { pathname: '/(tabs)/settings', params: { section: 'tools', task: 'section' } }, keywords: 'organize settings tool files categories rules import export' },
+  { id: 'access-settings', label: 'Security and device access', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'section' } }, keywords: 'device lock account security access privacy' },
+  { id: 'mfa', label: 'Two-factor sign-in', detail: 'Manage authenticator apps', icon: 'key-outline', href: '/security/mfa', keywords: 'security mfa 2fa two factor authenticator' },
+  { id: 'family', label: 'Family sharing', detail: 'Household members and permissions', icon: 'people-outline', href: '/family', keywords: 'invite household partner share family members accounts permissions separation privacy sharing history invitations' },
+  { id: 'categories', label: 'Categories', detail: 'Organize income and expenses', icon: 'shapes-outline', href: '/categories', keywords: 'manage categories groups uncategorized labels budget' },
+  { id: 'rules', label: 'Transaction rules', detail: 'Assign a category, merchant or tag', icon: 'git-branch-outline', href: '/rules', keywords: 'automation rules merchant cleanup category recurring description tags automatic categorization' },
+  { id: 'tags', label: 'Tags', detail: 'Manage tags for activity', icon: 'pricetags-outline', href: '/tags', keywords: 'label tags organize annotate trip project' },
+  { id: 'holdings', label: 'Investment holdings', detail: 'Track quantities, prices and cost basis', icon: 'bar-chart-outline', href: '/holdings', keywords: 'stocks investments portfolio positions shares securities returns performance time weighted dietz external cash flows lot lots purchases cost basis allocation gains' },
+  { id: 'duplicates', label: 'Review duplicate accounts', detail: 'Compare possible matches and review merge history', icon: 'copy-outline', href: '/account/duplicates', keywords: 'duplicate merge history compare accounts' },
+  { id: 'import', label: 'Import transactions', detail: 'Review a CSV statement', icon: 'cloud-upload-outline', href: '/import', keywords: 'import csv upload statement file spreadsheet transactions' },
+  { id: 'export', label: 'Export data', detail: 'Open account and transaction exports', icon: 'download-outline', href: '/export', keywords: 'export csv download statement spreadsheet accounts transactions' },
+  { id: 'archive', label: 'Download a JSON archive', detail: 'Review a portable data archive', icon: 'archive-outline', href: '/export/archive', keywords: 'archive data export json download backup portability' },
+  { id: 'help', label: 'Help', detail: 'Answers about accounts, totals and sign-in', icon: 'help-circle-outline', href: '/help', keywords: 'support guide troubleshooting faq questions' },
+  { id: 'privacy', label: 'Privacy and data', detail: 'What’s stored and who can see it', icon: 'lock-closed-outline', href: '/privacy', keywords: 'permissions family sharing retention control privacy' },
+];
+
+const normalize = (value: string) => value.normalize('NFKD').toLowerCase()
+  .replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const indexed = workspaceCommands.map((command) => ({
+  command,
+  title: normalize(command.label),
+  terms: normalize(`${command.label} ${command.keywords} ${command.detail}`).split(' '),
+}));
+
+export function searchWorkspaceCommands(query: string): WorkspaceCommand[] {
+  const text = normalize(query);
+  if (!text) return query.trim() ? [] : workspaceCommands.filter((command) => command.quick);
+  const words = text.split(' ');
+  return indexed.flatMap(({ command, title, terms }) => {
+    if (!words.every((word) => terms.some((term) => term.startsWith(word)))) return [];
+    const rank = title === text ? 0 : title.startsWith(text) ? 1
+      : words.every((word) => title.split(' ').some((term) => term.startsWith(word))) ? 2 : 3;
+    return [{ command, rank }];
+  }).sort((left, right) => left.rank - right.rank).map(({ command }) => command);
+}
+
+export function moveWorkspaceResult(index: number, direction: -1 | 1, count: number): number {
+  return count > 0 ? (index + direction + count) % count : -1;
+}
+
+export function submittedSearchResult<T>(
+  submitted: string, query: string, active: number, results: readonly T[], search: (value: string) => readonly T[],
+): T | undefined {
+  return submitted === query ? results[active] : search(submitted)[0];
+}
+
+export function isWorkspaceSearchShortcut(event: Pick<KeyboardEvent,
+  'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'isComposing' | 'repeat' | 'defaultPrevented'>): boolean {
+  return event.key.toLowerCase() === 'k' && event.metaKey !== event.ctrlKey &&
+    !event.shiftKey && !event.altKey && !event.isComposing && !event.repeat && !event.defaultPrevented;
+}

@@ -1,0 +1,55 @@
+import { useEffect, useRef } from 'react';
+import { useSegments } from 'expo-router';
+
+import { destinations, workspacePages } from '../lib/appDestinations';
+
+const titles = new Map<string, string>([
+  ...destinations.map(({ route, label }): [string, string] => [`(tabs)/${route}`, label]),
+  ...Object.values(workspacePages).map(({ route, label }): [string, string] => [route, label]),
+  ['(auth)/sign-in', 'Sign in'],
+  ['(auth)/forgot-password', 'Reset your password'],
+  ['(auth)/reset-password', 'Choose a new password'],
+  ['(auth)/verify-mfa', 'Verify your sign-in'],
+  ['(auth)/auth/callback', 'Finish sign-in'],
+  ['preview', 'Product preview'],
+  ['help', 'Help'],
+  ['privacy', 'Privacy and data'],
+  ['account/[id]', 'Account details'],
+  ['account/new', 'Add manual account'],
+  ['account/new-property', 'Add property'],
+  ['account/history', 'Balance history'],
+  ['account/reconcile', 'Statement reconciliation'],
+  ['account/statement', 'Card statements'],
+  ['account/duplicates', 'Duplicate accounts'],
+  ['transaction/[id]', 'Transaction details'],
+  ['transaction/new', 'Add activity'],
+  ['review', 'Weekly review'],
+  ['categories', 'Categories'],
+  ['tags', 'Tags'],
+  ['rules', 'Transaction rules'],
+  ['family/accept', 'Join a family'],
+  ['import', 'Import transactions'],
+  ['export', 'Export data'],
+  ['export/archive', 'Data archive'],
+  ['security/mfa', 'Authenticator app'],
+  ['security/delete-account', 'Account deletion'],
+  ['billing', 'Bills'],
+  ['dev/data-trust', 'Data Trust QA'],
+  ['dev/notifications', 'Notifications QA'],
+  ['dev/smart-transactions', 'Smart Transactions QA'],
+  ['+not-found', 'Page not found'],
+]);
+
+export function WebDestinationTitle() {
+  // Segments identify the active route file, including on Back and direct links.
+  // Only the labels in this map are shown, even for parameterized routes.
+  const label = titles.get(useSegments().join('/'));
+  const landingTitle = useRef<string>(undefined);
+
+  useEffect(() => {
+    landingTitle.current ??= document.title || 'Mintea';
+    document.title = label ? `${label} · Mintea` : landingTitle.current;
+  }, [label]);
+
+  return null;
+}

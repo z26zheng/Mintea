@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { LayoutChangeEvent, Text, View } from 'react-native';
+import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, type LayoutChangeEvent, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, {
   Circle,
@@ -11,21 +11,50 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
-import { area, curveMonotoneX, line } from 'd3-shape';
+import { area, curveMonotoneX, curveStepAfter, line } from 'd3-shape';
 import {
   formatMoney,
-  formatMoneyCompact,
   formatMonthLabel,
   formatShortDate,
+  formatFullDate,
   type ChartGranularity,
   type FinancialChartPoint,
 } from '@mintea/core';
 
+import { balancePlotPaths, recordedBalanceArea, chartHeadlineSize, chartTouchDirection, chartValueOffset, chartValueWindow, forecastScale, indexAtPosition, moveCursor, nearestPlotMarker } from '../lib/plot';
 import { useTheme } from '../lib/theme';
 
 export type FinancialChartType = 'line' | 'bar';
 
 const PADDING = { top: 12, right: 10, bottom: 12, left: 10 };
+
+function OverviewPlotMarks({ children, takeTransition }: { children: ReactNode; takeTransition?: () => boolean }) {
+  const [opacity] = useState(() => new Animated.Value(1));
+  useLayoutEffect(() => {
+    if (!takeTransition?.()) return;
+    opacity.setValue(0.55);
+    const animation = Animated.timing(opacity, {
+      toValue: 1, duration: 160, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web', isInteraction: false,
+    });
+    animation.start();
+    return () => {
+      animation.stop();
+      opacity.setValue(1);
+    };
+  }, [opacity, takeTransition]);
+  return <Animated.View pointerEvents="none" style={{ opacity }}>{children}</Animated.View>;
+}
+
+export function balancePointStatus(point: FinancialChartPoint) {
+  const coverage = point.coverage;
+  if (!coverage) return null;
+  const status = !coverage.recordedAccounts
+    ? coverage.lastRecordedDate ? `Carried from ${formatFullDate(coverage.lastRecordedDate)}` : 'Carried forward'
+    : coverage.recordedAccounts < coverage.coveredAccounts
+      ? `${coverage.recordedAccounts} of ${coverage.coveredAccounts} balances updated` : 'Recorded';
+  return coverage.coveredAccounts < coverage.eligibleAccounts
+    ? `${status} · ${coverage.coveredAccounts} of ${coverage.eligibleAccounts} accounts represented` : status;
+}
 
 export function FinancialChart({
   series,
@@ -34,8 +63,16 @@ export function FinancialChart({
   label,
   headlineLabel,
   headlineCents,
+  currency = 'USD',
   includeZero = false,
+  forecast = false,
   height = 200,
+  featured = false,
+  takeTransition,
+  comparison,
+  pointControl,
+  recordedOnly = false,
+  valuesHeadingLevel = 2,
 }: {
   series: FinancialChartPoint[];
   chartType: FinancialChartType;
@@ -43,18 +80,70 @@ export function FinancialChart({
   label: string;
   headlineLabel: string;
   headlineCents: number;
+  currency?: string;
   includeZero?: boolean;
+  forecast?: boolean;
   height?: number;
+  featured?: boolean;
+  takeTransition?: () => boolean;
+  comparison?: ReactNode;
+  pointControl?: { date: string; onSelect: (date: string) => void; label?: (point: FinancialChartPoint) => string; hint?: string };
+  recordedOnly?: boolean;
+  valuesHeadingLevel?: 2 | 3 | 4;
 }) {
   const { colors } = useTheme();
   const [width, setWidth] = useState(0);
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const { fontScale } = useWindowDimensions();
+  // Keep a cursor on its date if a refresh adds or removes earlier rows.
+  const scope = JSON.stringify([label, currency, chartType, granularity]);
+  const [selection, setSelection] = useState<{ date: string; scope: string; pinned: boolean } | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const separatePreview = featured && !pointControl;
+  const dateIndices = useMemo(() => new Map(series.map(({ date }, index) => [date, index])), [series]);
+  const selectedDate = pointControl?.date ?? (selection?.scope === scope ? selection.date : undefined);
+  const selectedIndex = selectedDate === undefined ? null : dateIndices.get(selectedDate) ?? null;
+  const activeIndex = (separatePreview && preview !== null ? dateIndices.get(preview) : undefined) ?? selectedIndex;
+  function selectIndex(next: number | null, pinned: boolean) {
+    const row = next === null ? null : series[next];
+    if (pointControl) {
+      if (row && row.date !== pointControl.date) pointControl.onSelect(row.date);
+      return;
+    }
+    if (separatePreview) {
+      setPreview(pinned ? null : row?.date ?? null);
+      if (!pinned && row) return;
+    }
+    setSelection((previous) => row
+      ? previous?.date === row.date && previous.scope === scope && previous.pinned === pinned
+        ? previous : { date: row.date, scope, pinned }
+      : null);
+  }
+
+  const [values, setValues] = useState<{ date: string | undefined; offset: number | undefined } | null>(null);
+  const plotControl = useRef<View>(null);
+  const valueHeading = useRef<Text>(null);
+  const firstTouch = useRef<{ x: number; y: number; scrubbing: boolean } | null>(null);
+  const pinned = selection?.scope === scope && selection.pinned && selectedIndex !== null;
+  if (selection && selectedIndex === null) setSelection(null);
+  if (preview !== null && !dateIndices.has(preview)) setPreview(null);
+  const expanded = values !== null;
+  const [comparisonHeight, setComparisonHeight] = useState(0);
+  const compact = featured && width < 500;
+  // Reports and Overview remain mounted together. Every SVG reference must
+  // resolve to the definitions in this chart, even when another tab is hidden.
+  const id = useId().replace(/[^a-zA-Z0-9]/g, '');
 
   const onLayout = (event: LayoutChangeEvent) =>
     setWidth(event.nativeEvent.layout.width);
 
+  const balanceLine = chartType === 'line' && Boolean(series[0]?.coverage);
+  const { recordedIndices, hasCarriedValues } = useMemo(() => ({
+    recordedIndices: balanceLine ? series.flatMap((point, index) => point.coverage?.recordedAccounts ? [index] : []) : [],
+    hasCarriedValues: series.some((point) => point.coverage && !point.coverage.recordedAccounts),
+  }), [balanceLine, series]);
+
   const plot = useMemo(() => {
-    if (series.length === 0 || width === 0) return null;
+    if (series.length === 0 || width <= PADDING.left + PADDING.right) return null;
 
     const innerWidth = width - PADDING.left - PADDING.right;
     const innerHeight = height - PADDING.top - PADDING.bottom;
@@ -63,8 +152,9 @@ export function FinancialChart({
     const actualMax = Math.max(...values);
     const crossesZero = actualMin < 0 && actualMax > 0;
     const anchorAtZero = includeZero || chartType === 'bar' || crossesZero;
-    const domainMin = anchorAtZero ? Math.min(actualMin, 0) : actualMin;
-    const domainMax = anchorAtZero ? Math.max(actualMax, 0) : actualMax;
+    const context = forecast && !anchorAtZero ? forecastScale(actualMin, actualMax) : null;
+    const domainMin = anchorAtZero ? Math.min(actualMin, 0) : context?.low ?? actualMin;
+    const domainMax = anchorAtZero ? Math.max(actualMax, 0) : context?.high ?? actualMax;
 
     let paddedMin: number;
     let paddedMax: number;
@@ -81,10 +171,13 @@ export function FinancialChart({
         anchorAtZero && domainMax === 0 ? 0 : domainMax + span * 0.1;
     }
 
+    const timestamps = balanceLine ? series.map(({ date }) => Date.parse(date + 'T00:00:00Z')) : [];
+    const firstTime = timestamps[0] ?? 0;
+    const timeSpan = (timestamps.at(-1) ?? firstTime) - firstTime;
     const scaleX = (index: number) =>
       series.length === 1
         ? PADDING.left + innerWidth / 2
-        : PADDING.left + (index / (series.length - 1)) * innerWidth;
+        : PADDING.left + (timeSpan > 0 ? (timestamps[index]! - firstTime) / timeSpan : index / (series.length - 1)) * innerWidth;
 
     const scaleY = (value: number) =>
       PADDING.top +
@@ -96,12 +189,22 @@ export function FinancialChart({
       y: scaleY(point.valueCents),
     }));
 
+    let segment = 0;
+    const balanceMarkers = balanceLine ? points.map((point, index) => {
+      const row = series[index]!;
+      if (row.breakBefore) segment += 1;
+      return { ...point, date: row.date, scope: `${segment}/${row.coverage?.coveredAccounts}/${row.coverage?.eligibleAccounts}`,
+        recorded: Boolean(row.coverage?.recordedAccounts) };
+    }) : null;
+    const dense = Boolean(balanceMarkers && timeSpan > 0 && innerWidth / (timeSpan / 86_400_000) < 6);
+    const balancePaths = balanceMarkers ? balancePlotPaths(balanceMarkers, dense, recordedOnly) : null;
+
     const linePath =
-      series.length > 1
+      series.length > 1 && !balanceLine
         ? line<{ x: number; y: number }>()
             .x((point) => point.x)
             .y((point) => point.y)
-            .curve(curveMonotoneX)(points) ?? ''
+            .curve(forecast ? curveStepAfter : curveMonotoneX)(points) ?? ''
         : '';
 
     const zeroY = scaleY(0);
@@ -110,13 +213,13 @@ export function FinancialChart({
         ? zeroY
         : PADDING.top + innerHeight;
 
-    const areaPath =
+    const areaPath = balanceMarkers ? recordedBalanceArea(balanceMarkers, areaBaseline, dense) :
       series.length > 1
         ? area<{ x: number; y: number }>()
             .x((point) => point.x)
             .y0(areaBaseline)
             .y1((point) => point.y)
-            .curve(curveMonotoneX)(points) ?? ''
+            .curve(forecast ? curveStepAfter : curveMonotoneX)(points) ?? ''
         : '';
 
     const slotWidth = innerWidth / Math.max(series.length, 1);
@@ -135,9 +238,11 @@ export function FinancialChart({
 
     return {
       points,
+      scaleY,
       bars,
       linePath,
       areaPath,
+      balancePaths,
       zeroY,
       actualMin,
       actualMax,
@@ -146,243 +251,419 @@ export function FinancialChart({
       anchorAtZero,
       showSignedColors: includeZero && actualMin < 0,
     };
-  }, [chartType, height, includeZero, series, width]);
+  }, [balanceLine, chartType, forecast, height, includeZero, recordedOnly, series, width]);
 
-  const scrubTo = (locationX: number) => {
-    if (!plot || series.length === 0) return;
-    // Nothing is plotted for a single-point line, so scrubbing would put the
-    // cursor dot back on an otherwise empty chart.
-    if (chartType === 'line' && series.length < 2) return;
-    if (series.length === 1) {
-      setActiveIndex(0);
-      return;
-    }
-
-    const ratio = Math.min(
-      Math.max((locationX - PADDING.left) / plot.innerWidth, 0),
-      1,
-    );
-
-    setActiveIndex(Math.round(ratio * (series.length - 1)));
+  const scrubTo = (locationX: number, pinned = false) => {
+    if (!plot) return;
+    selectIndex(balanceLine ? nearestPlotMarker(locationX, plot.points)
+      : indexAtPosition(locationX - PADDING.left, plot.innerWidth, series.length, chartType), pinned);
   };
 
   const active = activeIndex === null ? null : series[activeIndex];
   const displayedValue = active?.valueCents ?? headlineCents;
-  const activePoint = activeIndex === null ? null : plot?.points[activeIndex];
-  const tickIndices = plot
-    ? [
-        ...new Set([
-          0,
-          Math.floor((series.length - 1) / 2),
-          series.length - 1,
-        ]),
-      ]
-    : [];
-  const formatDate =
-    granularity === 'daily' ? formatShortDate : formatMonthLabel;
+  const selectedPoint = activeIndex === null ? null : plot?.points[activeIndex];
+  const bar = activeIndex === null ? null : plot?.bars[activeIndex];
+  const activePoint = bar && chartType === 'bar' ? { x: bar.x + bar.width / 2, y: bar.y } : selectedPoint;
+  const spanDays = (Date.parse((series.at(-1)?.date ?? '') + 'T00:00:00Z') -
+    Date.parse((series[0]?.date ?? '') + 'T00:00:00Z')) / 86_400_000;
+  const sparseDates = balanceLine && spanDays > series.length - 1;
+  const axisWidth = featured ? width / Math.max(1, fontScale) : width;
+  const tickCount = Math.min(series.length, sparseDates ? 2 : axisWidth >= 560 ? 5 : axisWidth >= 320 ? 3 : 2);
+  const tickIndices = tickCount < 2 ? [] : [...new Set(Array.from({ length: tickCount }, (_, i) => {
+    if (balanceLine && plot) return nearestPlotMarker(PADDING.left + i * plot.innerWidth / (tickCount - 1), plot.points) ?? 0;
+    return Math.round(i * (series.length - 1) / (tickCount - 1));
+  }))];
+  const formatDate = granularity === 'daily' && !(spanDays >= 360) ? formatShortDate : formatMonthLabel;
+  const fullDate = granularity === 'daily' ? formatFullDate : formatMonthLabel;
+  const pointDate = (point: FinancialChartPoint) => point.coverage ? formatFullDate(point.date) : fullDate(point.date);
+  const describePoint = (point: FinancialChartPoint) => {
+    const context = balancePointStatus(point);
+    const dateLabel = pointControl?.label?.(point) ?? pointDate(point);
+    return `${dateLabel}${context ? ` · ${context}` : ''}`;
+  };
+  const cursorIndex = activeIndex ?? series.length - 1;
+  const cursor = series[cursorIndex];
+  const value = cursor ? `${describePoint(cursor)}, ${formatMoney(cursor.valueCents, { currency })}` : '';
+  const keyboardIndex = separatePreview ? selectedIndex : activeIndex;
+  const announcedIndex = separatePreview ? selectedIndex ?? series.length - 1 : cursorIndex;
+  const announcedPoint = series[announcedIndex];
+  const announcedValue = separatePreview && announcedPoint
+    ? `${describePoint(announcedPoint)}, ${formatMoney(announcedPoint.valueCents, { currency })}` : value;
+  const tooShortForLine = chartType === 'line' && !balanceLine && series.length < 2;
+  const hasCarry = Boolean(plot?.balancePaths?.carried || hasCarriedValues);
+  function clearPreview() {
+    if (separatePreview) setPreview(null);
+    else if (!pinned) setSelection(null);
+  }
+  function cancelTouch() {
+    firstTouch.current = null;
+    clearPreview();
+  }
+  function clearPoint() {
+    firstTouch.current = null;
+    selectIndex(null, false);
+    if (!plotControl.current) return;
+    if (Platform.OS === 'web') (plotControl.current as unknown as HTMLElement).focus({ preventScroll: true });
+    else AccessibilityInfo.sendAccessibilityEvent(plotControl.current, 'focus');
+  }
+  function touchStart(x: number, y: number, position: number) {
+    firstTouch.current = { x, y, scrubbing: false };
+    if (separatePreview) clearPreview();
+    else if (!pointControl && !pinned) scrubTo(position);
+  }
+  function touchMove(x: number, y: number, position: number) {
+    const start = firstTouch.current;
+    if (!start) return;
+    if (separatePreview) {
+      const direction = start.scrubbing ? 'scrub' : chartTouchDirection(x - start.x, y - start.y);
+      if (direction === 'scroll') cancelTouch();
+      if (direction === 'scrub') {
+        start.scrubbing = true;
+        scrubTo(position);
+      }
+      return;
+    }
+    const dy = Math.abs(y - start.y);
+    if (dy > 8 && dy > Math.abs(x - start.x)) cancelTouch();
+    else if (!pointControl && !pinned) scrubTo(position);
+  }
+  function touchEnd(x: number, y: number, position: number) {
+    const start = firstTouch.current;
+    if (!start) return;
+    firstTouch.current = null;
+    if (separatePreview && !start.scrubbing && chartTouchDirection(x - start.x, y - start.y) === 'scroll') return;
+    scrubTo(position, true);
+  }
+  const showExtremes = !compact || expanded;
+  const showStats = hasCarry || showExtremes || series.length === 1;
+  // A hidden Clear action keeps its place when someone starts scrubbing.
+  // At large type sizes or in narrow columns reserve the whole action row.
+  const shortClear = featured && !showExtremes && axisWidth < 340;
+  const inlineLegend = !featured || axisWidth >= 560 || (axisWidth >= 284 && !showExtremes && series.length > 1);
+  const headlineTitle = featured
+    ? active ? pointDate(active) : includeZero ? 'Period total' : 'Closing balance'
+    : active ? describePoint(active) : headlineLabel;
+  const story = formatMoney(displayedValue, { currency });
+  const headlineCharacters = useMemo(() => {
+    if (!featured) return 0;
+    const amounts = plot ? [headlineCents, plot.actualMin, plot.actualMax] : [headlineCents];
+    return Math.max(...amounts.map((cents) => formatMoney(cents, { currency }).length));
+  }, [currency, featured, headlineCents, plot]);
+  const { size: headlineSize, wrap } = chartHeadlineSize(width, featured ? headlineCharacters : story.length, featured, fontScale);
+  // Include the inspected carried value when the list opens. Keep it in the
+  // same position until closing so row selection and paging retain focus.
+  const listed = expanded ? series.flatMap((point, index) =>
+    !balanceLine || index === 0 || index === series.length - 1 || point.coverage?.recordedAccounts || point.date === values.date
+      ? [{ point, index }] : []) : [];
+  const inspected = listed.findIndex(({ point }) => point.date === values?.date);
+  const page = chartValueWindow(listed.length, values?.offset ?? chartValueOffset(listed.length, inspected));
+  function showValues(offset?: number) {
+    setValues({ date: offset === undefined ? cursor?.date : values?.date, offset });
+    requestAnimationFrame(() => {
+      if (!valueHeading.current) return;
+      if (Platform.OS === 'web') valueHeading.current.focus();
+      else AccessibilityInfo.sendAccessibilityEvent(valueHeading.current, 'focus');
+    });
+  }
+  const webControls = Platform.OS === 'web' ? {
+    'aria-valuemin': 1,
+    'aria-valuemax': series.length,
+    'aria-valuenow': announcedIndex + 1,
+    'aria-valuetext': announcedValue,
+    onKeyDown: (event: { key: string; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean; preventDefault(): void }) => {
+      if (event.ctrlKey || event.altKey || event.metaKey ||
+          !['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp', 'Escape'].includes(event.key)) return;
+      event.preventDefault();
+      selectIndex(moveCursor(event.key, keyboardIndex, series.length), true);
+    },
+    onBlur: clearPreview,
+  } : {};
+  const last = plot?.points[series.length - 1];
 
-  /**
-   * A line needs two points. With one, `linePath` and `areaPath` are both
-   * empty, so the plot area would render completely blank — previously a lone
-   * dot floated there instead, which read as a rendering glitch rather than a
-   * chart. Say what's happening instead, and point at the Bars toggle, which
-   * renders a single point perfectly well.
-   */
-  const tooShortForLine = chartType === 'line' && series.length < 2;
+  const dimmedBarIndex = !featured && chartType === 'bar' ? activeIndex : null;
+  const marks = useMemo(() => plot ? (
+    <Svg style={{ pointerEvents: 'none' }} width={width} height={height}>
+      <Defs>
+        <LinearGradient
+          id={id + "financialChartFill"}
+          x1="0"
+          y1="0%"
+          x2="0"
+          y2="100%"
+        >
+          <Stop offset="0" stopColor={colors.accent} stopOpacity={featured ? 0.22 : 0.3} />
+          <Stop offset="1" stopColor={colors.accent} stopOpacity="0" />
+        </LinearGradient>
+        <LinearGradient
+          id={id + "financialChartPositiveFill"}
+          x1="0"
+          y1={PADDING.top}
+          x2="0"
+          y2={plot.zeroY}
+          gradientUnits="userSpaceOnUse"
+        >
+          <Stop offset="0" stopColor={colors.accent} stopOpacity="0.30" />
+          <Stop offset="1" stopColor={colors.accent} stopOpacity="0" />
+        </LinearGradient>
+        <LinearGradient
+          id={id + "financialChartNegativeFill"}
+          x1="0"
+          y1={plot.zeroY}
+          x2="0"
+          y2={PADDING.top + plot.innerHeight}
+          gradientUnits="userSpaceOnUse"
+        >
+          <Stop offset="0" stopColor={colors.negative} stopOpacity="0" />
+          <Stop offset="1" stopColor={colors.negative} stopOpacity="0.3" />
+        </LinearGradient>
+        <ClipPath id={id + "financialChartPositiveClip"}>
+          <Rect
+            x={0}
+            y={PADDING.top}
+            width={width}
+            height={Math.max(plot.zeroY - PADDING.top, 0)}
+          />
+        </ClipPath>
+        <ClipPath id={id + "financialChartNegativeClip"}>
+          <Rect
+            x={0}
+            y={plot.zeroY}
+            width={width}
+            height={Math.max(
+              PADDING.top + plot.innerHeight - plot.zeroY,
+              0,
+            )}
+          />
+        </ClipPath>
+      </Defs>
+
+      {(featured || forecast) && plot.actualMin !== plot.actualMax ? [plot.actualMin, plot.actualMax].map((v) => (
+        <Line key={v} x1={PADDING.left} y1={plot.scaleY(v)} x2={width - PADDING.right} y2={plot.scaleY(v)}
+          stroke={colors.grid} strokeWidth={1} strokeDasharray="3,5" />
+      )) : null}
+
+      {plot.anchorAtZero &&
+      plot.zeroY >= PADDING.top &&
+      plot.zeroY <= PADDING.top + plot.innerHeight ? (
+        <Line
+          x1={PADDING.left}
+          y1={plot.zeroY}
+          x2={width - PADDING.right}
+          y2={plot.zeroY}
+          stroke={colors.grid}
+          strokeWidth={1.25}
+          opacity={0.9}
+        />
+      ) : null}
+
+      {chartType === 'line' ? (
+        <>
+          {plot.areaPath ? (
+            plot.showSignedColors ? (
+              <>
+                <Path
+                  d={plot.areaPath}
+                  fill={`url(#${id}financialChartPositiveFill)`}
+                  clipPath={`url(#${id}financialChartPositiveClip)`}
+                />
+                <Path
+                  d={plot.areaPath}
+                  fill={`url(#${id}financialChartNegativeFill)`}
+                  clipPath={`url(#${id}financialChartNegativeClip)`}
+                />
+              </>
+            ) : (
+              <Path
+                d={plot.areaPath}
+                fill={`url(#${id}financialChartFill)`}
+              />
+            )
+          ) : null}
+          {plot.balancePaths?.carried ? (
+            <Path d={plot.balancePaths.carried} stroke={colors.textMuted} strokeWidth={2}
+              strokeDasharray="4 5" strokeLinecap="round" fill="none" />
+          ) : null}
+          {plot.balancePaths?.recorded ? (
+            <Path d={plot.balancePaths.recorded} stroke={colors.accent} strokeWidth={featured ? 2.75 : 2.5}
+              strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          ) : null}
+          {recordedOnly || recordedIndices.length <= 8 ? recordedIndices.map((index) => {
+            const point = plot.points[index]!;
+            return <Circle key={series[index]?.date} cx={point.x} cy={point.y} r={recordedIndices.length > 8 ? 2.5 : 3.5}
+              fill={colors.accent} strokeWidth={1.5} stroke={colors.surface} />;
+          }) : null}
+          {plot.linePath ? (
+            plot.showSignedColors ? (
+              <>
+                <Path
+                  d={plot.linePath}
+                  stroke={colors.accent}
+                  strokeWidth={2.75}
+                  strokeLinecap="round"
+                  fill="none"
+                  clipPath={`url(#${id}financialChartPositiveClip)`}
+                />
+                <Path
+                  d={plot.linePath}
+                  stroke={colors.negative}
+                  strokeWidth={2.75}
+                  strokeLinecap="round"
+                  fill="none"
+                  clipPath={`url(#${id}financialChartNegativeClip)`}
+                />
+              </>
+            ) : (
+              <Path
+                d={plot.linePath}
+                stroke={colors.accent}
+                strokeWidth={2.5}
+                strokeLinecap="round"
+                fill="none"
+              />
+            )
+          ) : null}
+        </>
+
+      ) : (
+        plot.bars.map((bar, index) => (
+          <Rect
+            key={series[index]?.date ?? index}
+            x={bar.x}
+            y={bar.y}
+            width={bar.width}
+            height={bar.height}
+            rx={Math.min(bar.width / 3, 4)}
+            fill={includeZero && (series[index]?.valueCents ?? 0) < 0 ? colors.negative : colors.accent}
+            stroke={series[index]?.coverage && series[index].coverage.coveredAccounts < series[index].coverage.eligibleAccounts
+              ? colors.textMuted : undefined}
+            strokeDasharray="3 3"
+            opacity={
+              dimmedBarIndex === index ? 0.9 : dimmedBarIndex !== null ||
+                (series[index]?.coverage && !series[index]?.coverage?.recordedAccounts) ? 0.35 : 0.9
+            }
+          />
+        ))
+      )}
+    </Svg>
+  ) : null, [chartType, colors, dimmedBarIndex, featured, forecast, height, id, includeZero, plot, recordedIndices, recordedOnly, series, width]);
 
   return (
-    <View
-      onLayout={onLayout}
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={`${label} ${chartType} chart with ${series.length} data points`}
-    >
-      <View className="px-4 pb-2">
-        <Text className="text-sm text-ink-500 dark:text-ink-400">
-          {active ? formatDate(active.date) : headlineLabel}
-        </Text>
+    <View onLayout={onLayout}>
+      <View className={compact ? "px-4" : "px-4 pb-1"}>
+        {headlineLabel ? (
+          <Text className={`text-sm text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''}`}>
+            {headlineTitle}
+          </Text>
+        ) : null}
+        {/* Native automatic fitting can reduce a full-width headline to a dot
+            when a measured line height and negative tracking are both set.
+            Compute a readable size once, then let large text wrap naturally. */}
         <Text
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.7}
-          className="text-3xl font-bold tabular-nums mt-0.5"
-          style={{ color: displayedValue < 0 ? colors.negative : colors.text }}
+          numberOfLines={Platform.OS === 'web' && !wrap ? 1 : undefined}
+          accessibilityLabel={featured && !active ? `${headlineLabel}, ${story}` : story}
+          className="max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere]"
+          style={{
+            color: displayedValue < 0 && !featured ? colors.negative : colors.text,
+            fontSize: headlineSize,
+            letterSpacing: -headlineSize * 0.044,
+            lineHeight: Math.ceil(headlineSize * 1.22),
+          }}
         >
-          {formatMoney(displayedValue)}
+          {story}
         </Text>
-      </View>
-
-      <View
-        style={{ height: tooShortForLine ? Math.min(height, 150) : height }}
-        onStartShouldSetResponder={() => true}
-        onMoveShouldSetResponder={() => true}
-        onResponderGrant={(event) => scrubTo(event.nativeEvent.locationX)}
-        onResponderMove={(event) => scrubTo(event.nativeEvent.locationX)}
-        onResponderRelease={() => setActiveIndex(null)}
-        onResponderTerminate={() => setActiveIndex(null)}
-      >
-        {tooShortForLine ? (
-          <View className="flex-1 items-center justify-center px-8">
-            <View className="mb-3 h-10 w-10 items-center justify-center rounded-2xl bg-mint-50 dark:bg-mint-950">
-              <Ionicons
-                name="analytics-outline"
-                size={20}
-                color={colors.accent}
-              />
-            </View>
-            <Text className="text-sm text-ink-500 dark:text-ink-400 text-center">
-              Not enough history to draw a line yet.
-            </Text>
-            <Text className="text-xs text-ink-400 dark:text-ink-500 text-center mt-1.5">
-              Switch to Bars to see the point you have.
-            </Text>
-          </View>
-        ) : plot && width > 0 ? (
-          <Svg width={width} height={height}>
-            <Defs>
-              <LinearGradient
-                id="financialChartFill"
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="1"
-              >
-                <Stop offset="0" stopColor={colors.accent} stopOpacity="0.28" />
-                <Stop offset="1" stopColor={colors.accent} stopOpacity="0" />
-              </LinearGradient>
-              <LinearGradient
-                id="financialChartPositiveFill"
-                x1="0"
-                y1={PADDING.top}
-                x2="0"
-                y2={plot.zeroY}
-                gradientUnits="userSpaceOnUse"
-              >
-                <Stop offset="0" stopColor={colors.accent} stopOpacity="0.28" />
-                <Stop offset="1" stopColor={colors.accent} stopOpacity="0" />
-              </LinearGradient>
-              <LinearGradient
-                id="financialChartNegativeFill"
-                x1="0"
-                y1={plot.zeroY}
-                x2="0"
-                y2={PADDING.top + plot.innerHeight}
-                gradientUnits="userSpaceOnUse"
-              >
-                <Stop offset="0" stopColor={colors.negative} stopOpacity="0" />
-                <Stop offset="1" stopColor={colors.negative} stopOpacity="0.3" />
-              </LinearGradient>
-              <ClipPath id="financialChartPositiveClip">
-                <Rect
-                  x={0}
-                  y={PADDING.top}
-                  width={width}
-                  height={Math.max(plot.zeroY - PADDING.top, 0)}
-                />
-              </ClipPath>
-              <ClipPath id="financialChartNegativeClip">
-                <Rect
-                  x={0}
-                  y={plot.zeroY}
-                  width={width}
-                  height={Math.max(
-                    PADDING.top + plot.innerHeight - plot.zeroY,
-                    0,
-                  )}
-                />
-              </ClipPath>
-            </Defs>
-
-            {plot.anchorAtZero &&
-            plot.zeroY >= PADDING.top &&
-            plot.zeroY <= PADDING.top + plot.innerHeight ? (
-              <Line
-                x1={PADDING.left}
-                y1={plot.zeroY}
-                x2={width - PADDING.right}
-                y2={plot.zeroY}
-                stroke={colors.grid}
-                strokeWidth={1.25}
-                opacity={0.9}
-              />
-            ) : null}
-
-            {chartType === 'line' ? (
-              <>
-                {plot.areaPath ? (
-                  plot.showSignedColors ? (
-                    <>
-                      <Path
-                        d={plot.areaPath}
-                        fill="url(#financialChartPositiveFill)"
-                        clipPath="url(#financialChartPositiveClip)"
-                      />
-                      <Path
-                        d={plot.areaPath}
-                        fill="url(#financialChartNegativeFill)"
-                        clipPath="url(#financialChartNegativeClip)"
-                      />
-                    </>
-                  ) : (
-                    <Path
-                      d={plot.areaPath}
-                      fill="url(#financialChartFill)"
-                    />
-                  )
-                ) : null}
-                {plot.linePath ? (
-                  plot.showSignedColors ? (
-                    <>
-                      <Path
-                        d={plot.linePath}
-                        stroke={colors.accent}
-                        strokeWidth={2.75}
-                        strokeLinecap="round"
-                        fill="none"
-                        clipPath="url(#financialChartPositiveClip)"
-                      />
-                      <Path
-                        d={plot.linePath}
-                        stroke={colors.negative}
-                        strokeWidth={2.75}
-                        strokeLinecap="round"
-                        fill="none"
-                        clipPath="url(#financialChartNegativeClip)"
-                      />
-                    </>
-                  ) : (
-                    <Path
-                      d={plot.linePath}
-                      stroke={colors.accent}
-                      strokeWidth={2.5}
-                      strokeLinecap="round"
-                      fill="none"
-                    />
-                  )
-                ) : null}
-              </>
-
+        {featured ? (
+          <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, 44 * fontScale) }}>
+            {active ? (
+              active.coverage ? <Text className="text-sm font-medium leading-5 text-ink-600 dark:text-ink-300">{balancePointStatus(active)}</Text> : null
             ) : (
-              plot.bars.map((bar, index) => (
-                <Rect
-                  key={series[index]?.date ?? index}
-                  x={bar.x}
-                  y={bar.y}
-                  width={bar.width}
-                  height={bar.height}
-                  rx={Math.min(bar.width / 3, 4)}
-                  fill={
-                    includeZero && (series[index]?.valueCents ?? 0) < 0
-                      ? colors.negative
-                      : colors.accent
-                  }
-                  opacity={
-                    activeIndex === null || activeIndex === index ? 0.9 : 0.35
-                  }
-                />
-              ))
+              <View onLayout={(event) => setComparisonHeight(Math.max(24, event.nativeEvent.layout.height))}>{comparison}</View>
             )}
-
+          </View>
+        ) : null}
+      </View>
+      {tooShortForLine && cursor ? (
+        <View className="mx-4 mb-3 mt-2 justify-center gap-1 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950"
+          style={featured ? { minHeight: height } : undefined}>
+          <View className="flex-row items-center gap-3">
+            <View className="h-10 w-10 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900">
+              <Ionicons name="analytics-outline" color={colors.accent} size={21} />
+            </View>
+            <View className="min-w-0 flex-1">
+              <Text className="text-sm font-semibold text-ink-900 dark:text-mint-50">One {includeZero ? 'period' : 'balance'} recorded</Text>
+              <Text className="mt-1 text-sm leading-5 text-ink-600 dark:text-mint-100">
+                {includeZero ? 'Choose a longer range to compare periods.' : 'A trend will appear once this range covers two balance dates.'}
+              </Text>
+            </View>
+          </View>
+        </View>
+      ) : (
+      <View
+        ref={plotControl}
+        style={{ height, ...(Platform.OS === 'web' ? { touchAction: 'pan-y pinch-zoom' as const } : {}) }}
+        className={`rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${pointControl ? 'web:cursor-pointer' : ''}`}
+        accessible={!balanceLine || series.length > 1}
+        accessibilityRole="adjustable"
+        accessibilityLabel={`${label} ${chartType} chart`}
+        accessibilityHint={pointControl?.hint ?? (separatePreview ? Platform.OS === 'web'
+          ? 'Use arrow keys to inspect values. Press Escape to return to the period summary.'
+          : 'Adjust to explore each date and value.' : pointControl
+            ? 'Adjust to select a period and its supporting entries.' : 'Adjust to explore each date and value.')}
+        accessibilityValue={{ min: 1, max: series.length, now: announcedIndex + 1, text: announcedValue }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          selectIndex(moveCursor(nativeEvent.actionName === 'increment' ? 'ArrowRight' : 'ArrowLeft', keyboardIndex, series.length), true);
+        }}
+        tabIndex={balanceLine && series.length === 1 ? -1 : 0}
+        {...webControls}
+        onPointerDown={({ nativeEvent, currentTarget }) => {
+          if (Platform.OS !== 'web' || nativeEvent.pointerType === 'mouse') return;
+          if (separatePreview && nativeEvent.isPrimary === false) { cancelTouch(); return; }
+          const element = currentTarget as unknown as HTMLElement;
+          touchStart(nativeEvent.clientX, nativeEvent.clientY, nativeEvent.clientX - element.getBoundingClientRect().left);
+        }}
+        onPointerMove={({ nativeEvent, currentTarget }) => {
+          if (Platform.OS !== 'web') return;
+          if (separatePreview && nativeEvent.isPrimary === false) return;
+          const element = currentTarget as unknown as HTMLElement;
+          const position = nativeEvent.clientX - element.getBoundingClientRect().left;
+          if (nativeEvent.pointerType !== 'mouse') touchMove(nativeEvent.clientX, nativeEvent.clientY, position);
+          else if (!pointControl && !pinned) scrubTo(position);
+        }}
+        onPointerLeave={(event) => { if (event.nativeEvent.pointerType === 'mouse') clearPreview(); }}
+        onPointerUp={({ nativeEvent, currentTarget }) => {
+          if (Platform.OS !== 'web') return;
+          if (separatePreview && nativeEvent.isPrimary === false) return;
+          const position = nativeEvent.clientX - (currentTarget as unknown as HTMLElement).getBoundingClientRect().left;
+          if (nativeEvent.pointerType === 'mouse') {
+            if (nativeEvent.button === 0) scrubTo(position, true);
+          } else touchEnd(nativeEvent.clientX, nativeEvent.clientY, position);
+        }}
+        onPointerCancel={() => { if (Platform.OS === 'web') cancelTouch(); }}
+        onTouchStart={({ nativeEvent }) => {
+          if (Platform.OS === 'web') return;
+          if (separatePreview && nativeEvent.touches.length > 1) cancelTouch();
+          else touchStart(nativeEvent.pageX, nativeEvent.pageY, nativeEvent.locationX);
+        }}
+        onTouchMove={({ nativeEvent }) => {
+          if (Platform.OS !== 'web') touchMove(nativeEvent.pageX, nativeEvent.pageY, nativeEvent.locationX);
+        }}
+        onTouchEnd={({ nativeEvent }) => {
+          if (Platform.OS !== 'web') touchEnd(nativeEvent.pageX, nativeEvent.pageY, nativeEvent.locationX);
+        }}
+        onTouchCancel={() => { if (Platform.OS !== 'web') cancelTouch(); }}
+      >
+        {featured && marks ? <OverviewPlotMarks takeTransition={takeTransition}>{marks}</OverviewPlotMarks> : marks}
+        {plot && width > 0 ? (
+          <Svg width={width} height={height} pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none' }}>
+            {!activePoint && chartType === 'line' && last ? (
+              <>
+                <Circle cx={last.x} cy={last.y} r={9} fill={colors.accent} opacity={0.14} />
+                <Circle cx={last.x} cy={last.y} r={4.5}
+                  fill={cursor?.coverage?.recordedAccounts === 0 ? colors.surface
+                    : plot.showSignedColors && (cursor?.valueCents ?? 0) < 0 ? colors.negative : colors.accent}
+                  strokeWidth={2} stroke={cursor?.coverage?.recordedAccounts === 0 ? colors.textMuted : colors.surface} />
+              </>
+            ) : null}
             {activePoint ? (
               <>
                 <Line
@@ -390,8 +671,9 @@ export function FinancialChart({
                   y1={PADDING.top}
                   x2={activePoint.x}
                   y2={PADDING.top + plot.innerHeight}
-                  stroke={colors.border}
+                  stroke={featured ? colors.accent : colors.border}
                   strokeWidth={1}
+                  strokeDasharray={featured ? "3 4" : undefined}
                 />
                 {chartType === 'line' ? (
                   <Circle
@@ -400,24 +682,28 @@ export function FinancialChart({
                     r={5}
                     fill={colors.surface}
                     stroke={
-                      plot.showSignedColors &&
+                      active?.coverage?.recordedAccounts === 0 ? colors.textMuted : plot.showSignedColors &&
                       (active?.valueCents ?? 0) < 0
                         ? colors.negative
                         : colors.accent
                     }
                     strokeWidth={2.5}
                   />
+                ) : featured && bar ? (
+                  <Rect x={bar.x} y={bar.y} width={bar.width} height={bar.height} rx={Math.min(bar.width / 3, 4)}
+                    fill="none" stroke={colors.text} strokeWidth={1.5} />
                 ) : null}
               </>
             ) : null}
           </Svg>
         ) : null}
       </View>
+      )}
 
       {/* With one point the min and max axis labels are the same number
           printed twice, and the date row is a single label pinned left. Both
           only make sense once there's a range to describe. */}
-      {plot && !tooShortForLine ? (
+      {plot && !tooShortForLine && (!balanceLine || series.length > 1) ? (
         <>
           <View className="flex-row justify-between px-4">
             {tickIndices.map((index) => {
@@ -425,29 +711,86 @@ export function FinancialChart({
               return point ? (
                 <Text
                   key={`${point.date}-${index}`}
-                  className="text-xs text-ink-400 dark:text-ink-500"
+                  className="text-xs text-ink-500 dark:text-ink-400"
                 >
                   {formatDate(point.date)}
                 </Text>
               ) : null;
             })}
           </View>
-          <View className="flex-row justify-between px-4 pt-1">
-            <Text
-              className="text-xs tabular-nums"
-              style={{
-                color:
-                  plot.showSignedColors && plot.actualMin < 0
-                    ? colors.negative
-                    : colors.textMuted,
-              }}
-            >
-              {formatMoneyCompact(plot.actualMin)}
-            </Text>
-            <Text className="text-xs text-ink-400 dark:text-ink-500 tabular-nums">
-              {formatMoneyCompact(plot.actualMax)}
-            </Text>
+          <View className={`${inlineLegend ? 'mt-1 flex-row flex-wrap items-center gap-x-2' : 'mt-2'} px-4 ${showStats ? 'justify-between' : 'justify-end'}`}>
+            {showStats ? <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-1">
+              {hasCarry ? (
+                <View className="flex-row items-center gap-1.5">
+                  <View className={chartType === 'line' ? 'w-4 border-t-2 border-dashed border-ink-400 dark:border-ink-500'
+                    : 'h-2 w-2 rounded-sm bg-mint-500/40'} />
+                  <Text className="text-xs text-ink-500 dark:text-ink-400">Carried forward</Text>
+                </View>
+              ) : null}
+              {series.length === 1 && cursor ? (
+                <Text className="text-xs text-ink-500 dark:text-ink-400">{describePoint(cursor)}</Text>
+              ) : !showExtremes ? null : plot.actualMin !== plot.actualMax ? (
+                <>
+                  <Text className="text-xs tabular-nums text-ink-600 dark:text-ink-300">Low {formatMoney(plot.actualMin, { currency })}</Text>
+                  <Text className="text-xs tabular-nums text-ink-600 dark:text-ink-300">High {formatMoney(plot.actualMax, { currency })}</Text>
+                </>
+              ) : !hasCarry ? <Text className="text-xs text-ink-500 dark:text-ink-400">No change</Text> : null}
+            </View> : null}
+            <View className="flex-row flex-wrap items-center justify-end gap-x-2">
+              {featured || (pinned && active) ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Clear point" onPress={clearPoint} disabled={!pinned} aria-hidden={!pinned}
+                  importantForAccessibility={pinned ? 'auto' : 'no-hide-descendants'} tabIndex={pinned ? 0 : -1}
+                  className={`min-h-11 min-w-11 items-center justify-center rounded-lg px-1 focus-visible:ring-2 focus-visible:ring-mint-500 ${pinned ? '' : 'opacity-0'}`}>
+                  <Text className="text-xs font-semibold text-mint-700 dark:text-mint-300">{shortClear ? 'Clear' : 'Clear point'}</Text>
+                </Pressable>
+              ) : null}
+              <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Hide values' : 'View values'} accessibilityState={{ expanded }}
+                aria-expanded={expanded} onPress={() => expanded ? setValues(null) : showValues()}
+                className="min-h-11 flex-row items-center gap-1.5 rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
+                <Ionicons name="list-outline" size={15} color={colors.accent} aria-hidden accessible={false} />
+                <Text className="text-xs font-semibold text-mint-700 dark:text-mint-300">
+                  {expanded ? 'Hide values' : 'View values'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
+          {expanded ? (
+            <View className="mx-4 pb-2">
+              <Text ref={valueHeading} accessibilityRole="header" aria-level={valuesHeadingLevel} tabIndex={-1} aria-live="polite" accessibilityLiveRegion="polite"
+                className="py-2 text-sm font-semibold text-ink-700 dark:text-ink-200">
+                {label} · {page.first + 1}–{page.first + page.end - page.start} of {listed.length} values
+              </Text>
+              {listed.slice(page.start, page.end).reverse().map(({ point, index }) => {
+                const selected = index === cursorIndex;
+                const description = describePoint(point);
+                const amount = formatMoney(point.valueCents, { currency });
+                return (
+                  <Pressable key={point.date} accessibilityRole="button" accessibilityLabel={`${description}, ${amount}`}
+                    accessibilityState={{ selected }} aria-pressed={selected} onPress={() => selectIndex(index, true)}
+                    className={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 rounded-lg border-t border-ink-100 px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 dark:border-ink-800 ${
+                      selected ? 'bg-mint-50 dark:bg-mint-950' : 'hover:bg-ink-50 dark:hover:bg-ink-900'}`}>
+                    <View className="min-w-0 max-w-full flex-row items-center gap-1.5">
+                      {selected ? <Ionicons name="checkmark" size={15} color={colors.accent} aria-hidden accessible={false} /> : null}
+                      <Text className="min-w-0 shrink text-sm text-ink-600 dark:text-ink-300">{description}</Text>
+                    </View>
+                    <Text className="max-w-full text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{amount}</Text>
+                  </Pressable>
+                );
+              })}
+              {page.previous !== null || page.next !== null ? (
+                <View className="flex-row flex-wrap justify-between gap-2">
+                  {([['Newer', page.previous], ['Earlier', page.next]] as const).map(([title, target]) =>
+                    target !== null ? (
+                      <Pressable key={title} accessibilityRole="button" accessibilityLabel={`Show ${title.toLowerCase()} values`}
+                        onPress={() => showValues(target)} className="min-h-11 flex-row items-center gap-1 rounded-lg px-1 focus-visible:ring-2 focus-visible:ring-mint-500">
+                        <Ionicons name={title === 'Earlier' ? 'arrow-down' : 'arrow-up'} size={14} color={colors.accent} aria-hidden accessible={false} />
+                        <Text className="text-sm font-medium text-mint-700 dark:text-mint-300">{title}</Text>
+                      </Pressable>
+                    ) : null)}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
         </>
       ) : null}
     </View>

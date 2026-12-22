@@ -1,161 +1,63 @@
-import { Redirect, Tabs } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { StyleSheet, View, type ColorValue } from 'react-native';
-import { useQuery } from '@tanstack/react-query';
-import { countUnreadNotifications, notificationsQuery } from '@mintea/core';
+import { Tabs } from 'expo-router';
+import type { ReactElement } from 'react';
 
-import { useAuth, useClient } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
+import { TabContent, useAccountAccessOnFocus } from '../../lib/accountAccessBoundary';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useAdoptDeviceTimezone } from '../../lib/useAdoptDeviceTimezone';
-import { Loading } from '../../components/ui';
-import { MinteaLockup } from '../../components/BrandMark';
+import { TabScene } from '../../components/TabScene';
+import { RequireAuth } from '../../components/RequireAuth';
+import { ReportingTimeZoneBoundary } from '../../components/ReportingTimeZoneBoundary';
+import { AppNavigation } from '../../components/AppNavigation';
+import { destinations } from '../../lib/appDestinations';
+import { WorkspaceSearchProvider } from '../../components/navigation/WorkspaceSearch';
+import { OverviewPrivacyProvider } from '../../components/overview/OverviewPrivacyProvider';
 
-type IconName = React.ComponentProps<typeof Ionicons>['name'];
-
-const icon =
-  (name: IconName, focusedName: IconName) =>
-  ({
-    color,
-    size,
-    focused,
-  }: {
-    color: ColorValue;
-    size: number;
-    focused: boolean;
-  }) => (
-    <Ionicons
-      name={focused ? focusedName : name}
-      size={size}
-      color={color as string}
-    />
+function CheckedTab({ children, route }: { children: ReactElement; route: string }) {
+  useAccountAccessOnFocus();
+  // Browser history and tab titles may be visible outside the application.
+  // Only use fixed destination labels, never route parameters or ledger text.
+  const label = destinations.find((destination) => destination.route === route)?.label ?? 'Workspace';
+  const scene = (
+    <TabContent>
+      <TabScene label={label}>
+        {route === 'settings' ? children : <ReportingTimeZoneBoundary>{children}</ReportingTimeZoneBoundary>}
+      </TabScene>
+    </TabContent>
   );
+  return route === 'dashboard' ? <OverviewPrivacyProvider>{scene}</OverviewPrivacyProvider> : scene;
+}
 
-export default function TabsLayout() {
-  const { session, isLoading } = useAuth();
-  const client = useClient();
+function Navigation({ current }: { current?: string }) {
+  useAdoptDeviceTimezone();
+  return <AppNavigation current={current} />;
+}
+
+function Workspace() {
   const { colors } = useTheme();
   const { isCompact } = useBreakpoint();
-  const notifications = useQuery({
-    ...notificationsQuery(client),
-    enabled: Boolean(session),
-  });
-  const unreadCount = countUnreadNotifications(notifications.data ?? []);
-
-  // Before the gates below: hooks cannot sit after an early return.
-  useAdoptDeviceTimezone();
-
-  if (isLoading) return <Loading />;
-  if (!session) return <Redirect href="/(auth)/sign-in" />;
 
   return (
-    <Tabs
-      initialRouteName="dashboard"
-      screenOptions={{
-        headerShown: false,
-        // A bottom bar is right on a phone and wrong on a desktop browser,
-        // where navigation belongs at the side. React Navigation 7 can place
-        // the same tab bar either way, so this is the whole responsive nav.
-        tabBarPosition: isCompact ? 'bottom' : 'left',
-        tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.textMuted,
-        // The sidebar's default active pill is iOS system blue. Left alone it
-        // is the one un-branded element on the whole page.
-        tabBarActiveBackgroundColor: isCompact ? undefined : colors.accentSoft,
-        ...(!isCompact
-          ? {
-              tabBarBackground: () => (
-                <View
-                  style={[
-                    StyleSheet.absoluteFill,
-                    { pointerEvents: 'none' },
-                  ]}
-                  className="bg-white dark:bg-ink-900"
-                >
-                  <View className="border-b border-ink-200 px-4 pb-4 pt-6 dark:border-ink-800">
-                    <MinteaLockup compact />
-                  </View>
-                </View>
-              ),
-            }
-          : {}),
-        tabBarStyle: {
-          // The desktop brand lives in `tabBarBackground`; keeping the tab
-          // container opaque can cover that layer after a tab transition on
-          // React Navigation web.
-          backgroundColor: isCompact ? colors.surface : 'transparent',
-          borderTopColor: colors.border,
-          borderRightColor: colors.border,
-          // minWidth as well as width: the sidebar sets its own minWidth from
-          // a proportion of the window (25%), which silently beats `width`.
-          ...(isCompact
-            ? {
-                minHeight: 68,
-                paddingTop: 6,
-                paddingBottom: 6,
-              }
-            : {
-                width: 240,
-                minWidth: 240,
-                maxWidth: 240,
-                paddingTop: 104,
-                paddingHorizontal: 12,
-              }),
-        },
-        tabBarLabelStyle: isCompact
-          ? { fontSize: 11, fontWeight: '600' }
-          : { fontSize: 15, fontWeight: '600' },
-        tabBarItemStyle: isCompact
-          ? { paddingTop: 4 }
-          : { borderRadius: 12, marginBottom: 4, paddingVertical: 7 },
-        tabBarHideOnKeyboard: true,
-        sceneStyle: { backgroundColor: colors.background },
-      }}
-    >
-      <Tabs.Screen
-        name="dashboard"
-        options={{
-          title: 'Dashboard',
-          tabBarIcon: icon('grid-outline', 'grid'),
+    <WorkspaceSearchProvider>
+      <Tabs
+        initialRouteName="dashboard"
+        backBehavior="history"
+        screenLayout={({ children, route }) => <CheckedTab route={route.name}>{children}</CheckedTab>}
+        tabBar={({ state }) => <TabContent><Navigation current={state.routes[state.index]?.name} /></TabContent>}
+        screenOptions={{
+          headerShown: false,
+          tabBarPosition: isCompact ? 'bottom' : 'left',
+          sceneStyle: { backgroundColor: colors.background },
         }}
-      />
-      <Tabs.Screen
-        name="accounts"
-        options={{
-          title: 'Accounts',
-          tabBarIcon: icon('wallet-outline', 'wallet'),
-        }}
-      />
-      <Tabs.Screen
-        name="transactions"
-        options={{
-          title: 'Transactions',
-          tabBarIcon: icon('swap-horizontal-outline', 'swap-horizontal'),
-        }}
-      />
-      <Tabs.Screen
-        name="budget"
-        options={{
-          title: 'Budget',
-          tabBarIcon: icon('pie-chart-outline', 'pie-chart'),
-        }}
-      />
-      <Tabs.Screen
-        name="notifications"
-        options={{
-          title: 'Notifications',
-          tabBarIcon: icon('notifications-outline', 'notifications'),
-          tabBarBadge:
-            unreadCount > 0 ? (unreadCount > 99 ? '99+' : unreadCount) : undefined,
-        }}
-      />
-      <Tabs.Screen
-        name="settings"
-        options={{
-          title: 'Settings',
-          tabBarIcon: icon('settings-outline', 'settings'),
-        }}
-      />
-    </Tabs>
+      >
+        {destinations.map(({ route, label }) => (
+          <Tabs.Screen key={route} name={route} options={{ title: label }} />
+        ))}
+      </Tabs>
+    </WorkspaceSearchProvider>
   );
+}
+
+export default function TabsLayout() {
+  return <RequireAuth><Workspace /></RequireAuth>;
 }

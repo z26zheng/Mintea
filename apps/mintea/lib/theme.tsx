@@ -17,39 +17,8 @@ import {
   type ThemePreference,
 } from "./themePreference";
 
-/**
- * Raw colour values for things that can't take a Tailwind class — SVG charts,
- * status bars, native navigation options. Kept in sync with the palette in
- * tailwind.config.js by hand; there are few enough of them that generating it
- * isn't worth the build step.
- */
-export const palette = {
-  mint: {
-    100: "#D3F5E6",
-    300: "#72D9B0",
-    400: "#3FC291",
-    500: "#1FA678",
-    600: "#138661",
-    700: "#106B4F",
-    900: "#0C4635",
-  },
-  ink: {
-    50: "#F7F9F7",
-    100: "#EFF3F0",
-    200: "#E2E8E4",
-    300: "#CDD7D1",
-    400: "#A4ADB8",
-    500: "#74808E",
-    600: "#54606E",
-    700: "#3C4753",
-    800: "#28313B",
-    900: "#1A212A",
-    950: "#0E1513",
-  },
-  positive: "#12A150",
-  negative: "#DC2626",
-  white: "#FFFFFF",
-} as const;
+import palette from "./palette.json";
+export { palette };
 
 export type ThemeColors = {
   background: string;

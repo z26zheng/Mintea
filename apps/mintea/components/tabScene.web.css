@@ -1,0 +1,40 @@
+.mintea-skip {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+  max-width: calc(100% - 24px);
+  padding: 12px 20px;
+  transform: translateY(calc(-100% - 24px));
+  background: #075942;
+  color: #fff;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.mintea-skip:focus {
+  transform: translateY(0);
+  box-shadow: 0 0 0 3px #fff;
+}
+
+/* Retained tabs lose their id and visibility immediately when unfocused.
+   Only fade the incoming workspace, without a transform that could move
+   a fixed sheet, reset scroll position or change a chart hit target. */
+@media (prefers-reduced-motion: no-preference) {
+  #mintea-content {
+    animation: mintea-open-page 155ms cubic-bezier(.22, .68, .27, 1);
+  }
+
+  :is(nav, [role="navigation"])[aria-label="Main"] :is(a, [role="link"], [role="radio"]),
+  #mintea-content :is([role="button"], [role="radio"], [role="tab"]) {
+    transition-property: background-color, border-color;
+    transition-duration: 140ms;
+    transition-timing-function: ease-out;
+  }
+}
+
+@keyframes mintea-open-page {
+  from { opacity: .76; }
+  to { opacity: 1; }
+}

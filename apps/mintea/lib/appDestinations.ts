@@ -1,0 +1,48 @@
+import type { ComponentProps } from 'react';
+import type { Ionicons } from '@expo/vector-icons';
+import type { Href } from 'expo-router';
+
+type Glyph = ComponentProps<typeof Ionicons>['name'];
+
+export type Destination = {
+  route: string;
+  label: string;
+  short?: string;
+  icon: Glyph;
+  selectedIcon: Glyph;
+  modal?: Href;
+};
+
+const home = { route: 'dashboard', label: 'Overview', short: 'Home', icon: 'grid-outline', selectedIcon: 'grid' } as const;
+const accounts = { route: 'accounts', label: 'Accounts', icon: 'wallet-outline', selectedIcon: 'wallet' } as const;
+const activity = { route: 'transactions', label: 'Transactions', short: 'Activity', icon: 'swap-horizontal-outline', selectedIcon: 'swap-horizontal' } as const;
+const budget = { route: 'budget', label: 'Budget', icon: 'pie-chart-outline', selectedIcon: 'pie-chart' } as const;
+const bills = { route: 'bills', label: 'Bills', icon: 'calendar-outline', selectedIcon: 'calendar', detail: 'Upcoming payments and subscriptions' } as const;
+const plan = { route: 'plan', label: 'Plan', icon: 'flag-outline', selectedIcon: 'flag', detail: 'Goals, debt payoff and cash forecasts' } as const;
+const reports = { route: 'reports', label: 'Reports', icon: 'stats-chart-outline', selectedIcon: 'stats-chart', detail: 'Spending, income and Ask Mintea' } as const;
+export const inbox = { route: 'notifications', label: 'Notifications', short: 'Alerts', icon: 'notifications-outline', selectedIcon: 'notifications' } as const;
+const settings = { route: 'settings', label: 'Settings', icon: 'settings-outline', selectedIcon: 'settings', detail: 'Banks, categories and security' } as const;
+export const more = { route: 'more', label: 'More', icon: 'ellipsis-horizontal', selectedIcon: 'ellipsis-horizontal-circle' } as const;
+
+const investments = { route: 'holdings', label: 'Investments', short: 'Portfolio', modal: '/holdings', icon: 'trending-up-outline',
+  selectedIcon: 'trending-up', detail: 'Positions, returns and cost basis' } as const;
+const family = { route: 'family', label: 'Family', modal: '/family', icon: 'people-outline',
+  selectedIcon: 'people', detail: 'Members and account sharing' } as const;
+
+// Keep a single URL for each of these destinations. They have a workspace
+// sidebar on larger browsers and present as sheets on native.
+export const workspacePages = { holdings: investments, family } as const;
+export const daily: readonly Destination[] = [home, accounts, activity];
+export const planning: readonly Destination[] = [budget, bills, plan, reports, investments];
+export const tools: readonly Destination[] = [family, inbox, settings];
+export const phone: readonly Destination[] = [...daily, budget, more];
+export const secondary = [bills, plan, reports, inbox, settings];
+export const destinations: readonly Destination[] = [...daily, budget, ...secondary, more];
+export const moreGroups = [
+  { title: 'Money', rows: [bills, plan, reports, investments] },
+  { title: 'Household and settings', rows: [family, settings] },
+] as const;
+
+export function destinationHref(destination: Destination): Href {
+  return destination.modal ?? (`/(tabs)/${destination.route}` as Href);
+}

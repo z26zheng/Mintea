@@ -7,7 +7,7 @@
   body,
   #root {
     min-height: 100%;
-    background: #f7f9f7;
+    background: #f5f7f6;
   }
 
   body {
@@ -22,7 +22,16 @@
   .dark,
   .dark body,
   .dark #root {
-    background: #0e1513;
+    background: #0d1411;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+
+  :focus-visible {
+    outline: 2px solid #11ab70;
+    outline-offset: 3px;
   }
 
   ::selection {
@@ -35,6 +44,10 @@
     scrollbar-width: thin;
   }
 
+  .dark * {
+    scrollbar-color: #34453e transparent;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -42,5 +55,86 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* A lazy route renders no page while downloading. This message stays out
+   of both layout and accessibility as soon as the page has mounted. */
+.mintea-tab-loading {
+  display: none;
+}
+
+.mintea-tab-loading:only-child {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  color: #46645a;
+  font-size: 15px;
+  visibility: hidden;
+  animation: mintea-wait 0s 250ms forwards;
+}
+
+@keyframes mintea-wait {
+  to { visibility: visible; }
+}
+
+.mintea-recovery {
+  display: flex;
+  flex: 1;
+  align-items: safe center;
+  justify-content: center;
+  background: #f5f7f6;
+  color: #132c22;
+  min-height: 0;
+  padding: 24px;
+  overflow: auto;
+}
+
+.mintea-recovery > div {
+  max-width: 27rem;
+  display: grid;
+  gap: 16px;
+}
+
+.mintea-recovery h1 {
+  font-size: 1.65rem;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+  margin: 0 0 10px;
+}
+
+.mintea-recovery p {
+  font-size: 1rem;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.mintea-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.mintea-recovery-actions button {
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid currentColor;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  border-radius: 16px;
+  cursor: pointer;
+}
+
+.mintea-recovery-actions button:first-child {
+  background: #007852;
+  border-color: transparent;
+  color: white;
+}
+
+.dark .mintea-recovery,
+.dark .mintea-tab-loading {
+  background: #0d1411;
+  color: #f1f9f6;
 }
 

@@ -1,0 +1,174 @@
+import { useEffect, useState } from 'react';
+import { moveInlineRadio } from '../lib/choiceKeyboard';
+import { Keyboard, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Link } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useQuery } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { countUnreadNotifications, notificationsQuery } from '@mintea/core';
+
+import { daily, destinationHref, inbox, more, phone, planning, secondary, tools, type Destination } from '../lib/appDestinations';
+import { useRememberRouteModal } from '../lib/routeModal';
+import { useAuth } from '../lib/auth';
+import { useBreakpoint } from '../lib/breakpoints';
+import { useTheme } from '../lib/theme';
+import { MinteaLockup, MinteaMark } from './BrandMark';
+import { WorkspaceSearchButton } from './navigation/WorkspaceSearch';
+
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-inset';
+const choices = [
+  { mode: 'system', title: 'Use system appearance', icon: 'desktop-outline' },
+  { mode: 'light', title: 'Light appearance', icon: 'sunny-outline' },
+  { mode: 'dark', title: 'Dark appearance', icon: 'moon-outline' },
+] as const;
+
+export function AppearancePicker({ showLabels = false }: { showLabels?: boolean }) {
+  const { colors, preference, setPreference } = useTheme();
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <View>
+      <View accessibilityRole="radiogroup" accessibilityLabel="Appearance"
+        {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}
+        className="flex-row rounded-full bg-ink-100 p-1 dark:bg-ink-800">
+        {choices.map(({ mode, title, icon }) => {
+          const selected = mode === preference;
+          return (
+            <Pressable key={mode} accessibilityRole="radio" accessibilityLabel={title} tabIndex={Platform.OS === 'web' ? (selected && !busy ? 0 : -1) : undefined}
+              accessibilityState={{ checked: selected, disabled: busy }} aria-checked={selected}
+              disabled={busy}
+              onPress={async () => {
+                setBusy(true);
+                setError(false);
+                try { await setPreference(mode); }
+                catch { setError(true); }
+                finally { setBusy(false); }
+              }}
+              className={`min-h-11 min-w-0 flex-1 items-center justify-center rounded-full ${showLabels ? 'gap-1 px-1 py-2' : ''} ${focus} ${selected
+                ? 'bg-white shadow-sm dark:bg-ink-700'
+                : 'hover:bg-white/60 dark:hover:bg-ink-700/60'}`}>
+              <Ionicons name={icon} size={17} color={selected ? colors.text : colors.textMuted} accessible={false} aria-hidden />
+              {showLabels ? (
+                <Text className="text-center text-sm font-medium text-ink-800 dark:text-ink-100">
+                  {mode === 'system' ? 'System' : mode === 'light' ? 'Light' : 'Dark'}
+                </Text>
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </View>
+      {error ? <Text accessibilityRole="alert" className="mt-1 text-xs text-negative dark:text-red-300">Couldn’t save appearance.</Text> : null}
+    </View>
+  );
+}
+
+export function useUnreadCount() {
+  const { client } = useAuth();
+  const notifications = useQuery(notificationsQuery(client));
+  return countUnreadNotifications(notifications.isError ? [] : notifications.data ?? []);
+}
+
+export function AppNavigation({ current }: { current?: string }) {
+  const { colors, isDark } = useTheme();
+  const { width, isCompact } = useBreakpoint();
+  const { height, fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const remember = useRememberRouteModal();
+  const count = useUnreadCount();
+  const [editing, setEditing] = useState(false);
+  // A custom tab bar owns keyboard and safe area handling on phones.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => setEditing(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setEditing(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+
+  const rail = width < 1060;
+  const usableHeight = height - insets.top - insets.bottom;
+  const compactHeight = usableHeight < 864;
+  // Keep the entire sidebar in view on short laptop screens without
+  // reducing the 44-point controls or hiding the appearance picker.
+  const short = !rail && usableHeight < 752;
+  const rowGap = short ? 'gap-0' : compactHeight ? 'gap-0.5' : 'gap-1';
+  const sideItem = rail
+    ? `min-h-12 justify-center gap-1 ${compactHeight ? 'py-1' : 'py-2'}`
+    : `flex-row gap-3 px-3.5 ${compactHeight ? 'min-h-11 py-2' : 'min-h-12 py-3'}`;
+  function item(dest: Destination) {
+    const href = destinationHref(dest);
+    const active = current === dest.route || (dest === more && secondary.some((s) => s.route === current));
+    const badge = count > 0 && (dest === inbox || dest === more);
+    const label = rail ? dest.short ?? dest.label : dest.label;
+    const color = active ? (isDark ? '#A3EFC7' : '#006342') : colors.textMuted;
+    const icon = (
+      <View className="relative shrink-0">
+        <Ionicons name={active ? dest.selectedIcon : dest.icon}
+          size={isCompact ? 21 : 19} color={color} accessible={false} />
+        {badge && (isCompact || rail) ? (
+          <View className="absolute -right-1 -top-0.5 h-2.5 w-2.5 rounded-full border border-white bg-mint-500 dark:border-ink-900" />
+        ) : null}
+      </View>
+    );
+    const surface = active
+      ? 'bg-mint-100/70 dark:bg-mint-900/80'
+      : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700';
+    return (
+      <Link key={dest.route} href={href} asChild>
+        <Pressable
+          onPress={dest.modal ? (event) => remember(href, event.currentTarget, () => document.getElementById('workspace-search-launcher')) : undefined}
+          accessibilityRole="link"
+          accessibilityLabel={badge ? `${label}, ${count} unread ${count === 1 ? 'notification' : 'notifications'}` : label}
+          accessibilityState={{ selected: active }}
+          aria-current={active ? 'page' : undefined}
+          className={`items-center rounded-2xl ${focus} ${isCompact
+            ? 'min-h-[54px] min-w-0 flex-1 justify-center gap-1 active:bg-ink-100 dark:active:bg-ink-800'
+            : `${surface} ${sideItem}`}`}
+        >
+          {icon}
+          {!isCompact && rail && fontScale > 1.3 ? null : (
+            <Text numberOfLines={1} maxFontSizeMultiplier={isCompact ? 1.25 : 1.5}
+              style={{ color, fontSize: isCompact ? (width < 360 ? 10 : 11) : rail ? 11 : 15 }}
+              className={`${active ? 'font-semibold' : 'font-medium'} ${!rail ? 'flex-1' : ''}`}>
+              {label}
+            </Text>
+          )}
+          {badge && !rail ? (
+            <Text className="rounded-full bg-mint-100 px-2 py-0.5 text-xs font-semibold text-mint-800 dark:bg-mint-950 dark:text-mint-300">{count > 99 ? '99+' : count}</Text>
+          ) : null}
+        </Pressable>
+      </Link>
+    );
+  }
+
+  if (isCompact) return editing ? null : (
+    <View role="navigation" accessibilityLabel="Main"
+      className="flex-row border-t border-ink-200 bg-white pt-1 dark:border-ink-800 dark:bg-ink-900"
+      style={{ paddingBottom: Math.max(6, insets.bottom), paddingLeft: insets.left, paddingRight: insets.right }}>
+      {phone.map(item)}
+    </View>
+  );
+
+  return (
+    <View role="navigation" accessibilityLabel="Main"
+      className="border-r border-ink-200/70 bg-white dark:border-ink-800/70 dark:bg-ink-900"
+      style={{ width: (rail ? 100 : 236) + insets.left, paddingLeft: insets.left, paddingTop: insets.top, paddingBottom: insets.bottom }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}
+        contentContainerClassName={rail ? 'px-1.5 py-4' : short ? 'px-4 pb-2' : 'px-4 pb-5'}>
+        <Link href="/" asChild>
+          <Pressable accessibilityRole="link" accessibilityLabel="Mintea homepage"
+            className={`rounded-xl ${focus} ${rail ? 'mb-3 items-center py-1' : short ? 'my-2 pl-3' : compactHeight ? 'my-3 pl-3' : 'mb-6 mt-7 pl-3'}`}>
+            {rail ? <MinteaMark size={34} /> : <MinteaLockup compact />}
+          </Pressable>
+        </Link>
+        <WorkspaceSearchButton placement={rail ? 'rail' : 'sidebar'} />
+        <View className={rowGap}>{daily.map(item)}</View>
+        <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${compactHeight ? 'my-2' : 'my-5'}`} />
+        <View className={rowGap}>{planning.map(item)}</View>
+        <View className={short ? 'min-h-2 flex-1' : 'min-h-4 flex-1'} />
+        <View className="mx-3 mb-2 h-px bg-ink-100 dark:bg-ink-800" />
+        <View className={rowGap}>{tools.map(item)}</View>
+        {!rail ? <View className={short ? 'mt-2 px-2' : 'mt-4 px-2'}><AppearancePicker /></View> : null}
+      </ScrollView>
+    </View>
+  );
+}

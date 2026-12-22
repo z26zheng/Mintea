@@ -1,18 +1,36 @@
 import "../global.css";
 
-import { useState } from "react";
-import { Stack } from "expo-router";
+import { useEffect } from "react";
+import { activateChoiceWithSpace } from "../lib/choiceKeyboard";
+import { Redirect, Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
+import { ReportingTimeZoneBoundary } from "../components/ReportingTimeZoneBoundary";
+import { WebDestinationTitle } from "../components/WebDestinationTitle";
+import { finishWebStartup, WebRouteRecovery, WebScreenError } from "../components/WebRouteRecovery";
 
 import { AuthProvider } from "../lib/auth";
+import { AccountAccessQueries, AccountAccessScene } from "../lib/accountAccessBoundary";
+import { DeviceLockProvider, DeviceLockScene } from "../lib/deviceLock";
+import { NativePushProvider } from "../lib/nativePush";
 import { supabase } from "../lib/supabase";
+import { watchClientNetwork } from "../lib/clientNetwork";
 import { ThemeProvider, useTheme } from "../lib/theme";
+import { useHomeShortcuts } from "../lib/useHomeShortcuts";
+
+// Production web routes load on demand. Handle a missing page inside its
+// navigator, and keep a separate fallback for a missing nested layout.
+export const unstable_settings = Platform.OS === "web" ? { screenErrorBoundary: WebScreenError } : {};
+export const ErrorBoundary = Platform.OS === "web" ? WebRouteRecovery : undefined;
 
 function makeQueryClient() {
   return new QueryClient({
     defaultOptions: {
+      // Never put an implicit financial write in an offline queue. Local
+      // drafts can run, and remote operations must succeed or fail now.
+      mutations: { networkMode: "always", retry: false },
       queries: {
         staleTime: 30_000,
         retry: 1,
@@ -29,17 +47,53 @@ function ThemedStatusBar() {
   return <StatusBar style={isDark ? "light" : "dark"} />;
 }
 
+function HomeShortcuts() {
+  useHomeShortcuts();
+  return null;
+}
+
 export default function RootLayout() {
-  const [queryClient] = useState(makeQueryClient);
+  useEffect(() => {
+    if (supabase) return watchClientNetwork();
+  }, []);
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    finishWebStartup();
+    window.addEventListener("keydown", activateChoiceWithSpace);
+    return () => window.removeEventListener("keydown", activateChoiceWithSpace);
+  }, []);
 
   const stack = (
     <Stack
+      screenLayout={({ children, route }) => {
+        const guide = route.name === "help" || route.name === "privacy";
+        // All other scenes may depend on providers that are absent in a demo-only build.
+        if (!supabase) {
+          return guide || route.name === "index" || route.name === "preview"
+            ? children
+            : <Redirect href="/" />;
+        }
+
+        return (
+          <DeviceLockScene sensitive={["(auth)", "security/mfa", "family/accept"].includes(route.name)}>
+            {(guide || ["index", "(auth)", "security/mfa", "security/delete-account", "family/accept"].includes(route.name)
+              || (Platform.OS !== "web" && route.name === "preview"))
+              ? children
+              : <AccountAccessScene keepTabs={Platform.OS === "web" && route.name === "(tabs)"}>
+                  {route.name === "(tabs)" || route.name === "preview"
+                    ? children : <ReportingTimeZoneBoundary modal>{children}</ReportingTimeZoneBoundary>}
+                </AccountAccessScene>}
+          </DeviceLockScene>
+        );
+      }}
       screenOptions={{
         headerShown: false,
         contentStyle: { backgroundColor: "transparent" },
       }}
     >
       <Stack.Screen name="index" />
+      <Stack.Screen name="help" />
+      <Stack.Screen name="privacy" />
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="(tabs)" />
       <Stack.Screen
@@ -50,6 +104,13 @@ export default function RootLayout() {
         name="transaction/new"
         options={{ presentation: "modal" }}
       />
+      <Stack.Screen name="review" options={{ presentation: "modal" }} />
+      <Stack.Screen name="security/mfa" options={{ presentation: "modal" }} />
+      <Stack.Screen name="security/delete-account" options={{ presentation: "modal" }} />
+      <Stack.Screen name="holdings/index" options={{ presentation: Platform.OS === "web" ? "card" : "modal" }} />
+      <Stack.Screen name="account/history" options={{ presentation: "modal" }} />
+      <Stack.Screen name="account/reconcile" options={{ presentation: "modal" }} />
+      <Stack.Screen name="account/statement" options={{ presentation: "modal" }} />
       <Stack.Screen name="account/[id]" options={{ presentation: "modal" }} />
       <Stack.Screen
         name="account/duplicates"
@@ -67,26 +128,41 @@ export default function RootLayout() {
       <Stack.Screen name="tags/index" options={{ presentation: "modal" }} />
       <Stack.Screen name="rules/index" options={{ presentation: "modal" }} />
       <Stack.Screen name="export/index" options={{ presentation: "modal" }} />
-      <Stack.Screen name="reports/index" options={{ presentation: "modal" }} />
+      <Stack.Screen name="export/archive" options={{ presentation: "modal" }} />
       <Stack.Screen name="import/index" options={{ presentation: "modal" }} />
-      <Stack.Screen name="family/index" options={{ presentation: "modal" }} />
+      <Stack.Screen name="family/index" options={{ presentation: Platform.OS === "web" ? "card" : "modal" }} />
       <Stack.Screen name="family/accept" options={{ presentation: "modal" }} />
     </Stack>
   );
 
+  // Edge-to-edge Android windows can keep their full height even with
+  // adjustResize. Account for the keyboard once, above all routed forms.
+  // Padding measures the actual overlap, including when the OS already resized.
+  const routes = Platform.OS === "android" ? (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      {stack}
+    </KeyboardAvoidingView>
+  ) : stack;
+
   return (
     <SafeAreaProvider>
       <ThemeProvider>
+        {Platform.OS === "web" ? <WebDestinationTitle /> : null}
         <ThemedStatusBar />
-        <QueryClientProvider client={queryClient}>
-          {/* Without configuration there's no client to build, so the auth
-              context is skipped entirely and `index` renders the setup guide. */}
-          {supabase ? (
-            <AuthProvider client={supabase}>{stack}</AuthProvider>
-          ) : (
-            stack
-          )}
-        </QueryClientProvider>
+        {supabase ? (
+          <AuthProvider client={supabase}>
+            <AccountAccessQueries makeQueryClient={makeQueryClient}>
+              <DeviceLockProvider>
+                <NativePushProvider>
+                  {routes}
+                  {Platform.OS !== "web" ? <HomeShortcuts /> : null}
+                </NativePushProvider>
+              </DeviceLockProvider>
+            </AccountAccessQueries>
+          </AuthProvider>
+        ) : (
+          routes
+        )}
       </ThemeProvider>
     </SafeAreaProvider>
   );

@@ -1,0 +1,150 @@
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Ionicons } from '@expo/vector-icons';
+
+import { useTheme } from '../../lib/theme';
+import {
+  DEFAULT_OVERVIEW, moveOverviewCard, overviewStorageKey, parseOverviewLayout, toggleOverviewCard,
+  visibleOverviewCards, type OverviewCard, type OverviewLayout,
+} from '../../lib/overviewLayout';
+import { Button, IconButton } from '../ui';
+
+const CARDS: Record<OverviewCard, { icon: ComponentProps<typeof Ionicons>['name']; title: string }> = {
+  trend: { icon: 'trending-up-outline', title: 'Balance chart' },
+  budget: { icon: 'pie-chart-outline', title: 'Budget' },
+  cash: { icon: 'swap-horizontal-outline', title: 'Cash flow' },
+  activity: { icon: 'receipt-outline', title: 'Recent activity' },
+  bills: { icon: 'calendar-outline', title: 'Upcoming bills' },
+  goal: { icon: 'flag-outline', title: 'Savings goal' },
+  spending: { icon: 'stats-chart-outline', title: 'Top spending' },
+  balances: { icon: 'wallet-outline', title: 'Account balances' },
+};
+
+export function useOverviewLayout(userId: string) {
+  const key = overviewStorageKey(userId);
+  const trigger = useRef<View>(null);
+  const [saved, setSaved] = useState<{ key: string; layout: OverviewLayout } | null>(null);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (saved?.key === key) return;
+    let current = true;
+    void AsyncStorage.getItem(key).then((raw) => {
+      if (current) setSaved({ key, layout: parseOverviewLayout(raw) });
+    }).catch(() => {
+      if (current) setSaved({ key, layout: DEFAULT_OVERVIEW });
+    });
+    return () => { current = false; };
+  }, [key, saved?.key]);
+  const ready = saved?.key === key;
+  const layout = ready ? saved.layout : DEFAULT_OVERVIEW;
+
+  function close() {
+    setEditing(false);
+    if (Platform.OS === 'web') requestAnimationFrame(() => trigger.current?.focus());
+  }
+  return {
+    trigger,
+    layout,
+    ready,
+    edit: () => setEditing(true),
+    editor: editing && ready ? (
+      <LayoutEditor key={key} layout={layout} close={close}
+        save={async (next) => {
+          await AsyncStorage.setItem(key, JSON.stringify(next));
+          setSaved({ key, layout: next });
+          close();
+        }} />
+    ) : null,
+  };
+}
+
+function LayoutEditor({ layout, close, save }: {
+  layout: OverviewLayout; close: () => void; save: (next: OverviewLayout) => Promise<void>;
+}) {
+  const { colors } = useTheme();
+  const initial = useRef<View>(null);
+  const [draft, setDraft] = useState(layout);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
+  const visible = visibleOverviewCards(draft);
+  const rows = [...visible, ...draft.order.filter((id) => draft.hidden.includes(id))];
+  function move(id: OverviewCard, direction: -1 | 1) {
+    const next = moveOverviewCard(draft, id, direction);
+    setDraft(next);
+    setAnnouncement(`${CARDS[id].title} moved to position ${visibleOverviewCards(next).indexOf(id) + 1} of ${visible.length}.`);
+  }
+  function toggle(id: OverviewCard) {
+    const next = toggleOverviewCard(draft, id);
+    setDraft(next);
+    setAnnouncement(`${CARDS[id].title} ${next.hidden.includes(id) ? 'hidden' : 'shown'}.`);
+  }
+  return (
+    <Modal visible transparent animationType="none"
+      onShow={() => { if (Platform.OS === 'web') requestAnimationFrame(() => initial.current?.focus()); }}
+      onRequestClose={() => { if (!busy) close(); }}>
+      <SafeAreaView className="flex-1 items-center justify-end bg-black/40 sm:justify-center">
+        <Pressable accessible={false} tabIndex={-1} onPress={close} disabled={busy} className="absolute inset-0" />
+        <View accessibilityViewIsModal className="max-h-[94%] w-full max-w-[490px] overflow-hidden rounded-t-[28px] bg-white dark:bg-ink-900 sm:rounded-[28px]">
+          <View className="flex-row items-center gap-3 px-5 pb-1 pt-5 sm:px-6">
+            <View className="min-w-0 flex-1">
+              <Text accessibilityRole="header" className="text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-white">Edit overview</Text>
+            </View>
+            <IconButton ref={initial} label="Close overview editor" name="close" onPress={close} disabled={busy} />
+          </View>
+          <Text className="px-5 pb-4 text-sm leading-5 text-ink-600 dark:text-ink-300 sm:px-6">
+            Move or hide cards for this account on this device.
+          </Text>
+          <ScrollView showsVerticalScrollIndicator={false} className="shrink px-3 sm:px-4">
+            {rows.map((id, index) => {
+              const hidden = draft.hidden.includes(id);
+              const last = !hidden && visible.length === 1;
+              const { icon, title } = CARDS[id];
+              return (
+                <View key={id}>
+                  {index === visible.length ? (
+                    <Text accessibilityRole="header" className="px-2 pb-2 pt-4 text-sm font-semibold text-ink-500 dark:text-ink-400">Hidden</Text>
+                  ) : null}
+                  <View className="min-h-[60px] flex-row items-center border-t border-ink-100 pl-2 dark:border-ink-800">
+                    <Ionicons accessible={false} name={icon} color={hidden ? colors.textMuted : colors.accent} size={18} />
+                    <Text className={`ml-2 min-w-0 flex-1 text-sm font-medium ${hidden ? 'text-ink-500 dark:text-ink-400' : 'text-ink-900 dark:text-ink-50'}`}>{title}</Text>
+                    {!hidden ? ([-1, 1] as const).map((direction) => {
+                      const disabled = busy || !visible[index + direction];
+                      return (
+                        <Pressable key={direction} accessibilityRole="button" accessibilityLabel={`Move ${title} ${direction < 0 ? 'up' : 'down'}`}
+                          accessibilityState={{ disabled }} disabled={disabled} onPress={() => move(id, direction)}
+                          className={`h-11 w-11 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${disabled ? 'opacity-25' : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}>
+                          <Ionicons name={direction === -1 ? 'arrow-up' : 'arrow-down'} size={18} color={colors.textMuted} />
+                        </Pressable>
+                      );
+                    }) : null}
+                    <Pressable accessibilityRole="button" accessibilityLabel={`${hidden ? 'Show' : 'Hide'} ${title}`}
+                      disabled={busy || last} accessibilityState={{ disabled: busy || last }} onPress={() => toggle(id)}
+                      className={`h-11 w-11 items-center justify-center rounded-full hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 dark:hover:bg-ink-800 ${last ? 'opacity-30' : ''}`}>
+                      <Ionicons name={hidden ? 'add-circle-outline' : 'eye-off-outline'} size={20} color={hidden ? colors.accent : colors.textMuted} />
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })}
+          </ScrollView>
+          <View className="gap-2 border-t border-ink-100 px-4 py-4 dark:border-ink-800 sm:px-5">
+            <Text accessibilityLiveRegion="polite" aria-live="polite" className="absolute h-px w-px overflow-hidden opacity-0">{announcement}</Text>
+            {error ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">Couldn’t save. Allow device storage and try again.</Text> : null}
+            <View className="flex-row flex-wrap items-center justify-between gap-2">
+              <Button variant="ghost" label="Reset" disabled={busy} onPress={() => { setDraft(DEFAULT_OVERVIEW); setAnnouncement('Default order restored.'); }} />
+              <Button label="Save layout" loading={busy} onPress={async () => {
+                if (busy) return;
+                setBusy(true);
+                setError(false);
+                try { await save(draft); } catch { setBusy(false); setError(true); }
+              }} />
+            </View>
+          </View>
+        </View>
+      </SafeAreaView>
+    </Modal>
+  );
+}

@@ -1,0 +1,300 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Platform, Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  balanceTrendComparison,
+  buildFinancialChartSeries,
+  chartGranularityForPreset,
+  financialMetricHeadline,
+  financialMetricValue,
+  FINANCIAL_METRIC_DEFINITIONS,
+  formatFullDate,
+  formatMoney,
+  formatShortDate,
+  RANGE_PRESETS,
+  type BalanceChangePeriod,
+  type FinancialSeriesPoint,
+  type NetWorthSummary,
+  type RangePreset,
+} from '@mintea/core';
+import { useTheme } from '../../lib/theme';
+import { useMotionAllowed } from '../../lib/useMotionAllowed';
+import { Card, ErrorNotice, Money } from '../ui';
+import { FinancialChart, balancePointStatus } from '../FinancialChart';
+import { TrendControls, type TrendDisplay } from './TrendControls';
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
+import type { overviewHistoryScope } from './overviewReadScope';
+
+const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset';
+const focus = `${ring} focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300`;
+
+export type { TrendDisplay } from './TrendControls';
+export const DEFAULT_TREND_DISPLAY: TrendDisplay = { metric: 'netWorth', chart: 'line' };
+
+export function TrendPanel({
+  data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, addHistory,
+  openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, fill = false, balancesStale = false,
+}: {
+  data?: FinancialSeriesPoint[];
+  summary: NetWorthSummary | null;
+  currency: string;
+  currencies: string[];
+  onCurrency: (currency: string) => void;
+  preset: RangePreset;
+  onPreset: (preset: RangePreset) => void;
+  error: boolean;
+  retry: () => void;
+  openAccounts: () => void;
+  addHistory?: (event: GestureResponderEvent) => void;
+  openCashFlow?: () => void;
+  openCombined?: () => void;
+  balanceDetails?: (period: BalanceChangePeriod) => ReactNode;
+  display?: TrendDisplay;
+  onDisplay?: (display: TrendDisplay) => void;
+  historyScope?: ReturnType<typeof overviewHistoryScope>;
+  fill?: boolean;
+  balancesStale?: boolean;
+}) {
+  const { colors } = useTheme();
+  const { fontScale, width: windowWidth } = useWindowDimensions();
+  const [localDisplay, setLocalDisplay] = useState(DEFAULT_TREND_DISPLAY);
+  const { metric, chart } = display ?? localDisplay;
+  const noBalanceScope = summary === null && metric !== 'cashFlow';
+  const setDisplay = onDisplay ?? setLocalDisplay;
+  const [panelWidth, setPanelWidth] = useState(0);
+  const readableWidth = (panelWidth || windowWidth || 0) / Math.max(1, fontScale);
+  const small = readableWidth < 440;
+  const narrow = readableWidth < 340;
+  const plotHeight = panelWidth > 520 ? 183 : narrow ? 108 : small ? 123 : 154;
+  // The range has its own spacing budget. Keep six 44-point targets on
+  // one row whenever possible, with a balanced two-row fallback.
+  const rangeWidth = RANGE_PRESETS.length * 44;
+  const twoRows = readableWidth < rangeWidth;
+  // Explicit rows keep native layout from wrapping six flexible controls
+  // into uneven columns as the panel is measured.
+  const ranges = twoRows ? [RANGE_PRESETS.slice(0, 3), RANGE_PRESETS.slice(3)] : [RANGE_PRESETS];
+  const rangeInset = readableWidth >= rangeWidth + 40 ? 'mx-3 p-1 sm:mx-4'
+    : readableWidth >= rangeWidth + 8 || twoRows ? 'p-1' : 'py-1';
+  const definition = FINANCIAL_METRIC_DEFINITIONS[metric];
+  // Balance lines draw changes on the dates they were recorded.
+  const granularity = metric !== 'cashFlow' && chart === 'line'
+    ? 'daily'
+    : chartGranularityForPreset(preset);
+  const balanceEndpoints = useMemo(() => {
+    if (metric === 'cashFlow') return null;
+    const relevant = (data ?? []).filter(({ balanceCoverage }) => {
+      const coverage = balanceCoverage?.[metric];
+      return coverage && (coverage.coveredAccounts > 0 || Boolean(coverage.unverifiedAccounts));
+    });
+    const first = relevant[0];
+    const last = relevant.at(-1);
+    if (!first || !last) return null;
+    const endpoint = (point: FinancialSeriesPoint) => ({
+      date: point.date, coverage: point.balanceCoverage?.[metric], valueCents: financialMetricValue(point, metric),
+    });
+    return {
+      first: endpoint(first), last: endpoint(last),
+      hasUnverified: relevant.some(({ balanceCoverage }) => Boolean(balanceCoverage?.[metric].unverifiedAccounts)),
+    };
+  }, [data, metric]);
+  const { series, total, balance, first, latest, outOfRange } = useMemo(() => {
+    try {
+      const series = buildFinancialChartSeries(data ?? [], metric, granularity);
+      const daily = metric === 'cashFlow' ? [] : granularity === 'daily' ? series
+        : buildFinancialChartSeries(data ?? [], metric, 'daily');
+      return {
+        series,
+        total: financialMetricHeadline(series, metric),
+        balance: balanceTrendComparison(daily),
+        latest: daily.at(-1),
+        first: daily[0],
+        outOfRange: false,
+      };
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return { series: [], total: null, balance: balanceTrendComparison([]), outOfRange: true };
+    }
+  }, [data, granularity, metric]);
+  const motionAllowed = useMotionAllowed(historyScope !== undefined);
+  const scope = useMemo(() => JSON.stringify([historyScope, currency]), [currency, historyScope]);
+  const view = `${metric}-${chart}-${preset}`;
+  const pendingTransition = useRef<{ scope: string; view: string } | null>(null);
+  const canRequestTransition = motionAllowed && !error && !balancesStale;
+  const canTransition = canRequestTransition && !noBalanceScope && !outOfRange;
+  function changeView(next: TrendDisplay, nextPreset: RangePreset) {
+    const target = `${next.metric}-${next.chart}-${nextPreset}`;
+    if (canRequestTransition && target !== view) pendingTransition.current = { scope, view: target };
+  }
+  const takeTransition = useCallback(() => {
+    if (pendingTransition.current?.scope !== scope || pendingTransition.current.view !== view) return false;
+    pendingTransition.current = null;
+    return true;
+  }, [scope, view]);
+  useLayoutEffect(() => {
+    const pending = pendingTransition.current;
+    if (pending && (!canTransition || pending.scope !== scope || pending.view !== view || (data !== undefined && series.length < 2))) {
+      pendingTransition.current = null;
+    }
+  }, [canTransition, data, scope, series.length, view]);
+  const start = first?.date;
+  const change = balanceEndpoints?.hasUnverified ? null : balance.change;
+  const up = (change?.changeCents ?? 0) > 0;
+  const favorable = metric === 'liabilities' ? !up : up;
+  const latestStatus = latest ? balancePointStatus(latest) : null;
+  const showDate = (day: string) => day.slice(0, 4) === latest?.date.slice(0, 4)
+    ? formatShortDate(day) : `${formatShortDate(day)}, ${day.slice(0, 4)}`;
+  const through = latest && (small && start?.slice(0, 4) === latest.date.slice(0, 4)
+    ? formatShortDate(latest.date) : `${formatShortDate(latest.date)}, ${latest.date.slice(0, 4)}`);
+  const recordedDate = latest?.coverage?.lastRecordedDate;
+  const coverage = latest?.coverage;
+  const partial = coverage && coverage.coveredAccounts < coverage.eligibleAccounts
+    ? `${coverage.coveredAccounts} of ${coverage.eligibleAccounts} accounts` : null;
+  const context = [balance.scopeChanged ? 'Accounts in this trend changed' : null,
+    recordedDate && !coverage?.recordedAccounts ? `Latest reading ${showDate(recordedDate)}`
+      : latestStatus && latestStatus !== 'Recorded' ? latestStatus : null, partial].filter(Boolean).join(' · ');
+  const unverifiedNotice = balanceEndpoints?.hasUnverified
+    ? balanceEndpoints.last.valueCents === null
+      ? `No verified ${currency} balance for ${formatFullDate(balanceEndpoints.last.date)}. Only verified amounts appear in the chart.`
+      : `Some amounts have a different or unverified currency. The chart shows verified ${currency} balances only.`
+    : null;
+  const cashFlowAction = metric === 'cashFlow' && openCashFlow ? (
+    <Pressable accessibilityRole="button" onPress={openCashFlow}
+      className={`min-h-11 flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
+      <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">View this period in Reports</Text>
+      <Ionicons name="arrow-forward" color={colors.accent} size={15} accessible={false} />
+    </Pressable>
+  ) : null;
+  const comparison = metric === 'cashFlow' ? (
+    cashFlowAction ?? <Text className="text-sm text-ink-500 dark:text-ink-400">Posted income less spending for this period</Text>
+  ) : (
+    <View className="gap-0.5">
+      {change && start ? (
+        <View className="flex-row flex-wrap items-center gap-x-2">
+          <Text className={`max-w-full text-sm font-semibold tabular-nums web:[overflow-wrap:anywhere] ${!change.changeCents
+            ? 'text-ink-600 dark:text-ink-300' : favorable ? 'text-positive dark:text-mint-300' : 'text-negative dark:text-red-300'}`}>
+            {formatMoney(change.changeCents, { currency, signDisplay: 'exceptZero' })}
+            {change.changeRatio !== null && Math.abs(change.changeRatio) >= 0.0005
+              ? ` (${Math.abs(change.changeRatio * 100).toFixed(1)}%)` : ''}
+          </Text>
+          <Text className="max-w-full text-sm text-ink-600 dark:text-ink-300">{showDate(start)} – {through}</Text>
+        </View>
+      ) : through ? <Text className="text-sm text-ink-600 dark:text-ink-300">Through {through}</Text> : null}
+      {context ? <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{context}</Text> : null}
+    </View>
+  );
+
+  // Keep the range above loading, but share a row with the metric on
+  // wide cards. Measure the card itself, since desktop columns can be narrow.
+  const inlineRanges = panelWidth > 0 && readableWidth >= (currencies.length > 1 || currency !== 'USD' ? 586 : 502);
+  const selector = !balancesStale && !noBalanceScope ? (
+    <View accessibilityRole="radiogroup" accessibilityLabel="Chart range"
+      {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}
+      className={`rounded-2xl bg-ink-50 dark:bg-ink-950 ${inlineRanges ? 'w-[304px] p-1' : 'mb-3 sm:mb-4 ' + rangeInset}`}>
+      {ranges.map((row, index) => (
+        <View key={index} className="flex-row items-stretch">
+          {row.map((option) => {
+            const selected = preset === option;
+            return (
+              <Pressable key={option} accessibilityRole="radio" accessibilityLabel={option === 'ALL' ? 'Up to five years of history' : `${option} chart range`}
+                accessibilityState={{ checked: selected }} aria-checked={selected} onPress={() => {
+                  changeView({ metric, chart }, option);
+                  onPreset(option);
+                }}
+                tabIndex={Platform.OS === 'web' ? (selected ? 0 : -1) : undefined}
+                className={`min-h-[44px] min-w-0 flex-1 items-center justify-center rounded-full ${selected
+                  ? `${ring} bg-ink-900 focus-visible:ring-mint-300 dark:bg-mint-300 dark:focus-visible:ring-ink-950`
+                  : `${focus} hover:bg-ink-100 dark:hover:bg-ink-800`}`}>
+                <Text className={`text-xs font-semibold ${selected ? 'text-white dark:text-ink-950' : 'text-ink-600 dark:text-ink-300'}`}>
+                  {option === 'ALL' ? '5Y' : option}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  ) : null;
+
+  return (
+    <Card className={`overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3 ${fill ? 'grow' : ''}`}>
+      <TrendControls display={{ metric, chart }} onWidth={setPanelWidth} ranges={inlineRanges ? selector : null}
+        onDisplay={(next) => { changeView(next, preset); setDisplay(next); }}
+        currency={currency} currencies={currencies} onCurrency={(next) => {
+          if (currency !== next) pendingTransition.current = null;
+          onCurrency(next);
+        }} onCombined={openCombined} />
+      {!inlineRanges ? selector : null}
+      {error && !balancesStale && !noBalanceScope ? <ErrorNotice message={data ? 'History couldn’t refresh. Showing the last loaded values.' : 'History couldn’t load.'} onRetry={retry} /> : null}
+      {balancesStale ? (
+        <View accessibilityLiveRegion="polite" className="gap-2 px-4 py-4">
+          {summary ? <>
+            <Text className="text-sm text-ink-600 dark:text-ink-300">Last loaded net worth</Text>
+            <Money cents={summary.netCents} currency={currency} size="xl" />
+          </> : null}
+          <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Refresh Overview to check the trend and source balances.</Text>
+        </View>
+      ) : noBalanceScope ? (
+        <Text className="px-4 py-5 text-sm leading-5 text-ink-600 dark:text-ink-300">
+          No {currency} accounts are included in net worth.
+        </Text>
+      ) : data === undefined ? error ? null : (
+        <View aria-live="polite" accessibilityLiveRegion="polite" className="gap-2 px-4 pb-4">
+          <Text className="text-sm text-ink-500 dark:text-ink-400">Loading history…</Text>
+          <View aria-hidden className="h-12 w-48 max-w-full rounded-xl bg-ink-100 dark:bg-ink-800" />
+          <View aria-hidden style={{ height: 44 * fontScale }} />
+          <View aria-hidden className="justify-center" style={{ height: plotHeight + 44 }}>
+            <View className="border-t border-dashed border-ink-200 dark:border-ink-700" />
+          </View>
+        </View>
+      ) : outOfRange ? (
+        <Text className="px-4 py-12 text-sm leading-5 text-ink-600 dark:text-ink-300">
+          These amounts are too large to chart accurately. Choose another metric or a shorter date range.
+        </Text>
+      ) : total === null ? (
+        <View className="min-h-52 justify-center gap-2 px-4">
+          {metric === 'netWorth' && summary && !unverifiedNotice ? <Money cents={summary.netCents} currency={currency} size="xl" /> : null}
+          <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice ?? definition.emptyMessage}</Text>
+        </View>
+      ) : (
+        <FinancialChart key={`${scope}-${view}`}
+          series={series} label={definition.label} headlineCents={total} headlineLabel={latest
+            ? `${unverifiedNotice ? `Verified ${definition.label.toLowerCase()}` : definition.periodLabel}, ${formatFullDate(latest.date)}` : definition.periodLabel}
+          chartType={chart} granularity={granularity} currency={currency} featured comparison={comparison}
+          takeTransition={canTransition && series.length > 1 ? takeTransition : undefined} includeZero={metric === 'cashFlow'} height={plotHeight} />
+      )}
+      {!balancesStale && total !== null && unverifiedNotice ? (
+        <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice}</Text>
+      ) : null}
+      {data && !error && !outOfRange && !noBalanceScope && metric !== 'cashFlow' && balance.observations < 2 && addHistory ? (
+        <Pressable accessibilityRole="button" onPress={addHistory}
+          className={`mx-4 min-h-11 flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
+          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Add earlier balances</Text>
+          <Ionicons name="arrow-forward" color={colors.accent} size={15} accessible={false} />
+        </Pressable>
+      ) : null}
+      {!balancesStale && total === null && cashFlowAction ? <View className="px-4">{cashFlowAction}</View> : null}
+      {!noBalanceScope && metric === 'liabilities' && series.some((point) => point.valueCents < 0) ? (
+        <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">
+          Values below zero represent a net credit on your debt accounts.
+        </Text>
+      ) : null}
+      {balanceDetails && !error && !balancesStale && !outOfRange && !noBalanceScope && metric !== 'cashFlow' && balanceEndpoints &&
+        balanceEndpoints.first.date < balanceEndpoints.last.date
+        ? balanceDetails({ metric, currency, first: balanceEndpoints.first, last: balanceEndpoints.last }) : null}
+      {!balancesStale ? <Pressable accessibilityRole="button" onPress={openAccounts}
+        accessibilityHint="Open account balances in this currency."
+        className={`mx-3 flex-row items-center gap-2 rounded-lg border-t border-ink-100 px-1 py-2.5 hover:bg-ink-50 sm:py-3 dark:border-ink-800 dark:hover:bg-ink-800 ${focus} ${fill ? 'mt-auto' : ''}`}>
+        {summary ? [
+          { label: 'Latest assets', amount: summary.assetsCents },
+          { label: (summary.liabilitiesCents ?? 0) > 0 ? 'Latest net credit' : 'Latest liabilities', amount: summary.liabilitiesCents === null ? null : Math.abs(summary.liabilitiesCents) },
+        ].map(({ label, amount }) => (
+          <View key={label} className="min-w-0 flex-1 gap-1">
+            <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{label}</Text>
+            <Money cents={amount} currency={currency} size={panelWidth > 440 ? 'lg' : 'sm'} />
+          </View>
+        )) : <Text className="min-w-0 flex-1 text-sm font-medium text-ink-700 dark:text-ink-200">View accounts in {currency}</Text>}
+        <Ionicons name="chevron-forward" color={colors.textMuted} size={16} aria-hidden accessible={false} />
+      </Pressable> : null}
+    </Card>
+  );
+}
