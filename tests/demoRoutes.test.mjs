@@ -256,9 +256,9 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     useRouter: () => ({ replace: (href) => navigation.push(href) }),
   };
   const status = { cache: {}, revision: 0, status: 'ready' };
-  const ui = { Button: empty, ErrorNotice: ({ message }) => message, Loading: ({ label }) => label };
+  const ui = { Button: ({ label }) => label, ErrorNotice: ({ message }) => message, Loading: ({ label }) => label };
   const gate = loadRoute('lib/accountAccessBoundary.tsx', {
-    'expo-router': expo, 'react-native': { Platform: { OS: 'web' }, View: pass },
+    'expo-router': expo, 'react-native': { Platform: { OS: 'web' }, View: pass, Text: pass, ScrollView: pass },
     '@tanstack/react-query': { QueryClientProvider: pass }, '../components/ui': ui,
     './auth': auth, './tabRefresh': {}, './routeModal': { RouteFocusProvider: pass }, './accountAccess': {
       createAccountFormReceipt, createAccountAccessMonitor: () => ({ getSnapshot: () => status, subscribe: empty }),
@@ -301,6 +301,8 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     assert.match(html, /selected navigator/);
     assert.doesNotMatch(html, /private/);
     assert.match(html, phase === 'checking' ? /Checking account access/ : /Could not verify account access/);
+    if (phase === 'checking') assert.doesNotMatch(html, /Sign out|Check account deletion status/);
+    else assert.match(html, /Try again.*Sign out on this device.*Check account deletion status/);
   }
   status.status = 'ready';
   reader.mfaStatus = 'checking';

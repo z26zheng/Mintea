@@ -1,5 +1,5 @@
-import { Activity, createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
-import { AppState, Platform, View } from 'react-native';
+import { Activity, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { AccessibilityInfo, AppState, Platform, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { onlineManager, QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 
@@ -173,11 +173,77 @@ export function useAccountOutcome() {
   return { outcome, revision, report: receipt.report };
 }
 
+// Recovery must remain reachable even when a revoked session can no longer
+// read household membership. Keep private data out of this fallback.
+function AccessRecovery({ access }: { access: AccessContext }) {
+  const { signOut } = useAuth();
+  const router = useRouter();
+  const [step, setStep] = useState<'retry' | 'confirm' | 'pending' | 'failed'>('retry');
+  const leaving = useRef(false);
+  const heading = useRef<Text>(null);
+  const signOutButton = useRef<View>(null);
+  const previous = useRef(step);
+  useEffect(() => {
+    const prior = previous.current;
+    previous.current = step;
+    if (step === prior || step === 'pending' || step === 'failed') return;
+    const target = step === 'retry' ? signOutButton.current : heading.current;
+    if (!target) return;
+    if (Platform.OS === 'web') target.focus();
+    else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+  }, [step]);
+
+  async function leave() {
+    if (leaving.current) return;
+    leaving.current = true;
+    setStep('pending');
+    try {
+      await signOut();
+    } catch {
+      leaving.current = false;
+      setStep('failed');
+      return;
+    }
+    access.cache.clear();
+    router.replace({ pathname: '/(auth)/sign-in', params: { status: 'signed-out' } });
+  }
+
+  const confirm = step !== 'retry';
+  return (
+    <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+      <View className="w-full max-w-md self-center gap-4 px-6 py-12">
+        <Text ref={heading} accessibilityRole="header" tabIndex={-1}
+          className="text-2xl font-semibold tracking-tight text-ink-950 dark:text-ink-50">
+          {confirm ? 'Sign out of Mintea?' : 'Could not verify account access.'}
+        </Text>
+        <Text className="mb-2 text-base leading-6 text-ink-600 dark:text-ink-300">
+          {confirm
+            ? 'Unsaved changes on this device will close. Your accounts, bank connections and other signed-in devices stay as they are.'
+            : 'Your financial details are hidden. Check your connection and try again, or sign out here and sign back in.'}
+        </Text>
+        {confirm ? (
+          <>
+            {step === 'failed' ? <ErrorNotice message="Couldn’t sign out. Check your connection and try again." /> : null}
+            <Button label="Sign out" loading={step === 'pending'} onPress={() => { void leave(); }} />
+            <Button label="Cancel" variant="secondary" disabled={step === 'pending'} onPress={() => setStep('retry')} />
+          </>
+        ) : (
+          <>
+            <Button label="Try again" onPress={() => { void access.monitor.verify({ block: true }); }} />
+            <Button ref={signOutButton} label="Sign out on this device" variant="secondary" onPress={() => setStep('confirm')} />
+            <Button label="Check account deletion status" variant="ghost"
+              onPress={() => router.push({ pathname: '/security/delete-account', params: { resume: '1' } })} />
+          </>
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
 export function AccountAccessScene({ children, keepTabs = false }: { children: ReactNode; keepTabs?: boolean }) {
   const { retainingSession } = useAuth();
   const access = useContext(AccountAccessContext);
   const focused = useIsFocused();
-  const router = useRouter();
   useAccountAccessOnFocus();
   const blocked = Boolean(access?.managed && access.status !== 'ready') || (keepTabs && retainingSession);
   const revision = access?.revision ?? 0;
@@ -195,12 +261,7 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
         // into a second panel at the bottom of the viewport.
         <View className={keepTabs ? 'absolute inset-0 bg-ink-50 dark:bg-ink-950' : 'flex-1'}>
           {access?.status === 'unavailable' ? (
-            <View className="w-full max-w-lg flex-1 justify-center gap-4 self-center px-6">
-              <ErrorNotice message="Could not verify account access."
-                onRetry={() => { void access.monitor.verify({ block: true }); }} />
-              <Button label="Check account deletion status" variant="secondary" className="self-start"
-                onPress={() => router.push({ pathname: '/security/delete-account', params: { resume: '1' } })} />
-            </View>
+            <AccessRecovery key={revision} access={access} />
           ) : <Loading label={retainingSession ? "Checking your sign-in…" : "Checking account access…"} />}
         </View>
       ) : null}
