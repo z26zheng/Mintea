@@ -204,11 +204,12 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     : [];
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   const incoming = focused && topic === 'connections' && userId && !busy ? bankConnectionIntent.read(userId) : undefined;
-  const settled = !!householdId && items.isSuccess && !items.isFetching && !items.isPaused && !items.isPlaceholderData;
   const unavailable = profile.isError || profile.isPaused || items.isError || items.isPaused;
+  const settled = !unavailable && !!householdId && items.isSuccess && !items.isFetching && !items.isPlaceholderData;
   const incomingBank = settled && incoming?.householdId === householdId
     ? visibleItems?.find((item) => item.id === incoming?.itemId && item.owner_user_id === userId)?.id
     : undefined;
+  const displayedBank = incoming ? incomingBank : expandedBank;
   const bankTarget = incomingBank ?? (!incoming && arrivalBank === expandedBank && visibleItems?.some((item) => item.id === arrivalBank)
     ? arrivalBank : null);
   // Let Settings focus the selected disclosure after a pending read settles.
@@ -222,7 +223,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     if (!incoming || (!settled && !unavailable)) return;
     bankConnectionIntent.consume(incoming);
     setArrivalBank(incomingBank ?? null);
-    if (incomingBank) setExpandedBank(incomingBank);
+    setExpandedBank(incomingBank ?? null);
   }, [focused, incoming, incomingBank, settled, topic, unavailable]);
 
   const canSync = !!visibleItems?.some((item) => item.owner_user_id === userId && !pendingModes.has(item.id));
@@ -269,7 +270,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
               <Fragment key={item.id}>
                 {index ? <Divider /> : null}
                 <Bank item={item} label={connectionLabels.get(item.id) ?? 'Bank connection'}
-                  pendingMode={pendingModes.get(item.id)} expanded={(incomingBank ?? expandedBank) === item.id && topic !== 'connect'} busy={busy}
+                  pendingMode={pendingModes.get(item.id)} expanded={displayedBank === item.id && topic !== 'connect'} busy={busy}
                   targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
                   phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft) => onPhoneDraft(item.id, draft)}
                   onToggle={() => {
