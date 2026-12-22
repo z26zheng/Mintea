@@ -83,6 +83,10 @@ const mergePreview: AccountMergeReview = {
   transaction_count_to_move: 14,
   source_balance_count: 94,
   balance_dates_to_copy: 8,
+  verified_balance_matches: 4,
+  verified_balance_match_dates: ['2026-07-17', '2026-07-16', '2026-07-15'],
+  verified_balance_conflicts: 1,
+  verified_balance_conflict_dates: ['2026-07-12'],
   source_item_will_be_empty: true,
   revision: 'fixture',
   receipts_to_move: 2,
@@ -151,6 +155,7 @@ function DataTrustFixture() {
   const { colorScheme: activeColorScheme } = useColorScheme();
   const [keepId, setKeepId] = useState(duplicateCandidate.recommendedKeepId);
   const [preview, setPreview] = useState<AccountMergeReview | null>(null);
+  const [useVerifiedBalances, setUseVerifiedBalances] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [merging, setMerging] = useState(false);
   const [mergeState, setMergeState] = useState<
@@ -238,6 +243,7 @@ function DataTrustFixture() {
             </Text>
             <Text className="text-sm text-ink-500 dark:text-ink-400 text-center mt-1">
               14 unique transactions moved and 172 overlaps archived.
+              {useVerifiedBalances ? ' Kept the verified currency for 4 matching dates.' : ''}
             </Text>
             <Button
               label="Continue"
@@ -258,6 +264,8 @@ function DataTrustFixture() {
             candidate={duplicateCandidate}
             keepId={keepId}
             preview={preview}
+            useVerifiedBalances={useVerifiedBalances}
+            onVerifiedBalancesChange={setUseVerifiedBalances}
             previewing={previewing}
             merging={merging}
             error={duplicateError}
@@ -268,6 +276,7 @@ function DataTrustFixture() {
             }}
             onPreview={() => {
               setDuplicateError(null);
+              setUseVerifiedBalances(false);
               setPreviewing(true);
               setTimeout(() => {
                 setPreviewing(false);

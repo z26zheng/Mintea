@@ -37,6 +37,7 @@ type MergeSelection = {
 
 type MergePreview = MergeSelection & {
   data: AccountMergeReview;
+  verifiedBalanceRevision?: string;
 };
 
 function accountIds(
@@ -113,16 +114,18 @@ function DuplicateAccounts() {
       const disconnectItemId = preview.data.source_item_will_be_empty ? source.plaid_item_id : null;
       const result = await mergeDuplicateAccounts(client, {
         ...accountIds(candidate, keepId), review: preview.data,
+        verifiedBalanceRevision: preview.verifiedBalanceRevision,
         ...(disconnectItemId ? { disconnectItemId } : {}),
       });
+      const verifiedBalances = preview.verifiedBalanceRevision ? preview.data.verified_balance_matches : 0;
       if (disconnectItemId) {
         try {
           await disconnectPlaidItem(client, disconnectItemId, "remove");
         } catch {
-          return { ...result, pending: true };
+          return { ...result, verifiedBalances, pending: true };
         }
       }
-      return { ...result, pending: false };
+      return { ...result, verifiedBalances, pending: false };
     },
     onError: async () => {
       setPreview(null);
@@ -140,6 +143,7 @@ function DuplicateAccounts() {
         revision,
         moved: result.transaction_count_to_move,
         archived: result.overlapping_transaction_count,
+        verifiedBalances: result.verifiedBalances,
         bank: result.pending ? "pending" : result.source_item_will_be_empty ? "disconnected" : null,
       });
       await queryClient.invalidateQueries();
@@ -244,6 +248,13 @@ function DuplicateAccounts() {
                     candidate={candidate}
                     keepId={keepId}
                     preview={candidatePreview}
+                    useVerifiedBalances={!!candidatePreview && preview?.verifiedBalanceRevision === candidatePreview.revision}
+                    onVerifiedBalancesChange={(useVerified) => {
+                      if (!candidatePreview?.verified_balance_matches || previewMerge.isPending || merge.isPending) return;
+                      setPreview((current) => current?.data === candidatePreview
+                        ? { ...current, verifiedBalanceRevision: useVerified ? candidatePreview.revision : undefined }
+                        : current);
+                    }}
                     previewing={isPreviewing}
                     merging={isMerging}
                     disabled={previewMerge.isPending || merge.isPending}

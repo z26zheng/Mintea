@@ -153,7 +153,7 @@ export type AccountOutcome = {
   revision: number;
 } & (
   | { kind: 'recovery' }
-  | { kind: 'merge'; moved: number; archived: number; bank: 'disconnected' | 'pending' | null }
+  | { kind: 'merge'; moved: number; archived: number; verifiedBalances: number; bank: 'disconnected' | 'pending' | null }
 );
 
 export function verifiedOutcomeAccount<T extends AccountAccess & { deleted_at: string | null; merged_into_account_id: string | null }>(

@@ -689,6 +689,10 @@ export type AccountMergePreviewRow = {
 
 export type AccountMergeReview = AccountMergePreviewRow & {
   revision: string;
+  verified_balance_matches: number;
+  verified_balance_match_dates: string[];
+  verified_balance_conflicts: number;
+  verified_balance_conflict_dates: string[];
   receipts_to_move: number;
   transfers_to_unlink: number;
   source_rules: number;
@@ -1819,6 +1823,15 @@ export type Database = {
           p_source_account_id: string;
           p_destination_account_id: string;
           p_review?: AccountMergeReview;
+          p_disconnect_item_id?: string;
+        };
+        Returns: AccountMergePreviewRow[];
+      };
+      merge_duplicate_accounts_with_balances: {
+        Args: {
+          p_source_account_id: string;
+          p_destination_account_id: string;
+          p_review: AccountMergeReview;
           p_disconnect_item_id?: string;
         };
         Returns: AccountMergePreviewRow[];

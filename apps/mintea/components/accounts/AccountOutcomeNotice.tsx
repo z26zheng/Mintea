@@ -43,9 +43,11 @@ export function AccountOutcomeNotice({ accounts, viewer, heading }: {
   }, [account?.id, focused, outcome, report, revision]);
   if (!outcome || !account) return null;
   const href = { pathname: '/account/[id]', params: { id: account.id } } as const;
+  const balanceNote = outcome.kind === 'merge' && outcome.verifiedBalances
+    ? ` Kept the verified currency for ${outcome.verifiedBalances.toLocaleString()} matching ${outcome.verifiedBalances === 1 ? 'date' : 'dates'}.` : '';
   const detail = outcome.kind === 'recovery'
     ? `Account restored privately.${account.is_hidden ? ' It remains hidden from your account list.' : ''}`
-    : `Accounts merged. Moved ${outcome.moved.toLocaleString()} ${outcome.moved === 1 ? 'transaction' : 'transactions'} and archived ${outcome.archived.toLocaleString()} ${outcome.archived === 1 ? 'overlap' : 'overlaps'}.${outcome.bank === 'disconnected' ? ' Old bank disconnected.' : outcome.bank === 'pending' ? ' Bank disconnection was unconfirmed at the time of the merge.' : ''}`;
+    : `Accounts merged. Moved ${outcome.moved.toLocaleString()} ${outcome.moved === 1 ? 'transaction' : 'transactions'} and archived ${outcome.archived.toLocaleString()} ${outcome.archived === 1 ? 'overlap' : 'overlaps'}.${balanceNote}${outcome.bank === 'disconnected' ? ' Old bank disconnected.' : outcome.bank === 'pending' ? ' Bank disconnection was unconfirmed at the time of the merge.' : ''}`;
   return (
     <Card className="mb-4 flex-row items-start gap-3 border-mint-200 bg-mint-50 p-3 dark:border-mint-800 dark:bg-mint-950">
       <View className="pt-2"><DecorativeIcon name="checkmark-circle" size={20} color={colors.accent} /></View>

@@ -17,7 +17,7 @@ import { readAccountPages } from '../domain/accountPages';
 import { ensurePageReadActive, readExportPages } from '../domain/exportPages';
 import { isAssetType } from '../domain/accounts';
 import { manualAccountContribution } from '../domain/manualAccounts';
-import { toIsoDateInTimeZone, type IsoDate } from '../domain/dates';
+import { isValidIsoDate, toIsoDateInTimeZone, type IsoDate } from '../domain/dates';
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
@@ -326,6 +326,22 @@ export async function restoreReviewedManualAccount(
   return data;
 }
 
+// A review without the new overlap details cannot describe what will be
+// archived. Never silently fall back to an older preview for an irreversible merge.
+function checkBalanceReview(review: AccountMergeReview) {
+  const validDates = (count: number, dates: string[]) =>
+    Number.isSafeInteger(count) && count >= 0 && Array.isArray(dates) && dates.length === Math.min(count, 3) &&
+    dates.every((date, index) => typeof date === 'string' && isValidIsoDate(date) && (!index || date < dates[index - 1]!));
+  const { verified_balance_matches: matches, verified_balance_conflicts: conflicts,
+    verified_balance_match_dates: matchingDates, verified_balance_conflict_dates: conflictDates } = review;
+  if (!Number.isSafeInteger(review.source_balance_count) || !Number.isSafeInteger(review.balance_dates_to_copy) ||
+      review.balance_dates_to_copy < 0 || !validDates(matches, matchingDates) || !validDates(conflicts, conflictDates) ||
+      matchingDates.some((date) => conflictDates.includes(date)) ||
+      matches + conflicts > review.source_balance_count - review.balance_dates_to_copy) {
+    throw new Error('Could not verify overlapping balances. Refresh both accounts and preview the merge again.');
+  }
+}
+
 export async function previewAccountMerge(
   client: MinteaClient,
   input: { sourceAccountId: string; destinationAccountId: string },
@@ -338,6 +354,7 @@ export async function previewAccountMerge(
   );
 
   if (!preview?.revision) throw new Error('Could not preview this account merge');
+  checkBalanceReview(preview);
   return preview;
 }
 
@@ -364,10 +381,17 @@ export async function mergeDuplicateAccounts(
   input: {
     sourceAccountId: string; destinationAccountId: string;
     review: AccountMergeReview; disconnectItemId?: string;
+    verifiedBalanceRevision?: string;
   },
 ): Promise<AccountMergePreviewRow> {
+  checkBalanceReview(input.review);
+  const retain = input.verifiedBalanceRevision !== undefined;
+  if (retain && (!input.verifiedBalanceRevision || input.verifiedBalanceRevision !== input.review.revision ||
+      input.review.verified_balance_matches === 0)) {
+    throw new Error('Review the matching balance dates again before merging.');
+  }
   const rows = unwrap(
-    await client.rpc('merge_duplicate_accounts', {
+    await client.rpc(retain ? 'merge_duplicate_accounts_with_balances' : 'merge_duplicate_accounts', {
       p_source_account_id: input.sourceAccountId,
       p_destination_account_id: input.destinationAccountId,
       p_review: input.review,
