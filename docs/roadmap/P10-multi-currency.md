@@ -93,6 +93,15 @@ before public distribution. Mintea offers no currency trading or settlement.
 
 ## P10.2 — Original amounts and dated history
 
+After **Keep accounts**, an older reading can have the same amount as your
+statement and still lack a verified currency. In **Balance history**, the
+owner can correct that date or import a statement with Date, Balance and
+Currency. Choose a number format when a separator is ambiguous. Confirm
+currency changes one date at a time against the original statement. Mintea
+uses the amount you enter in the account currency and performs no exchange.
+If another device corrects that reading, refresh and choose again. An
+identical retry leaves the saved result alone.
+
 Account creation can start from a supported household default or a different
 two-decimal currency. Changing the currency clears any typed opening amount.
 Once saved, the account keeps that currency. Manual transfers require the

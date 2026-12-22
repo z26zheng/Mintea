@@ -458,3 +458,9 @@ Recheck cold launches from actual widgets, email returns, external file
 pickers, Android IME Back, and app-switcher protection with a native modal
 open before release. The synthetic tests retain state during suspension.
 An OS-terminated process can still lose an in-memory draft or staged file.
+
+On iOS, enable device lock, open **Receipts → Choose a file** and send the app
+to the background with Files still open. After unlocking, verify that the
+picker resumes or cancels cleanly. Open a bank CSV in the same process.
+This checks a possible missed dismissal callback when iOS removes a modal
+presenter. The interruption still needs a physical device test.

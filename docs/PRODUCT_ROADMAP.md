@@ -13,7 +13,7 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 The starting point was main at `f19c439`. The table describes the local
 implementation. The [review and verification log](PRODUCT_REVIEW.md) separates
 observed results from planned tests. The local rehearsal upgraded a populated
-PostgreSQL 17 database from 19 migrations to 174, including stops on both sides of
+PostgreSQL 17 database from 19 migrations to 175, including stops on both sides of
 the compatibility cutover and a failed worker rollout with a simulated deployment.
 All 58 local API scenarios passed, including concurrent category imports and
 cross-household access checks. Hosted rollout, independent review and
@@ -69,7 +69,9 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
-| Partly upgraded database | Stop at `20261221046000` and again after `20261221046400`. Confirm the guards still reject representative old writes. Only `20261221047000` should release the guards. Repeat at each intermediate contract through `20261221051000`. Publication must wait for `20261221052000` and the deployed revision. |
+| Partly upgraded database | Stop at `20261221046000` and again after `20261221046400`. Confirm the guards still reject representative old writes. Only `20261221047000` should release the guards. Repeat at each intermediate contract through `20261221052000`. Publication must wait for `20261221053000` and the deployed revision. |
+| Kept bank accounts | Apply the [balance history correction](../supabase/migrations/20261221053000_review_balance_history_currency.sql). Check matching amounts with an unknown or conflicting currency. Confirm one date, retry and compare the chart. Edit the other date on a second device and verify the older review cannot overwrite it. |
+| International CSV files | Open an invalid UTF-8 file, then choose a corrected export. Check the two readings of `12,375`, the result of a decimal-comma purchase and the explanation for an ambiguous century. Replacing a holdings file requires another account choice when several accounts are eligible. |
 | Manual card limits | With `20261221049000`, change just a limit and confirm the balance history is unchanged. Check stale writes, a non-owner edit, clearing a limit and returning to the same currency. |
 | Moving a ledger | Apply [reviewed categories](../supabase/migrations/20261221051000_review_csv_import_categories.sql) and [active household checks](../supabase/migrations/20261221052000_scope_csv_imports_to_active_household.sql). Change a category or switch households after previewing. Neither stale review may post. Repeat a valid confirmation twice and check for one copy, including refunds and review flags. |
 | Removed accounts | With `20261221050000`, check a removed Family card as its owner and as a previous reader. The live API returns no account or snapshot. Restore as the owner and confirm the original limit and balance return privately. |

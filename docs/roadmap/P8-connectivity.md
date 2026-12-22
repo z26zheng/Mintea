@@ -19,6 +19,15 @@ corrections on those purchases then produce a suggestion.
 
 ## Multi-account statement import
 
+Choose a UTF-8 file with a header row, up to 10 MiB. Web, iOS and Android
+reject unreadable text before showing the preview. Re-export the file as
+UTF-8 if the original uses a different encoding. Comma, semicolon and tab
+separators work with statements, holdings and dated balances.
+
+An unused zero debit or credit does not choose the decimal format. Use
+whole cents for statement transactions. A two-digit year that would put a
+charge in a future year is skipped until you supply all four digits.
+
 Choose **Import** in Transactions or **Import transactions** in Accounts.
 Use **Add manual account** in the destination card if an account is missing,
 even after choosing the CSV. Returning keeps the current destination until

@@ -32,15 +32,16 @@ update the database or publish a client.
 
 On PostgreSQL 17, Supabase CLI 2.111.0 found an extra `supabase/` in two
 notification template paths. With the paths corrected, the CLI installed
-the original 19 migrations and upgraded to 174 through `20261221052000`.
+the original 19 migrations and upgraded to 175 through `20261221053000`.
 A synthetic household retained six accounts, 11 transactions and both
 members. The rehearsal counted 22 guarded tables and checked representative
 signed-in and service writes. A partial upgrade kept the guards in place.
 The compatibility migration released the guards. The job still refused to
 deploy workers at every incomplete version, including the calendar, credit
-limit, removed account and category review migrations. The final migration
-also checks active household membership at import time. A second push with
-the full set preserved the records.
+limit, removed account, category review and active household migrations.
+The final migration verifies the previous balance and currency when a
+manual correction changes a denomination. A second push with the full set
+preserved the records.
 
 The rehearsal used simulated Edge rollouts. A failed rollout cleared the
 published revision and a retry published the expected SHA. The preflight
@@ -95,6 +96,9 @@ They do not establish bank availability, email delivery or production readiness.
 
 | Area | What changed and how it was checked |
 |---|---|
+| Bank exports | The web picker rejected a Windows-1252 file before preview. The UTF-8 retry preserved “Café Horizon”. A semicolon statement with a zero credit skipped an invalid three-place debit and asked for a four-digit year for `31/12/99`. Only the valid $25 debit entered the preview. |
+| Fractional holdings | In the 390px dark theme, the file’s `12,375` price offered 12375 or 12.375. The wrong choice blocked review of `0,250` units. Decimal comma showed 0.25 units, $3.09 estimated value and $2.80 cost basis. Discard returned focus to Import CSV. |
+| Kept bank history | In a 390px browser, matching amounts with an unknown currency and CAD both required review. Confirming only the first as USD restored a second point to the chart. A second tab saved $15.75 on the other date, blocking the older $14.50 review. Refresh cleared the selection. PostgreSQL retained $12.35 and $15.75 on those dates and $1,289.32 as the current balance. |
 | Android release builds | Changing only the public client settings left Gradle using an older bundle. Rebuilding the embedded JavaScript now gives the offline sample and local test APK distinct client settings. The iOS simulator packages also passed the switch. Both platforms passed signature checks with local test identities. |
 | Household calendar | A member who had moved between UTC+14 and UTC−12 could lose a valid endpoint and gain a date outside the 90-day comparison window. The four failing boundary cases now pass using the household calendar. A same-value bank refresh verifies only the household day of the observation. |
 | Spending questions | On Dec 21, $2,821.72 of net expenses over 20 completed days gave $141.09 per day and $987.60 per week. Weekend groceries opened three charges totaling $325.48. All six weekend days counted. |

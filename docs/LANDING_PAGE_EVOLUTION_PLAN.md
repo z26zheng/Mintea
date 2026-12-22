@@ -56,9 +56,9 @@ A failed initial script leaves a visible reload path. If one page fails
 later, other tabs retain their mounted forms until a full reload.
 
 In local production-format exports before and after deferred page loading,
-JavaScript referenced by `index.html` fell from 5,457,630 to 2,725,531 bytes.
+JavaScript referenced by `index.html` fell from 5,457,630 to 2,730,283 bytes.
 Compressing each file with gzip level 6 gave totals of
-1,415,592 and 710,220 bytes respectively. The December 22 build has 50
+1,415,592 and 711,534 bytes respectively. The December 22 build has 50
 deferred scripts and loads one icon font, down from 19. These measurements
 exclude additional page downloads, images, fonts and styles. Measure the
 full visit on a throttled connection after deployment.

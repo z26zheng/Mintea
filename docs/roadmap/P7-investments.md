@@ -34,6 +34,11 @@ Eligible shared accounts offer a read-only return journal to other members.
   the columns and inspect every row before confirming the accepted records.
   Unique headings such as **Unit price (USD)** or **Total cost basis ($)**
   map automatically. Competing price columns need an explicit choice.
+  Choose the decimal mark when a value such as `12,375` could be a price
+  of 12.375 or 12375. The same choice applies to quantities, prices and
+  costs. Confirm the estimated value and total cost in the preview.
+  Replacing the file clears that choice. If more than one account is
+  eligible, select the new file’s destination again.
   Escape or Android Back closes a column chooser first. Leaving a loaded
   file asks for confirmation. **Keep editing** retains the current review.
   The preview separates duplicates, conflicts and invalid rows. Check
