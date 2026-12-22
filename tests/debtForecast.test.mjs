@@ -25,8 +25,8 @@ const today = '2027-01-01';
 const end = '2027-03-31';
 
 function inputs(changes = {}) {
-  return { plan, accounts: [debt, cash], verifiedFundingIds: new Set([cash.id]), bills: [], includedBillEvents: [],
-    transactions: [], today, end, ...changes };
+  return { plan, accounts: [debt, cash], verifiedFundingIds: new Set([cash.id]), verifiedDebtIds: new Set([debt.id]),
+    bills: [], includedBillEvents: [], transactions: [], today, end, ...changes };
 }
 
 function bill(fields = {}) {
@@ -233,6 +233,19 @@ test('forecast refuses stale balances, ownership changes, passed dates, and unve
   assert.deepEqual(forecastDebtExtras(inputs({ verifiedFundingIds: new Set() })), { issue: 'funding' });
   assert.deepEqual(forecastDebtExtras(inputs({ today: plan.firstDate })), { issue: 'first-date' });
   assert.equal(describeDebtForecastPlan({ ...plan, minimumCents: 0, extraCents: 1, aprBasisPoints: 99_999 }, today), null);
+});
+
+test('an unchanged reviewed debt still needs a recent balance before it affects cash flow', () => {
+  const statement = bill();
+  const expected = { id: `bill:statement:${statement.nominalDate}`, date: statement.date,
+    amountCents: -10_000, kind: 'tracked-bill' };
+  const reviewed = { bills: [statement], includedBillEvents: [expected], end: plan.firstDate };
+
+  assert.deepEqual(forecastDebtExtras(inputs({ ...reviewed, verifiedDebtIds: new Set() })), { issue: 'debt-freshness' });
+
+  const refreshed = forecastDebtExtras(inputs(reviewed));
+  assert.deepEqual(refreshed.missingRegularPayments, []);
+  assert.deepEqual(refreshed.events.map(({ date, amountCents }) => [date, amountCents]), [[plan.firstDate, -3_000]]);
 });
 
 test('a regular minimum stays in Bills while an identified larger same-month amount prevents duplicate extras', () => {

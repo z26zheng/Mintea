@@ -21,7 +21,7 @@ export type DebtForecastAccount = Pick<AccountRow, 'id' | 'household_id' | 'owne
   'merged_into_account_id' | 'deleted_at' | 'is_asset' | 'type' | 'currency' | 'current_balance_cents'>;
 export type DebtForecastPayment = Pick<TransactionRow, 'id' | 'household_id' | 'account_id' | 'currency' | 'date' |
   'amount_cents' | 'transfer_pair_id' | 'deleted_at' | 'is_hidden' | 'is_pending' | 'parent_id' | 'has_splits'>;
-type DebtForecastIssue = 'accounts' | 'balance' | 'first-date' | 'terms' | 'funding';
+type DebtForecastIssue = 'accounts' | 'balance' | 'debt-freshness' | 'first-date' | 'terms' | 'funding';
 type WithheldReason = 'statement' | 'statement-needs-review' | 'posted-payment' | 'overlapping-bill' | 'payment-evidence' | 'due-over-model';
 
 const currencyCode = (currency: string) => currency.trim().toUpperCase();
@@ -105,11 +105,12 @@ function excessAlreadyCovered(cents: bigint, minimum: number, extra: number) {
 }
 
 export function forecastDebtExtras({
-  plan, accounts, verifiedFundingIds, bills, includedBillEvents, transactions, today, end,
+  plan, accounts, verifiedFundingIds, verifiedDebtIds, bills, includedBillEvents, transactions, today, end,
 }: {
   plan: DebtForecastPlan;
   accounts: readonly DebtForecastAccount[];
   verifiedFundingIds: ReadonlySet<string>;
+  verifiedDebtIds: ReadonlySet<string>;
   bills: readonly BillEvent[];
   includedBillEvents: readonly ForecastEvent[];
   transactions: readonly DebtForecastPayment[];
@@ -128,6 +129,7 @@ export function forecastDebtExtras({
   if (-debt.current_balance_cents !== plan.balanceCents) return { issue: 'balance' };
   if (!verifiedFundingIds.has(plan.fundingAccountId)) return { issue: 'funding' };
   if (plan.firstDate <= today) return { issue: 'first-date' };
+  if (!verifiedDebtIds.has(debt.id)) return { issue: 'debt-freshness' };
   const model = describeDebtForecastPlan(plan, today);
   if (!model) return { issue: 'terms' };
 

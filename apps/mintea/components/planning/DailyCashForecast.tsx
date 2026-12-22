@@ -217,7 +217,10 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     setEnteredPaycheck((current) => current && current.value.date <= today ? null : current);
   }, [today]);
   const portfolio = debtPlan && isPortfolioDebtForecast(debtPlan) ? debtPlan : null;
-  const portfolioDebtIds = useMemo(() => portfolio?.debts.map(({ id }) => id).sort() ?? [], [portfolio]);
+  const debtAccountIds = useMemo(() => {
+    if (!debtPlan) return [];
+    return isPortfolioDebtForecast(debtPlan) ? debtPlan.debts.map(({ id }) => id).sort() : [debtPlan.debtAccountId];
+  }, [debtPlan]);
   useEffect(() => {
     if (!debtPlan || openedDebtPlan.current === debtPlan.id) return;
     openedDebtPlan.current = debtPlan.id;
@@ -227,7 +230,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     const days = forecastDaysBetween(today, debtPlan.firstDate);
     setRange(isPortfolioDebtForecast(debtPlan) || days >= 60 ? '90' : days >= 30 ? '60' : '30');
   }, [debtPlan, today]);
-  const accountData = useQuery({ ...cashForecastAccountsQuery(client, scope, portfolioDebtIds), enabled: active, refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
+  const accountData = useQuery({ ...cashForecastAccountsQuery(client, scope, debtAccountIds), enabled: active, refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
   const schedules = useQuery({ ...billPlansQuery(client, { householdId, userId }), enabled: active, refetchOnWindowFocus: 'always' });
   const bills = useQuery({ ...recurringBillsQuery(client, scope), enabled: active, refetchOnWindowFocus: 'always' });
   const refetchAccounts = accountData.refetch;
@@ -299,12 +302,9 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const historyAccountIds = useMemo(() => {
     const auditDebt = debtSelected && fundingInScope;
     const ids = (auditDebt ? currencyAccounts : cashAccounts).map(({ id }) => id);
-    if (debtPlan && debtSelected && fundingInScope) {
-      const debtIds = isPortfolioDebtForecast(debtPlan) ? portfolioDebtIds : [debtPlan.debtAccountId];
-      ids.push(...debtIds.filter((id) => currentAccountIds.has(id)));
-    }
+    if (auditDebt) ids.push(...debtAccountIds.filter((id) => currentAccountIds.has(id)));
     return new Set(ids);
-  }, [cashAccounts, currencyAccounts, debtPlan, portfolioDebtIds, debtSelected, fundingInScope, currentAccountIds]);
+  }, [cashAccounts, currencyAccounts, debtAccountIds, debtSelected, fundingInScope, currentAccountIds]);
   const historyStart = shiftForecastDate(today, -CASH_HISTORY_DAYS);
   const historyEnabled = active && accountsChecked && historyAccountIds.size > 0;
   const history = useQuery({
@@ -468,11 +468,12 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const debtComparison = useMemo(() => {
     if (!debtPlan || !debtSelected || !debtInputsReady || !fundingInScope || !history.data) return null;
     const inputs = {
-      accounts: accountRows, verifiedFundingIds: verifiedIds, transactions: history.data.transactions,
+      accounts: accountRows, verifiedFundingIds: verifiedIds, verifiedDebtIds: new Set(usableAccountData?.verifiedDebtIds),
+      transactions: history.data.transactions,
       bills: forecastInputs.trackedBillEvents, includedBillEvents: forecastInputs.events, today, end: lastDay,
     };
     return isPortfolioDebtForecast(debtPlan)
-      ? forecastPortfolioDebtExtras({ ...inputs, plan: debtPlan, verifiedDebtIds: new Set(usableAccountData?.verifiedDebtIds) })
+      ? forecastPortfolioDebtExtras({ ...inputs, plan: debtPlan })
       : forecastDebtExtras({ ...inputs, plan: debtPlan });
   }, [debtPlan, debtSelected, debtInputsReady, fundingInScope, history.data, accountRows, verifiedIds, usableAccountData, forecastInputs, today, lastDay]);
   const appliedDebt = debtComparison && !('issue' in debtComparison) ? debtComparison : null;
