@@ -1994,6 +1994,18 @@ export type Database = {
         Args: { p_action: 'remove' | 'match' | 'unlink'; p_transaction_id: string; p_expected_rows: Json; p_counterpart_id?: string };
         Returns: undefined;
       };
+      preview_manual_transaction_removal_undo: {
+        Args: { p_id: string; p_revision: string };
+        Returns: string | null;
+      };
+      remove_manual_transaction_with_undo: {
+        Args: { p_id: string; p_revision: string; p_account_revision: string; p_request_id: string };
+        Returns: { status: 'removed' | 'restored'; expires_at: string }[];
+      };
+      undo_manual_transaction_removal: {
+        Args: { p_id: string; p_request_id: string };
+        Returns: undefined;
+      };
       link_transfer_pair: {
         Args: { p_transaction_id: string; p_counterpart_id: string };
         Returns: undefined;

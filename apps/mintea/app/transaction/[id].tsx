@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Switch } from '../../components/Switch';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
+import { randomUUID } from 'expo-crypto';
 import { usePreventRemove, type NavigationAction, type NavigationProp } from 'expo-router/react-navigation';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,8 +10,8 @@ import {
   accountsQuery, applyReviewedTransactionAction, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
   fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate,
   inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
-  parseManualAccountAmount, profileQuery, sameTransactionEditorSnapshot, sameTransactionTags, saveTransactionEdit, tagsQuery,
-  transactionQuery, transferCandidatesQuery,
+  parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, sameTransactionEditorSnapshot, sameTransactionTags,
+  saveTransactionEdit, tagsQuery, transactionQuery, transferCandidatesQuery, undoManualTransactionRemoval,
   type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
 } from '@mintea/core';
 
@@ -62,6 +63,13 @@ type Draft = {
 };
 type EditorForm = { baseline: Baseline; draft: Draft };
 type SaveRequest = { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
+type RemovalRequest = { accountRevision: string; revision: string; requestId: string; startedAt: number };
+type EditorAction = ReviewedTransactionAction & { removal?: RemovalRequest };
+type RemovalOutcome =
+  | { status: 'removed'; requestId: string; deadline: number }
+  | { status: 'checking'; action: EditorAction; deadline: number }
+  | { status: 'restored' | 'expired' | 'unconfirmed' };
+const REMOVAL_UNDO_MS = 10 * 60 * 1000;
 
 function draftFrom({ transaction, context }: Baseline): Draft {
   return {
@@ -221,6 +229,9 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const [receiptSeed, setReceiptSeed] = useState<ReceiptSplitSeed>();
   const clearReceiptSeed = useCallback(() => setReceiptSeed(undefined), []);
   const [removalAttempt, setRemovalAttempt] = useState(0);
+  const [removalOutcome, setRemovalOutcome] = useState<RemovalOutcome | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const removalHeading = useRef<Text>(null);
   const [unlinkReview, setUnlinkReview] = useState<ReviewedTransactionAction | null>(null);
   const openedReceipt = useRef(false);
   const [invalidAttempts, setInvalidAttempts] = useState(0);
@@ -240,7 +251,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const [reloadError, setReloadError] = useState(false);
   const [updateBlocked, setUpdateBlocked] = useState<string | null>(null);
   const removal = useQuery({
-    queryKey: ['transaction-removal-preview', id, removalAttempt],
+    queryKey: ['transaction-removal-preview', session?.user.id, id, form?.baseline.transaction.updated_at, removalAttempt],
     queryFn: () => fetchTransactionRemovalPreview(client, form!.baseline.transaction),
     enabled: dialog === 'remove' && Boolean(form),
     retry: false,
@@ -358,21 +369,96 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
 
   const action = useMutation({
     networkMode: 'always',
-    mutationFn: (input: ReviewedTransactionAction) => applyReviewedTransactionAction(client, id, input),
-    onSuccess: async (_result, input) => {
-      if (input.kind !== 'remove') {
+    gcTime: 0,
+    mutationFn: async (input: EditorAction) => input.removal
+      ? removeManualTransactionWithUndo(client, { id, ...input.removal })
+      : applyReviewedTransactionAction(client, id, input),
+    onSuccess: async (result, input) => {
+      if (input.removal && result) {
+        setUndoError(null);
+        const deadline = Math.min(Date.parse(result.expires_at), input.removal.startedAt + REMOVAL_UNDO_MS);
+        setRemovalOutcome(result.status === 'restored' ? { status: 'restored' }
+          : Number.isFinite(deadline) && deadline > Date.now()
+            ? { status: 'removed', requestId: input.removal.requestId, deadline }
+            : { status: 'expired' });
+        setForm(null);
+        setNewTags([]);
+        clearReceiptSeed();
+      } else if (input.kind !== 'remove') {
         await reload(false);
         setStatus(input.kind === 'unlink' ? 'Transfer unlinked.' : 'Transfer matched.');
       }
       await queryClient.invalidateQueries();
     },
     onError: async (error, input) => {
-      if ((error as Error & { code?: string }).code === '40001' && input.kind === 'match') await candidates.refetch();
+      const code = (error as Error & { code?: string }).code;
+      if (input.removal && !['40001', '42501', '22023'].includes(code ?? '')) {
+        const deadline = input.removal.startedAt + REMOVAL_UNDO_MS;
+        setRemovalOutcome(deadline > Date.now() ? { status: 'checking', action: input, deadline } : { status: 'unconfirmed' });
+      } else if (input.removal) {
+        setRemovalOutcome((current) => current?.status === 'checking' ? { status: 'unconfirmed' } : current);
+      } else if (code === '40001' && input.kind === 'match') {
+        await candidates.refetch();
+      }
     },
     onSettled: () => { pendingOperation.current = false; },
   });
 
-  function mutateAction(input: ReviewedTransactionAction) {
+  const undoRemoval = useMutation({
+    networkMode: 'always',
+    gcTime: 0,
+    mutationFn: () => {
+      if (removalOutcome?.status !== 'removed') throw new Error('Undo is unavailable.');
+      return undoManualTransactionRemoval(client, id, removalOutcome.requestId);
+    },
+    onSuccess: async () => {
+      setUndoError(null);
+      setRemovalOutcome({ status: 'restored' });
+      await queryClient.invalidateQueries();
+    },
+    onError: (error) => {
+      if ('code' in error && (error.code === '40001' || error.code === '42501')) {
+        setUndoError(null);
+        setRemovalOutcome({ status: 'expired' });
+      } else if (removalOutcome?.status === 'removed' && Date.now() < removalOutcome.deadline) {
+        setUndoError('Could not confirm Undo. Try again to check whether the transaction was restored.');
+      }
+    },
+    onSettled: () => { pendingOperation.current = false; },
+  });
+
+  function confirmUndo() {
+    if (removalOutcome?.status !== 'removed' || pendingOperation.current || !navigation.isFocused()) return;
+    if (Date.now() >= removalOutcome.deadline) {
+      setUndoError(null);
+      setRemovalOutcome({ status: 'expired' });
+      return;
+    }
+    if (!onlineManager.isOnline()) {
+      setUndoError('Reconnect to undo this removal.');
+      return;
+    }
+    pendingOperation.current = true;
+    setUndoError(null);
+    undoRemoval.mutate();
+  }
+
+  function checkRemoval() {
+    if (removalOutcome?.status !== 'checking' || pendingOperation.current || !navigation.isFocused()) return;
+    if (Date.now() >= removalOutcome.deadline) {
+      setRemovalOutcome({ status: 'unconfirmed' });
+      return;
+    }
+    if (!onlineManager.isOnline()) {
+      setUndoError('Reconnect to check the removal.');
+      return;
+    }
+    pendingOperation.current = true;
+    setUndoError(null);
+    action.mutate(removalOutcome.action);
+  }
+
+  function mutateAction(input: EditorAction) {
     if (!form || !canCommit(form.baseline)) return;
     pendingOperation.current = true;
     setStatus(null);
@@ -407,7 +493,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     gcTime: 0,
     refetchOnMount: 'always',
   });
-  const pending = save.isPending || action.isPending || reloading;
+  const pending = save.isPending || action.isPending || undoRemoval.isPending || reloading;
   const loadError = transaction.isError;
   const busy = pending || (splitOpen && !loadError);
   const receiptCategory = categories.data?.find(({ id }) => id === candidate?.category_id);
@@ -440,13 +526,37 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     const recovery = setTimeout(() => completeDiscardTransition(discardAttempt), 1_000);
     return () => { clearTimeout(recovery); completeDiscardTransition(discardAttempt); };
   }, [completeDiscardTransition, discardAttempt, leaving]);
-  const removeSucceeded = action.isSuccess && action.variables?.kind === 'remove';
+  const closeAfterRemoval = action.isSuccess && action.variables?.kind === 'remove' && !action.variables.removal;
+  const removeSucceeded = closeAfterRemoval || removalOutcome !== null;
+  const resetAction = action.reset;
+  useEffect(() => {
+    if (removalOutcome && !action.isPending) resetAction();
+  }, [action.isPending, removalOutcome, resetAction]);
+  useEffect(() => {
+    if (removalOutcome?.status !== 'removed' && removalOutcome?.status !== 'checking') return;
+    const timer = setTimeout(() => {
+      setUndoError(null);
+      setRemovalOutcome((current) => current === removalOutcome
+        ? { status: current.status === 'removed' ? 'expired' : 'unconfirmed' } : current);
+    }, Math.max(0, removalOutcome.deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [removalOutcome]);
+  const removalStatus = removalOutcome?.status;
+  useEffect(() => {
+    if (!focused || !removalStatus) return;
+    const frame = requestAnimationFrame(() => {
+      if (!removalHeading.current) return;
+      if (Platform.OS === 'web') removalHeading.current.focus();
+      else AccessibilityInfo.sendAccessibilityEvent(removalHeading.current, 'focus');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focused, removalStatus]);
   const confirmationOpen = dialog === 'discard' || dialog === 'reload';
   const activeDialog = confirmationOpen || (!loadError && (dialog !== 'receipt' || canManageReceipts)) ? dialog : null;
   const blocksExit = busy || leaving || Boolean(!loadError && picker) || Boolean(activeDialog && activeDialog !== 'discard');
   const exit = transactionEditorExit({ unsaved: review?.unsaved ?? false, blocked: blocksExit });
-  const guarded = !removeSucceeded && exit !== 'leave';
-  const warnBeforeUnload = !removeSucceeded && (review?.unsaved || busy);
+  const guarded = (removalOutcome !== null && pending) || (!removeSucceeded && exit !== 'leave');
+  const warnBeforeUnload = (removalOutcome !== null && pending) || (!removeSucceeded && (review?.unsaved || busy));
 
   useFocusEffect(useCallback(() => {
     if (!guarded || Platform.OS !== 'web') return;
@@ -514,10 +624,10 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   }, [exit, focused, offerDiscard]);
 
   useEffect(() => {
-    if (!removeSucceeded || !focused || removedExit.current) return;
+    if (!closeAfterRemoval || !focused || removedExit.current) return;
     removedExit.current = true;
     dismiss();
-  }, [removeSucceeded, focused, dismiss]);
+  }, [closeAfterRemoval, focused, dismiss]);
 
   function keepEditing() {
     if (reloadingRef.current || leaving) return;
@@ -587,6 +697,35 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
       {reloadError && !confirmationOpen ? <ErrorNotice message="Could not reload the latest transaction." /> : null}
     </>
   );
+  if (removalOutcome) {
+    const title = removalOutcome.status === 'restored' ? 'Transaction restored'
+      : removalOutcome.status === 'checking' || removalOutcome.status === 'unconfirmed'
+        ? 'Removal unconfirmed' : 'Transaction removed';
+    const message = {
+      restored: 'The original transaction is back in your ledger.',
+      removed: 'You can undo the removal while this screen is open.',
+      expired: 'Undo for this removal is no longer available.',
+      checking: 'Check whether the removal went through.',
+      unconfirmed: 'Return to Activity to check whether the transaction is still there.',
+    }[removalOutcome.status];
+    return (
+      <Screen maxWidth="5xl">
+        <ModalHeader title={title} titleRef={removalHeading}
+          closeDisabled={busy} onClose={dismiss} />
+        <View className="gap-3 p-4 sm:p-6">
+          <Text className="text-base text-ink-700 dark:text-ink-200" accessibilityLiveRegion="polite">
+            {message}
+          </Text>
+          {undoError ? <ErrorNotice message={undoError} /> : null}
+          <View className="flex-row flex-wrap gap-2">
+            {removalOutcome.status === 'removed' ? <Button label="Undo removal" loading={undoRemoval.isPending} disabled={busy} onPress={confirmUndo} /> : null}
+            {removalOutcome.status === 'checking' ? <Button label="Check removal" loading={action.isPending} disabled={busy} onPress={checkRemoval} /> : null}
+            <Button label="Done" variant="secondary" disabled={busy} onPress={dismiss} />
+          </View>
+        </View>
+      </Screen>
+    );
+  }
   if (!form || !review || removeSucceeded) {
     if (loadError && !removeSucceeded) return <Screen maxWidth="5xl">{unableToOpen}</Screen>;
     if (!removeSucceeded && transaction.isPaused) return (
@@ -923,6 +1062,9 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
               : 'This transaction will disappear from lists and reports.'}
             {removal.data?.linked ? ' Its matching transaction will stay in the ledger and become unlinked.' : ''}
           </Text>
+          {removal.data?.undoAccountRevision ? <Text className="text-sm text-ink-600 dark:text-ink-400">
+            After removing it, you’ll have up to 10 minutes to undo while the confirmation stays open.
+          </Text> : null}
           {removal.isPending ? <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-400">Checking related entries…</Text> : null}
           {removal.isError ? <ErrorNotice message="Could not review the transaction and its related entries." onRetry={requestReload} /> : null}
           {removal.isPaused ? <ErrorNotice message="Reconnect to review the transaction before removing it." /> : null}
@@ -930,7 +1072,11 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
           {action.error ? <ErrorNotice message={action.error.message} onRetry={staleAction ? requestReload : undefined} /> : null}
           <Button label="Remove transaction" variant="danger" loading={action.isPending}
             disabled={dirty || staleSnapshot || !removal.isSuccess || removal.isPaused || removal.isFetching || staleAction} onPress={() => {
-              if (removal.data) mutateAction({ kind: 'remove', rows: removal.data.rows });
+              if (!removal.data) return;
+              const { rows, undoAccountRevision } = removal.data;
+              mutateAction({ kind: 'remove', rows, ...(undoAccountRevision ? { removal: {
+                accountRevision: undoAccountRevision, revision: current.updated_at, requestId: randomUUID(), startedAt: Date.now(),
+              } } : {}) });
             }} />
           <Button label="Cancel removal" variant="ghost" disabled={busy} onPress={() => setDialog(null)} />
         </LedgerActionDialog>

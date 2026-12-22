@@ -364,6 +364,22 @@ export async function applyReviewedTransactionAction(client: MinteaClient, id: s
   if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
+export async function removeManualTransactionWithUndo(
+  client: MinteaClient, input: { id: string; revision: string; accountRevision: string; requestId: string },
+) {
+  const rows = unwrap(await client.rpc('remove_manual_transaction_with_undo', {
+    p_id: input.id, p_revision: input.revision, p_account_revision: input.accountRevision, p_request_id: input.requestId,
+  }));
+  const receipt = rows[0];
+  if (!receipt) throw new Error('Could not confirm the transaction removal.');
+  return receipt;
+}
+
+export async function undoManualTransactionRemoval(client: MinteaClient, id: string, requestId: string) {
+  const { error } = await client.rpc('undo_manual_transaction_removal', { p_id: id, p_request_id: requestId });
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
+}
+
 export async function fetchTransactionRemovalPreview(client: MinteaClient, selected: TransactionRow) {
   const root = selected.parent_id ? await fetchTransaction(client, selected.parent_id) : selected;
   const [children, counterpart] = await Promise.all([
@@ -376,7 +392,15 @@ export async function fetchTransactionRemovalPreview(client: MinteaClient, selec
     (counterpart && counterpart.transfer_pair_id !== root.id)) {
     throw new Error('The transaction or related entries changed. Reload and review them again.');
   }
+  let undoAccountRevision: string | null = null;
+  if (!children.length && !counterpart && !root.is_pending && !root.plaid_transaction_id) {
+    const response = await client.rpc('preview_manual_transaction_removal_undo', { p_id: root.id, p_revision: root.updated_at });
+    // An older deployment still supports the reviewed removal without Undo.
+    if (!response.error) undoAccountRevision = response.data;
+    else if (!['PGRST202', '42883'].includes(response.error.code)) unwrap(response);
+  }
   return {
+    undoAccountRevision,
     splitParts: children.length,
     linked: counterpart !== null,
     rows: [...group, ...(counterpart ? [counterpart] : [])].map(({ id, updated_at }) => ({ id, updated_at })),

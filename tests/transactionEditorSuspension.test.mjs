@@ -9,13 +9,19 @@ import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as editor from '../packages/core/src/domain/transactionEditor.ts';
 
-function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false } = {}) {
+function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
+  canUndoRemoval = false, loseRemovalResponse = false } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
   const layoutSlots = new Set();
   const dispatched = [];
   const opened = [];
+  const removals = [];
+  const undos = [];
+  const dismissed = [];
+  const mutations = [];
+  let pendingAction;
   const params = { focus };
   let hook = 0;
   let commit = [];
@@ -26,7 +32,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const initial = {
     transaction: { id: 'transaction', account_id: 'checking', description: 'Original', date: '2026-12-21',
       currency: 'USD', amount_cents: -1200, notes: null, category_id: null, merchant_id: null, is_hidden: false,
-      parent_id: null, is_pending: false, ...record },
+      parent_id: null, is_pending: false, updated_at: 'reviewed-revision', ...record },
     context: { tag_ids: [], rule_enabled: false },
   };
   const useState = (initialValue) => {
@@ -65,6 +71,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     'react-native': { Platform: { OS: 'ios' }, Keyboard: { dismiss() {} }, Text: 'Text', View: 'View', ScrollView: 'ScrollView' },
     'expo-router': { useRouter: () => ({}), useNavigation: () => navigation,
       useIsFocused: () => true, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
+    'expo-crypto': { randomUUID: () => 'fixed-removal-id' },
     'expo-router/react-navigation': { usePreventRemove: (guarded, callback) => useEffect(() => {
       removeGuard = guarded ? callback : undefined;
       return () => { removeGuard = undefined; };
@@ -72,26 +79,61 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => true },
       useQuery: ({ queryKey }) => queryKey[1] === 'editor' ? editorResult()
-        : ({ isSuccess: true, data: queryKey[0] === 'accounts' ? accountRows : [] }),
+        : ({ isSuccess: true, data: queryKey[0] === 'accounts' ? accountRows
+          : queryKey[0] === 'transaction-removal-preview' ? {
+            rows: [{ id: initial.transaction.id, updated_at: initial.transaction.updated_at }],
+            undoAccountRevision: canUndoRemoval ? 'account-revision' : null,
+          } : [] }),
       useQueryClient: () => ({
         getQueryData: () => initial, cancelQueries: async () => {}, setQueryData() {}, invalidateQueries: async () => {},
       }),
-      useMutation: ({ onSuccess }) => ({
-        reset() {},
-        mutate: mutationIndex++ === 0 ? (request) => {
-          saveRequest = () => onSuccess({ ...initial, transaction: { ...initial.transaction, ...request.patch } }, request);
-        } : undefined,
-      }),
+      useMutation: (options) => {
+        const index = mutationIndex++;
+        if (index === 0) return {
+          reset() {},
+          mutate(request) {
+            saveRequest = () => options.onSuccess({ ...initial, transaction: { ...initial.transaction, ...request.patch } }, request);
+          },
+        };
+        return {
+          ...mutations[index],
+          reset() { mutations[index] = {}; },
+          mutate(variables) {
+            mutations[index] = { isPending: true, variables };
+            pendingAction = (async () => {
+              try {
+                const result = await options.mutationFn(variables);
+                await options.onSuccess?.(result, variables);
+                mutations[index] = { isSuccess: true, data: result, variables };
+              } catch (error) {
+                await options.onError?.(error, variables);
+                mutations[index] = { isError: true, error, variables };
+              } finally {
+                options.onSettled?.();
+              }
+            })();
+          },
+        };
+      },
     },
     '@mintea/core': { ...accounts, ...editor, isValidIsoDate, formatFullDate: (date) => date, canCalculateReceiptItems: () => receiptScan,
       accountsQuery: () => ({ queryKey: ['accounts'] }), categoriesQuery: query, categoryTreeQuery: query, profileQuery: query,
-      tagsQuery: query, transactionQuery: query, transferCandidatesQuery: query },
+      tagsQuery: query, transactionQuery: query, transferCandidatesQuery: query,
+      applyReviewedTransactionAction: async (_client, id) => { removals.push({ id }); unavailable = true; },
+      removeManualTransactionWithUndo: async (_client, request) => {
+        removals.push(request);
+        unavailable = true;
+        if (loseRemovalResponse && removals.length === 1) throw new Error('Connection lost');
+        return { status: 'removed', expires_at: new Date(Date.now() + 600_000).toISOString() };
+      },
+      undoManualTransactionRemoval: async (_client, id, requestId) => { undos.push({ id, requestId }); unavailable = false; },
+    },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/receiptScan': { receiptTextReader: { available: receiptScan } },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../../lib/useDismiss': { useDismiss: () => () => {} },
+    '../../lib/useDismiss': { useDismiss: () => () => { dismissed.push(true); } },
     '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
     '../../lib/routeModal': { useRouteModal: () => (...args) => opened.push(args) },
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
@@ -106,13 +148,18 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)(
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)(
     (id) => modules[id] ?? components, exports,
     (callback) => { timers.add(callback); return callback; }, (callback) => timers.delete(callback),
+    () => 1, () => {},
   );
   return {
     dispatched,
     opened,
+    removals,
+    undos,
+    dismissed,
+    finishAction: () => pendingAction,
     setMotionAllowed(value) { motionAllowed = value; },
     finishSave() { assert.ok(saveRequest); return saveRequest(); },
     restoreAccess() { unavailable = false; },
@@ -345,4 +392,56 @@ test('ordinary transactions retain the receipt button and Record and add receipt
   pending.render();
   pending.render();
   assert.equal(pending.render()('TransactionReceipt'), undefined);
+});
+
+function confirmRemoval(screen) {
+  screen.render();
+  screen.render()('SegmentedControl').onChange('actions');
+  screen.render()('Button', 'Remove transaction').onPress();
+  screen.render()('Button', (props) => props.label === 'Remove transaction' && 'loading' in props).onPress();
+  return screen.finishAction();
+}
+
+test('a recoverable removal offers Undo and Done even after the editor record disappears', async () => {
+  const screen = transactionScreen({ canUndoRemoval: true });
+  await confirmRemoval(screen);
+  let get = screen.render();
+  assert.equal(get('ModalHeader').title, 'Transaction removed');
+  assert.equal(get('Field', 'Description'), undefined);
+  assert.ok(get('Button', 'Done'));
+  get('Button', 'Undo removal').onPress();
+  await screen.finishAction();
+  get = screen.render();
+  assert.equal(get('ModalHeader').title, 'Transaction restored');
+  assert.equal(get('Button', 'Undo removal'), undefined);
+  assert.deepEqual(screen.undos, [{ id: 'transaction', requestId: 'fixed-removal-id' }]);
+  get('Button', 'Done').onPress();
+  assert.deepEqual(screen.dismissed, [true]);
+});
+
+test('a lost remove response can be checked with the same operation and expiry clears the action', async () => {
+  const screen = transactionScreen({ canUndoRemoval: true, loseRemovalResponse: true });
+  await confirmRemoval(screen);
+  let get = screen.render();
+  assert.equal(get('ModalHeader').title, 'Removal unconfirmed');
+  get('Button', 'Check removal').onPress();
+  await screen.finishAction();
+  assert.deepEqual(screen.removals, [screen.removals[0], screen.removals[0]]);
+  get = screen.render();
+  assert.ok(get('Button', 'Undo removal'));
+  screen.expireTimers();
+  get = screen.render();
+  assert.equal(get('Button', 'Undo removal'), undefined);
+  assert.equal(get('Button', 'Check removal'), undefined);
+  assert.ok(get('Button', 'Done'));
+  assert.deepEqual(screen.undos, []);
+});
+
+test('an unsupported transaction uses legacy reviewed removal and dismisses without an Undo offer', async () => {
+  const screen = transactionScreen();
+  await confirmRemoval(screen);
+  const get = screen.render();
+  assert.equal(get('Button', 'Undo removal'), undefined);
+  assert.deepEqual(screen.removals, [{ id: 'transaction' }]);
+  assert.deepEqual(screen.dismissed, [true]);
 });
