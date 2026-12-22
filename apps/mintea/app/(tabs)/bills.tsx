@@ -47,6 +47,7 @@ import { BillSavingsDialog, type BillSavingsDraft } from '../../components/BillS
 import { billOverviewIntent, billScheduleDraftStatus, fallsBeforeCancellation, overviewCalendarDay, selectedBillCalendarDay } from '../../components/billCalendarView';
 import { MissedBillReview, billReviewKey } from '../../components/MissedBillReview';
 import { SubscriptionReview } from '../../components/SubscriptionReview';
+import { subscriptionReviewQueue } from '../../components/subscriptionSavingsComparison';
 import { Button, Card, DecorativeIcon, ErrorNotice, Loading } from '../../components/ui';
 
 const SURFACE = 'overflow-hidden rounded-[22px]';
@@ -139,6 +140,7 @@ export default function Bills() {
   const [returnSubscription, setReturnSubscription] = useState<SubscriptionTarget | null>(null);
   const [annualReviews, setAnnualReviews] = useState<{ scope: string; keys: ReadonlySet<string> } | null>(null);
   const [priceReviews, setPriceReviews] = useState<{ scope: string; keys: ReadonlySet<string> } | null>(null);
+  const [duplicateReviews, setDuplicateReviews] = useState<{ scope: string; keys: ReadonlySet<string> } | null>(null);
   const [savingsDrafts, setSavingsDrafts] = useState<{
     scope: string;
     values: ReadonlyMap<string, { revision: string; draft: BillSavingsDraft }>;
@@ -181,6 +183,12 @@ export default function Bills() {
   const subscriptionAgenda = useMemo(() => data && (mode === 'upcoming' || mode === 'subscriptions')
     ? subscriptionReviewAgenda(data.bills, data.events, data.today, completeHistory, reviewedAnnual, reviewedPrices) : null,
   [data, mode, completeHistory, reviewedAnnual, reviewedPrices]);
+  const verified = focused && completeHistory && recurring.subscriptionSavingsReady ? recurring.subscriptionSavingsScope : undefined;
+  const reviewedDuplicates = duplicateReviews?.scope === reviewScope ? duplicateReviews.keys : undefined;
+  const queue = useMemo(() => subscriptionReviewQueue(subscriptionAgenda, verified, reviewedDuplicates),
+    [subscriptionAgenda, verified, reviewedDuplicates]);
+  const reviewDetail = `${queue.count.toLocaleString()} ${queue.count === 1 ? 'schedule needs' : 'schedules need'} attention` +
+    (queue.duplicates.length ? ' · Possible duplicates' : '');
   const visibleAccounts = new Set(data?.accounts.map(({ id }) => id));
   const dialogAccount = dialog?.kind === 'schedule' ? dialog.input.account_id
     : dialog?.kind === 'remove' ? dialog.plan.account_id
@@ -204,6 +212,7 @@ export default function Bills() {
     setOpened((previous) => previous && previous.scope !== reviewScope ? null : previous);
     setAnnualReviews((previous) => previous?.scope === reviewScope ? previous : null);
     setPriceReviews((previous) => previous?.scope === reviewScope ? previous : null);
+    setDuplicateReviews((previous) => previous?.scope === reviewScope ? previous : null);
   }, [reviewScope]);
   useEffect(() => {
     if (!dialogAccountUnavailable || recurring.isSaving || opened?.scope !== reviewScope) return;
@@ -640,6 +649,12 @@ export default function Bills() {
                 <SubscriptionReview key={`${reviewScope}:${selectedSubscription?.id ?? ''}`}
                   agenda={subscriptionAgenda} today={data.today} busy={recurring.isSaving}
                   accounts={data.accounts}
+                  queue={queue} onRestoreDuplicates={() => setDuplicateReviews(null)}
+                  onDismissDuplicate={(key) => {
+                    if (!queue.duplicates.some((group) => group.key === key)) return;
+                    setDuplicateReviews((previous) => ({ scope: reviewScope,
+                      keys: new Set([...(previous?.scope === reviewScope ? previous.keys : []), key]) }));
+                  }}
                   savingsScope={recurring.subscriptionSavingsScope} savingsReady={recurring.subscriptionSavingsReady} savingsFocused={focused}
                   completeHistory={completeHistory} initialExpanded={selectedSubscription?.id} initialCharge={selectedSubscription?.charge}
                   onShowRenewalDate={showRenewalDate}
@@ -697,17 +712,16 @@ export default function Bills() {
                               ) : null}
                             </Card>
                           ) : null}
-                          {subscriptionAgenda?.review.length ? (
+                          {queue.count ? (
                             <Card className="overflow-hidden">
-                              <Pressable accessibilityRole="button" onPress={() => {
+                              <Pressable accessibilityRole="button" accessibilityLabel={`Review subscriptions, ${reviewDetail}`} onPress={() => {
                                 setRequestedSubscription(undefined);
                                 setMode('subscriptions');
                               }} className={`min-h-14 flex-row items-center gap-3 px-4 py-3 sm:px-5 ${FOCUS}`}>
+                                {queue.duplicates.length ? <DecorativeIcon name="copy-outline" size={20} color={colors.accent} /> : null}
                                 <View className="min-w-0 flex-1">
                                   <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Review subscriptions</Text>
-                                  <Text className="text-sm text-ink-600 dark:text-ink-300">
-                                    {subscriptionAgenda.review.length.toLocaleString()} {subscriptionAgenda.review.length === 1 ? 'schedule needs' : 'schedules need'} attention
-                                  </Text>
+                                  <Text className="text-sm text-ink-600 dark:text-ink-300">{reviewDetail}</Text>
                                 </View>
                                 <DecorativeIcon name="chevron-forward" size={17} color={colors.textMuted} />
                               </Pressable>

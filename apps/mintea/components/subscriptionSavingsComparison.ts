@@ -3,6 +3,27 @@ import type { BillEvent, subscriptionReviewAgenda } from '@mintea/core';
 export type SubscriptionSavingsScope = { userId: string; householdId: string };
 type Agenda = ReturnType<typeof subscriptionReviewAgenda>;
 
+/** Count a schedule once, even when it also has a price or renewal review. */
+export function subscriptionReviewQueue(agenda: Agenda | null, verified: SubscriptionSavingsScope | undefined,
+  dismissed?: ReadonlySet<string>) {
+  const pendingIds = new Set(agenda?.review.map(({ bill }) => bill.id));
+  const duplicates: Agenda['possibleDuplicates'] = [];
+  let hidden = 0;
+  if (verified && agenda) {
+    for (const group of agenda.possibleDuplicates) {
+      if (!group.schedules.every(({ bill }) => bill.plan?.user_id === verified.userId &&
+          bill.plan.household_id === verified.householdId)) continue;
+      // New payments or edits should prompt a fresh comparison, even for the same service.
+      const key = JSON.stringify([group.key, group.schedules.map(({ bill, latest }) =>
+        [bill.id, bill.accountId, bill.plan?.updated_at, latest.id, latest.date, latest.amountCents])]);
+      if (dismissed?.has(key)) { hidden++; continue; }
+      duplicates.push({ ...group, key });
+      for (const { bill } of group.schedules) pendingIds.add(bill.id);
+    }
+  }
+  return { duplicates, hidden, count: pendingIds.size };
+}
+
 /** Use the same effective dates and charge identities as the subscription agenda. */
 export function subscriptionSavingsOptions(agenda: Agenda, scope: SubscriptionSavingsScope, today: string) {
   const upcoming = new Map<string, BillEvent[]>();

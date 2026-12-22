@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as dates from '../packages/core/src/domain/dates.ts';
 import * as recurringBills from '../packages/core/src/domain/recurring.ts';
 import * as calendar from '../apps/mintea/components/billCalendarView.ts';
+import * as subscriptions from '../apps/mintea/components/subscriptionSavingsComparison.ts';
 
 const file = new URL('../apps/mintea/app/(tabs)/bills.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -77,6 +78,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/billCalendarView': calendar,
     '../../components/MissedBillReview': { ...elements('MissedBillReview'), billReviewKey: (event) => event.bill.id },
     '../../components/SubscriptionReview': elements('SubscriptionReview'),
+    '../../components/subscriptionSavingsComparison': subscriptions,
     '../../components/ui': elements('Button', 'Card', 'DecorativeIcon', 'ErrorNotice', 'Loading'),
   };
   const exports = {};
@@ -130,6 +132,35 @@ test('the narrow Bills header places refresh with the title and preserves the la
     refresh.onPress();
     assert.equal(ui.retries, 1);
   }
+});
+
+test('Upcoming and Subscriptions agree on duplicate counts for the verified reader', () => {
+  const bills = ['a', 'b'].map((id) => ({
+    ...bill, name: 'Cascade Music', id, accountId: id, cadence: 'monthly', payments: [],
+    plan: { ...plan, name: 'Cascade Music', id, classification: 'subscription', account_id: id, user_id: 'reader', household_id: 'home', cadence: 'monthly' },
+    postedSubscriptionCharges: ['11', '10'].map((month) => ({
+      id: id + month, date: `2026-${month}-23`, nominalDate: `2026-${month}-23`, payee: 'cascade music', amountCents: plan.amount_cents,
+    })),
+  }));
+  const events = bills.map((bill) => ({ bill, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: plan.amount_cents }));
+  const ui = workspace({ historyStatus: 'ready', bills, events });
+  ui.result.subscriptionSavingsScope = { userId: 'reader', householdId: 'home' };
+  assert.doesNotMatch(ui.render().text, /Possible duplicates/);
+  ui.result.subscriptionSavingsReady = true;
+  const upcoming = ui.render();
+  assert.match(upcoming.text, /2\s+schedules need\s+attention.*Possible duplicates/);
+  upcoming.find('Pressable', 'Review subscriptions, 2 schedules need attention · Possible duplicates').onPress();
+  const subscriptions = ui.render().find('SubscriptionReview');
+  assert.equal(subscriptions.queue.count, 2);
+  const key = subscriptions.queue.duplicates[0].key;
+  subscriptions.onDismissDuplicate(key);
+  assert.equal(ui.render().find('SubscriptionReview').queue.count, 0);
+  ui.render().find('Pressable', 'Upcoming').onPress();
+  assert.doesNotMatch(ui.render().text, /Possible duplicates/);
+  bills[1].postedSubscriptionCharges[0].id = 'different-transaction';
+  assert.match(ui.render().text, /Possible duplicates/);
+  ui.result.subscriptionSavingsScope = { userId: 'partner', householdId: 'home' };
+  assert.doesNotMatch(ui.render().text, /Possible duplicates/);
 });
 
 test('Upcoming offers one calendar action in both the compact and side-by-side empty states', () => {

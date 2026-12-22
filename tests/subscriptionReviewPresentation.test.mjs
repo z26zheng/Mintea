@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, subscriptionCalendarMonths, subscriptionPriceChange } from '../packages/core/src/domain/recurring.ts';
-import { subscriptionSavingsOptions } from '../apps/mintea/components/subscriptionSavingsComparison.ts';
+import { subscriptionReviewQueue, subscriptionSavingsOptions } from '../apps/mintea/components/subscriptionSavingsComparison.ts';
 
 const TODAY = '2026-12-21';
 const DUE = '2027-01-22';
@@ -41,6 +41,7 @@ function reviewer({ initialExpanded, compact = false } = {}) {
   const log = [];
   const focusRequests = [];
   const reviewed = new Set();
+  const dismissed = new Set();
   let position = 0;
   const node = (type, props) => ({ type, props });
   const components = Object.fromEntries(['Button', 'Card', 'DecorativeIcon', 'IconBadge', 'Money', 'SegmentedControl'].map((name) => [name, name]));
@@ -91,6 +92,8 @@ function reviewer({ initialExpanded, compact = false } = {}) {
       for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed }).rows);
       visit(exports.SubscriptionReview({
         agenda: current, today: TODAY, busy: false,
+        queue: subscriptionReviewQueue(current, complete && savings.savingsFocused && savings.savingsReady ? savings.savingsScope : undefined, dismissed),
+        onDismissDuplicate: (key) => dismissed.add(key), onRestoreDuplicates: () => dismissed.clear(),
         completeHistory: complete, initialExpanded, canRestoreAnnual: false,
         onReviewAnnual: (item, event) => log.push(['annual', item.id, event.nominalDate]),
         onUseAmount: (item, amount) => log.push(['amount', item.plan.updated_at, amount]),
@@ -273,6 +276,7 @@ test('possible duplicates display posted evidence and open the chosen schedule o
     accounts: [{ id: 'credit', mask: '1234' }] };
   const input = { value: checking, extra: [card], duplicates, savings };
   const page = ui.render(input);
+  assert.equal(page.find('SegmentedControl').options[0].label, 'Review · 2', 'a renewal with two subscriptions still counts two schedules');
   assert.match(page.text, /Possible duplicate subscriptions.*Stream Plus · USD.*Last paid \$120\.00 on November 5, 2026.*Card · ••1234 · Monthly.*Last paid \$11\.00 on December 9, 2026/);
   page.find('Pressable', 'Review Stream Plus on Card ending in 1234, Monthly, last paid $11.00 on December 9, 2026').onPress();
   const opened = ui.render(input);
@@ -280,9 +284,44 @@ test('possible duplicates display posted evidence and open the chosen schedule o
   assert.match(opened.text, /Monthly · Card.*Next scheduled payment/);
   assert.deepEqual(ui.focusRequests, ['schedule:monthly']);
   assert.deepEqual(ui.log, []);
+  opened.find('SegmentedControl').onChange('review');
   for (const refresh of [{ complete: false }, { savings: { ...savings, savingsReady: false } },
     { savings: { ...savings, savingsFocused: false } },
     { savings: { ...savings, savingsScope: { userId: 'someone-else', householdId: 'home' } } }]) {
     assert.doesNotMatch(ui.render({ ...input, ...refresh }).text, /Possible duplicate subscriptions/);
   }
+});
+
+test('dismissed duplicates keep their scheduled charges and refresh when a payment or plan changes', () => {
+  const ui = reviewer();
+  const first = { ...bill({ changed: 12000 }), name: 'Music', accountId: 'bank' };
+  const second = { ...first, id: 'two', accountName: 'Card', accountId: 'card' };
+  const schedules = [first, second].map((bill, index) => ({ bill,
+    latest: { id: 'payment-' + index, amountCents: 12000, date: '2026-11-05' } }));
+  const duplicates = [{ key: 'music', name: 'Music', currency: 'USD', schedules }];
+  const savings = { savingsScope: { userId: 'reader', householdId: 'home' }, savingsReady: true, savingsFocused: true };
+  const input = { value: first, extra: [second], annual: false, duplicates, savings };
+  const firstView = ui.render(input);
+  assert.equal(firstView.find('SegmentedControl').value, 'review');
+  assert.equal(firstView.find('SegmentedControl').options[0].label, 'Review · 2');
+  assert.doesNotMatch(firstView.text, /No subscriptions need review/);
+  firstView.find('Button', 'Dismiss for this session').onPress();
+  const kept = ui.render(input);
+  assert.doesNotMatch(kept.text, /Possible duplicate subscriptions/);
+  assert.equal(kept.find('SegmentedControl').options[0].label, 'Review · 0');
+  assert.match(kept.text, /All charges still count/);
+  assert.deepEqual(ui.focusRequests, ['restore-duplicates']);
+  assert.doesNotMatch(ui.render({ ...input, complete: false }).text, /Restore duplicate checks/);
+  assert.doesNotMatch(ui.render({ ...input, savings: { ...savings, savingsReady: false } }).text, /Restore duplicate checks/);
+  for (const patch of [{ latest: { ...schedules[1].latest, id: 'new-payment' } },
+    { bill: { ...second, plan: { ...second.plan, updated_at: 'other' } } }]) {
+    const changed = [{ ...duplicates[0], schedules: [schedules[0], { ...schedules[1], ...patch }] }];
+    const next = ui.render({ ...input, duplicates: changed });
+    assert.match(next.text, /Possible duplicate subscriptions/);
+    assert.doesNotMatch(next.text, /Restore duplicate checks/);
+  }
+  kept.find('Button', 'Restore duplicate checks').onPress();
+  assert.match(ui.render(input).text, /Possible duplicate subscriptions/);
+  assert.deepEqual(ui.focusRequests, ['restore-duplicates', 'heading']);
+  assert.deepEqual(ui.log, []);
 });
