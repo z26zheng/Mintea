@@ -601,8 +601,8 @@ export default function Bills() {
               </View>
 
               {mode === 'upcoming' && due ? (
-                <BillSummary headingRef={upcomingHeading} totals={historyChecked ? due.totals : []} start={data.today} end={due.end} count={due.upcoming.length}
-                  trackedCount={due.trackedCount} days={days} partial={data.truncated} onDays={setDays} />
+                <BillSummary headingRef={upcomingHeading} totals={due.totals} start={data.today} end={due.end} count={due.upcoming.length}
+                  trackedCount={due.trackedCount} days={days} historyStatus={recurring.historyStatus} onDays={setDays} />
               ) : null}
 
               {mode === 'subscriptions' && subscriptionAgenda ? (
@@ -681,15 +681,17 @@ export default function Bills() {
                               <Pressable accessibilityRole="button" accessibilityState={{ expanded: showOtherPastDue }} aria-expanded={showOtherPastDue}
                                 onPress={() => setShowOtherPastDue(!showOtherPastDue)}
                                 className={`min-h-11 flex-row items-center justify-between gap-2 px-4 py-3 ${FOCUS}`}>
-                                <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Past-due schedules</Text>
+                                <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+                                  {completeHistory ? 'Past-due schedules' : 'Earlier schedules'}
+                                </Text>
                                 <Ionicons name={showOtherPastDue ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} accessible={false} />
                               </Pressable>
-                              {showOtherPastDue ? <BillEvents events={otherPastDue} today={data.today} {...actions} /> : null}
+                              {showOtherPastDue ? <BillEvents events={otherPastDue} today={data.today} completeHistory={completeHistory} {...actions} /> : null}
                             </Card>
                           ) : null}
                           {due?.upcoming.length ? (
                             <Card className={SURFACE}>
-                              <BillEvents events={due.upcoming} today={data.today} agenda {...actions} />
+                              <BillEvents events={due.upcoming} today={data.today} completeHistory={completeHistory} agenda {...actions} />
                             </Card>
                           ) : !data.truncated ? (
                             <Card className="items-start gap-2 p-4 sm:p-5">
@@ -735,7 +737,7 @@ export default function Bills() {
                               ))}
                             </View>
                           </View>
-                          {data[group].length ? <BillScheduleRows bills={data[group]} {...actions} /> : (
+                          {data[group].length ? <BillScheduleRows bills={data[group]} completeHistory={completeHistory} {...actions} /> : (
                             <View>
                               <EmptyMessage>{!historyChecked ? 'Linked bills and estimates will appear after payment history is checked.'
                                 : group === 'tracked' ? 'Add a bill or track an estimate to manage its schedule.'
@@ -758,7 +760,7 @@ export default function Bills() {
                           <View className={sideBySide && mode === 'calendar' ? 'w-[44%] min-w-0' : 'w-full'}>
                             <BillCalendar today={data.today} month={month}
                               earliestMonth={earliestMonth} latestMonth={latestMonth}
-                              selected={activeDay} events={calendarEvents}
+                              selected={activeDay} events={calendarEvents} completeHistory={completeHistory}
                               onMonth={(next) => { setMonthChoice(next); setSelectedDay(null); }}
                               onSelect={(day) => setSelectedDay(day === activeDay ? null : day)}
                               onToday={() => { setMonthChoice(null); setSelectedDay('today'); }} />
@@ -795,7 +797,8 @@ export default function Bills() {
                                   setReturnSubscription(null);
                                   setMode('subscriptions');
                                 }} disabled={calendarPhase === 'saving'} /> : null}
-                              {selectedEvents.length ? <BillEvents events={selectedEvents} today={data.today} hideDateHeading={Boolean(activeDay)} {...actions} /> : (
+                              {selectedEvents.length ? <BillEvents events={selectedEvents} today={data.today} completeHistory={completeHistory}
+                                hideDateHeading={Boolean(activeDay)} {...actions} /> : (
                                 <View className="items-start gap-2 px-4 pb-4 sm:px-5">
                                   <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                                     {activeDay ? 'No payments shown on this date.' : 'No payments shown this month.'}

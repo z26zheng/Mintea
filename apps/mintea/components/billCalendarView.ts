@@ -1,8 +1,9 @@
-export function billScheduleStatus(status: 'expected' | 'posted' | 'paid' | 'skipped', tracked: boolean, date: string, today: string) {
+export function billScheduleStatus(status: 'expected' | 'posted' | 'paid' | 'skipped', tracked: boolean, date: string, today: string, completeHistory = true) {
   if (status === 'posted') return 'Posted';
   if (status === 'paid') return 'Marked paid';
   if (status === 'skipped') return 'Skipped';
   if (!tracked) return 'Estimate';
+  if (!completeHistory) return 'Scheduled';
   if (date < today) return 'Past due';
   return date === today ? 'Due today' : 'Scheduled';
 }
@@ -45,9 +46,11 @@ export function billWorkspaceNeedsProfile(hasHousehold: boolean, profileFailed: 
   return !hasHousehold || profileFailed || profilePaused;
 }
 
+export type BillHistoryStatus = 'checking' | 'unavailable' | 'partial' | 'ready';
+
 export function billHistoryStatus({ checking, unavailable, hasResult, truncated }: {
   checking: boolean; unavailable: boolean; hasResult: boolean; truncated: boolean;
-}) {
+}): BillHistoryStatus {
   if (unavailable) return 'unavailable';
   if (checking || !hasResult) return 'checking';
   return truncated ? 'partial' : 'ready';

@@ -25,13 +25,14 @@ function monthStart(date: IsoDate): IsoDate {
   return `${date.slice(0, 7)}-01`;
 }
 
-export function BillCalendar({ today, month, earliestMonth, latestMonth, selected, events, onMonth, onSelect, onToday }: {
+export function BillCalendar({ today, month, earliestMonth, latestMonth, selected, events, completeHistory, onMonth, onSelect, onToday }: {
   today: IsoDate;
   month: IsoDate;
   earliestMonth: IsoDate;
   latestMonth: IsoDate;
   selected: IsoDate | null;
   events: BillEvent[];
+  completeHistory: boolean;
   onMonth: (month: IsoDate) => void;
   onSelect: (day: IsoDate) => void;
   onToday: () => void;
@@ -46,6 +47,7 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
   const weeks = Math.ceil((firstWeekday + count) / 7);
   const focusDay = billCalendarFocusDay(month, today, selected, keyboardDay);
   const markers = new Map<IsoDate, Marker>();
+  const markerLabel = (item: (typeof MARKERS)[number]) => item.key === 'due' && !completeHistory ? 'Scheduled' : item.label;
   for (const event of events) {
     const marker = markers.get(event.date) ?? { due: 0, estimated: 0, paid: 0, skipped: 0 };
     if (event.status === 'posted' || event.status === 'paid') marker.paid += 1;
@@ -121,7 +123,7 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
                 <Pressable key={day} nativeID={`${gridId}-${day}`} {...web}
                   accessibilityRole="button" accessibilityState={{ selected: isSelected }} aria-pressed={isSelected}
                   accessibilityLabel={[formatFullDate(day), isToday ? 'Today' : null,
-                    ...MARKERS.flatMap((item) => marker?.[item.key] ? [`${marker[item.key]} ${item.label.toLowerCase()}`] : [])]
+                    ...MARKERS.flatMap((item) => marker?.[item.key] ? [`${marker[item.key]} ${markerLabel(item).toLowerCase()}`] : [])]
                     .filter(Boolean).join(', ')}
                   onPress={() => onSelect(day)}
                   className={`min-h-11 flex-1 items-center justify-center gap-1 rounded-[10px] ${FOCUS} ${isSelected
@@ -145,7 +147,7 @@ export function BillCalendar({ today, month, earliestMonth, latestMonth, selecte
         {MARKERS.map((item) => (
           <View key={item.key} className="flex-row items-center gap-1.5">
             <CalendarMarker item={item} />
-            <Text className="text-xs text-ink-600 dark:text-ink-400">{item.label}</Text>
+            <Text className="text-xs text-ink-600 dark:text-ink-400">{markerLabel(item)}</Text>
           </View>
         ))}
       </View>

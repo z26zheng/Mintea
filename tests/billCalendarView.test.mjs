@@ -16,6 +16,15 @@ test('calendar labels distinguish tracked deadlines, suggestions, and payment ou
   assert.equal(billScheduleStatus('skipped', true, today, today), 'Skipped');
 });
 
+test('incomplete history labels expected tracked events as schedules at any date', () => {
+  const today = '2026-12-21';
+  for (const date of ['2026-12-20', today, '2026-12-22']) {
+    assert.equal(billScheduleStatus('expected', true, date, today, false), 'Scheduled');
+  }
+  assert.equal(billScheduleStatus('expected', false, today, today, false), 'Estimate');
+  assert.equal(billScheduleStatus('posted', true, today, today, false), 'Posted');
+});
+
 test('moving a due date cannot silently push it past the subscription cutoff', () => {
   const cancellation = '2026-12-24';
   assert.equal(fallsBeforeCancellation('2026-12-23', cancellation), true);

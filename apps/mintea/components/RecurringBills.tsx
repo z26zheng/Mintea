@@ -17,7 +17,7 @@ import {
 
 import { useTheme } from '../lib/theme';
 import { LeafContours } from './overview/MonthlyCards';
-import { billScheduleStatus } from './billCalendarView';
+import { billScheduleStatus, type BillHistoryStatus } from './billCalendarView';
 import { Money } from './ui';
 
 export type BillActions = {
@@ -74,14 +74,20 @@ export function BillTotals({ totals }: { totals: { currency: string; amountCents
   );
 }
 
-export function BillSummary({ totals, start, end, count, trackedCount, days, partial, onDays, headingRef }: {
+const BILL_HISTORY_MESSAGES = {
+  checking: 'Checking payment history…',
+  partial: 'Payment history is incomplete',
+  unavailable: 'Payment history unavailable',
+};
+
+export function BillSummary({ totals, start, end, count, trackedCount, days, historyStatus, onDays, headingRef }: {
   totals: { currency: string; amountCents: number }[];
   start: IsoDate;
   end: IsoDate;
   count: number;
   trackedCount: number;
   days: BillWindowDays;
-  partial: boolean;
+  historyStatus: BillHistoryStatus;
   onDays: (days: BillWindowDays) => void;
   headingRef?: Ref<Text>;
 }) {
@@ -94,8 +100,17 @@ export function BillSummary({ totals, start, end, count, trackedCount, days, par
             <Text ref={headingRef} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-base font-semibold text-white">Due soon</Text>
             <Text className="text-sm tabular-nums text-[#CBECDD]">{formatShortDate(start)} – {formatShortDate(end)}</Text>
           </View>
-          {count === 0 ? (
-            <Text className="text-xl font-semibold tracking-tight text-white">{partial ? 'No payments shown' : 'No payments due'}</Text>
+          {historyStatus !== 'ready' ? (
+            <>
+              <Text className="text-xl font-semibold tracking-tight text-white">{BILL_HISTORY_MESSAGES[historyStatus]}</Text>
+              {trackedCount > 0 ? (
+                <Text className="text-sm font-medium text-[#D8F6E5]">
+                  {trackedCount} {trackedCount === 1 ? 'scheduled reminder' : 'scheduled reminders'}
+                </Text>
+              ) : null}
+            </>
+          ) : count === 0 ? (
+            <Text className="text-xl font-semibold tracking-tight text-white">No payments due</Text>
           ) : (
             <>
               <BillTotals totals={totals} />
@@ -291,6 +306,7 @@ function BillRow({
   onExpand,
   agenda,
   today,
+  completeHistory = true,
   onDismiss,
   ...actions
 }: {
@@ -300,6 +316,7 @@ function BillRow({
   onExpand: () => void;
   agenda?: boolean;
   today?: IsoDate;
+  completeHistory?: boolean;
   onDismiss?: (event: BillEvent) => void;
 } & BillActions) {
   const { colors } = useTheme();
@@ -313,9 +330,9 @@ function BillRow({
   const amountChanged = bill.plan?.classification !== 'subscription' && Boolean(bill.amountChange);
   const status = event ? event.status === 'expected' && event.hasPossibleMatch ? 'Check possible match'
     : event.hasPossibleScheduleOverlap ? 'Possible schedule overlap'
-      : billScheduleStatus(event.status, Boolean(bill.plan), event.date, today ?? event.date)
+      : billScheduleStatus(event.status, Boolean(bill.plan), event.date, today ?? event.date, completeHistory)
     : bill.plan?.cancellation_effective_date ? 'Cancellation recorded'
-      : bill.nextTrackedDue ? `Due ${formatShortDate(bill.nextTrackedDue)}`
+      : bill.nextTrackedDue ? `${completeHistory ? 'Due' : 'Scheduled'} ${formatShortDate(bill.nextTrackedDue)}`
         : !bill.plan ? `Est. ${formatShortDate(bill.nextDate)}` : undefined;
   const statusClass = status === 'Past due' || status === 'Check possible match' || event?.hasPossibleScheduleOverlap ? 'text-amber-800 dark:text-amber-200'
     : status === 'Estimate' ? 'text-[#4E5DB0] dark:text-[#B3BEFF]'
@@ -378,8 +395,9 @@ function BillRow({
   );
 }
 
-export function BillEvents({ events, today, agenda = false, hideDateHeading = false, onDismiss, ...actions }: {
-  events: BillEvent[]; today: IsoDate; agenda?: boolean; hideDateHeading?: boolean; onDismiss?: (event: BillEvent) => void;
+export function BillEvents({ events, today, agenda = false, hideDateHeading = false, completeHistory = true, onDismiss, ...actions }: {
+  events: BillEvent[]; today: IsoDate; agenda?: boolean; hideDateHeading?: boolean; completeHistory?: boolean;
+  onDismiss?: (event: BillEvent) => void;
 } & BillActions) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const days = new Map<IsoDate, BillEvent[]>();
@@ -407,6 +425,7 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
                   agenda={agenda}
                   event={event}
                   today={today}
+                  completeHistory={completeHistory}
                   expanded={expanded === key}
                   onExpand={() => setExpanded(expanded === key ? null : key)}
                   onDismiss={onDismiss}
@@ -421,7 +440,7 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
   );
 }
 
-export function BillScheduleRows({ bills, ...actions }: { bills: VisibleBill[] } & BillActions) {
+export function BillScheduleRows({ bills, completeHistory = true, ...actions }: { bills: VisibleBill[]; completeHistory?: boolean } & BillActions) {
   const [expanded, setExpanded] = useState<string | null>(null);
   return (
     <View>
@@ -429,6 +448,7 @@ export function BillScheduleRows({ bills, ...actions }: { bills: VisibleBill[] }
         <View key={bill.id} className={index ? 'border-t border-ink-100 dark:border-ink-800' : ''}>
           <BillRow
             bill={bill}
+            completeHistory={completeHistory}
             expanded={expanded === bill.id}
             onExpand={() => setExpanded(expanded === bill.id ? null : bill.id)}
             {...actions}
