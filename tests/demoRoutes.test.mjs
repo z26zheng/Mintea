@@ -290,15 +290,20 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   assert.equal(authTask.peek(), null);
 });
 
-test('release previews show the entire welcome page without offering unavailable account actions', () => {
-  const { LandingPage } = loadRoute('components/landing/LandingPage.web.tsx', {
+function loadLanding(overrides = {}, globals = {}) {
+  return loadRoute('components/landing/LandingPage.web.tsx', {
     '../../landing.css': {}, '../BrandMark': { MinteaMark: empty },
     './sampleGraph': graph, '../../lib/sample': sample,
     '@mintea/core': { ...money, ...dates },
     './MoneyStories.web': { Arrow: empty, MoneyStories: () => 'interactive examples' },
     './HowItWorks.web': { HowItWorks: () => 'tour' },
     './FinalTeaScene.web': { FinalTeaScene: () => 'closing scene' },
-  });
+    ...overrides,
+  }, globals).LandingPage;
+}
+
+test('release previews show the entire welcome page without offering unavailable account actions', () => {
+  const LandingPage = loadLanding();
   const { default: Home } = loadRoute('app/index.tsx', {
     'expo-router': { Redirect: unexpected, useFocusEffect: unexpected },
     'react-native': { Platform: { OS: 'web' } },
@@ -321,6 +326,138 @@ test('release previews show the entire welcome page without offering unavailable
   const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
   assert.match(signedIn, /href="\/dashboard">Open app/);
   assert.doesNotMatch(signedIn, /href="\/sign-in/);
+});
+
+test('landing sample net worth reveals the plotted date, amount and change for mouse, keyboard and touch', () => {
+  const slots = [];
+  const effects = [];
+  const listeners = new Map();
+  const chartElement = { contains: (target) => target === chartElement };
+  let hook = 0;
+  const LandingPage = loadLanding({ react: {
+    useId: () => 'sample-plot',
+    useRef(initial) {
+      const index = hook++;
+      return slots[index] ??= { current: initial };
+    },
+    useState(initial) {
+      const index = hook++;
+      if (!(index in slots)) slots[index] = initial;
+      return [slots[index], (next) => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }];
+    },
+    useMemo: (compute) => compute(),
+    useCallback: (callback) => callback,
+    useEffect(effect) { effects.push(effect); },
+  } }, {
+    window: { location: { hash: '' } },
+    document: {
+      addEventListener: (event, callback) => listeners.set(event, callback),
+      removeEventListener: (event) => listeners.delete(event),
+    },
+  });
+  const main = findElement(LandingPage({}), 'main');
+  const [hero] = Children.toArray(main.props.children);
+  const [, story] = Children.toArray(hero.props.children);
+  const history = sample.sampleHistory();
+  const fixture = (period) => graph.sampleGraph(history,
+    dates.resolveRange(period, { todayIso: sample.sampleDate, earliest: sample.sampleStart }).start);
+  const sampleGraph = fixture('6M');
+  for (const point of sampleGraph.points) {
+    assert.equal(point.cents, history.find(({ date }) => date === point.date).netCents);
+    assert.equal(point.delta, point.cents - sampleGraph.points[0].cents);
+  }
+  let cleanup;
+  function render() {
+    cleanup?.();
+    hook = 0;
+    const tree = story.type();
+    const [, card] = Children.toArray(tree.props.children);
+    const children = Children.toArray(card.props.children);
+    const plot = children.find(({ props }) => props.className === 'mt-spark-control');
+    plot.props.ref.current = chartElement;
+    const input = findElement(plot, 'input').props;
+    const svg = findElement(plot, 'svg');
+    const marker = Children.toArray(svg.props.children).find(({ props }) => props.className === 'mt-spark-point');
+    const titleDate = findElement(card, 'time').props.dateTime;
+    const amount = findElement(card, 'strong').props.children;
+    const change = findElement(card, 'b').props.children;
+    const choices = children.find(({ props }) => props.className === 'mt-periods');
+    cleanup = effects.splice(0).map((run) => run()).find(Boolean);
+    return { amount, change, input, marker, plot: plot.props, titleDate, choices };
+  }
+  const bounds = { left: 12, width: 200, right: 212, top: 20, bottom: 94 };
+  const pointer = (point, { type = 'mouse', y = 55, primary = true, id = 3 } = {}) => ({
+    pointerType: type, pointerId: id, isPrimary: primary,
+    clientX: bounds.left + (point.x + 9) / 378 * bounds.width, clientY: y,
+    currentTarget: { getBoundingClientRect: () => bounds },
+  });
+  function expectPoint(point, inspecting = true) {
+    const screen = render();
+    assert.equal(screen.titleDate, point.date);
+    assert.equal(screen.amount, money.formatMoney(point.cents));
+    assert.equal(screen.change, money.formatMoney(point.delta, { signDisplay: 'exceptZero' }));
+    if (inspecting) {
+      const circle = findElement(screen.marker, 'circle').props;
+      assert.equal(circle.cx, point.x);
+      assert.equal(circle.cy, point.y);
+    } else assert.equal(screen.marker, undefined);
+    return screen;
+  }
+
+  const [first, interior, keyboard] = [sampleGraph.points[0], sampleGraph.points[16], sampleGraph.points[28]];
+  const latest = sampleGraph.points.at(-1);
+  const summary = expectPoint(latest, false);
+  assert.equal(summary.input.type, 'range');
+  assert.equal(summary.input['aria-label'], 'Inspect sample net worth');
+  summary.plot.onPointerMove(pointer(interior));
+  const hover = expectPoint(interior);
+  assert.equal(hover.input['aria-valuetext'], summary.input['aria-valuetext']);
+  hover.plot.onPointerLeave(pointer(interior));
+  expectPoint(latest, false);
+  render().plot.onPointerMove(pointer(interior));
+  expectPoint(interior);
+  listeners.get('keydown')({ key: 'Escape' });
+  expectPoint(latest, false);
+
+  render().input.onFocus();
+  expectPoint(latest).input.onChange({ currentTarget: { valueAsNumber: 28 } });
+  const keyValue = expectPoint(keyboard).input['aria-valuetext'];
+  assert.ok(keyValue.includes(dates.formatFullDate(keyboard.date)));
+  assert.ok(keyValue.includes(money.formatMoney(keyboard.cents)));
+  assert.ok(keyValue.includes(money.formatMoney(keyboard.delta, { signDisplay: 'exceptZero' })));
+  assert.ok(keyValue.includes(dates.formatFullDate(first.date)));
+  render().plot.onPointerMove(pointer(interior));
+  expectPoint(keyboard).plot.onPointerLeave(pointer(interior));
+  let handled = false;
+  expectPoint(keyboard).input.onKeyDown({ key: 'Escape', preventDefault: () => { handled = true; } });
+  assert.ok(handled);
+  expectPoint(latest, false);
+
+  const start = pointer(first, { type: 'touch' });
+  render().plot.onPointerDown(start);
+  render().plot.onPointerMove({ ...start, clientY: start.clientY + 22 });
+  render().plot.onPointerUp({ ...start, clientY: start.clientY + 22 });
+  expectPoint(latest, false);
+  render().plot.onPointerDown(start);
+  render().plot.onPointerUp(start);
+  expectPoint(first);
+  listeners.get('pointerdown')({ target: {} });
+  expectPoint(latest, false);
+  render().plot.onPointerDown(start);
+  const move = pointer(interior, { type: 'touch' });
+  render().plot.onPointerMove(move);
+  expectPoint(interior).plot.onLostPointerCapture(move);
+  render().plot.onPointerUp(move);
+  expectPoint(latest, false);
+  render().plot.onPointerDown(start);
+  render().plot.onPointerMove(move);
+  expectPoint(interior).plot.onPointerUp(move);
+  expectPoint(interior).plot.onPointerLeave(move);
+  const oneMonth = Children.toArray(expectPoint(interior).choices.props.children).find(({ props }) => props.children === '1 month');
+  oneMonth.props.onClick();
+  expectPoint(fixture('1M').points.at(-1), false);
+  assert.equal(render().input.max, fixture('1M').points.length - 1);
+  cleanup?.();
 });
 
 test('welcome opens the sample and its exit dismisses back to welcome without auth', () => {
