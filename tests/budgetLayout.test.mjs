@@ -147,13 +147,19 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
 const semanticText = ({ children, accessibilityRole, 'aria-level': level }) =>
   accessibilityRole === 'header' ? createElement(`h${level ?? 1}`, null, children) : children;
 
-function privateSavingsView(queryClient) {
+function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform = 'web' } = {}) {
   let view;
+  const views = [];
+  const charts = [];
   view = budgetView('SavingsGoals', {
     'react-native': {
-      Text: semanticText, View: pass, Platform: { OS: 'web' },
-      Pressable: ({ children, onPress, accessibilityLabel, disabled }) => {
-        view.buttons.set(accessibilityLabel, { onPress, disabled });
+      Text: semanticText, Platform: { OS: platform }, useWindowDimensions: () => ({ width, fontScale }),
+      View: ({ children, className, nativeID }) => {
+        views.push(className ?? '');
+        return nativeID ? createElement('div', { id: nativeID }, children) : children;
+      },
+      Pressable: ({ children, onPress, accessibilityLabel, disabled, accessibilityState, 'aria-controls': controls }) => {
+        view.buttons.set(accessibilityLabel, { onPress, disabled, accessibilityState, controls });
         return children;
       },
     },
@@ -166,7 +172,7 @@ function privateSavingsView(queryClient) {
     'expo-router': { useRouter: () => ({ push() {} }) },
     '../budget/BudgetDialog': { BudgetDialog: pass },
     '../DateInput': { DateInput: empty },
-    '../FinancialChart': { FinancialChart: empty },
+    '../FinancialChart': { FinancialChart: (props) => { charts.push(props); return props.label; } },
     '../ui': {
       Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
       Card: pass, DecorativeIcon: empty, ErrorNotice: ({ message }) => message, Field: empty, IconBadge: empty,
@@ -182,7 +188,7 @@ function privateSavingsView(queryClient) {
     './SavingsDeadlineDialog': { SavingsDeadlineDialog: empty, SAVINGS_DEADLINE_LABELS: {} },
     './SavingsTransferEvidence': { SavingsTransferEvidence: empty },
   }, 'SavingsGoals', planningComponents);
-  return view;
+  return { ...view, views, charts, render(props) { views.length = 0; charts.length = 0; return view.render(props); } };
 }
 
 const privateGoal = {
@@ -423,6 +429,78 @@ test('private goal cards show the remaining amount, deadline pace, and the sourc
   }] });
   assert.match(paused, /Tracking paused · Linked account unavailable/);
   assert.doesNotMatch(paused, /\$500\.00|Household savings|still needed/);
+});
+
+test('a single desktop goal exposes its completion estimate and one directly controlled projection', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const goal = { ...privateGoal, name: 'Emergency fund', savedCents: 50_000, targetCents: 100_000, monthlyCents: 5_000 };
+  const props = { ...privateSavingsProps, goals: [goal] };
+  const view = privateSavingsView(new QueryClient(), { width: 1440 });
+  const initial = view.render(props).replaceAll('<!-- -->', '');
+  assert.match(initial, /Saved\$500\.00Target savings\$1,000\.00.*\$500\.00 still needed.*Estimated completionOct 2027In 10 months at \$50\.00 per month/);
+  assert.ok(view.views.some((value) => value.includes('flex-row items-stretch')));
+  assert.ok(view.views.every((value) => !value.includes('max-w-[680px]')));
+  assert.ok(view.buttons.has('Review pace for Emergency fund'));
+  assert.ok(view.buttons.has('Add contribution for Emergency fund'));
+  assert.equal(view.charts.length, 0);
+  const collapsed = view.buttons.get('View projection for Emergency fund');
+  assert.equal(collapsed.accessibilityState.expanded, false);
+  collapsed.onPress();
+
+  const expanded = view.render(props);
+  const disclosure = view.buttons.get('Hide projection for Emergency fund');
+  assert.equal(disclosure.accessibilityState.expanded, true);
+  assert.match(expanded, new RegExp(`id="${disclosure.controls}">Projected savings trajectory`));
+  assert.equal(view.charts.length, 1);
+  assert.deepEqual(view.charts[0].series.at(-1), { date: '2027-10-31', valueCents: 100_000 });
+  assert.equal(view.charts[0].valuesHeadingLevel, 4);
+  view.buttons.get('Goal options for Emergency fund').onPress();
+  view.render(props);
+  assert.equal(view.charts.length, 1);
+  assert.ok(view.buttons.has('Edit goal for Emergency fund'));
+  view.buttons.get('Hide projection for Emergency fund').onPress();
+  view.render(props);
+  assert.equal(view.charts.length, 0);
+  assert.ok(view.buttons.has('View projection for Emergency fund'));
+});
+
+test('desktop goals preserve large amounts and withhold projections for complete, unfunded or paused goals', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const view = privateSavingsView(new QueryClient(), { width: 1440 });
+  const render = (goal) => view.render({ ...privateSavingsProps, goals: [goal] });
+  const unplanned = render(privateGoal);
+  assert.ok(unplanned.includes(formatMoney(privateGoal.savedCents)));
+  assert.ok(unplanned.includes(formatMoney(privateGoal.targetCents)));
+  assert.match(unplanned, /Set a monthly estimate/);
+  assert.ok(view.buttons.has('Plan by date for Emergency savings'));
+  assert.equal(view.buttons.has('View projection for Emergency savings'), false);
+  const completed = render({ ...privateGoal, savedCents: privateGoal.targetCents });
+  assert.equal(completed.match(/Goal reached/g).length, 1);
+  assert.doesNotMatch(completed, /still needed|Estimated completion/);
+  const paused = render({ ...privateGoal, funding: { status: 'account-unavailable', accountName: null, accountId: null } });
+  assert.match(paused, /Tracking paused · Linked account unavailable.*Estimate unavailable/);
+  assert.ok(!paused.includes(formatMoney(privateGoal.savedCents)));
+  assert.equal(view.charts.length, 0);
+});
+
+test('narrow web, large text, native and multiple goals retain the compact controls', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const goal = { ...privateGoal, savedCents: 50_000, targetCents: 100_000, monthlyCents: 5_000 };
+  for (const { goals = [goal], ...layout } of [
+    { width: 390 }, { width: 1440, fontScale: 2 }, { width: 1440, platform: 'ios' },
+    { width: 1440, goals: [goal, { ...goal, id: 'next', name: 'Next goal' }] },
+  ]) {
+    const view = privateSavingsView(new QueryClient(), layout);
+    const props = { ...privateSavingsProps, goals };
+    assert.doesNotMatch(view.render(props), /Estimated completion/);
+    assert.equal(view.buttons.has('View projection for Emergency savings'), false);
+    if (goals.length > 1) assert.ok(view.views.some((value) => value.includes('lg:w-[48.5%]')));
+    view.buttons.get('Goal options for Emergency savings').onPress();
+    view.render(props);
+    view.buttons.get('View projection for Emergency savings').onPress();
+    view.render(props);
+    assert.equal(view.charts[0].height, 120);
+  }
 });
 
 test('recurring savings offers one setup action and keeps due, upcoming, and linked plans actionable', () => {

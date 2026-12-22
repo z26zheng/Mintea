@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -58,12 +58,13 @@ function newDraft(): Draft {
 }
 
 function GoalCard({
-  goal, today, active, disabled, contributionScope, onEdit, onSaveEstimate, onContribution, onManageFunding,
+  goal, today, active, disabled, spacious, contributionScope, onEdit, onSaveEstimate, onContribution, onManageFunding,
 }: {
   goal: EditableSavingsGoal;
   today: string;
   active: boolean;
   disabled: boolean;
+  spacious: boolean;
   contributionScope?: string;
   onEdit: (trigger: RefObject<View | null>) => void;
   onSaveEstimate: (goal: EditableSavingsGoal, change: SavingsEstimateChange) => Promise<unknown>;
@@ -86,14 +87,19 @@ function GoalCard({
   const [showTrajectory, setShowTrajectory] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const optionsId = useId();
+  const projectionId = useId();
   const [deadlineOpen, setDeadlineOpen] = useState(false);
   const deadlineTrigger = useRef<View>(null);
   const actionFocus = useInlineFocus<'record' | 'pace'>();
   const editTrigger = useRef<View>(null);
   const funding = goal.funding;
+  const editingContribution = Boolean(contributionRequest && (!funding || pendingContribution));
   const projected = savingsGoalForProjection(goal, funding);
   const estimate = projected ? estimateSavingsGoal(projected, today) : null;
-  const trajectory = showOptions && showTrajectory && projected ? savingsGoalTrajectory(projected, today) : [];
+  const goalReached = estimate?.remainingCents === 0;
+  const completionDate = estimate && estimate.remainingCents > 0 ? estimate.completionDate : null;
+  const trajectory = (spacious || showOptions) && showTrajectory && projected && completionDate
+    ? savingsGoalTrajectory(projected, today) : [];
   const dateLabel = estimate?.completionDate && estimate.remainingCents > 0
     ? `Estimated ${formatMonthLabel(estimate.completionDate)}`
     : estimate?.months ? estimate.months > MAX_PAYOFF_MONTHS ? 'Beyond 50 years at this rate' : 'Completion date is outside the supported calendar'
@@ -104,6 +110,18 @@ function GoalCard({
     ? `Below target pace · ${formatMoney(deadline.monthlyRequiredCents)} per month needed`
     : deadline && deadline.status !== 'complete' ? SAVINGS_DEADLINE_LABELS[deadline.status] : null;
   const deadlineTone = deadline?.status === 'on-track' ? 'text-mint-800 dark:text-mint-200' : 'text-amber-800 dark:text-amber-200';
+  const pace = <SavingsGoalAction ref={actionFocus.target('pace', deadlineTrigger)} goalName={goal.name}
+    label={goal.targetDate || dateLabel ? 'Review pace' : 'Plan by date'} disabled={disabled || editingContribution}
+    onPress={() => setDeadlineOpen(true)} />;
+  const projectionControl = completionDate ? <SavingsGoalAction goalName={goal.name}
+    label={showTrajectory ? 'Hide projection' : 'View projection'} expanded={showTrajectory}
+    controls={showTrajectory ? projectionId : undefined} onPress={() => setShowTrajectory((shown) => !shown)} /> : null;
+  const projection = trajectory.length ? (
+    <View nativeID={projectionId} className={spacious ? 'rounded-2xl border border-ink-200 py-3 dark:border-ink-800' : undefined}>
+      <FinancialChart series={trajectory} valuesHeadingLevel={4} chartType="line" granularity="daily" height={spacious ? 170 : 120} includeZero
+        label="Projected savings trajectory" headlineLabel="Projected savings at completion" headlineCents={goal.targetCents} />
+    </View>
+  ) : null;
 
   useEffect(() => {
     if (!active) setDeadlineOpen(false);
@@ -160,7 +178,6 @@ function GoalCard({
     }
   }
 
-  const editingContribution = Boolean(contributionRequest && (!funding || pendingContribution));
   const renderActions = (separateFromPlan: boolean, setupPlan?: ReactNode) => (
     editingContribution ? (
       <View role="group" accessibilityLabel={`Record a contribution for ${goal.name}`}
@@ -206,9 +223,9 @@ function GoalCard({
   );
 
   return (
-    <Card className="min-w-0 gap-2.5 p-3.5 sm:p-4">
+    <Card className={spacious ? 'min-w-0 gap-4 rounded-[22px] p-6' : 'min-w-0 gap-2.5 p-3.5 sm:p-4'}>
       <View className="min-w-0 gap-1">
-        <Text accessibilityRole="header" aria-level={3} className="min-w-0 text-lg font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{goal.name}</Text>
+        <Text accessibilityRole="header" aria-level={3} className={`min-w-0 font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${spacious ? 'text-2xl tracking-tight' : 'text-lg'}`}>{goal.name}</Text>
         {funding?.status === 'available' ? (
           <Text className={GOAL_DETAIL}>
             {funding.accountName} · {funding.basis === 'recorded' ? 'Recorded account balance' : 'Linked cash balance'}{funding.observedOn ? ` as of ${formatFullDate(funding.observedOn)}` : ''}
@@ -219,43 +236,65 @@ function GoalCard({
           </Text>
         ) : <Text className={GOAL_DETAIL}>Manual tracking</Text>}
       </View>
-      <View className="min-w-0 gap-2 rounded-xl bg-mint-50 px-3 py-2.5 dark:bg-mint-950/60">
-        {projected && estimate ? (
-          <>
-            <View className="flex-row flex-wrap items-end justify-between gap-x-3 gap-y-1">
-              <View className="min-w-0 max-w-full">
-                <Text className={GOAL_DETAIL}>{funding ? 'Counted toward goal' : 'Saved'}</Text>
-                <Text selectable className="min-w-0 max-w-full text-xl font-semibold tracking-tight tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-                  {formatMoney(projected.savedCents)}
-                </Text>
+      <View className={spacious ? 'min-w-0 flex-row items-stretch gap-4' : 'min-w-0 gap-2.5'}>
+        <View className={`min-w-0 bg-mint-50 dark:bg-mint-950/60 ${spacious ? 'flex-[3] justify-center gap-3 rounded-2xl p-5' : 'gap-2 rounded-xl px-3 py-2.5'}`}>
+          {projected && estimate ? (
+            <>
+              <View className="flex-row flex-wrap items-end justify-between gap-x-3 gap-y-1">
+                <View className="min-w-0 max-w-full">
+                  <Text className={GOAL_DETAIL}>{funding ? 'Counted toward goal' : 'Saved'}</Text>
+                  <Text selectable className={`min-w-0 max-w-full font-semibold tracking-tight tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${spacious ? 'text-3xl' : 'text-xl'}`}>
+                    {formatMoney(projected.savedCents)}
+                  </Text>
+                </View>
+                <View className="min-w-0 max-w-full">
+                  <Text className={GOAL_DETAIL}>Target savings</Text>
+                  <Text className="min-w-0 text-base font-semibold tabular-nums text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">
+                    {formatMoney(goal.targetCents)}
+                  </Text>
+                </View>
               </View>
-              <View className="min-w-0 max-w-full">
-                <Text className={GOAL_DETAIL}>Target savings</Text>
-                <Text className="min-w-0 text-base font-semibold tabular-nums text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">
-                  {formatMoney(goal.targetCents)}
-                </Text>
-              </View>
-            </View>
-            <GoalProgress name={goal.name} progress={estimate.progress} />
-            <Text className={`min-w-0 text-sm font-semibold ${estimate.remainingCents === 0
-              ? 'text-mint-800 dark:text-mint-200' : 'text-ink-800 dark:text-ink-200'}`}>
-              {estimate.remainingCents === 0 ? 'Goal reached' : `${formatMoney(estimate.remainingCents)} still needed`}
-            </Text>
-          </>
-        ) : <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">Target savings {formatMoney(goal.targetCents)}</Text>}
-      </View>
-      <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <View className="min-w-[128px] max-w-full flex-1">
-          <Text className="min-w-0 text-sm font-semibold text-ink-900 dark:text-ink-50">
-            {goal.targetDate ? `Target ${formatFullDate(goal.targetDate)}` : 'No target date'}
-          </Text>
-          {targetReview ? <Text className={`min-w-0 max-w-full text-sm font-semibold ${deadlineTone}`}>{targetReview}</Text> : null}
-          {dateLabel ? <Text className={GOAL_DETAIL}>{dateLabel} at {formatMoney(goal.monthlyCents)} per month</Text> : null}
+              <GoalProgress name={goal.name} progress={estimate.progress} />
+              {!spacious || !goalReached ? <Text className={`min-w-0 text-sm font-semibold web:[overflow-wrap:anywhere] ${goalReached
+                ? 'text-mint-800 dark:text-mint-200' : 'text-ink-800 dark:text-ink-200'}`}>
+                {goalReached ? 'Goal reached' : `${formatMoney(estimate.remainingCents)} still needed`}
+              </Text> : null}
+            </>
+          ) : <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">Target savings {formatMoney(goal.targetCents)}</Text>}
         </View>
-        <SavingsGoalAction ref={actionFocus.target('pace', deadlineTrigger)} goalName={goal.name}
-          label={goal.targetDate || dateLabel ? 'Review pace' : 'Plan by date'} disabled={disabled || editingContribution}
-          onPress={() => setDeadlineOpen(true)} />
+        {spacious ? (
+          <View className="min-w-0 flex-[2] justify-between gap-3 rounded-2xl bg-ink-50 p-5 dark:bg-ink-950/70">
+            <View className="min-w-0 gap-1">
+              {!goalReached ? <Text className={GOAL_DETAIL}>Estimated completion</Text> : null}
+              <Text className="min-w-0 text-2xl font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                {completionDate ? formatMonthLabel(completionDate) : goalReached ? 'Goal reached'
+                  : dateLabel ?? (estimate ? 'Set a monthly estimate' : 'Estimate unavailable')}
+              </Text>
+              {estimate?.months ? (
+                <Text className={GOAL_DETAIL}>{completionDate ? `In ${estimate.months} ${estimate.months === 1 ? 'month' : 'months'} at ` : ''}{formatMoney(goal.monthlyCents)} per month</Text>
+              ) : null}
+              {goal.targetDate ? <Text className={GOAL_DETAIL}>Target {formatFullDate(goal.targetDate)}</Text> : null}
+              {targetReview ? <Text className={`min-w-0 text-sm font-semibold web:[overflow-wrap:anywhere] ${deadlineTone}`}>{targetReview}</Text> : null}
+            </View>
+            <View className="flex-row flex-wrap gap-1">
+              {pace}
+              {projectionControl}
+            </View>
+          </View>
+        ) : (
+          <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <View className="min-w-[128px] max-w-full flex-1">
+              <Text className="min-w-0 text-sm font-semibold text-ink-900 dark:text-ink-50">
+                {goal.targetDate ? `Target ${formatFullDate(goal.targetDate)}` : 'No target date'}
+              </Text>
+              {targetReview ? <Text className={`min-w-0 max-w-full text-sm font-semibold ${deadlineTone}`}>{targetReview}</Text> : null}
+              {dateLabel ? <Text className={GOAL_DETAIL}>{dateLabel} at {formatMoney(goal.monthlyCents)} per month</Text> : null}
+            </View>
+            {pace}
+          </View>
+        )}
       </View>
+      {spacious ? projection : null}
       <View className="min-w-0 gap-2">
         {goal.revision != null ? <SavingsContributionPlan goal={goal} revision={goal.revision} today={today}
           active={active} disabled={disabled} renderActions={renderActions} /> : renderActions(false)}
@@ -280,11 +319,9 @@ function GoalCard({
               <View className="flex-row flex-wrap gap-1">
                 <SavingsGoalAction ref={editTrigger} goalName={goal.name} label="Edit goal" disabled={disabled} onPress={() => onEdit(editTrigger)} />
                 {!funding && onManageFunding ? <SavingsGoalAction goalName={goal.name} label="Link account" disabled={disabled} onPress={onManageFunding} /> : null}
-                {estimate?.completionDate && estimate.remainingCents > 0 ? <SavingsGoalAction goalName={goal.name} label={showTrajectory ? 'Hide projection' : 'View projection'}
-                  onPress={() => setShowTrajectory(!showTrajectory)} /> : null}
+                {!spacious ? projectionControl : null}
               </View>
-              {showTrajectory && trajectory.length ? <FinancialChart series={trajectory} valuesHeadingLevel={4} chartType="line" granularity="daily" height={120} includeZero
-                label="Projected savings trajectory" headlineLabel="Projected savings at completion" headlineCents={goal.targetCents} /> : null}
+              {!spacious ? projection : null}
             </View>
           ) : null}
         </View>
@@ -321,6 +358,8 @@ export function SavingsGoals({
   const [notice, setNotice] = useState<string>();
   const addTrigger = useRef<View>(null);
   const editTrigger = useRef<RefObject<View | null>>(null);
+  const { width, fontScale } = useWindowDimensions();
+  const spacious = Platform.OS === 'web' && goals.length === 1 && width / Math.max(1, fontScale) >= 1024;
 
   const latest = draft?.editing ? goals.find((goal) => goal.id === draft.id) : undefined;
   const conflict = Boolean(synced && draft?.editing && latest?.revision !== draft.revision);
@@ -466,13 +505,14 @@ export function SavingsGoals({
       {notice ? <Text accessibilityLiveRegion="polite" className="text-sm text-mint-800 dark:text-mint-200">{notice}</Text> : null}
       <View className="items-stretch gap-4 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between">
         {goals.map((goal) => (
-          <View key={goal.id} className={`min-w-0 w-full ${goals.length > 1 ? 'lg:w-[48.5%]' : 'lg:max-w-[680px]'}`}>
+          <View key={goal.id} className={`min-w-0 w-full ${goals.length > 1 ? 'lg:w-[48.5%]' : spacious ? '' : 'lg:max-w-[680px]'}`}>
             <GoalCard
               key={synced ? contributionScope : 'local'}
               goal={goal}
               today={today}
               active={active}
               disabled={saving}
+              spacious={spacious}
               contributionScope={synced ? contributionScope : undefined}
               onEdit={(trigger) => begin(goal, trigger)}
               onSaveEstimate={onSaveEstimate}
