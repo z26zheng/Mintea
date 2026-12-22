@@ -27,6 +27,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const actions = new Map();
   const fields = new Map();
   const calls = [];
+  const links = [];
   const classes = [];
   const images = [];
   const state = [];
@@ -37,8 +38,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const animations = [];
   let motionListener;
   let cursor = 0;
-  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState }) => {
-    actions.set(label ?? accessibilityLabel ?? children?.props?.children, { onPress, disabled, accessibilityState });
+  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityRole, accessibilityState }) => {
+    actions.set(label ?? accessibilityLabel ?? children?.props?.children, { onPress, disabled, accessibilityRole, accessibilityState });
     return children ?? label;
   };
   const field = (props) => { fields.set(props.label, props); return null; };
@@ -70,6 +71,11 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     },
     'expo-router': {
       useFocusEffect: empty, useLocalSearchParams: () => params,
+      Link: ({ href, dismissTo, asChild, children }) => {
+        links.push({ href, dismissTo, asChild });
+        return children;
+      },
+      Redirect: ({ href }) => { calls.push(['redirect', href]); return null; },
       useRouter: () => ({ canGoBack: () => canGoBack, back: () => calls.push(['back']), push: (href) => calls.push(['push', href]),
         replace: (href) => calls.push(['replace', href]), dismissTo: (href) => calls.push(['dismissTo', href]),
         setParams: (next) => calls.push(['setParams', next]) }),
@@ -139,6 +145,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     new Function('require', 'exports', outputText)((name) => dependencies[name] ?? require(name), exports);
     return exports;
   }
+  if (path === 'app/(auth)/sign-in.tsx') {
+    module['../../components/auth/AuthFrame'].AuthFrame = load('components/auth/AuthFrame.tsx').AuthFrame;
+  }
   if (path === 'components/sample/NativeSampleHousehold.tsx') {
     const billCalendar = load('components/BillCalendar.tsx', {
       ...module, './billCalendarView': billCalendarView, './ui': module['../ui'], '../lib/theme': module['../../lib/theme'],
@@ -149,12 +158,13 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   const exports = load(path);
   return {
-    actions, fields, calls, classes, images, focus, animations, accessibilityEvents,
+    actions, fields, calls, links, classes, images, focus, animations, accessibilityEvents,
     setReduceMotion(reduced) { motionListener(reduced); },
     render() {
       cursor = 0;
       actions.clear();
       fields.clear();
+      links.length = 0;
       classes.length = 0;
       images.length = 0;
       const Component = exports.LandingPage ?? exports.NativeSampleHousehold ?? exports.default;
@@ -354,6 +364,55 @@ test('invitation, failed-auth and web forms retain their existing navigation', (
     const screen = view('app/(auth)/sign-in.tsx', options);
     screen.render();
     assert.equal(screen.actions.has('Explore a sample household'), false);
+    if (options.platform === 'web') {
+      assert.deepEqual(screen.links, [{ href: '/', dismissTo: false, asChild: true }]);
+    } else {
+      assert.equal(screen.actions.has('Home'), false);
+    }
+  }
+});
+
+test('native sign-in and signup offer an accessible link back to welcome', () => {
+  for (const platform of ['ios', 'android']) {
+    for (const mode of ['sign-in', 'sign-up']) {
+      const screen = view('app/(auth)/sign-in.tsx', { params: { mode }, platform });
+      assert.match(screen.render(), /Home.*(?:Sign in to Mintea|Create your account)/);
+      assert.deepEqual(screen.links, [{ href: '/', dismissTo: true, asChild: true }]);
+      const home = screen.actions.get('Home');
+      assert.equal(home.accessibilityRole, 'link');
+      assert.equal(home.accessibilityState.disabled, false);
+    }
+  }
+});
+
+test('native Home is disabled while submitting signup and returns on email confirmation', async () => {
+  let finishSignup;
+  const screen = view('app/(auth)/sign-in.tsx', {
+    params: { mode: 'sign-up' },
+    auth: { signUp: () => new Promise((resolve) => { finishSignup = resolve; }) },
+  });
+  screen.render();
+  screen.fields.get('Email address').onChangeText('new@example.test');
+  screen.fields.get('Create password').onChangeText('fixture-password');
+  screen.render();
+  const pending = screen.actions.get('Create account').onPress();
+  screen.render();
+  assert.equal(screen.actions.get('Home').accessibilityState.disabled, true);
+  finishSignup({ status: 'confirmation-required' });
+  await pending;
+  assert.match(screen.render(), /Home.*Check your inbox/);
+  assert.equal(screen.actions.get('Home').accessibilityState.disabled, false);
+});
+
+test('native recovery and MFA still take priority over the sign-in form', () => {
+  for (const [auth, destination] of [
+    [{ isRecoveringPassword: true }, '/(auth)/reset-password'],
+    [{ session: { user: { id: 'reader' } }, mfaStatus: 'required' }, { pathname: '/(auth)/verify-mfa', params: {} }],
+  ]) {
+    const screen = view('app/(auth)/sign-in.tsx', { auth });
+    screen.render();
+    assert.deepEqual(screen.calls, [['redirect', destination]]);
+    assert.equal(screen.actions.has('Home'), false);
   }
 });
 

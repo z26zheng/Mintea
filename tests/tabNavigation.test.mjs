@@ -146,6 +146,21 @@ test('compact More represents its own page and keeps the visual highlight on chi
   assert.equal(bills.children[1].props.className, more.children[1].props.className);
 });
 
+test('native phone navigation announces More as selected while showing a secondary tab', () => {
+  for (const os of ['android', 'ios']) {
+    const nav = keyboardNavigation(os);
+    function selected(route) {
+      return nav.render(route).props.children
+        .filter(({ props }) => props.children.props.accessibilityState.selected)
+        .map(({ props }) => props.href);
+    }
+    for (const route of ['more', 'bills', 'plan', 'reports', 'notifications', 'settings']) {
+      assert.deepEqual(selected(route), ['/(tabs)/more'], `${os}: ${route}`);
+    }
+    assert.deepEqual(selected('accounts'), ['/(tabs)/accounts']);
+  }
+});
+
 test('only the focused web tab owns the keyboard target', () => {
   let focused = false;
   const { TabScene } = load('TabScene.web.tsx', {

@@ -136,7 +136,7 @@ export function AppNavigation({ current }: { current?: string }) {
           onPress={dest.modal ? (event) => remember(href, event.currentTarget, () => document.getElementById('workspace-search-launcher')) : undefined}
           accessibilityRole="link"
           accessibilityLabel={badge ? `${label}, ${count} unread ${count === 1 ? 'notification' : 'notifications'}` : label}
-          accessibilityState={{ selected: isCurrentPage }}
+          accessibilityState={{ selected: Platform.OS === 'web' ? isCurrentPage : active }}
           aria-current={isCurrentPage ? 'page' : undefined}
           className={`items-center rounded-2xl ${focus} ${isCompact
             ? 'min-h-[54px] min-w-0 flex-1 justify-center gap-1 active:bg-ink-100 dark:active:bg-ink-800'

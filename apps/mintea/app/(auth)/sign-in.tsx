@@ -99,6 +99,7 @@ export default function SignIn() {
 
   const emailError = emailTouched ? validateAuthEmail(email) : undefined;
   const passwordError = passwordTouched ? validateAuthPassword(password, isSignUp) : undefined;
+  const nativeHome = !invite && !linkError ? { disabled: Boolean(busy) } : undefined;
 
   function start(action: Action): boolean {
     if (activeAction.current) return false;
@@ -193,7 +194,7 @@ export default function SignIn() {
 
   if (confirmation) {
     return (
-      <AuthFrame title={confirmation.sent ? 'Check your inbox' : 'Confirm your email'} glyph="mail-outline">
+      <AuthFrame title={confirmation.sent ? 'Check your inbox' : 'Confirm your email'} glyph="mail-outline" nativeHome={nativeHome}>
         <Text className="text-base leading-6 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
           {confirmation.sent ? 'Open the confirmation link for ' : 'Confirm the address '}
           <Text className="font-semibold text-ink-950 dark:text-ink-50">{confirmation.email}</Text>
@@ -230,6 +231,7 @@ export default function SignIn() {
   return (
     <AuthFrame
       title={isSignUp ? 'Create your account' : 'Sign in to Mintea'}
+      nativeHome={nativeHome}
       description={invite ? 'Use the email address your family invitation was sent to.'
         : status?.subtitle ?? (isSignUp ? undefined : signInDestinationHint(authTask.peek()))}
     >

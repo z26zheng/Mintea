@@ -22,10 +22,11 @@ export function dismissNativeAuthKeyboard() {
   if (Platform.OS !== 'web') Keyboard.dismiss();
 }
 
-export function AuthFrame({ title, description, glyph, children }: {
+export function AuthFrame({ title, description, glyph, nativeHome, children }: {
   title: string;
   description?: string | undefined;
   glyph?: Icon;
+  nativeHome?: { disabled: boolean } | undefined;
   children?: ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
@@ -44,6 +45,8 @@ export function AuthFrame({ title, description, glyph, children }: {
   }, [title]));
   const isDesktop = Platform.OS === 'web' && width >= 940 && height >= 570;
   const isShort = height < 720;
+  const isNative = Platform.OS !== 'web';
+  const homeDisabled = isNative && nativeHome?.disabled === true;
 
   return (
     <SafeAreaView
@@ -63,11 +66,14 @@ export function AuthFrame({ title, description, glyph, children }: {
             <View className={`grow ${isDesktop ? 'px-10 py-7' : 'px-4 py-4 sm:px-6'}`}>
               <View className="flex-row flex-wrap items-center justify-between gap-3">
                 <MinteaLockup compact />
-                {Platform.OS === 'web' ? (
-                  <Link href="/" asChild>
+                {!isNative || nativeHome ? (
+                  <Link href="/" dismissTo={isNative} asChild>
                     <Pressable
                       accessibilityRole="link"
-                      className="min-h-11 flex-row items-center gap-1.5 rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300"
+                      accessibilityLabel="Home"
+                      disabled={homeDisabled}
+                      accessibilityState={{ disabled: homeDisabled }}
+                      className={`min-h-11 flex-row items-center gap-1.5 rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${homeDisabled ? 'opacity-60' : ''}`}
                     >
                       <DecorativeIcon name="arrow-back" size={15} color="#138661" />
                       <Text className="text-sm font-semibold text-ink-600 dark:text-ink-300">
