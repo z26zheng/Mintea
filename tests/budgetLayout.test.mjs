@@ -1088,6 +1088,7 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   assert.equal(focus.at(-1), 'result');
   view.buttons.get('Try December 26, 2026').onPress();
   assert.match(view.render(props), /Cash stays at or above your minimum.*A paycheck is expected on the purchase date/);
+  assert.match(view.render({ ...props, scheduledOnly: true }), /Scheduled cash stays at or above your minimum/);
   assert.equal(view.fields.get('Purchase date').value, '2026-12-26');
   assert.equal(view.fields.get('Purchase amount (USD)').value, '20,00');
   view.fields.get('Purchase date').onChange(purchase);

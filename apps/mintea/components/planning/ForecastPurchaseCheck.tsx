@@ -116,7 +116,8 @@ function FloorSummary({ label, summary, currency }: { label: string; summary: Co
 }
 
 export function ForecastPurchaseCheck({
-  scope, days, today, through, currency, unavailable, assumptions, actions, onEnterCash, excludedBill, budgetPurchase, onRevealBudgetPurchase,
+  scope, days, today, through, currency, unavailable, assumptions, scheduledOnly = false,
+  actions, onEnterCash, excludedBill, budgetPurchase, onRevealBudgetPurchase,
 }: {
   scope: string | undefined;
   days: readonly ForecastDay[] | undefined;
@@ -125,6 +126,7 @@ export function ForecastPurchaseCheck({
   currency: string;
   unavailable: string;
   assumptions: string;
+  scheduledOnly?: boolean;
   actions: ForecastEvidenceActions;
   onEnterCash?: () => void;
   excludedBill?: { name: string; date: string } | undefined;
@@ -298,9 +300,9 @@ export function ForecastPurchaseCheck({
               <View className="gap-1">
                 <Text ref={focus.target('result')} tabIndex={-1} accessibilityRole="header" aria-level={3}
                   className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
-                  {belowWithoutPurchase ? 'Cash already falls below your minimum'
-                    : shortfall ? 'This purchase takes cash below your minimum'
-                    : 'Cash stays at or above your minimum'}
+                  {belowWithoutPurchase ? `${scheduledOnly ? 'Scheduled cash' : 'Cash'} already falls below your minimum`
+                    : shortfall ? `This purchase takes ${scheduledOnly ? 'scheduled cash' : 'cash'} below your minimum`
+                    : `${scheduledOnly ? 'Scheduled cash' : 'Cash'} stays at or above your minimum`}
                 </Text>
                 <Text className={detail}>{formatMoney(amountCents, { currency })} on {formatFullDate(date)} · {formatMoney(minimumCents, { currency })} minimum</Text>
                 {minimumCents < 0 ? <Text className={detail}>This minimum allows a negative closing balance.</Text> : null}

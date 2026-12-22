@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   CASH_BALANCE_MAX_AGE_DAYS,
   CASH_HISTORY_DAYS,
+  EVERYDAY_SPENDING_DAYS,
   PLAN_CURRENCY,
   billPlansQuery,
   buildRecurringWorkspace,
@@ -33,6 +34,7 @@ import {
   fetchReportPeriod,
   shiftForecastDate,
   summarizeBeforePayday,
+  toIsoDateInTimeZone,
   type CashDebtForecastPlan,
   type EnteredPaycheck,
   type ForecastCushion,
@@ -392,7 +394,15 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     // Use the longest forecast to decide if estimates already cover this scope,
     // so choosing a shorter view cannot enable a second paycheck assumption.
     const inferredPaychecks = forecastPaychecks(activity, today, lastSupportedDay);
-    const everydayCents = estimateEverydayOutflow(activity, scheduled.coveredPayments, today);
+    const accountHistoryStart = new Map(accountRows.filter(({ id }) => verifiedIds.has(id)).map((row) => {
+      const created = new Date(row.created_at);
+      // Mintea owns the recorded ledger of a manual account from its creation.
+      const started = row.is_manual && !row.plaid_item_id && Number.isFinite(created.getTime())
+        ? toIsoDateInTimeZone(created, scope.timezone) : null;
+      return [row.id, started] as const;
+    }));
+    const everydayCents = !partialHistory && history.data
+      ? estimateEverydayOutflow(activity, scheduled.coveredPayments, today, accountHistoryStart) : null;
     return {
       ...scheduled, inferredPaychecks, scopedActivity, scopedCashIds, everydayCents, trackedBillEvents: tracking.events,
       overdueCount: forecastOverdueBillCount(tracking.overdue, { accountId, availableCashIds: availableBillIds, currency }),
@@ -400,10 +410,12 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   }, [
     accountId, accountRows, cashAccounts, currentAccountIds, bills.data, bills.isError, bills.isPaused, currency, currencyAccounts, currencyVerifiedIds,
     lastDay, lastSupportedDay, history.data, householdId, userId, includeDetected, useEnteredCash, partialBills, partialHistory, partialSchedules,
-    schedules.data, today, verifiedIds,
+    schedules.data, scope.timezone, today, verifiedIds,
   ]);
 
   const { everydayCents, inferredPaychecks, scopedActivity, scopedCashIds } = forecastInputs;
+  const spendingWindow = `${formatFullDate(shiftForecastDate(today, -EVERYDAY_SPENDING_DAYS))} through ${formatFullDate(shiftForecastDate(today, -1))}`;
+  const missingEveryday = includeEveryday && everydayCents === null;
   // A balance recheck can temporarily remove the selected account from the
   // usable inputs. Keep editor identity tied to its last known currency.
   const draftCurrency = accountId
@@ -484,7 +496,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     possiblePayments: hasAmbiguousPayments,
     possibleOverlaps: hasAmbiguousBills,
     lateEstimates: hasLateEstimates,
-    missingSpending: includeEveryday && everydayCents === null,
+    missingSpending: missingEveryday,
     missingRegularDebtPayment: Boolean(missingRegularDebtPayment),
     incompleteDebt: debtSelected && (!debtInputsReady || !fundingInScope ||
       Boolean(debtComparison && 'issue' in debtComparison) || Boolean(appliedDebt?.withheld.length)),
@@ -506,7 +518,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     ? `Includes the hypothetical ${formatMoney(activeCushion.amountCents, { currency })} cash cushion on ${formatFullDate(activeCushion.date)}.` : '';
   const paydayAssumptions = [
     !accountId && usable.length > 1 ? 'Combined cash across accounts.' : '',
-    !includeEveryday ? 'Everyday spending is off.' : '',
+    !includeEveryday ? 'Scheduled cash only. Everyday spending is off.' : '',
     !includeDetected ? 'Estimated bills are off.' : '',
     scenario || hasDebtEvents ? 'Uses the current forecast preview.' : '',
     activeCushion && beforePayday && activeCushion.date <= beforePayday.payday.date ? cushionAssumption : '',
@@ -523,7 +535,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     includeEnteredPaycheck ? 'Includes the paycheck you entered for this forecast.' : '',
     cushionAssumption,
     scenario ? 'Monthly scenario changes are applied on the first day of each future month.' : '',
-    !includeEveryday ? 'Everyday spending is turned off.' : '',
+    !includeEveryday ? 'Scheduled cash only. Everyday spending is turned off.' : '',
     !includeDetected ? 'Estimated bills are turned off.' : '',
   ].filter(Boolean).join(' ');
   const evidenceActions: ForecastEvidenceActions = {
@@ -575,8 +587,16 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
         <ForecastPurchaseCheck scope={purchaseScope} days={verifiedForecastDays} today={today} through={lastDay} currency={currency}
           excludedBill={excludedBill}
           unavailable={purchaseUnavailable} onEnterCash={!pending && !accountUnavailable && balanceReview ? enterCurrentCash : undefined}
-          assumptions={purchaseAssumptions} actions={evidenceActions} budgetPurchase={active ? budgetPurchase : null}
+          assumptions={purchaseAssumptions} scheduledOnly={!includeEveryday} actions={evidenceActions} budgetPurchase={active ? budgetPurchase : null}
           onRevealBudgetPurchase={onRevealBudgetPurchase} />
+        {result && missingEveryday && !partialHistory ? (
+          <View className="items-start gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+            <Text accessibilityLiveRegion="polite" aria-live="polite" className={DETAIL}>
+              The forecast leaves out everyday spending. There isn’t enough recorded activity across the selected cash accounts for {spendingWindow}.
+            </Text>
+            <Button label="Use scheduled cash only" variant="secondary" onPress={() => setIncludeEveryday(false)} />
+          </View>
+        ) : null}
 
         {!pending && !accountUnavailable && hasLateEstimates ? (
           <Button label="Review overdue estimates" variant="secondary" className="self-start"
@@ -733,7 +753,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
                 chartType="line"
                 granularity="daily"
                 label="Projected end-of-day balance"
-                headlineLabel={`${activeCushion ? 'With cash cushion' : hasDebtEvents ? 'With extra payments' : scenario ? 'Scenario balance' : 'Projected balance'} on ${formatShortDate(lastDay)} · ${currency}`}
+                headlineLabel={`${activeCushion ? 'With cash cushion' : hasDebtEvents ? 'With extra payments' : scenario ? 'Scenario balance' : 'Projected balance'} on ${formatShortDate(lastDay)} · ${currency}${missingEveryday || !includeEveryday ? ' · scheduled only' : ''}`}
                 headlineCents={result.endingCents}
                 currency={currency}
                 forecast includeZero={result.openingOverdraftCents > 0 || result.lowest.balanceCents <= 0}
@@ -805,9 +825,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
             ) : null}
             <FeatureSwitch label={everydayCents === null ? 'Include everyday spending' :
               `Include everyday spending (${formatMoney(everydayCents, { currency })} per day)`} value={includeEveryday} onChange={setIncludeEveryday} />
-            {everydayCents === null && includeEveryday ? (
-              <Text className={MUTED}>An estimate needs enough posted spending in the last 60 days. Turn everyday spending off to test with scheduled cash only.</Text>
-            ) : null}
+            {everydayCents !== null ? <Text className={MUTED}>Everyday spending uses recorded activity from {spendingWindow}.</Text> : null}
           </View>
         ) : null}
         <View className="flex-row flex-wrap gap-2">

@@ -360,16 +360,27 @@ export function dailyScenarioSpendingIssue(
     ? 'spending-exceeds' : null;
 }
 
-/** Round the trailing daily average to a cent after removing scheduled charges. */
-export function estimateEverydayOutflow(history: CashActivity[], coveredPayments: ReadonlySet<string>, today: string) {
+/** Average recorded debits only when each cash account has evidence as far back as the window start. */
+export function estimateEverydayOutflow(
+  history: CashActivity[],
+  coveredPayments: ReadonlySet<string>,
+  today: string,
+  accountHistoryStart?: ReadonlyMap<string, string | null>,
+) {
   const start = shiftForecastDate(today, -EVERYDAY_SPENDING_DAYS);
+  const accounts = accountHistoryStart ?? new Map(history.map(({ accountId }) => [accountId, null]));
+  const uncovered = new Set([...accounts].flatMap(([id, recordedSince]) => recordedSince &&
+    isCashFlowDate(recordedSince) && recordedSince <= start ? [] : [id]));
   const buckets = new Set<number>();
   const seen = new Set<string>();
   let total = 0n;
   let observedDebit = false;
   for (const row of history) {
-    if (row.pending || row.date < start || row.date >= today || seen.has(row.id) || !Number.isSafeInteger(row.amountCents)) continue;
+    if (row.pending || row.date >= today || !isCashFlowDate(row.date) || !accounts.has(row.accountId) ||
+        seen.has(row.id) || !Number.isSafeInteger(row.amountCents)) continue;
     seen.add(row.id);
+    if (row.date <= start) uncovered.delete(row.accountId);
+    if (row.date < start) continue;
     buckets.add(Math.floor(forecastDaysBetween(start, row.date) / 15));
     if (row.amountCents < 0 && !row.income && !coveredPayments.has(row.id)) {
       observedDebit = true;
@@ -377,7 +388,7 @@ export function estimateEverydayOutflow(history: CashActivity[], coveredPayments
     }
   }
   const average = Number((total + BigInt(EVERYDAY_SPENDING_DAYS / 2)) / BigInt(EVERYDAY_SPENDING_DAYS));
-  return observedDebit && buckets.size >= 3 && Number.isSafeInteger(average) ? average : null;
+  return !uncovered.size && observedDebit && buckets.size >= 3 && Number.isSafeInteger(average) ? average : null;
 }
 
 export function projectDailyCash({

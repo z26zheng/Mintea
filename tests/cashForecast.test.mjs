@@ -534,6 +534,7 @@ test('a missed estimated bill makes the forecast provisional without projecting 
 
 test('everyday pace uses a covered 60-day window and excludes covered bills and current-day outflows', () => {
   const rows = [
+    payroll(shiftForecastDate(today, -61), { id: 'before-window', amountCents: -99000, income: false }),
     payroll(shiftForecastDate(today, -56), { id: 'grocery-old', amountCents: -2000, income: false }),
     payroll(shiftForecastDate(today, -32), { id: 'grocery-middle', amountCents: -2000, income: false }),
     payroll(shiftForecastDate(today, -15), { id: 'transport', amountCents: -1000, income: false }),
@@ -543,6 +544,27 @@ test('everyday pace uses a covered 60-day window and excludes covered bills and 
   const covered = new Set(['internet-november']);
   assert.equal(estimateEverydayOutflow(rows, covered, today), 83);
   assert.equal(estimateEverydayOutflow(rows.slice(2), covered, today), null);
+});
+
+test('three neighboring history buckets do not establish the full everyday-spending window', () => {
+  const sparse = [-31, -30, -15].map((offset) => payroll(shiftForecastDate(today, offset), { amountCents: -10000, income: false }));
+  const expected = new Map([['cash', null]]);
+  assert.equal(estimateEverydayOutflow(sparse, new Set(), today, expected), null);
+  const pendingAnchor = payroll(shiftForecastDate(today, -60), { pending: true });
+  assert.equal(estimateEverydayOutflow([...sparse, pendingAnchor], new Set(), today, expected), null);
+  const postedAnchor = { ...pendingAnchor, pending: false };
+  assert.equal(estimateEverydayOutflow([...sparse, postedAnchor], new Set(), today, expected), 500);
+});
+
+test('pooled everyday spending needs coverage for each account and keeps a quiet established manual account usable', () => {
+  const anchor = shiftForecastDate(today, -60);
+  const scope = new Map([['cash', null], ['savings', null]]);
+  const cash = [-61, -43, -28, -9].map((offset) => payroll(shiftForecastDate(today, offset), { amountCents: -10000, income: false }));
+  assert.equal(estimateEverydayOutflow(cash, new Set(), today, scope), null);
+  assert.equal(estimateEverydayOutflow([...cash, payroll(anchor, { accountId: 'savings' })], new Set(), today, scope), 500);
+  assert.equal(estimateEverydayOutflow(cash, new Set(), today, new Map([['cash', null], ['savings', anchor]])), 500);
+  const afterStart = shiftForecastDate(today, -59);
+  assert.equal(estimateEverydayOutflow(cash, new Set(), today, new Map([['cash', null], ['savings', afterStart]])), null);
 });
 
 test('projection applies dated events once, identifies the first shortfall and retains daily balances', () => {
