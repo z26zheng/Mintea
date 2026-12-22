@@ -26,10 +26,12 @@ export function previewStack(routes: readonly Route[], key: string) {
 
 type Notice = { page: PreviewPage; text: string };
 type SampleState = { edits: SampleEdits; revision: number; notice: Notice | null };
+type BudgetOpener = { category: string } | 'unplanned';
 
 function createSession(params: PreviewParams) {
   let snapshot: SampleState = { edits: sampleStoryEdits(params), revision: 0, notice: null };
   const listeners = new Set<() => void>();
+  const budgetOpeners = new Map<string, BudgetOpener>();
   function write(next: SampleState) {
     snapshot = next;
     listeners.forEach((listener) => listener());
@@ -39,7 +41,16 @@ function createSession(params: PreviewParams) {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     update(edits: (current: SampleEdits) => SampleEdits) { write({ ...snapshot, edits: edits(snapshot.edits) }); },
     notify(notice: Notice | null) { if (notice || snapshot.notice) write({ ...snapshot, notice }); },
-    reset() { write({ edits: createSampleEdits(), revision: snapshot.revision + 1, notice: null }); },
+    rememberBudgetOpener(key: string, opener: BudgetOpener) { budgetOpeners.set(key, opener); },
+    takeBudgetOpener(key: string) {
+      const opener = budgetOpeners.get(key);
+      budgetOpeners.delete(key);
+      return opener;
+    },
+    reset() {
+      budgetOpeners.clear();
+      write({ edits: createSampleEdits(), revision: snapshot.revision + 1, notice: null });
+    },
   };
 }
 

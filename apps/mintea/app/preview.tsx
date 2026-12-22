@@ -46,17 +46,22 @@ const sampleTasks = [
   { page: 'goal', icon: 'flag-outline', label: 'Goal', action: 'Plan a goal' },
 ] as const;
 
-function SampleActions({ width, onOpen }: { width: number; onOpen: (page: PreviewPage, opener: unknown) => void }) {
+function SampleActions({ width, readableWidth, onOpen }: {
+  width: number; readableWidth: number; onOpen: (page: PreviewPage, opener: unknown) => void;
+}) {
   const { colors } = useTheme();
-  const small = width < 540;
+  const stacked = readableWidth < 300;
+  const inline = readableWidth >= 780;
+  const shortLabels = !stacked && readableWidth < 540;
+  const chipLayout = stacked ? 'px-4' : inline ? 'justify-center px-4' : 'min-w-[min(100%,4.875rem)] flex-[1_1_4.875rem] justify-center px-2';
   return (
-    <View role="group" accessibilityLabel="Try a change" className={`flex-row flex-wrap gap-2 ${width < 780 ? 'w-full' : ''}`}>
+    <View role="group" accessibilityLabel="Try a change" className={`max-w-full gap-2 ${stacked ? 'flex-col' : 'flex-row flex-wrap'} ${inline ? '' : 'w-full'}`}>
       {sampleTasks.map(({ page, icon, label, action }) => (
         <Pressable key={page} accessibilityRole="button" accessibilityLabel={action} onPress={(event) => onOpen(page, event.currentTarget)}
           {...sampleMotion.control}
-          className={`min-h-11 flex-row items-center justify-center gap-1.5 rounded-full border border-mint-100 bg-mint-50 py-2 hover:bg-mint-100 dark:border-mint-900 dark:bg-mint-950 dark:hover:bg-mint-900 ${width < 780 ? 'min-w-[78px] flex-1 px-2' : 'px-4'} ${focus}`}>
-          {width >= 360 ? <Ionicons name={icon} size={small ? 16 : 18} color={colors.accent} accessible={false} /> : null}
-          <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">{small ? label : action}</Text>
+          className={`min-h-11 max-w-full flex-row items-center gap-1.5 rounded-full border border-mint-100 bg-mint-50 py-2 hover:bg-mint-100 dark:border-mint-900 dark:bg-mint-950 dark:hover:bg-mint-900 ${chipLayout} ${focus}`}>
+          {stacked || width >= 360 ? <Ionicons name={icon} size={shortLabels ? 16 : 18} color={colors.accent} accessible={false} /> : null}
+          <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">{shortLabels ? label : action}</Text>
         </Pressable>
       ))}
     </View>
@@ -97,8 +102,12 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   const stack = isWeb ? previewStack(navigation.getState()?.routes ?? [], route.key) : null;
   const session = stack ? previewSession(stack.anchor, params) : null;
   const webState = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.read ?? noSnapshot, session?.read ?? noSnapshot);
-  const wide = width >= 980;
-  const billsSideBySide = Math.min(width - 64, 756) / Math.max(1, fontScale) >= 690;
+  const textScale = Math.max(1, fontScale);
+  const readableWidth = Math.min(width, 1232) / textScale;
+  const wide = readableWidth >= 980;
+  const pairedCards = !wide && readableWidth > 720;
+  const showReviewLabel = readableWidth > 620;
+  const billsSideBySide = Math.min(width - 64, 756) / textScale >= 690;
   const [localPage, setPage] = useState(panel.page);
   const page = isWeb ? panel.page : localPage;
   const [localSample, setLocalSample] = useState(() => sampleStoryEdits(params));
@@ -121,6 +130,8 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   const heading = useRef<Text>(null);
   const categoryAmounts = useId();
   const opener = useRef<unknown>(null);
+  const reviewButton = useRef<View>(null);
+  const limitButtons = useRef(new Map<string, View>());
   const focusHeading = useRef(false);
   useEffect(() => {
     if (!focusHeading.current || !heading.current) return;
@@ -130,11 +141,14 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   useFocusEffect(useCallback(() => {
     if (!isWeb || editing) return;
     const frame = requestAnimationFrame(() => {
-      focusReturnedControl({ opener: opener.current, fallback: () => heading.current }, document);
+      const budgetOpener = page === 'budget' ? session?.takeBudgetOpener(route.key) : undefined;
+      const target = !budgetOpener ? opener.current
+        : budgetOpener === 'unplanned' ? reviewButton.current : limitButtons.current.get(budgetOpener.category);
+      focusReturnedControl({ opener: target, fallback: () => heading.current }, document);
       opener.current = null;
     });
     return () => cancelAnimationFrame(frame);
-  }, [editing, isWeb, page, revision]));
+  }, [editing, isWeb, page, revision, route.key, session]));
   useFocusEffect(useCallback(() => {
     if (isWeb && (params.basket !== undefined || params.monthly !== undefined || params.paid !== undefined)) {
       router.setParams({ basket: undefined, monthly: undefined, paid: undefined });
@@ -156,7 +170,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   const amount = parseBudgetAmount(decimalFormAmount(draft) ?? '');
   const invalidAmount = amount == null || amount > 1_000_000;
   const priorPanel = previewPanel(stack?.previous?.params ?? {});
-  const previous = editing ? 'budget' : page === 'review' ? isWeb ? priorPanel.page : reviewFrom : 'overview';
+  const previous = editing ? 'budget' : isWeb && stack?.previous ? priorPanel.page : page === 'review' ? reviewFrom : 'overview';
   const backLabel = previous === 'overview' ? 'Back to sample overview' : `Back to ${previewPages[previous]}`;
   const goLocal = useCallback((next: PreviewPage, message = '') => {
     focusHeading.current = next !== page || message !== notice || editing !== null;
@@ -179,16 +193,31 @@ function Preview({ signedIn }: { signedIn: boolean }) {
     if (session) session.update(update);
     else setLocalSample(update);
   }
-  function go(next: PreviewPage, trigger: unknown, detail?: { entry: string } | { limit: string }) {
+  function go(next: PreviewPage, trigger: unknown, detail?: { entry?: string; limit?: string }) {
     if (!session) return goLocal(next);
-    opener.current = routePressOpener(trigger, document);
     session.notify(null);
+    if (editing && (detail?.limit || next === 'review')) {
+      // An interrupted draft must disappear from history. Keep the original
+      // budget entry and remember which control on it the guest just used.
+      const budgetKey = stack?.previous?.key ?? route.key;
+      session.rememberBudgetOpener(budgetKey, detail?.limit ? { category: detail.limit } : 'unplanned');
+      setLimitDraft(undefined);
+      if (next === 'review') setReviewFrom('budget');
+      router.setParams({ section: next, entry: detail?.entry, limit: detail?.limit });
+      return;
+    }
+    opener.current = routePressOpener(trigger, document);
     router.push({ pathname: '/preview', params: { section: next, ...detail } });
   }
   function returnTo(next: PreviewPage, message = '') {
     if (!session) return goLocal(next, message);
+    const canPop = stack?.previous && priorPanel.page === next && !priorPanel.limit;
+    if (editing) {
+      setLimitDraft(undefined);
+      if (!canPop) session.rememberBudgetOpener(route.key, { category: editing });
+    }
     session.notify(message ? { page: next, text: message } : null);
-    if (stack?.previous && priorPanel.page === next && !priorPanel.limit) router.back();
+    if (canPop) router.back();
     else router.setParams({ section: next === 'overview' ? undefined : next, entry: undefined, limit: undefined });
   }
   const reset = () => {
@@ -313,7 +342,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
               <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">Fictional data. Edits stay here.</Text>
             </View>
             {page === 'overview'
-              ? <SampleActions width={width} onOpen={go} />
+              ? <SampleActions width={width} readableWidth={readableWidth} onOpen={go} />
               : <IconButton name="arrow-back" label={backLabel} onPress={() => returnTo(previous)} />}
           </View>
           <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className={notice ? 'rounded-2xl bg-mint-100 p-4 dark:bg-mint-950' : 'absolute h-0 w-0 overflow-hidden'}>
@@ -323,13 +352,13 @@ function Preview({ signedIn }: { signedIn: boolean }) {
             <>
               {needsReview ? (
                 <Pressable onPress={(event) => inspect(needsReview.id, event.currentTarget)} accessibilityRole="button"
-                  accessibilityLabel={`Choose a category for the ${formatMoney(Math.abs(needsReview.amountCents))} ${needsReview.name} purchase${width > 620 ? '. Review now' : ''}`}
+                  accessibilityLabel={`Choose a category for the ${formatMoney(Math.abs(needsReview.amountCents))} ${needsReview.name} purchase${showReviewLabel ? '. Review now' : ''}`}
                   className={`min-h-14 flex-row items-center gap-3 rounded-2xl bg-mint-100 px-4 py-3 hover:bg-mint-200 dark:bg-mint-950 sm:px-5 ${focus}`}>
                   <Ionicons name="file-tray-outline" color={colors.accent} size={20} accessible={false} />
                   <Text className="min-w-0 flex-1 text-sm font-medium leading-5 text-mint-900 dark:text-mint-100">
                     Choose a category for the {formatMoney(Math.abs(needsReview.amountCents))} {needsReview.name} purchase.
                   </Text>
-                  {width > 620 ? <Text className="text-sm font-semibold text-mint-700 dark:text-mint-300">Review now</Text> : null}
+                  {showReviewLabel ? <Text className="text-sm font-semibold text-mint-700 dark:text-mint-300">Review now</Text> : null}
                   <Ionicons name="arrow-forward" color={colors.accent} size={17} accessible={false} />
                 </Pressable>
               ) : null}
@@ -338,11 +367,11 @@ function Preview({ signedIn }: { signedIn: boolean }) {
                   <TrendPanel key={revision} data={chart} summary={sampleSummary} currency="USD" currencies={['USD']}
                     onCurrency={() => {}} preset={preset} onPreset={setPreset} error={false} retry={reset} openAccounts={(event) => go('accounts', event.currentTarget)} />
                 </View>
-                <View className={`gap-4 sm:gap-5 ${wide ? 'min-w-0 flex-1' : width > 720 ? 'flex-row' : ''}`}>
-                  <View className={!wide && width > 720 ? 'min-w-0 flex-1' : 'grow'}>
+                <View className={`gap-4 sm:gap-5 ${wide ? 'min-w-0 flex-1' : pairedCards ? 'flex-row' : ''}`}>
+                  <View className={pairedCards ? 'min-w-0 flex-1' : 'grow'}>
                     <BudgetSnapshot total={budget} month="June" onPress={(event) => go('budget', event.currentTarget)} navigationHint="Opens the sample budget" />
                   </View>
-                  <View className={!wide && width > 720 ? 'min-w-0 flex-1' : 'grow'}>
+                  <View className={pairedCards ? 'min-w-0 flex-1' : 'grow'}>
                     <CashSnapshot month="June" report={report} currency="USD" onPress={(event) => go('report', event.currentTarget)} navigationHint="Opens the sample cash flow report" />
                   </View>
                 </View>
@@ -443,12 +472,16 @@ function Preview({ signedIn }: { signedIn: boolean }) {
           {page === 'budget' ? (
             <>
               <BudgetSnapshot total={budget} month="June" />
-              {needsReview ? <Button variant="secondary" label="Review unplanned purchase" onPress={(event) => inspect(needsReview.id, event.currentTarget)} /> : null}
+              {needsReview ? <Button ref={reviewButton} variant="secondary" label="Review unplanned purchase"
+                onPress={(event) => inspect(needsReview.id, event.currentTarget)} /> : null}
               <Card className="gap-5 p-5 sm:p-7">
                 <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Select a category to try a different limit. The amount above covers planned categories.</Text>
                 {spending.map((item) => (
                   <View key={item.category} className="gap-2">
-                    <Pressable onPress={(event) => editing === item.category ? returnTo('budget') : editLimit(item.category, item.plannedCents, event.currentTarget)}
+                    <Pressable ref={(node) => {
+                      if (node) limitButtons.current.set(item.category, node);
+                      else limitButtons.current.delete(item.category);
+                    }} onPress={(event) => editing === item.category ? returnTo('budget') : editLimit(item.category, item.plannedCents, event.currentTarget)}
                       accessibilityRole="button" accessibilityLabel={`Edit ${item.category} limit`}
                       aria-describedby={`${categoryAmounts}-${item.category}`}
                       aria-expanded={editing === item.category}

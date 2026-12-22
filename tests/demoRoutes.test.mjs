@@ -590,8 +590,9 @@ test('landing what-if results expose the same cents and goal dates that the samp
 
 let previewKey = 0;
 
-function webPreview(section, width = 320, { configured = true, signedIn = false } = {}) {
-  const entries = [{ name: 'preview', key: `preview-${++previewKey}`, params: section ? { section } : {}, slots: [], controls: new Map() }];
+function webPreview(section, width = 320, { configured = true, signedIn = false, fontScale = 1, limit } = {}) {
+  const params = section ? { section, ...(limit ? { limit } : {}) } : {};
+  const entries = [{ name: 'preview', key: `preview-${++previewKey}`, params, slots: [], controls: new Map() }];
   const actions = new Map();
   const links = new Map();
   const fields = new Map();
@@ -604,6 +605,7 @@ function webPreview(section, width = 320, { configured = true, signedIn = false 
   let onFocus;
   let keyboard;
   let slot = 0;
+  let mounted;
   const current = () => entries[index];
   function move(to) {
     if (to < 0 || to >= entries.length) return;
@@ -644,7 +646,12 @@ function webPreview(section, width = 320, { configured = true, signedIn = false 
   document.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
   function control(label) {
     if (!current().controls.has(label)) current().controls.set(label, new Control(label));
-    return current().controls.get(label);
+    const node = current().controls.get(label);
+    if (mounted) {
+      mounted.add(node);
+      node.isConnected = true;
+    }
+    return node;
   }
   const react = {
     useState(initial) {
@@ -664,16 +671,20 @@ function webPreview(section, width = 320, { configured = true, signedIn = false 
   const Button = (props) => {
     const text = Children.toArray(props.children).find((child) => isValidElement(child) && typeof child.props.children === 'string');
     const label = props.label ?? props.accessibilityLabel ?? text?.props.children;
-    if (props.ref) props.ref.current = control(label);
+    const node = control(label);
+    if (typeof props.ref === 'function') props.ref(node);
+    else if (props.ref) props.ref.current = node;
     actions.set(label, props);
     return props.children ?? props.label;
   };
   const inline = loadRoute('lib/useInlineFocus.ts', { react, 'react-native': { Platform: platform } });
   const native = {
-    Platform: platform, Pressable: Button, ScrollView: pass, useWindowDimensions: () => ({ width, fontScale: 1 }),
-    View: ({ children, onKeyUp, role, 'aria-live': live }) => {
+    Platform: platform, Pressable: Button, ScrollView: pass, useWindowDimensions: () => ({ width, fontScale }),
+    View: ({ children, onKeyUp, role, accessibilityLabel, className, 'aria-live': live }) => {
       if (onKeyUp) keyboard = onKeyUp;
-      return createElement(role === 'main' ? 'main' : 'div', { 'aria-live': live }, children);
+      return createElement(role === 'main' ? 'main' : 'div', {
+        'aria-live': live, ...(accessibilityLabel === 'Try a change' ? { className, 'aria-label': accessibilityLabel } : {}),
+      }, children);
     },
     Text: ({ children, ref, nativeID, 'aria-level': level }) => {
       if (ref) ref.current = control(children);
@@ -750,7 +761,14 @@ function webPreview(section, width = 320, { configured = true, signedIn = false 
       summaries.clear();
       keyboard = undefined;
       onFocus = [];
+      mounted = new Set();
       const markup = renderToStaticMarkup(createElement(Preview));
+      const summaryControls = new Set(summaries.keys());
+      for (const [label, node] of current().controls) {
+        if (!mounted.has(node) && !summaryControls.has(label)) node.isConnected = false;
+      }
+      mounted = undefined;
+      if (document.activeElement?.isConnected === false) document.activeElement = null;
       const panel = JSON.stringify([current().key, current().params]);
       if (lastPanel !== panel) onFocus.forEach((effect) => effect());
       lastPanel = panel;
@@ -870,6 +888,116 @@ test('demo Back and Forward restore the panel and retain committed edits only', 
   assert.match(screen.render(), /<h1>Review a transaction<\/h1>.*Cove Market/);
 });
 
+test('switching budget editors replaces the abandoned draft and restores focus to the new category', () => {
+  const screen = webPreview('budget');
+  screen.render();
+  screen.press('Edit Groceries limit');
+  screen.render();
+  screen.fields.get('Groceries limit (USD)').onChangeText('777');
+  screen.press('Edit Rent limit');
+  screen.render();
+  assert.equal(screen.fields.get('Groceries limit (USD)'), undefined);
+  screen.back();
+  screen.render();
+  assert.equal(screen.fields.size, 0);
+  assert.equal(screen.focused.at(-1), 'Edit Rent limit');
+
+  screen.forward();
+  screen.render();
+  assert.ok(screen.fields.has('Rent limit (USD)'));
+  screen.press('Cancel');
+  screen.render();
+  screen.press('Edit Groceries limit');
+  screen.render();
+  assert.equal(screen.fields.get('Groceries limit (USD)').value, '550.00');
+});
+
+test('reviewing an unplanned purchase interrupts a draft without leaving a second budget entry in history', () => {
+  const screen = webPreview('overview');
+  screen.render();
+  screen.press('Adjust budget');
+  screen.render();
+  screen.press('Edit Groceries limit');
+  screen.render();
+  screen.fields.get('Groceries limit (USD)').onChangeText('777');
+  screen.press('Review unplanned purchase');
+  assert.match(screen.render(), /<h1>Review a transaction<\/h1>/);
+  screen.press('Back to June budget');
+  assert.match(screen.render(), /<h1>June budget<\/h1>/);
+  assert.equal(screen.fields.size, 0);
+  assert.equal(screen.focused.at(-1), 'Review unplanned purchase');
+
+  screen.forward();
+  assert.match(screen.render(), /<h1>Review a transaction<\/h1>/);
+  screen.press('Groceries');
+  assert.match(screen.render(), /<h1>June budget<\/h1>.*Cove Market categorized as Groceries/);
+  assert.equal(screen.focused.at(-1), 'June budget');
+  screen.back();
+  assert.match(screen.render(), /<h1>Overview<\/h1>/);
+  assert.equal(screen.focused.at(-1), 'Adjust budget');
+});
+
+test('reviewing from a directly linked editor returns to the budget even without a prior demo panel', () => {
+  const screen = webPreview('budget', 320, { limit: 'Groceries' });
+  screen.render();
+  screen.fields.get('Groceries limit (USD)').onChangeText('777');
+  screen.press('Review unplanned purchase');
+  assert.match(screen.render(), /<h1>Review a transaction<\/h1>/);
+  screen.press('Back to June budget');
+  assert.match(screen.render(), /<h1>June budget<\/h1>/);
+  assert.equal(screen.fields.size, 0);
+  assert.equal(screen.focused.at(-1), 'Review unplanned purchase');
+  screen.press('Edit Groceries limit');
+  screen.render();
+  assert.equal(screen.fields.get('Groceries limit (USD)').value, '550.00');
+});
+
+test('after changing the activity category the in-demo Back control returns to the cash flow report', () => {
+  const screen = webPreview('overview');
+  screen.render();
+  screen.pressSummary('report');
+  screen.render();
+  screen.press('View all activity');
+  screen.render();
+  screen.press('Field Supply, June 10, 2026, Shopping, +$26.00');
+  screen.render();
+  screen.press('Subscriptions');
+  assert.match(screen.render(), /<h1>June activity<\/h1>.*Field Supply categorized as Subscriptions/);
+  screen.press('Back to June cash flow');
+  assert.match(screen.render(), /<h1>June cash flow<\/h1>.*Subscriptions-\$15\.01/);
+  assert.equal(screen.focused.at(-1), 'View all activity');
+  screen.back();
+  assert.match(screen.render(), /<h1>Overview<\/h1>/);
+});
+
+test('canceling a directly linked editor focuses the now-collapsed limit control', () => {
+  const screen = webPreview('budget', 320, { limit: 'Groceries' });
+  screen.render();
+  screen.press('Cancel');
+  assert.match(screen.render(), /<h1>June budget<\/h1>/);
+  assert.equal(screen.fields.size, 0);
+  assert.equal(screen.focused.at(-1), 'Edit Groceries limit');
+});
+
+test('web demo stacks its full action labels at narrow readable widths and keeps the actions keyboard accessible', () => {
+  for (const [width, fontScale] of [[280, 1], [390, 1.8]]) {
+    const phone = webPreview('overview', width, { fontScale });
+    assert.match(phone.render(), /class="[^"]*flex-col[^"]*" aria-label="Try a change"/);
+    for (const label of ['Adjust budget', 'Check bills', 'Plan a goal']) {
+      assert.match(renderToStaticMarkup(phone.actions.get(label).children), new RegExp(label));
+      phone.press(label);
+      phone.render();
+      phone.press('Back to sample overview');
+      phone.render();
+      assert.equal(phone.focused.at(-1), label);
+    }
+  }
+
+  const ordinaryPhone = webPreview('overview', 390);
+  assert.match(ordinaryPhone.render(), /class="[^"]*flex-row flex-wrap[^"]*" aria-label="Try a change"/);
+  assert.match(ordinaryPhone.actions.get('Adjust budget').className, /min-w-\[min\(100%,4\.875rem\)\] flex-\[1_1_4\.875rem\]/);
+});
+
 test('Exit demo discards offline edits even when browser history retains older preview routes', () => {
   const screen = webPreview('overview', 320, { configured: false });
   screen.render();
@@ -892,7 +1020,7 @@ test('Exit demo discards offline edits even when browser history retains older p
   assert.equal(screen.actions.get('Paid, Radio Wave').accessibilityState.checked, false);
 });
 
-test('a retained budget editor cannot restore an unsaved amount after explicitly leaving the demo', () => {
+test('abandoning an editor and leaving the demo clears its draft even when the budget entry is retained', () => {
   const screen = webPreview('budget', 320, { configured: false });
   screen.render();
   screen.press('Edit Groceries limit');
@@ -903,6 +1031,9 @@ test('a retained budget editor cannot restore an unsaved amount after explicitly
   screen.render();
   screen.press('Exit demo');
   screen.back();
+  screen.render();
+  assert.equal(screen.fields.size, 0);
+  screen.press('Edit Groceries limit');
   screen.render();
   assert.equal(screen.fields.get('Groceries limit (USD)').value, '550.00');
 });
