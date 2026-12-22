@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { useNavigationContainerRef, useRoute, useRouter, type Href } from 'expo-router';
 import { Platform } from 'react-native';
-import { createModalRouteFocus, focusReturnedControl, modalRouteName, type FocusTargets } from './modalRouteFocus';
+import { createModalRouteFocus, focusReturnedControl, modalRouteName, routePressOpener, type FocusTargets } from './modalRouteFocus';
 
 const Context = createContext<ReturnType<typeof createModalRouteFocus<FocusTargets>> | null>(null);
 
@@ -11,7 +11,7 @@ function currentLocation() {
 
 function WebRouteFocusProvider({ children, scope, revision, ready }: {
   children: ReactNode;
-  scope: object;
+  scope: { getSnapshot: () => { revision: number; status: string } };
   revision: number;
   ready: boolean;
 }) {
@@ -38,8 +38,11 @@ function WebRouteFocusProvider({ children, scope, revision, ready }: {
         if (!current || !target) return;
         tracker.observe(current);
         if (tracker.pending() !== target) return;
-        if (document.visibilityState !== 'visible' || performance.now() > deadline ||
-            (tracker.matches(current, currentLocation()) && focusReturnedControl(target.focus) !== 'wait')) {
+        // A focus-triggered access check can publish before the provider re-renders.
+        const access = scope.getSnapshot();
+        if (access.revision !== revision || document.visibilityState !== 'visible' || performance.now() > deadline ||
+            (access.status === 'ready' && tracker.matches(current, currentLocation()) &&
+              focusReturnedControl(target.focus) !== 'wait')) {
           tracker.finish();
         } else {
           frame = requestAnimationFrame(restore);
@@ -60,7 +63,7 @@ function WebRouteFocusProvider({ children, scope, revision, ready }: {
       document.removeEventListener('visibilitychange', visibilityChanged);
       cancelAnimationFrame(frame);
     };
-  }, [nav, ready, tracker]);
+  }, [nav, ready, revision, scope, tracker]);
 
   return <Context.Provider value={tracker}>{children}</Context.Provider>;
 }
@@ -86,7 +89,7 @@ export function useRememberRouteModal() {
       const params = typeof href === 'string' ? undefined : href.params;
       const name = modalRouteName(pathname);
       const destination = { name, ...(typeof params?.id === 'string' ? { id: params.id } : {}) };
-      if (state) tracker.arm(state, route.key, currentLocation(), destination, { opener, fallback });
+      if (state) tracker.arm(state, route.key, currentLocation(), destination, { opener: routePressOpener(opener), fallback });
     }
   }, [nav, route.key, tracker]);
 }

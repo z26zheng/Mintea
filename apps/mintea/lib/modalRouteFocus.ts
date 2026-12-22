@@ -90,17 +90,26 @@ export function createModalRouteFocus<T>(now = Date.now) {
 
 export type FocusTargets = { opener: unknown; fallback: () => unknown };
 
+export function routePressOpener(opener: unknown, doc: Document = document) {
+  // RN Web invokes a keyboard Pressable from its document keyup listener.
+  // In that case currentTarget is the document and the control still has focus.
+  return opener === doc ? doc.activeElement : opener;
+}
+
 function visible(node: HTMLElement) {
   return node.isConnected && !node.closest('[hidden],[inert],[aria-hidden="true"]') &&
     node.getClientRects().length > 0 && node.ownerDocument.defaultView?.getComputedStyle(node).visibility === 'visible';
 }
 
 export function focusReturnedControl({ opener, fallback }: FocusTargets, doc: Document = document) {
-  if (doc.visibilityState !== 'visible' || doc.activeElement !== doc.body) return 'skip';
+  if (doc.visibilityState !== 'visible') return 'skip';
   const Element = doc.defaultView?.HTMLElement;
   if (!Element) return 'skip';
+  const active = doc.activeElement;
+  if (active && active !== doc.body && active !== doc.documentElement &&
+      (!(active instanceof Element) || visible(active))) return 'skip';
   const usable = (node: unknown): node is HTMLElement => node instanceof Element && node.ownerDocument === doc &&
-    visible(node) && !node.closest(':disabled,[aria-disabled="true"]');
+    node !== doc.body && node !== doc.documentElement && visible(node) && !node.closest(':disabled,[aria-disabled="true"]');
   const candidate = usable(opener) ? opener : fallback();
   if (!usable(candidate)) return 'wait';
   for (const dialog of doc.querySelectorAll<HTMLElement>('[aria-modal="true"]')) {
@@ -109,6 +118,6 @@ export function focusReturnedControl({ opener, fallback }: FocusTargets, doc: Do
 
   candidate.focus({ preventScroll: true });
   if (doc.activeElement !== candidate) return 'wait';
-  candidate.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  candidate.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   return 'focused';
 }

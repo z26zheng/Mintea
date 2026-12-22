@@ -544,15 +544,18 @@ export function ErrorNotice({
 
 export function Row({
   children,
+  ref,
   onPress,
   className = '',
 }: {
   children: ReactNode;
+  ref?: Ref<View>;
   onPress?: (event: GestureResponderEvent) => void;
   className?: string;
 }) {
   const content = (
     <View
+      ref={onPress ? undefined : ref}
       className={`flex-row items-center px-4 py-3 gap-3 ${className}`}
     >
       {children}
@@ -563,6 +566,7 @@ export function Row({
 
   return (
     <Pressable
+      ref={ref}
       onPress={onPress}
       accessibilityRole="button"
       className="hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 dark:hover:bg-ink-800/70 dark:active:bg-ink-800"

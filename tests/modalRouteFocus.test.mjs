@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import test from 'node:test';
-import { createModalRouteFocus, focusReturnedControl } from '../apps/mintea/lib/modalRouteFocus.ts';
+import ts from 'typescript';
+import * as routeFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+
+const { createModalRouteFocus, focusReturnedControl } = routeFocus;
 
 const route = (key, name = key) => ({ key, name });
 const tabs = (tab) => ({ ...route('tabs', '(tabs)'), state: { routes: [route(tab)] } });
@@ -80,7 +85,7 @@ test('a different transaction replacing an interrupted push cannot adopt its ope
 });
 
 function documentFixture() {
-  const doc = { body: {}, visibilityState: 'visible', dialogs: [] };
+  const doc = { body: {}, documentElement: {}, visibilityState: 'visible', dialogs: [] };
   class Element {
     ownerDocument = doc;
     isConnected = true;
@@ -90,8 +95,8 @@ function documentFixture() {
     contains() { return false; }
     closest(selector) { return this.disabled && selector.includes(':disabled') ? this : null; }
     getClientRects() { return this.hidden ? [] : [{}]; }
-    focus() { doc.activeElement = this; }
-    scrollIntoView() { this.scrolled = true; }
+    focus(options) { this.focusOptions = options; doc.activeElement = this; }
+    scrollIntoView(options) { this.scrolled = options; }
   }
   doc.activeElement = doc.body;
   doc.defaultView = { HTMLElement: Element, getComputedStyle: () => ({ visibility: 'visible' }) };
@@ -106,7 +111,8 @@ test('focuses the actual opener, then falls back when it is removed, disabled or
   const targets = { opener, fallback: () => heading };
   assert.equal(focusReturnedControl(targets, doc), 'focused');
   assert.equal(doc.activeElement, opener);
-  assert.equal(opener.scrolled, true);
+  assert.deepEqual(opener.focusOptions, { preventScroll: true });
+  assert.deepEqual(opener.scrolled, { block: 'nearest', inline: 'nearest', behavior: 'instant' });
   for (const change of [{ isConnected: false }, { disabled: true }, { hidden: true }]) {
     Object.assign(opener, { isConnected: true, disabled: false, hidden: false }, change);
     doc.activeElement = doc.body;
@@ -133,6 +139,128 @@ test('never steals existing focus, restores behind another dialog or focuses a h
   other.contains = (element) => element === opener;
   assert.equal(focusReturnedControl(targets, doc), 'focused');
   assert.equal(doc.activeElement, opener);
+});
+
+function accountRouteFixture() {
+  const { doc, Element } = documentFixture();
+  const owner = tabs('accounts');
+  const account = { ...route('account-card', 'account/[id]'), params: { id: 'card' } };
+  const access = { revision: 0, status: 'ready' };
+  const openButton = new Element();
+  const accountRow = new Element();
+  const heading = new Element();
+  const frames = new Map();
+  let frameId = 0;
+  let state = stack(owner);
+  let context;
+  let effect;
+  let replacement = accountRow;
+  const listeners = new Map();
+  const nav = {
+    isReady: () => true,
+    getRootState: () => state,
+    addListener(name, listener) {
+      listeners.set(name, listener);
+      return () => listeners.delete(name);
+    },
+  };
+  doc.addEventListener = () => {};
+  doc.removeEventListener = () => {};
+  const require = createRequire(import.meta.url);
+  const source = readFileSync(new URL('../apps/mintea/lib/routeModal.tsx', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName: 'routeModal.tsx', compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const modules = {
+    react: {
+      createContext: () => (context = { Provider: () => null }),
+      useContext: () => context.value,
+      useLayoutEffect: (fn) => { effect = fn; },
+      useMemo: (read) => read(),
+      useCallback: (fn) => fn,
+    },
+    'expo-router': { useNavigationContainerRef: () => nav, useRoute: () => route('accounts') },
+    'react-native': { Platform: { OS: 'web' } },
+    './modalRouteFocus': { ...routeFocus,
+      focusReturnedControl: (targets) => routeFocus.focusReturnedControl(targets, doc),
+      routePressOpener: (opener) => routeFocus.routePressOpener(opener, doc),
+    },
+  };
+  const exports = {};
+  new Function('require', 'exports', 'document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)(
+    (name) => modules[name] ?? require(name), exports, doc,
+    { location: { pathname: '/accounts', search: '' } },
+    (fn) => { frames.set(++frameId, fn); return frameId; },
+    (id) => frames.delete(id),
+  );
+  const provider = exports.RouteFocusProvider({ scope: { getSnapshot: () => access }, revision: 0, ready: true });
+  context.value = provider.type(provider.props).props.value;
+  effect();
+  return {
+    doc, access, openButton, accountRow, heading,
+    hideReplacement: () => { replacement = undefined; },
+    open(opener = doc) {
+      doc.activeElement = openButton;
+      exports.useRememberRouteModal()({ pathname: '/account/[id]', params: { id: 'card' } },
+        opener, () => replacement ?? heading);
+      state = stack(owner, account);
+      listeners.get('state')();
+    },
+    back(active = doc.body) {
+      doc.activeElement = active;
+      state = stack(owner);
+      listeners.get('state')();
+    },
+    frame() {
+      const work = [...frames.values()];
+      frames.clear();
+      for (const run of work) run();
+    },
+  };
+}
+
+test('keyboard navigation remembers the account button even when keyup reports the document', () => {
+  const { doc, openButton, open, back, frame } = accountRouteFixture();
+  open();
+  back();
+  frame();
+  assert.equal(doc.activeElement, openButton);
+});
+
+test('focus returns to the same account after its opener unmounts and recovers from hidden focus', () => {
+  const { doc, openButton, accountRow, heading, hideReplacement, open, back, frame } = accountRouteFixture();
+  open(openButton);
+  openButton.isConnected = false;
+  const detail = new doc.defaultView.HTMLElement();
+  detail.hidden = true;
+  back(detail);
+  frame();
+  assert.equal(doc.activeElement, accountRow);
+  open(openButton);
+  hideReplacement();
+  back();
+  frame();
+  assert.equal(doc.activeElement, heading);
+});
+
+test('a pending live access check defers focus and a membership change discards the original opener', () => {
+  const unchanged = accountRouteFixture();
+  unchanged.open();
+  unchanged.back();
+  unchanged.access.status = 'checking';
+  unchanged.frame();
+  assert.equal(unchanged.doc.activeElement, unchanged.doc.body);
+  unchanged.access.status = 'ready';
+  unchanged.frame();
+  assert.equal(unchanged.doc.activeElement, unchanged.openButton);
+
+  const changed = accountRouteFixture();
+  changed.open();
+  changed.back();
+  changed.access.revision++;
+  changed.frame();
+  assert.equal(changed.doc.activeElement, changed.doc.body);
+  assert.equal(changed.openButton.scrolled, false);
 });
 
 test('sidebar modal links and search restore only the original tab and route', async () => {

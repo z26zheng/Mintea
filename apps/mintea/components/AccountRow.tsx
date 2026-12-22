@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import { Text, View, type GestureResponderEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
@@ -25,10 +26,12 @@ const detail = 'text-xs leading-4 text-ink-600 dark:text-ink-400 sm:text-sm';
 
 export function AccountRow({
   account,
+  ref,
   onPress,
   subtitle: subtitleOverride,
 }: {
   account: AccountWithInstitution;
+  ref?: Ref<View>;
   onPress?: (event: GestureResponderEvent) => void;
   /** Replaces the institution line — a property shows its address instead. */
   subtitle?: string;
@@ -47,7 +50,7 @@ export function AccountRow({
   ].filter(Boolean).join(' · ');
 
   return (
-    <Row onPress={onPress} className="sm:py-3.5">
+    <Row ref={ref} onPress={onPress} className="sm:py-3.5">
       <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" className={`h-9 w-9 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10 ${mark.surface}`}>
         <Ionicons name={mark.icon} size={20} color={isDark ? mark.dark : mark.light} accessible={false} />
       </View>

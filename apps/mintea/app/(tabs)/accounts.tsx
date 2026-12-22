@@ -113,6 +113,7 @@ export default function Accounts() {
   const router = useRouter();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
+  const accountRows = useRef(new Map<string, View>());
   const { currency: choice } = useLocalSearchParams<{ currency?: string }>();
   const { colors } = useTheme();
   const { width } = useBreakpoint();
@@ -188,14 +189,23 @@ export default function Accounts() {
   const matchCount = showing.length + hiddenMatches.length;
   const connectionHealth = connections.map((item) => ({ item, health: assessConnection(item, new Date()) }));
   const retry = () => { void profile.refetch(); void accounts.refetch(); void institutions.refetch(); void properties.refetch(); };
+  function openAccount(id: string, opener: unknown) {
+    // Card usage removes its controls while the balances are reverified.
+    openModal({ pathname: '/account/[id]', params: { id } }, opener, () =>
+      accountRows.current.get(id) ?? heading.current ??
+      (Platform.OS === 'web' ? document.getElementById('mintea-content') : null));
+  }
   const rows = (items: AccountWithInstitution[]) => (
     <Card className="overflow-hidden py-1">
       {items.map((account, index) => (
         <View key={account.id}>
           {index > 0 ? <Divider /> : null}
           <AccountRow account={account} subtitle={addresses.get(account.id)}
-            onPress={(event) => openModal({ pathname: '/account/[id]', params: { id: account.id } },
-              event.currentTarget, () => heading.current)} />
+            ref={Platform.OS === 'web' ? (node) => {
+              if (node) accountRows.current.set(account.id, node);
+              else accountRows.current.delete(account.id);
+            } : undefined}
+            onPress={(event) => openAccount(account.id, event.currentTarget)} />
         </View>
       ))}
     </Card>
@@ -260,8 +270,7 @@ export default function Accounts() {
                 <CardUsageSummary key={JSON.stringify([cardScope.readerId, cardScope.householdId])}
                   client={client} cards={cards} scope={cardScope}
                   ready={cardUsageReady} onRetry={() => { void accounts.refetch(); }}
-                  onOpenCard={(id, event) => openModal({ pathname: '/account/[id]', params: { id } },
-                    event.currentTarget, () => heading.current)} />
+                  onOpenCard={(id, event) => openAccount(id, event.currentTarget)} />
               ) : null}
               {showSearch || canGroup || zeros || hidden.length ? (
                 <View className="gap-2">
