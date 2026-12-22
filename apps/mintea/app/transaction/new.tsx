@@ -183,7 +183,10 @@ function NewTransaction() {
   const manualAccountTrigger = useRef<View>(null);
 
   useFocusEffect(useCallback(() => {
-    if (!handoff.has(scene)) return;
+    if (!handoff.has(scene)) {
+      setReturningFromSetup(false);
+      return;
+    }
     let active = true;
     void handoff.verifyReturn(scene, monitor).then(() => {
       const scope = monitor.verifiedScope();

@@ -227,6 +227,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     render, commands, requests, catalog, profile, categories, modalOpeners, handoff, persisted, cleared, captured,
     waitForStage(promise) { stage = promise; },
     dispatchCapture() { return mutationOptions.mutationFn(result.variables); },
+    retireSetup() { handoff.clear(scene); },
     rotateAccess() {
       for (const prior of slots) prior?.cleanup?.();
       slots.length = 0;
@@ -399,6 +400,29 @@ test('Transfer can open manual account setup and retain its draft when the accou
     assert.equal(screen.requests[0].input.accountId, 'checking');
     assert.equal(screen.requests[0].input.destinationAccountId, 'savings');
     assert.equal(screen.requests[0].input.amountCents, 4560);
+  }
+});
+
+test('returning after a transfer setup disappears always releases editing and Close', async () => {
+  for (const os of ['ios', 'android', 'web']) {
+    const screen = draftScreen(os, { link: 'checking' });
+    screen.render()('SegmentedControl').onChange('transfer');
+    screen.render()('Field', 'Amount (USD)').onChangeText('45.60');
+    screen.render()('Button', 'Add manual account').onPress();
+    screen.focus(false);
+    assert.equal(screen.render()('Header').locked, true);
+    screen.retireSetup();
+    screen.focus(true);
+    screen.render();
+    await new Promise((resolve) => setImmediate(resolve));
+    const get = screen.render();
+    assert.equal(get('Header').locked, false);
+    assert.equal(get('Header').disabled, false);
+    assert.equal(get('Field', 'Amount (USD)').editable, true);
+    assert.equal(get('Field', 'Amount (USD)').value, '45.60');
+    get('Header').onClose();
+    assert.equal(screen.render()('LedgerActionDialog').visible, true);
+    assert.deepEqual(screen.requests, []);
   }
 });
 

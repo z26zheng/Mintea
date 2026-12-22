@@ -53,14 +53,17 @@ type TransferDraft = {
 /** One in-memory handoff for the exact account form opened from a transfer. */
 export function createTransferAccountSetup() {
   let pending: {
-    scene: object; token: string; viewer: string; household: string; revision: number;
-    scope: string; draft: TransferDraft; addedId?: string;
+    token: string; viewer: string; household: string; addedId?: string;
+    // A hidden React Activity disconnects effects without retiring the route.
+    // Only the mounted receipt keeps this draft alive, including across a
+    // cache rotation. A new route or a replacement login cannot read it.
+    drafts: WeakMap<object, { revision: number; scope: string; draft: TransferDraft }>;
   } | null = null;
 
   return {
     begin(scene: object, viewer: string, household: string, revision: number, scope: string, draft: TransferDraft) {
       const token = globalThis.crypto?.randomUUID?.() ?? `transfer-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      pending = { scene, token, viewer, household, revision, scope, draft };
+      pending = { token, viewer, household, drafts: new WeakMap([[scene, { revision, scope, draft }]]) };
       return token;
     },
     confirm(token: string, viewer: string, household: string, accountId: string) {
@@ -68,19 +71,20 @@ export function createTransferAccountSetup() {
         pending.addedId = accountId;
       }
     },
-    has(scene: object) { return pending?.scene === scene; },
+    has(scene: object) { return pending?.drafts.has(scene) ?? false; },
     async verifyReturn<Cache>(scene: object, monitor: ReturnType<typeof createAccountAccessMonitor<Cache>>) {
-      if (pending?.scene === scene && pending.revision === monitor.getSnapshot().revision) await monitor.verifyAfterReturn();
+      if (pending?.drafts.get(scene)?.revision === monitor.getSnapshot().revision) await monitor.verifyAfterReturn();
     },
     take(scene: object, viewer: string | null, revision: number, scope: string) {
-      if (pending?.scene !== scene) return;
-      const handoff = pending;
+      const handoff = pending?.drafts.get(scene);
+      if (!pending || !handoff) return;
+      const { viewer: owner, household, addedId } = pending;
       pending = null;
-      if (handoff.viewer === viewer && handoff.revision + 1 === revision && handoff.addedId &&
-          addedOwnAccount(handoff.scope, scope, viewer, handoff.household, handoff.addedId)) return handoff.draft;
+      if (owner === viewer && handoff.revision + 1 === revision && addedId &&
+          addedOwnAccount(handoff.scope, scope, viewer, household, addedId)) return handoff.draft;
     },
     clear(scene: object) {
-      if (pending?.scene === scene) pending = null;
+      if (pending?.drafts.has(scene)) pending = null;
     },
   };
 }

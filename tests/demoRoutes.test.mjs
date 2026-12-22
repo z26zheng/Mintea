@@ -46,6 +46,39 @@ function loadRoute(path, modules, globals = {}) {
   return exports;
 }
 
+test('the account scene retains the originating transfer while Device app lock disconnects effects', () => {
+  const setup = createTransferAccountSetup();
+  const receipt = createAccountFormReceipt();
+  const effects = [];
+  const access = { managed: true, monitor: {}, transferSetup: setup, revision: 0, status: 'ready' };
+  const gate = loadRoute('lib/accountAccessBoundary.tsx', {
+    react: {
+      ...require('react'), useContext: () => access, useCallback: (cb) => cb,
+      useMemo: (create) => create(), useEffect: (run) => { effects.push(run); },
+    },
+    'expo-router': { useIsFocused: () => false, useFocusEffect: empty },
+    'react-native': { Platform: { OS: 'ios' } },
+    '@tanstack/react-query': {}, '../components/ui': {}, './auth': { useAuth: () => ({ retainingSession: false }) },
+    './tabRefresh': {}, './routeModal': {}, './accountAccess': { createAccountFormReceipt: () => receipt },
+  });
+  gate.AccountAccessScene({ children: null });
+  const cleanup = effects.map((run) => run());
+  const before = JSON.stringify(['home', [['reader', 'owner']], []]);
+  const after = JSON.stringify(['home', [['reader', 'owner']], [['added', 'reader', null, 'private']]]);
+  const draft = { amount: '12.37', notes: 'Pocket money' };
+  const token = setup.begin(receipt, 'reader', 'home', 0, before, draft);
+  // React Activity hides the whole scene, tears down effects, then reconnects
+  // them with the original memoized receipt still mounted.
+  for (const disconnect of cleanup) disconnect?.();
+  for (const run of effects) run();
+  assert.equal(setup.has(receipt), true);
+  setup.confirm(token, 'reader', 'home', 'added');
+  assert.equal(setup.take(createAccountFormReceipt(), 'reader', 1, after), undefined);
+  assert.equal(createTransferAccountSetup().take(receipt, 'reader', 1, after), undefined);
+  assert.equal(setup.take(receipt, 'reader', 1, after), draft);
+  assert.equal(setup.has(receipt), false);
+});
+
 function findElement(node, type, match = () => true) {
   if (!isValidElement(node)) return undefined;
   if (node.type === type && match(node.props)) return node;
