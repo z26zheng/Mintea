@@ -201,6 +201,13 @@ test('Activity mounts the removal review for the current verified workspace only
   screen.render();
   assert.equal(review().viewerId, 'reader');
   assert.equal(review().householdId, 'household');
+  assert.equal(review().accounts, screen.accountCatalog.data);
+  for (const state of ['isFetching', 'isPaused', 'isPlaceholderData']) {
+    screen.accountCatalog[state] = true;
+    screen.render();
+    assert.equal(review().accounts, undefined);
+    screen.accountCatalog[state] = false;
+  }
   screen.profile.data = { ...screen.profile.data, id: 'former-reader' };
   screen.render();
   assert.equal(review(), undefined);

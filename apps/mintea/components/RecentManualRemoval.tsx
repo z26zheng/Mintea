@@ -2,15 +2,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { AccessibilityInfo, Platform, Text, View } from 'react-native';
 import { useIsFocused, useNavigation } from 'expo-router';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { formatFullDate, formatMoney, undoManualTransactionRemoval, type MinteaClient } from '@mintea/core';
+import { formatFullDate, formatMoney, undoManualTransactionRemoval, type AccountRow, type MinteaClient } from '@mintea/core';
 
 import { useAccountAccess } from '../lib/accountAccessBoundary';
+import { accountChoiceLabel } from '../lib/accountDisambiguation';
 import { fetchRecentManualRemoval } from '../lib/recentManualRemoval';
+import { useAccountDisambiguation } from '../lib/useAccountDisambiguation';
 import { DialogFocusReturn } from './DialogFocusReturn';
 import { LedgerActionDialog } from './LedgerActionDialog';
 import { Button } from './ui';
 
-type Props = { client: MinteaClient; viewerId: string; householdId: string; online: boolean; heading: RefObject<Text | null> };
+type Props = {
+  client: MinteaClient; viewerId: string; householdId: string; online: boolean; heading: RefObject<Text | null>;
+  accounts: readonly AccountRow[] | undefined;
+};
 type Monitor = NonNullable<ReturnType<typeof useAccountAccess>>['monitor'];
 type RestoreRequest = { id: string; requestId: string; deadline: number };
 type Outcome = { kind: 'restored' | 'unavailable' | 'expired' } | { kind: 'unconfirmed'; request: RestoreRequest };
@@ -29,7 +34,7 @@ export function RecentManualRemoval(props: Props) {
     ? <RemovalReview key={props.viewerId + ':' + props.householdId} monitor={access.monitor} {...props} /> : null;
 }
 
-function RemovalReview({ client, viewerId, householdId, online, heading, monitor }: Props & { monitor: Monitor }) {
+function RemovalReview({ client, viewerId, householdId, online, heading, accounts, monitor }: Props & { monitor: Monitor }) {
   const navigation = useNavigation();
   const queries = useQueryClient();
   const key = useMemo(() => ['transactions', 'recent-manual-removal', viewerId, householdId] as const, [viewerId, householdId]);
@@ -51,6 +56,12 @@ function RemovalReview({ client, viewerId, householdId, online, heading, monitor
   const receipt = read.data;
   const current = online && read.isSuccess && !read.isPaused && receipt && receipt.deadline > performance.now() ? receipt : null;
   const selected = !read.isFetching && current && current.request_id === review?.requestId ? current : null;
+  const visibleAccounts = useMemo(() => accounts?.filter(({ is_hidden }) => !is_hidden), [accounts]);
+  const reviewedAccount = selected && visibleAccounts?.find((account) => account.id === selected.account_id
+    && account.household_id === householdId && account.owner_user_id === viewerId && account.visibility === 'private'
+    && !account.deleted_at && !account.merged_into_account_id
+    && Array.from(account.name).slice(0, 120).join('') === selected.account_name);
+  const accountQualifiers = useAccountDisambiguation(reviewedAccount ? visibleAccounts : undefined, viewerId, householdId);
 
   useEffect(() => {
     if (!receipt) return;
@@ -182,7 +193,12 @@ function RemovalReview({ client, viewerId, householdId, online, heading, monitor
               <View className="gap-1">
                 <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{selected.description}</Text>
                 <Text className={detail}>{formatMoney(selected.amount_cents, { currency: selected.currency, signDisplay: 'exceptZero' })} · {formatFullDate(selected.date)}</Text>
-                <Text className={detail}>{selected.account_name}{selected.was_hidden ? ' · Restores as a hidden transaction' : ''}</Text>
+                <Text className={detail}>
+                  {reviewedAccount
+                    ? accountChoiceLabel({ id: reviewedAccount.id, name: selected.account_name }, accountQualifiers)
+                    : `${selected.account_name} · Account details unavailable`}
+                  {selected.was_hidden ? ' · Restores as a hidden transaction' : ''}
+                </Text>
               </View>
             ) : null}
             {status ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>{status}</Text> : null}

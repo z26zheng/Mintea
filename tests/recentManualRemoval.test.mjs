@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { formatFullDate } from '../packages/core/src/domain/dates.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 
@@ -27,7 +28,10 @@ function* nodes(tree) {
 }
 
 const first = { transaction_id: 'first', request_id: 'first-request', deadline: 1500, description: 'Grocery fixture',
-  account_name: 'Card fixture', currency: 'CAD', amount_cents: -2500, date: '2026-12-20', was_hidden: true };
+  account_id: 'card', account_name: 'Card fixture', currency: 'CAD', amount_cents: -2500, date: '2026-12-20', was_hidden: true };
+const card = { id: first.account_id, name: first.account_name, household_id: 'home', owner_user_id: 'owner',
+  visibility: 'private', is_manual: true, type: 'credit', currency: 'CAD' };
+const twin = { ...card, id: 'other-card', currency: 'USD' };
 
 function screen() {
   const calls = [];
@@ -41,6 +45,7 @@ function screen() {
   let focused = true;
   let status = 'ready';
   let online = true;
+  let accounts = [card];
   let preview;
   let error;
   let mutation;
@@ -97,6 +102,11 @@ function screen() {
       if (error) throw error;
     } },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ status, monitor }) },
+    '../lib/accountDisambiguation': accountDisambiguation,
+    '../lib/useAccountDisambiguation': {
+      useAccountDisambiguation: (rows, viewerId, householdId) =>
+        accountDisambiguation.distinguishAccounts(rows ?? [], new Map(), { viewerId, householdId }),
+    },
     '../lib/recentManualRemoval': { fetchRecentManualRemoval() {} },
     './DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
@@ -107,7 +117,7 @@ function screen() {
   });
   function render() {
     slot = 0;
-    const result = RecentManualRemoval({ viewerId, householdId: 'home', online, heading: { current: null } });
+    const result = RecentManualRemoval({ viewerId, householdId: 'home', online, accounts, heading: { current: null } });
     if (result?.key !== mountKey) {
       unmount?.();
       unmount = undefined;
@@ -120,6 +130,7 @@ function screen() {
     button: (label) => render()?.find((node) => node.type === 'Button' && node.props.label === label)?.props,
     text: () => (render() ?? []).filter((node) => typeof node === 'string').join(' '),
     render, calls, query: () => query, refetches: () => refetches, invalidations: () => invalidations,
+    setAccounts: (value) => { accounts = value; },
     setPreview: (value) => { preview = value; }, setError: (value) => { error = value; }, saved: () => mutation,
     accessChecks: () => accessChecks, beforeRetry: (check) => { verify = check; },
     focus: (value) => { focused = value; }, access: (value) => { status = value; },
@@ -148,6 +159,36 @@ test('Activity offers a scoped removal review from a fresh mount and restores on
   assert.doesNotMatch(ui.text(), /Grocery fixture/);
   ui.button('Done').onPress();
   assert.equal(ui.button('Recently removed'), undefined);
+});
+
+test('Activity qualifies a matching account by ID using visible namesakes', () => {
+  const ui = screen();
+  ui.setPreview(first);
+  ui.setAccounts([twin, card]);
+  ui.button('Recently removed').onPress();
+  assert.match(ui.text(), /Card fixture · CAD.*hidden transaction/);
+  assert.doesNotMatch(ui.text(), /Card fixture · USD|details unavailable/);
+  ui.setAccounts([card, { ...twin, is_hidden: true }, { ...twin, owner_user_id: 'another-owner' },
+    { ...twin, household_id: 'another-home' }, { ...twin, deleted_at: 'yesterday' },
+    { ...twin, merged_into_account_id: card.id }]);
+  assert.match(ui.text(), /Card fixture.*hidden transaction/);
+  assert.doesNotMatch(ui.text(), /Card fixture · CAD|details unavailable/);
+});
+
+test('Activity keeps the server name and does not infer the account from an incomplete or older receipt', () => {
+  const ui = screen();
+  ui.setPreview(first);
+  ui.button('Recently removed').onPress();
+  for (const catalog of [undefined, [twin], [twin, { ...card, name: 'Old name' }]]) {
+    ui.setAccounts(catalog);
+    assert.match(ui.text(), /Card fixture · Account details unavailable/);
+    assert.doesNotMatch(ui.text(), /Card fixture · (CAD|USD)|Old name/);
+    assert.ok(ui.button('Restore transaction'));
+  }
+  ui.setAccounts([card, twin]);
+  ui.setPreview({ ...first, account_id: null });
+  assert.match(ui.text(), /Card fixture · Account details unavailable/);
+  assert.ok(ui.button('Restore transaction'));
 });
 
 test('a different removal must be reviewed explicitly, and stale or expired reviews hide the details', async () => {
@@ -267,7 +308,7 @@ test('the preview uses remaining server time discounted by the request duration'
   const { fetchRecentManualRemoval } = load('lib/recentManualRemoval.ts', {}, { performance: { now: () => time } });
   const signal = new AbortController().signal;
   const client = { rpc(name, params) {
-    assert.equal(name, 'recent_manual_transaction_removal');
+    assert.equal(name, 'recent_manual_transaction_removal_v2');
     assert.deepEqual(params, { p_household_id: 'home' });
     return { async abortSignal(requestSignal) {
       assert.equal(requestSignal, signal);
@@ -276,4 +317,26 @@ test('the preview uses remaining server time discounted by the request duration'
     } };
   } };
   assert.deepEqual(await fetchRecentManualRemoval(client, 'home', signal), { ...data, deadline: 2000 });
+});
+
+test('the preview falls back only when v2 is unavailable and older responses have no account key', async () => {
+  const { deadline, account_id, ...data } = first;
+  const { fetchRecentManualRemoval } = load('lib/recentManualRemoval.ts', {}, { performance: { now: () => 1000 } });
+  const signal = new AbortController().signal;
+  const calls = [];
+  let code = 'PGRST202';
+  const client = { rpc(name, params) {
+    assert.deepEqual(params, { p_household_id: 'home' });
+    return { async abortSignal(requestSignal) {
+      assert.equal(requestSignal, signal);
+      calls.push(name);
+      return name.endsWith('_v2') ? { error: { code, message: 'Preview unavailable' } } :
+        { data: [{ ...data, checked_at: '2026-12-22T00:00:00.000Z', expires_at: '2026-12-22T00:00:01.000Z' }] };
+    } };
+  } };
+  assert.deepEqual(await fetchRecentManualRemoval(client, 'home', signal), { ...data, account_id: null, deadline: 2000 });
+  assert.deepEqual(calls.splice(0), ['recent_manual_transaction_removal_v2', 'recent_manual_transaction_removal']);
+  code = '42501';
+  await assert.rejects(fetchRecentManualRemoval(client, 'home', signal), /Preview unavailable/);
+  assert.deepEqual(calls, ['recent_manual_transaction_removal_v2']);
 });

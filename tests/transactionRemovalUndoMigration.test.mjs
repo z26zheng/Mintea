@@ -20,7 +20,7 @@ const remove = (db, entry, accountRevision, requestId, actor = owner) => asUser(
 const undo = (db, entry, requestId, actor = owner) => asUser(db, actor, () =>
   rows(db, 'select undo_manual_transaction_removal($1,$2)', [entry.id, requestId]));
 const recent = (db, actor = owner, household = home) => asUser(db, actor, () =>
-  rows(db, 'select * from recent_manual_transaction_removal($1)', [household]));
+  rows(db, 'select * from recent_manual_transaction_removal_v2($1)', [household]));
 const entryState = async (db, entry) => (await rows(db, `
   select id, account_id, amount_cents, notes, is_hidden, deleted_at::text, category_id
   from transactions where id=$1`, [entry.id]))[0];
@@ -82,7 +82,10 @@ test('Undo excludes Family, provider, split, transferred and receipt-bearing ent
 
 test('Activity can review only the owner’s latest eligible removal and then restore the same receipt', () => scenario(async (db) => {
   const first = await capture(db);
-  let latest = await capture(db);
+  const otherCard = randomUUID();
+  await rows(db, `insert into accounts (id, household_id, owner_user_id, name, type, is_manual, visibility, is_asset, currency)
+    values ($1, $2, $3, 'Card', 'credit', true, 'private', false, 'CAD')`, [otherCard, home, owner]);
+  let latest = await capture(db, otherCard);
   await asUser(db, owner, () => rows(db, 'update transactions set is_hidden = true where id = $1', [latest.id]));
   latest = await revision(db, latest.id);
   await remove(db, first, await preview(db, first), randomUUID());
@@ -91,17 +94,22 @@ test('Activity can review only the owner’s latest eligible removal and then re
   const [{ checked_at, expires_at, ...receipt }] = await recent(db);
   assert.deepEqual(receipt, {
     transaction_id: latest.id, request_id: requestId, description: 'Private fixture', account_name: 'Card',
-    date: new Date('2026-12-20'), amount_cents: -2100, currency: 'CAD', was_hidden: true,
+    date: new Date('2026-12-20'), amount_cents: -2100, currency: 'CAD', was_hidden: true, account_id: otherCard,
   });
   assert.ok(expires_at > checked_at && expires_at - checked_at <= 600_000);
+  const [legacy] = await asUser(db, owner, () => rows(db, 'select * from recent_manual_transaction_removal($1)', [home]));
+  const { account_id, ...legacyFields } = receipt;
+  assert.deepEqual(legacy, { ...legacyFields, expires_at, checked_at: legacy.checked_at });
   assert.deepEqual(await recent(db, member), []);
   assert.deepEqual(await recent(db, outsider), []);
   assert.deepEqual(await recent(db, owner, otherHome), []);
-  await db.exec('set role anon');
-  try {
-    await assert.rejects(rows(db, 'select * from recent_manual_transaction_removal($1)', [home]), { code: '42501' });
-  } finally {
-    await db.exec('reset role');
+  for (const role of ['anon', 'service_role']) {
+    await db.exec(`set role ${role}`);
+    try {
+      await assert.rejects(rows(db, 'select * from recent_manual_transaction_removal_v2($1)', [home]), { code: '42501' });
+    } finally {
+      await db.exec('reset role');
+    }
   }
   await rows(db, 'update manual_transaction_removal_undos set tag_ids=$2 where owner_id=$1', [owner, [randomUUID()]]);
   assert.deepEqual(await recent(db), []);

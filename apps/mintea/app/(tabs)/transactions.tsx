@@ -983,7 +983,8 @@ export default function Transactions() {
         </View>
 
         {session && householdId && profile.isSuccess && !profile.isPaused ? (
-          <RecentManualRemoval client={client} viewerId={session.user.id} householdId={householdId} online={online} heading={heading} />
+          <RecentManualRemoval client={client} viewerId={session.user.id} householdId={householdId} online={online} heading={heading}
+            accounts={accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData ? accounts.data : undefined} />
         ) : null}
         <View className={`gap-2 px-4 pb-2 ${layout.inlineScopes ? 'flex-row items-center gap-4' : ''}`}>
           {scopes}
