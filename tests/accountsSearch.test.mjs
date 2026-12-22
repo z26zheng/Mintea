@@ -86,6 +86,7 @@ function accountsPage(rows) {
       summary: tree.find(({ type }) => type?.name === 'AccountsSummary')?.props,
       checked: tree.find(({ props }) => props['aria-checked'])?.props.children[1].props.children,
       status: tree.find(({ props }) => props.accessibilityLiveRegion === 'polite')?.props.children.join(''),
+      hidden: tree.find(({ props }) => props.accessibilityLabel?.includes('hidden accounts ('))?.props,
       clear: tree.find(({ props }) => props.accessibilityLabel === 'Clear account search')?.props.onPress,
     };
   }
@@ -126,6 +127,35 @@ test('cross-currency search excludes hidden, private and stale household records
   page.data.profile.id = 'old-reader';
   assert.deepEqual(page.render().rows, []);
   assert.match(page.render().status, /^No visible matches/);
+});
+
+test('show hidden uses the authorized search scope and returns to the selected currency on clear', () => {
+  const page = accountsPage([
+    account('Cash'),
+    account('Canadian savings', 'CAD', { is_hidden: true }),
+    account('Shared savings', 'EUR', { is_hidden: true, visibility: 'family', owner_user_id: 'family' }),
+    account('Private savings', 'CAD', { is_hidden: true, owner_user_id: 'family' }),
+    account('Stale savings', 'CAD', { is_hidden: true, household_id: 'old-home' }),
+  ]);
+  const initial = page.render();
+  assert.equal(initial.hidden, undefined);
+  initial.input.onChangeText('savings');
+  const concealed = page.render();
+  assert.deepEqual(concealed.rows, []);
+  assert.match(concealed.status, /2 hidden/);
+  assert.equal(concealed.hidden.accessibilityLabel, 'Show hidden accounts (2)');
+  concealed.hidden.onPress();
+  const shown = page.render();
+  assert.deepEqual(shown.rows.map(({ account }) => account.id), ['Canadian savings', 'Shared savings']);
+  assert.match(shown.status, /2 matching accounts.*All currencies searched/);
+  assert.deepEqual(shown.summary.accounts, initial.summary.accounts);
+  assert.equal(shown.checked, 'USD');
+  shown.hidden.onPress();
+  assert.deepEqual(page.render().rows, []);
+  page.render().hidden.onPress();
+  page.render().clear();
+  assert.deepEqual(page.render().rows.map(({ account }) => account.id), ['Cash']);
+  assert.equal(page.render().hidden, undefined);
 });
 
 test('a single account has the same search and clear path', () => {

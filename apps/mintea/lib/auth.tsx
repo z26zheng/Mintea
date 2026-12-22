@@ -255,6 +255,11 @@ function rememberRecovery(client: MinteaClient, session: Session, invite: string
 function clearRecovery(client: MinteaClient, session: Session, isCurrent = () => true) {
   return writeRecovery(async () => {
     const id = await authSessionId(client, session);
+    if (sessionStorage.removeIfCurrent) {
+      await sessionStorage.removeIfCurrent(RECOVERY_KEY,
+        (raw) => isCurrent() && Boolean(readRecoveryRecord(raw, session.user.id, id, Date.now())), []);
+      return;
+    }
     const raw = await readFlowStorage(RECOVERY_KEY);
     if (isCurrent() && readRecoveryRecord(raw, session.user.id, id, Date.now())) return null;
   });
@@ -826,16 +831,27 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     updatePassword: (password) => runAuthCommand(async () => {
       if (!session || !isRecoveringPassword) throw new AuthActionError('Request a new password reset link.');
       if (mfaStatus !== 'ready') throw new AuthActionError('Verify your authenticator before changing your password.');
-      const current = boundary.snapshot();
-      const stored = authSessionKey ? storedAccessToken(await sessionStorage.getItem(authSessionKey)) : current.session?.access_token;
-      if (boundary.snapshot().scope !== dataScope || current.scope !== dataScope || stored !== current.session?.access_token) {
-        throw new AuthActionError('Request a new password reset link.');
+      async function verifiedSession(message: string) {
+        const current = boundary.snapshot();
+        const stored = authSessionKey ? storedAccessToken(await sessionStorage.getItem(authSessionKey)) : current.session?.access_token;
+        const latest = boundary.snapshot();
+        if (!current.session || current.scope !== dataScope || latest.scope !== dataScope ||
+          latest.session?.access_token !== current.session.access_token || stored !== current.session.access_token) {
+          throw new AuthActionError(message);
+        }
+        return current.session;
       }
-      const { error } = await client.auth.updateUser({ password });
-      if (error) throw friendlyAuthError(error, 'Could not save your password. Try again.');
-      if (boundary.snapshot().scope !== dataScope) throw new AuthActionError('Your session changed. Sign in again.');
-      await clearRecovery(client, session, () => boundary.snapshot().scope === dataScope);
-      if (boundary.snapshot().scope !== dataScope) throw new AuthActionError('Your session changed. Sign in again.');
+      const recovery = await verifiedSession('Request a new password reset link.');
+      if (Platform.OS === 'web') {
+        await updateWebRecoveryPassword(recovery, password);
+      } else {
+        const { error } = await client.auth.updateUser({ password });
+        if (error) throw friendlyAuthError(error, 'Could not save your password. Try again.');
+      }
+      const changed = 'Your session changed. Sign in again.';
+      await verifiedSession(changed);
+      await clearRecovery(client, recovery, () => boundary.snapshot().scope === dataScope);
+      await verifiedSession(changed);
       boundary.completeRecovery(dataScope);
       setRecoveryScope((current) => current === dataScope ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
@@ -843,6 +859,41 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   }), [authReturn, authTask, boundary, client, credentialScope, dataClient, dataScope, isLoading, isRecoveringPassword, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, session]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+// The SDK's updateUser selects a session from shared storage, saves the
+// response there and can remove a different flow's verifier on error.
+// A password-only update needs no client-side session write. Send the same
+// GoTrue request with the exact recovery credential the reader verified.
+async function updateWebRecoveryPassword(session: Session, password: string) {
+  const origin = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  const apikey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  const failed = 'Could not save your password. Try again.';
+  if (!origin || !apikey || !session.access_token) throw new AuthActionError(failed);
+  const abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), 20_000);
+  try {
+    const response = await globalThis.fetch(origin.replace(/\/$/, '') + '/auth/v1/user', {
+      method: 'PUT', redirect: 'error', cache: 'no-store', credentials: 'omit', signal: abort.signal,
+      headers: {
+        apikey, Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json',
+        'X-Supabase-Api-Version': '2024-01-01',
+      },
+      body: JSON.stringify({ password }),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) {
+      const code = typeof result?.error_code === 'string' ? result.error_code
+        : typeof result?.code === 'string' ? result.code : undefined;
+      throw friendlyAuthError({ code, message: '' }, failed);
+    }
+    if (result?.id !== session.user.id) throw new AuthActionError(failed);
+  } catch (error) {
+    if (error instanceof AuthActionError) throw error;
+    throw new AuthActionError('Check your internet connection and try again.');
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function normalizeEmail(email: string): string {

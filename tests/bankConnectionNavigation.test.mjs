@@ -100,9 +100,9 @@ function bankPanel() {
   });
   return {
     data, bankConnectionIntent,
-    render() {
+    render(topic = 'connections') {
       cursor = 0;
-      const tree = loaded.BankSettings({ topic: 'connections', targetRef, onTopic: () => {}, phoneDrafts: {}, onPhoneDraft: () => {} });
+      const tree = loaded.BankSettings({ topic, targetRef, onTopic: () => {}, phoneDrafts: {}, onPhoneDraft: () => {} });
       const rows = [];
       let headingTarget = false;
       function visit(child) {
@@ -121,9 +121,13 @@ function bankPanel() {
 
 test('a verified bank handoff opens and targets the selected row after a pending read', () => {
   const panel = bankPanel();
+  panel.render(null).rows[0].onToggle();
+  assert.equal(panel.render(null).rows[0].expanded, true);
   panel.bankConnectionIntent.remember(reader, second.id);
   panel.data.items.isFetching = true;
-  assert.equal(panel.render().headingTarget, false);
+  const pending = panel.render();
+  assert.equal(pending.headingTarget, false);
+  assert.ok(pending.rows.every(({ expanded, targetRef }) => !expanded && !targetRef));
   assert.equal(panel.bankConnectionIntent.read(reader.userId).itemId, second.id);
 
   panel.data.items.isFetching = false;
@@ -135,15 +139,43 @@ test('a verified bank handoff opens and targets the selected row after a pending
   assert.equal(panel.render().rows[1].expanded, true);
 });
 
-test('an unavailable or unowned bank falls back to Connections without expanding any row', () => {
-  for (const item of [{ ...second, owner_user_id: 'other' }, { ...second, household_id: 'old-home' }]) {
+test('an unavailable or unowned bank collapses the old bank on a reused Settings route', () => {
+  for (const items of [[first], [first, { ...second, owner_user_id: 'other' }], [first, { ...second, household_id: 'old-home' }]]) {
     const panel = bankPanel();
-    panel.data.items.data = [first, item];
+    panel.render(null).rows[0].onToggle();
+    assert.equal(panel.render(null).rows[0].expanded, true);
+    panel.data.focused = false;
+    panel.render(null);
     panel.bankConnectionIntent.remember(reader, second.id);
+
+    panel.data.focused = true;
+    panel.data.items.isFetching = true;
+    const pending = panel.render();
+    assert.equal(pending.headingTarget, false);
+    assert.ok(pending.rows.every(({ expanded, targetRef }) => !expanded && !targetRef));
+    assert.equal(panel.bankConnectionIntent.read(reader.userId).itemId, second.id);
+
+    panel.data.items = { data: items, isSuccess: true };
     const fallback = panel.render();
     assert.equal(fallback.headingTarget, true);
     assert.ok(fallback.rows.every(({ expanded, targetRef }) => !expanded && !targetRef));
     assert.ok(fallback.rows.every(({ label }) => !label.includes('0102')));
     assert.equal(panel.bankConnectionIntent.read(reader.userId), undefined);
+
+    const reused = panel.render();
+    assert.equal(reused.headingTarget, true);
+    assert.ok(reused.rows.every(({ expanded, targetRef }) => !expanded && !targetRef));
   }
+});
+
+test('a paused household verification falls back to the heading even if the bank list is cached', () => {
+  const panel = bankPanel();
+  panel.render(null).rows[0].onToggle();
+  panel.bankConnectionIntent.remember(reader, second.id);
+  panel.data.profile.isPaused = true;
+  const fallback = panel.render();
+  assert.equal(fallback.headingTarget, true);
+  assert.ok(fallback.rows.every(({ expanded, targetRef }) => !expanded && !targetRef));
+  assert.equal(panel.bankConnectionIntent.read(reader.userId), undefined);
+  assert.ok(panel.render().rows.every(({ expanded }) => !expanded));
 });
