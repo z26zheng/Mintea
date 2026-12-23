@@ -2,7 +2,7 @@
   "name": "@mintea/app",
   "version": "0.1.0",
   "private": true,
-  "main": "expo-router/entry",
+  "main": "index.js",
   "scripts": {
     "prestart": "node ../../scripts/prepare-receipt-viewer.mjs",
     "start": "expo start",

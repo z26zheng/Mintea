@@ -31,6 +31,18 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
   fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
+const webStartupSource = new URL('../apps/mintea/lib/webAuthStartup.ts', import.meta.url);
+const compiledWebStartup = ts.transpileModule(readFileSync(webStartupSource, 'utf8'), {
+  fileName: webStartupSource.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText;
+
+function loadWebAuthStartup(browser) {
+  const exports = {};
+  const modules = { './authFlow': flow, './signInEmailChange': signInEmail };
+  new Function('require', 'exports', 'window', compiledWebStartup)((name) => modules[name], exports, browser);
+  return exports;
+}
+
 function authProvider(path, first, callback, {
   signupSession = null, afterConfirmationRequest,
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
@@ -193,6 +205,7 @@ function authProvider(path, first, callback, {
     '@mintea/core': { authenticatorErrorMessage, isAuthenticatorCode, parseAuthLink, readMfaStatus: readAssurance ? readMfaStatus : async () => mfaStatus, getDeviceTimeZone: () => 'UTC' },
     './authFlow': flow, './authSession': boundaries, './assuranceState': assurance, './signInEmailChange': signInEmail,
     './nativeAuth': native,
+    './webAuthStartup': loadWebAuthStartup(platform === 'web' ? browser : undefined),
     './webSignInRecovery': webRecovery,
     './homeShortcuts': { homeShortcutInbox: { receive() {}, duringSignOut: (endSession) => endSession() } },
     './pushEnrollment': { revokeNativePushForSignOut: async () => {} },
@@ -1643,6 +1656,57 @@ test('a stalled bootstrap can offer local forget even when the browser reports a
   init.resolve({});
   await tick();
   assert.equal(view.render().session, null);
+});
+
+test('web startup cleans auth returns before navigation and hands off each callback once', () => {
+  const cases = [
+    { path: '/reset-password?flow=recovery&error=access_denied&error_code=otp_expired',
+      clean: '/reset-password?flow=recovery', flow: 'recovery', code: null },
+    { path: '/reset-password?flow=recovery&attempt=fixture-attempt&code=fixture-code',
+      clean: '/reset-password?flow=recovery', flow: 'recovery', code: 'fixture-code', attempt: 'fixture-attempt' },
+    { path: '/auth/callback?flow=oauth&attempt=fixture-attempt&code=fixture-code',
+      clean: '/auth/callback?flow=oauth', flow: 'oauth', code: 'fixture-code', attempt: 'fixture-attempt' },
+    { path: '/auth/callback?flow=signup&attempt=fixture-attempt&source=invite#access_token=fixture',
+      clean: '/auth/callback?flow=signup&source=invite', flow: 'signup', code: null, attempt: 'fixture-attempt' },
+    { path: '/auth/email-change/?code=fixture-code#type=email_change', clean: '/auth/email-change' },
+    { path: '/family/accept#token=family-fixture', clean: '/family/accept#token=family-fixture' },
+    { path: '/sign-in?task=safe-task', clean: '/sign-in?task=safe-task' },
+    { path: '/review?window=week', clean: '/review?window=week' },
+  ];
+  const historyState = { id: 'existing-entry' };
+  for (const fixture of cases) {
+    const origin = 'https://example.test';
+    const location = new URL(origin + fixture.path);
+    const writes = [];
+    const startup = loadWebAuthStartup({
+      location,
+      history: { state: historyState, replaceState(state, _unused, path) {
+        assert.equal(state, historyState);
+        writes.push(path);
+        location.href = origin + path;
+      } },
+    });
+
+    // This is the address the Expo entry will read, before the provider takes the callback.
+    assert.equal(location.href, origin + fixture.clean, fixture.path);
+    assert.deepEqual(writes, fixture.path === fixture.clean ? [] : [fixture.clean], fixture.path);
+    const callback = startup.takeInitialWebAuthReturn();
+    if (fixture.flow) {
+      assert.equal(callback.info.flow, fixture.flow, fixture.path);
+      assert.equal(callback.info.attempt, fixture.attempt ?? null, fixture.path);
+      assert.equal(callback.code, fixture.code, fixture.path);
+    } else assert.equal(callback, null, fixture.path);
+    assert.equal(startup.takeInitialWebAuthReturn(), null, fixture.path);
+  }
+});
+
+test('a denied history update keeps startup available without an exchangeable code', () => {
+  const startup = loadWebAuthStartup({
+    location: new URL('https://example.test/reset-password?code=fixture-code'),
+    history: { replaceState() { throw new Error('History update denied'); } },
+  });
+  assert.equal(startup.takeInitialWebAuthReturn()?.code, null);
+  assert.equal(startup.takeInitialWebAuthReturn(), null);
 });
 
 test('a failed recovery link leaves local forget available before the next sign-in', async () => {

@@ -14,7 +14,7 @@ import {
 import { sessionStorage } from './sessionStorage';
 import { commitSessionExit } from './commitSessionExit';
 import { authSessionKey, sessionDataClient, withSignInEmailClient, withSignInMfaClient, withWebOAuthClient } from './supabase';
-import { SIGN_IN_EMAIL_CHANGE_PATH, emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
+import { emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
 import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, storedAccessToken, webExchangeKey, type AuthStorageEntry } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
@@ -23,6 +23,7 @@ import {
 } from './nativeAuth';
 import { homeShortcutInbox } from './homeShortcuts';
 import { clearWebSignInRecovery, noteWebSignOut } from './webSignInRecovery';
+import { takeInitialWebAuthReturn } from './webAuthStartup';
 import { sessionAccess, transitionAssurance, transitionCredential, type Assurance, type CredentialState } from './assuranceState';
 import {
   AUTH_INTENT_TTL_MS,
@@ -31,7 +32,6 @@ import {
   WEB_TASK_TTL_MS,
   authReturnFailureMessage,
   authReturnPath,
-  cleanAuthReturn,
   createAuthTask,
   matchesSignedInReset,
   normalizeInviteToken,
@@ -43,7 +43,6 @@ import {
   revokeCurrentDeviceSession,
   validateAuthEmail,
   webAuthTask,
-  webAuthCode,
   type AccountPath,
   type AuthFlow,
   type AuthIntent,
@@ -160,14 +159,6 @@ async function clearNativeOAuth(expected?: string) {
   await sessionStorage.removeItem(NATIVE_VERIFIER_KEY);
 }
 
-// Expo can replace the address before the auth effect runs. Consume the
-// callback once and remove its parameters from browser history before exchanging.
-function pendingWebReturn(href: string) {
-  const info = readAuthReturn(href);
-  return info.hasCode || info.hasTokens || info.hasError ? { href, info } : null;
-}
-let initialWebReturn = Platform.OS === 'web' && typeof window !== 'undefined'
-  ? pendingWebReturn(window.location.href) : null;
 // Capture the allowlisted task before Expo can change the cold-launch address.
 let initialWebLocation = Platform.OS === 'web' && typeof window !== 'undefined'
   ? { pathname: window.location.pathname, search: window.location.search, hash: window.location.hash } : null;
@@ -530,7 +521,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const canceledNativeOAuth = useRef<string | null>(null);
   const nativeOAuthLaunch = useRef<{ id: string; accepted: boolean; callback?: Promise<void> } | null>(null);
   const receiveSession = useRef<((event: AuthChangeEvent, session: Session | null) => void) | null>(null);
-  const webReturn = useRef(initialWebReturn);
+  const webReturn = useRef<ReturnType<typeof takeInitialWebAuthReturn>>(null);
   const launchedWebOAuth = useRef<string | null>(null);
   const webExchange = useRef<Promise<Awaited<ReturnType<MinteaClient['auth']['exchangeCodeForSession']>> | null> | null>(null);
   const [authTask] = useState(() => createAuthTask(Date.now,
@@ -807,6 +798,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
   useEffect(() => {
     initialWebLocation = null;
+    webReturn.current ??= takeInitialWebAuthReturn();
     authTask.clearInactiveWebSignIn();
     if (Platform.OS === 'web' && !webReturn.current) {
       clearWebOAuthAttempt();
@@ -1138,13 +1130,6 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
       }
       const callback = webReturn.current;
-      if (Platform.OS === 'web' && window.location.pathname.replace(/\/$/, '') === SIGN_IN_EMAIL_CHANGE_PATH &&
-          (window.location.search || window.location.hash)) {
-        window.history.replaceState(window.history.state, '', SIGN_IN_EMAIL_CHANGE_PATH);
-      }
-      if (callback && window.location.href === callback.href) {
-        window.history.replaceState(window.history.state, '', cleanAuthReturn(callback.href));
-      }
       normalBootstrap = !callback && !nativeReturn;
       if (normalBootstrap && !sessionEvent) {
         const saved = await readStoredSignIn();
@@ -1185,7 +1170,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (bootSession) authTask.discardPublicTask();
       authTask.setUser(bootSession?.user.id ?? null);
       if (callback && !signedOut) {
-        const code = webAuthCode(callback.href);
+        const { code } = callback;
         const isOAuth = callback.info.flow === 'oauth';
         const oauth = isOAuth ? readWebOAuthAttempt(callback.info.attempt) : null;
         if (code && !webExchange.current) {
@@ -1228,7 +1213,6 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
         const exchanged = await webExchange.current;
         if (!active) return;
-        initialWebReturn = null;
         webReturn.current = null;
         webExchange.current = null;
         if (oauth) clearWebOAuthAttempt(oauth.id);
