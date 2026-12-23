@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Platform,
   Pressable,
+  RefreshControl,
   SectionList,
   ScrollView,
   Text,
@@ -710,9 +711,10 @@ function Transactions() {
   };
 
   const query = transactionsQuery(client, filters);
+  const activityQueryEnabled = !invalidLink && !linkPending && !waitsForCalendar;
   const page = useInfiniteQuery({
     ...query,
-    enabled: !invalidLink && !linkPending && !waitsForCalendar,
+    enabled: activityQueryEnabled,
     ...(state.scope === 'assigned' || savedAssociation ? { staleTime: 0, refetchOnWindowFocus: 'always' as const } : {}),
   });
   const pageErrorCode = (page.error as (Error & { code?: string }) | null)?.code;
@@ -1320,6 +1322,17 @@ function Transactions() {
     clear();
   }
 
+  const canRefresh = Boolean(focused && workspace && activityQueryEnabled && !offline && !searchPending &&
+    !selectionMode && !mutate.isPending && !merchantMutation.isPending &&
+    (!savedAssociation || !savedSearchNeedsReview) && (!access?.managed || access.status === 'ready'));
+  const refreshDisabled = !canRefresh || page.isFetching;
+
+  function refreshTransactions() {
+    if (refreshDisabled || operationInFlight.current || latestSelection.current ||
+        latestSearchInput.current.trim() !== search || !entryAccessIsCurrent()) return;
+    void page.refetch({ cancelRefetch: false });
+  }
+
   function loadMoreTransactions() {
     if (!offline && latestSearchInput.current.trim() === search && !overlappingSplits && page.hasNextPage && !page.isFetching) {
       void page.fetchNextPage({ cancelRefetch: false });
@@ -1414,6 +1427,14 @@ function Transactions() {
             Transactions
           </Text>
           <View className="ml-auto max-w-full flex-row flex-wrap items-center justify-end gap-2">
+            <Pressable accessibilityRole="button" accessibilityLabel="Refresh transactions"
+              disabled={refreshDisabled} accessibilityState={{ disabled: refreshDisabled, busy: page.isRefetching }}
+              onPress={refreshTransactions}
+              className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 py-2 hover:bg-ink-100 disabled:opacity-60 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS} ${CONTROL_FEEDBACK}`}>
+              {page.isRefetching ? <ActivityIndicator color={colors.accent} />
+                : <Ionicons name="refresh" size={18} color={colors.textMuted} accessible={false} aria-hidden />}
+              {layout.showControlLabels ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">Refresh</Text> : null}
+            </Pressable>
             {canImport || entryBlocked ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Import transactions"
                 disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
@@ -1852,6 +1873,10 @@ function Transactions() {
               extraData={activeSelection}
               keyExtractor={(transaction) => transaction.id}
               keyboardShouldPersistTaps="handled"
+              refreshControl={Platform.OS !== 'web' && canRefresh ? (
+                <RefreshControl refreshing={page.isRefetching} onRefresh={refreshTransactions}
+                  tintColor={colors.accent} colors={[colors.accent]} />
+              ) : undefined}
               stickySectionHeadersEnabled
               className="min-h-0 flex-1"
               contentContainerClassName="pb-8"

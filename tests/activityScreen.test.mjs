@@ -98,7 +98,8 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const details = new Map();
   const receiptReads = new Map();
   let fetchReceipt = async () => { throw new Error('Unexpected receipt read'); };
-  const page = { isSuccess: true, hasNextPage: false, refetch: async () => { reads.push('page'); },
+  const page = { isSuccess: true, isFetching: false, isRefetching: false, hasNextPage: false,
+    refetch: async () => { reads.push('page'); },
     fetchNextPage: async () => { reads.push('next page'); },
     data: { pages: [{ transactions: [transaction], merchants: [], tagIdsByTransaction: {} }] } };
   const sameDependencies = (first, second) => first && second && first.length === second.length &&
@@ -148,7 +149,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     },
     'react-native': {
       Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput', SectionList: 'SectionList',
-      ScrollView: 'ScrollView', ActivityIndicator: 'ActivityIndicator', Platform: { OS: platform },
+      ScrollView: 'ScrollView', ActivityIndicator: 'ActivityIndicator', RefreshControl: 'RefreshControl', Platform: { OS: platform },
       AccessibilityInfo: { sendAccessibilityEvent: (control, event) => nativeFocus.push({ control, event }) },
       useWindowDimensions: () => ({ width, fontScale, height: 768 }),
     },
@@ -716,6 +717,7 @@ test('Transactions offers a named import action and keeps Add one click away on 
     screen.render();
     const importAction = screen.action('Import transactions');
     const addAction = screen.action('Add transaction');
+    const refreshAction = screen.action('Refresh transactions');
     assert.match(renderedText(screen.list().props.ListEmptyComponent), /Import a CSV or add a transaction by hand\./);
     assert.equal(importAction.props.accessibilityRole, 'button');
     assert.equal(renderedText(importAction), label);
@@ -726,7 +728,7 @@ test('Transactions offers a named import action and keeps Add one click away on 
     assert.match(header.props.className, /flex-wrap/);
     const actions = header.props.children[1];
     assert.match(actions.props.className, /flex-wrap/);
-    assert.deepEqual(actions.props.children, [importAction, addAction]);
+    assert.deepEqual(actions.props.children, [refreshAction, importAction, addAction]);
     const heading = header.props.children[0];
     const fallback = {};
     heading.props.ref.current = fallback;
@@ -741,6 +743,79 @@ test('Transactions offers a named import action and keeps Add one click away on 
     assert.equal(screen.openDetails[0].fallback(), fallback);
     assert.deepEqual(screen.filters(), filters);
   }
+});
+
+test('Transactions refreshes the current saved search from its header or a native pull', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = activityScreen({ platform });
+    screen.render();
+    const saved = screen.find(({ type }) => type === 'ActivitySavedSearches').props;
+    saved.onOpen({ id: 'saved', revision: day, name: 'Groceries to review' }, {
+      ...saved.draft, query: 'groceries', scope: 'review', accountIds: [accountId],
+    });
+    screen.render();
+    const reviewed = screen.filters();
+    const refresh = screen.action('Refresh transactions');
+    assert.equal(refresh.props.disabled, false);
+    assert.deepEqual(reviewed.savedActivitySearch, { id: 'saved', revision: day, householdId: 'household' });
+    if (platform === 'web') {
+      assert.equal(screen.list().props.refreshControl, undefined);
+      refresh.props.onPress();
+    } else {
+      const pull = screen.list().props.refreshControl;
+      assert.equal(pull.type, 'RefreshControl');
+      pull.props.onRefresh();
+    }
+    assert.deepEqual(screen.reads, ['page']);
+    screen.render();
+    assert.deepEqual(screen.filters(), reviewed);
+    assert.ok(screen.list());
+
+    Object.assign(screen.page, { isFetching: true, isRefetching: true });
+    screen.render();
+    const refreshing = screen.action('Refresh transactions');
+    assert.deepEqual(refreshing.props.accessibilityState, { disabled: true, busy: true });
+    refreshing.props.onPress();
+    if (platform !== 'web') {
+      assert.equal(screen.list().props.refreshControl.props.refreshing, true);
+      screen.list().props.refreshControl.props.onRefresh();
+    }
+    assert.deepEqual(screen.reads, ['page']);
+  }
+});
+
+test('Transactions refresh does not reuse a stale search, an offline result or an unverified Activity link', () => {
+  const screen = activityScreen({ platform: 'android', params: { accountId }, effects: true });
+  screen.render();
+  const refresh = screen.action('Refresh transactions').props.onPress;
+  const pull = screen.list().props.refreshControl.props.onRefresh;
+  screen.action('Search transactions').props.onChangeText('coffee');
+  refresh();
+  screen.render();
+  assert.equal(screen.action('Refresh transactions').props.disabled, true);
+  assert.equal(screen.list().props.refreshControl, undefined);
+  screen.flushTimers();
+  screen.render();
+  const currentRefresh = screen.action('Refresh transactions').props.onPress;
+
+  screen.setOnline(false);
+  currentRefresh();
+  screen.render();
+  assert.equal(screen.action('Refresh transactions').props.disabled, true);
+  screen.setOnline(true);
+  screen.setAccess({ status: 'checking' });
+  currentRefresh();
+  pull();
+  screen.render();
+  assert.equal(screen.action('Refresh transactions').props.disabled, true);
+  assert.deepEqual(screen.reads, []);
+
+  const invalid = activityScreen({ params: { accountId: 'unverified' } });
+  invalid.render();
+  const blocked = invalid.action('Refresh transactions');
+  assert.equal(blocked.props.disabled, true);
+  blocked.props.onPress();
+  assert.deepEqual(invalid.reads, []);
 });
 
 test('a first statement can open on every platform before an eligible ledger exists', () => {
