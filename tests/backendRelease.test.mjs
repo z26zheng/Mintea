@@ -44,7 +44,8 @@ test('web promotion verifies the exact schema and all client endpoints without s
     assert.equal(await ready(env, async () => new Response(null, { status })), false);
   }
   for (const prior of ['old', '20261222130000@' + revision, '20261222132000@' + revision, '20261222133000@' + revision,
-    '20261222140000@' + revision, '20261222142000@' + revision, '20261222144000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    '20261222140000@' + revision, '20261222142000@' + revision, '20261222144000@' + revision,
+    '20261222146000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -276,7 +277,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= '20261222144000' ? '20261222144000'
+        const expected = step >= '20261222146000' ? '20261222146000'
+          : step >= '20261222144000' ? '20261222144000'
           : step >= '20261222142000' ? '20261222142000'
           : step >= '20261222140000' ? '20261222140000'
           : step >= '20261222133000' ? '20261222133000'
@@ -284,6 +286,39 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           : step >= '20261222130000' ? '20261222130000'
           : step > '20261221057000' ? '20261221057000' : step;
         assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: expected }]);
+        if (step === '20261222149000') {
+          const marker = readFileSync('supabase/migrations/20261222150000_plaid_restore_release.sql', 'utf8');
+          const restore = 'public.restore_plaid_amount(uuid,timestamptz,uuid)';
+          const helper = 'mintea_bank.restore_transaction_value(uuid,timestamptz,uuid,text)';
+          const writer = 'public.apply_plaid_transaction_delta_ledger(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text[])';
+          const sync = 'public.apply_reviewed_plaid_transaction_sync(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text[])';
+          const table = 'mintea_bank.transaction_observations';
+          const checks = [
+            [`drop function ${restore}`, /authenticated bank restore RPC/],
+            [`revoke execute on function ${restore} from authenticated`, /authenticated bank restore RPC/],
+            [`grant execute on function ${restore} to anon`, /authenticated bank restore RPC/],
+            [`grant execute on function ${restore} to service_role`, /authenticated bank restore RPC/],
+            [`grant execute on function ${helper} to authenticated`, /private bank restore helper/],
+            [`grant execute on function ${writer} to service_role`, /private bank restore helper/],
+            [`revoke execute on function ${sync} from service_role`, /bank sync RPC/],
+            ['grant usage on schema mintea_bank to anon', /private bank observation storage/],
+            [`grant select on ${table} to service_role`, /private bank observation storage/],
+            [`grant select (amount_cents) on ${table} to authenticated`, /private bank observation storage/],
+            [`alter table ${table} disable row level security`, /private bank observation storage/],
+            ["update mintea_deploy.backend set contract = '20261222144000'", /previous Mintea backend contract/],
+          ];
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          for (const [change, error] of checks) {
+            await db.exec('begin');
+            try {
+              await db.exec(change);
+              await assert.rejects(db.exec(marker), error);
+            } finally {
+              await db.exec('rollback');
+            }
+            assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${expected}@${revision}` }]);
+          }
+        }
         return;
       }
       milestones.push(step);
