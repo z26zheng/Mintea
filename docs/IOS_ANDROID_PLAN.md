@@ -12,13 +12,14 @@ action and never requests a bank login.
 
 ### Daily tasks to verify on both platforms
 
-- From Overview, open **Search**, find “switch account” and cancel. Open
-  **More → Profile** and choose **Sign out**. Check the email, cancel and
+- From Overview, open **Profile** beside Search. At narrow widths use the
+  person icon. Choose **Sign out**. Check the email, cancel and
   confirm focus returns to the button. Choose **Switch account**, sign into
   a second fictional household and relaunch. Check the former user's drafts,
   session and cached data are absent. Start with a short display and the
-  keyboard open. In **More**, both **Profile** and **Settings** should be
-  easy to find. In Search try “log out of this phone”.
+  keyboard open. Repeat through **More → Profile**. In Search try
+  “switch account” and “log out of this phone”. Opening a search result
+  should show the controls and wait for a decision.
 - On an email-only build, choose **Used Google on the web?** and follow
   **Set a Mintea password** for an existing verified Google email. Verify
   that the same household opens. Try **Resend confirmation** for a separate

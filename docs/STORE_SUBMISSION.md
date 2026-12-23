@@ -1,11 +1,12 @@
 # Mintea store submission drafts
 
-These English (U.S.) drafts describe the free personal finance app at source
-revision `88fb1d8a`. The proposed initial public scope is the U.S., where the
-account-link and official credit report materials apply. Confirm the intended
-territories, legal publisher and exact release configuration before creating
-store records. Both app identifiers are `com.mintea.app`; the source marketing
-version is 0.1.0. [App configuration](../apps/mintea/app.json)
+These English (U.S.) drafts describe the free personal finance app. The
+proposed first market is the U.S., where the account-link and official
+credit report materials apply. Both app identifiers are `com.mintea.app`.
+The [source marketing version](../apps/mintea/app.json) is 0.1.0.
+Before creating store records, confirm the territories and legal publisher.
+Match the listing, sign-in methods and privacy disclosures to the exact
+[signed builds](STORE_BUILDS.md) and the deployed services they will use.
 
 | Console work | Draft |
 | --- | --- |
