@@ -29,7 +29,7 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
   children: ReactNode;
   makeQueryClient: () => QueryClient;
 }) {
-  const { client, queryViewer, mfaStatus, sessionScope } = useAuth();
+  const { client, queryViewer, mfaStatus, sessionScope, isSigningOut } = useAuth();
   const managed = Boolean(queryViewer && mfaStatus === 'ready');
   const monitor = useMemo(() => createAccountAccessMonitor({
     initialCache: makeQueryClient(),
@@ -119,7 +119,7 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
     <AccountAccessContext.Provider value={access}>
       <QueryClientProvider client={state.cache}>
         <RouteFocusProvider scope={monitor} sessionScope={sessionScope} revision={state.revision}
-          ready={managed && state.status === 'ready' && state.recoveryExit?.scope !== sessionScope}>
+          ready={managed && !isSigningOut && state.status === 'ready' && state.recoveryExit?.scope !== sessionScope}>
           {children}
         </RouteFocusProvider>
       </QueryClientProvider>
@@ -349,14 +349,14 @@ function AccessRecovery({ access }: { access: AccessContext }) {
 }
 
 export function AccountAccessScene({ children, keepTabs = false }: { children: ReactNode; keepTabs?: boolean }) {
-  const { retainingSession, sessionScope } = useAuth();
+  const { retainingSession, sessionScope, isSigningOut } = useAuth();
   const access = useContext(AccountAccessContext);
   const focused = useIsFocused();
   useAccountAccessOnFocus();
   const exit = access?.recoveryExit;
   const leaving = Boolean(exit && exit.scope === sessionScope);
-  const blocked = leaving || Boolean(access?.managed && access.status !== 'ready') || (keepTabs && retainingSession);
-  const recover = access && (leaving || (access.managed && isAccessRecovery(access.status))) ? access : null;
+  const blocked = isSigningOut || leaving || Boolean(access?.managed && access.status !== 'ready') || (keepTabs && retainingSession);
+  const recover = access && (leaving || (!isSigningOut && access.managed && isAccessRecovery(access.status))) ? access : null;
   const revision = access?.revision ?? 0;
   const receipt = useMemo(() => createAccountFormReceipt(), [access?.monitor]);
   const gate = useMemo(() => ({ blocked, revision }), [blocked, revision]);
@@ -373,7 +373,7 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
         <View className={keepTabs ? 'absolute inset-0 bg-ink-50 dark:bg-ink-950' : 'flex-1'}>
           {recover ? (
             <AccessRecovery key={`${revision}:${recover.recoveryGeneration}`} access={recover} />
-          ) : <Loading label={retainingSession ? "Checking your sign-in…" : "Checking account access…"} />}
+          ) : <Loading label={isSigningOut ? "Signing out…" : retainingSession ? "Checking your sign-in…" : "Checking account access…"} />}
         </View>
       ) : null}
     </>

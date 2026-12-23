@@ -977,6 +977,16 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   const render = () => renderToStaticMarkup(createElement(gate.AccountAccessQueries, { makeQueryClient: () => ({}) },
     createElement(gate.AccountAccessScene, { keepTabs: true }, createElement(TabLayout))));
   assert.match(render(), /selected navigator.*private spending.*private unread badge.*private search/);
+  reader.isSigningOut = true;
+  for (const phase of ['ready', 'checking', 'unavailable']) {
+    status.status = phase;
+    const exiting = render();
+    assert.match(exiting, /selected navigator.*Signing out/);
+    assert.doesNotMatch(exiting, /private|Check account deletion status|Switch account/);
+  }
+  status.status = 'ready';
+  reader.isSigningOut = false;
+  assert.match(render(), /selected navigator.*private spending.*private unread badge.*private search/);
   unsupportedZone = true;
   assert.match(render(), /selected navigator.*calendar recovery/);
   assert.doesNotMatch(render(), /private spending/);

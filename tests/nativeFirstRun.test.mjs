@@ -1385,7 +1385,14 @@ test('returning from password help keeps account switching and the provider pick
     assert.match(returned.render(), /You’re signed out of Mintea/);
     assert.ok(returned.actions.has('Choose a Google account'));
     await returned.actions.get(platform === 'ios' ? 'Sign in with Apple' : 'Choose a Google account').onPress();
-    assert.deepEqual(providerCalls, [[platform === 'ios' ? 'apple' : 'google', null, true]]);
+    assert.equal(providerCalls.length, 1);
+    const [provider, invite, switching, review, signal] = providerCalls[0];
+    assert.deepEqual([provider, invite, switching, review], [platform === 'ios' ? 'apple' : 'google', null, true, undefined]);
+    if (platform === 'web') assert.equal(signal, undefined);
+    else {
+      assert.ok(signal instanceof AbortSignal);
+      assert.equal(signal.aborted, false);
+    }
   }
 });
 

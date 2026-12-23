@@ -92,11 +92,12 @@ export function createWebAuthStorage(
       onCommit?.();
       return true;
     }),
-    removeIfCurrent: (key: string, matches: (raw: string | null) => boolean, related: readonly string[]) => write(() => {
+    removeIfCurrent: (key: string, matches: (raw: string | null) => boolean, related: readonly string[], onCommit?: () => void) => write(() => {
       const storage = readStore();
       if (!matches(storage.getItem(key))) return false;
       for (const name of related) storage.removeItem(name);
       storage.removeItem(key);
+      onCommit?.();
       return true;
     }),
   };

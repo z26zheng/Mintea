@@ -250,7 +250,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
   }
 
   async function removeChecked(key: string, pointer: string | null, previous: Manifest, raw: string | null, canCommit: () => boolean,
-    related: readonly string[] = []) {
+    related: readonly string[] = [], onCommit?: () => void) {
     const fence = removalFences.get(key);
     const marker = `${REMOVED}:${++stageSequence}`;
     const stopReads = () => removalFences.set(key, {});
@@ -262,7 +262,12 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       }
     };
     try {
-      if (!await commitRemoval(key, pointer, marker, canCommit, remember, stopReads)) return false;
+      if (!await commitRemoval(key, pointer, marker, canCommit, remember, () => {
+        stopReads();
+        // Losing the last readable pointer ends the session. Cleanup of the
+        // staged marker, private chunks and related keys may take much longer.
+        onCommit?.();
+      })) return false;
     } catch (error) {
       // Keep failed sign-outs out of SDK reads, retaining any receipt.
       if (removalFences.get(key) === fence && canCommit()) stopReads();
@@ -339,7 +344,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
 
     removeItem,
 
-    removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[]) {
+    removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[], onCommit?: () => void) {
       return inOrder(key, async () => {
         const fence = removalFences.get(key);
         const previousPointer = await secure.getItem(key);
@@ -350,6 +355,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
           // Use the original session for the caller's session and scope checks.
           if (!sameCleanup || !matches(receipt.raw) || removalFences.get(key) !== fence) return false;
           removalFences.set(key, {});
+          onCommit?.();
           await finishRemoval(key, receipt.previous, receipt.related);
           return true;
         }
@@ -357,7 +363,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
         const previous = parseManifest(previousPointer);
         const raw = await readDurable(key, previous);
         const canCommit = () => removalFences.get(key) === fence && matches(raw);
-        return removeChecked(key, previousPointer, previous, raw, canCommit, related);
+        return removeChecked(key, previousPointer, previous, raw, canCommit, related, onCommit);
       });
     },
   };

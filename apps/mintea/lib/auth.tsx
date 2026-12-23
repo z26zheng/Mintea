@@ -89,6 +89,7 @@ type AuthState = {
   sessionScope: object;
   credentialScope: object | null;
   isLoading: boolean;
+  isSigningOut: boolean;
   signInRestore: SignInRestore | null;
   isRecoveringPassword: boolean;
   mfaStatus: MfaStatus;
@@ -505,6 +506,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     return locks ? locks.request(`mintea:auth:${authSessionKey}`, command) : command();
   }), [client]);
   const [dataScope, setDataScope] = useState(() => boundary.snapshot().scope);
+  const [closing, setClosing] = useState<{ scope: object } | null>(null);
   const [{ session, credentialScope }, setCredential] = useState<CredentialState<Session | null>>({
     session: null, credentialScope: null,
   });
@@ -648,21 +650,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         updates.push([RECOVERY_KEY, recoveryRecord(accepted.user.id, sessionId, null, null)]);
       }
       if (emailRecord !== undefined) updates.push([EMAIL_LINK_KEY, null]);
-      const credential = JSON.stringify(accepted);
-      updates.push([authSessionKey, credential]);
-      let abandoned = false;
+      updates.push([authSessionKey, JSON.stringify(accepted)]);
       const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, checks, () => {
-        if (onNativeOAuthCommit && !isCurrent()) {
-          abandoned = true;
-          return;
-        }
         onNativeOAuthCommit?.();
         receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted);
       });
-      if (committed && abandoned) {
-        await sessionStorage.removeIfCurrent(authSessionKey, (raw) => raw === credential, []);
-        return null;
-      }
       return committed ? result : null;
     });
   }, [runAuthCommand]);
@@ -1311,26 +1303,30 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const endSession = async () => {
       const related = [EMAIL_LINK_KEY, Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY];
       const isCurrent = () => boundary.snapshot().scope === dataScope;
-      const removed = authSessionKey ? await forgetLocalSession(sessionStorage, authSessionKey, initial.session, related,
-        () => isCurrent() && isActive()) : null;
-      if (!removed) throw changed();
-
-      authTask.suppress();
-      void writeAuthTaskIntent(null);
-      void revokeNativePushForSignOut().catch(() => {});
-      if (initial.session) {
-        boundary.retire(initial.session);
-        if (isCurrent()) {
-          // The screen could lose focus while SecureStore acknowledges the
+      const onCommit = () => {
+        if (initial.session) boundary.retire(initial.session);
+        if (!isCurrent()) return;
+        authTask.suppress();
+        void writeAuthTaskIntent(null);
+        void revokeNativePushForSignOut().catch(() => {});
+        if (initial.session) {
+          // The invitation may lose focus while SecureStore acknowledges the
           // commit. The active-input check belongs before that commit.
-          const invitation = keepInvite;
           receiveSession.current?.('SIGNED_OUT', null);
-          if (invitation && !boundary.snapshot().session) setFamilySwitch(invitation);
+          if (keepInvite && !boundary.snapshot().session) setFamilySwitch(keepInvite);
         }
-      }
+      };
+      const removed = authSessionKey ? await forgetLocalSession(sessionStorage, authSessionKey, initial.session, related,
+        () => isCurrent() && isActive(), onCommit) : null;
+      if (!removed) throw changed();
       if (removed.accessToken && onlineManager.isOnline()) void revokeCurrentDeviceSession(client, removed.accessToken);
     };
-    return Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
+    // A Family handoff must keep verifying its focused invitation up to the
+    // storage commit. Ordinary exits can cover all financial scenes immediately.
+    const cover = initial.session && !keepInvite ? { scope: dataScope } : null;
+    if (cover) setClosing(cover);
+    const leaving = Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
+    return cover ? leaving.finally(() => setClosing((current) => current === cover ? null : current)) : leaving;
   }, [authTask, boundary, client, dataScope, nativeReturns]);
 
   const requestSignInMfa = useCallback(async <T,>(factorId: string | null, signal: AbortSignal,
@@ -1507,6 +1503,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     client: dataClient,
     session,
     sessionScope: dataScope,
+    isSigningOut: closing?.scope === dataScope,
     credentialScope,
     isLoading: isLoading || pendingNativeLinks !== null,
     signInRestore,
@@ -1832,7 +1829,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setRecoveryScope((current) => current === dataScope ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
     }),
-  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, listSignInAuthenticators, mfaStatus, nativeReturns, passwordResetDraft, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session, signInRestore, signOutOtherSessions, verifySignInAuthenticator]);
+  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, closing, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, listSignInAuthenticators, mfaStatus, nativeReturns, passwordResetDraft, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session, signInRestore, signOutOtherSessions, verifySignInAuthenticator]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -2134,6 +2134,91 @@ test('local sign-out completes during a stalled revocation and preserves a later
   }
 });
 
+test('native account switching covers the pending write and signs out before key cleanup finishes', async () => {
+  for (const platform of ['ios', 'android']) {
+    const key = 'sb-project-auth-token';
+    const staged = Promise.withResolvers();
+    const write = Promise.withResolvers();
+    const cleaning = Promise.withResolvers();
+    const cleanup = Promise.withResolvers();
+    let removing = false;
+    function memory() {
+      const values = new Map();
+      return {
+        getItem: async (name) => values.get(name) ?? null,
+        async setItem(name, value) {
+          if (name === key && value.startsWith('session-v2:removed:')) {
+            staged.resolve();
+            await write.promise;
+            removing = true;
+          }
+          values.set(name, value);
+        },
+        async removeItem(name) {
+          if (removing && name === key + '.session-v2.staged') {
+            cleaning.resolve();
+            await cleanup.promise;
+          }
+          values.delete(name);
+        },
+      };
+    }
+    const nativeStorage = createNativeSessionStorage(memory(), memory());
+    await nativeStorage.setItem(key, JSON.stringify(knownSession('reader')));
+    const view = authProvider('/settings', null, null, { platform, nativeStorage });
+    view.render();
+    await tick();
+    const signedIn = view.render();
+    assert.equal(signedIn.session.user.id, 'reader');
+    const leave = signedIn.authTask.endSession('switch-account', signedIn.signOut);
+    try {
+      await staged.promise;
+      assert.equal(view.render().isSigningOut, true, platform);
+      assert.equal(view.render().authTask.signInStatus(), null);
+      write.resolve();
+      await cleaning.promise;
+      const afterCommit = view.render();
+      assert.equal(afterCommit.session, null);
+      assert.equal(afterCommit.isSigningOut, false);
+      assert.equal(afterCommit.queryViewer, null);
+      assert.equal(afterCommit.authTask.signInStatus(), 'switch-account');
+      await assert.rejects(signedIn.client.accessToken(), /session changed/);
+    } finally {
+      write.resolve();
+      cleanup.resolve();
+      await leave;
+    }
+  }
+});
+
+test('another browser login during a delayed exit is never hidden by the previous reader', async () => {
+  const paused = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let stall = false;
+  const view = authProvider('/settings', knownSession('reader'), null, {
+    beforeStorageWrite() { if (stall) { paused.resolve(); return release.promise; } },
+  });
+  view.render();
+  await tick();
+  stall = true;
+  const current = view.render();
+  const leave = current.authTask.endSession('signed-out', current.signOut);
+  const rejected = assert.rejects(leave, /session changed/);
+  try {
+    await paused.promise;
+    assert.equal(view.render().isSigningOut, true);
+    const replacement = knownSession('new-login');
+    view.store(replacement);
+    view.notify('SIGNED_IN', replacement);
+    assert.equal(view.render().session.user.id, 'new-login');
+    assert.equal(view.render().isSigningOut, false);
+  } finally {
+    release.resolve();
+    await rejected;
+  }
+  assert.equal(view.render().session.user.id, 'new-login');
+});
+
 test('native sign-out reports an unwritten deletion and retries the durable session', async () => {
   const key = 'sb-project-auth-token';
   const memory = (before = () => {}) => {
@@ -2161,6 +2246,8 @@ test('native sign-out reports an unwritten deletion and retries the durable sess
 
   locked = true;
   await assert.rejects(view.render().signOut(), /Keystore write failed/);
+  assert.equal(view.render().isSigningOut, false);
+  assert.equal(view.render().session.user.id, 'first');
   assert.deepEqual(requests, []);
   assert.equal(await nativeStorage.getItem(key), null);
   assert.equal(await open().getItem(key), JSON.stringify(first));
@@ -2642,6 +2729,7 @@ test('a committed iOS provider return retains its MFA invitation when the auth r
     return {
       getItem: async (name) => values.get(name) ?? null,
       setItem: async (name, value) => { values.set(name, value); },
+      activateSignIn(name, value) { values.set(name, value); },
       async removeItem(name) {
         await beforeRemove?.(name);
         values.delete(name);

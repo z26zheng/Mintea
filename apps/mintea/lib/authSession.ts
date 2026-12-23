@@ -78,7 +78,7 @@ type LocalStorage = {
   updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
     updates: readonly AuthStorageEntry[], expected?: readonly AuthStorageEntry[]): Promise<boolean>;
   setIfCurrent(key: string, value: string, matches: (raw: string | null) => boolean): Promise<boolean>;
-  removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[]): Promise<boolean>;
+  removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[], onCommit?: () => void): Promise<boolean>;
 };
 
 export function storedAccessToken(serialized: string | null): string | null {
@@ -106,7 +106,7 @@ export function matchesStoredSession(raw: string | null, expected: Session | nul
 /** A retryable auth error can leave a session on disk. Forget only the attempted session. */
 export async function forgetLocalSession(
   storage: Pick<LocalStorage, 'removeIfCurrent'>, key: string, expected: Session | null,
-  related: readonly string[] = [], isCurrent: () => boolean = () => true,
+  related: readonly string[] = [], isCurrent: () => boolean = () => true, onCommit?: () => void,
 ) {
   // Re-read under the same storage lock as credential and verifier writes.
   // Native storage's public read can mask a failed durable deletion.
@@ -115,7 +115,7 @@ export async function forgetLocalSession(
     if (!isCurrent() || !matchesStoredSession(raw, expected)) return false;
     accessToken = storedAccessToken(raw);
     return true;
-  }, [`${key}-code-verifier`, ...related]);
+  }, [`${key}-code-verifier`, ...related], onCommit);
   return removed ? { accessToken } : null;
 }
 
