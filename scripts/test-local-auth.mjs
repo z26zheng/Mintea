@@ -135,6 +135,10 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
     './authSession': authSession,
     './authFlow': authFlow,
     './signInEmailChange': signInEmail,
+    './webAuthStartup': loadModule(compileLib('webAuthStartup.ts'), {
+      './authFlow': authFlow,
+      './signInEmailChange': signInEmail,
+    }, browser, env),
     './webSignInRecovery': loadModule(compileLib('webSignInRecovery.ts'), {}, browser, env),
     './assuranceState': assurance,
     './nativeAuth': nativeAuth,
