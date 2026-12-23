@@ -82,6 +82,7 @@ type TransferDraft = {
   destinationId: string | null;
   transactionAccount: { id: string | null; suggestedId: string | null };
   sourceCurrency?: string;
+  sourceChosen: boolean;
   amount: string;
   description: string;
   date: string;
