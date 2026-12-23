@@ -457,7 +457,7 @@ test('Access can sign out during a pending password reset without sending anothe
   ui.render({ access: true, topic: 'session' });
   assert.equal(ui.buttons.get('Sign out').disabled, false);
   ui.press('Sign out');
-  assert.match(ui.render({ access: true, topic: 'session' }), /All Mintea tabs in this browser will sign out and lose unsaved drafts and scenarios/);
+  assert.match(ui.render({ access: true, topic: 'session' }), /All Mintea tabs in this browser will sign out\. Unsaved drafts and scenarios will be lost\./);
   ui.press('Sign out');
   await ui.settled();
   assert.deepEqual(ui.events, ['taylor@example.test', 'exit', 'clear']);
@@ -589,8 +589,13 @@ test('the decision identifies the signed-in account once in Profile and Access a
           assert.ok(decision.includes(title), `${platform} ${width} ${action}`);
           assert.ok(decision.includes(address), `${platform} ${width} ${action}`);
           assert.equal(markup.split(address).length, 2);
+          if (action === 'Switch account') {
+            assert.match(decision, /You’ll sign out here, then sign in to another Mintea account\.\n/);
+          } else {
+            assert.doesNotMatch(decision, /another Mintea account/);
+          }
           assert.match(decision, /Other devices stay signed in\. Banks stay connected\./);
-          assert.match(decision, platform === 'web' ? /All Mintea tabs in this browser will sign out and lose unsaved drafts and scenarios/
+          assert.match(decision, platform === 'web' ? /All Mintea tabs in this browser will sign out\. Unsaved drafts and scenarios will be lost\./
             : hasDrafts ? /unsaved settings drafts and scenarios on this device/ : /Unsaved scenarios on this device will close/);
           for (const label of ['Cancel', action]) {
             assert.ok(ui.buttons.has(label));
@@ -621,7 +626,7 @@ test('switching accounts requires confirmation and cancels with Escape or loss o
   ui.render();
   ui.press('Switch account');
   assert.equal(ui.screen.topic, null);
-  assert.match(ui.render({ hasDrafts: true }), /Switch accounts\?.*unsaved drafts/s);
+  assert.match(ui.render({ hasDrafts: true }), /Switch accounts\?.*unsaved drafts/is);
   assert.deepEqual(ui.events, []);
   ui.screen.key({ key: 'Escape', isComposing: true });
   assert.match(ui.render(), /Switch accounts\?/);

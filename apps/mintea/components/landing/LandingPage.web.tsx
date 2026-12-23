@@ -5,6 +5,7 @@ import { formatFullDate, formatMoney, formatShortDate, resolveRange } from '@min
 
 import '../../landing.css';
 import { MinteaMark } from '../BrandMark';
+import { profileIdentityHref } from '../../lib/appDestinations';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
 import { Arrow, MoneyStories } from './MoneyStories.web';
@@ -263,9 +264,15 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
           <a href="#questions">FAQ</a>
         </nav>
         <div className="mt-account">
-          <LandingLink href={!configured ? '/help' : signedIn ? '/preview' : '/sign-in'} className="mt-plain">
-            {!configured ? 'Help' : signedIn ? 'Try demo' : 'Sign in'}
-          </LandingLink>
+          {signedIn ? (
+            <LandingLink href={profileIdentityHref} aria-label="Profile. Switch account or sign out." className="mt-plain">
+              Profile
+            </LandingLink>
+          ) : (
+            <LandingLink href={configured ? '/sign-in' : '/help'} className="mt-plain">
+              {configured ? 'Sign in' : 'Help'}
+            </LandingLink>
+          )}
           <LandingLink href={primary} className="mt-pill">{label}<Arrow /></LandingLink>
         </div>
       </header>

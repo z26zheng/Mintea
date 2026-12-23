@@ -158,12 +158,12 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
         ) : null}
       </Text>
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-        {switching ? 'Sign in with another account after signing out. ' : ''}
+        {switching ? 'You’ll sign out here, then sign in to another Mintea account.\n' : ''}
         {invitationSwitch ? 'Mintea will keep this invitation so you can review it after signing in. ' : ''}
         {invitationSwitch?.mayNeedRepaste ? 'If you use Google or follow an email link, paste it again after signing in. ' : ''}
-        Other devices stay signed in. Banks stay connected.
-        {Platform.OS === 'web' ? ' All Mintea tabs in this browser will sign out and lose unsaved drafts and scenarios.'
-          : hasDrafts ? ' You’ll lose unsaved settings drafts and scenarios on this device.' : ' Unsaved scenarios on this device will close.'}
+        {Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out. Unsaved drafts and scenarios will be lost.'
+          : hasDrafts ? 'You’ll lose unsaved settings drafts and scenarios on this device.' : 'Unsaved scenarios on this device will close.'}
+        {' Other devices stay signed in. Banks stay connected.'}
       </Text>
       {leave.isError ? <ErrorNotice message={Platform.OS === 'web'
         ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'

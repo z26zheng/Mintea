@@ -23,8 +23,8 @@ export default function AuthCallback() {
     return <FinishSignIn invite={authReturn.invite} reviewFamily={authReturn.reviewFamily} />;
   }
 
-  if (session) return <SignedInAccountHelp linkError={linkError} />;
   const isSignup = authReturn?.flow === 'signup';
+  if (session) return <SignedInAccountHelp signup={isSignup} linkError={linkError} />;
   const invite = authReturn?.invite ?? null;
   function goToSignIn() {
     clearLinkError();

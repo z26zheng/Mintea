@@ -23,12 +23,13 @@ export function dismissNativeAuthKeyboard() {
   if (Platform.OS !== 'web') Keyboard.dismiss();
 }
 
-export function AuthFrame({ title, headingNotice, description, glyph, nativeHome, children }: {
+export function AuthFrame({ title, headingNotice, description, glyph, nativeHome, compact = false, children }: {
   title: string;
   headingNotice?: string | null;
   description?: string | undefined;
   glyph?: Icon;
   nativeHome?: NativeAuthHome | undefined;
+  compact?: boolean;
   children?: ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
@@ -65,7 +66,7 @@ export function AuthFrame({ title, headingNotice, description, glyph, nativeHome
             keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
             contentContainerClassName="grow"
           >
-            <View className={`grow ${isDesktop ? 'px-10 py-7' : 'px-4 py-4 sm:px-6'}`}>
+            <View className={`grow ${isDesktop ? 'px-10 py-7' : `px-4 sm:px-6 ${compact ? 'py-3' : 'py-4'}`}`}>
               <View className="flex-row flex-wrap items-center justify-between gap-3">
                 <MinteaLockup compact />
                 {!isNative || nativeHome ? (
@@ -86,13 +87,13 @@ export function AuthFrame({ title, headingNotice, description, glyph, nativeHome
                   </Link>
                 ) : null}
               </View>
-              <View ref={form} className={`w-full max-w-[410px] grow self-center ${isShort ? 'pt-5 pb-4' : 'justify-center py-8'}`}>
+              <View ref={form} className={`w-full max-w-[410px] grow self-center ${compact ? 'pt-3 pb-4' : isShort ? 'pt-5 pb-4' : 'justify-center py-8'}`}>
                 <View className={`gap-3 ${isShort ? 'flex-row items-center' : ''}`}>
                   {glyph ? <AuthGlyph name={glyph} compact={isShort} /> : null}
                   <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1}
                     accessibilityLabel={Platform.OS === 'ios' && headingNotice ? `${title}. ${headingNotice}` : undefined}
                     className={`min-w-0 shrink font-semibold tracking-tight text-ink-950 dark:text-ink-50 ${
-                      isDesktop && !isShort ? 'text-5xl leading-[1.08]' : 'text-[32px] leading-[37px]'
+                      compact ? 'text-[28px] leading-8' : isDesktop && !isShort ? 'text-5xl leading-[1.08]' : 'text-[32px] leading-[37px]'
                     }`}>
                     {title}
                   </Text>
@@ -102,7 +103,7 @@ export function AuthFrame({ title, headingNotice, description, glyph, nativeHome
                     {description}
                   </Text>
                 ) : null}
-                <View className={isShort ? 'mt-4 gap-3' : 'mt-6 gap-4'}>{children}</View>
+                <View className={compact ? 'mt-3 gap-2.5' : isShort ? 'mt-4 gap-3' : 'mt-6 gap-4'}>{children}</View>
               </View>
             </View>
           </ScrollView>
@@ -315,11 +316,11 @@ export function AuthNotice({ children, error = false, readWithHeading = false }:
   );
 }
 
-export function AuthDivider() {
+export function AuthDivider({ label = 'or' }: { label?: string }) {
   return (
     <View className="flex-row items-center gap-3 px-1">
       <View className="h-px flex-1 bg-ink-200 dark:bg-ink-800" />
-      <Text className="text-sm text-ink-600 dark:text-ink-300">or</Text>
+      <Text className="min-w-0 shrink text-center text-sm text-ink-600 dark:text-ink-300">{label}</Text>
       <View className="h-px flex-1 bg-ink-200 dark:bg-ink-800" />
     </View>
   );

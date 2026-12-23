@@ -99,16 +99,17 @@ test('a stored recovery continuation belongs to the exact session as well as the
 });
 
 test('account switching only suggests Google when the form offers it', () => {
-  assert.deepEqual(signInStatusCopy('switch-account', true), {
+  assert.deepEqual(signInStatusCopy('switch-account', { googleAvailable: true, scope: 'browser' }), {
     googleLabel: 'Choose a Google account',
-    notice: 'You’re signed out of Mintea on this device.',
+    notice: 'You’re signed out of Mintea in this browser.',
     subtitle: 'Use a different Google account or enter another email.',
   });
-  const native = signInStatusCopy('switch-account', false);
+  const native = signInStatusCopy('switch-account', { googleAvailable: false, scope: 'device' });
   assert.equal(native.subtitle, 'Enter the email and password for the other account.');
-  assert.doesNotMatch(native.notice, /Google/);
-  assert.deepEqual(signInStatusCopy('signed-out', false), signInStatusCopy('signed-out', true));
-  assert.equal(signInStatusCopy(null, false), null);
+  assert.equal(native.notice, 'You’re signed out of Mintea on this device.');
+  assert.deepEqual(signInStatusCopy('signed-out', { googleAvailable: false, scope: 'browser' }),
+    signInStatusCopy('signed-out', { googleAvailable: true, scope: 'browser' }));
+  assert.equal(signInStatusCopy(null, { googleAvailable: false, scope: 'device' }), null);
 });
 
 test('sign out ends only the current device session', async () => {

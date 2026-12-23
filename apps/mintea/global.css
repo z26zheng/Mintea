@@ -95,18 +95,21 @@
   gap: 12px;
 }
 
-.mintea-recovery-actions button {
+.mintea-recovery-actions :is(button, a) {
+  display: inline-flex;
+  align-items: center;
   min-height: 44px;
   padding: 10px 18px;
   border: 1px solid currentColor;
   color: inherit;
   font: inherit;
   font-weight: 600;
+  text-decoration: none;
   border-radius: 16px;
   cursor: pointer;
 }
 
-.mintea-recovery-actions button:first-child {
+.mintea-recovery-actions :is(button, a):first-child {
   background: #007852;
   border-color: transparent;
   color: white;

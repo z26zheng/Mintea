@@ -1217,13 +1217,15 @@ const landingLink = loadRoute('components/landing/LandingLink.web.tsx', {
   'expo-router': { Link: ({ asChild, push, href, children }) => {
     assert.equal(asChild, true);
     assert.equal(push, true);
-    return createElement(children.type, { href, ...children.props, onPress: unexpected });
+    const path = typeof href === 'string' ? href : `${href.pathname.replace('/(tabs)', '')}?${new URLSearchParams(href.params)}`;
+    return createElement(children.type, { href: path, ...children.props, onPress: unexpected });
   } },
 });
 
 function loadLanding(overrides = {}, globals = {}) {
   return loadRoute('components/landing/LandingPage.web.tsx', {
     'expo-router': { useFocusEffect: empty },
+    '../../lib/appDestinations': appDestinations,
     '../../lib/modalRouteFocus': modalRouteFocus,
     './LandingLink.web': landingLink,
     '../../landing.css': {}, '../BrandMark': { MinteaMark: empty },
@@ -1261,6 +1263,18 @@ test('release previews show the entire welcome page without offering unavailable
   const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
   assert.match(signedIn, /href="\/dashboard"[^>]*>Open app/);
   assert.doesNotMatch(signedIn, /href="\/sign-in/);
+});
+
+test('the signed-in web welcome header links directly to Profile and keeps the demo in the page', () => {
+  const LandingPage = loadLanding();
+  const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
+  const header = signedIn.match(/<header[\s\S]*?<\/header>/)?.[0];
+  assert.match(header, /href="\/settings\?section=profile&amp;task=identity"[^>]*aria-label="Profile\. Switch account or sign out\."[^>]*>Profile<\/a>/);
+  assert.match(header, /href="\/dashboard"[^>]*>Open app/);
+  assert.match(signedIn, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
+  for (const props of [{}, { isAuthenticated: true, configured: false }]) {
+    assert.doesNotMatch(renderToStaticMarkup(createElement(LandingPage, props)), /task=identity/);
+  }
 });
 
 test('returning from the preview restores the exact homepage link once', () => {

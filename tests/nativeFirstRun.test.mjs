@@ -190,8 +190,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     return exports;
   }
   if (path.startsWith('app/(auth)/')) {
-    const { AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx');
-    Object.assign(module['../../components/auth/AuthFrame'], { AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard });
+    const { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx');
+    Object.assign(module['../../components/auth/AuthFrame'], { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard });
   }
   if (['app/(auth)/sign-in.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
     module['../../components/auth/RequestConfirmationLink'] = load('components/auth/RequestConfirmationLink.tsx', {
@@ -559,10 +559,10 @@ test('native Home returns to welcome after sign-in opened for a protected link',
   }
 });
 
-test('iOS reads the account-switch and local logout notice with the sign-in heading only', () => {
-  const notice = 'You’re signed out of Mintea on this device.';
+test('sign-in scopes local sign-out notices and iOS reads the notice with the heading', () => {
   for (const status of ['switch-account', 'signed-out']) {
     for (const platform of ['ios', 'android', 'web']) {
+      const notice = platform === 'web' ? 'You’re signed out of Mintea in this browser.' : 'You’re signed out of Mintea on this device.';
       const screen = view('app/(auth)/sign-in.tsx', { params: { status }, platform });
       const markup = screen.render();
       assert.equal(markup.split(notice).length - 1, 1);
@@ -574,6 +574,37 @@ test('iOS reads the account-switch and local logout notice with the sign-in head
       }
     }
   }
+});
+
+test('short switch screens compact the same visible sign-in form and keep recovery accessible', () => {
+  for (const fontScale of [1, 2]) {
+    const screen = view('app/(auth)/sign-in.tsx', {
+      params: { status: 'switch-account' }, platform: 'web', width: 320, height: 530, fontScale,
+    });
+    const markup = screen.render();
+    assert.ok(screen.classes.includes('mt-3 gap-2.5'));
+    assert.match(markup, /You’re signed out of Mintea in this browser\..*Choose a Google account.*or use email/s);
+    assert.doesNotMatch(markup, /Use a different Google account or enter another email\./);
+    assert.deepEqual([...screen.fields.keys()], ['Email address', 'Password']);
+    for (const label of ['Sign in', 'Forgot your password?', 'Resend confirmation', 'Create an account']) {
+      assert.equal(screen.actions.get(label)?.disabled, false, label);
+    }
+    assertAuthResources(screen);
+    screen.fields.get('Email address').onChangeText('another@example.test');
+    screen.render();
+    assert.equal(screen.fields.get('Email address').value, 'another@example.test');
+  }
+
+  const tall = view('app/(auth)/sign-in.tsx', { params: { status: 'switch-account' }, platform: 'web', width: 320, height: 844 });
+  assert.match(tall.render(), /Use a different Google account or enter another email\./);
+  assert.ok(!tall.classes.includes('mt-3 gap-2.5'));
+  const regular = view('app/(auth)/sign-in.tsx', { platform: 'web', width: 320, height: 530 });
+  assert.doesNotMatch(regular.render(), /or use email/);
+  assert.ok(!regular.classes.includes('mt-3 gap-2.5'));
+  const family = view('app/(auth)/sign-in.tsx', {
+    params: { resume: 'family-switch' }, platform: 'web', width: 320, height: 530,
+  });
+  assert.match(family.render(), /Use the email address your family invitation was sent to\..*paste the invitation again after signing in/s);
 });
 
 test('iOS clears a retained email and password when the sign-in route receives an account switch', () => {
@@ -1008,6 +1039,27 @@ test('a failed signed-out provider callback returns to sign-in without a signup 
   assertAuthResources(screen);
 });
 
+test('a failed callback with a different sign-in gives a fresh next step for the original flow', () => {
+  const auth = { session: { user: { id: 'current', email: 'private@example.test' } }, mfaStatus: 'ready',
+    signOut: () => assert.fail('No sign-out requested'), resendConfirmation: () => assert.fail('No email requested') };
+  for (const [path, flow, expected] of [
+    ['auth/callback', 'signup', /try signing in with that email\. If it still needs confirmation, choose “Resend confirmation”/],
+    ['auth/callback', 'oauth', /switch from Profile and start a new sign-in/],
+    ['reset-password', 'recovery', /switch from Profile and choose “Forgot your password\?”/],
+  ]) {
+    const screen = view(`app/(auth)/${path}.tsx`, { platform: 'web', auth: { ...auth,
+      authReturn: { flow, outcome: 'failed', invite: null }, linkError: authFlow.authReturnFailureMessage(flow),
+    } });
+    const help = screen.render();
+    assert.match(help, expected);
+    assert.doesNotMatch(help, /private@example|trying the link again|email (?:is|was) confirmed/i);
+    assert.equal(screen.fields.size, 0);
+    assert.deepEqual(screen.calls, []);
+    screen.actions.get('Open Profile to switch').onPress();
+    assert.deepEqual(screen.calls, [['replace', { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } }]]);
+  }
+});
+
 test('inactive links with a session offer a deliberate account choice instead of a misleading sign-in or email form', () => {
   for (const path of ['forgot-password', 'reset-password', 'auth/callback']) {
     const signup = path === 'auth/callback';
@@ -1061,6 +1113,51 @@ test('a signed-out recovery retains email entry, invitation context, public guid
   assertAuthResources(form);
   form.actions.get('Back to sign in').onPress();
   assert.deepEqual(form.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { resume: 'family' } }]]);
+});
+
+test('returning from password help keeps account switching and the provider picker', async () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const providerCalls = [];
+    const auth = {
+      providers: platform === 'ios' ? ['google', 'apple'] : ['google'],
+      cancelWebSignIn: empty,
+      resumeInvite: empty,
+      setPasswordResetDraft: empty,
+      signInWithProvider: async (...args) => { providerCalls.push(args); return false; },
+    };
+    const params = { status: 'switch-account' };
+    const form = view('app/(auth)/sign-in.tsx', { platform, params, auth });
+    form.render();
+    form.actions.get('Forgot your password?').onPress();
+    assert.deepEqual(form.calls, [['push', { pathname: '/(auth)/forgot-password', params }]]);
+    const request = view('app/(auth)/forgot-password.tsx', { platform, params: form.calls[0][1].params, auth });
+    request.render();
+    request.actions.get('Back to sign in').onPress();
+    assert.deepEqual(request.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params }]]);
+
+    const returned = view('app/(auth)/sign-in.tsx', { platform, params: request.calls[0][1].params, auth });
+    assert.match(returned.render(), /You’re signed out of Mintea/);
+    assert.ok(returned.actions.has('Choose a Google account'));
+    await returned.actions.get(platform === 'ios' ? 'Sign in with Apple' : 'Choose a Google account').onPress();
+    assert.deepEqual(providerCalls, [[platform === 'ios' ? 'apple' : 'google', null, true]]);
+  }
+});
+
+test('the password help detour retains a pending Family switch without including its pasted invitation', () => {
+  const invited = 'd'.repeat(64);
+  const resumed = [];
+  const auth = { familySwitch: { token: invited, pasted: true }, cancelWebSignIn: empty,
+    resumeInvite: (token) => resumed.push(token), setPasswordResetDraft: empty };
+  const form = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { resume: 'family-switch' }, auth });
+  form.render();
+  form.actions.get('Forgot your password?').onPress();
+  const params = { resume: 'family-switch', status: 'switch-account' };
+  assert.deepEqual(resumed, [null]);
+  assert.deepEqual(form.calls, [['push', { pathname: '/(auth)/forgot-password', params }]]);
+  const request = view('app/(auth)/forgot-password.tsx', { platform: 'web', params, auth });
+  request.render();
+  request.actions.get('Back to sign in').onPress();
+  assert.deepEqual(request.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params }]]);
 });
 
 test('native recovery and MFA still take priority over the sign-in form', () => {

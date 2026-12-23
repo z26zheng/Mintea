@@ -3,7 +3,7 @@ import { Platform, Text, TextInput, View } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { useAuth } from '../../lib/auth';
-import { validateAuthEmail } from '../../lib/authFlow';
+import { FAMILY_SWITCH_RESUME, familySwitchDestination, normalizeSignInStatus, validateAuthEmail } from '../../lib/authFlow';
 import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
 import { SignedInAccountHelp } from '../../components/auth/SignedInAccountHelp';
 import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
@@ -22,11 +22,13 @@ function ResetRequest() {
   const { requestPasswordReset, resumedInvite,
     passwordResetDraft, setPasswordResetDraft } = useAuth();
   const router = useRouter();
-  const { resume, setup } = useLocalSearchParams<{ resume?: string; setup?: string }>();
+  const { resume, setup, status: statusParam } = useLocalSearchParams<{ resume?: string; setup?: string; status?: string | string[] }>();
   // The hint changes copy only. This uses the usual reset flow and never
   // creates a second account or accepts a provider password.
   const fromGoogle = setup === 'google' && Platform.OS !== 'web';
-  const invite = resume === 'family' ? resumedInvite : null;
+  const reviewFamily = resume === FAMILY_SWITCH_RESUME;
+  const status = normalizeSignInStatus(statusParam);
+  const invite = reviewFamily || resume === 'family' ? resumedInvite : null;
   const input = useRef<TextInput>(null);
   const submitting = useRef(false);
   const [email, setEmail] = useState(passwordResetDraft);
@@ -48,9 +50,12 @@ function ResetRequest() {
   }, [passwordResetDraft, setPasswordResetDraft]));
 
   function backToSignIn() {
-    router.dismissTo({
+    router.dismissTo(reviewFamily ? familySwitchDestination('/(auth)/sign-in') : {
       pathname: '/(auth)/sign-in',
-      ...(invite ? { params: { resume: 'family' } } : {}),
+      ...(invite || status ? { params: {
+        ...(invite ? { resume: 'family' } : {}),
+        ...(status ? { status } : {}),
+      } } : {}),
     });
   }
 

@@ -7,18 +7,21 @@ import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks } from './AuthFram
 // An expired link may open while another account is signed in. Let the
 // reader choose a verified Settings destination without disclosing the
 // active address or initiating any operation for it.
-export function SignedInAccountHelp({ password = false, linkError }: {
+export function SignedInAccountHelp({ password = false, signup = false, linkError }: {
   password?: boolean;
+  signup?: boolean;
   linkError?: string | null;
 }) {
   const { clearLinkError } = useAuth();
   const router = useRouter();
+  const description = password
+    ? 'Manage this account’s password in Settings. For another account, switch from Profile and choose “Forgot your password?”'
+    : signup ? 'To use the account you signed up for, switch from Profile and try signing in with that email. If it still needs confirmation, choose “Resend confirmation” on the sign-in screen.'
+      : 'Continue with the current account, or switch from Profile and start a new sign-in.';
 
   return (
     <AuthFrame title="You’re already signed in" glyph={password ? 'key-outline' : 'person-outline'}
-      description={password
-        ? 'Manage this account’s password in Settings. For another account, switch from Profile and choose “Forgot your password?”'
-        : 'Continue with the current account, or open Profile to switch before trying the link again.'}>
+      description={description}>
       {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
       <AuthButton label={password ? 'Open password settings' : 'Continue to Mintea'}
         onPress={() => {

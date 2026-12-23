@@ -10,9 +10,10 @@ import test from 'node:test';
 import { createElement, Suspense } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
-import { workspacePages } from '../apps/mintea/lib/appDestinations.ts';
+import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 
+const { workspacePages } = appDestinations;
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const require = createRequire(import.meta.url);
 const metadataInjector = fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url));
@@ -195,7 +196,7 @@ test('static public pages use escaped build-time publisher details and a blank s
   }
 });
 
-function loadRecovery(canGoBack = false) {
+function loadRecovery(canGoBack = false, { pathname = '/sign-in', segments = ['(auth)', 'sign-in'], configured = true } = {}) {
   const events = [];
   const { outputText } = ts.transpileModule(read('apps/mintea/components/WebRouteRecovery.tsx'), {
     fileName: 'WebRouteRecovery.tsx',
@@ -208,14 +209,16 @@ function loadRecovery(canGoBack = false) {
   const listeners = new Map();
   const storage = new Map();
   const window = {
-    location: { pathname: '/sign-in', search: '', hash: '', reload() { events.push('reload'); } },
+    location: { pathname, search: '', hash: '', reload() { events.push('reload'); } },
     navigator: { onLine: true },
     localStorage: { getItem: (key) => storage.get(key) ?? null },
     addEventListener: (name, listener) => listeners.set(name, listener),
     removeEventListener: (name) => listeners.delete(name),
   };
   const resolve = (name) => name === 'react' ? { useEffect: (effect) => effect() }
-    : name === 'expo-router' ? { useRouter: () => ({ canGoBack: () => canGoBack, back: () => events.push('back') }) }
+    : name === 'expo-router' ? { useSegments: () => segments, useRouter: () => ({ canGoBack: () => canGoBack, back: () => events.push('back') }) }
+      : name === '../lib/appDestinations' ? appDestinations
+      : name === '../lib/supabase' ? { isSupabaseConfigured: configured }
       : name === '../lib/webSignInRecovery' ? webRecovery : require(name);
   new Function('require', 'exports', 'document', 'window', outputText)(resolve, ui, document, window);
   const render = (name) => ui.WebRouteRecovery({
@@ -253,13 +256,54 @@ test('a recoverable screen can retry in place and the existing calendar recovery
 });
 
 test('a standalone route chunk failure can return to the previous page without reloading', () => {
-  const { ui, events } = loadRecovery(true);
+  const { ui, events } = loadRecovery(true, { pathname: '/account/current', segments: ['account', '[id]'] });
   const wrap = ui.WebScreenError({ error: { name: 'ChunkLoadError' }, retry: () => events.push('retry') });
   const screen = wrap.type(wrap.props);
-  assert.match(renderToStaticMarkup(screen), /This page couldn’t load.*Go back.*Reload Mintea/);
+  const html = renderToStaticMarkup(screen);
+  assert.match(html, /This page couldn’t load.*Go back.*Reload Mintea/);
+  assert.doesNotMatch(html, /Open Profile/);
   const actions = screen.props.children.props.children.at(-1).props.children;
   actions.find((action) => action?.props.children === 'Go back').props.onClick();
   assert.deepEqual(events, ['removed', 'back']);
+});
+
+test('a protected screen failure without history offers a clean Profile destination', () => {
+  for (const [pathname, segments, name] of [
+    ['/transaction/private-record', ['transaction', '[id]'], 'ChunkLoadError'],
+    ['/budget', ['(tabs)', 'budget'], 'TypeError'],
+  ]) {
+    const { ui, events, window } = loadRecovery(false, { pathname, segments });
+    window.location.search = '?account=private-account';
+    window.location.hash = '#private-fragment';
+    const wrap = ui.WebScreenError({ error: { name }, retry: () => events.push('retry') });
+    const html = renderToStaticMarkup(wrap.type(wrap.props));
+    assert.match(html, /<a href="\/settings\?section=profile&amp;task=identity" referrerPolicy="no-referrer">Open Profile<\/a>/i);
+    assert.match(html, /Leaving this page or reloading can discard unsaved changes/);
+    assert.doesNotMatch(html, /private-|Go back/);
+    assert.deepEqual(events, ['removed']);
+  }
+});
+
+test('a root failure, failed Settings route, and interrupted account handoffs offer public routes', () => {
+  for (const [pathname, segments, boundary, configured, href, label] of [
+    ['/account/private-record', ['account', '[id]'], 'root', true, '/', 'Go to Mintea home'],
+    ['/settings', ['(tabs)', 'settings'], 'screen', true, '/', 'Go to Mintea home'],
+    ['/account/private-record', ['account', '[id]'], 'screen', false, '/', 'Go to Mintea home'],
+    ['/', [], 'root', true, '/help', 'Open Mintea Help'],
+    ['/auth/email-change/', ['(auth)', 'auth', 'email-change'], 'root', true, '/help', 'Open Mintea Help'],
+    ['/reset-password', ['(auth)', 'reset-password'], 'screen', true, '/help', 'Open Mintea Help'],
+    ['/family/accept', ['family', 'accept'], 'screen', true, '/help', 'Open Mintea Help'],
+  ]) {
+    const { ui, events, window } = loadRecovery(false, { pathname, segments, configured });
+    window.location.search = '?code=private-return';
+    window.location.hash = '#token=private-return';
+    const props = { error: { name: 'ChunkLoadError' }, retry: () => events.push('retry') };
+    const wrap = boundary === 'root' ? createElement(ui.WebRouteRecovery, props) : ui.WebScreenError(props);
+    const html = renderToStaticMarkup(wrap.type(wrap.props));
+    assert.match(html, new RegExp(`<a href="${href}" referrerPolicy="no-referrer">${label}</a>`, 'i'));
+    assert.doesNotMatch(html, /private-|Open Profile|Go back/);
+    assert.deepEqual(events, ['removed']);
+  }
 });
 
 test('only the expected sign-in chunk can reload once after a verified sign-out', () => {

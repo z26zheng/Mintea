@@ -37,28 +37,25 @@ export function normalizeSignInStatus(
 
 export function signInStatusCopy(
   status: SignInStatus | null,
-  googleAvailable: boolean,
-  appleAvailable = false,
+  { googleAvailable, appleAvailable, scope }: { googleAvailable: boolean; appleAvailable?: boolean; scope: 'browser' | 'device' },
 ): SignInStatusCopy | null {
+  if (!status) return null;
+  const notice = `You’re signed out of Mintea ${scope === 'browser' ? 'in this browser' : 'on this device'}.`;
   if (status === 'switch-account') {
     return {
       googleLabel: 'Choose a Google account',
-      notice: 'You’re signed out of Mintea on this device.',
+      notice,
       subtitle: appleAvailable ? 'Choose another Google or Apple account, or enter another email.' : googleAvailable
         ? 'Use a different Google account or enter another email.'
         : 'Enter the email and password for the other account.',
     };
   }
 
-  if (status === 'signed-out') {
-    return {
-      googleLabel: 'Continue with Google',
-      notice: 'You’re signed out of Mintea on this device.',
-      subtitle: 'Sign in whenever you’re ready.',
-    };
-  }
-
-  return null;
+  return {
+    googleLabel: 'Continue with Google',
+    notice,
+    subtitle: 'Sign in whenever you’re ready.',
+  };
 }
 
 /** Revoke the departing server session without changing local credentials. */

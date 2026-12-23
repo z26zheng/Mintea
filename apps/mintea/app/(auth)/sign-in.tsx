@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, Text, TextInput, View } from 'react-native';
+import { Platform, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { AuthActionError, useAuth } from '../../lib/auth';
@@ -37,6 +37,7 @@ export default function SignIn() {
     resumedInvite, resumeInvite, familySwitch, authTask, setPasswordResetDraft, cancelWebSignIn,
   } = useAuth();
   const router = useRouter();
+  const { width, height } = useWindowDimensions();
   const params = useLocalSearchParams<{
     mode?: string | string[];
     status?: string | string[];
@@ -61,7 +62,11 @@ export default function SignIn() {
   const externalInvite = pastedWebInvite ? null : invite;
   const iosStatus = Platform.OS === 'ios' && !isSignUp ? statusKey : null;
   const signedIn = Boolean(session);
-  const status = isSignUp ? null : signInStatusCopy(statusKey, providers.includes('google'), providers.includes('apple'));
+  const status = isSignUp ? null : signInStatusCopy(statusKey, {
+    googleAvailable: providers.includes('google'),
+    appleAvailable: providers.includes('apple'),
+    scope: Platform.OS === 'web' ? 'browser' : 'device',
+  });
   const emailInput = useRef<TextInput>(null);
   const passwordInput = useRef<TextInput>(null);
   const activeAction = useRef<{ kind: Action } | null>(null);
@@ -190,11 +195,13 @@ export default function SignIn() {
     clearPassword();
     resumeInvite(externalInvite);
     setPasswordResetDraft(passwordResetPrefill(email));
+    const resume = reviewFamily ? FAMILY_SWITCH_RESUME : externalInvite ? 'family' : null;
     router.push({
       pathname: '/(auth)/forgot-password',
-      ...(externalInvite || setup ? { params: {
-        ...(externalInvite ? { resume: 'family' } : {}),
+      ...(resume || setup || statusKey ? { params: {
+        ...(resume ? { resume } : {}),
         ...(setup ? { setup: 'google' } : {}),
+        ...(statusKey ? { status: statusKey } : {}),
       } } : {}),
     });
   }
@@ -340,6 +347,7 @@ export default function SignIn() {
   // Read the banner with that heading because iOS ignores live regions.
   const headingNotice = iosStatus && notice === status?.notice ? notice : null;
   const providersFirst = statusKey === 'switch-account' && !isSignUp;
+  const compactSwitch = providersFirst && width < 768 && height <= 640;
   const providerButtons = providers.length ? (
     <View className="gap-2">
       {providerError ? <AuthNotice error>{providerError}</AuthNotice> : null}
@@ -358,15 +366,16 @@ export default function SignIn() {
       title={isSignUp ? 'Create your account' : shortcut ? homeShortcutSignInTitle[shortcut.action] : 'Sign in to Mintea'}
       headingNotice={headingNotice}
       nativeHome={nativeHome}
+      compact={compactSwitch}
       description={invite || reviewFamily ? 'Use the email address your family invitation was sent to.'
-        : status?.subtitle ?? (isSignUp ? undefined : signInDestinationHint(authTask.peek()))}
+        : compactSwitch ? undefined : status?.subtitle ?? (isSignUp ? undefined : signInDestinationHint(authTask.peek()))}
     >
       {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
       {notice ? <AuthNotice readWithHeading={Boolean(headingNotice)}>{notice}</AuthNotice> : null}
       {pastedWebInvite ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
         If you use Google or follow an email link, paste the invitation again after signing in.
       </Text> : null}
-      {providersFirst && providerButtons ? <>{providerButtons}<AuthDivider /></> : null}
+      {providersFirst && providerButtons ? <>{providerButtons}<AuthDivider label={compactSwitch ? 'or use email' : 'or'} /></> : null}
       <Field
         ref={emailInput}
         label="Email address"
