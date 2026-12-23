@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { Platform, ScrollView, Text, View } from 'react-native';
 import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -57,6 +57,7 @@ function invitationToken(input: string) {
 }
 
 type PreviewRequest = { token: string; isCurrent: () => boolean };
+type JoinRequest = PreviewRequest & { review: FamilyInvitationReview; userId: string };
 
 function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   initialToken: string; switchReview: boolean; pastedHandoff: boolean;
@@ -75,18 +76,13 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   const reviewed = useRef<FamilyInvitationReview | null>(null);
   const pendingPreview = useRef<PreviewRequest | null>(null);
   const submitting = useRef(false);
-  const active = useRef(focused);
+  const active = useRef<object | null>(focused ? {} : null);
   const latestInputRevision = useRef(0);
   const latestSession = useRef(sessionScope);
   const validToken = invitationToken(token);
   const original = normalizeInviteToken(initialToken);
   const pasted = pastedHandoff || validToken !== original;
-  useLayoutEffect(() => {
-    active.current = focused;
-    latestSession.current = sessionScope;
-    return () => { active.current = false; };
-  }, [focused, sessionScope]);
-  const isActiveSession = () => active.current && latestSession.current === sessionScope;
+  const isActiveSession = () => active.current !== null && latestSession.current === sessionScope;
   const isCurrent = () => isActiveSession() && latestInputRevision.current === inputRevision;
 
   const preview = useMutation({
@@ -111,17 +107,40 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
     gcTime: 0,
     meta: { shareChanges: false },
   });
+  const resetPreview = preview.reset;
+  const retirePreview = useCallback(() => {
+    if (!pendingPreview.current) return;
+    pendingPreview.current = null;
+    resetPreview();
+  }, [resetPreview]);
+
+  useLayoutEffect(() => {
+    active.current = focused ? {} : null;
+    latestSession.current = sessionScope;
+    return () => {
+      active.current = null;
+      retirePreview();
+    };
+  }, [focused, retirePreview, sessionScope]);
+
   const accept = useMutation({
-    mutationFn: async () => {
-      if (!isCurrent() || !review || review.status !== 'ready' || !review.revision || !validToken || reviewed.current !== review) {
+    mutationFn: async (request: JoinRequest) => {
+      const requireCurrentReview = () => {
+        if (!request.isCurrent()) throw new Error('Review the invitation before joining.');
+      };
+      const { review: decision, token: invite, userId } = request;
+      if (decision.status !== 'ready' || !decision.revision) {
         throw new Error('Review the invitation before joining.');
       }
+      requireCurrentReview();
       const profile = await fetchProfile(client);
-      if (profile.id !== session?.user.id || profile.household_id !== review.source_household_id) {
+      requireCurrentReview();
+      if (profile.id !== userId || profile.household_id !== decision.source_household_id) {
         throw new Error('Your current family changed. Review the invitation again.');
       }
       const restorePlanning = await preparePlanningForFamilyJoin(queryClient, profile.id, profile.household_id);
-      await acceptReviewedFamilyInvitation(client, validToken, review.revision);
+      requireCurrentReview();
+      await acceptReviewedFamilyInvitation(client, invite, decision.revision);
       return restorePlanning;
     },
     onSuccess: (restorePlanning) => {
@@ -129,7 +148,8 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
       restorePlanning();
       router.replace('/(tabs)/dashboard');
     },
-    onError: (caught) => {
+    onError: (caught, request) => {
+      if (!request.isCurrent()) return;
       reviewed.current = null;
       setReview(null);
       setError(caught.message);
@@ -149,13 +169,19 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
     preview.mutate(request);
   }
 
+  function close() {
+    if (!isActiveSession() || submitting.current) return;
+    active.current = null;
+    retirePreview();
+    dismiss();
+  }
+
   async function switchAccount() {
     if (!validToken || submitting.current || !isCurrent()) throw new Error('Check your invitation and try again.');
     submitting.current = true;
     // A read may stall after the user confirms. Retire its callbacks before
     // starting the switch so its response can't affect a later review.
-    pendingPreview.current = null;
-    preview.reset();
+    retirePreview();
     reviewed.current = null;
     setReview(null);
     setError(null);
@@ -175,7 +201,8 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
       <ModalHeader
         title="Join a family"
         headingLevel={1}
-        onClose={() => { if (!submitting.current && !pendingPreview.current) dismiss(); }}
+        onClose={close}
+        closeDisabled={accept.isPending || leaving}
       />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="flex-grow justify-center p-4 sm:p-6">
         <View className="w-full max-w-lg self-center">
@@ -269,10 +296,14 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
                     {review.status === 'ready' ? (
                       <Button label={accept.isPending ? 'Joining…' : 'Join family'} loading={accept.isPending} disabled={busy}
                         onPress={() => {
-                          if (!isCurrent() || submitting.current || pendingPreview.current || reviewed.current !== review) return;
+                          if (!validToken || !isCurrent() || submitting.current || pendingPreview.current || reviewed.current !== review) return;
+                          const focus = active.current;
                           submitting.current = true;
                           setError(null);
-                          accept.mutate();
+                          accept.mutate({
+                            token: validToken, userId: session.user.id, review,
+                            isCurrent: () => isCurrent() && active.current === focus && reviewed.current === review,
+                          });
                         }} />
                     ) : null}
                   </>
