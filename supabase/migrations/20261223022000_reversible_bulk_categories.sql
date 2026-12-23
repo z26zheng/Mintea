@@ -106,7 +106,11 @@ begin
   -- Store confirmation with the current Undo. A later action replaces the
   -- entire receipt, including the request ID. Checking never writes again.
   undo_rows := jsonb_build_object('request_id', p_request_id, 'rows', undo_rows,
-    'unchanged', outcome->'unchanged', 'unsupported', outcome->'unsupported');
+    'unchanged', outcome->'unchanged', 'unsupported', outcome->'unsupported',
+    'account_visibility', (
+      select jsonb_object_agg(account.id, account.visibility)
+      from public.accounts account where account.id = any(undo_accounts)
+    ));
   insert into public.ledger_bulk_undos as receipt
     (editor_id, household_id, membership_token, account_ids, inverse_action, expected_hidden, tag_id, restore_rows)
   values (auth.uid(), scope.household_id, scope.membership_token, undo_accounts, 'categorize', p_expected_hidden, null, undo_rows)
@@ -136,6 +140,10 @@ begin
   if not receipt.account_ids <@ public.lock_ledger_bulk_accounts(scope.household_id, receipt.account_ids) then
     raise exception '%', unavailable using errcode = '40001';
   end if;
+  if receipt.restore_rows->'account_visibility' is distinct from (
+    select jsonb_object_agg(account.id, account.visibility)
+    from public.accounts account where account.id = any(receipt.account_ids)
+  ) then raise exception '%', unavailable using errcode = '40001'; end if;
   if exists (
     select 1 from jsonb_to_recordset(receipt.restore_rows->'rows') saved(category_id uuid, prior_choice jsonb)
     left join public.categories category on category.id = saved.category_id and category.household_id = scope.household_id
@@ -186,6 +194,10 @@ begin
   if not receipt.account_ids <@ public.lock_ledger_bulk_accounts(scope.household_id, receipt.account_ids) then
     raise exception '%', stale using errcode = '40001';
   end if;
+  if receipt.restore_rows->'account_visibility' is distinct from (
+    select jsonb_object_agg(account.id, account.visibility)
+    from public.accounts account where account.id = any(receipt.account_ids)
+  ) then raise exception '%', stale using errcode = '40001'; end if;
   if receipt.result is not null then return receipt.result; end if;
 
   receipt.restore_rows := receipt.restore_rows->'rows';
@@ -228,7 +240,10 @@ begin
   if jsonb_array_length(changed) <> requested then raise exception '%', stale using errcode = '40001'; end if;
 
   outcome := jsonb_build_object('changed', changed, 'stale', 0, 'unsupported', 0, 'unchanged', 0);
-  update public.ledger_bulk_undos set result = outcome, restore_rows = '[]'::jsonb where id = receipt.id;
+  -- Keep the visibility check available when replaying a completed Undo.
+  update public.ledger_bulk_undos undo
+  set result = outcome, restore_rows = jsonb_build_object('account_visibility', undo.restore_rows->'account_visibility')
+  where undo.id = receipt.id;
   return outcome;
 end;
 $$;
