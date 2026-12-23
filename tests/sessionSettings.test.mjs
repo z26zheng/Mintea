@@ -333,10 +333,17 @@ test('signing out other devices takes an explicit confirmation and explains the 
   ui.screen.failOtherSessions = false;
   ui.press('Confirm sign-out');
   await ui.settled();
-  assert.match(review(), /Other sign-ins can no longer renew/);
+  assert.match(review(), /Other devices will need to sign in again/);
   assert.equal(ui.buttons.has('Confirm sign-out'), false);
   assert.deepEqual(ui.events, ['other sessions', 'other sessions']);
   assert.equal(ui.authTask.isUser('reader'), true);
+
+  // Reopening the disclosure is a fresh review. A device may have signed in since.
+  ui.screen.disclosureControls.get('Sign out other devices').onToggle();
+  ui.render({ access: true, topic: 'password' });
+  assert.doesNotMatch(review(), /Other devices will need to sign in again/);
+  assert.equal(ui.buttons.has('Confirm sign-out'), true);
+  assert.deepEqual(ui.events, ['other sessions', 'other sessions']);
 });
 
 test('Access can sign out during a pending password reset without sending another email', async () => {

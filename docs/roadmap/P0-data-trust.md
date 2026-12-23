@@ -196,6 +196,18 @@ user” opens the controls for review. Each action asks for confirmation
 and warns about unsaved work. Switching signs out here and offers a fresh
 sign-in. Other signed-in devices and linked banks stay connected.
 
+On a trusted device, choose **Settings → Access → Sign out other devices**
+to stop other Mintea sign-ins from renewing. Review the account first.
+This sign-in and tabs sharing it stay active. Existing access on another
+device can last until its token expires. This cannot erase downloaded
+files or end a Google or Apple session. A fresh review is needed if this
+login changes or the result is uncertain.
+
+If a saved sign-in cannot be restored, the locked screen offers **Try again**
+and **Forget this sign-in**. Forget remains available during a stalled retry.
+It removes only the saved login on this device. A late reply must neither
+restore the forgotten account nor remove a replacement login.
+
 On a phone, **Search** is also on Overview. Access places the session
 controls first. Editing the display name in Profile accepts an empty value
 to remove the name. The form warns that some family views then show the

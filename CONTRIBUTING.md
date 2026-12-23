@@ -167,9 +167,11 @@ The script uses the real Supabase SDK and Mintea auth provider with an in-proces
 browser harness. It checks password sign-in, rejects a stale reader after an
 account switch, completes a signed-in PKCE password reset through the captured
 email, and changes the signed-in reader during a second password update. It
-verifies that only the initiating account’s password changed, that online
-sign-out invalidates the original refresh token and that offline sign-out
-clears the device. It creates fictional accounts in the
+checks that signing out other devices revokes a second login for the same
+account while retaining the requesting browser, its shared tab and an
+unrelated account. It verifies that only the initiating account’s password
+changed, that online sign-out invalidates the original refresh token and
+that offline sign-out clears the device. It creates fictional accounts in the
 disposable database and prints status messages. Credential files and captured
 messages belong outside version control.
 

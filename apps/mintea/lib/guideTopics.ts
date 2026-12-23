@@ -177,6 +177,16 @@ const help: readonly GuideTopic[] = [
     ], command: 'session',
   },
   {
+    id: 'other-sessions', group: 'Sign-in and access', title: 'Can I sign out other devices?',
+    aliases: 'remote signout logout everywhere shared computer stolen phone',
+    paragraphs: [
+      'From a device you trust, open Settings → Access → Sign out other devices. Review your email and choose Confirm sign-out. This browser or app and tabs sharing this login stay signed in.',
+      'Other sessions cannot renew. They may still work until their current access expires. This does not erase files saved on another device or sign you out of Google or Apple.',
+      'If someone else might know your password, change it as well. Use Password and sign-in for a Mintea password, or secure your account with the provider you use to sign in.',
+    ], command: 'other-sessions',
+  },
+
+  {
     id: 'invitation', group: 'Sign-in and access', title: 'Why can’t I join a Family?',
     aliases: 'invite partner household member invitation shared link merge',
     paragraphs: [

@@ -11,6 +11,7 @@ test('help finds common tasks, including privacy questions, using only published
     ['refund pending', 'totals'], ['savings rate', 'totals'], ['uncategorized inflows', 'totals'], ['Hidden ACCOUNT', 'restore'], ['cash shortfall', 'forecast'],
     ['CANCEL sub', 'subscriptions'], ['how do I track NET WÓRTH', 'worth'], ['csv upload', 'import'],
     ['log out', 'session'], ['switch user', 'session'], ['sign out', 'session'],
+    ['sign out other devices', 'other-sessions'], ['shared computer', 'other-sessions'], ['logout everywhere', 'other-sessions'],
     ['change sign-in email', 'sign-in-email'], ['update email address', 'sign-in-email'],
     ['lost authenticator', 'authenticator'], ['lost phone', 'authenticator'], ['leave family', 'leave-family'],
     ['find exact amount', 'find-amount'], ['record activity', 'manual'],
@@ -44,6 +45,7 @@ test('access and correction guides describe the limits of a local change', () =>
   assert.match(guideTopic('privacy', 'storage').paragraphs.join(' '), /current inbox and your proposed address/);
   assert.match(help('authenticator'), /Keep that session open.*Two-factor sign-in.*password reset cannot replace/);
   assert.equal(guideTopic('help', 'authenticator').command, undefined);
+  assert.match(help('other-sessions'), /Settings → Access → Sign out other devices.*tabs sharing this login stay signed in.*cannot renew.*current access expires.*does not erase files/);
   assert.match(help('invitation'), /Switch account.*paste the link again.*never joins.*sign-in email/);
   assert.match(help('leave-family'), /Signing out keeps your Family membership.*Separation review.*lose access/);
   assert.match(guideTopic('privacy', 'family').paragraphs.join(' '), /People shows your sign-in email.*does not hide your email/);

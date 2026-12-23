@@ -16,6 +16,8 @@ Use two unrelated fictional households and start one of them empty.
 | Task | Development build | Release check |
 |---|---|---|
 | Leave or switch accounts | Profile offers **Switch account** and **Sign out**. Open Profile from the sidebar or **More**. Find both actions in Search or **Settings → Access**. | Cancel with a draft open. Then switch and try Back, a second tab, a cold start and an outdated web page. No earlier household data should appear. |
+| Recover a saved sign-in | Retry the connection or choose **Forget this sign-in** from the locked screen. | Interrupt a refresh, retry and forget during the retry. Release the old response, reload and check a new household. |
+| Protect a lost device | On a trusted device, choose **Settings → Access → Sign out other devices**. Other sessions lose renewal and may retain access until expiry. | Verify that the other login cannot renew. This login, tabs sharing it and unrelated accounts should still work. |
 | Find a task | Open Search from Overview on a phone or the sidebar on a laptop. The sign-out result opens the controls for review. | Search for “logout” at 320 pixels. Check both confirmation choices and the return focus after Cancel. |
 | Customize Overview | Choose **Edit overview**. Hide a card or restore it under **Hidden cards**. The layout belongs to this account on this device. | Reopen the editor after saving, check the order, turn privacy on and switch users. |
 | Resume a task | Web sign-in can return to a blank account, transaction or import form, the requested budget month or the review queue. | Reload the same sign-in page, try a different tab, then cancel, switch accounts or use a reset link. No record identifiers or drafts should cross sessions. |

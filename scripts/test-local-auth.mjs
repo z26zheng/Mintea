@@ -431,14 +431,30 @@ async function run() {
     const allowed = await firstView.client.from('local_auth_reader').select('id');
     check(allowed.data?.[0]?.id === firstId, 'The scoped data request should use the current reader.');
 
+    // Another installation of this same account has its own refresh token.
+    // Retiring it must keep this browser, tabs sharing it and unrelated users.
+    const lostDevice = createDevice();
+    const lostLogin = await lostDevice.client.auth.signInWithPassword(first);
+    check(!lostLogin.error && lostLogin.data.session?.user.id === firstId, 'The other device should have its own sign-in.');
+    const current = firstView.session;
+    check(current && current.refresh_token !== lostLogin.data.session.refresh_token, 'The two device sessions must be independent.');
+    await firstView.signOutOtherSessions();
+    const revoked = await lostDevice.client.auth.refreshSession();
+    check(revoked.error && !revoked.data.session, 'Signing out other devices must retire the other device’s refresh token.');
+    const renewed = await primary.client.auth.refreshSession();
+    check(!renewed.error && renewed.data.session?.user.id === firstId, 'The initiating device must be able to renew.');
+    const active = await untilState(browser, (state) => state.queryViewer === firstId &&
+      state.session?.access_token === renewed.data.session.access_token, 'The initiating session should remain active after renewal.');
     const anotherTab = createDevice(primary.shared);
+    const shared = await anotherTab.client.auth.getSession();
+    check(shared.data.session?.refresh_token === renewed.data.session.refresh_token, 'A shared browser tab should retain the same sign-in.');
     const { error: switchError } = await anotherTab.client.auth.signInWithPassword(second);
     check(!switchError, 'The second tab should sign in as the other fixture user.');
     const before = readerRequests;
-    const previous = await firstView.client.from('local_auth_reader').select('id');
+    const previous = await active.client.from('local_auth_reader').select('id');
     check(previous.error && readerRequests === before, 'A stale data request should stop before reaching GoTrue.');
 
-    await firstView.signIn(first.email, first.password);
+    await active.signIn(first.email, first.password);
     const settings = await untilState(browser, (state) => state.queryViewer === firstId, 'The original reader should return after signing in.');
     let wrongEmailRejected = false;
     try { await settings.requestPasswordReset(second.email); } catch { wrongEmailRejected = true; }
@@ -482,7 +498,7 @@ async function run() {
     const otherSession = await independent.client.auth.refreshSession();
     check(!otherSession.error && otherSession.data.session?.user.id === secondId, 'The independent device should still refresh.');
     await verifyRecoverySwitch(independent, second, secondId, { email: first.email, password: replacementPassword }, firstId);
-    process.stdout.write('Passed local GoTrue password sign-in, session isolation, signed-in PKCE recovery, a concurrent account switch, online revocation and offline sign-out.\n');
+    process.stdout.write('Passed local GoTrue password sign-in, session isolation, signed-in PKCE recovery, a concurrent account switch, other-device sign-out, current session renewal, online revocation and offline sign-out.\n');
   } finally {
     browser.dispose();
     recovered?.dispose();

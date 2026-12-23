@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useMutation } from '@tanstack/react-query';
 
@@ -23,6 +23,11 @@ export function OtherSessionsSettings({ topic, onTopic, targetRef, disabled }: S
     onSettled: () => { submitting.current = false; },
   });
   const expanded = topic === topicKey;
+  // The disclosure can close through its heading or when another topic opens.
+  // A past confirmation says nothing about sessions created since then.
+  useEffect(() => {
+    if (!expanded) setReviewedScope(null);
+  }, [expanded]);
   const complete = reviewedScope === sessionScope && exit.isSuccess;
   const error = reviewedScope === sessionScope && exit.isError ? exit.error : null;
   const unavailable = disabled || !session || mfaStatus !== 'ready';
@@ -41,10 +46,10 @@ export function OtherSessionsSettings({ topic, onTopic, targetRef, disabled }: S
         {(close) => (
           <>
             {session?.user.email ? <Text selectable className={body}>{session.user.email}</Text> : null}
-            <Text className={body}>This sign-in and any tabs that share it stay active. Other devices may keep access until their current access expires.</Text>
+            <Text className={body}>This sign-in and any tabs that share it stay active. Other devices may still open Mintea until their current access expires.</Text>
             {error ? <ErrorNotice message={error instanceof AuthActionError ? error.message
               : 'Couldn’t confirm that other devices signed out. Try again.'} /> : null}
-            {complete ? <Text className={body} accessibilityLiveRegion="polite" aria-live="polite">Other sign-ins can no longer renew.</Text> : null}
+            {complete ? <Text className={body} accessibilityLiveRegion="polite" aria-live="polite">Other devices will need to sign in again.</Text> : null}
             <View className="flex-row flex-wrap justify-end gap-2">
               <Button label={complete ? 'Done' : 'Cancel'} variant="ghost" disabled={exit.isPending} onPress={() => {
                 if (submitting.current) return;
