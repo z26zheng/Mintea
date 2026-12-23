@@ -83,7 +83,9 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
     }
     const last = previous.current;
     previous.current = action;
-    if (!action && !last) return;
+    // Failed sign-out reveals the same decision after covering the workspace.
+    // React reconnects effects then. Leave focus on Retry instead of the title.
+    if (action === last) return;
     const target = action ? confirmation.current : last === 'switch-account' ? switchButton.current : signOutButton.current;
     if (!target) return;
     if (Platform.OS === 'web') target.focus();

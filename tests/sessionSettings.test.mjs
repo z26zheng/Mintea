@@ -58,6 +58,9 @@ function setup(platform = 'web') {
     },
     'react-native': {
       Platform: { OS: platform }, Text: (props) => {
+        if (platform === 'web' && props.accessibilityRole === 'header' && props['aria-level'] === 3 && props.ref) {
+          props.ref.current = { focus() { screen.confirmationFocused = true; } };
+        }
         if (props.nativeID) screen.messages.set(props.nativeID, renderToStaticMarkup(createElement(pass, null, props.children)));
         return props.children;
       },
@@ -784,6 +787,24 @@ test('Profile and Access share the same single-submit exit with safe retry and t
       assert.deepEqual(ui.events, ['exit', 'exit', 'clear']);
       assert.equal(ui.authTask.signInStatus(), status);
     }
+  }
+});
+
+test('showing the original decision after a failed exit does not take focus back from Retry', async () => {
+  for (const action of ['Sign out', 'Switch account']) {
+    const ui = setup();
+    ui.render();
+    ui.press(action);
+    ui.render();
+    ui.screen.offline = true;
+    ui.press(action);
+    await ui.settled();
+    ui.screen.confirmationFocused = false;
+    // A covered React Activity reconnects its effects on becoming visible.
+    ui.render();
+    ui.buttons.get(action).ref({});
+    assert.equal(ui.screen.resultFocus, 'retry');
+    assert.equal(ui.screen.confirmationFocused, false);
   }
 });
 
