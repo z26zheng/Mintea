@@ -105,6 +105,16 @@ test('shared actions allow a specific spoken name while retaining the short visi
   assert.equal(open.props.disabled, false);
 });
 
+test('the final action links its visible warning on web and passes the hint on native', () => {
+  for (const os of ['web', 'android', 'ios']) {
+    const { Button } = loadComponent('ui.tsx', { 'react-native': { ...reactNative, Platform: { OS: os } } });
+    const { props } = Button({ label: 'Sign out', describedBy: 'warning', accessibilityHint: 'Leaves this device.', onPress() {} });
+    assert.equal(props.accessibilityLabel, 'Sign out');
+    assert.equal(props['aria-describedby'], os === 'web' ? 'warning' : undefined);
+    if (os !== 'web') assert.equal(props.accessibilityHint, 'Leaves this device.');
+  }
+});
+
 test('a decorative activity icon and a fallback initial stay outside the accessible name', () => {
   const { ActivityGlyph } = loadComponent('ActivityGlyph.tsx');
   for (const category of ['Groceries', 'Unlisted']) {

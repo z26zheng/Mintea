@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, BackHandler, Platform, Pressable, Text, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -40,6 +40,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
   const signOutButton = useRef<View>(null);
   const switchButton = useRef<View>(null);
   const confirmation = useRef<Text>(null);
+  const warningId = useId();
   const decision = useRef<View>(null);
   const previous = useRef<SignInStatus | null>(null);
   const submitting = useRef(false);
@@ -153,6 +154,11 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
   }
 
   const question = switching ? 'Switch accounts?' : 'Sign out of Mintea?';
+  const draftWarning = hasDrafts ? 'You’ll lose unsaved settings drafts and scenarios on this device.'
+    : 'Unsaved scenarios on this device will close.';
+  const warning = Platform.OS === 'web'
+    ? { describedBy: warningId }
+    : { accessibilityHint: `Signs out on this device. ${draftWarning}` };
   const explanation = action ? (
     <>
       {reviewIdentity ? (
@@ -167,12 +173,13 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
           <Text className="text-sm font-semibold tracking-normal text-ink-800 dark:text-ink-100">{'\n'}{account}</Text>
         ) : null}
       </Text>
-      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+      <Text nativeID={Platform.OS === 'web' ? warningId : undefined}
+        className="text-sm leading-5 text-ink-600 dark:text-ink-300">
         {switching ? 'You’ll sign out here, then sign in to another Mintea account.\n' : ''}
         {invitationSwitch ? 'Mintea will keep this invitation so you can review it after signing in. ' : ''}
         {invitationSwitch?.mayNeedRepaste ? 'If you use Google or follow an email link, paste it again after signing in. ' : ''}
         {Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out. Unsaved drafts and scenarios will be lost.'
-          : hasDrafts ? 'You’ll lose unsaved settings drafts and scenarios on this device.' : 'Unsaved scenarios on this device will close.'}
+          : draftWarning}
         {' Other devices stay signed in. Banks stay connected.'}
       </Text>
       {leave.isError ? <ErrorNotice message={Platform.OS === 'web'
@@ -181,7 +188,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
     </>
   ) : null;
   const confirm = action ? (
-    <Button ref={leave.isError && focused && !disabled ? retryFocus.target('retry') : undefined}
+    <Button {...warning} ref={leave.isError && focused && !disabled ? retryFocus.target('retry') : undefined}
       label={switching ? 'Switch account' : 'Sign out'} className={`!px-3 android:border-transparent ${androidFocusBorder} ${minimumTarget}`}
       loading={leave.isPending} disabled={disabled && !leave.isPending}
       onPress={() => {

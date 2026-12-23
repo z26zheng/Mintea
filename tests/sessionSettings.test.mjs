@@ -29,7 +29,7 @@ function load(component, modules, path = '../apps/mintea/components/settings/' +
 function setup(platform = 'web') {
   const authTask = createAuthTask();
   authTask.setUser('reader');
-  const screen = { focused: true, busy: false, pendingKeys: [], disclosureControls: new Map(), width: 390, fontScale: 1,
+  const screen = { messages: new Map(), focused: true, busy: false, pendingKeys: [], disclosureControls: new Map(), width: 390, fontScale: 1,
     profile: { id: 'reader', display_name: 'Taylor', timezone: 'UTC' } };
   const session = { user: { id: 'reader', email: 'taylor@example.test', app_metadata: { provider: 'email' } } };
   const scope = {};
@@ -53,11 +53,14 @@ function setup(platform = 'web') {
   };
   const modules = {
     react: {
-      useState, useRef: (value) => useState({ current: value })[0],
+      useId: () => 'session-choice', useState, useRef: (value) => useState({ current: value })[0],
       useEffect: (setup) => setup(), useImperativeHandle: empty,
     },
     'react-native': {
-      Platform: { OS: platform }, Text: pass,
+      Platform: { OS: platform }, Text: (props) => {
+        if (props.nativeID) screen.messages.set(props.nativeID, renderToStaticMarkup(createElement(pass, null, props.children)));
+        return props.children;
+      },
       useWindowDimensions: () => ({ width: screen.width, height: screen.height ?? 812, fontScale: screen.fontScale }),
       BackHandler: { addEventListener: (_event, handler) => {
         screen.back = handler;
@@ -568,6 +571,35 @@ test('Profile and Access reveal the entire decision on layout, including when it
     ui.render({ access });
     assert.equal(ui.screen.layout, undefined);
     assert.deepEqual(ui.events, []);
+  }
+});
+
+test('the final switch and sign-out buttons describe the local consequences before activation', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const access of [false, true]) {
+      for (const action of ['Switch account', 'Sign out']) {
+        const ui = setup(platform);
+        ui.render({ access, hasDrafts: true });
+        const first = ui.buttons.get(action);
+        assert.equal(first.describedBy, undefined);
+        ui.press(action);
+        ui.render({ access, hasDrafts: true });
+        const confirm = ui.buttons.get(action);
+        assert.equal(ui.buttons.get('Cancel').describedBy, undefined);
+        if (platform === 'web') {
+          assert.ok(confirm.describedBy);
+          const message = ui.screen.messages.get(confirm.describedBy);
+          assert.match(message, /All Mintea tabs in this browser will sign out/);
+          assert.match(message, /Unsaved drafts and scenarios will be lost/);
+          assert.match(message, /Other devices stay signed in. Banks stay connected/);
+        } else {
+          assert.match(confirm.accessibilityHint, /this device/);
+          assert.match(confirm.accessibilityHint, /unsaved settings drafts/);
+          assert.doesNotMatch(confirm.accessibilityHint, /browser|@example/);
+        }
+        assert.deepEqual(ui.events, []);
+      }
+    }
   }
 });
 
