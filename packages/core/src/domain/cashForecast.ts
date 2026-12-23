@@ -151,6 +151,11 @@ function payrollKey(name: string) {
   return normalizeName(name).replace(/\b\d{4,}\b/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
+function hasNamedPayrollPayer(payer: string) {
+  const generic = /^(ach|check|cheque|credit|dep|deposit|direct|eft|electronic|income|payment|pay|paycheck|payroll|pmt|ppd|salary|transfer|unidentified|unknown|wages?)$/;
+  return payer.split(' ').some((word) => word.length > 1 && /\p{L}/u.test(word) && !generic.test(word));
+}
+
 export function isPaycheckCategory(name: string) {
   return /^(paychecks?|payroll|salary|wages)$/i.test(name.trim());
 }
@@ -275,15 +280,29 @@ export function forecastPaychecksWithEntry(inferred: readonly ForecastEvent[], e
 
 export function reviewMissedPaychecks(history: CashActivity[], today: string, visibleAccountIds: ReadonlySet<string>) {
   const visible = history.filter(({ accountId }) => visibleAccountIds.has(accountId));
-  return paycheckPatterns(visible, today).flatMap(({ pattern }) => {
+  const patterns = paycheckPatterns(visible, today);
+  const identifiedPaychecks = new Map(patterns.flatMap(({ pattern }) => {
+    const payer = payrollKey(pattern.label);
+    return hasNamedPayrollPayer(payer) ? pattern.evidence.map(({ id }) => [id, payer] as const) : [];
+  }));
+  return patterns.flatMap(({ pattern }) => {
     const date = pattern.advance(1);
     const lateBy = forecastDaysBetween(date, today);
     if (lateBy < 4 || lateBy > 10 || today >= pattern.advance(2)) return [];
     const newest = pattern.evidence.at(-1)!;
-    const mightBeDeposit = visible.some((row) => row.accountId === newest.accountId && row.currency === newest.currency &&
-      !row.expenseCredit && row.date >= shiftForecastDate(date, -2) && row.date <= today && row.amountCents > 0 &&
-      (payrollKey(row.payee) === payrollKey(newest.payee) || row.paycheck ||
-        Math.abs(row.amountCents - pattern.amountCents) <= Math.max(1, Math.round(pattern.amountCents * 0.1))));
+    const payer = payrollKey(newest.payee);
+    const hasNamedPayer = hasNamedPayrollPayer(payer);
+    const earliest = shiftForecastDate(date, -2);
+    const tolerance = Math.max(1, Math.round(pattern.amountCents * 0.1));
+    const mightBeDeposit = visible.some((row) => {
+      if (row.accountId !== newest.accountId || row.currency !== newest.currency || row.expenseCredit ||
+          row.date < earliest || row.date > today || !(row.amountCents > 0)) return false;
+      const depositPayer = payrollKey(row.payee);
+      // Ignore only a posted credit used as evidence of a distinct, named payroll stream.
+      if (hasNamedPayer && depositPayer !== payer && !row.pending && row.paycheck && row.income &&
+          identifiedPaychecks.get(row.id) === depositPayer) return false;
+      return depositPayer === payer || row.paycheck || Math.abs(row.amountCents - pattern.amountCents) <= tolerance;
+    });
     if (mightBeDeposit) return [];
     return [{
       id: `${newest.id}:${date}`,

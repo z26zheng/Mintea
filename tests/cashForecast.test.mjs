@@ -320,6 +320,49 @@ test('missed-paycheck review uses recent visible payroll evidence and preserves 
   assert.equal(reviewMissedPaychecks([...deposits, { ...delayed, accountId: 'private' }], '2027-02-05', visible).length, 1);
 });
 
+test('missed-paycheck review separates two established employers with overlapping paydays', () => {
+  const dates = ['2026-10-31', '2026-11-30', '2026-12-31'];
+  const due = '2027-01-31';
+  const acme = (date) => payroll(date, { id: `acme:${date}` });
+  const beacon = (date, fields = {}) => payroll(date, { id: `beacon:${date}`, payee: 'Beacon Payroll', ...fields });
+  const review = (history) => reviewMissedPaychecks(history, '2027-02-05', new Set(['cash']));
+  const names = (history) => review(history).map(({ name }) => name);
+
+  for (const amountCents of [100_001, 220_000]) {
+    const history = [...dates.map(acme), ...dates.map((date) => beacon(date, { amountCents }))];
+    const missing = review(history);
+    assert.deepEqual(missing.map(({ name, date }) => [name, date]), [['Acme Payroll', due], ['Beacon Payroll', due]]);
+    assert.equal(new Set(missing.flatMap(({ evidence }) => evidence.map(({ id }) => id))).size, 6);
+    const posted = beacon(due, { amountCents });
+    assert.deepEqual(names([...history, posted]), ['Acme Payroll']);
+    assert.deepEqual(names([...history, posted, { ...posted }]), ['Acme Payroll']);
+    assert.deepEqual(names([...history, { ...posted, pending: true }]), []);
+  }
+  const separateDates = ['2026-11-05', '2026-12-05', '2027-01-05', '2027-02-05'];
+  assert.deepEqual(names([...dates.map(acme), ...separateDates.map((date) => beacon(date))]), ['Acme Payroll']);
+});
+
+test('missed-paycheck review does not attribute generic or unverified deposits to another employer', () => {
+  const dates = ['2026-10-31', '2026-11-30', '2026-12-31'];
+  const history = dates.map((date) => payroll(date, { id: `acme:${date}` }));
+  const due = '2027-01-31';
+  const review = (rows) => reviewMissedPaychecks(rows, '2027-02-05', new Set(['cash']));
+  const unknown = payroll(due, { amountCents: 100_001, payee: '', paycheck: false, income: false });
+  for (const credit of [
+    unknown, { ...unknown, pending: true }, { ...unknown, payee: '99912345', paycheck: true, income: true },
+    { ...unknown, payee: 'New Employer', paycheck: true, income: true },
+  ]) assert.deepEqual(review([...history, credit]), []);
+  for (const credit of [
+    { ...unknown, amountCents: 150_000 }, { ...unknown, date: '2027-01-28' }, { ...unknown, date: '2027-02-06' },
+    { ...unknown, currency: 'CAD' }, { ...unknown, accountId: 'private' },
+  ]) assert.deepEqual(review([...history, credit]).map(({ date }) => date), [due]);
+
+  const generic = [...dates, due].map((date) => payroll(date, { id: `generic:${date}`, payee: 'ACH Direct Deposit 1234' }));
+  assert.deepEqual(review([...history, ...generic]), []);
+  const beacon = dates.map((date) => payroll(date, { id: `beacon:${date}`, payee: 'Beacon Payroll' }));
+  assert.deepEqual(review([...history, ...beacon, { ...unknown, payee: 'Beacon Payroll' }]), []);
+});
+
 const today = '2026-12-21';
 const end = '2027-03-20';
 const plan = {
