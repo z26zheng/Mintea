@@ -176,7 +176,8 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
   transferReceipts = () => [], savingsRevision = () => 2, contributionPlans = () => [], contributionPlanEntries = () => [],
   openLotJournals = () => [], openLotHoldings = () => [], investmentDisposals = () => [], irregularFundingChecks = () => [],
   ownedAccountType = 'depository', accountState = (row) => row, activitySearches = () => [], archivedBalances,
-  ledgerState = (rows) => rows, attributionState = (rows) => rows } = {}) {
+  ledgerState = (rows) => rows, attributionState = (rows) => rows, catalogState = (_name, rows) => rows,
+  deniedCatalogs = new Set() } = {}) {
   let profileReads = 0;
   const requests = [];
   const account = (id, visibility, owner_user_id, household_id = 'family') => ({
@@ -194,7 +195,7 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
       deleted_at: null, updated_at: date, amount_cents: -12n },
       ...portableMetadata ? [{ id: 'owned-entry', account_id: ownedId, household_id: 'family', deleted_at: null,
         is_hidden: false, updated_at: date, amount_cents: -25n, category_id: 'groceries', category_overridden: true, needs_review: true }] : []]),
-    categories: () => portableMetadata ? [{ id: 'groceries', group_id: 'everyday', household_id: 'family', name: 'Groceries' }] : [],
+    categories: () => catalogState('categories', portableMetadata ? [{ id: 'groceries', group_id: 'everyday', household_id: 'family', name: 'Groceries' }] : []),
     category_groups: () => portableMetadata ? [{ id: 'everyday', household_id: 'family', name: 'Everyday', type: 'expense' }] : [],
     family_transaction_attributions: () => attributionState([
       { account_id: sharedId, household_id: 'family', transaction_id: 'entry', member_user_id: 'SECRET-R', revision: 'SECRET' },
@@ -218,9 +219,10 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
       { id: 'other-goal', household_id: 'family', owner_user_id: 'partner', saved_cents: 999n, revision: 9 }],
     savings_contribution_plans: contributionPlans,
     savings_contribution_plan_entries: contributionPlanEntries,
-    tags: () => [{ id: 'vacation', household_id: 'family', name: 'Vacation' }, ...tagAssignments.map(({ tag_id }) => ({
+    merchants: () => catalogState('merchants', []),
+    tags: () => catalogState('tags', [{ id: 'vacation', household_id: 'family', name: 'Vacation' }, ...tagAssignments.map(({ tag_id }) => ({
       id: tag_id, household_id: 'family', name: 'Archived tag',
-    }))],
+    }))]),
     transaction_tags: () => tagAssignments.map((row) => ({ ...row, household_id: 'family' })),
     budget_tag_plans: () => [
       { id: 'plan-1', household_id: 'family', owner_user_id: 'reader', tag_id: 'vacation', month: '2026-12-01', cap_cents: 25_000n },
@@ -259,6 +261,7 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
   };
   function query(name, args) {
     const filters = [];
+    const inclusions = {};
     const order = [];
     let fields = null;
     let signal;
@@ -277,7 +280,7 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
       },
       eq: (column, value) => { filters.push((row) => row[column] === value); return source; },
       is: (column, value) => source.eq(column, value),
-      in: (column, values) => { filters.push((row) => values.includes(row[column])); return source; },
+      in: (column, values) => { inclusions[column] = values; filters.push((row) => values.includes(row[column])); return source; },
       gt: (column, value) => { filters.push((row) => row[column] > value); return source; },
       or: (filter) => {
         const keys = /^([\w]+)\.gt\.([\w-]+),and\(\1\.eq\.\2,([\w]+)\.gt\.([\w-]+)\)$/.exec(filter);
@@ -290,7 +293,8 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
       order: (column) => { order.push(column); return source; },
       then(resolve) {
         signal?.throwIfAborted?.();
-        requests.push({ name, args, fields });
+        requests.push({ name, args, fields, inclusions });
+        if (deniedCatalogs.has(name)) return Promise.resolve({ data: null, error: { code: '42501' } }).then(resolve);
         if (name === 'list_activity_saved_searches_v2') return Promise.resolve({ data: activitySearches(), error: null }).then(resolve);
         let rows = tables[name]?.() ?? [];
         if (args?.p_before_id) rows = rows.slice(rows.findIndex((entry) => entry.id === args.p_before_id) + 1);
@@ -314,6 +318,14 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
 }
 
 const options = () => ({ readerId: 'reader', localGoals: [], scenarios: [], signal: new AbortController().signal, onProgress: () => {} });
+
+function verifyReviewedLedger(fixture, { access, archive, savingsTransfers, openLots, activitySearches, ledgerRevisions }) {
+  return verifyArchiveBeforeSave(fixture, access, archive.data.account_sharing_history,
+    savingsTransfers, openLots, activitySearches, options().signal, {
+      ledger: { revisions: ledgerRevisions, transactions: archive.data.transactions,
+        attributions: archive.data.family_attributions, catalog: archive.data },
+    });
+}
 
 test('the archive loader pages through scoped data using explicit casts and reader-owned contribution cursors', async () => {
   const fixture = createStub();
@@ -864,13 +876,10 @@ test('saving an archive rejects edited shared transactions, missing rows and wit
     attributionState: (rows) => mode === 'withdrawn' ? [] : rows,
   });
   const prepared = await prepareArchive(fixture, options());
-  const { access, archive, savingsTransfers, openLots, activitySearches, ledgerRevisions } = prepared;
+  const { archive, ledgerRevisions } = prepared;
   assert.equal(ledgerRevisions[0].updated_at, date);
   assert.equal(archive.data.transactions[0].updated_at, undefined);
-  const check = () => verifyArchiveBeforeSave(fixture, access, archive.data.account_sharing_history,
-    savingsTransfers, openLots, activitySearches, options().signal, {
-      ledger: { revisions: ledgerRevisions, transactions: archive.data.transactions, attributions: archive.data.family_attributions },
-    });
+  const check = () => verifyReviewedLedger(fixture, prepared);
   await check();
   for (mode of ['edited', 'deleted', 'withdrawn']) {
     await assert.rejects(check(), /Transactions changed.*Prepare the archive again/);
@@ -885,14 +894,71 @@ test('saving an archive checks previously unattributed transactions across ID ba
   const attribution = (id) => ({ transaction_id: id, account_id: 'shared', household_id: 'family', member_user_id: 'partner' });
   let attributions = [attribution(entries[3].id), attribution(entries[64].id)];
   const fixture = createStub({ ledgerState: () => entries, attributionState: () => attributions });
-  const { access, archive, savingsTransfers, openLots, activitySearches, ledgerRevisions } = await prepareArchive(fixture, options());
-  const verify = () => verifyArchiveBeforeSave(fixture, access, archive.data.account_sharing_history,
-    savingsTransfers, openLots, activitySearches, options().signal, {
-      ledger: { revisions: ledgerRevisions, transactions: archive.data.transactions, attributions: archive.data.family_attributions },
-    });
+  const prepared = await prepareArchive(fixture, options());
+  const verify = () => verifyReviewedLedger(fixture, prepared);
   await verify();
   attributions = [...attributions, attribution('outside-this-archive')];
   await verify();
   attributions = [...attributions, attribution(entries[62].id)];
   await assert.rejects(verify(), /Transactions changed.*Prepare the archive again/);
+});
+
+test('saving an archive rejects renamed or deleted category, tag and merchant labels without a ledger revision', async () => {
+  let section;
+  let deleted = false;
+  const fixture = createStub({
+    portableMetadata: true,
+    tagAssignments: [{ transaction_id: 'owned-entry', tag_id: 'tea' }],
+    ledgerState: (rows) => rows.map((row) => row.id === 'owned-entry' ? { ...row, merchant_id: 'shop' } : row),
+    catalogState(name, defaults) {
+      const records = name === 'merchants' ? [{ id: 'shop', household_id: 'family', account_id: 'mine', name: 'Tea shop' }] : defaults;
+      if (name !== section) return records;
+      return deleted ? [] : records.map((row) => ({ ...row, name: 'Renamed ' + row.name }));
+    },
+  });
+  const prepared = await prepareArchive(fixture, options());
+  const entry = prepared.archive.data.transactions.find(({ id }) => id === 'owned-entry');
+  assert.deepEqual([entry.category_id, entry.merchant_id], ['groceries', 'shop']);
+  assert.deepEqual(prepared.archive.data.transaction_tags, [{ transaction_id: 'owned-entry', tag_id: 'tea' }]);
+  const verify = () => verifyReviewedLedger(fixture, prepared);
+  const changed = /Category, tag or merchant names changed.*Prepare the archive again/;
+  await verify();
+  for (section of ['categories', 'tags', 'merchants']) {
+    deleted = false;
+    await assert.rejects(verify(), changed);
+    deleted = true;
+    await assert.rejects(verify(), changed);
+  }
+  section = undefined;
+  await verify();
+});
+
+test('catalog verification checks only reviewed merchants and stops on lost catalog access or a moved merchant', async () => {
+  const deniedCatalogs = new Set();
+  let merchants = [
+    { id: 'shared-shop', household_id: 'family', account_id: 'shared', name: 'Shared shop' },
+    { id: 'owned-shop', household_id: 'family', account_id: 'mine', name: 'Tea shop' },
+    { id: 'private-shop', household_id: 'family', account_id: 'other-private', name: 'Partner store' },
+    { id: 'foreign-shop', household_id: 'another', account_id: 'mine', name: 'Unrelated store' },
+  ];
+  const fixture = createStub({ deniedCatalogs, catalogState: (name, defaults) => name === 'merchants' ? merchants : defaults });
+  const prepared = await prepareArchive(fixture, options());
+  assert.deepEqual(prepared.archive.data.merchants.map(({ id }) => id), ['owned-shop', 'shared-shop']);
+  const verify = () => verifyReviewedLedger(fixture, prepared);
+  const changed = /merchant names changed.*Prepare the archive again/;
+  merchants = merchants.map((row) => row.id === 'private-shop' || row.id === 'foreign-shop' ? { ...row, name: 'Changed elsewhere' } : row);
+  const checkedFrom = fixture.requests.length;
+  await verify();
+  const merchantReads = fixture.requests.slice(checkedFrom).filter(({ name }) => name === 'merchants');
+  assert.ok(merchantReads.length > 1, 'the small row cap exercises paging');
+  assert.deepEqual([...new Set(merchantReads.flatMap(({ inclusions }) => inclusions.id))], ['owned-shop', 'shared-shop']);
+
+  deniedCatalogs.add('merchants');
+  await assert.rejects(verify(), changed);
+  deniedCatalogs.clear();
+  const visible = merchants;
+  merchants = visible.filter(({ id }) => id !== 'shared-shop');
+  await assert.rejects(verify(), changed);
+  merchants = visible.map((row) => row.id === 'shared-shop' ? { ...row, account_id: 'other-private' } : row);
+  await assert.rejects(verify(), changed);
 });

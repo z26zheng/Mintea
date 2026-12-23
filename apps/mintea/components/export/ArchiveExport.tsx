@@ -166,7 +166,7 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
             irregularFunding: preview.irregularFunding,
             investmentDisposals: preview.investmentDisposals,
             ledger: { revisions: preview.ledgerRevisions, transactions: preview.archive.data.transactions,
-              attributions: preview.archive.data.family_attributions },
+              attributions: preview.archive.data.family_attributions, catalog: preview.archive.data },
           }));
       if (handedOff && isCurrent()) setNotice(Platform.OS === 'web' ? 'Archive download started.'
         : 'Share sheet closed. If you saved a copy, look for it at the destination you chose.');

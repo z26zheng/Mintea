@@ -379,6 +379,9 @@ function assertArchiveAccountDetails(reviewed: ArchiveAccess, ...checks: Archive
 }
 
 const ledgerChanged = 'Transactions changed or could not be verified. Prepare the archive again.';
+const catalogChanged = 'Category, tag or merchant names changed or could not be verified. Prepare the archive again.';
+const archiveCatalogSections = ['categories', 'tags', 'merchants'] as const;
+type ReviewedArchiveCatalog = Pick<ArchiveRows, typeof archiveCatalogSections[number]>;
 
 function archiveTransactionRevisions(rows: ArchiveRow[], access: ArchiveAccess): ExportTransactionRevision[] {
   return rows.map(({ id, account_id, updated_at, is_hidden }) => {
@@ -393,7 +396,39 @@ type ReviewedArchiveLedger = {
   revisions: ExportTransactionRevision[];
   transactions: ArchiveRow[];
   attributions: ReturnType<typeof projectArchiveAttributions>;
+  catalog: ReviewedArchiveCatalog;
 };
+
+async function verifyArchiveCatalog(client: MinteaClient, access: ArchiveAccess, catalog: ReviewedArchiveCatalog, signal: AbortSignal) {
+  const accountIds = archiveIds(access.accounts);
+  try {
+    await Promise.all(archiveCatalogSections.map(async (section) => {
+      const merchant = section === 'merchants';
+      const reviewed = new Map<string, ArchiveRow>();
+      for (const row of catalog[section]) {
+        if (typeof row.id !== 'string' || typeof row.name !== 'string' || reviewed.has(row.id) ||
+            (merchant && row.account_id !== null && (typeof row.account_id !== 'string' || !accountIds.has(row.account_id)))) {
+          throw new Error(catalogChanged);
+        }
+        reviewed.set(row.id, row);
+      }
+      const ids = [...reviewed.keys()];
+      const fields = merchant ? ['id', 'name', 'account_id'] : ['id', 'name'];
+      for (let offset = 0; offset < ids.length; offset += ID_BATCH) {
+        const batch = ids.slice(offset, offset + ID_BATCH);
+        const current = await paged(() => table(client, section, fields, signal)
+          .eq('household_id', access.householdId).in('id', batch), signal, () => {});
+        if (current.length !== batch.length || current.some((row) => {
+          const expected = typeof row.id === 'string' && batch.includes(row.id) ? reviewed.get(row.id) : undefined;
+          return !expected || row.name !== expected.name || (merchant && row.account_id !== expected.account_id);
+        })) throw new Error(catalogChanged);
+      }
+    }));
+  } catch {
+    checkExportActive(signal);
+    throw new Error(catalogChanged);
+  }
+}
 
 async function verifyArchiveLedger(client: MinteaClient, access: ArchiveAccess, ledger: ReviewedArchiveLedger, signal: AbortSignal) {
   await verifyExportTransactionRevisions(client, ledger.revisions, signal).catch(() => {
@@ -418,6 +453,8 @@ async function verifyArchiveLedger(client: MinteaClient, access: ArchiveAccess, 
   if (JSON.stringify(projectArchiveAttributions(ledger.transactions, current, access)) !== JSON.stringify(ledger.attributions)) {
     throw new Error(ledgerChanged);
   }
+  // Catalog labels can change independently of the transaction revision.
+  await verifyArchiveCatalog(client, access, ledger.catalog, signal);
 }
 
 export async function verifyArchiveBeforeSave(
