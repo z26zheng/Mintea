@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { AccessibilityInfo, Dimensions, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
+import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsMutating } from '@tanstack/react-query';
@@ -7,6 +7,7 @@ import { useIsMutating } from '@tanstack/react-query';
 import { moveWorkspaceResult, submittedSearchResult } from '../../lib/workspaceCommands';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
+import { useUnobscuredWindowHeight } from '../../lib/useUnobscuredWindowHeight';
 import { useAuth } from '../../lib/auth';
 import { guardWebBeforeUnload } from '../../lib/webSignInRecovery';
 import { Card, Divider, Screen, Title } from '../../components/ui';
@@ -31,33 +32,6 @@ export default function Settings() {
   return queryViewer ? <SettingsWorkspace key={queryViewer} /> : null;
 }
 
-// Android can shrink the app window for the keyboard. Keep the previous
-// layout while typing, but respect the actual split-screen or freeform window.
-function useSettingsHeight(height: number) {
-  const [unobscuredHeight, setUnobscuredHeight] = useState(height);
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    let frame: number | undefined;
-    function measure() {
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      // Keyboard and dimension events can arrive in the same layout pass.
-      frame = requestAnimationFrame(() => {
-        frame = undefined;
-        if (!Keyboard.isVisible()) setUnobscuredHeight(Dimensions.get('window').height);
-      });
-    }
-    const resize = Dimensions.addEventListener('change', measure);
-    const hide = Keyboard.addListener('keyboardDidHide', measure);
-    measure();
-    return () => {
-      resize.remove();
-      hide.remove();
-      if (frame !== undefined) cancelAnimationFrame(frame);
-    };
-  }, []);
-  return Platform.OS === 'android' ? unobscuredHeight : height;
-}
-
 function SettingsWorkspace() {
   const { section, task } = useLocalSearchParams<{ section?: string; task?: string }>();
   const focused = useIsFocused();
@@ -67,7 +41,7 @@ function SettingsWorkspace() {
   const remember = useRememberRouteModal();
   const { colors } = useTheme();
   const { width, height, fontScale } = useWindowDimensions();
-  const layoutHeight = useSettingsHeight(height) / fontScale;
+  const layoutHeight = useUnobscuredWindowHeight(width, height) / fontScale;
   const wide = width / fontScale >= 1060 && layoutHeight >= 510;
   const compact = !wide && layoutHeight < 510 && width / fontScale >= 520;
   const wrapSections = !wide && width / fontScale < 360;

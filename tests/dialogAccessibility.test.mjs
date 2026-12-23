@@ -601,7 +601,7 @@ test('authentication submissions preserve editable web focus and can dismiss the
     'react-native': { Platform, Keyboard: { dismiss() { dismissals++; } } },
     'expo-router': {}, '@expo/vector-icons/Ionicons': {}, 'react-native-safe-area-context': {}, 'react-native-svg': {},
     '../BrandMark': {}, '../ui': {}, '../../lib/theme': {}, '../../lib/formKeyboard': {},
-    '../../lib/authFlow': { authKeyboardSubmission },
+    '../../lib/authFlow': { authKeyboardSubmission }, '../../lib/useUnobscuredWindowHeight': {},
   });
   dismissNativeAuthKeyboard();
   assert.equal(dismissals, 0);

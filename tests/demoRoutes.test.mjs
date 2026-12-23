@@ -720,7 +720,7 @@ function savedSignInScreen(platform, initial) {
   const { AuthResourceLink } = loadRoute('components/auth/AuthFrame.tsx', {
     'expo-router': router, 'react-native': native, 'react-native-safe-area-context': {}, 'react-native-svg': {},
     '@expo/vector-icons/Ionicons': {}, '../BrandMark': {}, '../ui': {}, '../../lib/theme': {},
-    '../../lib/formKeyboard': formKeyboard, '../../lib/authFlow': authFlow,
+    '../../lib/formKeyboard': formKeyboard, '../../lib/authFlow': authFlow, '../../lib/useUnobscuredWindowHeight': {},
   });
   const { SavedSignInBoundary } = loadRoute('components/SavedSignInBoundary.tsx', {
     react: { useState, useRef: (current) => useState({ current })[0], useCallback },

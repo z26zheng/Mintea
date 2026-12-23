@@ -292,7 +292,9 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
     '../../components/settings/AccessSettings': { AccessSettings: (props) => { panels.access = props; return 'Account controls'; } },
     '../../components/settings/SettingsLinks': { SettingsRow: (props) => { results.set(props.label, props); return props.detail; } },
   };
-  const { default: Settings } = load('../apps/mintea/app/(tabs)/settings.tsx', (id) => modules[id] ?? require(id));
+  const resolve = (id) => modules[id] ?? require(id);
+  modules['../../lib/useUnobscuredWindowHeight'] = load('../apps/mintea/lib/useUnobscuredWindowHeight.ts', resolve);
+  const { default: Settings } = load('../apps/mintea/app/(tabs)/settings.tsx', resolve);
   const workspace = Settings();
   const render = () => {
     hook = 0;
@@ -468,9 +470,9 @@ test('a short Android window scrolls the Settings header, even on a tall display
     return { remove: () => listeners.delete(name) };
   };
   const slots = [];
+  const effects = [];
   let hook = 0;
   let keyboard = false;
-  let unmount;
   let nextFrame = 0;
   const frames = new Map();
   const flush = () => {
@@ -487,11 +489,18 @@ test('a short Android window scrolls the Settings header, even on a tall display
   const modules = {
     react: {
       Fragment, useId: () => 'results', useCallback: (fn) => fn, useRef: (current) => ({ current }),
-      useEffect: (effect, deps) => { if (!deps.length && !unmount) unmount = effect(); },
+      useEffect: (effect, deps) => {
+        const slot = hook++;
+        const previous = effects[slot];
+        if (!previous || deps.some((value, index) => !Object.is(value, previous.deps[index]))) {
+          previous?.cleanup?.();
+          effects[slot] = { deps, cleanup: effect() };
+        }
+      },
       useState: (value) => {
         const slot = hook++;
         if (!(slot in slots)) slots[slot] = value;
-        return [slots[slot], (next) => { slots[slot] = next; }];
+        return [slots[slot], (next) => { slots[slot] = typeof next === 'function' ? next(slots[slot]) : next; }];
       },
     },
     'react-native': native, 'react/jsx-runtime': require('react/jsx-runtime'),
@@ -506,10 +515,13 @@ test('a short Android window scrolls the Settings header, even on a tall display
     '../../components/settings/settingsDrafts': drafts,
     '../../components/settings/AccessSettings': { AccessSettings: () => 'Account controls' },
   };
-  const { default: Settings } = load('../apps/mintea/app/(tabs)/settings.tsx', (id) => modules[id] ?? {}, {
+  const layoutFrames = {
     request: (fn) => { frames.set(++nextFrame, fn); return nextFrame; },
     cancel: (id) => frames.delete(id),
-  });
+  };
+  const resolve = (id) => modules[id] ?? {};
+  modules['../../lib/useUnobscuredWindowHeight'] = load('../apps/mintea/lib/useUnobscuredWindowHeight.ts', resolve, layoutFrames);
+  const { default: Settings } = load('../apps/mintea/app/(tabs)/settings.tsx', resolve, layoutFrames);
   const render = () => { hook = 0; return renderToStaticMarkup(Settings()); };
   const scrolling = /<section>SettingsSearch settings.*Account controls<\/section>/;
   const fixed = /SettingsSearch settings.*<section>.*Account controls<\/section>/;
@@ -532,7 +544,7 @@ test('a short Android window scrolls the Settings header, even on a tall display
   flush();
   assert.match(render(), scrolling);
   listeners.get('change')();
-  unmount();
+  for (const effect of effects) effect?.cleanup?.();
   assert.equal(listeners.size, 0);
   assert.equal(frames.size, 0);
 });

@@ -27,26 +27,58 @@ class AuthActionError extends Error {}
 
 function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
   fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty,
-  shortcutInbox = homeShortcuts.createHomeShortcutInbox() } = {}) {
+  deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox() } = {}) {
   const actions = new Map();
   const fields = new Map();
   const calls = [];
   const links = [];
   const classes = [];
   const images = [];
-  const state = [];
+  const state = new Map();
   const effects = [];
-  const cleanups = [];
+  const cleanups = new Map();
   const focus = [];
   const accessibilityEvents = [];
   const headingLabels = [];
   const hiddenNotices = [];
   const animations = [];
   const scrolls = [];
+  const viewport = { width, height, fontScale };
+  const listeners = new Map();
+  const frames = new Map();
+  let frameId = 0;
+  let keyboardVisible = false;
+  function listen(event, listener) {
+    if (!listeners.has(event)) listeners.set(event, new Set());
+    const handlers = listeners.get(event);
+    handlers.add(listener);
+    return { remove: () => handlers.delete(listener) };
+  }
+  function requestFrame(callback) {
+    if (!deferFrames) return callback();
+    frames.set(++frameId, callback);
+    return frameId;
+  }
   let motionListener;
   const onRouteFocus = [];
   let routeBlur = [];
   let cursor = 0;
+  let hookOwner = 'route';
+  const hookSlot = () => `${hookOwner}:${cursor++}`;
+  function isolated(owner, component) {
+    return (props) => {
+      const previousOwner = hookOwner;
+      const previousCursor = cursor;
+      hookOwner = owner;
+      cursor = 0;
+      try {
+        return component(props);
+      } finally {
+        hookOwner = previousOwner;
+        cursor = previousCursor;
+      }
+    };
+  }
   const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityRole, accessibilityState }) => {
     actions.set(label ?? accessibilityLabel ?? children?.props?.children, { onPress, disabled, accessibilityRole, accessibilityState });
     return children ?? label;
@@ -57,27 +89,27 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     return null;
   };
   const trackEffect = (effect, deps) => {
-    const index = cursor++;
-    const previous = state[index];
+    const slot = hookSlot();
+    const previous = state.get(slot);
     if (!previous || deps.some((value, slot) => !Object.is(value, previous[slot]))) {
       effects.push(() => {
-        cleanups[index]?.();
-        cleanups[index] = effect();
+        cleanups.get(slot)?.();
+        cleanups.set(slot, effect());
       });
     }
-    state[index] = deps;
+    state.set(slot, deps);
   };
   const module = {
     react: {
       useState(initial) {
-        const slot = cursor++;
-        if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
-        return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
+        const slot = hookSlot();
+        if (!state.has(slot)) state.set(slot, typeof initial === 'function' ? initial() : initial);
+        return [state.get(slot), (next) => { state.set(slot, typeof next === 'function' ? next(state.get(slot)) : next); }];
       },
       useRef(initial) {
-        const slot = cursor++;
-        if (!(slot in state)) state[slot] = { current: initial };
-        return state[slot];
+        const slot = hookSlot();
+        if (!state.has(slot)) state.set(slot, { current: initial });
+        return state.get(slot);
       },
       useCallback: (callback) => callback, useMemo: (callback) => callback(),
       useEffect: trackEffect, useLayoutEffect: trackEffect, useId,
@@ -100,7 +132,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         setParams: (next) => { calls.push(['setParams', next]); params = { ...params, ...next }; } }),
     },
     'react-native': {
-      useWindowDimensions: () => ({ width, height, fontScale }), Platform: { OS: platform }, Image: (props) => { images.push(props); return null; },
+      useWindowDimensions: () => viewport, Platform: { OS: platform }, Image: (props) => { images.push(props); return null; },
+      Dimensions: { get: () => viewport, addEventListener: listen },
       Pressable: button, KeyboardAvoidingView: pass, ScrollView: ({ children, ref }) => {
         if (ref) ref.current = { scrollTo: (position) => scrolls.push(position) };
         return children;
@@ -143,7 +176,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         }),
       },
       Easing: { out: empty },
-      Keyboard: { dismiss: dismissKeyboard },
+      Keyboard: { dismiss: dismissKeyboard, isVisible: () => keyboardVisible, addListener: listen },
     },
     'react-native-safe-area-context': { SafeAreaView: pass, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0, ...insets }) },
     'react-native-svg': { __esModule: true, default: pass, Circle: empty, Defs: pass, LinearGradient: pass, Path: empty, Stop: empty },
@@ -184,14 +217,17 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     } });
     const exports = {};
     new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', 'HTMLElement', outputText)(
-      (name) => dependencies[name] ?? require(name), exports, (callback) => callback(), empty,
+      (name) => dependencies[name] ?? require(name), exports, requestFrame, (id) => frames.delete(id),
       { activeElement: null }, class {},
     );
     return exports;
   }
   if (path.startsWith('app/(auth)/')) {
+    module['../../lib/useUnobscuredWindowHeight'] = load('lib/useUnobscuredWindowHeight.ts');
     const { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx');
-    Object.assign(module['../../components/auth/AuthFrame'], { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard });
+    Object.assign(module['../../components/auth/AuthFrame'], {
+      AuthDivider, AuthFrame: isolated('auth frame', AuthFrame), AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard,
+    });
   }
   if (['app/(auth)/sign-in.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
     module['../../components/auth/RequestConfirmationLink'] = load('components/auth/RequestConfirmationLink.tsx', {
@@ -244,6 +280,21 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const exports = load(path);
   return {
     actions, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices,
+    listeners, frames,
+    resize(next) {
+      Object.assign(viewport, next);
+      for (const listener of listeners.get('change') ?? []) listener();
+    },
+    setKeyboardVisible(visible) {
+      keyboardVisible = visible;
+      if (!visible) for (const listener of listeners.get('keyboardDidHide') ?? []) listener();
+    },
+    flushFrames() {
+      const callbacks = [...frames.values()];
+      frames.clear();
+      for (const callback of callbacks) callback();
+    },
+    unmount() { for (const cleanup of cleanups.values()) cleanup?.(); },
     receiveLink(next) { params = next; this.render(); return this.render(); },
     focusCurrentRoute() { routeBlur = onRouteFocus.map((effect) => effect()); },
     blurCurrentRoute() { routeBlur.splice(0).forEach((cleanup) => cleanup?.()); },
@@ -582,6 +633,7 @@ test('short switch screens compact the same visible sign-in form and keep recove
       params: { status: 'switch-account' }, platform: 'web', width: 320, height: 530, fontScale,
     });
     const markup = screen.render();
+    assert.equal(screen.listeners.size, 0);
     assert.ok(screen.classes.includes('mt-3 gap-2.5'));
     assert.match(markup, /You’re signed out of Mintea in this browser\..*Choose a Google account.*or use email/s);
     assert.doesNotMatch(markup, /Use a different Google account or enter another email\./);
@@ -605,6 +657,79 @@ test('short switch screens compact the same visible sign-in form and keep recove
     params: { resume: 'family-switch' }, platform: 'web', width: 320, height: 530,
   });
   assert.match(family.render(), /Use the email address your family invitation was sent to\..*paste the invitation again after signing in/s);
+});
+
+test('Android switch keeps its layout when the keyboard opens and reacts to rotation and split-screen', () => {
+  const dismissals = [];
+  const screen = view('app/(auth)/sign-in.tsx', {
+    params: { status: 'switch-account' }, platform: 'android', deferFrames: true,
+    dismissKeyboard: () => dismissals.push('dismiss'),
+    auth: { resumeInvite: empty, setPasswordResetDraft: empty },
+  });
+  const fullLayout = 'w-full max-w-[410px] grow self-center justify-center py-8';
+  const shortLayout = 'w-full max-w-[410px] grow self-center pt-5 pb-4';
+  screen.render();
+  screen.flushFrames();
+  assert.equal(screen.listeners.get('change').size, 1);
+  screen.fields.get('Email address').onChangeText('another@example.test');
+
+  // Android may notify the resize before the keyboard shows.
+  screen.resize({ height: 490 });
+  assert.match(screen.render(), /Enter the email and password for the other account/);
+  screen.setKeyboardVisible(true);
+  screen.flushFrames();
+  assert.match(screen.render(), /Enter the email and password for the other account/);
+  assert.ok(screen.classes.includes(fullLayout));
+  assert.equal(screen.fields.get('Email address').value, 'another@example.test');
+
+  screen.resize({ width: 844, height: 220 });
+  screen.flushFrames();
+  screen.render();
+  assert.ok(screen.classes.includes(shortLayout));
+  assert.equal(screen.fields.get('Email address').value, 'another@example.test');
+  screen.resize({ width: 390, height: 490 });
+  screen.flushFrames();
+  screen.render();
+  assert.ok(screen.classes.includes('mt-3 gap-2.5'));
+  screen.setKeyboardVisible(false);
+  screen.resize({ height: 844 });
+  screen.flushFrames();
+  screen.render();
+  assert.ok(screen.classes.includes(fullLayout));
+
+  // An actual short window still gets the compact form, including with a
+  // hardware keyboard, which does not report the soft keyboard as visible.
+  screen.resize({ height: 530 });
+  screen.flushFrames();
+  assert.doesNotMatch(screen.render(), /Enter the email and password for the other account/);
+  assert.ok(screen.classes.includes('mt-3 gap-2.5'));
+  assert.equal(screen.fields.get('Email address').value, 'another@example.test');
+
+  screen.resize({ height: 300 });
+  screen.setKeyboardVisible(true);
+  screen.actions.get('Forgot your password?').onPress();
+  assert.deepEqual(dismissals, ['dismiss']);
+  assert.deepEqual(screen.calls, [['push', { pathname: '/(auth)/forgot-password', params: { status: 'switch-account' } }]]);
+  assert.equal(screen.frames.size, 1);
+  screen.unmount();
+  assert.equal(screen.frames.size, 0);
+  assert.equal(screen.listeners.get('change').size, 0);
+  assert.equal(screen.listeners.get('keyboardDidHide').size, 0);
+});
+
+test('Android password help keeps its heading and form spacing with the soft keyboard open', () => {
+  const screen = view('app/(auth)/forgot-password.tsx', {
+    platform: 'android', deferFrames: true, auth: { passwordResetDraft: '' },
+  });
+  screen.render();
+  screen.flushFrames();
+  screen.resize({ height: 450 });
+  screen.setKeyboardVisible(true);
+  screen.flushFrames();
+  screen.render();
+  assert.deepEqual(screen.headingLabels, ['Reset your password']);
+  assert.ok(screen.classes.includes('w-full max-w-[410px] grow self-center justify-center py-8'));
+  assert.equal(screen.actions.get('Back to sign in').disabled, false);
 });
 
 test('iOS clears a retained email and password when the sign-in route receives an account switch', () => {

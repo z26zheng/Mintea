@@ -13,6 +13,7 @@ import { MinteaLockup } from '../BrandMark';
 import { DecorativeIcon } from '../ui';
 import { useTheme } from '../../lib/theme';
 import { authKeyboardSubmission } from '../../lib/authFlow';
+import { useUnobscuredWindowHeight } from '../../lib/useUnobscuredWindowHeight';
 
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
 export type NativeAuthHome = { disabled: boolean; onPress?: (() => void) | undefined };
@@ -23,16 +24,19 @@ export function dismissNativeAuthKeyboard() {
   if (Platform.OS !== 'web') Keyboard.dismiss();
 }
 
-export function AuthFrame({ title, headingNotice, description, glyph, nativeHome, compact = false, children }: {
+export function AuthFrame({ title, headingNotice, description, glyph, nativeHome, compact = false, layoutHeight, children }: {
   title: string;
   headingNotice?: string | null;
   description?: string | undefined;
   glyph?: Icon;
   nativeHome?: NativeAuthHome | undefined;
   compact?: boolean;
+  layoutHeight?: number;
   children?: ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
+  const measuredHeight = useUnobscuredWindowHeight(width, height, layoutHeight === undefined);
+  const frameHeight = layoutHeight ?? measuredHeight;
   const heading = useRef<Text>(null);
   const form = useRef<View>(null);
   useFocusEffect(useCallback(() => {
@@ -46,8 +50,8 @@ export function AuthFrame({ title, headingNotice, description, glyph, nativeHome
     });
     return () => cancelAnimationFrame(frame);
   }, [title]));
-  const isDesktop = Platform.OS === 'web' && width >= 940 && height >= 570;
-  const isShort = height < 720;
+  const isDesktop = Platform.OS === 'web' && width >= 940 && frameHeight >= 570;
+  const isShort = frameHeight < 720;
   const isNative = Platform.OS !== 'web';
   const homeDisabled = isNative && nativeHome?.disabled === true;
 

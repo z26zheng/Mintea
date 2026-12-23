@@ -55,7 +55,7 @@ function screen(platform) {
       useRouter: () => ({ replace: (href) => fixture.replaced.push(href) }),
     },
     'react-native-safe-area-context': {}, 'react-native-svg': {}, '@expo/vector-icons/Ionicons': {}, '../BrandMark': {}, '../ui': {},
-    '../../lib/theme': {}, '../../lib/formKeyboard': {}, '../../lib/authFlow': flow,
+    '../../lib/theme': {}, '../../lib/formKeyboard': {}, '../../lib/authFlow': flow, '../../lib/useUnobscuredWindowHeight': {},
     '../../lib/auth': { useAuth: () => auth },
     '@mintea/core': {
       isAuthenticatorCode: (code) => /^\d{6}$/.test(code),

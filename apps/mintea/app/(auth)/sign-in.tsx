@@ -5,6 +5,7 @@ import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-
 import { AuthActionError, useAuth } from '../../lib/auth';
 import type { SocialProvider } from '../../lib/nativeAuth';
 import { homeShortcutInbox, homeShortcutSignInTitle } from '../../lib/homeShortcuts';
+import { useUnobscuredWindowHeight } from '../../lib/useUnobscuredWindowHeight';
 import { clearWebSignInRecovery } from '../../lib/webSignInRecovery';
 import {
   MIN_PASSWORD_LENGTH,
@@ -38,6 +39,7 @@ export default function SignIn() {
   } = useAuth();
   const router = useRouter();
   const { width, height } = useWindowDimensions();
+  const layoutHeight = useUnobscuredWindowHeight(width, height);
   const params = useLocalSearchParams<{
     mode?: string | string[];
     status?: string | string[];
@@ -314,7 +316,8 @@ export default function SignIn() {
 
   if (confirmation) {
     return (
-      <AuthFrame title={confirmation.sent ? 'Check your inbox' : 'Confirm your email'} glyph="mail-outline" nativeHome={nativeHome}>
+      <AuthFrame title={confirmation.sent ? 'Check your inbox' : 'Confirm your email'}
+        glyph="mail-outline" nativeHome={nativeHome} layoutHeight={layoutHeight}>
         <Text className="text-base leading-6 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
           {confirmation.sent ? 'Open the confirmation link for ' : 'Confirm the address '}
           <Text className="font-semibold text-ink-950 dark:text-ink-50">{confirmation.email}</Text>
@@ -347,7 +350,7 @@ export default function SignIn() {
   // Read the banner with that heading because iOS ignores live regions.
   const headingNotice = iosStatus && notice === status?.notice ? notice : null;
   const providersFirst = statusKey === 'switch-account' && !isSignUp;
-  const compactSwitch = providersFirst && width < 768 && height <= 640;
+  const compactSwitch = providersFirst && width < 768 && layoutHeight <= 640;
   const providerButtons = providers.length ? (
     <View className="gap-2">
       {providerError ? <AuthNotice error>{providerError}</AuthNotice> : null}
@@ -367,6 +370,7 @@ export default function SignIn() {
       headingNotice={headingNotice}
       nativeHome={nativeHome}
       compact={compactSwitch}
+      layoutHeight={layoutHeight}
       description={invite || reviewFamily ? 'Use the email address your family invitation was sent to.'
         : compactSwitch ? undefined : status?.subtitle ?? (isSignUp ? undefined : signInDestinationHint(authTask.peek()))}
     >
