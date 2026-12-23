@@ -28,7 +28,7 @@ export function PushNotificationSettings({ disabled }: { disabled: boolean }) {
             : on ? 'This device is registered, but notifications are blocked. Allow Mintea notifications in device settings or turn off reminders here.'
               : 'Allow Mintea notifications in device settings, then return and choose Turn on for this device.'}
         </Text> : null}
-        {unavailable ? (
+        {unavailable || push.retryPermission ? (
           <ErrorNotice message="Could not check notification access." onRetry={disabled || push.busy ? undefined : push.retryPermission} />
         ) : null}
         {push.openDeviceSettings ? (
