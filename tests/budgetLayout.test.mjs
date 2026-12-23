@@ -18,6 +18,7 @@ import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountA
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFunding.ts';
 import { decimalFormAmount } from '../apps/mintea/lib/formKeyboard.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { budgetFundingLabel } from '../apps/mintea/components/budget/budgetFundingLabel.ts';
 import { compareCompletedPayoffs } from '../apps/mintea/components/planning/debtComparison.ts';
@@ -881,9 +882,18 @@ test('native statement review never turns an invalid planned payment into a blan
   } });
   const { reviewCardStatement } = await import(statementModule).finally(() => loader.deregister());
   const writes = [];
-  const card = { id: 'card', household_id: 'home', currency: 'USD', type: 'credit', is_asset: false, name: 'Credit card' };
+  const card = { id: 'card', household_id: 'home', owner_user_id: 'viewer', currency: 'USD', type: 'credit', is_asset: false, name: 'Credit card' };
   const cash = { ...card, id: 'cash', type: 'depository', is_asset: true, name: 'Checking' };
-  const data = { profile: { id: 'viewer', household_id: 'home', timezone: 'America/Los_Angeles' }, accounts: [card, cash], plans: { plans: [] } };
+  const data = {
+    profile: { id: 'viewer', household_id: 'home', timezone: 'America/Los_Angeles' },
+    accounts: [card, { ...card, id: 'other-card' }, cash, { ...cash, id: 'other-cash' }],
+    plans: { plans: [] },
+  };
+  const labelModules = {
+    react: { useMemo: (read) => read() }, '@tanstack/react-query': { useQuery: () => ({}) },
+    '@mintea/core': { plaidItemsQuery: empty }, './accountDisambiguation': accountDisambiguation,
+    './auth': { useAuth: () => ({ queryViewer: 'viewer' }) },
+  };
   let profile = { isSuccess: false, isFetchedAfterMount: false };
   let instant = '2027-01-01T03:00:00Z';
   const scopedReads = [];
@@ -897,7 +907,7 @@ test('native statement review never turns an invalid planned payment into a blan
     '@tanstack/react-query': {
       useQueryClient: () => ({}), useQuery: ({ queryKey: [key], enabled }) => {
         if (key === 'plans') scopedReads.push(enabled);
-        return { data: data[key], isFetchedAfterMount: true, ...(key === 'profile' ? profile : {}) };
+        return { data: data[key], isSuccess: true, isFetchedAfterMount: true, ...(key === 'profile' ? profile : {}) };
       },
       useMutation: ({ mutationFn }) => ({ mutate: mutationFn, reset() {} }),
     },
@@ -908,13 +918,15 @@ test('native statement review never turns an invalid planned payment into a blan
       saveCardStatement: (_, id, input) => writes.push([id, input]),
     },
     '../../lib/auth': { useClient: () => ({}), useAuth: () => ({ session: { user: { id: 'viewer' } } }) },
+    '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/useAccountDisambiguation': loadView('useAccountDisambiguation.ts', '../apps/mintea/lib/', (name) => labelModules[name]),
     '../../lib/formKeyboard': frenchKeyboard,
     '../../lib/useDismiss': { useDismiss: () => empty },
     '../../lib/useReportingDate': { useReportingDate: (zone) => toIsoDateInTimeZone(new Date(instant), zone) },
     '../../components/BillDateInput': { BillDateInput: (props) => { view.fields.set(props.label, props); return null; } },
     '../../components/RequireAuth': { RequireAuth: pass },
     '../../components/ui': {
-      Screen: pass, Card: pass, ModalHeader: empty, DecorativeIcon: empty, ErrorNotice: empty, Loading: empty,
+      Screen: pass, Card: pass, ModalHeader: ({ subtitle }) => subtitle, DecorativeIcon: empty, ErrorNotice: empty, Loading: empty,
       Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
       Field: (props) => { view.fields.set(props.label, props); return null; },
       Money: ({ cents }) => formatMoney(cents),
@@ -924,7 +936,7 @@ test('native statement review never turns an invalid planned payment into a blan
   assert.equal(view.buttons.has('Plan a statement'), false);
   assert.equal(scopedReads.at(-1), false);
   profile = { isSuccess: true, isFetchedAfterMount: true };
-  view.render({});
+  assert.match(view.render({}), /Credit card · Account 1/);
   view.buttons.get('Plan a statement').onPress();
   view.render({});
   assert.equal(view.fields.get('Statement date').value, '2026-12-31');
@@ -941,7 +953,8 @@ test('native statement review never turns an invalid planned payment into a blan
   view.fields.get('Statement balance (USD)').onChangeText('250,00');
   view.fields.get('Minimum due (USD)').onChangeText('20,00');
   view.fields.get('Planned payment (USD)').onChangeText('1,234');
-  view.buttons.get('Checking').onPress();
+  assert.equal(view.buttons.has('Checking · Account 2'), true);
+  view.buttons.get('Checking · Account 1').onPress();
   view.render({});
   view.buttons.get('Review payment').onPress();
   assert.doesNotMatch(view.render({}), /Review planned payment/);
@@ -952,7 +965,9 @@ test('native statement review never turns an invalid planned payment into a blan
   view.fields.get('Planned payment (USD)').onChangeText('40,82');
   view.render({});
   view.buttons.get('Review payment').onPress();
-  assert.match(view.render({}), /Review planned payment.*\$40\.82/);
+  const review = view.render({});
+  assert.match(review, /Review planned payment.*\$40\.82/);
+  assert.match(review, /From Checking · Account 1 to Credit card · Account 1/);
   instant = '2027-01-02T09:00:00Z';
   view.render({});
   view.buttons.get('Save statement plan').onPress();

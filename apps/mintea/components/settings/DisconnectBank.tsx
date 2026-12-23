@@ -21,13 +21,14 @@ const options = [
 ] as const;
 
 export function DisconnectBank({
-  busy, submitting, onCancel, onConfirm, lastAccount, connectionLabel, headingLevel = 2,
+  busy, submitting, onCancel, onConfirm, lastAccount, lastAccountLabel, connectionLabel, headingLevel = 2,
 }: {
   busy: boolean;
   submitting: boolean;
   onCancel: () => void;
   onConfirm: (mode: PlaidDisconnectMode) => void;
   lastAccount?: boolean;
+  lastAccountLabel?: string;
   connectionLabel?: string;
   headingLevel?: 2 | 4;
 }) {
@@ -40,9 +41,9 @@ export function DisconnectBank({
         <Text accessibilityRole="header" aria-level={headingLevel} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">
           {connectionLabel ? `Disconnect ${connectionLabel}?` : 'Disconnect this bank?'}
         </Text>
-        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
           {lastAccount
-            ? 'This is the last account on this connection. Disconnecting stops bank updates.'
+            ? `${lastAccountLabel ?? 'This'} is the last account on this connection. Disconnecting stops bank updates.`
             : 'All accounts on this connection will stop syncing, including any hidden accounts.'}
           {' '}Your accounts at the bank stay open.
         </Text>

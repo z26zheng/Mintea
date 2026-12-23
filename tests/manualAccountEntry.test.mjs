@@ -590,7 +590,7 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
   ]);
 });
 
-function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
+function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = []) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
@@ -608,6 +608,16 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
   const virtual = (type, props) => ({ type, props });
   const noop = () => {};
   const hosts = new Proxy({}, { get: (_, name) => name });
+  const viewer = { session: { user: { id: 'viewer' } }, queryViewer: 'viewer' };
+  const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isFetchedAfterMount: true };
+  const roster = { isSuccess: true, isFetchedAfterMount: true };
+  const accountLabels = load('lib/useAccountDisambiguation.ts', {
+    react: { useMemo: (read) => read() },
+    '@tanstack/react-query': { useQuery: () => ({}) },
+    '@mintea/core': { plaidItemsQuery: noop },
+    './accountDisambiguation': accountDisambiguation,
+    './auth': { useAuth: () => viewer },
+  });
   const { default: Route } = load('app/account/[id].tsx', {
     react: {
       useState(initialValue) {
@@ -626,7 +636,8 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       useQueryClient: () => ({ invalidateQueries: noop }),
-      useQuery: () => ({ data: [account], refetch: async () => ({ data: [account] }) }),
+      useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile
+        : { ...roster, data: [account, ...siblings], refetch: async () => ({ data: [account, ...siblings] }) },
       useMutation(options) {
         const index = position++;
         return {
@@ -650,7 +661,8 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
       },
     },
     '@mintea/core': {
-      accountsWithInstitutionsQuery: noop, canReconcileManualAccount: () => false, canConfirmManualAccountBalance,
+      accountsWithInstitutionsQuery: () => ({ queryKey: ['accounts'] }), profileQuery: () => ({ queryKey: ['profile'] }),
+      canReconcileManualAccount: () => false, canConfirmManualAccountBalance,
       formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, manualActivityAccounts, reviewAccountEdits, reviewManualCardLimit,
       saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
       saveManualAccount: (_, basis, patch) => writes.push({ legacy: true, basis, patch }),
@@ -671,7 +683,9 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
     '../../components/family/FamilyVisibility': hosts,
     '../../components/useDraftExit': { useDraftExit: (options) => { exit = options; return { confirmReset: (reset) => reset() }; } },
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed: false }) },
-    '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'viewer' } } }), useClient: () => ({}) },
+    '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/useAccountDisambiguation': accountLabels,
+    '../../lib/auth': { useAuth: () => viewer, useClient: () => ({}) },
     '../../lib/useDismiss': { useDismiss: () => noop },
     '../../lib/routeModal': { useRouteModal: () => (href) => opened.push(href) },
     '../../lib/manualAccountEntry': { normalizeOpeningBalance },
@@ -694,7 +708,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
   }
   render();
   return {
-    render, writes, switchWrites, opened, get exit() { return exit; },
+    render, writes, switchWrites, opened, roster, profile, viewer, get exit() { return exit; },
     refreshAccount(patch) { account = { ...account, ...patch }; },
     finishSwitch(revision, latest) {
       const updated = { ...account, ...switchWrites.at(-1).patch, updated_at: revision };
@@ -708,6 +722,32 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
     },
   };
 }
+
+test('account detail and removal identify a duplicate without qualifying the editable name', () => {
+  const duplicate = { id: 'twin', household_id: 'home', owner_user_id: 'viewer', name: 'Card',
+    type: 'credit', currency: 'CAD', is_manual: true };
+  const editor = manualCardEditor('viewer', {}, 'ios', [duplicate]);
+  let find = editor.render();
+  assert.equal(find('AccountSummary').accountLabel, 'Card · Account 1');
+  assert.equal(find('Name').value, 'Card');
+  assert.equal(find('ModalHeader').action.disabled, true);
+  find('Remove account').onPress();
+  assert.equal(editor.render()('ManualRemovalDialog').accountLabel, 'Card · Account 1');
+
+  editor.roster.isFetching = true;
+  assert.equal(editor.render()('ManualRemovalDialog').accountLabel, 'Card');
+  editor.roster.isFetching = false;
+  editor.profile.data = { id: 'viewer', household_id: 'different-home' };
+  assert.equal(editor.render()('AccountSummary').accountLabel, 'Card');
+  editor.profile.data = { id: 'viewer', household_id: 'home' };
+  editor.viewer.queryViewer = 'different-viewer';
+  assert.equal(editor.render()('AccountSummary').accountLabel, 'Card');
+
+  const linked = { is_manual: false, plaid_item_id: 'bank' };
+  const connected = manualCardEditor('viewer', linked, 'ios', [{ ...duplicate, ...linked, plaid_item_id: 'other-bank' }]);
+  connected.render()('Disconnect bank').onPress();
+  assert.equal(connected.render()('DisconnectBank').lastAccountLabel, 'Card · Account 1');
+});
 
 test('account details open activity recording for the exact eligible account and protect account edits', () => {
   const editor = manualCardEditor('other-owner', { is_manual: false, plaid_item_id: 'bank' });

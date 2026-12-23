@@ -8,7 +8,9 @@ import { useTheme } from '../lib/theme';
 const lines = Array.from({ length: 12 }, (_, index) =>
   `M ${index * 9 + 5} 148 C 50 ${62 - index * 3} 171 ${154 - index * 8} 208 -26`);
 
-export function AccountSummary({ account, children }: { account: AccountWithInstitution; children: ReactNode }) {
+export function AccountSummary({ account, accountLabel, children }: {
+  account: AccountWithInstitution; accountLabel: string; children: ReactNode;
+}) {
   const { cents, isOwed } = accountDisplayBalance(account);
   const label = !account.is_asset && account.current_balance_cents > 0 ? 'Credit balance'
     : isOwed ? 'Currently owed' : account.type === 'depository' && account.current_balance_cents < 0
@@ -24,7 +26,7 @@ export function AccountSummary({ account, children }: { account: AccountWithInst
             {lines.map((d) => <Path key={d} d={d} fill="none" stroke="#76E6AF" strokeWidth={1.2} opacity={0.14} />)}
           </Svg>
         </View>
-        <Text className="text-sm font-medium text-mint-100 web:[overflow-wrap:anywhere] sm:text-base">{account.name}</Text>
+        <Text className="text-sm font-medium text-mint-100 web:[overflow-wrap:anywhere] sm:text-base">{accountLabel}</Text>
         <Text className={`my-1 max-w-full font-semibold tabular-nums tracking-tight text-white web:[overflow-wrap:anywhere] ${size}`}>{value}</Text>
         <Text className="text-xs leading-5 text-mint-100 web:[overflow-wrap:anywhere] sm:text-sm">
           {label} · {account.currency}{account.institution?.name ? ` · ${account.institution.name}` : ''}

@@ -12,8 +12,10 @@ import {
 import { DateInput } from '../../components/DateInput';
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, EmptyState, ErrorNotice, Field, Loading, ModalHeader, Screen } from '../../components/ui';
+import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
 import { normalizeOpeningBalance } from '../../lib/manualAccountEntry';
+import { useConfirmedAccountQualifiers, type AccountLabelQuery } from '../../lib/useAccountDisambiguation';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDraftExit } from '../../components/useDraftExit';
@@ -33,7 +35,9 @@ type Draft = { start: string; end: string; opening: string; ending: string };
 type ReviewRequest = { range: DateRange; balances: StatementBalances };
 type ReviewResult = { request: ReviewRequest; rows: StatementLedgerRow[] } | { request: ReviewRequest; error: string };
 
-function StatementReview({ account, viewerId }: { account: AccountRow; viewerId: string }) {
+function StatementReview({ account, accounts, viewerId }: {
+  account: AccountRow; accounts: AccountLabelQuery<readonly AccountRow[]>; viewerId: string;
+}) {
   const { client } = useAuth();
   const focused = useIsFocused();
   const dismiss = useDismiss('/(tabs)/accounts');
@@ -57,6 +61,7 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
   const [shown, setShown] = useState(PAGE_SIZE);
   const { currency } = account;
   const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
+  const accountQualifiers = useConfirmedAccountQualifiers(accounts, profile, viewerId);
   const timezone = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPaused &&
     profile.data.id === viewerId && profile.data.household_id === account.household_id ? profile.data.timezone : undefined;
   const observedDay = useReportingDate(timezone ?? 'UTC');
@@ -160,7 +165,7 @@ function StatementReview({ account, viewerId }: { account: AccountRow; viewerId:
 
   return (
     <>
-      <ModalHeader title="Statement reconciliation" subtitle={account.name} onClose={exit.close} />
+      <ModalHeader title="Statement reconciliation" subtitle={accountChoiceLabel(account, accountQualifiers)} onClose={exit.close} />
       {exit.confirmation}
       <ScrollView ref={scroll} contentContainerClassName="gap-4 p-4 pb-16 sm:p-6" keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
@@ -340,7 +345,7 @@ function StatementReconciliation() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { client, session } = useAuth();
   const dismiss = useDismiss('/(tabs)/accounts');
-  const accounts = useQuery(accountsQuery(client));
+  const accounts = useQuery({ ...accountsQuery(client), refetchOnMount: 'always' });
   const account = accounts.data?.find((row) => row.id === id);
   const viewerId = session?.user.id;
   const eligible = account && viewerId && canReconcileManualAccount(account, viewerId);
@@ -349,7 +354,7 @@ function StatementReconciliation() {
       {!eligible || accounts.isError ? <ModalHeader title="Statement reconciliation" onClose={dismiss} /> : null}
       {accounts.isPending ? <Loading label="Loading account" />
         : accounts.isError ? <ErrorNotice message="Could not load this account." onRetry={() => void accounts.refetch()} />
-          : eligible ? <StatementReview key={`${viewerId}:${account.id}:${account.currency}`} account={account} viewerId={viewerId} />
+          : eligible ? <StatementReview key={`${viewerId}:${account.id}:${account.currency}`} account={account} accounts={accounts} viewerId={viewerId} />
             : <EmptyState icon="wallet-outline" title="Account unavailable"
               message="Open an owned manual depository account to reconcile its statement." />}
     </Screen>

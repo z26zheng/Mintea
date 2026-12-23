@@ -36,6 +36,7 @@ import { BillDateInput } from '../../components/BillDateInput';
 import { CsvNumberFormat } from '../../components/CsvNumberFormat';
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, EmptyState, ErrorNotice, Field, Loading, ModalHeader, Screen } from '../../components/ui';
+import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { focusReturnedControl, type FocusTargets } from '../../lib/modalRouteFocus';
@@ -43,6 +44,7 @@ import { canPickCsvFiles, pickCsvFile, type PickedCsvFile } from '../../lib/pick
 import { useDraftExit } from '../../components/useDraftExit';
 import { useInlineFocus } from '../../lib/useInlineFocus';
 import { normalizeOpeningBalance } from '../../lib/manualAccountEntry';
+import { useConfirmedAccountQualifiers, type AccountLabelQuery } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 
@@ -71,7 +73,8 @@ function AccountHistoryScreen() {
     <Screen maxWidth="5xl">
       {account && session ? (
         <AccountHistory key={JSON.stringify([session.user.id, account.household_id, account.id, account.owner_user_id, account.currency, account.is_asset])}
-          account={account} viewerId={session.user.id} startAdd={add === '1'} accountError={accountError} retryAccount={retryAccount} />
+          account={account} accountList={accountList} viewerId={session.user.id} startAdd={add === '1'}
+          accountError={accountError} retryAccount={retryAccount} />
       ) : (
         <>
           <ModalHeader title="Balance history" headingLevel={1} onClose={dismiss} />
@@ -84,8 +87,9 @@ function AccountHistoryScreen() {
   );
 }
 
-function AccountHistory({ account, viewerId, startAdd, accountError, retryAccount }: {
-  account: AccountRow; viewerId: string; startAdd: boolean; accountError: string | null; retryAccount: () => void;
+function AccountHistory({ account, accountList, viewerId, startAdd, accountError, retryAccount }: {
+  account: AccountRow; accountList: AccountLabelQuery<readonly AccountRow[]>; viewerId: string; startAdd: boolean;
+  accountError: string | null; retryAccount: () => void;
 }) {
   const { client } = useAuth();
   const focused = useIsFocused();
@@ -109,6 +113,7 @@ function AccountHistory({ account, viewerId, startAdd, accountError, retryAccoun
   const snapshotsHeading = useRef<Text>(null);
   const history = useQuery(accountBalanceHistoryQuery(client, viewerId, account));
   const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
+  const accountQualifiers = useConfirmedAccountQualifiers(accountList, profile, viewerId);
   const timezone = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPaused &&
     profile.data.id === viewerId && profile.data.household_id === account.household_id ? profile.data.timezone : undefined;
   const householdDay = useReportingDate(timezone ?? 'UTC');
@@ -301,7 +306,7 @@ function AccountHistory({ account, viewerId, startAdd, accountError, retryAccoun
 
   const header = (
     <>
-      <ModalHeader title="Balance history" headingLevel={1} subtitle={accountError ? undefined : account.name}
+      <ModalHeader title="Balance history" headingLevel={1} subtitle={accountError ? undefined : accountChoiceLabel(account, accountQualifiers)}
         onClose={exit.close} closeDisabled={busy} />
       {exit.confirmation}
     </>

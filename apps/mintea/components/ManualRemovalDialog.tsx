@@ -9,8 +9,9 @@ import { Button, ErrorNotice, Loading } from './ui';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
 /** The preview is a fixed decision. A background refresh must not silently replace it. */
-export function ManualRemovalDialog({ account, busy, failure, onRemove, onCancel, onExport, onOpenReceipts, onReload }: {
+export function ManualRemovalDialog({ account, accountLabel, busy, failure, onRemove, onCancel, onExport, onOpenReceipts, onReload }: {
   account: AccountRow;
+  accountLabel: string;
   busy: boolean;
   failure: Error | null;
   onRemove: (review: ManualAccountRemovalReview) => void;
@@ -68,7 +69,7 @@ export function ManualRemovalDialog({ account, busy, failure, onRemove, onCancel
 
   return (
     <LedgerActionDialog title="Remove account?" onClose={() => { if (!busy) onCancel(); }}>
-      <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{account.name}</Text>
+      <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{accountLabel}</Text>
       <Text className={detail}>
         This account and its history will disappear from lists, reports and future exports{account.visibility === 'family' ? ' for everyone in your Family' : ''}.
       </Text>

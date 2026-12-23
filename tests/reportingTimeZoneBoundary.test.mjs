@@ -7,6 +7,7 @@ import ts from 'typescript';
 import { ReportingTimeZoneError, reportingTimestampFormatter, tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { addBillDays } from '../packages/core/src/domain/recurring.ts';
 import { parseManualAccountAmount } from '../packages/core/src/domain/manualAccounts.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 
 function load(file, modules, globals = {}) {
   const source = readFileSync(new URL(`../apps/mintea/${file}`, import.meta.url), 'utf8');
@@ -137,11 +138,12 @@ test('optional timestamps preserve the household date or show that it is unavail
   assert.match(reportingTimestampFormatter('America/Los_Angeles')(instant), /Dec 31, 2025/);
 });
 
-function calendarScreen(file, { withHoldings = false } = {}) {
+function calendarScreen(file, { withHoldings = false, withDuplicate = false } = {}) {
   const virtual = (type, props) => ({ type, props });
   const host = new Proxy({}, { get: (_, name) => name });
   const instant = new Date('2027-01-01T03:00:00Z');
   const account = { id: 'test', household_id: 'home', owner_user_id: 'viewer', type: 'depository', is_manual: true, is_asset: true, currency: 'USD', name: 'Cash' };
+  const accountList = { data: withDuplicate ? [account, { ...account, id: 'twin' }] : [account], isSuccess: true, isFetchedAfterMount: true };
   const position = { id: 'position', account_id: account.id, currency: 'USD', name: 'Fictional fund' };
   const session = { user: { id: 'viewer' } };
   const profile = { data: { id: 'viewer', household_id: 'home', timezone: 'America/Los_Angeles' }, isSuccess: true, isFetchedAfterMount: false };
@@ -183,8 +185,9 @@ function calendarScreen(file, { withHoldings = false } = {}) {
       useQuery: ({ queryKey, enabled }) => {
         reads.push({ queryKey, enabled });
         if (queryKey[0] === 'profile') return profile;
+        if (queryKey[0] === 'accounts') return { ...accountList, refetch: () => Promise.resolve() };
         return {
-          data: queryKey[0] === 'accounts' ? [account] : queryKey[0] === 'holdings' && withHoldings ? [position] : [],
+          data: queryKey[0] === 'holdings' && withHoldings ? [position] : [],
           isSuccess: true, refetch: () => Promise.resolve(),
         };
       },
@@ -200,6 +203,12 @@ function calendarScreen(file, { withHoldings = false } = {}) {
     '../../components/family/NewAccountAudience': { useNewAccountAudience: () => ({}) },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: empty }) }, '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/manualAccountEntry': { normalizeOpeningBalance: (value) => value },
+    '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/useAccountDisambiguation': load('lib/useAccountDisambiguation.ts', {
+      react: { useMemo: (read) => read() }, '@tanstack/react-query': { useQuery: () => ({}) },
+      '@mintea/core': { plaidItemsQuery: empty }, './accountDisambiguation': accountDisambiguation,
+      './auth': { useAuth: () => ({ queryViewer: 'viewer' }) },
+    }),
   };
   const { default: Screen } = load(file, new Proxy(modules, { get: (object, key) => object[key] ?? host }));
   function render() {
@@ -219,8 +228,20 @@ function calendarScreen(file, { withHoldings = false } = {}) {
       typeof label === 'function' ? label(type, props) :
         (props.label ?? props.children?.props?.children ?? props.children ?? type) === label)?.props;
   }
-  return { profile, reads, calls, render, focus: () => focus(), setMotionAllowed(value) { motionAllowed = value; } };
+  return { accountList, profile, reads, calls, render, focus: () => focus(), setMotionAllowed(value) { motionAllowed = value; } };
 }
+
+test('balance history and reconciliation identify the selected duplicate after checking the household roster', () => {
+  for (const [file, title] of [['history', 'Balance history'], ['reconcile', 'Statement reconciliation']]) {
+    const screen = calendarScreen(`app/account/${file}.tsx`, { withDuplicate: true });
+    const subtitle = () => screen.render()((type, props) => type === 'ModalHeader' && props.title === title).subtitle;
+    assert.equal(subtitle(), 'Cash');
+    screen.profile.isFetchedAfterMount = true;
+    assert.equal(subtitle(), 'Cash · Account 1');
+    screen.accountList.isPlaceholderData = true;
+    assert.equal(subtitle(), 'Cash');
+  }
+});
 
 test('account date fields wait for this household rather than exposing the UTC day at New Year', () => {
   const history = calendarScreen('app/account/history.tsx');

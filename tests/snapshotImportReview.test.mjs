@@ -234,6 +234,8 @@ function historyView(saved, { startAdd = false, platform = 'android' } = {}) {
     },
     '../../lib/useReportingDate': { useReportingDate: () => today },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '../../lib/accountDisambiguation': { accountChoiceLabel: ({ name }) => name },
+    '../../lib/useAccountDisambiguation': { useConfirmedAccountQualifiers: () => new Map() },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => ({ text: csv, name: 'history.csv' }) },
     '../../components/useDraftExit': { useDraftExit: ({ dismiss }) => ({ close: dismiss }) },

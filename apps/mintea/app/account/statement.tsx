@@ -9,9 +9,11 @@ import {
   type AccountRow, type CardStatementInput, type CardStatementPlan, type BillOccurrenceRow,
 } from '@mintea/core';
 
+import { accountChoiceLabel, type AccountQualifiers } from '../../lib/accountDisambiguation';
 import { useClient, useAuth } from '../../lib/auth';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useDismiss } from '../../lib/useDismiss';
+import { useConfirmedAccountQualifiers } from '../../lib/useAccountDisambiguation';
 import { useTheme } from '../../lib/theme';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { BillDateInput } from '../../components/BillDateInput';
@@ -22,9 +24,10 @@ const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-400';
 const label = 'text-sm font-semibold text-ink-900 dark:text-ink-100';
 type StatementEditor = { plan?: CardStatementPlan; override?: BillOccurrenceRow };
 
-function StatementForm({ card, funding, today, existing, cancel, refresh, saved }: {
+function StatementForm({ card, funding, accountQualifiers, today, existing, cancel, refresh, saved }: {
   card: AccountRow;
   funding: AccountRow[];
+  accountQualifiers: AccountQualifiers;
   today: string;
   existing: StatementEditor;
   cancel: () => void;
@@ -136,7 +139,7 @@ function StatementForm({ card, funding, today, existing, cancel, refresh, saved 
           <View className="gap-2 rounded-xl bg-mint-50 p-4 dark:bg-mint-950/60">
             <Text className={label}>Planned for {formatFullDate(review.dueDate)}</Text>
             <Money cents={review.plannedCents ?? review.statementCents} currency={currency} size="lg" />
-            <Text className={detail}>From {reviewedAccount.name} to {card.name}</Text>
+            <Text className={detail}>From {accountChoiceLabel(reviewedAccount, accountQualifiers)} to {accountChoiceLabel(card, accountQualifiers)}</Text>
           </View>
           <View className="gap-1">
             <Text className={detail}>Statement closed {formatFullDate(review.statementDate)}</Text>
@@ -198,13 +201,14 @@ function StatementForm({ card, funding, today, existing, cancel, refresh, saved 
             <Text className={label}>Payment account</Text>
             {funding.map((account, index) => {
               const checked = account.id === fundingId;
-              return <Pressable key={account.id} ref={index === 0 ? firstAccount : undefined} accessibilityRole="radio" accessibilityLabel={account.name} accessibilityState={{ checked }} aria-checked={checked}
+              const accountLabel = accountChoiceLabel(account, accountQualifiers);
+              return <Pressable key={account.id} ref={index === 0 ? firstAccount : undefined} accessibilityRole="radio" accessibilityLabel={accountLabel} accessibilityState={{ checked }} aria-checked={checked}
                 onPress={() => formField('fundingId', setFundingId)(account.id)}
                 className={`min-h-12 flex-row items-center gap-3 rounded-xl border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${checked
                   ? 'border-mint-500 bg-mint-50 dark:bg-mint-950/60'
                   : 'border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900'}`}>
                 <DecorativeIcon name={checked ? 'radio-button-on' : 'radio-button-off'} size={20} color={checked ? colors.accent : colors.textMuted} />
-                <Text className="min-w-0 flex-1 text-sm font-medium text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]">{account.name}</Text>
+                <Text className="min-w-0 flex-1 text-sm font-medium text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]">{accountLabel}</Text>
               </Pressable>;
             })}
             {!funding.length ? <Text className={detail}>Add an available {currency} cash account to plan this payment.</Text> : null}
@@ -232,6 +236,7 @@ function AccountStatements() {
     ...accountsQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: 60_000,
   });
   const userId = session?.user.id ?? '';
+  const accountQualifiers = useConfirmedAccountQualifiers(accounts, profile, userId);
   const calendar = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPaused && profile.data.id === userId
     ? profile.data : undefined;
   const householdId = calendar?.household_id ?? '';
@@ -309,7 +314,7 @@ function AccountStatements() {
 
   return (
     <Screen maxWidth="3xl">
-      <ModalHeader title="Card statements" subtitle={checked && !unavailable ? card?.name : undefined} onClose={close} />
+      <ModalHeader title="Card statements" subtitle={checked && !unavailable && card ? accountChoiceLabel(card, accountQualifiers) : undefined} onClose={close} />
       <ScrollView contentContainerClassName="gap-4 p-4 pb-16" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
         {unavailable ? (
           <ErrorNotice message="Could not verify this card or its statements." onRetry={() => {
@@ -322,7 +327,7 @@ function AccountStatements() {
           : editor?.plan && !statements.some(({ id }) => id === editor.plan?.id) ? (
             <ErrorNotice message="The statement or its payment account is unavailable." onRetry={() => { void refreshStatements(); }} />
           ) : editor ? (
-            <StatementForm key={editor.plan?.id ?? 'new'} card={card} funding={funding} existing={editor} today={today}
+            <StatementForm key={editor.plan?.id ?? 'new'} card={card} funding={funding} accountQualifiers={accountQualifiers} existing={editor} today={today}
               cancel={leaveEditor} refresh={refreshStatements} saved={(statementId) => { leaveEditor(); setRecentlySaved(statementId); }} />
           ) : (
             <>

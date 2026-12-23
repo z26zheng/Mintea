@@ -16,6 +16,7 @@ import {
   isManualAccountCurrency,
   manualAccountAmountInput,
   manualActivityAccounts,
+  profileQuery,
   reviewAccountEdits,
   reviewManualCardLimit,
   disconnectPlaidItem,
@@ -49,6 +50,8 @@ import {
 import { RequireAuth } from '../../components/RequireAuth';
 import { useDraftExit } from '../../components/useDraftExit';
 import { useAccountFormReceipt } from '../../lib/accountAccessBoundary';
+import { accountChoiceLabel } from '../../lib/accountDisambiguation';
+import { useConfirmedAccountQualifiers } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
 import { useRouteModal } from '../../lib/routeModal';
 import { LinkAccountButton } from '../../components/PlaidLink';
@@ -103,7 +106,9 @@ function AccountDetail({ id }: { id: string }) {
   const [propertyState, setPropertyState] = useState({ editing: false, dirty: false, busy: false });
   const [refreshing, setRefreshing] = useState(false);
 
-  const accounts = useQuery(accountsWithInstitutionsQuery(client));
+  const accounts = useQuery({ ...accountsWithInstitutionsQuery(client), refetchOnMount: 'always' });
+  const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always' });
+  const accountQualifiers = useConfirmedAccountQualifiers(accounts, profile, session?.user.id);
   const account = accounts.data?.find((candidate) => candidate.id === id);
   const recordActivityButton = useRef<View>(null);
   const statementsButton = useRef<View>(null);
@@ -386,6 +391,7 @@ function AccountDetail({ id }: { id: string }) {
     account.institution?.status === 'error' ||
     account.institution?.status === 'revoked';
   const shortcutsLocked = settingsBusy || editing;
+  const accountLabel = accountChoiceLabel(account, accountQualifiers);
   const canRecordActivity = session && manualActivityAccounts([account], account.household_id, session.user.id).eligible.length > 0;
   const switchFailed = Boolean(switchChange && toggle.isError);
   // Disabling a focused HTML checkbox blurs it. Keep both web switches in the
@@ -423,7 +429,7 @@ function AccountDetail({ id }: { id: string }) {
           <ErrorNotice message={stale ? 'This account changed while you were editing. Reload to see the latest details.' : error!}
             onRetry={(reloadNeeded || stale) && !working ? () => exit.confirmReset(() => { void reloadDraft(); }) : undefined} />
         ) : null}
-        <AccountSummary account={account}>
+        <AccountSummary account={account} accountLabel={accountLabel}>
           <AccountShortcut label="Activity" title="View transactions" icon="swap-horizontal-outline" disabled={shortcutsLocked} onPress={() =>
             router.dismissTo({ pathname: '/(tabs)/transactions', params: { accountId: account.id, resetFilters: '1' } })} />
           {canRecordActivity ? (
@@ -655,14 +661,15 @@ function AccountDetail({ id }: { id: string }) {
             <Card className="gap-3 p-4">
               <DisconnectBank key={disconnectReview.itemId} busy={accountBusy} submitting={disconnectInstitution.isPending}
                 lastAccount={Boolean(disconnectReview.expectedLastAccountId)}
+                lastAccountLabel={disconnectReview.expectedLastAccountId === account.id ? accountLabel : undefined}
                 onCancel={cancelRemoval}
                 onConfirm={(mode) => { setError(null); disconnectInstitution.mutate({ mode, review: disconnectReview }); }} />
               {disconnectInstitution.isError ? <ErrorNotice message={disconnectInstitution.error.message} /> : null}
             </Card>
           ) : destructiveAction === 'account' && !manualRemoval ? (
             <Card className="gap-3 border-red-300 p-4 dark:border-red-900">
-              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                Remove this account?
+              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                Remove {accountLabel}?
               </Text>
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                 This account and its activity will disappear from lists, reports and exports for everyone who can see it.
@@ -696,7 +703,7 @@ function AccountDetail({ id }: { id: string }) {
         </View> : null}
       </ScrollView>
       {ownsAccount && manualRemoval && destructiveAction === 'account' ? (
-        <ManualRemovalDialog key={account.id} account={account} busy={removeAccount.isPending}
+        <ManualRemovalDialog key={account.id} account={account} accountLabel={accountLabel} busy={removeAccount.isPending}
           failure={removeAccount.error} onRemove={remove} onCancel={cancelRemoval}
           onExport={() => {
             setDestructiveAction(null);
