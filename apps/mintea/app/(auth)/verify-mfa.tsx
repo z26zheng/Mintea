@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { Redirect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
 import { isAuthenticatorCode } from '@mintea/core';
 
 import { AuthButton, AuthFrame, AuthNotice, AuthResourceLink, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
+import { CancelVerification, type VerificationAction, type Cancellation } from '../../components/auth/VerificationExit';
 import { FinishSignIn } from '../../components/auth/FinishSignIn';
 import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { Field, Loading } from '../../components/ui';
@@ -12,9 +13,6 @@ import { useAuth } from '../../lib/auth';
 import { FAMILY_SWITCH_RESUME, authenticatorCodeInput, familyInviteDestination, familyInviteFromFragment, familySwitchDestination, normalizeInviteToken } from '../../lib/authFlow';
 
 type Authenticator = NonNullable<Session['user']['factors']>[number];
-type VerificationAction = RefObject<AbortController | 'cancel' | null>;
-type Cancellation = { action: VerificationAction; cancelling: boolean; onCancelChange: (busy: boolean) => void };
-
 export default function VerifyMfaRoute() {
   const { sessionScope } = useAuth();
   const [owner, setOwner] = useState(() => ({ scope: sessionScope, revision: 0 }));
@@ -75,56 +73,6 @@ function AuthenticatorHelp({ disabled }: { disabled?: boolean }) {
         <AuthResourceLink href={{ pathname: '/help', params: { topic: 'authenticator' } }}
           label="Help with a lost authenticator" disabled={disabled} />
       </View>
-    </View>
-  );
-}
-
-function CancelVerification({ invite, reviewFamily, action, cancelling, onCancelChange }: Cancellation & {
-  invite: string | null;
-  reviewFamily: boolean;
-}) {
-  const { signOut, resumeInvite, familySwitch, switchFamilyAccount } = useAuth();
-  const focused = useIsFocused();
-  const pending = reviewFamily ? familySwitch : null;
-  const activeSwitch = useRef(pending);
-  useEffect(() => {
-    activeSwitch.current = focused ? pending : null;
-    return () => { activeSwitch.current = null; };
-  }, [focused, pending]);
-  const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
-
-  async function cancel() {
-    if (!focused || action.current === 'cancel') return;
-    const pendingCheck = action.current;
-    action.current = 'cancel';
-    pendingCheck?.abort();
-    onCancelChange(true);
-    setError(null);
-    try {
-      if (pending) {
-        // The signed-out route carries only the review intent. Keep the
-        // pasted invitation in the provider until the next direct sign-in.
-        await switchFamilyAccount(pending, () => activeSwitch.current === pending);
-        return;
-      }
-      await signOut();
-      resumeInvite(invite);
-      router.replace(reviewFamily ? familySwitchDestination('/(auth)/sign-in')
-        : { pathname: '/(auth)/sign-in', params: invite ? { resume: 'family' } : {} });
-    } catch {
-      setError('Could not sign out. Try again.');
-    } finally {
-      action.current = null;
-      onCancelChange(false);
-    }
-  }
-
-  return (
-    <View className="gap-2">
-      {error ? <AuthNotice error>{error}</AuthNotice> : null}
-      <AuthTextButton label={cancelling ? 'Signing out…' : 'Cancel and sign out'}
-        disabled={cancelling} onPress={() => { void cancel(); }} />
     </View>
   );
 }

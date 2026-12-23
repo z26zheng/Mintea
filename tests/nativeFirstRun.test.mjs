@@ -205,6 +205,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     },
     '../../components/auth/AuthPasswordField': { AuthPasswordField: field },
     '../../components/auth/FinishSignIn': { FinishSignIn: empty },
+    '../../components/auth/VerificationExit': { PendingVerification: ({ label }) => label },
     '../../components/auth/useClearOnLeave': { useClearOnLeave: empty },
     '../../components/auth/useEmailCooldown': {
       useEmailCooldown: () => emailCooldown ?? { seconds: 0, clear: empty, start: empty, canResend: () => true },
@@ -253,12 +254,12 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   if (path === 'app/(auth)/auth/callback.tsx') {
     for (const name of ['lib/auth', 'lib/authFlow', 'components/ui', 'components/auth/AuthFrame', 'components/auth/SignedInAccountHelp',
-      'components/auth/FinishSignIn', 'components/auth/RequestConfirmationLink', 'components/auth/useEmailCooldown']) {
+      'components/auth/FinishSignIn', 'components/auth/VerificationExit', 'components/auth/RequestConfirmationLink', 'components/auth/useEmailCooldown']) {
       module[`../../../${name}`] = module[`../../${name}`];
     }
   }
   if (path === 'app/index.tsx') {
-    for (const name of ['lib/auth', 'components/ui', 'components/auth/FinishSignIn']) {
+    for (const name of ['lib/auth', 'components/ui', 'components/auth/FinishSignIn', 'components/auth/VerificationExit']) {
       module[`../${name}`] = module[`../../${name}`];
     }
     module['../lib/supabase'] = { isSupabaseConfigured: configured };

@@ -806,6 +806,7 @@ function passwordResetRoute() {
     },
     '../../components/auth/AuthPasswordField': { AuthPasswordField: 'PasswordField' },
     '../../components/auth/FinishSignIn': { FinishSignIn: 'FinishSignIn' },
+    '../../components/auth/VerificationExit': { PendingVerification: 'PendingVerification' },
     // Both windows stay visible, and the route stays focused.
     '../../components/auth/useClearOnLeave': { useClearOnLeave() {} },
     '../../components/ui': { Loading: 'Loading' },
@@ -941,13 +942,13 @@ test('a reset draft survives token refresh but cannot cross a recovery event on 
 
     const refresh = knownSession('first', 1);
     auth.receive('TOKEN_REFRESHED', refresh);
-    assert.equal(route(auth.render()).type, 'Loading');
+    assert.equal(route(auth.render()).type, 'PendingVerification');
     await tick();
     assert.deepEqual(route(auth.render()).passwords.map(({ value }) => value), [draft, draft]);
 
     // The other tab can open a second reset even for the same account.
     auth.receive('PASSWORD_RECOVERY', replacement);
-    assert.equal(route(auth.render()).type, 'Loading');
+    assert.equal(route(auth.render()).type, 'PendingVerification');
     await tick();
     const current = auth.render();
     assert.equal(current.session.user.id, replacement.user.id);

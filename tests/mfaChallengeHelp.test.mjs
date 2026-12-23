@@ -8,7 +8,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const invite = 'a'.repeat(64);
 const backup = { id: 'backup', status: 'verified', friendly_name: 'Backup phone' };
 
-function screen(platform) {
+function screen(platform, initialCheck = false) {
   const auth = {
     client: {}, session: { user: { id: 'reader' } }, sessionScope: {}, mfaStatus: 'required', recheckMfa() {},
     async listSignInAuthenticators(signal) {
@@ -83,7 +83,11 @@ function screen(platform) {
     dismissNativeAuthKeyboard() {}, authKeyboardSubmit: {},
   };
   modules['../../components/auth/useClearOnLeave'] = load('../apps/mintea/components/auth/useClearOnLeave.ts');
-  const Route = load('../apps/mintea/app/(auth)/verify-mfa.tsx').default;
+  modules['./AuthFrame'] = modules['../../components/auth/AuthFrame'];
+  modules['../ui'] = modules['../../components/ui'];
+  const verification = load('../apps/mintea/components/auth/VerificationExit.tsx');
+  modules['../../components/auth/VerificationExit'] = verification;
+  const Route = initialCheck ? verification.PendingVerification : load('../apps/mintea/app/(auth)/verify-mfa.tsx').default;
 
   function collect(element, path, nodes) {
     if (Array.isArray(element)) {
@@ -106,7 +110,7 @@ function screen(platform) {
     render() {
       seen = new Set();
       const nodes = [];
-      collect(jsx(Route, {}), 'route', nodes);
+      collect(jsx(Route, initialCheck ? fixture.params : {}), 'route', nodes);
       for (const [id, slots] of frames) {
         if (seen.has(id)) continue;
         slots.forEach((slot) => slot?.cleanup?.());
@@ -154,6 +158,70 @@ test('public authenticator Help is available during checking, load failures, and
     const destination = view.render().find(({ type }) => type === 'FinishSignIn');
     assert.equal(destination.props.invite, invite);
   }
+});
+
+test('a slow first security check offers a scoped exit without navigating away or exposing the invitation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const platform of ['web', 'ios', 'android']) {
+    const view = screen(platform, true);
+    view.fixture.params = { label: 'Opening Mintea…', invite };
+    view.auth.mfaStatus = 'checking';
+    const request = Promise.withResolvers();
+    let calls = 0;
+    let resumed;
+    view.auth.signOut = () => { calls++; return request.promise; };
+    view.auth.resumeInvite = (value) => { resumed = value; };
+    const cancel = () => view.render().find(({ props }) => props.label === 'Cancel and sign out')?.props;
+    assert.equal(cancel(), undefined);
+    t.mock.timers.tick(1_499);
+    assert.equal(cancel(), undefined);
+    t.mock.timers.tick(1);
+    const stale = cancel();
+    assert.ok(stale);
+    assert.deepEqual(view.fixture.replaced, []);
+    const prompt = view.render().find(({ type }) => type === 'AuthFrame').props;
+    assert.match(prompt.description, platform === 'web' ? /all tabs/ : /on this device/);
+    assert.doesNotMatch(prompt.description, new RegExp(invite));
+    view.auth.sessionScope = {};
+    assert.equal(cancel(), undefined);
+    stale.onPress();
+    await tick();
+    assert.equal(calls, 0);
+    assert.deepEqual(view.fixture.replaced, []);
+    t.mock.timers.tick(1_500);
+    const exit = cancel();
+    exit.onPress();
+    exit.onPress();
+    assert.equal(calls, 1);
+    assert.equal(view.render().find(({ props }) => props.label === 'Signing out…').props.disabled, true);
+    request.resolve();
+    await tick();
+    assert.equal(resumed, invite);
+    assert.deepEqual(view.fixture.replaced, [{ pathname: '/(auth)/sign-in', params: { resume: 'family' } }]);
+  }
+});
+
+test('a fast, background or retained security check never opens the initial exit panel', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = screen('web', true);
+  view.auth.mfaStatus = 'checking';
+  const waiting = () => assert.equal(view.render().some(({ type }) => type === 'AuthFrame'), false);
+  waiting();
+  t.mock.timers.tick(1_000);
+  view.auth.mfaStatus = 'ready';
+  waiting();
+  t.mock.timers.tick(1_000);
+  waiting();
+  view.auth.mfaStatus = 'checking';
+  view.setFocused(false);
+  waiting();
+  t.mock.timers.tick(2_000);
+  waiting();
+  view.setFocused(true);
+  view.auth.retainingSession = true;
+  waiting();
+  t.mock.timers.tick(2_000);
+  waiting();
 });
 
 test('a failed assurance check offers Retry, and the reader can sign out while the retry is still checking', async () => {

@@ -3,6 +3,7 @@ import { Platform, Text, TextInput, View, useWindowDimensions } from 'react-nati
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { AuthActionError, useAuth } from '../../lib/auth';
+import { PendingVerification } from '../../components/auth/VerificationExit';
 import type { SocialProvider } from '../../lib/nativeAuth';
 import { homeShortcutInbox, homeShortcutSignInTitle } from '../../lib/homeShortcuts';
 import { useUnobscuredWindowHeight } from '../../lib/useUnobscuredWindowHeight';
@@ -171,7 +172,8 @@ export default function SignIn() {
       </AuthFrame>
     );
   }
-  if (isLoading || mfaStatus === 'checking') return <Loading label="Opening Mintea…" />;
+  if (isLoading) return <Loading label="Opening Mintea…" />;
+  if (mfaStatus === 'checking') return <PendingVerification label="Opening Mintea…" invite={invite} reviewFamily={reviewFromMemory} />;
   // Wait for the local password response to claim a task before the SDK's
   // earlier session notification can send this form to its destination.
   if (Platform.OS === 'web' && typeof taskEntry === 'string' && !isSignUp && session && busy === 'password') {

@@ -3,6 +3,7 @@ import { Redirect, useFocusEffect, usePathname, useRouter } from 'expo-router';
 import { Platform } from 'react-native';
 
 import { useAuth } from '../lib/auth';
+import { PendingVerification } from './auth/VerificationExit';
 import { useTabAccess } from '../lib/accountAccessBoundary';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { prepareSignedOutWebLogin } from '../lib/webSignInRecovery';
@@ -53,7 +54,8 @@ function Guard({ children }: { children: ReactNode }) {
   }, [authTask, checking, isRecoveringPassword, next, pathname, retainingSession, router]));
 
   if (isLoading) return <Loading />;
-  if (checking || next || !session) return <Loading label="Checking your sign-in…" />;
+  if (checking) return <PendingVerification label="Checking your sign-in…" />;
+  if (next || !session) return <Loading label="Checking your sign-in…" />;
 
   // On web the shared tab gate covers the retained session inside the
   // navigator. Never disconnect the active address while rechecking it.

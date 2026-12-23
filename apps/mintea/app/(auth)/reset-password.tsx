@@ -9,6 +9,7 @@ import { SignedInAccountHelp } from '../../components/auth/SignedInAccountHelp';
 import { FinishSignIn } from '../../components/auth/FinishSignIn';
 import { Loading } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
+import { PendingVerification } from '../../components/auth/VerificationExit';
 import { completedPasswordReset, MIN_PASSWORD_LENGTH, validateAuthPassword, type PasswordResetCompletion } from '../../lib/authFlow';
 
 function validateConfirmation(password: string, confirmation: string): string | undefined {
@@ -56,7 +57,8 @@ function PasswordResetForm() {
     if (completed?.invite && mfaStatus !== 'ready') resumeInvite(completed.invite);
   }, [completed, mfaStatus, resumeInvite]);
 
-  if (isLoading || mfaStatus === 'checking') return <Loading label={completed ? 'Finishing sign-in…' : 'Checking your reset link…'} />;
+  if (isLoading) return <Loading label={completed ? 'Finishing sign-in…' : 'Checking your reset link…'} />;
+  if (mfaStatus === 'checking') return <PendingVerification label={completed ? 'Finishing sign-in…' : 'Checking your reset link…'} invite={completed?.invite} />;
   if (session && mfaStatus !== 'ready') {
     return <Redirect href="/(auth)/verify-mfa" />;
   }

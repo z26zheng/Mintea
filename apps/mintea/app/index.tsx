@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
+import { PendingVerification } from '../components/auth/VerificationExit';
 import { Loading } from '../components/ui';
 import { FinishSignIn } from '../components/auth/FinishSignIn';
 import { SetupScreen } from '../components/SetupScreen';
@@ -37,7 +38,7 @@ function AuthGate() {
 
   if (Platform.OS !== 'web') {
     if (session) {
-      if (mfaStatus === 'checking') return <Loading label="Checking your sign-in…" />;
+      if (mfaStatus === 'checking') return <PendingVerification label="Checking your sign-in…" />;
       if (mfaStatus !== 'ready') return <Redirect href="/(auth)/verify-mfa" />;
       return <FinishSignIn invite={authReturn?.invite ?? null} />;
     }

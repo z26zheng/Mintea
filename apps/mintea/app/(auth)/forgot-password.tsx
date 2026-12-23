@@ -3,6 +3,7 @@ import { Platform, Text, TextInput, View } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { useAuth } from '../../lib/auth';
+import { PendingVerification } from '../../components/auth/VerificationExit';
 import { FAMILY_SWITCH_RESUME, familySwitchDestination, normalizeSignInStatus, validateAuthEmail } from '../../lib/authFlow';
 import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
 import { SignedInAccountHelp } from '../../components/auth/SignedInAccountHelp';
@@ -11,7 +12,8 @@ import { Field, Loading } from '../../components/ui';
 
 export default function ForgotPassword() {
   const { session, isLoading, isRecoveringPassword, mfaStatus } = useAuth();
-  if (isLoading || mfaStatus === 'checking') return <Loading label="Opening Mintea…" />;
+  if (isLoading) return <Loading label="Opening Mintea…" />;
+  if (mfaStatus === 'checking') return <PendingVerification label="Opening Mintea…" />;
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
   if (session && mfaStatus !== 'ready') return <Redirect href="/(auth)/verify-mfa" />;
   if (session) return <SignedInAccountHelp password />;

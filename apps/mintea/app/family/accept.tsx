@@ -10,6 +10,7 @@ import {
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { useDismiss } from '../../lib/useDismiss';
 import { useAuth, useClient } from '../../lib/auth';
+import { PendingVerification } from '../../components/auth/VerificationExit';
 import { FAMILY_SWITCH_RESUME, familyInviteDestination, familyInviteFromFragment, familySwitchDestination, normalizeInviteToken, readFamilyInvitationInput } from '../../lib/authFlow';
 import { SessionSettings } from '../../components/settings/SessionSettings';
 import { preparePlanningForFamilyJoin } from '../../lib/usePlanningWorkspace';
@@ -334,7 +335,8 @@ function InvitationGate() {
     setSource({ incoming, sessionScope, revision: source.revision + 1 });
     return null;
   }
-  if (isLoading || mfaStatus === 'checking') return <Loading />;
+  if (isLoading) return <Loading />;
+  if (mfaStatus === 'checking') return <PendingVerification invite={normalizeInviteToken(incoming)} reviewFamily={switchReview} />;
   if (!session) {
     return <Redirect href={switchReview || (familySwitch && familySwitch.from === normalizeInviteToken(from)) ? familySwitchDestination('/(auth)/sign-in')
       : familyInviteDestination('/(auth)/sign-in', normalizeInviteToken(incoming), Platform.OS === 'web')} />;

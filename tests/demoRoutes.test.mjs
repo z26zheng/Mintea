@@ -153,6 +153,7 @@ test('closing an invitation returns to Family, with Overview as the fallback for
     const auth = { session: { user: { id: 'viewer', email: 'viewer@example.test' } }, sessionScope: {}, mfaStatus: 'ready' };
     let close;
     const { default: Route } = loadRoute('app/family/accept.tsx', {
+      '../../components/auth/VerificationExit': { PendingVerification: unexpected },
       'expo-router': expo,
       'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, ScrollView: pass },
       '@tanstack/react-query': { useQueryClient: empty, useMutation: () => ({ mutate: unexpected }) },
@@ -179,6 +180,7 @@ test('a second Family link on an existing route starts a new review without expo
   let sessionScope = {};
   let source;
   const { default: Route } = loadRoute('app/family/accept.tsx', {
+    '../../components/auth/VerificationExit': { PendingVerification: unexpected },
     react: { useState: (initial) => [source ??= initial, (next) => { source = next; }] },
     'expo-router': { useLocalSearchParams: () => ({ token, '#': fragment }) },
     'react-native': {}, '@tanstack/react-query': {}, '@mintea/core': {},
@@ -222,6 +224,7 @@ test('a confirmed pasted invitation uses a tokenless switch route and a new link
   let source;
   const Redirect = () => null;
   const { default: Route } = loadRoute('app/family/accept.tsx', {
+    '../../components/auth/VerificationExit': { PendingVerification: unexpected },
     react: { useState: (initial) => [source ??= initial, (value) => { source = value; }] },
     'expo-router': { Redirect, useLocalSearchParams: () => ({ '#': fragment }) },
     'react-native': { Platform: { OS: 'web' } }, '@tanstack/react-query': {}, '@mintea/core': {},
@@ -258,6 +261,7 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
   const SessionSettings = () => null;
   const ModalHeader = () => null;
   const { default: Route } = loadRoute('app/family/accept.tsx', {
+    '../../components/auth/VerificationExit': { PendingVerification: unexpected },
     react: {
       useState, useRef: (current) => useState(() => ({ current }))[0],
       useCallback: (callback, deps) => {
@@ -969,6 +973,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     },
   });
   const { RequireAuth } = loadRoute('components/RequireAuth.tsx', {
+    './auth/VerificationExit': { PendingVerification: ui.Loading },
     'expo-router': focusedExpo, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/auth': auth,
     '../lib/accountAccessBoundary': gate, 'react-native': { Platform: { OS: 'web' } }, './ui': ui,
     '../lib/webSignInRecovery': webRecovery,
@@ -1347,6 +1352,7 @@ test('a guarded web entry returns to a blank transaction form after sign-in with
   const native = { Platform: { OS: 'web' } };
   const ui = { Loading: ({ label }) => label };
   const { RequireAuth } = loadRoute('components/RequireAuth.tsx', {
+    './auth/VerificationExit': { PendingVerification: ui.Loading },
     'expo-router': expo, 'react-native': native, '../lib/auth': auth, '../lib/supabase': { isSupabaseConfigured: true },
     '../lib/accountAccessBoundary': { useTabAccess: () => null }, './ui': ui,
     '../lib/webSignInRecovery': webRecovery,
@@ -1400,6 +1406,7 @@ function loadLanding(overrides = {}, globals = {}) {
 test('release previews show the entire welcome page without offering unavailable account actions', () => {
   const LandingPage = loadLanding();
   const { default: Home } = loadRoute('app/index.tsx', {
+    '../components/auth/VerificationExit': { PendingVerification: unexpected },
     'expo-router': { Redirect: unexpected, useFocusEffect: unexpected },
     'react-native': { Platform: { OS: 'web' } },
     '../lib/supabase': { isSupabaseConfigured: false },
@@ -1487,6 +1494,7 @@ test('native cold provider failures restore the switch form alongside any family
   };
   const Redirect = empty;
   const { default: Home } = loadRoute('app/index.tsx', {
+    '../components/auth/VerificationExit': { PendingVerification: unexpected },
     react: { useCallback: (callback) => callback },
     'expo-router': { Redirect, useFocusEffect: empty },
     'react-native': { Platform: { OS: 'ios' } },

@@ -7,6 +7,7 @@ import { FinishSignIn } from '../../../components/auth/FinishSignIn';
 import { useEmailCooldown } from '../../../components/auth/useEmailCooldown';
 import { Loading } from '../../../components/ui';
 import { useAuth } from '../../../lib/auth';
+import { PendingVerification } from '../../../components/auth/VerificationExit';
 import { familySwitchDestination } from '../../../lib/authFlow';
 
 export default function AuthCallback() {
@@ -15,7 +16,8 @@ export default function AuthCallback() {
     resendConfirmation } = useAuth();
   const cooldown = useEmailCooldown();
 
-  if (isLoading || mfaStatus === 'checking') return <Loading label="Finishing sign in…" />;
+  if (isLoading) return <Loading label="Finishing sign in…" />;
+  if (mfaStatus === 'checking') return <PendingVerification label="Finishing sign in…" reviewFamily={authReturn?.reviewFamily} />;
   if (session && mfaStatus !== 'ready') return <Redirect href={authReturn?.reviewFamily
     ? familySwitchDestination('/(auth)/verify-mfa') : '/(auth)/verify-mfa'} />;
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
