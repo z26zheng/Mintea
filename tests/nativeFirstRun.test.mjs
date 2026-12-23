@@ -86,7 +86,11 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     'expo-router': {
       useFocusEffect: (effect) => { onRouteFocus.push(effect); }, useLocalSearchParams: () => params,
       useRoute: () => ({ params }),
-      Link: ({ href, dismissTo, asChild, children, onPress }) => {
+      Link: (props) => {
+        const { href, dismissTo, asChild, children, onPress } = props;
+        if (platform === 'web' && href === '/' && asChild) {
+          assert.equal(Object.hasOwn(props, 'onPress'), false, 'keep Expo navigation for Home');
+        }
         links.push({ href, dismissTo, asChild });
         return onPress ? cloneElement(children, { onPress }) : children;
       },
