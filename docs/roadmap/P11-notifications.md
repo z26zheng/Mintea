@@ -207,6 +207,8 @@ needs somewhere to appear.
   control which categories are eligible. Push starts with alerts that occur
   after enrollment. The device registration expires after 14 days without a
   verified foreground renewal.
+  Returning from system settings checks the device permission again. The
+  status updates even when cleanup of an earlier enrollment is pending.
 
 ## Resend feedback setup
 
@@ -235,7 +237,10 @@ devices across three pages. It checked permission changes, quiet hours,
 previously handled notices, expired access, authenticator requirements,
 rate limits, ambiguous handoffs and concurrent retries. It also checked
 receipt processing, notification destinations and revocation. A simulated
-ticket or receipt cannot confirm delivery to a physical device.
+ticket or receipt cannot confirm delivery to a physical device. The local
+permission checks cover blocked or failed permission reads, retry and a
+return from system settings during cleanup. Verify opt-in, delivery and
+revocation separately on the configured release build.
 
 1. Apply migration `20261221013300` and deploy `native-push-dispatch` to staging.
    The migration starts with an empty project allowlist. Keep

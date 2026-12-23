@@ -17,7 +17,8 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | A clean PostgreSQL 17.12 installation passed the [deletion rehearsal](#cleanup-during-a-family-role-change-december-23) on 219 migrations through contract `20261223033000`. The same schema passed all 61 API scenarios in one run through PostgREST 16.8. A populated upgrade from 209 to 219 preserved the records and the exact set visible to each reader. [Local results](#local-database-checks-december-23) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | Fresh local PostgreSQL 17.12 databases passed the ledger and deletion checks on all 220 migrations through contract `20261223033000`. A populated 209-to-220 upgrade preserved the records and each reader’s access. The broader 61-scenario API run used the earlier 219-migration schema. [Local results](#local-database-checks-december-23) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Sign-in and first use | The phone Overview links directly to Profile. Local component checks cover compact navigation, switching accounts, interrupted access retries and Back in the native sample. Earlier loopback and simulated-device runs tested signing out and switching between fictional households. [Everyday checks](#finding-a-purchase-and-leaving-the-app-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Seven offline Android instrumentation tests passed on API 36. Four cover picture recognition and recovery. Three cover PDF rendering, cleanup and invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
@@ -25,24 +26,31 @@ development environment. Hosted release checks remain separate.
 
 ### Local database checks, December 23
 
-A fresh PostgreSQL 17.12 database applied all 219 migrations through
+A fresh PostgreSQL 17.12 database applied the earlier 219 migrations through
 `20261223033000`. It started with seven fictional accounts and 302
 transactions. All 61 API scenarios passed in one run through PostgREST
 16.8. The checks included 75 independent exchange-rate comparisons
-and a 1,204-row CAD import among 1,488 paged entries. The separate
-[ledger check](../CONTRIBUTING.md#optional-local-ledger-integration-check)
-and [deletion check](../CONTRIBUTING.md#optional-local-account-deletion-check)
-passed on new databases with the same schema. These checks used local
-substitutes for sign-in and external services.
+and a 1,204-row CAD import among 1,488 paged entries. At 220 migrations,
+the ledger and deletion checks passed against fresh PostgreSQL databases
+through PostgREST. The ledger check confirmed that a simultaneous sharing
+edit on either transfer account rejects a stale recording without saving
+either entry or a receipt. These checks used fictional households and local
+substitutes for external services.
+[Ledger check](../CONTRIBUTING.md#optional-local-ledger-integration-check) · [Deletion check](../CONTRIBUTING.md#optional-local-account-deletion-check)
 
 A populated database at migration 209 contained four accounts, 12 balance
 observations, four memberships, 36 transactions and 35 capture receipts.
-Applying the next ten migrations in order preserved every recorded row
+Applying the next eleven migrations in order preserved every recorded row
 and revision. The owner, another Family member and an unrelated reader
 continued to see 20, 19 and eight transactions respectively. The member
 categorized and undid two existing entries. The account owner replaced
-the description of a purchase and both sides of a transfer. Exact retries
-preserved the original capture IDs and balances.
+the description of a purchase and both sides of a transfer. The pre-upgrade
+Family-to-private transfer retained its original capture IDs with old and
+new client arguments, including after its private account became shared.
+A stale new write left the ledger and receipts unchanged. A corrected
+retry saved exactly two entries and one receipt. In order, the visibility
+patch cleared the simulated deployment revision and kept its predecessor
+contract. Applying it out of order failed and rolled back.
 
 A separate test helper initially ran migrations in PostgreSQL single-user
 mode. The resulting account table was in the system identifier range.
@@ -75,13 +83,23 @@ fresh installation tested the tracked migrations without that workaround.
 | Use the keyboard | Enter in Search opened the fictional Willow ceramics purchase at −$40.00. “Target” also matched Budget. Arrow Down and Enter opened the transaction search. Neither query appeared in the URL. |
 | Change a search | **Keep current search** retained the original merchant. **Start new search** cleared earlier filters. At 320 × 480, searching for `-$6.25` and choosing **Find exact amount** found one posted expense. |
 | Open a balance | With a search matching no accounts, the Overview balance shortcut cleared the old query and opened the requested currency. Switching between the ordinary tabs preserved a subsequent savings search. |
-| Leave | At 320 × 480, **More → Profile** showed both exit choices. **Sign out** returned to an empty sign-in form. **Exit demo** was visible and returned to the homepage. |
+| Leave | An earlier local browser run at 320 × 480 found both exit choices in **More → Profile**. **Sign out** returned to an empty sign-in form, and **Exit demo** returned to the homepage. Component checks now cover the phone Overview’s direct **Profile** link, including an icon-only state with an accessible name. |
+| Recover or leave while checking access | Local regressions cover a failed access retry interrupted by leaving the screen. On return, the exit choices stay reachable and the household remains covered. A failed Google return from an account switch keeps the switch prompt and the empty email field. |
+| Try the native sample | Component checks cover Back at the bottom of sample pages, preservation of sample edits, and the return order through Cash flow and a transaction drilldown. |
 | Retry an interrupted edit | A component test reproduced the missing **Check update** action after opening a saved search. The corrected view can recover Undo without resending the edit. A new login or access revision invalidates the old controls. |
 | Resize Android Settings | The component test used a 640 × 260 window on an 800-pixel display. The header scrolled with the account controls. A keyboard resize retained the previous layout until dismissal. Confirm the interaction in an Android split-screen window. |
 
-The browser checks used a local provider and fictional households. Export
-tests also rejected a changed balance, account label or selected transaction
-between preview and download. File destinations still need device checks.
+Candidate `c0db671d` passed 305 focused account-access, sign-in, native
+first-run and navigation checks in local test harnesses. The browser checks
+above used a local provider and fictional households. Export
+regressions rejected renamed category, merchant and tag labels and changed
+tag assignments on split rows after preview. The archive also rejected
+a first Family attribution on an included entry. Receipt checks cover
+retrying a failed PDF page, retiring stale previews and retrying camera
+permission after returning from system settings. Notification regressions
+cover refreshed phone permission while old enrollment cleanup is pending.
+File destinations, physical device interaction and actual reminder delivery
+remain unverified.
 
 ### Category recovery and description replacement, December 23
 
@@ -197,7 +215,9 @@ The receipt stayed incomplete and no balances changed. The pending
 deletion prevented the role edit. Two concurrent retries returned the
 same result. The surviving ledger and subscription history stayed intact.
 
-The test passed with the first 213 migrations and with all 219. Both runs used fictional identities and simulated disconnect acknowledgements. Hosted cleanup remains unverified.
+The test passed with the first 213 migrations and later on fresh databases
+with 219 and 220. These runs used fictional identities and simulated
+disconnect acknowledgements. Hosted cleanup remains unverified.
 
 ### Account deletion, December 23
 

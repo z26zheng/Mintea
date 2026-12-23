@@ -224,10 +224,12 @@ integration can start a production build before GitHub Actions finishes.
 
 ## Rehearsal and verification
 
-A clean installation with 219 migrations at `20261223033000` passed all
-61 local API scenarios on the first run. A populated upgrade from 209 to
-219 preserved the original rows, revisions and per-reader visibility. See [fixture corrections and counts](PRODUCT_REVIEW.md#local-database-checks-december-23)
-and [ledger recovery checks](PRODUCT_REVIEW.md#category-recovery-and-description-replacement-december-23).
+A populated local upgrade from 209 to 220 migrations preserved existing
+rows, revisions, transfer receipts and per-reader visibility. Fresh
+220-migration databases passed the focused ledger and deletion checks at
+contract `20261223033000`. An earlier clean installation with 219 migrations
+passed all 61 local API scenarios. See the
+[fixture and recovery results](PRODUCT_REVIEW.md#local-database-checks-december-23).
 Hosted deployment and worker verification remain separate release gates.
 
 The local PostgreSQL 17 upgrade from 215 to 216 retained all 30 accounts,

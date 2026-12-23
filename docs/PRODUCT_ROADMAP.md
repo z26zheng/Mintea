@@ -18,14 +18,15 @@ changes to sign-in, navigation or saved drafts.
 
 | Task | Development build | Release check |
 |---|---|---|
-| Leave or switch accounts | Open **Profile** from the sidebar or **More**. Choose **Switch account** or **Sign out** and check the email before confirming. Search and **Settings → Access** offer the same choices. | Cancel with a draft open. Try an offline bank action, then sign out. After switching, try Back, a second tab, a cold start and an outdated page. No earlier household data should appear. |
+| Leave or switch accounts | On a phone, open **Profile** beside Search on Overview. At narrow widths it is a person icon. The desktop sidebar and **More → Profile** also lead to **Switch account** and **Sign out**. Check the email before confirming. | Cancel with a draft open. Try an offline bank action, then sign out. After switching, try Back, a second tab, a cold start and an outdated page. No earlier household data should appear. |
 | Leave a locked phone | On the native lock screen, choose **Switch account** or **Sign out** without revealing the account. | Start a biometric prompt, cancel the exit, then switch. A delayed unlock must leave the previous workspace covered. |
-| Check a private PDF | Open **Receipts** in the browser. Change pages, zoom or choose **Show text** when a text layer is available. **Download** saves a separate copy. | Change accounts from another tab during loading. Check Back, malformed files and a scanned receipt without text. |
+| Try the sample | Native sample drilldowns offer **Back** below the content. Returning to the sample Overview keeps sample edits. Exiting a sample opened from sign-in returns to sign-in. | Check Back and exit from Budget, Cash flow and a sample transaction on short screens. |
+| Check a private PDF | Open **Receipts** to preview a saved PDF. On web, change pages, zoom or choose **Show text** when available. Downloading or sharing is a separate action. | Change accounts during loading. Check Back, a failed page retry and a scanned receipt without text. |
 | Return on a new phone | **Used Google on the web?** lets an existing reader set a Mintea password in an email-only build. **Resend confirmation** is available from sign-in. | Use the same verified email and check the household ID after sign-in. Open an older link, then the latest one. |
 | Review the first week | **Weekly review** is available from an empty Overview. A named bill in Cash flow opens the matching due date. **Open Family** helps when nobody can share a goal yet. | Change a due date from a second session. Check the message and return path. Leave a goal draft open when a reader leaves. |
 | Reconcile a card | Compare the amount owed with posted activity. Confirm an unchanged manual balance for today. | Check a payment, refund and credit. A comparison must never change the saved balance. |
 | Remove a recorded transfer | **Actions → Remove transfer** names both accounts before permanent removal. **View other entry** opens the paired side. | Cancel, retry a lost response and check removal against a simultaneous bill edit. [Review rules](roadmap/P1-smart-transactions.md#remove-a-recorded-transfer) |
-| Recover a saved sign-in | Retry the connection or choose **Forget this sign-in** from the locked screen. | Interrupt a refresh, retry and forget during the retry. Release the old response, reload and check a new household. |
+| Recover a saved sign-in | Retry the connection or choose **Forget this sign-in** from the locked screen. After a failed account-access check, **Switch account** and **Sign out** stay available during Retry while financial details are hidden. | Interrupt a refresh, try the exit and cancel, then release the old response. Reload and check that only the current household appears. |
 | Protect a lost device | On a trusted device, choose **Settings → Access → Sign out other devices**. Other sessions lose renewal and may retain access until expiry. | Verify that the other login cannot renew. This login, tabs sharing it and unrelated accounts should still work. |
 | Find a task | Open Search from Overview on a phone or the sidebar on a laptop. The sign-out result opens the controls for review. | Search for “log out of this phone” at 320 pixels with the keyboard open. Reach the result by arrow keys and verify that Cancel returns focus to the opener. |
 | Find the first bill or savings goal | Search for “track a bill”, “add a subscription” or “create a savings goal”. Each opens its own setup path. | Open the subscription shortcut during a bill edit. Finish or cancel that draft and verify the new form starts as a subscription. |
@@ -57,7 +58,8 @@ changes to sign-in, navigation or saved drafts.
 | Undo a bill status | **Review payment** opens the matching day with the payment expanded. Undo and return to Upcoming. | Mark paid and skip a one-time bill. Check that Undo restores it to the chosen window without adding a transaction. |
 | Find and fix a mistake | Search managed bills across lists. Reveal a newly created category group. Move eligible purchases between private manual accounts. Recover the most recent eligible removal in Activity for up to ten minutes, even after closing the confirmation. The review distinguishes accounts with matching names. | Check a different bill list, a filtered category tree and an ineligible shared transaction. Confirm totals after Undo. |
 | Divide a purchase | Switch between amounts and percentages. When a draft is unfinished or rounding would change a cent, review the parts before saving. | Try an incomplete split, a negative offset and a large purchase. Confirm the saved parts still add up to the exact total. |
-| Take data with you | Export distinguishes accounts with the same name in the picker and preview. Import, export and archive keep Close within reach on phones. | Select each of two matching names. Check the records in each CSV and that filenames omit account names. |
+| Take data with you | CSV rechecks the prepared rows, their labels and their tag assignments. The archive also checks for new Family attributions on included transactions. | Select each of two matching account names. Change a tag or a Family attribution after preview and verify that the stale file cannot be saved. |
+| Manage phone reminders | In a configured native build, **Settings → Access** shows this device’s notification status and checks permission again after returning from system settings. | Change permission while a retry is pending. Verify consent and actual delivery separately on a configured device. |
 
 ## What works in the development branch
 
@@ -66,14 +68,14 @@ implementation. The [review and verification log](PRODUCT_REVIEW.md) separates
 observed results from planned tests. The local rehearsal upgraded a populated
 PostgreSQL 17 database from 19 migrations to 179, including stops on both sides of
 the compatibility cutover and a failed worker rollout with a simulated deployment.
-A fresh [cleanup rehearsal](PRODUCT_REVIEW.md#cleanup-during-a-family-role-change-december-23) passed on all 219 migrations through contract `20261223033000`.
-All 61 local API scenarios passed in a single run on the same schema.
-[Database checks](PRODUCT_REVIEW.md#local-database-checks-december-23)
-cover ledger recovery, historical exchange rates and a populated upgrade
-from 209 to 219 that preserved each reader’s access. The iOS simulator and Android
-emulator each switched between two fictional households. Hosted rollout,
-independent review and signed store builds remain open. Physical device
-tests are deferred.
+The latest [local database checks](PRODUCT_REVIEW.md#local-database-checks-december-23)
+cover a populated upgrade from 209 to 220 migrations through contract
+`20261223033000`. The upgrade kept existing records and each reader’s
+access. Fresh 220-migration databases also passed the ledger and deletion
+checks. The broader 61-scenario API run used the earlier 219-migration
+schema. Earlier iOS simulator and Android emulator runs each switched
+between two fictional households. Hosted rollout, independent review,
+physical device checks and signed store builds remain open.
 
 | Area | Implemented locally | Remaining work |
 |---|---|---|

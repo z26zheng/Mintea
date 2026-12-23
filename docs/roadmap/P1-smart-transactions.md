@@ -785,8 +785,12 @@ unavailable, retry from the receipt route.
 In a browser, preview a PDF one page at a time in the signed-in dialog.
 Use **Previous page**, **Next page**, **Zoom in** and **Fit width**. Use
 **Show text** when the page contains readable text. Scans may have none.
-If the file cannot be rendered, **Download** remains available. Switching
-users discards the preview. It cannot remove a file already downloaded.
+If the file cannot be rendered, **Download** remains available. On native,
+retry a failed PDF page in Receipts or explicitly save or share a copy.
+Taking a photo waits for the original receipt’s access check after the
+permission prompt. After changing permissions in system settings, choose
+**Take a photo** again. Switching users discards the preview. Previously
+saved copies remain at their chosen destination.
 
 The [web build step](../../scripts/prepare-receipt-viewer.mjs) copies the
 reader, matching worker, fonts and supporting files from the installed

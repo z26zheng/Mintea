@@ -205,7 +205,9 @@ up to the next foreground check to appear.
 
 ## Sign-in and recovery
 
-Open **Profile** in the sidebar or **More → Profile** on a phone. The
+On a phone, open **Profile** beside Search on Overview or from **More**.
+The Overview shortcut becomes a person icon on narrow screens and keeps
+its accessible name. On desktop, open **Profile** in the sidebar. The
 identity card shows **Switch account** and **Sign out**. Both are also
 available from **Settings → Access**. Searching for “log out” or “switch
 user” opens the controls for review. Check the email and the warning about
@@ -215,6 +217,8 @@ together. Other devices and linked banks stay connected.
 
 The new form clears the previous email, password, notices and link errors.
 Only the tab that chose **Switch account** asks for a different account.
+A failed Google return from an account switch restores the switch prompt
+with a blank email field.
 Finishing an old account chooser after signing in and out elsewhere must
 leave both tabs signed out. Verify this with the [shared-device checks](../PRODUCT_REVIEW.md#shared-device-checks-december-23).
 
@@ -258,8 +262,10 @@ Mintea clears stored access on this device before attempting remote
 revocation of that session. It cannot confirm remote revocation during an
 outage. Open tabs reconcile the changed credential, and pending reads
 cannot take the next user’s token. When account verification is unavailable,
-the access screen offers Retry, **Switch account**, **Sign out**, Help
-and Privacy. The sign-in challenge also links to authenticator guidance.
+the access screen offers **Try again**, **Switch account**, **Sign out**,
+Help and Privacy. After a failed check, the exit options remain available
+while a retry is in progress. Financial details stay hidden through a
+confirmed exit. The sign-in challenge also links to authenticator guidance.
 
 If an older page can no longer load sign-in after a confirmed exit, Mintea
 can reload the sign-in page once. Recovery is limited to the expected route
@@ -330,6 +336,10 @@ foreground-only renewal and device-only session persistence. A storage
 migration retires old plaintext sessions. Interrupted writes keep the last
 published copy. A removal marker protects sign-out before cleanup. A return
 link must exchange a code using the verifier on the requesting device.
+
+Native sample drilldowns offer **Back** below the content. Back follows the
+route through Cash flow and transaction details, and returning to the
+sample Overview keeps edits.
 
 ## Resume account deletion
 
@@ -630,9 +640,11 @@ Users can export from Settings → Export:
 
 Transaction exports include hidden and pending entries, tags, notes, accounts,
 and split allocations. The export pages through the visible records and their
-reference data before starting a download. More than 50,000 records or a failed
-page produces an error rather than a partial file. Choose a shorter custom
-range for larger ledgers.
+reference data. Before handing off the file, it checks the prepared rows,
+category, merchant and tag names, and tag assignments, including on split
+allocations. Changed details require a new preview. More than 50,000 records
+or a failed page produces an error rather than a partial file. Choose a
+shorter custom range for larger ledgers.
 
 Amounts are signed, plain decimals. Sum `Ledger amount` within each `Currency`
 to get a total without counting split allocations twice. `Amount` retains the
@@ -685,8 +697,10 @@ and other members’ contact details. A caption can contain personal data.
 Keep exported files private.
 
 Preparation and download both verify current authorization and compare
-exported account details, including balances and card limits. If these
-change, prepare a new preview. Separate ledger pages can be read at different
+exported account details, including balances and card limits. Download
+also rechecks Family attributions across all included transactions,
+including entries without one at preview. If these change, prepare a new
+preview. Separate ledger pages can be read at different
 times. The archive is not a transactionally consistent database backup.
 Preparation stops on a failed read
 or more than 100,000 records. Bank connection metadata, sign-in data, receipt
