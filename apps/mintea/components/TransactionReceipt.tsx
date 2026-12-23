@@ -295,7 +295,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 
   const canUpload = canAttach && !offline && receipts.isSuccess && !receipts.isFetching;
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };
-  function startFileRequest() {
+  function startFileRequest({ requireOnline = true } = {}) {
     // A second tap can arrive before disabled controls render. Only the
     // newest open or share action may disclose the downloaded file.
     retireFileRequest();
@@ -305,7 +305,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       const access = monitor?.getSnapshot();
       return mounted.current && fileRequest.current === request && !request.signal.aborted && navigation.isFocused() &&
         latestScanScope.current.sessionScope === sessionScope && latestScanScope.current.transactionId === transactionId &&
-        readOnline() &&
+        (!requireOnline || readOnline()) &&
         (Platform.OS === 'web' || AppState.currentState === 'active') &&
         (!access || (access.status === 'ready' && access.revision === accessRevision));
     };
@@ -425,7 +425,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 
   async function openCameraSettings() {
     if (Platform.OS === 'web' || !canCaptureReceipt || !cameraBlock || !cameraScopeMatches(cameraBlock) || busy || localWork.current) return;
-    const { isCurrent } = startFileRequest();
+    const { isCurrent } = startFileRequest({ requireOnline: false });
     if (!isCurrent()) return;
     try {
       await Linking.openSettings();
@@ -466,8 +466,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       const image = typeof source === 'function' ? await source() : source;
       if (!scanIsCurrent(session)) return;
       if (!canReadReceiptImage(image)) throw new Error('Choose a JPEG or PNG receipt up to 5 MB.');
-      const result = await receiptTextReader.read(image);
-      if (scanIsCurrent(session)) setScanReview({ ...session, ...result });
+      const result = await receiptTextReader.read(image, () => scanIsCurrent(session));
+      if (result && scanIsCurrent(session)) setScanReview({ ...session, ...result });
     } catch (caught) {
       if (scanIsCurrent(session)) {
         setFileError(caught instanceof Error ? caught.message : 'Could not read item prices.');

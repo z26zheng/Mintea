@@ -226,6 +226,33 @@ test('receipt OCR accepts a bounded JPEG reference from the native bridge and ke
   ]) assert.deepEqual(await reader.read(image), { text: 'Tea 4.00' });
 });
 
+test('the shared native receipt reader skips retired work and starts a replacement only after the active scan settles', async () => {
+  const firstResult = Promise.withResolvers();
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0);
+  const image = { file: jpeg.buffer, contentType: 'image/jpeg' };
+  const calls = [];
+  const reader = createReceiptTextReader({ available: true, recognize() {
+    calls.push('read');
+    return calls.length === 1 ? firstResult.promise : Promise.resolve([region('Tea 4.00')]);
+  } });
+  let firstCurrent = true;
+  let abandonedCurrent = true;
+  const first = reader.read(image, () => firstCurrent);
+  await Promise.resolve();
+  assert.deepEqual(calls, ['read']);
+  firstCurrent = false;
+  const abandoned = reader.read(image, () => abandonedCurrent);
+  abandonedCurrent = false;
+  const replacement = reader.read(image);
+  await Promise.resolve();
+  assert.deepEqual(calls, ['read']);
+  firstResult.reject(new Error('Private details from a retired scan'));
+  assert.equal(await first, null);
+  assert.equal(await abandoned, null);
+  assert.deepEqual(await replacement, { text: 'Tea 4.00' });
+  assert.deepEqual(calls, ['read', 'read']);
+});
+
 function choose(copy, data, mimeType, name) {
   device.picker = { canceled: false, assets: [{ uri: copy, name, mimeType, size: 1 }] };
   device.storage.set(copy, data);

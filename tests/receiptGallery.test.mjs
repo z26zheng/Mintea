@@ -236,6 +236,11 @@ test('camera settings are explicit, available only after permanent denial, and n
   await flush();
   const settings = view.render()('Button', 'Open device settings');
   assert.ok(settings);
+  view.disconnect();
+  view.changeAccess({ status: 'checking' });
+  settings.onPress();
+  assert.deepEqual(events, ['camera', 'camera']);
+  view.changeAccess({ status: 'ready' });
   settings.onPress();
   view.changeAppState('background');
   view.changeAppState('active');
@@ -245,6 +250,7 @@ test('camera settings are explicit, available only after permanent denial, and n
   assert.deepEqual(view.calls, []);
 
   denial = null;
+  view.connect();
   view.render()('Button', 'Take a photo').onPress();
   await flush();
   assert.deepEqual(events, ['camera', 'camera', 'settings', 'camera']);
@@ -639,6 +645,54 @@ test('native render failure and an unavailable renderer fall back without openin
   }
 });
 
+test('native PDF retry rerenders a failed first page or decoded page and ignores retired retries', async () => {
+  const view = nativePdfView();
+  view.render()('View').onLayout({ nativeEvent: { layout: { width: 280 } } });
+  view.requests[0].reject(new Error('Native render failed'));
+  await flush();
+  const retryFirst = view.render()('ErrorNotice').onRetry;
+  assert.equal(typeof retryFirst, 'function');
+  retryFirst();
+  retryFirst();
+  assert.equal(view.render()('ErrorNotice'), undefined);
+  assert.deepEqual(view.requests.map(({ number }) => number), [1, 1]);
+  view.requests[1].resolve({ ...sourcePicture, pageCount: 2 });
+  await flush();
+  view.render()('IconButton', 'Next page').onPress();
+  view.render();
+  view.requests[2].resolve({ ...sourcePicture, pageCount: 2 });
+  await flush();
+  const failingImage = view.render()('Image');
+  failingImage.onError();
+  const failed = view.render();
+  assert.equal(failed('Image'), undefined);
+  const retrySecond = failed('ErrorNotice').onRetry;
+  retrySecond();
+  view.render();
+  assert.deepEqual(view.requests.map(({ number }) => number), [1, 1, 2, 2]);
+  view.requests[3].resolve({ ...sourcePicture, pageCount: 2 });
+  await flush();
+  failingImage.onError();
+  assert.match(view.render()('Image').accessibilityLabel, /page 2 of 2/);
+
+  view.render()('Image').onError();
+  const retiredPage = view.render();
+  const retiredRetry = retiredPage('ErrorNotice').onRetry;
+  retiredPage('IconButton', 'Previous page').onPress();
+  view.render()('IconButton', 'Next page').onPress();
+  view.render();
+  retiredRetry();
+  view.render();
+  assert.equal(view.requests.length, 6);
+  view.requests[5].reject(new Error('Native render failed'));
+  await flush();
+  const accessRetired = view.render()('ErrorNotice').onRetry;
+  view.withdraw();
+  accessRetired();
+  assert.equal(view.render()('Image'), undefined);
+  assert.equal(view.requests.length, 6);
+});
+
 test('a preview URL prepared after a session ends is immediately released', async () => {
   const prepared = Promise.withResolvers();
   let disposed = 0;
@@ -891,9 +945,12 @@ test('an interrupted native receipt read releases the staged file for retry befo
     for (const interruption of ['background', 'access check', 'navigation']) {
       const first = Promise.withResolvers();
       const second = Promise.withResolvers();
-      let reads = 0;
+      const scans = [];
       const target = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply: () => {} };
-      const view = gallery({ platform, initiallyAdding: true, read: () => (reads++ ? second.promise : first.promise) });
+      const view = gallery({ platform, initiallyAdding: true, read: (_image, isCurrent) => {
+        scans.push(isCurrent);
+        return scans.length === 1 ? first.promise : second.promise;
+      } });
       view.connect();
       await view.render(target)('Button', 'Choose a photo').onPress();
       view.render(target)('Button', 'Read item prices on this device').onPress();
@@ -916,6 +973,7 @@ test('an interrupted native receipt read releases the staged file for retry befo
       assert.equal(resumed('Button', 'Cancel reading'), undefined, `${platform}: ${interruption}`);
       assert.equal(resumed('Button', 'Save receipt').disabled, false);
       resumed('Button', 'Read item prices on this device').onPress();
+      assert.deepEqual(scans.map((isCurrent) => isCurrent()), [false, true]);
       first.resolve({ ...teaScan, text: 'Retired scan 8.00' });
       await first.promise;
       assert.ok(view.render(target)('Button', 'Cancel reading'), 'the late result must not release the newer read');
@@ -923,7 +981,7 @@ test('an interrupted native receipt read releases the staged file for retry befo
       second.resolve(teaScan);
       await second.promise;
       assert.equal(view.render(target)('ReceiptPasteReview').initialScannedText, teaScan.text);
-      assert.equal(reads, 2);
+      assert.equal(scans.length, 2);
     }
   }
 });
