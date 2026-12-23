@@ -4,7 +4,7 @@
  * Set MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1 to test signup confirmation instead.
  * This mode requires email autoconfirm off, an empty SMTP capture queue, and
  * the fixture's minimum SMTP frequency set to 1 second or less.
- * Set MINTEA_LOCAL_AUTH_MFA=1 for a confirmed fixture with TOTP enrollment and verification enabled.
+ * Set MINTEA_LOCAL_AUTH_MFA=1 with signup confirmation required and TOTP enrollment and verification enabled.
  * Set MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1 to check secure email changes. That mode
  * also needs double confirmation and recipient addresses in SMTP capture.
  */
@@ -119,13 +119,18 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
     react: hooks,
     'react/jsx-runtime': { jsx: (_type, props) => props.value },
     'react-native': reactNative,
-    '@tanstack/react-query': { onlineManager: { isOnline: () => !offline } },
+    '@tanstack/react-query': { onlineManager: { isOnline: () => !offline, subscribe: () => () => {} } },
     'expo-constants': { default: { expoConfig: {} } },
     'expo-linking': {},
     'expo-crypto': { randomUUID },
     'expo-web-browser': {},
     '@mintea/core': core,
     './sessionStorage': sessionStorage,
+    // Our hook harness updates its state slots synchronously. Load the same
+    // web exit adapter with an immediate commit in place of a browser render.
+    './commitSessionExit': loadModule(compileLib('commitSessionExit.web.ts'), {
+      'react-dom': { flushSync: (commit) => commit() },
+    }, browser, env),
     './supabase': supabase,
     './authSession': authSession,
     './authFlow': authFlow,
@@ -583,11 +588,13 @@ async function run() {
   const independent = createDevice();
   const firstId = await seed(primary, first);
   const secondId = await seed(independent, second);
-  const browser = mountProvider({ ...primary, storageKey, href: `${base}/settings`, makeSdk, env });
+  let browser = mountProvider({ ...primary, storageKey, href: `${base}/settings`, makeSdk, env });
   let recovered;
   try {
     const signedIn = await untilState(browser, (state) => state.queryViewer === firstId, 'The provider should restore the first session.');
-    await signedIn.signIn(first.email, first.password);
+    await signedIn.signOut();
+    const welcome = await untilState(browser, (state) => !state.session, 'Signing out should allow a new login.');
+    await welcome.signIn(first.email, first.password);
     const firstView = await untilState(browser, (state) => state.queryViewer === firstId, 'The provider should sign in with a password.');
     const allowed = await firstView.client.from('local_auth_reader').select('id');
     check(allowed.data?.[0]?.id === firstId, 'The scoped data request should use the current reader.');
@@ -615,7 +622,19 @@ async function run() {
     const previous = await active.client.from('local_auth_reader').select('id');
     check(previous.error && readerRequests === before, 'A stale data request should stop before reaching GoTrue.');
 
-    await active.signIn(first.email, first.password);
+    // A password submission from the previous tab must never replace the
+    // new reader. Only that reader may leave the current browser session.
+    const saved = primary.shared.get(storageKey);
+    let staleRejected = false;
+    try { await active.signIn(first.email, first.password); } catch { staleRejected = true; }
+    check(saved && staleRejected && primary.shared.get(storageKey) === saved,
+      'The previous reader must not replace a different stored session.');
+    browser.dispose();
+    browser = mountProvider({ ...primary, storageKey, href: `${base}/settings`, makeSdk, env });
+    const switched = await untilState(browser, (state) => state.queryViewer === secondId, 'A reload should restore the new reader.');
+    await switched.signOut();
+    const left = await untilState(browser, (state) => !state.session, 'The new reader should be able to sign out.');
+    await left.signIn(first.email, first.password);
     const settings = await untilState(browser, (state) => state.queryViewer === firstId, 'The original reader should return after signing in.');
     let wrongEmailRejected = false;
     try { await settings.requestPasswordReset(second.email); } catch { wrongEmailRejected = true; }
@@ -655,10 +674,13 @@ async function run() {
     const replacementPassword = password();
     await reset.updatePassword(replacementPassword);
     const final = await untilState(recovered, (state) => state.queryViewer === firstId, 'Saving the password should finish recovery.');
-    await final.signIn(first.email, replacementPassword);
+    await final.signOut();
+    const cleared = await untilState(recovered, (state) => !state.session, 'After reset the user should be able to sign out.');
+    await cleared.signIn(first.email, replacementPassword);
     const resetComplete = await untilState(recovered, (state) => state.queryViewer === firstId, 'The new password should sign in normally.');
     const previousSession = (await primary.client.auth.getSession()).data.session;
     check(previousSession?.refresh_token, 'The original device should have a refresh token.');
+    logoutResponse = undefined;
     await resetComplete.signOut();
     const exited = await untilState(recovered, (state) => !state.session, 'Online sign-out should clear the original reader.');
     check(!primary.shared.has(storageKey), 'Online sign-out should clear the stored credential.');
