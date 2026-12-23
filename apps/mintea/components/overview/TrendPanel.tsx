@@ -120,12 +120,27 @@ export function TrendPanel({
       return { series: [], total: null, balance: balanceTrendComparison([]), outOfRange: true };
     }
   }, [data, granularity, metric]);
+  const latestCoverage = latest?.coverage;
+  const partialCoverage = latestCoverage && latestCoverage.coveredAccounts < latestCoverage.eligibleAccounts;
+  const recordedDate = latestCoverage?.lastRecordedDate;
+  // The first displayed value must have one verified reading for every
+  // account on that date. Later days may carry that same balance forward.
+  const singleBalance = metric === 'netWorth' && summary && !error && !balancesStale && !outOfRange &&
+    latest && recordedDate && recordedDate === first?.date && first.coverage &&
+    first.coverage.recordedAccounts === first.coverage.eligibleAccounts && !partialCoverage &&
+    balance.observations === 1 && !balance.scopeChanged && !balanceEndpoints?.hasUnverified
+    ? { date: recordedDate, cents: latest.valueCents } : null;
+  const compactBalance = startingHistory || singleBalance !== null;
+  const duplicateTotals = singleBalance && summary?.netCents === singleBalance.cents &&
+    summary.assetsCents === singleBalance.cents && summary.liabilitiesCents === 0;
+  const accountTotals = startingHistory || duplicateTotals ? null : summary;
+  const showCurrentTotals = Boolean(partialCoverage || singleBalance);
   const motionAllowed = useMotionAllowed(historyScope !== undefined);
   const scope = useMemo(() => JSON.stringify([historyScope, currency]), [currency, historyScope]);
   const view = `${metric}-${chart}-${preset}`;
   const pendingTransition = useRef<{ scope: string; view: string } | null>(null);
   const canRequestTransition = motionAllowed && !error && !balancesStale;
-  const canTransition = canRequestTransition && !noBalanceScope && !outOfRange;
+  const canTransition = canRequestTransition && !noBalanceScope && !outOfRange && !singleBalance;
   function changeView(next: TrendDisplay, nextPreset: RangePreset) {
     const target = `${next.metric}-${next.chart}-${nextPreset}`;
     if (canRequestTransition && target !== view) pendingTransition.current = { scope, view: target };
@@ -149,9 +164,6 @@ export function TrendPanel({
     ? formatShortDate(day) : `${formatShortDate(day)}, ${day.slice(0, 4)}`;
   const through = latest && (small && start?.slice(0, 4) === latest.date.slice(0, 4)
     ? formatShortDate(latest.date) : `${formatShortDate(latest.date)}, ${latest.date.slice(0, 4)}`);
-  const latestCoverage = latest?.coverage;
-  const partialCoverage = latestCoverage && latestCoverage.coveredAccounts < latestCoverage.eligibleAccounts;
-  const recordedDate = latestCoverage?.lastRecordedDate;
   const latestStatus = latest ? balancePointStatus(latest, recordedDate ? `Latest reading ${showDate(recordedDate)}` : undefined, false) : null;
   const context = [balance.scopeChanged ? 'Accounts in this trend changed' : null,
     latestStatus !== 'Recorded' ? latestStatus : null].filter(Boolean).join(' · ');
@@ -243,12 +255,15 @@ export function TrendPanel({
         <Text className="px-4 py-5 text-sm leading-5 text-ink-600 dark:text-ink-300">
           No {currency} accounts are included in net worth.
         </Text>
-      ) : currentTotal ? (
-        <View className="gap-1.5 px-4 pb-3 pt-2 sm:pt-3">
-          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Current total</Text>
-          <Money cents={currentTotal.netCents} currency={currency} size="xl" />
+      ) : currentTotal || singleBalance ? (
+        <View className="gap-1.5 px-4 pb-2 pt-1 sm:pt-2">
+          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
+            {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
+          </Text>
+          <Money cents={singleBalance?.cents ?? currentTotal?.netCents ?? null} currency={currency} size="xl" />
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-            {balanceAction ? 'Record a balance to start your net worth history.' : 'Your net worth history starts with the first recorded balance.'}
+            {singleBalance ? 'A second balance date starts the trend.'
+              : balanceAction ? 'Record a balance to start your net worth history.' : 'Your net worth history starts with the first recorded balance.'}
           </Text>
         </View>
       ) : data === undefined ? error ? null : (
@@ -281,8 +296,8 @@ export function TrendPanel({
       ) : null}
       {balanceAction ? (
         <Pressable ref={balanceAction.trigger} accessibilityRole="button" onPress={balanceAction.open}
-          className={`mx-4 min-h-11 flex-row items-center gap-2 self-start rounded-lg ${startingHistory
-            ? 'mb-3 bg-mint-50 px-3 py-2 hover:bg-mint-100 dark:bg-mint-950 dark:hover:bg-mint-900' : 'px-1'} ${focus}`}>
+          className={`mx-4 min-h-11 flex-row items-center gap-2 self-start rounded-lg ${compactBalance
+            ? 'mb-2 bg-mint-50 px-3 py-2 hover:bg-mint-100 dark:bg-mint-950 dark:hover:bg-mint-900' : 'px-1'} ${focus}`}>
           <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">{balanceAction.label}</Text>
           <Ionicons aria-hidden name="arrow-forward" color={colors.accent} size={15} accessible={false} />
         </Pressable>
@@ -293,29 +308,29 @@ export function TrendPanel({
           Values below zero represent a net credit on your debt accounts.
         </Text>
       ) : null}
-      {balanceDetails && !error && !balancesStale && !outOfRange && !noBalanceScope && metric !== 'cashFlow' && balanceEndpoints &&
+      {balanceDetails && !error && !balancesStale && !outOfRange && !noBalanceScope && !singleBalance && metric !== 'cashFlow' && balanceEndpoints &&
         balanceEndpoints.first.date < balanceEndpoints.last.date
         ? balanceDetails({ metric, currency, first: balanceEndpoints.first, last: balanceEndpoints.last }) : null}
       {!balancesStale ? <Pressable accessibilityRole="button" onPress={openAccounts}
         accessibilityHint={`Open account balances in ${currency}.`}
         className={`mx-3 min-h-11 gap-2 rounded-lg border-t border-ink-100 px-1 py-2.5 hover:bg-ink-50 sm:py-3 dark:border-ink-800 dark:hover:bg-ink-800 ${small ? 'items-stretch' : 'flex-row items-center'} ${focus}`}>
-        {summary && !startingHistory ? (
+        {accountTotals ? (
           <View className={`min-w-0 gap-1.5 ${small ? '' : 'flex-1'}`}>
-            {partialCoverage ? <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Current account totals</Text> : null}
+            {showCurrentTotals ? <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Current account totals</Text> : null}
             <View className={`gap-2 ${readableWidth < 250 ? '' : 'flex-row'}`}>
               {[
-                { label: 'Assets', amount: summary.assetsCents },
-                { label: (summary.liabilitiesCents ?? 0) > 0 ? 'Net credit' : 'Liabilities', amount: summary.liabilitiesCents === null ? null : Math.abs(summary.liabilitiesCents) },
+                { label: 'Assets', amount: accountTotals.assetsCents },
+                { label: (accountTotals.liabilitiesCents ?? 0) > 0 ? 'Net credit' : 'Liabilities', amount: accountTotals.liabilitiesCents === null ? null : Math.abs(accountTotals.liabilitiesCents) },
               ].map(({ label, amount }) => (
                 <View key={label} className={`min-w-0 gap-1 ${readableWidth < 250 ? '' : 'flex-1'}`}>
-                  <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{partialCoverage ? label : `Latest ${label.toLowerCase()}`}</Text>
+                  <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{showCurrentTotals ? label : `Latest ${label.toLowerCase()}`}</Text>
                   <Money cents={amount} currency={currency} size={panelWidth > 440 ? 'lg' : 'sm'} />
                 </View>
               ))}
             </View>
           </View>
         ) : null}
-        <View className={`max-w-full flex-row items-center gap-1 ${small || !summary || startingHistory ? 'justify-between' : ''} ${startingHistory && !small ? 'flex-1' : ''}`}>
+        <View className={`max-w-full flex-row items-center gap-1 ${small || !accountTotals ? 'justify-between' : ''} ${compactBalance && !accountTotals && !small ? 'flex-1' : ''}`}>
           <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
             {!summary || currencies.length > 1 ? `View accounts in ${currency}` : 'View accounts'}
           </Text>
