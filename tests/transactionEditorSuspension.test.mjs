@@ -8,6 +8,7 @@ import * as exit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
+import { createModalRouteFocus } from '../apps/mintea/lib/modalRouteFocus.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as editor from '../packages/core/src/domain/transactionEditor.ts';
@@ -102,6 +103,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     dispatch: (action) => dispatched.push(action),
     setParams: (change) => Object.assign(params, change),
   };
+  const replace = (href) => {
+    replaced.push(href);
+    pair.routeFocus?.navigate(href);
+  };
   const modules = {
     react: { useState, useEffect, useLayoutEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn,
       useSyncExternalStore: (_, read) => read() },
@@ -110,7 +115,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       AccessibilityInfo: { sendAccessibilityEvent: (control) => focusedControls.push(control) },
       BackHandler: { addEventListener: () => ({ remove() {} }) } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
-    'expo-router': { useRouter: () => ({ replace: (href) => replaced.push(href) }), useNavigation: () => navigation, usePathname: () => '/transaction/transaction',
+    'expo-router': { useRouter: () => ({ replace }), useNavigation: () => navigation, usePathname: () => '/transaction/transaction',
       useIsFocused: () => focused, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
     'expo-crypto': { randomUUID: () => 'fixed-removal-id' },
     'expo-router/react-navigation': { usePreventRemove: (guarded, callback) => useEffect(() => {
@@ -244,7 +249,13 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useDismiss': { useDismiss: () => () => { dismissed.push(true); } },
     '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
-    '../../lib/routeModal': { useRouteModal: () => (...args) => opened.push(args) },
+    '../../lib/routeModal': {
+      useRouteModal: () => (...args) => opened.push(args),
+      useReplaceRouteModal: () => (href) => {
+        pair.routeFocus?.remember(href);
+        replace(href);
+      },
+    },
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
     '../../lib/transactionEditorExit': exit,
     '../../lib/webSignInRecovery': webRecovery,
@@ -1033,8 +1044,9 @@ function confirmRemoval(screen) {
   return screen.finishAction();
 }
 
-function manualTransferScreen({ visibility = 'private', destinationType = 'credit', preview = {}, lostRemoval = false } = {}) {
+function manualTransferScreen({ visibility = 'private', destinationType = 'credit', preview = {}, lostRemoval = false, routeFocus } = {}) {
   return transactionScreen({
+    platform: routeFocus ? 'web' : 'ios',
     visibility,
     context: { manually_recorded_pair: true, counterpart_updated_at: 'pair-revision' },
     record: { household_id: 'home', transfer_pair_id: 'paired' },
@@ -1050,10 +1062,33 @@ function manualTransferScreen({ visibility = 'private', destinationType = 'credi
         destination_id: 'paired', destination_revision: 'pair-revision', destination_account_id: 'card', destination_account_revision: 'card-revision',
         review_revision: 'exact-transfer-review', blocked_reason: null, ...preview,
       },
-      lostRemoval,
+      lostRemoval, routeFocus,
     },
   });
 }
+
+test('closing the other transfer entry returns to the original Activity row', () => {
+  const focus = createModalRouteFocus();
+  const activity = { key: 'tabs', name: '(tabs)', state: { routes: [{ key: 'activity', name: 'transactions' }] } };
+  const path = '/transactions?review=1';
+  const opener = {};
+  const routeName = 'transaction/[id]';
+  const first = { routes: [activity, { key: 'source', name: routeName, params: { id: 'transaction' } }] };
+  focus.arm({ routes: [activity] }, 'activity', path, { name: routeName, id: 'transaction' }, opener);
+  focus.observe(first);
+  const screen = manualTransferScreen({ routeFocus: {
+    remember: ({ params }) => focus.replace(first, 'source', { name: routeName, id: params.id }),
+    navigate: ({ params }) => focus.observe({ routes: [activity, { key: 'destination', name: routeName, params }] }),
+  } });
+  screen.render();
+  screen.render()('SegmentedControl').onChange('actions');
+  screen.render()('TransferMatchPanel').onOpenPair();
+  assert.deepEqual(screen.replaced, [{ pathname: '/transaction/[id]', params: { id: 'paired' } }]);
+  assert.equal(focus.pending(), null);
+  focus.observe({ routes: [activity] });
+  assert.equal(focus.pending()?.focus, opener);
+  assert.equal(focus.matches({ routes: [activity] }, path), true);
+});
 
 test('removing a recorded transfer requires a clean draft and reviews both accounts before replaying a lost response', async () => {
   const screen = manualTransferScreen({ visibility: 'family', lostRemoval: true });

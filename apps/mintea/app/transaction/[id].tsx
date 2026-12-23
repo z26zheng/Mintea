@@ -33,7 +33,7 @@ import { categoryImpact, categoryImpactContext } from '../../lib/categoryImpact'
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
-import { useRouteModal } from '../../lib/routeModal';
+import { useReplaceRouteModal, useRouteModal } from '../../lib/routeModal';
 import { isNativeTabRemoval, nativeTabHandoff, type NativeTabRemoval } from '../../lib/nativeTabIntent';
 import { editorBrowserEntry, guardEditorHistory, transactionEditorExit } from '../../lib/transactionEditorExit';
 import { guardWebBeforeUnload } from '../../lib/webSignInRecovery';
@@ -202,6 +202,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const access = useAccountAccess();
   const dismiss = useDismiss('/(tabs)/transactions');
   const router = useRouter();
+  const replaceModal = useReplaceRouteModal();
   const openModal = useRouteModal();
   const navigation = useNavigation<NavigationProp<{ 'transaction/[id]': { focus?: string } }>>();
   const focused = useIsFocused();
@@ -1582,7 +1583,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                 onOpenPair={pairedRecord ? () => {
                   if (dirty || busy || staleSnapshot || !navigation.isFocused() || pendingOperation.current ||
                       pairedRecord.updated_at !== original.counterpart_updated_at || pairedRecord.transfer_pair_id !== current.id) return;
-                  router.replace({ pathname: '/transaction/[id]', params: { id: pairedRecord.id } });
+                  replaceModal({ pathname: '/transaction/[id]', params: { id: pairedRecord.id } });
                 } : undefined}
                 onMatch={(entry) => mutateAction({
                   kind: 'match',
