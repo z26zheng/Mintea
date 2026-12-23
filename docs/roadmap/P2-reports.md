@@ -11,8 +11,13 @@ its settings within a Family. Exports remain a separate decision.
 When a posted, visible credit has no category, it can increase reported
 income. Use **Review uncategorized inflows** in Overview, Reports or the
 recent-income estimate to check the exact entries for the displayed period
-and currency. Where the savings rate is available, the explanation shows
-the income used to calculate it. For a return, choose the original expense
+and currency. A small unclassified credit can make net income positive and
+produce an extreme percentage. When those credits are the only reason net
+income is positive, choose **Review inflows and savings rate**. The review
+shows net cash flow divided by net income and the entries to check. When
+net income is zero or negative, the rate is unavailable.
+
+For a return, choose the original expense
 category to reduce spending. A transfer category excludes the entry from
 Reports and Budget. [Activity corrections](P1-smart-transactions.md)
 

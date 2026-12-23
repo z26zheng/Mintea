@@ -597,15 +597,18 @@ when the form closes. Attaching the original file is a separate action.
 
 ### On-device receipt prices
 
-On a supported native build, choose or take a JPEG or PNG from **Add a
-receipt**, then tap **Read item prices on this device**. The account owner can
-use this on eligible unsplit purchases. Check and edit the suggested names and
-prices, select which to add to the split draft, and assign categories. Save the
-split after reviewing how it allocates the exact purchase total. Mintea keeps
-the image, recognized text, and draft items in memory for this flow. Saving the
-split stores category totals. **Save receipt** is the separate action that
-uploads the selected file. Applying prices to the draft closes file selection.
-Choose the photo again if you also want to attach it.
+On a supported native build, the owner can open **Receipts** on an eligible
+posted purchase before splitting it. Open a saved JPEG or PNG, or choose a
+picture under **Add a receipt**. Tap **Read item prices on this device**.
+Opening a saved picture requires current access and downloads it once. The
+reader reuses the preview bytes and leaves the attachment in place.
+
+Check and edit the suggested names and prices, select items and assign
+categories. If the entire charge belongs in one category, use **Details**.
+For a split, review the exact amounts after proportional adjustments for
+tax or other differences. **Save split** stores category totals. The scan
+and draft stay in memory. Applying new prices closes file selection. To
+attach a new file, choose it again and tap **Save receipt**.
 
 iOS uses Apple Vision. Android includes a bundled English Tesseract scanner.
 Four offline instrumentation tests passed on an API 36 emulator. Physical

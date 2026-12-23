@@ -81,6 +81,14 @@ purchases, accounts, email addresses and provider responses were fictional.
 | Close a request | Closing River Music without a provider outcome ended the fictional concierge request. The $19.99 bill stayed scheduled. Repeated same-day requests now show their UTC times in both the list text and accessible names. |
 | Check the household day | At UTC midnight five savings tests failed because the fixture used the Mac’s previous day. The revised tests passed in Los Angeles, UTC and Kiritimati. The enrollment check deliberately gives the database and household different calendar dates. |
 
+### Reviewing pictures and income
+
+| Task | Result with fictional data |
+|---|---|
+| Read a saved picture | On Android 16, the account owner opened a saved PNG on an unsplit purchase and chose **Read item prices on this device**. **Keep reviewing** retained three selected items after a close attempt. The calculator distributed $0.83 over $10.49 of items. The adjusted prices were $3.77, $5.12 and $2.43. The review grouped these into $3.77 and $7.55. After saving, the local database held one $11.32 parent, two matching parts and the same single attachment. Recheck saved pictures on iOS and physical hardware. |
+| Check the savings rate | With $92.99 of spending, an unclassified $1.13 refund was the only income. The review explained why the rate came to −8,129.2%. Moving the refund to Groceries left $91.86 of spending and no income. Net cash flow remained −$91.86. The explanation now said positive net income was needed. |
+| Reach Profile without scrolling the whole sidebar | At 1280 × 720 the desktop sidebar kept Search, Appearance and Profile visible around the navigation links. The links can scroll independently. |
+
 ### Earlier hosted observations
 
 The production website served the August build. Read-only checks confirmed

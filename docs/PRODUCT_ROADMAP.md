@@ -25,6 +25,7 @@ Use two unrelated fictional households and start one of them empty.
 | Record money once | Add an account manually, choose a CSV or start a bank connection. Activity carries a single eligible account into a new transaction. Both forms guard against unconfirmed saves. | Lose a confirmation, retry the original save and verify a single account or transaction. |
 | Record a refund | Use **Refund** for a new return or **Categorize as refund** on eligible posted money in. Choose the original expense category and check the preview. | Compare income, spending and net cash before and after the correction. Try Undo and verify a new credit against the same category. |
 | Explain a deposit | **Review uncategorized inflows** opens the posted credits in the displayed income figure. The category preview explains how a return changes spending. | Check a refund in Overview, Reports and a recent-income estimate. Repeat with a transfer and a budget-excluded category. |
+| Read a saved receipt | Open a saved JPEG or PNG in **Receipts** on an eligible purchase you own. Choose **Read item prices on this device**, check items and review the allocation. | Match the purchase to the cent. Verify the original attachment count and check the split in Activity and Reports. |
 | Resume a paused savings goal | Choose **Update balance** on an eligible manual account. Confirm an unchanged amount or edit it. **Manage account link** changes the source. | Test two same-day observations and another reader. Verify one observation for the date and no new transaction. |
 | Track a private request | Search for cancellation, negotiation or bill requests. Repeated requests on the same day show a time when the other labels match. | Close a fictional request without a provider outcome. The bill should stay scheduled. |
 | Check an interrupted save | **Check recording** verifies the original request. Only **Retry recording** in the open form resends the same details. [Recovery rules](roadmap/P1-smart-transactions.md#check-an-interrupted-save) | Lose the response after a commit. Confirm one purchase after reload. A second login for the same owner must not see the first login’s confirmation. |
@@ -69,7 +70,10 @@ tests are deferred.
 An earlier iPhone 17e simulator run checked local sign-in, reports and Apple
 Vision with synthetic receipts. Android now bundles offline English receipt
 recognition. Four instrumentation tests passed on an Android API 36 emulator.
-Current iOS simulator and integrated QA are in progress. [Android receipts](ANDROID_RECEIPTS.md)
+Both mobile clients switched users and reopened after sign-out. The Android
+emulator also read a saved receipt, applied $0.83 in adjustments and saved two
+parts totaling $11.32. Repeat the saved-picture flow with Apple Vision.
+[Android receipts](ANDROID_RECEIPTS.md)
 The Android 16 emulator ran a locally signed ARM64 Release test build.
 Its budget matched the selected category preview and overall sample total.
 In the signed-in app, the balance and six-month gain matched the iPhone

@@ -358,14 +358,18 @@ navigation and real hosted returns for the device review.
   JPEG with a maximum long edge of 2,400 pixels. File selection preserves
   bytes. Android API 26–28 offers photos and files without broad storage
   access. Use physical hardware for camera validation.
-- **Read item prices.** Choose a staged JPEG or PNG and explicitly request
+- **Read item prices.** Choose a new JPEG or PNG, or open a saved picture in
+  **Receipts** on a posted purchase before splitting it. The account owner
+  needs current access to open the file. Explicitly request
   [on-device recognition](roadmap/P1-smart-transactions.md#on-device-receipt-prices).
   Apple Vision on the simulator read two items from both formats, excluded
   the tax, heading and total, and rejected invalid bytes. Check skewed and
   low-light photos on hardware. Review the text before applying the draft.
-  Applying items closes the file selection. To attach the receipt, select it
-  again and choose **Save receipt**. Android uses bundled offline English
-  recognition. Check the exact Play artifact for the model, libraries,
+  Applying items closes the file selection. To attach a new receipt, select
+  it again and choose **Save receipt**. Reading a saved picture reuses the
+  downloaded file. Android uses bundled offline English recognition. The
+  emulator split one $11.32 purchase from a saved PNG and retained one
+  attachment. Repeat on iOS. Check the Play artifact for the model, libraries,
   permissions and declarations. [Android receipts](ANDROID_RECEIPTS.md)
 - **Review files.** Import positions from a holdings CSV into one
   investment account. Check the column mapping, invalid rows, duplicates

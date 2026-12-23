@@ -79,7 +79,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Transfer detection and pairing | Implemented — reviewed pairing, revision checks and recovery after an eligible exact bank repost | Core | Premium |
 | Bulk editing | Implemented — reviewed batches and selective undo, including tag behavior and eligible review assignments | Core | Premium |
 | Review queue | Implemented — personal and assigned Family reviews, plus unusually high private purchases with earlier posted evidence | Core | Absent |
-| Receipt capture and attachments | Implemented — private files and photos, plus reviewed on-device price extraction on iOS and Android. [Android receipts](ANDROID_RECEIPTS.md) | Core — AI scan | Absent |
+| Receipt capture and attachments | Implemented — private files and photos, plus reviewed on-device price extraction from new and saved pictures on iOS and Android. [Android receipts](ANDROID_RECEIPTS.md) | Core — AI scan | Absent |
 | Item-level retail categorization | Partial — manual, pasted or scanned prices, category review, proportional tax and discount allocation | Core | Absent |
 | Learned auto-categorization | Partial — suggests categories after consistent private corrections. The reader decides whether to save | Core | Free |
 
@@ -87,7 +87,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Income, spending, net cash flow, savings rate | Implemented — linked cash-flow evidence, net change by category and paired comparisons for current and prior periods | Core | Free |
+| Income, spending, net cash flow, savings rate | Implemented — linked cash-flow evidence, a review when uncategorized inflows determine the savings rate, and paired period comparisons | Core | Free |
 | Category breakdown with drilldown | Shipped | Core | Premium |
 | Merchant and account breakdowns | Shipped | Core | Premium |
 | Tag-based reporting | Implemented — filters, private tag caps and tagged statements | Core | Absent |

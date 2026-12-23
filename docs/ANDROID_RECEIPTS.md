@@ -1,13 +1,28 @@
 # Android receipt scanning
 
-In an Android build, open an eligible posted purchase in an account you own
-and choose a picture under **Add a receipt**. Tap **Read item prices on this
-device** to start. Tap **Show source picture** to check names and prices
-against the receipt while you review. Use the zoom controls and scroll the
-picture to inspect details. Hiding the picture keeps your edits and selections.
-Choose which items to add to the draft. Assign categories, review the exact
-allocation and save the split. You can skip scanning and enter or paste prices. **Save
-receipt** uploads the selected file as a separate action.
+Open an eligible, unsplit posted purchase in your own account. Choose
+**Receipts** and either open a saved JPEG or PNG, or choose a picture under
+**Add a receipt**. Opening a saved file needs a connection and current access.
+**Read item prices on this device** uses the downloaded preview without
+another upload. A PDF can be attached but cannot be scanned.
+
+1. Choose **Show source picture** to check names and prices. Zoom or
+   scroll the picture to inspect details. Hiding it keeps edits and selections.
+2. Edit or deselect items. Add the items to the draft and assign categories.
+   For a single category, cancel the split and set the category under **Details**.
+3. Choose **Review allocation** and check the category amounts. **Show item
+   adjustments** shows how tax or any remainder changes each item’s price.
+   **Save split** stores the category totals.
+
+You can also enter or paste prices. If you scanned a new file and want to
+keep it, choose it again and tap **Save receipt**. A previously saved picture
+remains attached to the original purchase.
+
+In an Android 16 emulator check, the three prices on a saved PNG totaled
+$10.49. The reader excluded the heading, tax and total. The calculator added
+$0.28, $0.37 and $0.18 to the items. After saving, PostgreSQL still held
+one $11.32 purchase and one file. The two category amounts were $3.77 and
+$7.55. The test used a fictional receipt and local services.
 
 The scanner uses an English model included in the APK. For best results, use
 a sharp picture of an upright receipt with good contrast and the item prices

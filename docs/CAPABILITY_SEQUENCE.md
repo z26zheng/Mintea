@@ -74,7 +74,7 @@ These features need regression coverage whenever the definition of posted activi
 |---|---|---|---|
 | 27 | Monthly budget accuracy | Implemented — posted spending, exclusions, splits, credits, weekly cap reviews, daily room through month end, exact dates, upcoming target timeline, private funding checks, upcoming expense reminders, private refill calculations and savings previews | Compare filtered breakdowns across month boundaries |
 | 28 | Notification delivery | Implemented — common connection checks, signed email feedback and independent push dispatch | Verify scheduled evaluation and delayed delivery on staging |
-| 29 | Native release | Earlier signed test builds ran on an iOS 27 simulator and Android 16 emulator. Four Android receipt instrumentation tests passed offline on API 36 | Current iOS simulator and integrated QA in progress. Physical devices, hosted provider redirects and store review remain pending |
+| 29 | Native release | The iOS simulator and Android 16 emulator switched between fictional users and reopened signed out. Four Android receipt tests passed offline on API 36 | Repeat saved-picture review on iOS. Physical devices, hosted provider redirects and store review remain pending |
 | 30 | Family joining with existing data | Partial — invitation preview shows whether personal goals, reports and saved searches can move. Caps for deleted tags and open Family goals protect the original household | Review populated moves and ownership |
 
 ## Phase 3 — Reach the user · 31–35
@@ -150,7 +150,7 @@ not apply changes automatically or use accepted suggestions as new evidence.
 | 60 | Fund analysis and diversification | Partial — concentration by entered investment, account and class. No look-through to securities inside funds | Requires verified fund data |
 | 61 | Gains, losses and tax lots | Partial — annual recorded sales export with known and unknown basis separated, explicit reconciliation with open lots and private receipts | Provider reconciliation and tax adjustments |
 | 62 | Business and rental tracking | Partial — tagged personal income and expense statements with monthly detail and reviewed CSV | Monarch Plus |
-| 63 | Item-level retail categorization | Partial — manual or pasted prices, reviewed on-device scans on iOS and Android, exact adjustments | Physical camera, split review and upload checks. [Android verification](ANDROID_RECEIPTS.md) |
+| 63 | Item-level retail categorization | Partial — manual or pasted prices and reviewed on-device scans of new or saved pictures. An Android emulator saved a split with the original file intact | Physical camera and signed-build file checks. [Android verification](ANDROID_RECEIPTS.md) |
 | 64 | Natural-language assistant | Partial — local comparisons, ranked entries, gross movements, net cash flow, spending changes by merchant or category, named merchant frequency, days with no recorded purchases and supporting transactions | Extend deterministic coverage with traceable answers |
 | 65 | User-selectable data provider | Absent | Only once connection-failure data justifies a second aggregator — P8.1 |
 | 66 | Multi-currency | Partial — original currencies plus current and two-date estimates with source readings in Accounts | Hosted ECB monitoring, longer history and planning policy |
