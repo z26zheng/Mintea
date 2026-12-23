@@ -54,6 +54,9 @@ import { ReportCashFlow } from '../../components/reports/ReportCashFlow';
 import { SpendingCalendar } from '../../components/reports/SpendingCalendar';
 import { CustomReportDates, REPORT_PERIODS, ReportChoice, ReportFilterBar, reportRangeLabel, type ReportOptions } from '../../components/reports/ReportControls';
 import { focusReportControl } from '../../components/reports/reportFocus';
+import {
+  familyPublishingAccountOptions, labelReportAccountBreakdown, labelReportAccountFlow, reportAccountCatalog, reportAccountOptions,
+} from '../../components/reports/reportAccounts';
 import { SavedReports } from '../../components/reports/SavedReports';
 import { ReportSummary, type ReportComparisonStatus } from '../../components/reports/ReportSummary';
 import { ReportTrends } from '../../components/reports/ReportTrends';
@@ -294,6 +297,8 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const visibilityKey = useMemo(() => [...visibleIds].sort().join(','), [visibleIds]);
   const familyAccountError = viewingFamily && familyView && visibleIds.size !== familyView.filters.accountIds.length;
   const enabled = baseEnabled && (!viewingFamily || (familyView !== null && !familyAccountError && !familyDateError && mfaStatus === 'ready'));
+  const accountCatalog = useMemo(() => enabled ? reportAccountCatalog(visibleAccounts, { viewerId: userId, householdId }, viewingFamily) : null,
+    [enabled, visibleAccounts, userId, householdId, viewingFamily]);
   const selectedAccountIds = useMemo(() => filters.accountIds.length > 0
     ? new Set(filters.accountIds.filter((id) => visibleIds.has(id))) : null, [filters.accountIds, visibleIds]);
   const unavailableAccountCount = filters.accountIds.filter((id) => !visibleIds.has(id)).length;
@@ -396,8 +401,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
       }
     }
     return {
-      accountIds: visibleAccounts.map((account) => ({ id: account.id, label: account.name,
-        sublabel: viewingBusiness && account.visibility === 'family' ? `${account.currency} · Family` : account.currency })),
+      accountIds: reportAccountOptions(accountCatalog, viewingBusiness),
       categoryIds: [
         ...((data?.categories ?? []).filter((category) => category.system_key !== 'uncategorized' && groupTypes.get(category.id) !== 'transfer')
           .sort((a, b) => a.display_order - b.display_order || a.name.localeCompare(b.name))
@@ -407,7 +411,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
       merchantIds: [...merchants].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label)),
       tagIds: [...tags].map(([id, value]) => ({ id, ...value })).sort((a, b) => a.label.localeCompare(b.label)),
     };
-  }, [current.data, previous.data, previous.isSuccess, visibleIds, currency, visibleAccounts, householdId, viewingBusiness]);
+  }, [current.data, previous.data, previous.isSuccess, visibleIds, currency, householdId, viewingBusiness, accountCatalog]);
 
   const report = useMemo(() => {
     if (!loadEnabled || viewingBusiness || !current.data || current.data.truncated) return null;
@@ -419,14 +423,16 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
         : grouping === 'account' ? breakdownByAccount(matches, types)
           : breakdownByGroup(matches, categories, groups);
     const { summary, activity } = summarizeReportActivity(matches, types);
+    const flow = reportAnalysis === 'flow' ? buildReportCashFlow(matches, categories, groups, grouping) : null;
+    const accountLabels = grouping === 'account' ? accountCatalog?.labels : undefined;
     return {
       summary, activity, inflows: summarizeUncategorizedInflows(activity.income),
       trend: reportAnalysis === 'trend' ? reportActivityTrend(matches, types, bounds.current) : null,
-      flow: reportAnalysis === 'flow' ? buildReportCashFlow(matches, categories, groups, grouping) : null,
+      flow: flow && accountLabels ? labelReportAccountFlow(flow, accountLabels) : flow,
       calendar: reportAnalysis === 'calendar' ? reportSpendingByDay(matches, types, bounds.current) : null,
-      breakdown,
+      breakdown: breakdown && accountLabels ? labelReportAccountBreakdown(breakdown, accountLabels) : breakdown,
     };
-  }, [current.data, filters, currency, visibleIds, householdId, grouping, reportAnalysis, bounds.current, loadEnabled, viewingBusiness]);
+  }, [current.data, filters, currency, visibleIds, householdId, grouping, reportAnalysis, bounds.current, loadEnabled, viewingBusiness, accountCatalog]);
 
   const businessStatement = useMemo(() => viewingBusiness && householdId && current.isSuccess && current.data
     ? buildBusinessStatement({ data: current.data, filters, currency, accountIds: visibleIds, householdId, range: bounds.current }) : null,
@@ -560,7 +566,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   // preceding report's period until its parameters have been applied.
   if (openingReport) return <ReportOpening />;
 
-  return <SpendingEvidenceAccounts accounts={enabled ? personalAccounts : undefined} viewerId={userId} householdId={householdId}>
+  return <SpendingEvidenceAccounts accounts={accountCatalog?.accounts} viewerId={userId} householdId={householdId}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16" showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
@@ -625,7 +631,8 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                     <AskMintea key={askKey}
                       accessSources={[{ queryKey: profileKey, data: profile }, { queryKey: scopeKey, data: scope.data }]}
                       period={period.preset} today={today} householdId={householdId} currency={currency} availableCurrencies={currencyChoices}
-                      filters={filters} visibleIds={visibleIds} filterCount={filterCount} current={askCurrent} previous={askPrevious} />
+                      filters={filters} visibleIds={visibleIds} accountLabels={accountCatalog?.labels} filterCount={filterCount}
+                      current={askCurrent} previous={askPrevious} />
                   ) : null}
                 </>
               ) : null}
@@ -791,7 +798,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
           setOpenedVersion={setSavedVersion}
           view={viewingBusiness ? { period, filters, grouping: 'category', currency, analysis: 'business' } : { period, filters, grouping, currency }}
           canSave={canSaveView}
-          familyAccounts={personalAccounts.filter(({ visibility }) => visibility === 'family').map(({ id, name, currency }) => ({ id, label: name, sublabel: currency }))}
+          familyAccounts={enabled ? familyPublishingAccountOptions(personalAccounts, { viewerId: userId, householdId }, selectedAccountIds) : []}
           categories={options.categoryIds}
           tags={(current.data?.tags ?? []).map(({ id, name }) => ({ id, label: name }))}
           open={openView}

@@ -33,6 +33,7 @@ export type AskExpenseGroup = {
 
 export type AskPeriod = {
   range: DateRange;
+  accountLabels?: ReadonlyMap<string, string>;
   posted: TransactionView[];
   income: TransactionView[];
   expenses: TransactionView[];
@@ -229,7 +230,7 @@ const labels: Record<Metric, string> = {
 
 type AskSource = { status: string; fetchStatus: string; isInvalidated: boolean } | undefined;
 
-export type AskEvidence = { current: unknown; previous: unknown; today?: string };
+export type AskEvidence = { current: unknown; previous: unknown; today?: string; accountLabels?: ReadonlyMap<string, string> };
 
 export function isCurrentAskSource(state: AskSource) {
   return state?.status === 'success' && state.fetchStatus === 'idle' && !state.isInvalidated;
@@ -251,7 +252,8 @@ export function askSourceState(sources: readonly AskSource[]): 'current' | 'chec
 
 /** Both evidence snapshots must still be the ones the report passed to Ask. */
 export function askEvidenceMatches(state: ReturnType<typeof askSourceState>, expected: AskEvidence, latest: AskEvidence) {
-  return state === 'current' && expected.current === latest.current && expected.previous === latest.previous && expected.today === latest.today;
+  return state === 'current' && expected.current === latest.current && expected.previous === latest.previous && expected.today === latest.today &&
+    expected.accountLabels === latest.accountLabels;
 }
 
 function identifyMetric(value: string): Metric | undefined {
@@ -291,8 +293,10 @@ function verifiedAccounts(periods: readonly AskPeriod[]) {
     for (const { account, account_id, household_id } of period.posted) {
       if (!account?.name || account.id !== account_id || account.household_id !== household_id || seen.has(account_id)) continue;
       seen.add(account_id);
-      const item = accounts.get(account.id) ?? { id: account.id, label: account.name, names: new Set<string>() };
+      const label = period.accountLabels?.get(account.id) ?? account.name;
+      const item = accounts.get(account.id) ?? { id: account.id, label, names: new Set<string>() };
       item.names.add(normalize(account.name));
+      item.names.add(normalize(label));
       accounts.set(account.id, item);
     }
   }
@@ -541,7 +545,7 @@ function groups(data: AskPeriod, dimension: Dimension) {
 }
 
 /** Use the same category breakdown to partition posted contributing rows exactly. */
-export function makeAskPeriod(input: Pick<AskPeriod, 'range' | 'posted' | 'category' | 'merchant'>): AskPeriod {
+export function makeAskPeriod(input: Pick<AskPeriod, 'range' | 'accountLabels' | 'posted' | 'category' | 'merchant'>): AskPeriod {
   const expenses = new Set(input.category.flatMap((row) => row.transactions.map(({ id }) => id)));
   const posted = input.posted.filter(({ amount_cents }) => amount_cents !== 0);
   return {
@@ -558,7 +562,7 @@ function filterAskPeriod(period: AskPeriod, include: (transaction: TransactionVi
   });
   // The posted rows have already passed split-parent checks in the full report.
   return {
-    range, posted: period.posted.filter(include), income: period.income.filter(include), expenses: period.expenses.filter(include),
+    ...period, range, posted: period.posted.filter(include), income: period.income.filter(include), expenses: period.expenses.filter(include),
     category: filterGroups(period.category), merchant: filterGroups(period.merchant),
   };
 }

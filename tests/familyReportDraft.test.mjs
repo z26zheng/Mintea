@@ -67,7 +67,7 @@ function sharing() {
   const props = {
     client: {}, scope: { userId: 'reader', householdId: 'home' },
     view: { period: { preset: 'thisMonth' }, currency: 'USD', grouping: 'category', filters: reports.EMPTY_REPORT_FILTERS },
-    familyAccounts: [{ id: account, label: 'Shared account' }], categories: [], tags: [],
+    familyAccounts: [{ id: account, label: 'Shared account · Ending in 1234' }], categories: [], tags: [],
   };
   function render() {
     slots = session;
@@ -112,6 +112,7 @@ test('recovery keeps Family choices but requires a new review and accepts a sing
   const { options, input } = writes[0];
   assert.deepEqual(input.audience, [{ user_id: 'partner', membership_token: 'first' }]);
   assert.deepEqual(input.reviewed.filters.accountIds, [account]);
+  assert.doesNotMatch(JSON.stringify(input), /Shared account|Ending in|1234/);
   suspend();
   await options.onSuccess(null, input);
   options.onSettled();

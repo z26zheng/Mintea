@@ -719,6 +719,11 @@ test('an exact account name narrows supported metrics and supporting entries wit
       EMPTY_REPORT_FILTERS, 'USD', new Set([...scopedIds, duplicate.id])),
   };
   assert.equal(answerMinteaQuestion('Spending in account "Rewards Card"', ambiguous).title, 'Several accounts share that name');
+  ambiguous.current.accountLabels = new Map([[card.id, 'Rewards Card · Ending in 1234'], [duplicate.id, 'Rewards Card · Ending in 5678']]);
+  const qualified = answerMinteaQuestion('Spending in account "Rewards Card · Ending in 5678"', ambiguous);
+  assert.equal(qualified.title, 'Net spending · Rewards Card · Ending in 5678');
+  assert.deepEqual(ids(qualified.evidence[0]), ['second-card']);
+  assert.equal(answerMinteaQuestion('Spending in account "Rewards Card"', ambiguous).title, 'Several accounts share that name');
 });
 
 test('unquoted account and merchant names do not silently swallow a currency or date', () => {

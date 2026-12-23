@@ -8,6 +8,7 @@ import ts from 'typescript';
 
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import * as reports from '../packages/core/src/domain/reports.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 
 const require = createRequire(import.meta.url);
 const fileName = 'reports.tsx';
@@ -15,6 +16,11 @@ const source = readFileSync(new URL('../apps/mintea/app/(tabs)/reports.tsx', imp
 const { outputText } = ts.transpileModule(source, {
   fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
+const accountsFile = new URL('../apps/mintea/components/reports/reportAccounts.ts', import.meta.url);
+const reportAccounts = {};
+new Function('require', 'exports', ts.transpileModule(readFileSync(accountsFile, 'utf8'), {
+  fileName: accountsFile.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText)((id) => id === '../../lib/accountDisambiguation' ? accountDisambiguation : require(id), reportAccounts);
 const profile = { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles', currency: 'CAD' };
 function render(reader, params = {}, viewport = { width: 1200 }) {
   const views = [];
@@ -61,6 +67,7 @@ function render(reader, params = {}, viewport = { width: 1200 }) {
       reportRangeLabel: ({ start, end }) => start + ' to ' + end,
       ReportChoice: ({ title }) => title, REPORT_PERIODS: [],
     },
+    '../../components/reports/reportAccounts': reportAccounts,
   };
   const dependencies = (id) => modules[id] ?? (id.startsWith('../../components/reports/') ? {} : require(id));
   const exports = {};
@@ -82,6 +89,59 @@ test('a direct report visit cannot open a temporary UTC month or currency', () =
     assert.deepEqual(views.map((query) => query.queryKey), [['profile', 'reader']]);
     assert.deepEqual(clocks, []);
   }
+});
+
+test('report account labels use only the visible catalog and Family readers never receive mask qualifiers', () => {
+  const scope = { viewerId: 'reader', householdId: 'home' };
+  const shared = { id: 'shared-a', name: 'Willow Checking', household_id: 'home', owner_user_id: 'reader',
+    visibility: 'family', type: 'depository', currency: 'USD', plaid_item_id: 'link-a', mask: '1234' };
+  const other = { ...shared, id: 'shared-b', owner_user_id: 'partner', plaid_item_id: 'link-b', mask: '5678' };
+  const privateAccount = { ...shared, id: 'private', plaid_item_id: 'link-private', visibility: 'private', mask: '3456', is_hidden: true };
+  const accounts = [privateAccount, shared, other];
+  const personal = reportAccounts.reportAccountCatalog(accounts, scope);
+  assert.deepEqual(reportAccounts.reportAccountOptions(personal).map(({ label }) => label), [
+    'Willow Checking · Ending in 3456', 'Willow Checking · Ending in 1234', 'Willow Checking · Ending in 5678',
+  ]);
+  const family = reportAccounts.reportAccountCatalog(accounts, { ...scope, viewerId: 'partner' }, true);
+  assert.deepEqual([...family.labels.values()], ['Willow Checking · Account 1', 'Willow Checking · Account 2']);
+  assert.ok(family.accounts.every(({ mask, plaid_item_id }) => mask === null && plaid_item_id === null));
+  assert.deepEqual([...reportAccounts.reportAccountCatalog([shared], scope, true).labels.values()], ['Willow Checking']);
+  assert.equal(reportAccounts.reportAccountCatalog([privateAccount], { ...scope, viewerId: 'partner' }), null);
+  assert.deepEqual(reportAccounts.reportAccountOptions(null), []);
+
+  assert.deepEqual(reportAccounts.familyPublishingAccountOptions(accounts, scope, new Set([shared.id, privateAccount.id])), [
+    { id: shared.id, label: 'Willow Checking', sublabel: 'USD' },
+  ]);
+  assert.deepEqual(reportAccounts.familyPublishingAccountOptions(accounts, scope, null).map(({ label }) => label), [
+    'Willow Checking · Ending in 1234', 'Willow Checking · Ending in 5678',
+  ]);
+});
+
+test('account breakdown and cash-flow labels change without changing their contributing transactions or totals', () => {
+  const expense = { id: 'groceries', group_id: 'expense', name: 'Groceries' };
+  const income = { id: 'paycheck', group_id: 'income', name: 'Paycheck' };
+  const groups = [{ id: 'expense', type: 'expense' }, { id: 'income', type: 'income' }];
+  const categories = [expense, income];
+  function entry(id, accountId, category, amount_cents) {
+    return { id, account_id: accountId, account: { id: accountId, name: 'Checking' }, category,
+      category_id: category.id, amount_cents, date: '2026-12-21' };
+  }
+  const entries = [entry('salary', 'first', income, 1500), entry('food-first', 'first', expense, -500),
+    entry('food-second', 'second', expense, -300), entry('refund', 'second', expense, 50)];
+  const labels = new Map([['first', 'Checking · Ending in 1234'], ['second', 'Checking · Ending in 5678']]);
+  const breakdown = reports.breakdownByAccount(entries, reports.buildGroupTypeByCategoryId(categories, groups));
+  const shown = reportAccounts.labelReportAccountBreakdown(breakdown, labels);
+  assert.deepEqual(shown.rows.map(({ label }) => label), [...labels.values()]);
+  assert.equal(shown.totalCents, breakdown.totalCents);
+  assert.equal(shown.rows[1].transactions, breakdown.rows[1].transactions);
+
+  const flow = reports.buildReportCashFlow(entries, categories, groups, 'account');
+  const chart = reportAccounts.labelReportAccountFlow(flow, labels);
+  assert.deepEqual(chart.inflows.map(({ label }) => label), [labels.get('first'), 'Expense credits']);
+  assert.deepEqual(chart.outflows.map(({ label }) => label), [...labels.values(), 'Cash flow surplus']);
+  assert.equal(chart.outflows[1].transactions, flow.outflows[1].transactions);
+  assert.equal(chart.volumeCents, flow.volumeCents);
+  assert.ok(entries.every(({ account }) => account.name === 'Checking'));
 });
 
 test('a verified report keeps household dates across New Year even when UTC is in January', () => {

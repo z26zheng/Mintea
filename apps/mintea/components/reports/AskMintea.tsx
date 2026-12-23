@@ -30,6 +30,7 @@ type AskMinteaProps = {
   availableCurrencies: readonly string[];
   filters: ReportFilters;
   visibleIds: ReadonlySet<string>;
+  accountLabels?: ReadonlyMap<string, string>;
   current: ReportSource;
   previous: ReportSource | null;
   filterCount: number;
@@ -38,13 +39,14 @@ type AskMinteaProps = {
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
 
-function askPeriod({ range, data }: AskMinteaProps['current'], scope: Pick<AskMinteaProps, 'currency' | 'filters' | 'visibleIds' | 'householdId'>) {
+function askPeriod({ range, data }: AskMinteaProps['current'], scope: Pick<AskMinteaProps, 'currency' | 'filters' | 'visibleIds' | 'householdId' | 'accountLabels'>) {
   const types = buildGroupTypeByCategoryId(data.categories, data.groups);
   const matches = filterReportTransactions(data.transactions, types, scope.filters, scope.currency, scope.visibleIds, scope.householdId);
   const groupNames = new Map(data.groups.map(({ id, name }) => [id, name]));
   const categoryGroups = new Map(data.categories.map(({ id, group_id }) => [id, groupNames.get(group_id)]));
   return makeAskPeriod({
     range,
+    accountLabels: scope.accountLabels,
     posted: reportableTransactions(matches, types),
     category: breakdownByCategory(matches, types).rows.map((row) => ({ ...row, groupLabel: categoryGroups.get(row.id) })),
     merchant: breakdownByMerchant(matches, types).rows.map((row) => row.id === 'uncategorized'
@@ -347,12 +349,12 @@ function AskPanel({ props, checking, canSubmit, question, setQuestion, close, vi
   const input = useRef<TextInput>(null);
   const answerView = useRef<View>(null);
   const native = Platform.OS !== 'web';
-  const evidence = { current: props.current.data, previous: props.previous?.data ?? null, today: props.today };
+  const evidence = { current: props.current.data, previous: props.previous?.data ?? null, today: props.today, accountLabels: props.accountLabels };
   const context = useMemo(() => visible && !checking ? {
     preset: props.period, today: props.today, currency: props.currency, availableCurrencies: props.availableCurrencies,
     current: askPeriod(props.current, props), previous: props.previous ? askPeriod(props.previous, props) : null,
   } : null, [visible, checking, props.period, props.today, props.currency, props.availableCurrencies, props.filters,
-    props.householdId, props.visibleIds, props.current.range, props.current.data, props.previous?.range, props.previous?.data]);
+    props.householdId, props.visibleIds, props.accountLabels, props.current.range, props.current.data, props.previous?.range, props.previous?.data]);
   const answer = visible && response && askEvidenceMatches(checking ? 'checking' : 'current', response.evidence, evidence) ? response.answer : null;
   const lastQuestion = answer ? response?.question : undefined;
   const suggestions = useMemo(() => context ? suggestAskQuestions(context, lastQuestion) : [], [context, lastQuestion]);
