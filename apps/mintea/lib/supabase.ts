@@ -5,8 +5,10 @@ import * as Crypto from 'expo-crypto';
 import { AuthClient, createClient } from '@supabase/supabase-js';
 import { createMinteaClient, type Database, type MinteaClient } from '@mintea/core';
 
-import { sessionStorage } from './sessionStorage';
+import { authSessionKey, sessionStorage } from './sessionStorage';
 import { installNativeAuthPrimitives } from './nativeAuth';
+
+export { authSessionKey } from './sessionStorage';
 
 if (Platform.OS !== 'web') {
   installNativeAuthPrimitives(globalThis, {
@@ -20,7 +22,6 @@ const url = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
 
 export const isSupabaseConfigured = Boolean(url && anonKey);
-export const authSessionKey = url ? `sb-${new URL(url).hostname.split('.')[0]}-auth-token` : '';
 
 /**
  * Built lazily rather than at import time so a missing `.env.local` shows the

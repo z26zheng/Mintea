@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 
-import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, recoverySessionId } from '../apps/mintea/lib/authSession.ts';
+import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, guardSessionWrites, recoverySessionId } from '../apps/mintea/lib/authSession.ts';
 
 const session = (userId, token) => ({ user: { id: userId }, access_token: token });
 
@@ -58,10 +58,10 @@ test('recovery records can be tied to a session across refresh without retaining
 test('offline sign-out forgets the old credential and PKCE verifier without removing another session', async () => {
   const key = 'sb-project-auth-token';
   const data = new Map([[key, JSON.stringify(session('first', 'first-token'))], [`${key}-code-verifier`, 'verifier']]);
-  const storage = {
-    getItem: async (item) => data.get(item) ?? null,
-    removeItem: async (item) => { data.delete(item); },
-  };
+  const storage = createWebAuthStorage(() => ({
+    getItem: (item) => data.get(item) ?? null,
+    removeItem: (item) => { data.delete(item); },
+  }), async (write) => write());
   assert.equal(await forgetLocalSession(storage, key, 'obsolete-token'), false);
   assert.equal(data.size, 2);
   assert.equal(await forgetLocalSession(storage, key, 'first-token'), true);
@@ -69,6 +69,33 @@ test('offline sign-out forgets the old credential and PKCE verifier without remo
   data.set(`${key}-code-verifier`, 'orphaned-verifier');
   assert.equal(await forgetLocalSession(storage, key, undefined), true);
   assert.equal(data.size, 0);
+});
+
+test('an old refresh write cannot restore a signed-out browser session or overwrite a replacement', async () => {
+  const key = 'fixture-session';
+  const makeSession = (sid, iat) => JSON.stringify(session('reader',
+    `header.${Buffer.from(JSON.stringify({ sub: 'reader', session_id: sid, iat })).toString('base64url')}.signature`));
+  const first = makeSession('first', 1);
+  const refreshed = makeSession('first', 2);
+  const replacement = makeSession('replacement', 3);
+  const values = new Map([[key, first]]);
+  const backend = {
+    getItem: (item) => values.get(item) ?? null,
+    setItem: (item, value) => { values.set(item, value); },
+    removeItem: (item) => { values.delete(item); },
+  };
+  const open = () => createWebAuthStorage(() => backend, async (write) => write());
+  const oldTab = guardSessionWrites(open(), key, () => new Error('stale refresh'));
+  const newTab = guardSessionWrites(open(), key, () => new Error('stale refresh'));
+  assert.equal(await oldTab.getItem(key), first);
+  await oldTab.setItem(key, refreshed);
+  assert.equal(await oldTab.getItem(key), refreshed);
+  assert.equal(await forgetLocalSession(newTab, key, JSON.parse(refreshed).access_token), true);
+  await assert.rejects(oldTab.setItem(key, refreshed), /stale refresh/);
+  assert.equal(await newTab.getItem(key), null);
+  await newTab.setItem(key, replacement);
+  await assert.rejects(oldTab.setItem(key, refreshed), /stale refresh/);
+  assert.equal(await oldTab.getItem(key), replacement);
 });
 
 test('a credential replacement inside the old read/delete interval wins over a waiting sign-out', async () => {

@@ -8,7 +8,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createClient } from '@supabase/supabase-js';
+import { AuthRetryableFetchError, createClient } from '@supabase/supabase-js';
 import ts from 'typescript';
 
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
@@ -92,7 +92,7 @@ function mountProvider({ client, storage, storageKey, href, makeSdk, env, webFet
   };
   const core = { getDeviceTimeZone: () => 'UTC', readMfaStatus, createMinteaClient: () => client };
   const reactNative = { Platform: { OS: 'web' } };
-  const sessionStorage = { sessionStorage: storage };
+  const sessionStorage = { sessionStorage: storage, authSessionKey: storageKey };
   const supabase = loadModule(compileLib('supabase.ts'), {
     'react-native-url-polyfill/auto': {},
     'react-native': reactNative,
@@ -163,6 +163,7 @@ async function run() {
   const storageKey = `sb-${local.hostname.split('.')[0]}-auth-token`;
   const env = { EXPO_PUBLIC_SUPABASE_URL: base, EXPO_PUBLIC_SUPABASE_ANON_KEY: anonKey };
   let readerRequests = 0;
+  let logoutResponse;
 
   async function localFetch(input, init) {
     const url = loopback(typeof input === 'string' || input instanceof URL ? input : input.url);
@@ -174,7 +175,9 @@ async function run() {
       if (!user.ok) return user;
       return Response.json([{ id: (await user.json()).id }]);
     }
-    return fetch(input, { ...init, redirect: 'manual', signal: init?.signal ?? AbortSignal.timeout(8000) });
+    const response = fetch(input, { ...init, redirect: 'manual', signal: init?.signal ?? AbortSignal.timeout(8000) });
+    if (url.origin === base && url.pathname === '/auth/v1/logout') logoutResponse = response;
+    return response;
   }
 
   const makeSdk = (url, key, options = {}) => createClient(url, key, {
@@ -182,11 +185,13 @@ async function run() {
   });
 
   function createDevice(shared = new Map()) {
-    const storage = createWebAuthStorage(() => ({
+    const browserStorage = createWebAuthStorage(() => ({
       getItem: (name) => shared.get(name) ?? null,
       setItem: (name, value) => { shared.set(name, value); },
       removeItem: (name) => { shared.delete(name); },
     }), async (operation) => operation());
+    const storage = authSession.guardSessionWrites(browserStorage, storageKey,
+      () => new AuthRetryableFetchError('Your session changed. Try again.', 409));
     return {
       storage,
       shared,
@@ -368,6 +373,7 @@ async function run() {
     await resetComplete.signOut();
     const exited = await untilState(recovered, (state) => !state.session, 'Online sign-out should clear the original reader.');
     check(!primary.shared.has(storageKey), 'Online sign-out should clear the stored credential.');
+    check(logoutResponse && (await logoutResponse).ok, 'GoTrue should accept the original device’s revocation request.');
     const retired = await createDevice().client.auth.refreshSession({ refresh_token: previousSession.refresh_token });
     check(retired.error && !retired.data.session, 'The local sign-out should revoke the original refresh token.');
     await exited.signIn(first.email, replacementPassword);

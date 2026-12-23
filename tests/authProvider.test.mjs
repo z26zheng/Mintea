@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 import * as flow from '../apps/mintea/lib/authFlow.ts';
@@ -10,6 +11,14 @@ import * as assurance from '../apps/mintea/lib/assuranceState.ts';
 import * as native from '../apps/mintea/lib/nativeAuth.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
+
+const nativeStorageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
+const chunksUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
+const hook = registerHooks({ resolve(specifier, context, nextResolve) {
+  return nextResolve(context.parentURL === nativeStorageUrl && specifier === '@mintea/core' ? chunksUrl : specifier, context);
+} });
+const { createNativeSessionStorage } = await import(nativeStorageUrl);
+hook.deregister();
 
 const knownSession = (id, issuedAt = 0) => ({
   user: { id, email: `${id}@example.test` },
@@ -21,8 +30,9 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 }).outputText;
 
 function authProvider(path, first, callback, {
-  platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange, revokeSession, beforeStorageWrite,
-  beforePasswordRequest, passwordResult, beforeOAuthExchange, afterSessionRead,
+  platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
+  revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordRequest, passwordResult,
+  beforeOAuthExchange, afterSessionRead, nativeStorage, locks,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = new Map(stored);
@@ -34,6 +44,7 @@ function authProvider(path, first, callback, {
   const passwordUpdates = [];
   const authorizations = [];
   const oauthExchanges = [];
+  const revocations = [];
   const redirects = [];
   const browserOpen = Promise.withResolvers();
   let linkingListener;
@@ -71,7 +82,7 @@ function authProvider(path, first, callback, {
     onAuthStateChange(listener) { authEvent = listener; return { data: { subscription: { unsubscribe() {} } } }; },
     initialize: async () => ({}),
     getSession: async () => {
-      const session = JSON.parse(items.get(key) ?? 'null');
+      const session = JSON.parse((nativeStorage ? await nativeStorage.getItem(key) : items.get(key)) ?? 'null');
       afterSessionRead?.();
       return { data: { session } };
     },
@@ -109,13 +120,8 @@ function authProvider(path, first, callback, {
       calls.push([email, options.emailRedirectTo]);
       return { error: null, data: { session: null } };
     },
-    admin: { signOut: (token, scope) => { assert.equal(offline, false); return revokeSession(token, scope); } },
-    signOut: async () => {
-      assert.notEqual(platform, 'web', 'offline sign-out should not contact the server');
-      store(null);
-      authEvent('SIGNED_OUT', null);
-      return { error: null };
-    },
+    admin: { signOut: (token, scope) => { revocations.push([token, scope]); return revokeSession(token, scope); } },
+    signOut: async () => assert.fail('Sign-out must target the departing credential explicitly.'),
     startAutoRefresh: async () => {},
     stopAutoRefresh: async () => {},
     mfa: { getAuthenticatorAssuranceLevel: async () => ({}) },
@@ -159,15 +165,11 @@ function authProvider(path, first, callback, {
     './webSignInRecovery': webRecovery,
     './homeShortcuts': { homeShortcutInbox: { receive() {}, duringSignOut: (endSession) => endSession() } },
     './pushEnrollment': { revokeNativePushForSignOut: async () => {} },
-    './sessionStorage': { sessionStorage: platform === 'web' ? createWebAuthStorage(() => ({
+    './sessionStorage': { sessionStorage: nativeStorage ?? createWebAuthStorage(() => ({
       getItem: (item) => items.get(item) ?? null,
       setItem: (item, value) => { items.set(item, value); },
       removeItem: (item) => { items.delete(item); },
-    }), async (write) => { await beforeStorageWrite?.(); return write(); }) : {
-      getItem: async (item) => items.get(item) ?? null,
-      setItem: async (item, value) => { items.set(item, value); },
-      removeItem: async (item) => { items.delete(item); },
-    } },
+    }), async (write) => { await beforeStorageWrite?.(); return write(); }) },
     './supabase': {
       authSessionKey: key,
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
@@ -193,7 +195,7 @@ function authProvider(path, first, callback, {
   }, exports, browser, { env: {
     EXPO_PUBLIC_SUPABASE_URL: 'https://example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture-public-key',
   } }, {
-    crypto: { randomUUID }, navigator: {},
+    crypto: { randomUUID }, navigator: { locks },
     fetch: async (url, options) => {
       beforePasswordRequest?.();
       assert.equal(url, 'https://example.test/auth/v1/user');
@@ -211,7 +213,7 @@ function authProvider(path, first, callback, {
     },
   });
   return {
-    calls, items, tabItems, key, store, authorizations, oauthExchanges, redirects, browserOpen, passwordUpdates, browser,
+    calls, items, tabItems, key, store, authorizations, oauthExchanges, redirects, browserOpen, passwordUpdates, browser, revocations,
     visit(path) {
       browser.location = new URL(`https://example.test${path}`);
       browser.location.assign = location.assign;
@@ -221,6 +223,7 @@ function authProvider(path, first, callback, {
     link(url) { linkingListener({ url }); },
     signIn(next) { store(next); authEvent('SIGNED_IN', next); },
     receive(event, next) { store(next); authEvent(event, next); },
+    notify(event, next) { authEvent(event, next); },
     disconnect() { offline = true; },
     storageChanged() { listeners.get('storage')?.({ key }); },
     render() {
@@ -754,6 +757,7 @@ test('the provider retires an old data client and can clear current credentials 
   view.items.set('mintea.auth-signed-in-reset', 'pending-reset');
   view.disconnect();
   await current.signOut();
+  assert.deepEqual(view.revocations, []);
   assert.equal(view.render().session, null);
   assert.equal(view.items.has(view.key), false);
   assert.equal(view.items.has(`${view.key}-code-verifier`), false);
@@ -775,27 +779,80 @@ test('a sign-out queued before a new login cannot clear the replacement session 
   assert.equal(view.items.get(`${view.key}-code-verifier`), 'new-verifier');
 });
 
-test('without Web Locks a completed local logout cannot remove the replacement login or its verifier', async () => {
-  const started = Promise.withResolvers();
-  const revoke = Promise.withResolvers();
+test('local sign-out completes during a stalled revocation and preserves a later login and verifier', async () => {
+  for (const [platform, hasLocks] of [['web', true], ['web', false], ['ios', false]]) {
+    const requests = [];
+    const revoke = Promise.withResolvers();
+    const first = knownSession('first');
+    const view = authProvider('/settings', first, null, {
+      platform,
+      locks: hasLocks ? { request: async (_key, command) => command() } : undefined,
+      revokeSession: async (token, scope) => { requests.push([token, scope]); return revoke.promise; },
+    });
+    view.render();
+    await tick();
+    const old = view.render();
+    await old.signOut();
+    assert.deepEqual(requests, [[first.access_token, 'local']]);
+    assert.equal(view.render().session, null);
+    assert.equal(view.items.has(view.key), false);
+    await assert.rejects(old.client.accessToken(), /session changed/);
+
+    // The SDK can notify subscribers about a refresh whose write happened
+    // before sign-out removed the session from storage.
+    view.notify('TOKEN_REFRESHED', knownSession('first', 1));
+    assert.equal(view.render().session, null);
+
+    const next = knownSession('following');
+    view.setPasswordSession(next);
+    await view.render().signIn('following@example.test', 'fixture-password');
+    view.items.set(`${view.key}-code-verifier`, 'new-verifier');
+    view.items.set('mintea.auth-signed-in-reset', 'other-reset');
+    revoke.resolve({ error: null });
+    await tick();
+    assert.deepEqual(JSON.parse(view.items.get(view.key)), next);
+    assert.equal(view.items.get(`${view.key}-code-verifier`), 'new-verifier');
+    assert.equal(view.items.get('mintea.auth-signed-in-reset'), 'other-reset');
+    assert.equal(view.render().session.user.id, 'following');
+  }
+});
+
+test('native sign-out reports an unwritten deletion and retries the durable session', async () => {
+  const key = 'sb-project-auth-token';
+  const memory = (before = () => {}) => {
+    const values = new Map();
+    return {
+      getItem: async (name) => values.get(name) ?? null,
+      setItem: async (name, value) => { before(name); values.set(name, value); },
+      removeItem: async (name) => { before(name); values.delete(name); },
+    };
+  };
+  let locked = false;
+  const secure = memory((name) => { if (locked && name === key) throw new Error('Keystore write failed'); });
+  const legacy = memory();
+  const open = () => createNativeSessionStorage(secure, legacy);
+  const nativeStorage = open();
   const first = knownSession('first');
-  const view = authProvider('/settings', first, null, {
-    revokeSession: async (token, scope) => { started.resolve({ token, scope }); return revoke.promise; },
+  await nativeStorage.setItem(key, JSON.stringify(first));
+  const requests = [];
+  const view = authProvider('/settings', null, null, {
+    platform: 'ios', nativeStorage, revokeSession: async (...args) => { requests.push(args); },
   });
   view.render();
   await tick();
-  const result = view.render().signOut();
-  assert.deepEqual(await started.promise, { token: first.access_token, scope: 'local' });
-  const next = knownSession('following');
-  view.signIn(next);
-  view.items.set(`${view.key}-code-verifier`, 'new-verifier');
-  view.items.set('mintea.auth-signed-in-reset', 'other-reset');
-  revoke.resolve({ error: null });
-  await assert.rejects(result, /session changed/);
-  assert.deepEqual(JSON.parse(view.items.get(view.key)), next);
-  assert.equal(view.items.get(`${view.key}-code-verifier`), 'new-verifier');
-  assert.equal(view.items.get('mintea.auth-signed-in-reset'), 'other-reset');
-  assert.equal(view.render().session.user.id, 'following');
+  assert.equal(view.render().session.user.id, 'first');
+
+  locked = true;
+  await assert.rejects(view.render().signOut(), /Keystore write failed/);
+  assert.deepEqual(requests, []);
+  assert.equal(await nativeStorage.getItem(key), null);
+  assert.equal(await open().getItem(key), JSON.stringify(first));
+
+  locked = false;
+  await view.render().signOut();
+  assert.equal(view.render().session, null);
+  assert.equal(await open().getItem(key), null);
+  assert.deepEqual(requests, [[first.access_token, 'local']]);
 });
 
 test('replacement during an offline sign-out cannot fall through to an unconditional SDK sign-out', async () => {

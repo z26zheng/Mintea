@@ -199,6 +199,24 @@ test('an unavailable keystore makes removal reject and suppresses reads until a 
   assert.equal(await storage.getItem(key), newValue);
 });
 
+test('conditional removal distinguishes a failed durable read and preserves replacement credentials', async () => {
+  const { secure, storage, open } = fixture();
+  const verifier = `${key}-code-verifier`;
+  await storage.setItem(key, oldValue);
+  await storage.setItem(verifier, 'verifier');
+  secure.before = async (action, name) => {
+    if (action === 'get' && name === key) throw new Error('locked');
+  };
+  assert.equal(await storage.getItem(key), null);
+  await assert.rejects(storage.removeIfCurrent(key, () => assert.fail('Storage read did not succeed'), [verifier]), /locked/);
+
+  secure.before = async () => {};
+  await storage.setItem(key, newValue);
+  assert.equal(await storage.removeIfCurrent(key, (value) => value === oldValue, [verifier]), false);
+  assert.equal(await open().getItem(key), newValue);
+  assert.equal(await open().getItem(verifier), 'verifier');
+});
+
 test('removal fences an in-flight read and an earlier staged write', async () => {
   for (const operation of ['get', 'set']) {
     const { secure, storage, open } = fixture();

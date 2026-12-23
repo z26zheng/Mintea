@@ -1,9 +1,12 @@
+import { toByteArray } from 'base64-js';
+
 type Session = { access_token: string; user: { id: string } };
 
 export function createAuthSessionBoundary<S extends Session = Session>(sessionId: (value: S) => string | null = () => null) {
   let session: S | null = null;
   let scope = {};
   let recovering = false;
+  const retired = new Set<string>();
 
   function record(event: string, next: S | null) {
     const sameReader = session?.user.id === next?.user.id;
@@ -22,6 +25,8 @@ export function createAuthSessionBoundary<S extends Session = Session>(sessionId
 
   return {
     record,
+    retire(value: S) { retired.add(sessionId(value) ?? value.access_token); },
+    wasRetired(value: S) { return retired.has(sessionId(value) ?? value.access_token); },
     snapshot: () => ({ session, scope, recovering }),
     completeRecovery(expectedScope: object) {
       if (scope === expectedScope) recovering = false;
@@ -51,6 +56,11 @@ export function recoverySessionId(session: Session, decodeBase64: (encoded: stri
   }
 }
 
+export function localSessionId(session: Session): string | null {
+  return recoverySessionId(session,
+    (encoded) => String.fromCharCode(...toByteArray(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '='))));
+}
+
 export function createAuthCommandQueue(exclusive: <T>(command: () => Promise<T>) => Promise<T> = (command) => command()) {
   let pending = Promise.resolve();
   return function run<T>(command: () => Promise<T>) {
@@ -62,8 +72,9 @@ export function createAuthCommandQueue(exclusive: <T>(command: () => Promise<T>)
 
 type LocalStorage = {
   getItem(key: string): Promise<string | null>;
-  removeItem(key: string): Promise<void>;
-  removeIfCurrent?(key: string, matches: (raw: string | null) => boolean, related: readonly string[]): Promise<boolean>;
+  setItem(key: string, value: string): Promise<void>;
+  setIfCurrent(key: string, value: string, matches: (raw: string | null) => boolean): Promise<boolean>;
+  removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[]): Promise<boolean>;
 };
 
 export function storedAccessToken(serialized: string | null): string | null {
@@ -77,21 +88,43 @@ export function storedAccessToken(serialized: string | null): string | null {
 
 /** A retryable auth error can leave a session on disk. Forget only the attempted session. */
 export async function forgetLocalSession(
-  storage: LocalStorage, key: string, expectedToken: string | undefined, related: readonly string[] = [],
+  storage: Pick<LocalStorage, 'removeIfCurrent'>, key: string, expectedToken: string | undefined,
+  related: readonly string[] = [], isCurrent: () => boolean = () => true,
 ) {
-  if (storage.removeIfCurrent) {
-    // Re-read inside the same write lock as SDK credential and verifier writes.
-    // A check before waiting for that lock cannot authorize the deletion.
-    const removed = await storage.removeIfCurrent(key, (raw) => {
-      const stored = storedAccessToken(raw);
-      return raw === null || stored === expectedToken;
-    }, [`${key}-code-verifier`, ...related]);
-    return removed && await storage.getItem(key) === null;
+  // Re-read under the same storage lock as credential and verifier writes.
+  // Native storage's public read can mask a failed durable deletion.
+  return storage.removeIfCurrent(key, (raw) => isCurrent() && (
+    expectedToken === undefined ? raw === null : storedAccessToken(raw) === expectedToken
+  ), [`${key}-code-verifier`, ...related]);
+}
+
+/** Close the SDK refresh race between its final session read and its storage write. */
+export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKey: string,
+  staleWrite: () => Error): T {
+  const observed = new Set<string>();
+  function sessionId(raw: string | null): string | null {
+    try {
+      const session: Session | null = raw === null ? null : JSON.parse(raw);
+      return session ? localSessionId(session) : null;
+    } catch {
+      return null;
+    }
   }
-  const token = storedAccessToken(await storage.getItem(key));
-  if (token && token !== expectedToken) return false;
-  if (token) await storage.removeItem(key);
-  for (const name of related) await storage.removeItem(name);
-  await storage.removeItem(`${key}-code-verifier`);
-  return storedAccessToken(await storage.getItem(key)) === null;
+  return {
+    ...storage,
+    async getItem(key: string) {
+      const raw = await storage.getItem(key);
+      if (key === sessionKey) {
+        const id = sessionId(raw);
+        if (id) observed.add(id);
+      }
+      return raw;
+    },
+    async setItem(key: string, value: string) {
+      const id = key === sessionKey ? sessionId(value) : null;
+      if (!id || !observed.has(id)) return storage.setItem(key, value);
+      // A refresh preserves the ID it read. A new sign-in creates a new ID.
+      if (!await storage.setIfCurrent(key, value, (raw) => sessionId(raw) === id)) throw staleWrite();
+    },
+  };
 }

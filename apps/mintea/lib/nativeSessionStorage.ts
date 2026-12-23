@@ -30,7 +30,7 @@ const retirementKey = (key: string) => `${key}.session-v2.legacy-retired`;
 const legacyCountKey = (key: string) => `${key}.session-v2.legacy-count`;
 const otherBank = (bank: Bank): Bank => bank === 'a' ? 'b' : 'a';
 
-export function createNativeSessionStorage(secure: SessionStorage, legacy: SessionStorage): SessionStorage {
+export function createNativeSessionStorage(secure: SessionStorage, legacy: SessionStorage) {
   const pending = new Map<string, Promise<void>>();
   const removalFences = new Map<string, symbol>();
   const retiredLegacy = new Set<string>();
@@ -59,6 +59,19 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
   async function readChunks(prefix: string, count: number): Promise<string | null> {
     const chunks = await Promise.all(Array.from({ length: count }, (_, index) => secure.getItem(chunkKey(prefix, index))));
     return joinChunks(chunks);
+  }
+
+  function readActive(key: string, active: Manifest): Promise<string | null> {
+    if (active.kind === 'bank') return readChunks(bankKey(key, active.bank), active.count);
+    if (active.kind === 'legacy') return readChunks(key, active.count);
+    return Promise.resolve(null);
+  }
+
+  async function readDurable(key: string, active: Manifest): Promise<string | null> {
+    if (active.kind === 'missing' && !retiredLegacy.has(key) && await legacy.getItem(retirementKey(key)) === null) {
+      return legacy.getItem(key);
+    }
+    return readActive(key, active);
   }
 
   async function clearChunks(prefix: string, first: number, count: number) {
@@ -126,16 +139,38 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
     ]);
   }
 
+  async function removeDurably(key: string, previous: Manifest) {
+    const retired = retireLegacy(key, true);
+    try {
+      await secure.setItem(key, REMOVED);
+    } catch (error) {
+      // If the legacy copy is gated, deleting the pointer is also safe.
+      if (!await retired) throw error;
+      await secure.removeItem(key);
+    }
+    // Leave the committed chunks intact when both removal paths fail so a
+    // retry can still identify the session behind the in-memory fence.
+    await Promise.all([retired, cleanRemoved(key, previous)]);
+  }
+
+  function removeItem(key: string) {
+    // An already queued read must not deliver a session after removal starts.
+    removalFences.set(key, Symbol());
+    return inOrder(key, async () => {
+      const previous = parseManifest(await secure.getItem(key).catch(() => null));
+      await removeDurably(key, previous);
+    });
+  }
+
   return {
-    getItem(key) {
+    getItem(key: string) {
       return inOrder(key, async () => {
         if (removalFences.has(key)) return null;
         try {
           const active = parseManifest(await secure.getItem(key));
           let value: string | null = null;
           if (active.kind === 'bank' || active.kind === 'legacy') {
-            const prefix = active.kind === 'bank' ? bankKey(key, active.bank) : key;
-            value = await readChunks(prefix, active.count);
+            value = await readActive(key, active);
             await retireLegacy(key);
             if (active.kind === 'bank' && value !== null && !inspected.has(key)) {
               const cleaned = await Promise.allSettled([cleanBank(key, otherBank(active.bank)), cleanLegacyChunks(key)]);
@@ -159,7 +194,7 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
       });
     },
 
-    setItem(key, value) {
+    setItem(key: string, value: string) {
       const fence = removalFences.get(key);
       return inOrder(key, async () => {
         const canPublish = () => removalFences.get(key) === fence;
@@ -169,21 +204,27 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
       });
     },
 
-    removeItem(key) {
-      // An already queued read must not deliver a session after removal starts.
-      removalFences.set(key, Symbol());
+    setIfCurrent(key: string, value: string, matches: (raw: string | null) => boolean) {
+      const fence = removalFences.get(key);
       return inOrder(key, async () => {
-        const previous = parseManifest(await secure.getItem(key).catch(() => null));
-        const retired = retireLegacy(key, true);
-        try {
-          await secure.setItem(key, REMOVED);
-        } catch (error) {
-          // If the legacy copy is gated, deleting the pointer is also safe.
-          if (!await retired) throw error;
-          await secure.removeItem(key);
-        } finally {
-          await Promise.all([retired, cleanRemoved(key, previous)]);
-        }
+        const canPublish = () => removalFences.get(key) === fence;
+        const previous = parseManifest(await secure.getItem(key));
+        if (fence || !canPublish() || !matches(await readDurable(key, previous))) return false;
+        await commit(key, value, previous, canPublish);
+        return canPublish();
+      });
+    },
+
+    removeItem,
+
+    removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[]) {
+      return inOrder(key, async () => {
+        const previous = parseManifest(await secure.getItem(key));
+        if (!matches(await readDurable(key, previous))) return false;
+        removalFences.set(key, Symbol());
+        for (const name of related) await removeItem(name);
+        await removeDurably(key, previous);
+        return true;
       });
     },
   };

@@ -13,7 +13,7 @@ import {
 
 import { sessionStorage } from './sessionStorage';
 import { authSessionKey, sessionDataClient, withWebOAuthClient } from './supabase';
-import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, recoverySessionId, storedAccessToken } from './authSession';
+import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, recoverySessionId, storedAccessToken } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
   createNativeLinkQueue, initialNativeUrl, isNativeOAuthPath, NATIVE_OAUTH_CALLBACK, NATIVE_OAUTH_TTL_MS,
@@ -38,7 +38,7 @@ import {
   readAuthTaskIntent,
   readNativeOAuthAttempt,
   readRecoveryRecord,
-  signOutCurrentDevice,
+  revokeCurrentDeviceSession,
   webAuthTask,
   webAuthCode,
   type AccountPath,
@@ -307,8 +307,7 @@ function clearRecovery(client: MinteaClient, session: Session, isCurrent = () =>
 }
 
 export function AuthProvider({ client, children }: { client: MinteaClient; children: ReactNode }) {
-  const boundary = useMemo(() => createAuthSessionBoundary<Session>((value) =>
-    typeof atob === 'function' ? recoverySessionId(value, atob) : null), [client]);
+  const boundary = useMemo(() => createAuthSessionBoundary<Session>(localSessionId), [client]);
   const runAuthCommand = useMemo(() => createAuthCommandQueue((command) => {
     const locks = Platform.OS === 'web' ? globalThis.navigator?.locks : undefined;
     return locks ? locks.request(`mintea:auth:${authSessionKey}`, command) : command();
@@ -449,11 +448,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           // Sign-out can be requested while the SDK is finishing its exchange.
           // Retire only that result before releasing the queue or loading gate.
           const token = next.access_token;
-          await signOutCurrentDevice(client, async () => {
-            if (!await forgetLocalSession(sessionStorage, authSessionKey, token)) return false;
-            if (boundary.snapshot().session?.access_token === token) receiveSession.current?.('SIGNED_OUT', null);
-            return true;
-          });
+          const isCurrent = () => boundary.snapshot().session?.access_token === token;
+          if (await forgetLocalSession(sessionStorage, authSessionKey, token, [], isCurrent)) {
+            boundary.retire(next);
+            if (isCurrent()) receiveSession.current?.('SIGNED_OUT', null);
+            if (onlineManager.isOnline()) void revokeCurrentDeviceSession(client, token);
+          }
           return;
         }
         if (canceled()) return;
@@ -512,6 +512,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     let sessionEvent: Session | null | undefined;
     const onSession = (event: AuthChangeEvent, next: Session | null) => {
       if (event === 'INITIAL_SESSION' && sessionEvent !== undefined) return;
+      // A refresh can finish saving just before sign-out wins the storage lock
+      // and still deliver its notification after the local session is retired.
+      if (next && boundary.wasRetired(next)) return;
       sessionEvent = next;
       const previous = boundary.snapshot();
       const scope = boundary.record(event, next);
@@ -910,38 +913,20 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           if (!queued.session) return;
           throw changed();
         }
-        async function currentToken() {
-          const token = boundary.snapshot().session?.access_token;
-          const stored = authSessionKey ? storedAccessToken(await sessionStorage.getItem(authSessionKey)) : token ?? null;
-          if (boundary.snapshot().scope !== dataScope || stored !== (token ?? null)) throw changed();
-          return token;
-        }
-        await currentToken();
-        await clearNativeOAuth();
+        const token = queued.session?.access_token;
+        const related = Platform.OS === 'web' ? [SIGNED_IN_RESET_KEY] : [SIGNED_IN_RESET_KEY, NATIVE_OAUTH_KEY];
+        const isCurrent = () => boundary.snapshot().scope === dataScope;
+        if (!authSessionKey || !await forgetLocalSession(sessionStorage, authSessionKey, token, related, isCurrent)) throw changed();
+
         authTask.suppress();
-        await writeAuthTaskIntent(null);
-        await revokeNativePushForSignOut();
-        const token = await currentToken();
-        const forget = authSessionKey ? async () => {
-          if (!await forgetLocalSession(sessionStorage, authSessionKey, token, [SIGNED_IN_RESET_KEY])) return false;
-          const current = boundary.snapshot();
-          if (current.session && current.scope !== dataScope) return false;
-          if (current.session) receiveSession.current?.('SIGNED_OUT', null);
-          return true;
-        } : undefined;
-        const online = onlineManager.isOnline();
-        if (forget && (!online || (Platform.OS === 'web' && !globalThis.navigator?.locks))) {
-          // The SDK's normal signOut reads shared storage and unconditionally
-          // clears it after the request. Without a cross-tab command lock,
-          // target the captured credential with the same local logout API.
-          if (token && online) {
-            await client.auth.admin.signOut(token, 'local').catch(() => undefined);
-          }
-          if (!await forget()) throw changed();
-          return;
+        void writeAuthTaskIntent(null);
+        // Start revoking the departing binding before a replacement can enroll.
+        void revokeNativePushForSignOut().catch(() => {});
+        if (queued.session) {
+          boundary.retire(queued.session);
+          if (isCurrent()) receiveSession.current?.('SIGNED_OUT', null);
         }
-        await signOutCurrentDevice(client, forget);
-        if (forget && !await forget()) throw changed();
+        if (token && onlineManager.isOnline()) void revokeCurrentDeviceSession(client, token);
       });
       return Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
     },

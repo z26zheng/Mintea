@@ -30,7 +30,7 @@ import {
   validateAuthEmail,
   validateAuthPassword,
   signInStatusCopy,
-  signOutCurrentDevice,
+  revokeCurrentDeviceSession,
   webAuthTask,
   webAuthCode,
 } from '../apps/mintea/lib/authFlow.ts';
@@ -110,37 +110,18 @@ test('account switching only suggests Google when the form offers it', () => {
 });
 
 test('sign out ends only the current device session', async () => {
-  let receivedOptions;
+  let target;
   const client = {
-    auth: {
-      signOut: async (options) => {
-        receivedOptions = options;
-        return { error: null };
-      },
-    },
+    auth: { admin: { signOut: async (...args) => { target = args; } } },
   };
 
-  await signOutCurrentDevice(client);
-  assert.deepEqual(receivedOptions, { scope: 'local' });
+  await revokeCurrentDeviceSession(client, 'departing-token');
+  assert.deepEqual(target, ['departing-token', 'local']);
 });
 
-test('sign out surfaces provider errors', async () => {
-  const client = {
-    auth: {
-      signOut: async () => ({ error: { message: 'Session could not end' } }),
-    },
-  };
-
-  await assert.rejects(
-    () => signOutCurrentDevice(client),
-    /Session could not end/,
-  );
-});
-
-test('local sign-out can succeed after a provider error once the local credential is cleared', async () => {
-  const client = { auth: { signOut: async () => ({ error: { message: 'Offline' } }) } };
-  await signOutCurrentDevice(client, async () => true);
-  await assert.rejects(signOutCurrentDevice(client, async () => false), /Offline/);
+test('a provider failure leaves completed local sign-out successful', async () => {
+  const client = { auth: { admin: { signOut: async () => { throw new Error('Offline'); } } } };
+  await revokeCurrentDeviceSession(client, 'departing-token');
 });
 
 const invite = 'a'.repeat(64);

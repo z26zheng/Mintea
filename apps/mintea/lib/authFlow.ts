@@ -60,16 +60,12 @@ export function signInStatusCopy(
   return null;
 }
 
-/**
- * Ends only this device's session. Account switching should not revoke active
- * sessions on the user's phone, tablet, or another browser.
- */
-export async function signOutCurrentDevice(client: MinteaClient, forgetLocal?: () => Promise<boolean>): Promise<void> {
+/** Revoke the departing server session without changing local credentials. */
+export async function revokeCurrentDeviceSession(client: MinteaClient, accessToken: string): Promise<void> {
   try {
-    const { error } = await client.auth.signOut({ scope: 'local' });
-    if (error) throw new Error(error.message);
-  } catch (error) {
-    if (!await forgetLocal?.()) throw error;
+    await client.auth.admin.signOut(accessToken, 'local');
+  } catch {
+    // Local sign-out has already committed. Remote revocation is best effort.
   }
 }
 
