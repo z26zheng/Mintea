@@ -1,6 +1,6 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
-Updated December 22, 2026. The Mintea column includes the current local branch
+Updated December 23, 2026. The Mintea column includes the current local branch
 and the [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation.
 
 ## Method and findings
@@ -16,7 +16,7 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   switch from Profile, recover a failed email confirmation, start a budget
   before connecting a bank, correct a refund, review uncategorized money in,
   confirm a paused savings balance and check an interrupted save. The
-  [everyday checks](PRODUCT_REVIEW.md#everyday-access-and-recovery-december-22)
+  [everyday checks](PRODUCT_REVIEW.md#exits-and-recovery-december-23)
   cover where to find the controls and what should survive a switch.
 - **The ledger is broad.** Manual and linked accounts, real estate, transfer
   pairing, duplicate review, tags, category groups and report breakdowns
@@ -155,7 +155,11 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 The daily access review covers the whole switch. The current email, **Switch
 account** and **Sign out** are together on Profile. Cancel keeps the current
-login. A late provider return cannot replace a newer browser session. The
+login. A late provider return cannot replace a newer browser session.
+The release check now covers an interrupted password request, a delayed
+security check, a blocked sign-out and access while changing households.
+A user who removes the last eligible manual account can restore it privately
+from Accounts. Net worth supports corrections after first-day setup. The
 [device checks](IOS_ANDROID_PLAN.md#daily-tasks-to-verify-on-both-platforms)
 use unrelated households and an app restart. Competitor session behavior
 was not independently verified.

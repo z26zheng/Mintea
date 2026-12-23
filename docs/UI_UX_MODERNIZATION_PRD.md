@@ -3,13 +3,33 @@
 December 2026 update for the development branch. The July release
 notes and original brief are retained for context.
 Owner: Product and frontend
-Design review updated December 22, 2026
+Design review updated December 23, 2026
 Target: Web, iOS, and Android
 Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 [implementation plan](IMPLEMENTATION_PLAN.md) and
 [landing page plan](LANDING_PAGE_EVOLUTION_PLAN.md).
 
 ## December 2026 review
+
+### Account access and daily use
+
+- Keep Profile labeled beside Search on a 320-pixel phone. At larger type,
+  keep its accessible name and the labeled path through More. Keep sidebar
+  Help reachable above Profile at tablet widths.
+- Place **Switch account** and **Sign out** with the current email. Keep
+  the review readable before confirmation and return keyboard focus on
+  Cancel or failure. Omit identifying information on a locked screen.
+- If a session check is slow, keep the workspace covered and offer an
+  exit. If sign-out fails, make **Try signing out again** the primary
+  action and keep **Continue sign-in** separate. Reloading the tab should
+  keep this decision visible when the browser allows tab storage.
+- Keep the account picker open through a reading pause. Returning from
+  first-day setup should land on Overview when its original action disappears.
+- Keep Week recap and the three Overview controls together at standard
+  phone sizes. When text grows, move the group as a unit. Reserve prominent
+  recovery actions for verified removals. A new user should see setup first.
+
+See the [WebKit and session checks](PRODUCT_REVIEW.md#exits-and-recovery-december-23).
 
 ### Findings from the second pass
 

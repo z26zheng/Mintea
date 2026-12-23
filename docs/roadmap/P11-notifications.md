@@ -17,6 +17,15 @@ Email checks use log-only delivery. Native push is implemented locally
 and disabled by default. Hosted scheduling, provider bounce and complaint
 handling, physical-device delivery and retention rules require separate work.
 
+### Follow a bill reminder
+
+Opening a due reminder takes the reader to the verified occurrence in
+Bills. Check the original schedule and the effective date if the charge
+moved. Show the amount for that occurrence even if the next charge has a
+different price. With two bills on the same day, only the matching row
+gets focus. Scrolling or choosing another action cancels automatic focus.
+A reminder for an already settled charge cannot offer to pay it again.
+
 ### Budget corrections
 
 The [budget evaluator](../../supabase/migrations/20261221056000_reconcile_budget_split_adjustments.sql)
@@ -231,6 +240,13 @@ needs somewhere to appear.
 [Resend webhook verification](https://resend.com/docs/webhooks/verify-webhooks-requests).
 
 ## Native push release checks
+
+A confirmed local sign-out or account switch asks iOS or Android to
+dismiss previously delivered Mintea alerts and clear the last tapped
+notification. Remote revocation proceeds independently. Test the local
+cleanup with the network unavailable and verify that a late revocation
+does not clear the next account’s alerts. A notification already in transit
+can still arrive. Opening it must recheck the signed-in recipient.
 
 The isolated provider test used 14 synthetic identities and 11 eligible
 devices across three pages. It checked permission changes, quiet hours,

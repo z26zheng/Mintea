@@ -129,6 +129,18 @@ recovery to past removals. [Eligibility and restore checks](../../supabase/migra
 
 ### Search and review
 
+Search from Overview or the sidebar can carry a merchant or amount into
+Activity. The text stays out of the URL. The same signed-in reader can
+finish a slow access check and still receive the search once. A newer search,
+a different login or a change in access retires the earlier request.
+
+An empty Review, Assigned or Hidden list offers **View Activity**. This
+keeps the search and account filters. For a first purchase made from
+Review, use **View transaction** on the receipt or **View Activity**
+after Done. Manually entered purchases start outside the review queue.
+For a non-USD expense or refund, the preview explains that the monthly
+USD budget stays unchanged.
+
 Typing an amount still searches for text until you choose **Find exact
 amount**. A leading minus selects money out and a plus selects money in.
 Without a sign, the existing direction stays in place. The amount becomes
@@ -477,6 +489,10 @@ continues to mark changed entries reviewed. Activity clears bulk selections
 and confirmations when the sign-in or ledger access changes. The API can
 still check a known request or accept a known Undo receipt after the original
 editor signs in again with the same household membership and account access.
+Check, Undo and a replay of a completed Undo compare the recorded account
+visibility while holding the account locks. Moving any affected account
+between Private and Family invalidates the receipt while that visibility
+differs, including for the owner. A rejected request changes no rows.
 
 A paused first read offers a reconnect state. While Activity reports that
 it is offline, bulk actions stay unavailable. Do not replay a pending
@@ -578,6 +594,12 @@ Saving an edit updates the transaction, its merchant, tags and any selected
 automation change together. A stale transaction, set of tags, split, or rule
 requires a fresh review before saving. The review switch and report visibility
 save with the other changes.
+
+If the editor loses the response, **Check saved transaction** reloads
+the stored record without repeating the write. Compare the saved values
+before making any new edit. When a corrected description stops matching
+the current Activity filters, **View updated transaction** opens that row
+without clearing the filters.
 
 For eligible private, posted money in without a category, choose
 **Categorize as refund**, review the original expense category and save.

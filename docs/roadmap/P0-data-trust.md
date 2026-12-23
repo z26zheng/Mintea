@@ -192,6 +192,12 @@ These reads contain identifiers and permissions only. Financial screens stay
 covered while access is being verified on return, and a failed check offers a
 retry without clearing drafts.
 
+When a blocking account check or session renewal takes more than 1.5 seconds,
+the covered workspace offers **Switch account**, local **Sign out**, **Help** and
+**Privacy and data**. A successful response during a confirmation leaves
+the decision open and the workspace covered. Cancel reveals the workspace
+only after access is verified. A failed check keeps the exits during Retry.
+
 When account access or household membership changes, Mintea replaces the
 financial cache and opens screens with fresh data. Earlier requests stay with
 the retired cache. Personal plans on the device stay with the signed-in user.
@@ -206,14 +212,37 @@ up to the next foreground check to appear.
 ## Sign-in and recovery
 
 On a phone, open **Profile** beside Search on Overview or from **More**.
-The Overview shortcut becomes a person icon on narrow screens and keeps
-its accessible name. On desktop, open **Profile** in the sidebar. The
+The label stays visible at 320 pixels with standard text. When large text
+leaves less room, the person icon keeps its accessible name. On desktop,
+open **Profile** in the sidebar. The
 identity card shows **Switch account** and **Sign out**. Both are also
 available from **Settings → Access**. Searching for “log out” or “switch
 user” opens the controls for review. Check the email and the warning about
 unsaved work. **Cancel** keeps the workspace. Switching ends this sign-in
 and opens an empty sign-in form. Browser tabs sharing this login sign out
 together. Other devices and linked banks stay connected.
+
+If another tab is holding the browser storage lock, Mintea waits up to
+five seconds to acquire it. A timed-out request cannot sign anyone out
+later. If the browser denies storage, the same confirmation offers a
+retry. Close other Mintea tabs, allow site data, and try again. Do not
+hand over the device until the sign-in screen appears.
+
+During a confirmed browser exit, the tab remembers the opaque login ID
+so reloading after an interrupted exit can show the warning again. A
+different sign-in clears it. The warning contains no password, token,
+email or financial data. If the browser denies tab storage, Mintea can
+keep the warning only in the open page. A failed exit leaves the session
+active until local removal succeeds.
+
+**Cancel sign-in** stops a pending password request and clears the
+password for a fresh attempt. After credentials are accepted, a delayed
+security check offers **Cancel and sign out**. If storage blocks the exit,
+the account stays covered even when verification finishes. **Try signing
+out again** retries the local exit. **Continue sign-in** starts a fresh
+security check. Preserve the original route for a Family invitation or
+password reset. Browser startup clears authentication response fields before
+the router captures its initial address.
 
 The new form clears the previous email, password, notices and link errors.
 Only the tab that chose **Switch account** asks for a different account.
@@ -379,8 +408,11 @@ verification against the removed account. Apply migration `20261221020300`.
 ### Recover a recently removed manual account
 
 The removal review says when an account qualifies for 30-day recovery. Open
-**Accounts → Recently removed**, compare the posted, pending and split entries
-and balance snapshots, then confirm **Restore privately**. The account returns
+**Accounts → Recently removed**. If there are no accounts left, start with
+**Review removed accounts** above setup on Overview or Accounts. Compare
+the posted, pending and split entries and balance snapshots, then confirm
+**Restore privately**. If the list is still refreshing, the confirmation
+stays visible with **Check Accounts again**. The account returns
 to the same household under the same owner and is private. Previously hidden
 entries and accounts stay hidden. Eligible activity returns to the owner’s
 reports and exports, and the account keeps its former net-worth setting.

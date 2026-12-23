@@ -175,6 +175,15 @@ that offline sign-out clears the device. It creates fictional accounts in the
 disposable database and prints status messages. Credential files and captured
 messages belong outside version control.
 
+For a separate authenticator run, start with an empty local mail queue.
+Require email confirmation, turn off email autoconfirm and enable TOTP
+enrollment and verification on the disposable GoTrue instance. Allow the
+loopback `/auth/callback` return. Run the same command with
+`MINTEA_LOCAL_AUTH_MFA=1`. This checks enrollment, sign-in, renewal and
+sign-out during a delayed challenge. Keep the authenticator seed, codes
+and all links inside the fixture. Stop and remove the fixture after each
+mode, including its database and temporary credentials.
+
 For an email address change, use a disposable local instance with signup
 confirmation enabled, email autoconfirm off, Secure Email Change on and
 an empty SMTP capture queue. Allow the return path `/auth/email-change`.
@@ -229,8 +238,10 @@ update can be checked and undone from a second session for the same editor.
 It also checks household and account visibility through direct REST reads,
 stale Family reviews, exact description replacement retries, invalidation of
 an earlier category Undo and paired transfer descriptions with unchanged
-balances. The fixture supplies synthetic session claims and exercises the
-database and client queries.
+balances. Change the account from Private to Family and back in separate
+cases. The original owner still has access, but neither Check nor Undo
+may accept an old receipt while the audience differs. The fixture supplies
+synthetic session claims and exercises the database and client queries.
 
 ### E2E testing
 

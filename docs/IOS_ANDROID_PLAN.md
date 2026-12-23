@@ -12,14 +12,25 @@ action and never requests a bank login.
 
 ### Daily tasks to verify on both platforms
 
-- From Overview, open **Profile** beside Search. At narrow widths use the
-  person icon. Choose **Sign out**. Check the email, cancel and
+- From Overview, open **Profile** beside Search. Expect the full label
+  at 320 pixels with standard text and the person icon when larger type
+  needs extra space. Choose **Sign out**. Check the email, cancel and
   confirm focus returns to the button. Choose **Switch account**, sign into
   a second fictional household and relaunch. Check the former user's drafts,
   session and cached data are absent. Start with a short display and the
   keyboard open. Repeat through **More → Profile**. In Search try
   “switch account” and “log out of this phone”. Opening a search result
   should show the controls and wait for a decision.
+- Hold a password reply, choose **Cancel sign-in** and check that the
+  password is empty. Hold the following security check and choose
+  **Cancel and sign out**. During slow initial household verification,
+  review both exits with the financial workspace covered. After signing in
+  to a second household, release the old replies and restart the app.
+- In Net worth, record two eligible accounts for today, then use
+  **Update balance** to correct one. Verify the dated amounts, total
+  and return focus on the smallest screen. Remove the last eligible
+  manual account, open **Review removed accounts** above setup and
+  verify it returns privately after confirmation.
 - On an email-only build, choose **Used Google on the web?** and follow
   **Set a Mintea password** for an existing verified Google email. Verify
   that the same household opens. Try **Resend confirmation** for a separate
@@ -54,7 +65,22 @@ action and never requests a bank login.
   verify the item total. Cancel and confirm the stored transaction did not
   change. Repeat at large text sizes.
 
-The iPhone 17e simulator restored Riley after a cold launch. Cancel kept
+In a December 23 Release run, the iPhone 17e simulator and the Android API 36
+emulator both showed the signed-in email and the two Profile actions.
+Taylor’s $4,321.98 was absent after a switch to Riley’s $1,234.56 account.
+Restarting retained Riley alone. Signing out and restarting left the app
+signed out. All records were fictional.
+
+An earlier Android sign-in could crash when the device lock revealed
+the new session. The native screen stack could attach twice. A stable
+parent view now keeps the navigator attached. On the emulator, Back
+dismissed a switch review and abandoned a pending password request.
+Sign-out during delayed security and account checks survived restart.
+Signing out offline, restarting offline and reconnecting kept the former
+account signed out. The notification cleanup checks used test adapters.
+Delivery and dismissal on physical hardware remain unverified.
+
+In an earlier fixture, the iPhone 17e simulator restored Riley after a cold launch. Cancel kept
 Riley signed in. Confirming the switch showed blank fields. After Sam
 signed in and the app restarted, Activity showed one $4.75 purchase and
 the monthly budget showed $145.25 remaining. Sign out followed by another

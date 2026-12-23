@@ -40,6 +40,13 @@ short access check. A normal settings save may finish after a switch. Drop
 the old result before a different reader can see it. On a locked native
 screen, cancel pending biometric results before showing the exit review.
 
+Exercise the combined failure case as well as each delay separately. Hold
+the browser storage lock, cancel initial security verification, then finish
+verification before the lock expires. Keep the workspace private until
+the person retries sign-out, starts a fresh check or changes sign-in.
+Repeat during a session renewal and a foreground membership check.
+[Recovery evidence](PRODUCT_REVIEW.md#exits-and-recovery-december-23)
+
 Keep a browser PDF inside the signed-in receipt dialog. Load the reader
 and matching worker from the same versioned path on the app origin.
 Cancel rendering and release the canvas when leaving. Test account changes

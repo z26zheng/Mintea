@@ -18,11 +18,46 @@ development environment. Hosted release checks remain separate.
 | Area | Observed evidence | Pending |
 |---|---|---|
 | Schema and Edge | A fresh local PostgreSQL 17.12 database applied all 221 migrations through contract `20261223033000` and passed all 61 API scenarios. A populated 209-to-221 upgrade preserved records and each reader’s access. [Local results](#local-database-checks-december-23) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
-| Sign-in and first use | In WebKit, the phone Overview opened Profile directly. Both exit controls were available next to the signed-in identity. Two fictional households exercised Cancel, Switch account, Back, Sign out and reload. [First-session checks](#profile-and-first-balance-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
+| Sign-in and first use | On Overview, Profile opens both exit controls next to the signed-in identity. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Exits and recovery, December 23
+
+The earlier public build puts **Switch account** and **Sign out** under
+**Settings → Session**. In the development build, open **Profile** on
+Overview or in the desktop sidebar, **More → Profile** or
+**Settings → Access**. Check the email before confirming. Switching clears
+the current session and opens an empty form for the next person.
+
+The latest WebKit checks used fictional households and a local PostgreSQL
+and PostgREST instance. The browser intercepted authentication and blocked
+external traffic. The rows below describe separate checks.
+
+| Task | What happened |
+|---|---|
+| Find Profile and switch | At standard text sizes, Profile kept its label from 320 to 1,240 pixels. The confirmation described browser tabs, drafts and other devices. Cancel kept the original household. A second tab hid it on sign-out. Back and reload did not restore its account after a switch. |
+| Stop a slow sign-in | Cancel cleared the password. An abandoned password reply and a delayed initial security check could not replace the next login. A browser callback removed authentication fields before the router recorded its first address. |
+| Recover a blocked exit | When another tab held the storage lock and verification finished first, the old Overview previously appeared after five seconds. The corrected screen stayed private, reported that the user was still signed in and offered a retry. Releasing the lock alone did nothing. Retry produced a blank form. **Continue sign-in** required a fresh check. A replacement login cleared the old error. |
+| Reload after an interrupted exit | Reloading after a failed verification exit or Profile switch previously reopened the household. With tab storage available, the same login now returned to a warning without identity or balances. A retry reached a blank form. An explicit Cancel on the original Profile review dismissed the warning and kept the current account. |
+| Return after a pause | A slow foreground check or session renewal offered both exits while hiding account details. Completing the check during a confirmation kept the decision on screen. Cancel returned to the original household. Sign out survived reload. |
+| Correct a balance | Recording $1,321.98 and $3,000 separately left one observation per account for the day. Correcting the second to $3,040.06 gave $4,362.04 without creating a third row. The picker stayed open beyond the 30-second cache refresh. |
+| Recover a removed account | With no active account, **Review removed accounts** appeared above setup at 320 pixels. After a private restore, Mintea waited for verification before showing the account again. Its visibility survived reload. |
+| Find a first purchase | From the empty Review queue, a new user created a manual account and recorded a $12.75 expense. After Done, **View Activity** revealed the single saved row. On a CAD account, both expense and refund previews explained why the USD budget would stay unchanged. |
+| Find and correct a purchase | A delayed access check preserved a search for more than six seconds without adding it to the URL. Dropping a request before the save and dropping a response after the save both allowed a read-only check. A corrected transaction remained reachable after it left the filter. |
+| Review a bill | A moved occurrence kept its original $15.01 amount after the next charge became $10.01. Opening its alert selected the matching bill among two on the same day. A settled reminder could not trigger a second payment record. |
+
+Separate runs used a disposable GoTrue instance with local mail capture.
+Password and confirmation flows, link replacement, PKCE recovery in two
+tabs, concurrent switching, online revocation, offline exit, renewal,
+authenticator enrollment and a delayed challenge passed. Both orders of
+email-change confirmation and a fresh-device confirmation resend passed.
+These runs used no personal identity or bank connection.
+
+[Mobile checks](IOS_ANDROID_PLAN.md#daily-tasks-to-verify-on-both-platforms) ·
+[Local authentication checks](../CONTRIBUTING.md)
 
 ### Local database checks, December 23
 
@@ -33,7 +68,9 @@ PostgREST 16.8. Authenticated account and transaction reads enforced row
 security. The scenarios included a 1,204-row CAD import and pagination
 across 1,488 entries. The run used local substitutes for authentication,
 storage, and external providers. The focused ledger and deletion checks
-also passed earlier on fresh databases with 220 migrations.
+also passed on separate fresh databases with all 221 migrations. Both
+directions of a change between private and Family visibility invalidated
+the owner’s earlier batch review and Undo.
 [Ledger script](../scripts/test-local-ledger.mjs) · [Deletion script](../scripts/test-local-account-deletion.mjs) · [Local verification guide](../CONTRIBUTING.md#optional-local-account-deletion-check)
 
 A separate fixture upgraded from 209 to 221 migrations. It preserved four
@@ -94,7 +131,7 @@ The checks used the database contract above and blocked external requests.
 
 | Task | What happened |
 |---|---|
-| Find Profile | The Overview shortcut was visible at widths of 320, 375, 390, 768 and 1,240 pixels. At the smallest width a person icon kept the full accessible name. The 390-pixel confirmation kept the name and email in view. |
+| Find Profile | The Overview shortcut was visible at widths of 320, 375, 390, 768 and 1,240 pixels. The initial icon-only control at 320 pixels now keeps the Profile label with standard text. The 390-pixel confirmation kept the name and email in view. |
 | Switch on a shared computer | An earlier version briefly showed the previous household after another tab replaced the login. After the fix, the previous ledger was absent when the second tab received the storage event and on every sampled frame after restoring an outdated page. Cancel preserved the first household. Switching opened a blank form, and Back could not recover its accounts. Signing out of the second household survived a reload. |
 | Start a balance history | **Record today’s balance** saved one dated $1,234.56 observation. Done and reload kept that single observation. The form also rejected three decimal places. **Keep editing** retained the draft, then Enter saved the corrected $987.65 once and Overview showed the new total. |
 | Refresh a search | Activity kept the word “ceramics”, the matching purchase and keyboard focus after refresh. At 320 pixels the search field had its own row above Filters, Saved and Select. The search stayed out of the URL. |

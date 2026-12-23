@@ -193,6 +193,14 @@ closing cash. A same-day bill can clear before the deposit arrives.
   Imported transactions leave the recorded balance intact. Compare two
   observations to see the change without inventing a value before the
   first date. [Statement review](P8-connectivity.md)
+- **Keep balances current.** From Net worth, **Update today’s balance**
+  opens an eligible manual checking, savings or credit card account. If
+  several qualify, choose one first. While only part of the first day is
+  recorded, show the current total and label the history coverage. Once
+  the chart covers every included account, **Update balance** stays
+  available beside **View accounts**, including on days with carried
+  balances. The editor reloads the account before saving. Correcting
+  today’s amount replaces the dated observation without creating a purchase.
 - **Review the month.** Cash flow shows spending even before the first
   deposit. Income and spending share a chart scale, with signed credits
   and reversals labeled. Budget separates posted spending, reserves, and

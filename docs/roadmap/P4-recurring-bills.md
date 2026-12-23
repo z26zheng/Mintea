@@ -205,11 +205,13 @@ due reminder can ask you to check the charge.
 ### Past-due review
 
 The latest eligible unpaid date per tracked bill can appear after a grace
-period. A mark, cancellation, or plausible payment can explain the date
-and keep it out of the review. Bill and payment evidence is refreshed before
+period. A mark, cancellation or plausible payment explains that occurrence.
+An explained later date must not hide an earlier eligible unpaid date.
+Bill and payment evidence is refreshed before
 a review can save a change. The same review can surface an estimated
 paycheck four to ten days after its date. A nearby possible deposit or
-unavailable history can suppress it. Dismissals are reversible in the session.
+unavailable history can suppress it. Distinct regular pay schedules stay
+separate when checking deposits. Dismissals are reversible in the session.
 
 ## Share a schedule with Family
 
