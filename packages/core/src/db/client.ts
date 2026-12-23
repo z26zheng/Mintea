@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient, type SupabaseClientOptions } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
 export type MinteaClient = SupabaseClient<Database>;
@@ -19,6 +19,8 @@ export type CreateMinteaClientOptions = {
   url: string;
   anonKey: string;
   storage: SessionStorage;
+  /** Allow the session adapter to identify the credential being refreshed. */
+  fetch?: NonNullable<SupabaseClientOptions<'public'>['global']>['fetch'];
   /**
    * Only web should enable this — it reads the OAuth/magic-link fragment out of
    * `window.location`. On native the session arrives through a deep link
@@ -31,6 +33,7 @@ export function createMinteaClient({
   url,
   anonKey,
   storage,
+  fetch,
   detectSessionInUrl = false,
 }: CreateMinteaClientOptions): MinteaClient {
   if (!url || !anonKey) {
@@ -43,7 +46,7 @@ export function createMinteaClient({
   return createClient<Database>(url, anonKey, {
     // Identify the version of the editors during a rolling upgrade.
     // Authorization always comes from Supabase.
-    global: { headers: { 'X-Client-Info': 'mintea/ledger-v2' } },
+    global: { headers: { 'X-Client-Info': 'mintea/ledger-v2' }, fetch },
     auth: {
       storage,
       persistSession: true,

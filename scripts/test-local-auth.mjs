@@ -50,7 +50,7 @@ function loadModule(code, dependencies, browser, env, webFetch = fetch) {
 
 // Keep the provider logic real while rendering hooks locally without a DOM,
 // browser automation, Expo runtime, or additional React test dependencies.
-function mountProvider({ client, storage, storageKey, href, makeSdk, env, authFetch, webFetch = authFetch }) {
+function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, makeSdk, env, authFetch, webFetch = authFetch }) {
   check(typeof authFetch === 'function', 'All authentication requests must use the local-only transport.');
   // Standalone auth clients do not inherit createClient's global fetch.
   // Preserve a more restrictive adapter when it wraps the local fetch itself.
@@ -100,7 +100,7 @@ function mountProvider({ client, storage, storageKey, href, makeSdk, env, authFe
   };
   const core = { getDeviceTimeZone: () => 'UTC', readMfaStatus, createMinteaClient: () => client };
   const reactNative = { Platform: { OS: 'web' } };
-  const sessionStorage = { sessionStorage: storage, authSessionKey: storageKey };
+  const sessionStorage = { sessionStorage: storage, sdkSessionStorage, authSessionKey: storageKey };
   const supabase = loadModule(compileLib('supabase.ts'), {
     'react-native-url-polyfill/auto': {},
     'react-native': reactNative,
@@ -196,7 +196,7 @@ async function run() {
   }
 
   const makeSdk = (url, key, options = {}) => createClient(url, key, {
-    ...options, global: { ...options.global, fetch: localFetch },
+    ...options, global: { ...options.global, fetch: options.global?.fetch ?? localFetch },
   });
 
   function createDevice(shared = new Map()) {
@@ -206,12 +206,13 @@ async function run() {
       removeItem: (name) => { shared.delete(name); },
     }), async (operation) => operation());
     const storage = authSession.guardSessionWrites(browserStorage, storageKey,
-      () => new AuthRetryableFetchError('Your session changed. Try again.', 409));
+      () => new AuthRetryableFetchError('Your session changed. Try again.', 409), localFetch);
     return {
-      storage,
+      storage: browserStorage,
+      sdkSessionStorage: storage,
       shared,
       authFetch: localFetch,
-      client: makeSdk(base, anonKey, { auth: {
+      client: makeSdk(base, anonKey, { global: { fetch: storage.fetch }, auth: {
         storage, storageKey, flowType: 'pkce', detectSessionInUrl: false, autoRefreshToken: false,
       } }),
     };
