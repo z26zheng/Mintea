@@ -129,8 +129,11 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       assert.match(args.at(-1), /recurring_bill_account_guard/);
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261222154500'/);
       assert.match(args.at(-1), /finish_account_deletion\(uuid\)/);
+      assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223014000'/);
+      assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
       return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : release,
-        released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard' }]);
+        released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
+        capture_guard: fail !== 'missing-capture-guard' }]);
     }
     if (capture) return stdout([{ populated, upgraded, compatible, protected: upgraded && hook }]);
     let command = args.slice(0, 2).join(' ');
@@ -211,7 +214,7 @@ test('failures and unclear remote state stop before the next deployment step', a
     assert.equal(rehearsal.order.includes('confirm-revision'), false);
     assert.equal(rehearsal.clean(), true);
   }
-  for (const fail of ['incomplete', 'held', 'missing-bill-guard', 'missing-deletion-guard']) {
+  for (const fail of ['incomplete', 'held', 'missing-bill-guard', 'missing-deletion-guard', 'missing-capture-guard']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /expected Mintea schema/);
     assert.equal(interrupted.order.at(-1), 'db push');
@@ -257,6 +260,22 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     const milestones = [];
     await applyRemaining(async (path) => {
       const step = path.slice(0, 14);
+      if (step === '20261223013000') {
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step }]);
+        await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+        return;
+      }
+      if (step === '20261223014000') {
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: '20261223013000' }]);
+        const previous = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid)';
+        const checked = previous.slice(0, -1) + ',text,text)';
+        assert.deepEqual(await rows(db, `select to_regprocedure($1) as legacy,
+          has_function_privilege('authenticated', $2, 'execute') as reader,
+          has_function_privilege('anon', $2, 'execute') as anon,
+          has_function_privilege('service_role', $2, 'execute') as worker`, [previous, checked]),
+        [{ legacy: null, reader: true, anon: false, worker: false }]);
+        return;
+      }
       if (step === '20261222154000') {
         // Verify that a new lock-only migration retires a previously confirmed build.
         assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step }]);

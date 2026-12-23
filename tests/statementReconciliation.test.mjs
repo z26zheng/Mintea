@@ -105,7 +105,7 @@ test('statement read uses both dates, whole entries, exact keyset pages, account
   await asUser(db, owner, () => rows(db, 'select soft_delete_transaction($1)', [removed.id]));
   await asUser(db, owner, () => rows(db, `
     select * from capture_manual_transaction($1,'statement-fixture-transfer','transfer',$2,'CAD',
-      '2026-01-10',4000,'Card payment',null,null,'{}',$3)
+      '2026-01-10',4000,'Card payment',null,null,'{}',$3,'private','private')
   `, [home, cash, card]));
   await add('2026-01-31', -250, 'Closing fee');
   await add('2026-02-01', 1000, 'Too late');
@@ -162,7 +162,7 @@ test('a manual card statement adds purchases and subtracts refunds and payments 
       ($1,$2,'2026-01-17',-2000,'Pending','EUR',true)`, [home, card]);
   await asUser(db, owner, () => rows(db, `
     select * from capture_manual_transaction($1,'statement-card-payment','transfer',$2,'CAD',
-      '2026-01-20',3000,'Card payment',null,null,'{}',$3)
+      '2026-01-20',3000,'Card payment',null,null,'{}',$3,'family','private')
   `, [home, cash, card]));
   const transactions = () => rows(db, 'select id,updated_at from transactions where account_id=$1 order by id', [card]);
   const before = await transactions();

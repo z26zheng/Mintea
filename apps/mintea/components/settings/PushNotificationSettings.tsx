@@ -8,10 +8,10 @@ export function PushNotificationSettings({ disabled }: { disabled: boolean }) {
   if (!push) return null;
   const removing = push.status === 'removing';
   const on = push.status === 'on';
-  const blocked = push.status === 'permission-blocked';
+  const blocked = Boolean(push.openDeviceSettings);
   const unavailable = push.status === 'permission-unavailable';
   const unsupported = push.status === 'unsupported';
-  const action = blocked ? push.openDeviceSettings : on || removing ? push.disable : push.enable;
+  const action = on || removing ? push.disable : push.enable;
   return (
     <Card>
       <View className="gap-3 p-4">
@@ -24,18 +24,23 @@ export function PushNotificationSettings({ disabled }: { disabled: boolean }) {
         </Text>
         {push.message ? <ErrorNotice message={push.message} /> : null}
         {blocked ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          Allow Mintea notifications in device settings, then return and choose Turn on for this device.
+          {removing ? 'Allow Mintea notifications in device settings. Finish removing the previous registration before turning them on again.'
+            : 'Allow Mintea notifications in device settings, then return and choose Turn on for this device.'}
         </Text> : null}
         {unavailable ? (
           <ErrorNotice message="Could not check notification access." onRetry={disabled || push.busy ? undefined : push.retryPermission} />
         ) : null}
-        {action && !unavailable && push.status !== 'checking' && !unsupported ? (
+        {push.openDeviceSettings ? (
+          <Button label="Open device settings" variant="secondary" className="self-start"
+            disabled={disabled} onPress={push.openDeviceSettings} />
+        ) : null}
+        {(!blocked || removing) && !unavailable && push.status !== 'checking' && !unsupported ? (
           <Button
-            label={blocked ? 'Open device settings' : removing ? 'Retry removal' : on ? 'Turn off on this device' : 'Turn on for this device'}
-            variant={blocked || on || removing ? 'secondary' : 'primary'}
+            label={removing ? 'Retry removal' : on ? 'Turn off on this device' : 'Turn on for this device'}
+            variant={on || removing ? 'secondary' : 'primary'}
             className="self-start"
             loading={push.busy}
-            disabled={disabled || push.busy || (!blocked && !on && !removing && !push.canEnable)}
+            disabled={disabled || push.busy || (!on && !removing && !push.canEnable)}
             onPress={action}
           />
         ) : null}

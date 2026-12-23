@@ -13,6 +13,13 @@ locked in the open form. **Retry recording** reuses the same request ID,
 amount, date, account and receipt choice after checking the reader. A
 definitive rejection of the first request allows corrections.
 
+When recording an entry, Mintea checks that each account is still private
+or shared as shown on the form. If the [sharing check](../../supabase/migrations/20261223014000_review_recording_visibility.sql)
+fails, neither side of a transfer is saved. The draft stays open. Review
+the refreshed notice before recording again, especially if the description,
+memo or tags include private details. Rechecking an already saved entry
+returns its original receipt if the reader still has access.
+
 On the first account confirmation, **Record activity** opens the verified
 account. The same shortcut is available from eligible account details.
 A direct save shows the amount, date and account. Transfers show both

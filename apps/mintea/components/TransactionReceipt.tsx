@@ -13,7 +13,7 @@ import {
 import { useAuth } from '../lib/auth';
 import { ProtectOlderAndroid } from '../lib/deviceLock';
 import { useAccountAccess } from '../lib/accountAccessBoundary';
-import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
+import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type CameraRequestState, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
 import { ReceiptCameraPermissionError } from '../lib/receiptCameraAccess';
 import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
 import type { ReceiptScanImage, ReceiptScanResult } from '../lib/receiptScanData';
@@ -162,6 +162,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const scanScope: ScanScope = { transactionId, sessionScope, targetKey, monitor, accessRevision };
   const latestScanScope = useRef(scanScope);
   latestScanScope.current = scanScope;
+  const canAttachReceipt = useRef(canAttach);
+  canAttachReceipt.current = canAttach;
   const [choosing, setChoosing] = useState(false);
   const [wantsToAdd, setAdding] = useState(initiallyAdding);
   const adding = canAttach && wantsToAdd;
@@ -295,7 +297,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 
   const canUpload = canAttach && !offline && receipts.isSuccess && !receipts.isFetching;
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };
-  function startFileRequest() {
+  function startFileRequest({ requireOnline = true } = {}) {
     // A second tap can arrive before disabled controls render. Only the
     // newest open or share action may disclose the downloaded file.
     retireFileRequest();
@@ -305,7 +307,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       const access = monitor?.getSnapshot();
       return mounted.current && fileRequest.current === request && !request.signal.aborted && navigation.isFocused() &&
         latestScanScope.current.sessionScope === sessionScope && latestScanScope.current.transactionId === transactionId &&
-        readOnline() &&
+        (!requireOnline || readOnline()) &&
         (Platform.OS === 'web' || AppState.currentState === 'active') &&
         (!access || (access.status === 'ready' && access.revision === accessRevision));
     };
@@ -396,15 +398,19 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     localWork.current = work;
     setChoosing(true);
     clearActionErrors();
-    const cameraCurrent = () => mounted.current && navigation.isFocused() && localWork.current === work &&
-      AppState.currentState !== 'background' && cameraScopeMatches(scanScope);
+    const cameraState = (): CameraRequestState => {
+      const access = monitor?.getSnapshot();
+      if (!navigation.isFocused() || localWork.current !== work || AppState.currentState === 'background' ||
+          !cameraScopeMatches(scanScope) || access?.status === 'unavailable') return 'canceled';
+      return mounted.current && AppState.currentState === 'active' && (!access || access.status === 'ready') ? 'ready' : 'waiting';
+    };
     try {
-      const file = await pickReceiptFile(source, cameraCurrent);
+      const file = await pickReceiptFile(source, cameraState);
       if (file && localWork.current === work && (source !== 'camera' || cameraScopeMatches(scanScope))) {
         setPicked({ ...file, requestId: randomUUID() });
       }
     } catch (caught) {
-      if (localWork.current === work && (source !== 'camera' || cameraCurrent())) {
+      if (localWork.current === work && (source !== 'camera' || cameraState() === 'ready')) {
         if (caught instanceof ReceiptCameraPermissionError && !caught.canAskAgain) setCameraBlock(scanScope);
         setFileError(caught instanceof Error ? caught.message : 'Could not choose the receipt.');
       }
@@ -418,14 +424,15 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 
   function cameraScopeMatches(scope: ScanScope) {
     const latest = latestScanScope.current;
-    return scope.sessionScope === latest.sessionScope && scope.transactionId === latest.transactionId &&
+    return canAttachReceipt.current && scope.sessionScope === latest.sessionScope && scope.transactionId === latest.transactionId &&
+      scope.targetKey === latest.targetKey &&
       scope.monitor === latest.monitor && scope.accessRevision === latest.accessRevision &&
       (!scope.monitor || scope.monitor.getSnapshot().revision === scope.accessRevision);
   }
 
   async function openCameraSettings() {
     if (Platform.OS === 'web' || !canCaptureReceipt || !cameraBlock || !cameraScopeMatches(cameraBlock) || busy || localWork.current) return;
-    const { isCurrent } = startFileRequest();
+    const { isCurrent } = startFileRequest({ requireOnline: false });
     if (!isCurrent()) return;
     try {
       await Linking.openSettings();
@@ -466,8 +473,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       const image = typeof source === 'function' ? await source() : source;
       if (!scanIsCurrent(session)) return;
       if (!canReadReceiptImage(image)) throw new Error('Choose a JPEG or PNG receipt up to 5 MB.');
-      const result = await receiptTextReader.read(image);
-      if (scanIsCurrent(session)) setScanReview({ ...session, ...result });
+      const result = await receiptTextReader.read(image, () => scanIsCurrent(session));
+      if (result && scanIsCurrent(session)) setScanReview({ ...session, ...result });
     } catch (caught) {
       if (scanIsCurrent(session)) {
         setFileError(caught instanceof Error ? caught.message : 'Could not read item prices.');

@@ -77,8 +77,10 @@ function readPicture(input: unknown): ReceiptScanPicture | undefined {
 
 export function createReceiptTextReader(native: NativeReceiptText | null) {
   const available = native?.available === true;
+  let queue = Promise.resolve();
 
-  async function read(image: ReceiptScanImage): Promise<ReceiptScanResult> {
+  async function recognize(image: ReceiptScanImage, isCurrent: () => boolean): Promise<ReceiptScanResult | null> {
+    if (!isCurrent()) return null;
     if (!available || !native) throw new Error(unavailable);
     if (!canReadReceiptImage(image) || !(image.file instanceof ArrayBuffer)) {
       throw new Error('Choose a JPEG or PNG receipt up to 5 MB.');
@@ -87,16 +89,29 @@ export function createReceiptTextReader(native: NativeReceiptText | null) {
       const bytes = new Uint8Array(image.file);
       if (receiptFormat(bytes, image.contentType) !== image.contentType) throw new Error(scanFailed);
       // The local module accepts bytes, never a URI, and never uses an upload client.
-      if (!native.recognizeWithPicture) return { text: receiptTextFromRegions(await native.recognize(bytes)) };
+      if (!native.recognizeWithPicture) {
+        const regions = await native.recognize(bytes);
+        return isCurrent() ? { text: receiptTextFromRegions(regions) } : null;
+      }
       const response = await native.recognizeWithPicture(bytes);
+      if (!isCurrent()) return null;
       if (!response || typeof response !== 'object') throw new Error(scanFailed);
       const { regions, picture } = response as Record<string, unknown>;
       const text = receiptTextFromRegions(regions);
       const source = readPicture(picture);
       return source ? { text, picture: source } : { text };
     } catch {
+      if (!isCurrent()) return null;
       throw new Error(scanFailed);
     }
+  }
+
+  function read(image: ReceiptScanImage, isCurrent = () => true) {
+    // The native reader is shared by every receipt scene. An interrupted
+    // request can release its UI while the native operation is still running.
+    const task = queue.then(() => recognize(image, isCurrent));
+    queue = task.then(() => {}, () => {});
+    return task;
   }
 
   return { available, read };

@@ -724,6 +724,41 @@ test('plain Search results focus the destination after its tab arrives, includin
   assert.deepEqual(search.focusChanges, ['Accounts main', 'Accounts main']);
 });
 
+test('both savings guides take focus from the sidebar Search opener when their heading arrives', () => {
+  for (const [command, task] of [['recurring-savings', 'recurring-contributions'], ['automated-savings', 'automated-savings']]) {
+    const search = workspaceSearch('web');
+    search.setBlocked(false);
+    const launcher = search.node('sidebar Search');
+    const plan = search.node('Plan main', 'plan');
+    const heading = search.node(`${task} heading`);
+    plan.querySelector = () => null;
+    search.setLauncher(launcher);
+    search.setFallback('mintea-content', search.node('Overview main', 'dashboard'));
+    search.document.activeElement = command === 'recurring-savings' ? launcher : search.document.body;
+
+    selectWorkspaceCommand(search, command);
+    search.document.activeElement = launcher;
+    search.nextFrame();
+    assert.deepEqual(search.visit(), [{ pathname: '/(tabs)/plan', params: { section: 'goals', goalLocation: 'synced', task } }]);
+    search.setFallback('mintea-content', plan);
+    search.nextFrame();
+    assert.equal(search.document.activeElement, launcher);
+
+    plan.querySelector = (selector) => selector === `#${task}` ? heading : null;
+    search.nextFrame();
+    assert.deepEqual(search.focusChanges, [heading.name]);
+
+    search.document.activeElement = launcher;
+    selectWorkspaceCommand(search, command);
+    search.nextFrame();
+    const newlyFocused = search.node('newly focused control');
+    search.document.activeElement = newlyFocused;
+    search.nextFrame();
+    assert.equal(search.document.activeElement, newlyFocused);
+    assert.deepEqual(search.focusChanges, [heading.name]);
+  }
+});
+
 test('destination focus leaves task prompts and newer interactions alone', () => {
   const search = workspaceSearch('web');
   search.setBlocked(false);

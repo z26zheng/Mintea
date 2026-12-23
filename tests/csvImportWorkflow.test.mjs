@@ -904,6 +904,47 @@ test('file and source selection stay clean until the user edits the mapping', as
   assert.equal(view.guarded, false);
 });
 
+test('correcting descriptions invalidates the preview and keeps each source’s statement format', async () => {
+  const credit = { ...account, id: 'credit-card', name: 'Card', type: 'credit' };
+  const view = workflow([account, credit], [
+    'Date;Description;Account;Amount;Memo',
+    '03/04/2026;Market;Checking;1.234;Weekly groceries',
+    '05/06/2026;Fuel;Card;-2,345;Road fuel',
+  ].join('\n'));
+  await view.show().button('Choose CSV file').onPress();
+  const groups = view.show().checklist.groups;
+  const checking = groups.find(({ value }) => value === 'Checking');
+  const card = groups.find(({ value }) => value === 'Card');
+  view.show().checklist.onSelect(card);
+  view.show().accountPicker.onSelect(credit);
+  for (const value of ['mdy', 'positive-inflow', 'decimal-point']) view.show().control(value).onChange(value);
+  view.show().checklist.onSelect(checking);
+  view.show().accountPicker.onSelect(account);
+  for (const value of ['dmy', 'positive-outflow', 'decimal-comma']) view.show().control(value).onChange(value);
+  view.show().button('Preview import').onPress();
+  const [row] = view.requests[0].input.rows;
+  assert.deepEqual([row.date, row.amountCents, row.description], ['2026-04-03', -123400, 'Market']);
+  await view.complete({ plan: { rows: [row], toImport: [row], duplicates: [], possibleMatches: [], pendingMatches: [] },
+    imported: 0, changed: false });
+  assert.ok(view.show().button('Import 1 transaction'));
+
+  const mapping = view.show().columnMapping;
+  mapping.onChange({ ...mapping.columns, description: 4 });
+  const revised = view.show();
+  assert.equal(revised.button('Import 1 transaction'), undefined);
+  for (const value of ['dmy', 'positive-outflow', 'decimal-comma']) assert.equal(revised.control(value).value, value);
+  assert.equal(revised.button('Preview import').disabled, false);
+  revised.button('Preview import').onPress();
+  assert.deepEqual(view.requests.at(-1).input.rows, [{ ...row, description: 'Weekly groceries' }]);
+  await view.complete({ plan: { rows: [], toImport: [], duplicates: [], possibleMatches: [], pendingMatches: [] },
+    imported: 0, changed: false });
+
+  view.show().checklist.onSelect(card);
+  const other = view.show();
+  for (const value of ['mdy', 'positive-inflow', 'decimal-point']) assert.equal(other.control(value).value, value);
+  assert.equal(other.checklist.mappings.get(card.value).destination.id, credit.id);
+});
+
 test('an unfinished destination stays protected when the reader visits the next source', async () => {
   const multi = 'Date,Description,Account,Amount\n2026-12-16,Market,Checking,-12.00\n2026-12-17,Fuel,Card,-18.00';
   for (const os of ['web', 'ios', 'android']) {

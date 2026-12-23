@@ -20,6 +20,8 @@ internal object ReceiptPdfRenderer {
   private const val maxEdge = 1800
   private const val maxPagePoints = 14_400
   private const val maxBase64Length = 4 * ((maxPdfBytes + 2) / 3)
+  private const val maxCrossReferences = 64
+  private const val maxMetadataDepth = 64
   private val header = "%PDF-".toByteArray(Charsets.US_ASCII)
   private val footer = "%%EOF".toByteArray(Charsets.US_ASCII)
 
@@ -27,9 +29,7 @@ internal object ReceiptPdfRenderer {
   fun render(context: Context, base64: String, pageNumber: Int): Map<String, Any> {
     require(pageNumber > 0 && base64.length in 8..maxBase64Length && base64.length % 4 == 0)
     val bytes = Base64.decode(base64, Base64.DEFAULT)
-    require(bytes.size in 1..maxPdfBytes && bytes.matchesAt(0, header))
-    val end = bytes.indexOfLast { !isPdfSpace(it) } + 1
-    require(bytes.matchesAt(end - footer.size, footer) && !hasEncryptEntry(bytes))
+    checkUnencryptedPdf(bytes)
 
     val descriptor = openBacking(context)
     var ownedByRenderer = false
@@ -51,6 +51,14 @@ internal object ReceiptPdfRenderer {
     } finally {
       if (!ownedByRenderer) descriptor.close()
     }
+  }
+
+  internal fun checkUnencryptedPdf(bytes: ByteArray) {
+    require(bytes.size in 1..maxPdfBytes && bytes.matchesAt(0, header))
+    val end = bytes.indexOfLast { !isPdfSpace(it) } + 1
+    val eof = end - footer.size
+    require(bytes.matchesAt(eof, footer))
+    PdfCrossReferences(bytes).check(eof)
   }
 
   private fun openBacking(context: Context): ParcelFileDescriptor {
@@ -116,66 +124,255 @@ internal object ReceiptPdfRenderer {
     else -> false
   }
 
-  // Android can open encrypted PDFs that need no user password. Retain a
-  // conservative check for an encryption entry (a dictionary or indirect
-  // reference), while leaving PDF parsing and password checks to PdfRenderer.
-  private fun hasEncryptEntry(bytes: ByteArray): Boolean {
-    for (start in bytes.indices) {
-      if (bytes[start].toInt() != '/'.code) continue
-      var index = start + 1
-      val matches = "Encrypt".all { expected ->
-        if (index >= bytes.size) return@all false
-        val raw = bytes[index++].toInt().toChar()
-        if (raw != '#') return@all raw == expected
-        if (index + 1 >= bytes.size) return@all false
-        val high = bytes[index++].toInt().toChar().digitToIntOrNull(16) ?: return@all false
-        val low = bytes[index++].toInt().toChar().digitToIntOrNull(16) ?: return@all false
-        high * 16 + low == expected.code
-      }
-      if (matches && isTokenEnd(bytes, index) && hasEncryptionValue(bytes, index)) {
-        return true
-      }
-    }
-    return false
-  }
+  // PdfRenderer can open some protected documents without asking for a
+  // password. Check the trailers before handing it a file, without scanning
+  // object bodies or decoding streams. Reject unreadable cross-references.
+  private class PdfCrossReferences(private val bytes: ByteArray) {
+    private var index = 0
+    private var cached: Token? = null
+    private var remaining = bytes.size * 2
 
-  private fun hasEncryptionValue(bytes: ByteArray, start: Int): Boolean {
-    val value = skipPdfTrivia(bytes, start)
-    if (value + 1 < bytes.size && bytes[value].toInt() == '<'.code && bytes[value + 1].toInt() == '<'.code) return true
-    val objectEnd = integerEnd(bytes, value)
-    if (objectEnd == value) return false
-    val generation = skipPdfTrivia(bytes, objectEnd)
-    if (generation == objectEnd) return false
-    val generationEnd = integerEnd(bytes, generation)
-    if (generationEnd == generation) return false
-    val reference = skipPdfTrivia(bytes, generationEnd)
-    return reference > generationEnd && reference < bytes.size && bytes[reference].toInt() == 'R'.code &&
-      isTokenEnd(bytes, reference + 1)
-  }
+    private enum class Kind { WORD, NAME, STRING, ARRAY_OPEN, ARRAY_CLOSE, DICT_OPEN, DICT_CLOSE }
+    private data class Token(val kind: Kind, val start: Int, val end: Int)
+    private data class Reference(val offset: Int, val mustBeStream: Boolean = false)
 
-  private fun integerEnd(bytes: ByteArray, start: Int): Int {
-    var index = start
-    val sign = bytes.getOrNull(index)?.toInt()
-    if (sign == '+'.code || sign == '-'.code) index++
-    val digits = index
-    while (index < bytes.size && bytes[index].toInt() in '0'.code..'9'.code) index++
-    return if (index == digits) start else index
-  }
-
-  private fun skipPdfTrivia(bytes: ByteArray, start: Int): Int {
-    var index = start
-    while (index < bytes.size) {
-      when {
-        isPdfSpace(bytes[index]) -> index++
-        bytes[index].toInt() == '%'.code -> {
-          while (index < bytes.size && bytes[index].toInt() != '\r'.code && bytes[index].toInt() != '\n'.code) index++
+    fun check(eof: Int) {
+      val pending = ArrayDeque<Reference>()
+      val visited = mutableMapOf<Int, Boolean>()
+      pending.addLast(Reference(finalCrossReference(eof)))
+      while (pending.isNotEmpty()) {
+        val (offset, mustBeStream) = pending.removeLast()
+        require(offset in header.size until eof)
+        val previous = visited[offset]
+        if (previous != null) {
+          require(!mustBeStream || previous)
+          continue
         }
-        else -> break
+        require(visited.size < maxCrossReferences)
+        seek(offset)
+        val first = read()
+        val stream = !first.isWord("xref")
+        require(first.start == offset && (!mustBeStream || stream))
+        visited[offset] = stream
+        if (stream) {
+          require(first.unsigned() != null && read().unsigned() != null && read().isWord("obj"))
+        } else {
+          readCrossReferenceTable()
+        }
+        readTrailer(stream, pending)
       }
     }
-    return index
-  }
 
-  private fun isTokenEnd(bytes: ByteArray, index: Int): Boolean =
-    index == bytes.size || isPdfSpace(bytes[index]) || bytes[index].toInt().toChar() in "()<>[]{}/%"
+    private fun finalCrossReference(eof: Int): Int {
+      val keyword = "startxref".toByteArray(Charsets.US_ASCII)
+      var lineEnd = eof
+      while (lineEnd > 0) {
+        var start = lineEnd
+        while (start > 0 && !isLineEnd(start - 1)) start--
+        var first = start
+        while (first < lineEnd && isPdfSpace(bytes[first])) first++
+        if (bytes.matchesAt(first, keyword)) {
+          seek(first)
+          require(read().isWord("startxref"))
+          val position = requireNotNull(read().unsigned())
+          skipTrivia(eof)
+          require(index == eof)
+          return position
+        }
+        lineEnd = start - 1
+      }
+      throw IllegalArgumentException("Missing PDF cross-reference")
+    }
+
+    private fun readCrossReferenceTable() {
+      var first = read()
+      while (!first.isWord("trailer")) {
+        require(first.unsigned() != null)
+        val entries = requireNotNull(read().unsigned())
+        require(entries <= (bytes.size - index) / 5)
+        repeat(entries) {
+          require(read().unsigned() != null && read().unsigned() != null)
+          val use = read()
+          require(use.isWord("n") || use.isWord("f"))
+        }
+        first = read()
+      }
+    }
+
+    private fun readTrailer(stream: Boolean, pending: ArrayDeque<Reference>) {
+      require(read().kind == Kind.DICT_OPEN)
+      var crossReferenceStream = false
+      var previous: Int? = null
+      var hybrid: Int? = null
+      var key = read()
+      while (key.kind != Kind.DICT_CLOSE) {
+        require(key.kind == Kind.NAME)
+        require(!key.isName("Encrypt")) { "Protected PDFs are unsupported" }
+        val value = read()
+        when {
+          key.isName("Prev") -> {
+            require(previous == null)
+            previous = requireNotNull(value.unsigned())
+          }
+          key.isName("XRefStm") -> {
+            require(!stream && hybrid == null)
+            hybrid = requireNotNull(value.unsigned())
+          }
+          stream && key.isName("Type") -> {
+            require(!crossReferenceStream && value.isName("XRef"))
+            crossReferenceStream = true
+          }
+          else -> skipValue(value)
+        }
+        key = read()
+      }
+      if (stream) require(crossReferenceStream && read().isWord("stream"))
+      previous?.let { pending.addLast(Reference(it)) }
+      hybrid?.let { pending.addLast(Reference(it, mustBeStream = true)) }
+    }
+
+    private fun skipValue(value: Token) {
+      if (value.kind == Kind.ARRAY_OPEN || value.kind == Kind.DICT_OPEN) {
+        val closing = ArrayDeque<Kind>()
+        closing.addLast(if (value.kind == Kind.ARRAY_OPEN) Kind.ARRAY_CLOSE else Kind.DICT_CLOSE)
+        while (closing.isNotEmpty()) {
+          require(closing.size <= maxMetadataDepth)
+          when (val kind = read().kind) {
+            Kind.ARRAY_OPEN -> closing.addLast(Kind.ARRAY_CLOSE)
+            Kind.DICT_OPEN -> closing.addLast(Kind.DICT_CLOSE)
+            Kind.ARRAY_CLOSE, Kind.DICT_CLOSE -> require(closing.removeLast() == kind)
+            else -> Unit
+          }
+        }
+      } else if (value.kind == Kind.WORD) {
+        require(value.isWord("true") || value.isWord("false") || value.isWord("null") || value.isNumber())
+        if (value.unsigned() != null && peek().unsigned() != null) {
+          read()
+          require(read().isWord("R"))
+        }
+      } else {
+        require(value.kind == Kind.NAME || value.kind == Kind.STRING)
+      }
+    }
+
+    private fun seek(offset: Int) {
+      index = offset
+      cached = null
+    }
+
+    private fun advance(): Char {
+      require(index < bytes.size && remaining-- > 0)
+      return bytes[index++].toInt().toChar()
+    }
+
+    private fun isLineEnd(at: Int) = bytes[at].toInt() == 10 || bytes[at].toInt() == 13
+
+    private fun skipTrivia(end: Int = bytes.size) {
+      while (index < end) {
+        when {
+          isPdfSpace(bytes[index]) -> advance()
+          bytes[index].toInt() == '%'.code -> while (index < end && !isLineEnd(index)) advance()
+          else -> return
+        }
+      }
+    }
+
+    private fun isTokenEnd(at: Int) = at == bytes.size || isPdfSpace(bytes[at]) ||
+      bytes[at].toInt().toChar() in "()<>[]{}/%"
+
+    private fun peek(): Token = cached ?: nextToken().also { cached = it }
+
+    private fun read(): Token = peek().also { cached = null }
+
+    private fun nextToken(): Token {
+      skipTrivia()
+      val start = index
+      val kind = when (val first = advance()) {
+        '[' -> Kind.ARRAY_OPEN
+        ']' -> Kind.ARRAY_CLOSE
+        '/' -> {
+          while (!isTokenEnd(index)) advance()
+          Kind.NAME
+        }
+        '(' -> {
+          var depth = 1
+          while (depth > 0) {
+            when (advance()) {
+              '\\' -> advance()
+              '(' -> depth++
+              ')' -> depth--
+            }
+          }
+          Kind.STRING
+        }
+        '<' -> {
+          if (bytes.getOrNull(index)?.toInt() == '<'.code) {
+            advance()
+            Kind.DICT_OPEN
+          } else {
+            while (index < bytes.size && bytes[index].toInt() != '>'.code) {
+              require(isPdfSpace(bytes[index]) || bytes[index].toInt().toChar().digitToIntOrNull(16) != null)
+              advance()
+            }
+            require(advance() == '>')
+            Kind.STRING
+          }
+        }
+        '>' -> {
+          require(advance() == '>')
+          Kind.DICT_CLOSE
+        }
+        else -> {
+          require(first !in "){}")
+          while (!isTokenEnd(index)) advance()
+          Kind.WORD
+        }
+      }
+      return Token(kind, start, index)
+    }
+
+    private fun Token.isWord(word: String): Boolean = kind == Kind.WORD && end - start == word.length &&
+      word.indices.all { bytes[start + it].toInt() == word[it].code }
+
+    private fun Token.isName(word: String): Boolean {
+      if (kind != Kind.NAME) return false
+      var at = start + 1
+      for (letter in word) {
+        if (at >= end) return false
+        val raw = bytes[at++].toInt().toChar()
+        val code = if (raw == '#' && at + 1 < end) {
+          val high = bytes[at++].toInt().toChar().digitToIntOrNull(16) ?: return false
+          val low = bytes[at++].toInt().toChar().digitToIntOrNull(16) ?: return false
+          high * 16 + low
+        } else raw.code
+        if (code != letter.code) return false
+      }
+      return at == end
+    }
+
+    private fun Token.unsigned(): Int? {
+      if (kind != Kind.WORD) return null
+      var result = 0
+      for (at in start until end) {
+        val digit = bytes[at].toInt() - '0'.code
+        if (digit !in 0..9 || result > (Int.MAX_VALUE - digit) / 10) return null
+        result = result * 10 + digit
+      }
+      return result
+    }
+
+    private fun Token.isNumber(): Boolean {
+      var digits = 0
+      var dot = false
+      for (at in start until end) {
+        when (bytes[at].toInt().toChar()) {
+          '+', '-' -> if (at != start) return false
+          '.' -> if (dot) return false else dot = true
+          in '0'..'9' -> digits++
+          else -> return false
+        }
+      }
+      return digits > 0
+    }
+  }
 }
