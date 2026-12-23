@@ -44,6 +44,12 @@ For iOS builds outside the store profile, set
 together. Enable a switch only after verifying the provider and callback
 setup for the build's Supabase environment.
 
+Keep the iOS switch off in the EAS production environment and in local store
+exports. Expo can read store configuration before the platform is available.
+If an Android store build inherits the iOS switch, unset it or set it to
+`false` in the production build environment and retry. Android Google sign-in
+uses its own switch.
+
 - In Supabase Auth, allow a native redirect of the form
   `mintea://auth/native-callback?flow=oauth&attempt=<uuid>`. Test the allowlist
   with a generated attempt. At Google, authorize the Supabase HTTPS

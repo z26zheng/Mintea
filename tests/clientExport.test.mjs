@@ -183,17 +183,28 @@ test('native provider build switches default off and require the configured HTTP
   assert.throws(() => evaluateExpoConfig({ ...hosted, EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN: '1' }), /true or false/);
 });
 
-test('known iOS store builds reject social sign-in before Apple revocation is available', () => {
-  const ios = { ...production, ...storeContact, MINTEA_STORE_BUILD: '1', EAS_BUILD_PLATFORM: 'ios' };
+test('store exports reject the iOS provider switch even when Expo has no iOS platform marker', () => {
   const social = { EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN: 'true' };
-  assert.throws(() => evaluateExpoConfig({ ...ios, ...social }), /Apple token revocation/);
-  assert.throws(() => cacheVersion({ ...ios, ...social }), /Apple token revocation/);
-  assert.throws(() => evaluateExpoConfig(ios, { ...expo, extra: { ...expo.extra, nativeSignIn: { iosGoogleAndApple: true } } }),
-    /Apple token revocation/);
-  assert.doesNotThrow(() => cacheVersion({ ...ios, EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN: 'false' }));
-  assert.doesNotThrow(() => cacheVersion({ ...ios, ...social, EAS_BUILD_PLATFORM: 'android' }));
-  assert.deepEqual(evaluateExpoConfig({ ...ios, EAS_BUILD_PLATFORM: 'android', EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN: 'true' }).extra.nativeSignIn,
-    { androidGoogle: true, iosGoogleAndApple: false });
+  const embedded = { ...expo, extra: { ...expo.extra, nativeSignIn: { iosGoogleAndApple: true } } };
+  for (const marker of [{ MINTEA_STORE_BUILD: '1' }, { EAS_BUILD_PROFILE: 'production' }]) {
+    for (const platform of [{}, { EAS_BUILD_PLATFORM: 'ios' }, { EAS_BUILD_PLATFORM: 'android' }]) {
+      const store = { ...production, ...storeContact, ...marker, ...platform };
+      assert.throws(() => evaluateExpoConfig({ ...store, ...social }), /Apple token revocation/);
+      assert.throws(() => cacheVersion({ ...store, ...social }), /Apple token revocation/);
+      assert.throws(() => evaluateExpoConfig(store, embedded), /Apple token revocation/);
+      assert.doesNotThrow(() => cacheVersion({ ...store, EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN: 'false' }));
+    }
+  }
+});
+
+test('production config can be evaluated before EAS sets a platform, including with Android Google enabled', () => {
+  const store = { ...production, ...storeContact, EAS_BUILD_PROFILE: 'production', MINTEA_STORE_BUILD: '1' };
+  assert.equal(evaluateExpoConfig(store).extra?.nativeSignIn, undefined);
+  for (const platform of [{}, { EAS_BUILD_PLATFORM: 'android' }]) {
+    const android = { ...store, ...platform, EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN: 'true' };
+    assert.deepEqual(evaluateExpoConfig(android).extra.nativeSignIn, { androidGoogle: true, iosGoogleAndApple: false });
+    assert.doesNotThrow(() => cacheVersion(android));
+  }
 });
 
 test('iOS store prebuild checks provider policy even without an EAS platform marker', () => {
