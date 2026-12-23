@@ -15,6 +15,7 @@ const key = 'synthetic-auth-token';
 const oldValue = JSON.stringify({ metadata: 'Café 👩🏽‍💻 記録'.repeat(400) });
 const newValue = JSON.stringify({ metadata: '冬 🍵'.repeat(500) });
 const retiredKey = `${key}.session-v2.legacy-retired`;
+const stagedKey = `${key}.session-v2.staged`;
 const bankPrefix = (bank) => `${key}.session-v2.${bank}`;
 
 function memory() {
@@ -66,6 +67,23 @@ test('older numeric chunks remain readable and the next write retires them and p
   await storage.setItem(key, newValue);
   assert.equal(await open().getItem(key), newValue);
   assert.ok([...secure.data.keys()].every((entry) => !entry.startsWith(`${key}.chunk.`)));
+});
+
+test('an abandoned staged tombstone does not retire a numeric or plaintext session on upgrade', async () => {
+  for (const format of ['numeric', 'plaintext']) {
+    const { secure, legacy, open } = fixture();
+    if (format === 'numeric') {
+      const chunks = splitIntoChunks(oldValue);
+      secure.data.set(key, String(chunks.length));
+      for (const [index, chunk] of chunks.entries()) secure.data.set(`${key}.chunk.${index}`, chunk);
+    } else legacy.data.set(key, oldValue);
+    secure.data.set(stagedKey, 'session-v2:removed:1');
+    const storage = open();
+    assert.equal(await storage.getItem(key), oldValue);
+    assert.equal(await storage.setIfCurrent(key, newValue, (raw) => raw === oldValue), true);
+    assert.equal(secure.data.has(stagedKey), false);
+    assert.equal(await open().getItem(key), newValue);
+  }
 });
 
 test('legacy adoption is committed before retirement, and its marker prevents re-adoption after keystore loss', async () => {
@@ -137,13 +155,13 @@ test('interrupting a chunk write or final manifest preserves the previous commit
   }
 });
 
-test('canceling a conditional credential publication during the pointer write preserves the old commit', async () => {
+test('canceling a conditional credential publication during staging preserves the old commit', async () => {
   const { secure, storage, open } = fixture();
   await storage.setItem(key, oldValue);
   const entered = deferred();
   const resume = deferred();
   secure.before = async (action, name) => {
-    if (action === 'set' && name === key) {
+    if (action === 'set' && name === stagedKey) {
       entered.resolve();
       await resume.promise;
     }
@@ -158,7 +176,7 @@ test('canceling a conditional credential publication during the pointer write pr
   assert.equal(await open().getItem(key), oldValue);
 });
 
-test('a lost native acknowledgment follows the current decision after the pointer actually changed', async () => {
+test('a lost staging acknowledgment follows the current decision before committing the credential', async () => {
   for (const initial of [null, oldValue]) for (const canceled of [true, false]) {
     const { secure, storage, open } = fixture();
     if (initial) await storage.setItem(key, initial);
@@ -167,10 +185,9 @@ test('a lost native acknowledgment follows the current decision after the pointe
     let current = true;
     let commits = 0;
     secure.after = async (action, name) => {
-      if (name !== key || !['remove', 'set'].includes(action)) return;
+      if (name !== stagedKey || action !== 'set') return;
       entered.resolve();
       await resume.promise;
-      // Also simulate a lost acknowledgment of the rollback itself.
       throw new Error('lost native acknowledgment');
     };
     const result = storage.updateIfCurrent(key, (raw) => current && raw === initial, [[key, newValue]], [], () => commits++);
@@ -181,6 +198,29 @@ test('a lost native acknowledgment follows the current decision after the pointe
     assert.equal(commits, canceled ? 0 : 1);
     assert.equal(await open().getItem(key), canceled ? initial : newValue);
   }
+});
+
+test('a lost final pointer acknowledgment still reports an already committed credential', async () => {
+  const { secure, storage, open } = fixture();
+  await storage.setItem(key, oldValue);
+  const entered = deferred();
+  const resume = deferred();
+  let current = true;
+  let commits = 0;
+  secure.after = async (action, name) => {
+    if (action !== 'set' || name !== key) return;
+    entered.resolve();
+    await resume.promise;
+    throw new Error('lost final acknowledgment');
+  };
+  const result = storage.updateIfCurrent(key, (raw) => current && raw === oldValue,
+    [[key, newValue]], [], () => commits++);
+  await entered.promise;
+  current = false;
+  resume.resolve();
+  assert.equal(await result, true);
+  assert.equal(commits, 1);
+  assert.equal(await open().getItem(key), newValue);
 });
 
 test('a rejected pointer write that never landed cannot publish a credential', async () => {
@@ -203,7 +243,7 @@ test('a canceled credential publication never rolls back a newer writer', async 
     let current = true;
     let first = true;
     secure.after = async (action, name) => {
-      if (!first || action !== 'set' || name !== key) return;
+      if (!first || action !== 'set' || name !== stagedKey) return;
       first = false;
       entered.resolve();
       await resume.promise;
@@ -217,6 +257,33 @@ test('a canceled credential publication never rolls back a newer writer', async 
     resume.resolve();
     assert.equal(await result, false);
     assert.equal(await open().getItem(key), 'replacement');
+  }
+});
+
+test('restart cannot restore a canceled credential even when cleanup writes fail', async () => {
+  for (const initial of [null, oldValue]) {
+    const { secure, storage, open } = fixture();
+    if (initial !== null) await storage.setItem(key, initial);
+    const entered = deferred();
+    const resume = deferred();
+    let canceled = false;
+    secure.before = async (action) => {
+      if (canceled && action !== 'get') throw new Error('keystore no longer accepts writes');
+    };
+    secure.after = async (action, name) => {
+      if (action !== 'set' || (name !== stagedKey && name !== key)) return;
+      entered.resolve();
+      await resume.promise;
+    };
+    const publish = storage.updateIfCurrent(key, (raw) => !canceled && raw === initial, [[key, newValue]],
+      [], () => assert.fail('Canceled credentials must not be published.'));
+    await entered.promise;
+    canceled = true;
+    resume.resolve();
+    const result = await publish.catch((error) => error.message);
+    assert.equal(await open().getItem(key), initial);
+    assert.equal(secure.data.has(stagedKey), true);
+    assert.equal(result, false);
   }
 });
 
@@ -304,7 +371,7 @@ test('conditional removal distinguishes a failed durable read and preserves repl
 
 test('replacing a pending conditional removal preserves the session and every related record', async () => {
   const related = [`${key}-code-verifier`, 'password-reset', 'native-oauth'];
-  for (const stage of ['read', 'before-pointer', 'after-pointer', 'after-pointer-error', 'legacy-only']) {
+  for (const stage of ['read', 'before-stage', 'after-stage', 'after-stage-error', 'legacy-only']) {
     const { secure, legacy, storage, open } = fixture();
     if (stage === 'legacy-only') legacy.data.set(key, oldValue);
     else await storage.setItem(key, oldValue);
@@ -316,14 +383,14 @@ test('replacing a pending conditional removal preserves the session and every re
     let waiting = true;
     const pause = async (action, name) => {
       const match = stage === 'read' ? action === 'get' && name === `${bankPrefix('a')}.chunk.0`
-        : action === 'set' && name === key;
+        : action === 'set' && name === stagedKey;
       if (!waiting || !match) return;
       waiting = false;
       entered.resolve();
       await resume.promise;
-      if (stage === 'after-pointer-error') throw new Error('native acknowledgment lost');
+      if (stage === 'after-stage-error') throw new Error('native acknowledgment lost');
     };
-    if (stage.startsWith('after-pointer') || stage === 'legacy-only') secure.after = pause;
+    if (stage.startsWith('after-stage') || stage === 'legacy-only') secure.after = pause;
     else secure.before = pause;
 
     let current = true;
@@ -350,7 +417,7 @@ test('canceling after a staged removal cannot overwrite a newer session', async 
     const resume = deferred();
     let staged = false;
     secure.after = async (action, name) => {
-      if (staged || action !== 'set' || name !== key) return;
+      if (staged || action !== 'set' || name !== stagedKey) return;
       staged = true;
       entered.resolve();
       await resume.promise;
@@ -371,22 +438,48 @@ test('canceling after a staged removal cannot overwrite a newer session', async 
   }
 });
 
-test('a reversible fallback pointer deletion can be canceled without retiring related records', async () => {
+test('restart keeps the original session and verifier if a canceled removal cannot clean up', async () => {
   const { secure, storage, open } = fixture();
   const verifier = `${key}-code-verifier`;
   await storage.setItem(key, oldValue);
   await storage.setItem(verifier, 'verifier');
   const entered = deferred();
   const resume = deferred();
-  let first = true;
-  secure.before = async (action, name) => {
-    if (first && action === 'set' && name === key) {
-      first = false;
-      throw new Error('tombstone unavailable');
-    }
+  let canceled = false;
+  secure.before = async (action) => {
+    if (canceled && action !== 'get') throw new Error('keystore no longer accepts writes');
   };
   secure.after = async (action, name) => {
-    if (action === 'remove' && name === key) {
+    if (action !== 'set' || (name !== stagedKey && name !== key)) return;
+    entered.resolve();
+    await resume.promise;
+  };
+  const removing = storage.removeIfCurrent(key, (raw) => !canceled && raw === oldValue, [verifier]);
+  await entered.promise;
+  canceled = true;
+  resume.resolve();
+  const result = await removing.catch((error) => error.message);
+  const restarted = open();
+  assert.equal(await restarted.getItem(key), oldValue);
+  assert.equal(await restarted.getItem(verifier), 'verifier');
+  assert.equal(secure.data.has(stagedKey), true);
+  assert.equal(result, false);
+});
+
+test('a fallback pointer deletion can be canceled before it commits without retiring related records', async () => {
+  const { secure, storage, open } = fixture();
+  const verifier = `${key}-code-verifier`;
+  await storage.setItem(key, oldValue);
+  await storage.setItem(verifier, 'verifier');
+  const entered = deferred();
+  const resume = deferred();
+  let rejectedTombstone = false;
+  secure.before = async (action, name) => {
+    if (action === 'set' && name === key) {
+      rejectedTombstone = true;
+      throw new Error('tombstone unavailable');
+    }
+    if (rejectedTombstone && action === 'get' && name === key) {
       entered.resolve();
       await resume.promise;
     }
@@ -399,6 +492,34 @@ test('a reversible fallback pointer deletion can be canceled without retiring re
   assert.equal(await removing, false);
   assert.equal(await open().getItem(key), oldValue);
   assert.equal(await open().getItem(verifier), 'verifier');
+});
+
+test('a lost final removal acknowledgment still reports the committed removal', async () => {
+  for (const fallback of [false, true]) {
+    const { secure, storage, open } = fixture();
+    const verifier = `${key}-code-verifier`;
+    await storage.setItem(key, oldValue);
+    await storage.setItem(verifier, 'verifier');
+    const entered = deferred();
+    const resume = deferred();
+    let current = true;
+    secure.before = async (action, name) => {
+      if (fallback && name === key && action === 'set') throw new Error('tombstone unavailable');
+    };
+    secure.after = async (action, name) => {
+      if (name !== key || action !== (fallback ? 'remove' : 'set')) return;
+      entered.resolve();
+      await resume.promise;
+      throw new Error('lost final acknowledgment');
+    };
+    const result = storage.removeIfCurrent(key, (raw) => current && raw === oldValue, [verifier]);
+    await entered.promise;
+    current = false;
+    resume.resolve();
+    assert.equal(await result, true);
+    assert.equal(await open().getItem(key), null);
+    assert.equal(await open().getItem(verifier), null);
+  }
 });
 
 test('a failed native tombstone does not retire a live plaintext session to make fallback possible', async () => {

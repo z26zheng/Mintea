@@ -32,7 +32,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordRequest, passwordResult,
-  beforeOAuthExchange, afterSessionRead, nativeStorage, locks, resetRequest, beforeResetVerifier,
+  beforeOAuthExchange, afterSessionRead, afterStorageRead, nativeStorage, locks, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', sharedItems,
 } = {}) {
   const key = 'sb-project-auth-token';
@@ -45,6 +45,7 @@ function authProvider(path, first, callback, {
   const passwordUpdates = [];
   const authorizations = [];
   const oauthExchanges = [];
+  const storedCodeExchanges = [];
   const revocations = [];
   const redirects = [];
   const browserOpen = Promise.withResolvers();
@@ -168,7 +169,11 @@ function authProvider(path, first, callback, {
     './homeShortcuts': { homeShortcutInbox: { receive() {}, duringSignOut: (endSession) => endSession() } },
     './pushEnrollment': { revokeNativePushForSignOut: async () => {} },
     './sessionStorage': { sessionStorage: nativeStorage ?? createWebAuthStorage(() => ({
-      getItem: (item) => items.get(item) ?? null,
+      getItem: (item) => {
+        const value = items.get(item) ?? null;
+        afterStorageRead?.(item);
+        return value;
+      },
       setItem: (item, value) => { items.set(item, value); },
       removeItem: (item) => { items.delete(item); },
     }), async (write) => { await beforeStorageWrite?.(); return write(); }) },
@@ -185,7 +190,10 @@ function authProvider(path, first, callback, {
           if (platform === 'web' && info.flow === 'oauth') {
             beforeOAuthExchange?.();
             oauthExchanges.push([code, verifier]);
-          } else calls.push([code, browser.location.href]);
+          } else {
+            calls.push([code, browser.location.href]);
+            storedCodeExchanges.push([code, verifier]);
+          }
           if (deferExchange) await deferExchange;
           const recovery = info.flow === 'recovery' || verifier?.endsWith('/recovery');
           return callback ? { data: { session: callback, redirectType: recovery ? 'recovery' : null }, error: null }
@@ -226,7 +234,7 @@ function authProvider(path, first, callback, {
     },
   });
   return {
-    calls, items, tabItems, key, store, authorizations, oauthExchanges, redirects, browserOpen, passwordUpdates, browser, revocations,
+    calls, items, tabItems, key, store, authorizations, oauthExchanges, storedCodeExchanges, redirects, browserOpen, passwordUpdates, browser, revocations,
     visit(path) {
       browser.location = new URL(`https://example.test${path}`);
       browser.location.assign = location.assign;
@@ -1125,6 +1133,86 @@ test('a signed-in reset requires the current verified email and attaches a sessi
   view.store(knownSession('next'));
   await assert.rejects(current.requestPasswordReset('first@example.test'), /session changed/);
   assert.equal(view.calls.length, 1);
+});
+
+function browserResetAttempt(name) {
+  const attempt = `${flow.SIGNED_IN_RESET_PREFIX}${name}`;
+  return {
+    path: `/reset-password?flow=recovery&attempt=${attempt}&code=${name}-code`,
+    record: JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 60_000 }),
+    verifier: `${name}-verifier`,
+  };
+}
+
+test('an older browser reset cannot reserve a newer verifier after validating its own record', async () => {
+  const first = knownSession('first');
+  const recovered = knownSession('first', 1, 'recovered-session');
+  const old = browserResetAttempt('older');
+  const next = browserResetAttempt('newer');
+  const resetKey = 'mintea.auth-signed-in-reset';
+  const sharedItems = new Map([[resetKey, old.record]]);
+  let replaced = false;
+  const oldTab = authProvider(old.path, first, null, { sharedItems,
+    afterStorageRead(key) {
+      if (key !== resetKey || replaced) return;
+      replaced = true;
+      sharedItems.set(resetKey, next.record);
+      sharedItems.set(`${oldTab.key}-code-verifier`, next.verifier);
+    },
+  });
+  const verifierKey = `${oldTab.key}-code-verifier`;
+  sharedItems.set(verifierKey, old.verifier);
+  oldTab.render();
+  await tick();
+  assert.equal(replaced, true);
+  assert.deepEqual(oldTab.storedCodeExchanges, []);
+  assert.equal(sharedItems.get(resetKey), next.record);
+  assert.equal(sharedItems.get(verifierKey), next.verifier);
+  assert.equal(oldTab.render().authReturn.outcome, 'failed');
+
+  const newTab = authProvider(next.path, first, recovered, { sharedItems });
+  newTab.render();
+  await tick();
+  assert.deepEqual(newTab.storedCodeExchanges, [['newer-code', next.verifier]]);
+  assert.equal(newTab.render().isRecoveringPassword, true);
+  assert.equal(sharedItems.has(verifierKey), false);
+});
+
+test('a running browser reset cannot publish after a newer reset reserves its own verifier', async () => {
+  const first = knownSession('first');
+  const old = browserResetAttempt('older');
+  const next = browserResetAttempt('newer');
+  const resetKey = 'mintea.auth-signed-in-reset';
+  const sharedItems = new Map([[resetKey, old.record]]);
+  const oldExchange = Promise.withResolvers();
+  const newExchange = Promise.withResolvers();
+  const oldTab = authProvider(old.path, first, knownSession('first', 1, 'older-session'), {
+    sharedItems, deferExchange: oldExchange.promise,
+  });
+  const newerSession = knownSession('first', 2, 'newer-session');
+  const verifierKey = `${oldTab.key}-code-verifier`;
+  sharedItems.set(verifierKey, old.verifier);
+  oldTab.render();
+  await tick();
+  assert.deepEqual(oldTab.storedCodeExchanges, [['older-code', old.verifier]]);
+  assert.equal(sharedItems.has(verifierKey), false);
+
+  const newTab = authProvider(next.path, first, newerSession, { sharedItems, deferExchange: newExchange.promise });
+  sharedItems.set(resetKey, next.record);
+  sharedItems.set(verifierKey, next.verifier);
+  newTab.render();
+  await tick();
+  assert.deepEqual(newTab.storedCodeExchanges, [['newer-code', next.verifier]]);
+  assert.equal(sharedItems.has(verifierKey), false);
+
+  oldExchange.resolve();
+  await tick();
+  assert.deepEqual(JSON.parse(sharedItems.get(oldTab.key)), first);
+  assert.equal(oldTab.render().authReturn.outcome, 'failed');
+  newExchange.resolve();
+  await tick();
+  assert.deepEqual(JSON.parse(sharedItems.get(newTab.key)), newerSession);
+  assert.equal(newTab.render().isRecoveringPassword, true);
 });
 
 test('a signed-in reset link cannot exchange under a different browser session', async () => {
