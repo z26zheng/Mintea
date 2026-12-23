@@ -291,6 +291,59 @@ async function run() {
     }
   }
 
+  async function verifyOverlappingMail() {
+    const shared = new Map();
+    const views = [];
+    const open = (href, authFetch = localFetch) => {
+      const view = mountProvider({ ...createDevice(shared), storageKey, href, makeSdk, env, authFetch });
+      views.push(view);
+      return view;
+    };
+    const waiting = Promise.withResolvers();
+    const reader = fixtureUser();
+    try {
+      const signup = open(`${base}/sign-in`);
+      const empty = await untilState(signup, (state) => !state.isLoading, 'The new device should reach sign-in.');
+      const result = await empty.signUp(reader.email, reader.password);
+      check(result.status === 'signed-in', 'The provider should accept autoconfirmed local signup.');
+      const created = await untilState(signup, (state) => state.queryViewer, 'Autoconfirmed signup should open the new household.');
+      const id = created.queryViewer;
+      await created.signOut();
+      const start = await untilState(signup, (state) => !state.session, 'The new reader should sign out.');
+      await start.requestPasswordReset(reader.email);
+      const first = await verifyEmail(await captureEmail());
+      await sleep(1100); // The local SMTP fixture permits one request per second.
+      await start.requestPasswordReset(reader.email);
+      const latest = await verifyEmail(await captureEmail());
+      const attempt = authFlow.readAuthReturn(latest.href).attempt;
+      check(attempt && attempt !== authFlow.readAuthReturn(first.href).attempt, 'Each signed-out reset needs a distinct attempt.');
+      const before = codeExchanges;
+      const rejected = (state) => !state.isLoading && state.authReturn?.outcome === 'failed';
+      await untilState(open(first.href), rejected, 'An earlier link should be rejected on the device that requested both.');
+      check(codeExchanges === before && shared.has(storageKey + '-code-verifier'), 'The earlier link should leave the new verifier untouched.');
+      let paused = false;
+      const processing = open(latest.href, async (input, init) => {
+        const response = await localFetch(input, init);
+        if (codeExchanges > before) {
+          paused = true;
+          await waiting.promise;
+        }
+        return response;
+      });
+      await untilState(processing, () => paused, 'The new link should reach the local code exchange.');
+      await untilState(open(latest.href), rejected, 'A second tab should recognize that the link has been taken.');
+      check(codeExchanges === before + 1, 'Two tabs should make one exchange request.');
+      waiting.resolve();
+      const reset = await untilState(processing, (state) => state.isRecoveringPassword, 'The original tab should finish the exchange.');
+      check(!reset.queryViewer && reset.session?.user.id === id, 'The reset should guard the correct account.');
+      await reset.signOut();
+      process.stdout.write('Passed local GoTrue signup, superseded signed-out reset, and duplicate-link recovery in two tabs.\n');
+    } finally {
+      waiting.resolve();
+      views.forEach((view) => view.dispose());
+    }
+  }
+
   async function verifyConfirmationResend() {
     const user = fixtureUser();
     const invite = randomBytes(32).toString('hex');
@@ -407,6 +460,7 @@ async function run() {
     const otherSession = await independent.client.auth.refreshSession();
     check(!otherSession.error && otherSession.data.session?.user.id === secondId, 'The independent device should still refresh.');
     await verifyRecoverySwitch(independent, second, secondId, { email: first.email, password: replacementPassword }, firstId);
+    await verifyOverlappingMail();
     process.stdout.write('Passed local GoTrue password sign-in, session isolation, signed-in PKCE recovery, a concurrent account switch, online revocation and offline sign-out.\n');
   } finally {
     browser.dispose();

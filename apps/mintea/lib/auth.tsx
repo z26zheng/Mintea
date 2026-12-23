@@ -113,7 +113,10 @@ const WEB_OAUTH_KEY = `${authSessionKey}-web-oauth`;
 const WEB_EXCHANGE_KEY = webExchangeKey(authSessionKey);
 const WEB_OAUTH_TTL_MS = 10 * 60_000;
 const RECOVERY_KEY = 'mintea.auth-recovery';
-const SIGNED_IN_RESET_KEY = 'mintea.auth-signed-in-reset';
+// Reuse the original storage key so pending signed-in resets survive an upgrade.
+// Only the opaque attempt ID travels with an email. The verifier stays local.
+const EMAIL_LINK_KEY = 'mintea.auth-signed-in-reset';
+const MAIL_ATTEMPT_PREFIX = 'mail.';
 const NATIVE_OAUTH_KEY = `${authSessionKey}-native-oauth`;
 const NATIVE_VERIFIER_KEY = `${authSessionKey}-code-verifier`;
 const LINK_FAILED = authReturnFailureMessage(null);
@@ -221,39 +224,72 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
   const destination = flow === 'recovery' && typeof pending !== 'string' ? null : pending;
   // Correlate the local continuation with its return. Supabase independently
   // authenticates the callback using its authorization code and PKCE verifier.
-  const nonce = webOAuthAttempt ?? (token || destination || resetSessionId
-    ? globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}` : undefined);
-  const attempt = resetSessionId ? SIGNED_IN_RESET_PREFIX + nonce : nonce;
-  const intent: AuthIntent | null = token && attempt
+  const attempt = webOAuthAttempt ?? (resetSessionId ? SIGNED_IN_RESET_PREFIX : MAIL_ATTEMPT_PREFIX) + Crypto.randomUUID();
+  const intent: AuthIntent | null = token
     ? { flow, attempt, invite: token, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }
     : null;
-  const taskIntent: AuthTaskIntent | null = destination && attempt
+  const taskIntent: AuthTaskIntent | null = destination
     ? { flow, attempt, path: destination, expiresAt: Date.now() + (typeof destination === 'string' ? AUTH_INTENT_TTL_MS : WEB_TASK_TTL_MS) }
     : null;
   const inviteRecord = intent && JSON.stringify(intent);
-  const resetRecord = resetSessionId
-    ? JSON.stringify({ attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }) : null;
-  const path = flow === 'recovery' && !attempt ? '/reset-password' : authReturnPath(flow, attempt);
+  const emailRecord = JSON.stringify({ flow, attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS });
+  const path = authReturnPath(flow, attempt);
   const [route = '', search] = path.split('?');
   const redirectTo = Platform.OS === 'web' && typeof window !== 'undefined'
     ? new URL(path, `${window.location.origin}/`).toString()
     : Linking.createURL(route, { queryParams: Object.fromEntries(new URLSearchParams(search)) });
-  return { redirectTo, inviteRecord, resetRecord, taskIntent };
+  return { redirectTo, inviteRecord, emailRecord, taskIntent };
 }
 
-async function redirectFor(flow: 'signup' | 'oauth', invite: string | null, task: ReturnType<typeof createAuthTask>,
-  { webOAuthAttempt }: { webOAuthAttempt?: string } = {}): Promise<string> {
-  const { redirectTo, inviteRecord, taskIntent } = prepareAuthRedirect(flow, invite, task, { webOAuthAttempt });
-  await Promise.all([
-    webOAuthAttempt ? undefined : writeFlowStorage(INTENT_KEY, inviteRecord),
-    writeAuthTaskIntent(taskIntent),
-  ]);
-  return redirectTo;
+// Keep signup and resend writes private until we can publish the new request
+// and its verifier together. An SDK error must not clear another tab's link.
+async function requestConfirmation(email: string, password: string | null, invite: string | null,
+  task: ReturnType<typeof createAuthTask>, signedIn: (next: Session) => void) {
+  const { redirectTo, emailRecord, inviteRecord, taskIntent } = prepareAuthRedirect('signup', invite, task);
+  const changed = () => new AuthActionError('Your session changed. Try again.');
+  const expected = await Promise.all([EMAIL_LINK_KEY, NATIVE_VERIFIER_KEY].map(async (key) =>
+    [key, await sessionStorage.getItem(key)] as const));
+  let published: string | undefined;
+  const publish = async (verifier: string) => {
+    if (!await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null,
+      [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord], [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]],
+      expected)) throw changed();
+    published = verifier;
+    await writeAuthTaskIntent(taskIntent);
+  };
+  const matches = (): AuthStorageEntry[] => [[EMAIL_LINK_KEY, emailRecord], [NATIVE_VERIFIER_KEY, published ?? null]];
+  try {
+    return await withWebOAuthClient(null, async (auth): Promise<SignUpResult> => {
+      if (password === null) {
+        const { error } = await auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } });
+        if (error) throw friendlyAuthError(error, 'Could not send the confirmation link. Try again.');
+      } else {
+        const { data, error } = await auth.signUp({
+          email, password, options: { emailRedirectTo: redirectTo, data: { timezone: getDeviceTimeZone() } },
+        });
+        // Keep signup indistinguishable for existing and newly invited users.
+        if (error && error.code !== 'user_already_exists') throw friendlyAuthError(error, 'Could not create your account. Try again.');
+        if (data.session) {
+          const next = data.session;
+          if (!published || !await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null,
+            [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null], [INTENT_KEY, null], [authSessionKey, JSON.stringify(next)]],
+            matches(), () => signedIn(next))) throw changed();
+          return { status: 'signed-in' };
+        }
+      }
+      return { status: 'confirmation-required' };
+    }, publish);
+  } catch (error) {
+    if (published) await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null,
+      [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null]], matches()).catch(() => {});
+    throw error;
+  }
 }
 
-async function getReturnIntent(info: ReturnType<typeof readAuthReturn>): Promise<string | null> {
-  const invite = readAuthIntent(await readFlowStorage(INTENT_KEY), info, Date.now());
-  if (invite) await writeFlowStorage(INTENT_KEY, null);
+async function getReturnIntent(info: ReturnType<typeof readAuthReturn>, consume: boolean): Promise<string | null> {
+  const raw = await readFlowStorage(INTENT_KEY);
+  const invite = readAuthIntent(raw, info, Date.now());
+  if (consume && invite) await sessionStorage.removeIfCurrent(INTENT_KEY, (saved) => raw === saved, []).catch(() => {});
   return invite;
 }
 
@@ -264,7 +300,7 @@ async function authSessionId(client: MinteaClient, session: Session): Promise<st
   return !error && claims?.sub === session.user.id && typeof claims.session_id === 'string' ? claims.session_id : null;
 }
 
-type ReturnSession = { session: Session | null; signedInResetRecord?: string };
+type ReturnSession = { session: Session | null; emailRecord: string | null };
 
 // The isolated SDK client has no access to live session storage. A late
 // answer after the deadline cannot commit a login or consume a newer link.
@@ -283,11 +319,21 @@ async function exchangePrivateCode(verifier: string | null, code: string) {
 async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof readAuthReturn>): Promise<ReturnSession | false> {
   const { data, error } = await client.auth.getSession();
   if (error) return false;
-  if (!info.attempt?.startsWith(SIGNED_IN_RESET_PREFIX)) return { session: data.session };
-  if (info.flow !== 'recovery' || !data.session) return false;
-  const raw = await readFlowStorage(SIGNED_IN_RESET_KEY);
-  return raw && matchesSignedInReset(raw, info.attempt, await authSessionId(client, data.session), Date.now())
-    ? { session: data.session, signedInResetRecord: raw } : false;
+  const raw = await sessionStorage.getItem(EMAIL_LINK_KEY);
+  if (info.attempt?.startsWith(SIGNED_IN_RESET_PREFIX)) {
+    if (info.flow !== 'recovery' || !data.session ||
+        !matchesSignedInReset(raw, info.attempt, await authSessionId(client, data.session), Date.now())) return false;
+  } else if (raw !== null || info.attempt?.startsWith(MAIL_ATTEMPT_PREFIX)) {
+    if (!raw || !info.attempt?.startsWith(MAIL_ATTEMPT_PREFIX)) return false;
+    try {
+      const record = JSON.parse(raw);
+      if (record?.attempt !== info.attempt || record.flow !== info.flow ||
+          typeof record.expiresAt !== 'number' || record.expiresAt <= Date.now()) return false;
+    } catch { return false; }
+  }
+  // An older app could send a confirmation or signed-out reset without an ID.
+  // Such a link can only use an unbound legacy verifier, never a new one.
+  return { session: data.session, emailRecord: raw };
 }
 
 function recoveryRecord(userId: string, sessionId: string, invite: string | null, destination: AccountPath | null) {
@@ -414,18 +460,21 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   }, []);
 
   const exchangeStoredCode = useCallback(async (code: string, expected: Session | null, isCurrent: () => boolean,
-    { requireRecovery = false, signedInResetRecord }: { requireRecovery?: boolean; signedInResetRecord?: string } = {}) => {
+    { requireRecovery = false, emailRecord }: { requireRecovery?: boolean; emailRecord?: string | null } = {}) => {
     // Native links already run in the device's command queue. On the web
     // serialize only the two local steps so another tab can sign in during
     // the network exchange. Both writes still compare the stored session.
     const localStep = Platform.OS === 'web' ? runAuthCommand : <T,>(step: () => Promise<T>) => step();
     const matches = (raw: string | null) => isCurrent() && matchesStoredSession(raw, expected);
-    const resetExpectation: readonly AuthStorageEntry[] = signedInResetRecord === undefined ? [] : [[SIGNED_IN_RESET_KEY, signedInResetRecord]];
+    const emailExpectation: readonly AuthStorageEntry[] = emailRecord === undefined ? [] : [[EMAIL_LINK_KEY, emailRecord]];
     const reservation: AuthStorageEntry[] = Platform.OS === 'web' ? [[WEB_EXCHANGE_KEY, Crypto.randomUUID()]] : [];
     const reserved = await localStep(async () => {
       const verifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
+      // A second tab may have already taken this verifier. Do not change
+      // its in-flight reservation or send a request with an empty proof.
+      if (!verifier) return null;
       if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null], ...reservation],
-        [[NATIVE_VERIFIER_KEY, verifier], ...resetExpectation])) return null;
+        [[NATIVE_VERIFIER_KEY, verifier], ...emailExpectation])) return null;
       return { verifier };
     });
     if (!reserved || !isCurrent()) return null;
@@ -437,7 +486,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (!accepted) return null;
     return localStep(async () => {
       const updates: AuthStorageEntry[] = Platform.OS === 'web' ? [[WEB_EXCHANGE_KEY, null]] : [];
-      const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...resetExpectation, ...reservation];
+      const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...emailExpectation, ...reservation];
       if (recovery) {
         const sessionId = localSessionId(accepted);
         if (!sessionId) return null;
@@ -450,6 +499,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         // credential is visible. Publish its session-bound guard first.
         updates.push([RECOVERY_KEY, recoveryRecord(accepted.user.id, sessionId, null, null)]);
       }
+      if (emailRecord !== undefined) updates.push([EMAIL_LINK_KEY, null]);
       updates.push([authSessionKey, JSON.stringify(accepted)]);
       const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, checks,
         () => receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted));
@@ -469,9 +519,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   ) => {
     const start = boundary.snapshot();
     if (expectedCallback !== callbackEpoch.current || nextSession && start.session?.access_token !== nextSession.access_token) return;
-    const invite = nativeAttempt ? nativeAttempt.invite : webOAuthInvite === undefined ? await getReturnIntent(info) : webOAuthInvite;
+    const invite = nativeAttempt ? nativeAttempt.invite : webOAuthInvite === undefined ? await getReturnIntent(info, Boolean(nextSession)) : webOAuthInvite;
     const reader = nextSession?.user.id ?? null;
-    const savedPath = nativeAttempt ? nativeAttempt.destination
+    const savedPath = !nextSession && info.flow !== 'oauth' ? null : nativeAttempt ? nativeAttempt.destination
       : Platform.OS === 'web' || (!invite && info.attempt) ? await takeAuthTaskIntent(info) : null;
     const path = invite && !nativeAttempt ? null : savedPath;
     // Link and storage operations can finish after another account takes over.
@@ -548,7 +598,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
         const { scope } = boundary.snapshot();
         const result = await exchangeStoredCode(link.code, expected.session,
-          () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope, { requireRecovery: info.flow === 'recovery' });
+          () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope, { requireRecovery: info.flow === 'recovery', emailRecord: expected.emailRecord });
         const linked = result?.data.session ?? null;
         const current = boundary.snapshot();
         const recovering = current.recovering && current.session?.access_token === linked?.access_token;
@@ -753,7 +803,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
               const expected = await sessionForReturn(client, callback.info);
               return expected !== false ? exchangeStoredCode(code, expected.session,
                 () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope,
-                { requireRecovery: callback.info.flow === 'recovery', signedInResetRecord: expected.signedInResetRecord }) : null;
+                { requireRecovery: callback.info.flow === 'recovery', emailRecord: expected.emailRecord }) : null;
             }
             if (!authSessionKey || !oauth || bootSession) return null;
             const isCurrent = () => oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
@@ -863,7 +913,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     androidAuthReturn.current?.cancel();
     clearWebOAuthAttempt();
     const endSession = async () => {
-      const related = [SIGNED_IN_RESET_KEY, Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY];
+      const related = [EMAIL_LINK_KEY, Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY];
       const isCurrent = () => boundary.snapshot().scope === dataScope;
       const removed = authSessionKey ? await forgetLocalSession(sessionStorage, authSessionKey, initial.session, related,
         () => isCurrent() && isActive()) : null;
@@ -931,29 +981,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
     signUp: (email, password, invite, reviewFamily) => runSignInCommand(async () => {
       await clearNativeOAuth();
-      const { data, error } = await client.auth.signUp({
-        email: normalizeEmail(email),
-        password,
-        options: {
-          emailRedirectTo: await redirectFor('signup', invite ?? null, authTask),
-          data: { timezone: getDeviceTimeZone() },
-        },
-      });
-      // Confirmation must look the same for newly created and existing users.
-      if (error && error.code !== 'user_already_exists') {
-        throw friendlyAuthError(error, 'Could not create your account. Try again.');
-      }
-      return data?.session ? { status: 'signed-in' } : { status: 'confirmation-required' };
+      return requestConfirmation(normalizeEmail(email), password, invite ?? null, authTask,
+        (next) => receiveSession.current?.('SIGNED_IN', next));
     }, reviewFamily),
 
     resendConfirmation: (email, invite) => runSignInCommand(async () => {
       await clearNativeOAuth();
-      const { error } = await client.auth.resend({
-        type: 'signup',
-        email: normalizeEmail(email),
-        options: { emailRedirectTo: await redirectFor('signup', invite ?? null, authTask) },
-      });
-      if (error) throw friendlyAuthError(error, 'Could not send the confirmation link. Try again.');
+      await requestConfirmation(normalizeEmail(email), null, invite ?? null, authTask,
+        (next) => receiveSession.current?.('SIGNED_IN', next));
     }),
 
     providers: PROVIDERS,
@@ -969,7 +1004,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           const id = Crypto.randomUUID();
           launchedWebOAuth.current = id;
           const providerInvite = reviewFamily ? null : invite;
-          const redirectTo = await redirectFor('oauth', providerInvite, authTask, { webOAuthAttempt: id });
+          const { redirectTo, taskIntent } = prepareAuthRedirect('oauth', providerInvite, authTask, { webOAuthAttempt: id });
+          await writeAuthTaskIntent(taskIntent);
           const { url, verifier } = await withWebOAuthClient(null, async (auth, readVerifier) => {
             const { data, error } = await auth.signInWithOAuth({ provider, options: {
               redirectTo, skipBrowserRedirect: true, ...(queryParams && { queryParams }),
@@ -1078,7 +1114,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!authSessionKey || !matches(await sessionStorage.getItem(authSessionKey))) throw changed();
       }
       await verifyReader();
-      const keys = [NATIVE_VERIFIER_KEY, SIGNED_IN_RESET_KEY, INTENT_KEY];
+      const keys = [NATIVE_VERIFIER_KEY, EMAIL_LINK_KEY, INTENT_KEY];
       keys.push(Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY);
       const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
       let resetSessionId: string | undefined;
@@ -1089,7 +1125,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         resetSessionId = await authSessionId(client, session) ?? undefined;
         if (!resetSessionId) throw new AuthActionError('Could not verify your session. Try again.');
       }
-      const { redirectTo, resetRecord, inviteRecord, taskIntent } = prepareAuthRedirect(
+      const { redirectTo, emailRecord, inviteRecord, taskIntent } = prepareAuthRedirect(
         'recovery', session ? null : invite ?? null, authTask, { resetSessionId });
       let published: string | null = null;
       try {
@@ -1097,7 +1133,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         // the email. Only the local preparation needs the auth command lock.
         const { error } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
           (verifier) => runAuthCommand(async () => {
-            const updates = [[SIGNED_IN_RESET_KEY, resetRecord], [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]] as const;
+            const updates = [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord], [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]] as const;
             const entries = [[Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY, null] as const, ...updates];
             if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, entries, expected)) throw changed();
             published = verifier;
@@ -1110,8 +1146,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           }));
         if (error) throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
       } catch (error) {
-        if (published) await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null]],
-          [[NATIVE_VERIFIER_KEY, published]]).catch(() => {});
+        if (published) await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null]],
+          [[NATIVE_VERIFIER_KEY, published], [EMAIL_LINK_KEY, emailRecord]]).catch(() => {});
         throw error;
       }
       await verifyReader();
