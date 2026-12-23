@@ -24,6 +24,11 @@ function memory() {
   const data = new Map();
   const operations = [];
   const store = { data, operations, before: async () => {}, after: async () => {} };
+  store.activateSignIn = (key, pointer) => {
+    operations.push(['activate', key]);
+    assert.match(pointer, /^session-v2:[ab]:[1-9]\d*$/);
+    data.set(key, pointer);
+  };
   store.getItem = async (key) => {
     operations.push(['get', key]);
     await store.before('get', key);
@@ -229,6 +234,43 @@ test('a lost staging acknowledgment follows the current decision before committi
     assert.equal(commits, canceled ? 0 : 1);
     assert.equal(await open().getItem(key), canceled ? initial : newValue);
   }
+});
+
+test('only a new sign-in activates its short manifest in the same turn as the session callback', async () => {
+  const { secure, storage, open } = fixture();
+  let turn = 'preparing';
+  const activate = secure.activateSignIn;
+  secure.activateSignIn = (name, pointer) => {
+    assert.equal(name, key);
+    assert.equal(turn, 'preparing');
+    activate(name, pointer);
+    turn = 'activated';
+    queueMicrotask(() => { turn = 'later'; });
+  };
+  let commits = 0;
+  const accepted = await storage.updateIfCurrent(key, (raw) => raw === null, [[key, oldValue]], [], () => {
+    assert.equal(turn, 'activated');
+    commits++;
+  });
+  assert.equal(accepted, true);
+  assert.equal(commits, 1);
+  assert.equal(await open().getItem(key), oldValue);
+  assert.equal(await storage.updateIfCurrent(key, (raw) => raw === oldValue, [[key, newValue]], [], () => commits++), true);
+  assert.equal(commits, 2);
+  assert.equal(await open().getItem(key), newValue);
+  assert.deepEqual(secure.operations.filter(([operation]) => operation === 'activate'), [['activate', key]]);
+});
+
+test('failure to activate a sign-in never opens it and a later login can still succeed', async () => {
+  const { secure, storage, open } = fixture();
+  const activate = secure.activateSignIn;
+  secure.activateSignIn = () => { throw new Error('unavailable'); };
+  await assert.rejects(storage.updateIfCurrent(key, (raw) => raw === null, [[key, oldValue]], [],
+    () => assert.fail('Failed activation must not publish a session.')), /unavailable/);
+  assert.equal(await open().getItem(key), null);
+  secure.activateSignIn = activate;
+  assert.equal(await storage.updateIfCurrent(key, (raw) => raw === null, [[key, newValue]], [], () => {}), true);
+  assert.equal(await open().getItem(key), newValue);
 });
 
 test('a lost final pointer acknowledgment still reports an already committed credential', async () => {

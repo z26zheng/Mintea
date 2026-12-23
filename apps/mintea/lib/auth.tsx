@@ -336,20 +336,11 @@ async function requestNativePasswordSignIn(credentials: { email: string; passwor
   const next = result.data.session;
   if (result.error || !next) return result;
 
-  const credential = JSON.stringify(next);
-  let published = false;
+  // Native storage checks the form again after staging the private token.
+  // Its active pointer and this callback are committed in one JS turn.
   const committed = await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null && isCurrent(),
-    [[authSessionKey, credential]], [], () => {
-      if (!isCurrent()) return;
-      published = true;
-      publish(next);
-    });
-  if (!published) {
-    // A native write can already be issued when Back cancels the form.
-    // Remove only that credential before another sign-in can publish.
-    if (committed) await sessionStorage.removeIfCurrent(authSessionKey, (raw) => raw === credential, []);
-    throw changed();
-  }
+    [[authSessionKey, JSON.stringify(next)]], [], () => publish(next));
+  if (!committed) throw changed();
   return result;
 }
 

@@ -12,7 +12,12 @@ export type SessionStorage = {
 const MAX_CHUNKS = 64;
 const REMOVED = 'session-v2:removed';
 type Bank = 'a' | 'b';
-type ConditionalCommit = { previousPointer: string | null; onCommit?: () => void };
+type ConditionalCommit = { previousPointer: string | null; newSignIn?: boolean; onCommit?: () => void };
+type SecureSessionStorage = SessionStorage & {
+  // Only the final short manifest can be published synchronously. All token
+  // chunks, staging, migration and cleanup use the asynchronous API.
+  activateSignIn(key: string, pointer: string): undefined;
+};
 type Manifest =
   | { kind: 'missing' | 'removed' | 'invalid' }
   | { kind: 'legacy'; count: number }
@@ -41,7 +46,7 @@ const stagedKey = (key: string) => `${key}.session-v2.staged`;
 const otherBank = (bank: Bank): Bank => bank === 'a' ? 'b' : 'a';
 let stageSequence = 0;
 
-export function createNativeSessionStorage(secure: SessionStorage, legacy: SessionStorage) {
+export function createNativeSessionStorage(secure: SecureSessionStorage, legacy: SessionStorage) {
   const pending = new Map<string, Promise<void>>();
   const removalFences = new Map<string, RemovalFence>();
   const retiredLegacy = new Set<string>();
@@ -178,7 +183,12 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
     }
     const published = `session-v2:${bank}:${chunks.length}`;
     const publish = async () => {
-      if (!await writePointer(key, published, conditional?.previousPointer)) return false;
+      if (conditional?.newSignIn) {
+        // Back can abandon a login during any await. Once the active pointer
+        // exists a restart can restore it, even if JS never resumes to remove
+        // it. Accept and publish the sign-in in one turn after the last check.
+        secure.activateSignIn(key, published);
+      } else if (!await writePointer(key, published, conditional?.previousPointer)) return false;
       conditional?.onCommit?.();
       return true;
     };
@@ -369,6 +379,7 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
           if (name === key && value !== null) {
             if (!await commit(key, value, previous, canPublish, {
               previousPointer,
+              newSignIn: raw === null && !!onCommit,
               onCommit: () => {
                 if (removalFences.get(key) === fence) removalFences.delete(key);
                 onCommit?.();

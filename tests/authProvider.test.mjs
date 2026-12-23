@@ -1252,43 +1252,72 @@ test('an abandoned native password request cannot sign in and leaves the next lo
   }
 });
 
-test('backing out during a native password write leaves secure storage signed out', async () => {
-  for (const phase of ['staging', 'commit']) {
+test('Back before native sign-in activation leaves no restorable account, even on abrupt restart', async () => {
+  for (const phase of ['staging', 'final-check', 'post-write']) {
     const key = 'sb-project-auth-token';
+    const staged = key + '.session-v2.staged';
     const writing = Promise.withResolvers();
     const resume = Promise.withResolvers();
-    function memory(beforeSet = async () => {}) {
+    let blocked = false;
+    function memory() {
       const values = new Map();
       return {
         getItem: async (name) => values.get(name) ?? null,
-        async setItem(name, value) {
-          await beforeSet(name, value);
-          values.set(name, value);
-        },
+        setItem: async (name, value) => { values.set(name, value); },
         removeItem: async (name) => { values.delete(name); },
+        activateSignIn(name, value) { values.set(name, value); },
       };
     }
-    const secure = memory(async (name, value) => {
-      const paused = phase === 'staging' ? name === `${key}.session-v2.staged`
-        : name === key && value.startsWith('session-v2:a:');
-      if (!paused) return;
-      writing.resolve();
-      await resume.promise;
-    });
+    const secure = memory();
     const legacy = memory();
-    const nativeStorage = createNativeSessionStorage(secure, legacy);
+    const pause = () => {
+      blocked = true;
+      writing.resolve();
+      return resume.promise;
+    };
+    let staging = false;
+    const nativeStorage = createNativeSessionStorage({
+      ...secure,
+      async setItem(name, value) {
+        await secure.setItem(name, value);
+        if (name === staged && value.startsWith('session-v2:a:')) {
+          staging = true;
+          if (phase === 'staging') await pause();
+        }
+        if (name === key && phase === 'post-write') await pause();
+      },
+      async getItem(name) {
+        const value = await secure.getItem(name);
+        if (staging && name === key && phase === 'final-check' && !blocked) await pause();
+        return value;
+      },
+    }, legacy);
     const view = authProvider('/sign-in', null, null, { platform: 'ios', nativeStorage });
     view.render();
     await tick();
     const canceled = new AbortController();
-    view.setPasswordSession(knownSession('abandoned'));
-    const signingIn = view.render().signIn('abandoned@example.test', 'Fictional password', false, undefined, canceled.signal);
-    const rejected = assert.rejects(signingIn, /sign-in changed/i);
-    await writing.promise;
+    const next = knownSession('test-login');
+    view.setPasswordSession(next);
+    const signingIn = view.render().signIn('reader@example.test', 'Fictional password', false, undefined, canceled.signal);
+    const result = await Promise.race([writing.promise.then(() => 'writing'), signingIn.then(() => 'committed')]);
+    if (result === 'committed') {
+      // The JS thread must have accepted this login in the same turn as the
+      // durable change. A later navigation is no longer canceling a login.
+      assert.equal(phase, 'post-write');
+      assert.deepEqual(view.render().session, next);
+      assert.deepEqual(JSON.parse(await createNativeSessionStorage(secure, legacy).getItem(key)), next);
+      continue;
+    }
     canceled.abort();
-    resume.resolve();
-    await rejected;
-    assert.equal(view.render().session, null, phase);
+    const rejected = assert.rejects(signingIn, /sign-in changed/i);
+    try {
+      assert.equal(view.render().session, null, phase);
+      // No continuation (including compensating deletion) runs before this restart.
+      assert.equal(await createNativeSessionStorage(secure, legacy).getItem(key), null, phase);
+    } finally {
+      resume.resolve();
+      await rejected;
+    }
     assert.equal(await createNativeSessionStorage(secure, legacy).getItem(key), null, phase);
   }
 });

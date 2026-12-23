@@ -21,6 +21,15 @@ export const sessionStorage: AuthStore = Platform.OS === 'web' ? createWebAuthSt
   getItem: (key) => SecureStore.getItemAsync(key, KEYCHAIN_OPTIONS),
   setItem: (key, value) => SecureStore.setItemAsync(key, value, KEYCHAIN_OPTIONS),
   removeItem: (key) => SecureStore.deleteItemAsync(key, KEYCHAIN_OPTIONS),
+  activateSignIn(key, pointer) {
+    // No biometric prompt. Only this tiny pointer shares a JS turn with
+    // accepting a new login. A failed write can already have landed.
+    try {
+      SecureStore.setItem(key, pointer, KEYCHAIN_OPTIONS);
+    } catch (error) {
+      if (SecureStore.getItem(key, KEYCHAIN_OPTIONS) !== pointer) throw error;
+    }
+  },
 }, AsyncStorage);
 
 export const sdkSessionStorage = guardSessionWrites<AuthStore>(sessionStorage, authSessionKey,
