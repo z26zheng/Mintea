@@ -74,6 +74,9 @@ export function createAuthCommandQueue(exclusive: <T>(command: () => Promise<T>)
 type LocalStorage = {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+  updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
+    updates: readonly AuthStorageEntry[], expected?: readonly AuthStorageEntry[]): Promise<boolean>;
   setIfCurrent(key: string, value: string, matches: (raw: string | null) => boolean): Promise<boolean>;
   removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[]): Promise<boolean>;
 };
@@ -116,10 +119,34 @@ export async function forgetLocalSession(
   return removed ? { accessToken } : null;
 }
 
-/** Close the SDK refresh race between its final session read and its storage write. */
+/** Give the SDK its own view of shared storage, separate from app reads and sign-out. */
 export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKey: string,
-  staleWrite: () => Error): T {
+  staleWrite: () => Error, send: typeof fetch = globalThis.fetch) {
   const observed = new Set<string>();
+  const verifierKey = sessionKey + '-code-verifier';
+  const userKey = sessionKey + '-user';
+  let lastRead: string | null = null;
+  let verifier: string | null = null;
+  let failedRefresh: { raw: string | null; verifier: string | null } | null = null;
+
+  // Supabase coalesces refreshes per client. Its final read after a rejection
+  // can already see a *different* expired login. Bind cleanup to the submitted
+  // refresh token before the network call, not whichever record it reads last.
+  const guardedFetch: typeof fetch = async (input, init) => {
+    if (init?.method !== 'POST' || typeof init.body !== 'string' ||
+        !/[?&]grant_type=refresh_token(?:&|$)/.test(String(input))) return send(input, init);
+    failedRefresh = null;
+    const raw = await storage.getItem(sessionKey);
+    const priorVerifier = await storage.getItem(verifierKey);
+    let matches = false;
+    try {
+      const token = JSON.parse(init.body)?.refresh_token;
+      matches = Boolean(raw && typeof token === 'string' && token && JSON.parse(raw)?.refresh_token === token);
+    } catch { /* No authority to delete a credential we cannot identify. */ }
+    const response = await send(input, init);
+    if (!response.ok) failedRefresh = { raw: matches ? raw : null, verifier: priorVerifier };
+    return response;
+  };
   function sessionId(raw: string | null): string | null {
     try {
       const session: Session | null = raw === null ? null : JSON.parse(raw);
@@ -130,9 +157,12 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   }
   return {
     ...storage,
+    fetch: guardedFetch,
     async getItem(key: string) {
       const raw = await storage.getItem(key);
+      if (key === verifierKey) verifier = raw;
       if (key === sessionKey) {
+        lastRead = raw;
         const id = sessionId(raw);
         if (id) observed.add(id);
       }
@@ -140,9 +170,32 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     },
     async setItem(key: string, value: string) {
       const id = key === sessionKey ? sessionId(value) : null;
-      if (!id || !observed.has(id)) return storage.setItem(key, value);
       // A refresh preserves the ID it read. A new sign-in creates a new ID.
-      if (!await storage.setIfCurrent(key, value, (raw) => sessionId(raw) === id)) throw staleWrite();
+      if (!id || !observed.has(id)) await storage.setItem(key, value);
+      else if (!await storage.setIfCurrent(key, value, (raw) => sessionId(raw) === id)) throw staleWrite();
+      if (key === sessionKey) lastRead = value;
+      if (key === verifierKey) verifier = value;
+    },
+    async removeItem(key: string) {
+      // _removeSession asks for all three keys in order. Only the first call
+      // can delete the group. Never repeat its cleanup against a newer flow.
+      if (key === userKey) return;
+      if (key === verifierKey) {
+        const expected = verifier;
+        verifier = null;
+        if (expected !== null) await storage.removeIfCurrent(key, (value) => value === expected, []);
+        return;
+      }
+      if (key !== sessionKey) return storage.removeItem(key);
+      const attempt = failedRefresh;
+      const expected = attempt ? attempt.raw : lastRead;
+      failedRefresh = null;
+      lastRead = null;
+      verifier = null;
+      if (expected === null) return;
+      await storage.updateIfCurrent(key, (raw) => raw === expected,
+        [[key, null], [verifierKey, null], [userKey, null]],
+        attempt ? [[verifierKey, attempt.verifier]] : []);
     },
   };
 }

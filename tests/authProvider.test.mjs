@@ -271,6 +271,22 @@ function authProvider(path, first, callback, {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+test('a stale SDK sign-out after failed refresh cannot evict the replacement reader', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const view = authProvider('/settings', knownSession('first'), null, { platform });
+    view.render();
+    await tick();
+    const next = knownSession('replacement');
+    view.signIn(next);
+    await tick();
+    const current = view.render();
+    view.notify('SIGNED_OUT', null);
+    await tick();
+    assert.equal(view.render().session?.user.id, 'replacement', platform);
+    assert.equal(view.render().sessionScope, current.sessionScope, platform);
+  }
+});
+
 test('a browser storage event retires a replaced account before the replacement session read returns', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const first = knownSession('first');
