@@ -35,6 +35,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   let commit = [];
   let removeGuard;
   let motionAllowed = false;
+  let focused = true;
   let saveRequest;
   let mutationIndex;
   const initial = {
@@ -75,7 +76,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     data: unavailable ? undefined : latest, refetch: async () => editorResult(),
   });
   const navigation = {
-    isFocused: () => true,
+    isFocused: () => focused,
     dispatch: (action) => dispatched.push(action),
     setParams: (change) => Object.assign(params, change),
   };
@@ -86,7 +87,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       BackHandler: { addEventListener: () => ({ remove() {} }) } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
     'expo-router': { useRouter: () => ({}), useNavigation: () => navigation, usePathname: () => '/transaction/transaction',
-      useIsFocused: () => true, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
+      useIsFocused: () => focused, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
     'expo-crypto': { randomUUID: () => 'fixed-removal-id' },
     'expo-router/react-navigation': { usePreventRemove: (guarded, callback) => useEffect(() => {
       removeGuard = guarded ? callback : undefined;
@@ -208,6 +209,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     saves,
     dismissed,
     finishAction: () => pendingAction,
+    setFocused(value) { focused = value; },
     setMotionAllowed(value) { motionAllowed = value; },
     finishSave() { assert.ok(saveRequest); return saveRequest(); },
     restoreAccess() { unavailable = false; },
@@ -511,6 +513,79 @@ test('iOS transaction detail ignores dismissal from a suspended window before th
   const restored = screen.render();
   assert.equal(restored('LedgerActionDialog')?.visible, true);
   assert.equal(restored('Field', 'Description').value, 'Retained edit');
+});
+
+test('the bank import panel lists saved overrides from the baseline even while a draft and a newer revision exist', () => {
+  const screen = transactionScreen({ record: {
+    plaid_transaction_id: 'bank-entry', amount_overridden: true, date_overridden: true,
+    merchant_overridden: true, category_overridden: true, review_overridden: true,
+  } });
+  screen.render();
+  const form = screen.render();
+  assert.equal(form('Text', ({ children }) => children === 'Bank import').accessibilityRole, 'header');
+  const overrideText = ({ children }) => children?.[0] === 'Saved values kept during bank sync · ';
+  assert.equal(form('Text', overrideText)?.children.join(''), 'Saved values kept during bank sync · Amount, Date, Merchant, Category');
+  form('Field', 'Amount (USD)').onChangeText('25.00');
+  screen.receiveRevision({ amount_overridden: false, date_overridden: false, updated_at: 'new-revision' });
+  screen.render();
+  const afterRefresh = screen.render();
+  assert.equal(afterRefresh('Field', 'Amount (USD)').value, '25.00');
+  assert.equal(afterRefresh('Text', overrideText)?.children.join(''), 'Saved values kept during bank sync · Amount, Date, Merchant, Category');
+});
+
+test('bank wording can be copied into the draft without implying an override', () => {
+  const screen = transactionScreen({ record: {
+    plaid_transaction_id: 'bank-entry', description: 'Coffee shop', original_description: 'CARD PURCHASE COFFEE SHOP', review_overridden: true,
+  } });
+  screen.render();
+  let form = screen.render();
+  assert.equal(form('Text', ({ children }) => children?.[0] === 'Saved values kept during bank sync · '), undefined);
+  assert.ok(form('Text', ({ children }) => children?.join?.('') === 'Bank description · CARD PURCHASE COFFEE SHOP'));
+  form('Button', 'Use bank description').onPress();
+  form = screen.render();
+  assert.equal(form('Field', 'Description').value, 'CARD PURCHASE COFFEE SHOP');
+  assert.equal(form('Button', 'Use bank description'), undefined);
+  assert.equal(form('Button', 'Help with a wrong charge').disabled, false);
+  assert.deepEqual(screen.saves, []);
+});
+
+test('manual transactions, split children, and bank split adjustments do not show bank import help', () => {
+  for (const record of [{}, { plaid_transaction_id: 'bank-entry', parent_id: 'original' },
+    { plaid_transaction_id: 'bank-entry', plaid_split_adjustment: true }]) {
+    const screen = transactionScreen({ record: { original_description: 'BANK WORDING', amount_overridden: true, ...record } });
+    screen.render();
+    const form = screen.render();
+    assert.equal(form('Text', ({ children }) => children === 'Bank import'), undefined);
+    assert.equal(form('Button', 'Help with a wrong charge'), undefined);
+  }
+});
+
+test('the wrong charge guide opens with a generic topic and the edited transaction still needs discard confirmation on return', () => {
+  const screen = transactionScreen({ record: { plaid_transaction_id: 'bank-entry', original_description: 'BANK WORDING' } });
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('Draft description');
+  const button = screen.render()('Button', 'Help with a wrong charge');
+  const opener = {};
+  button.ref.current = opener;
+  assert.equal(button.disabled, false);
+  button.onPress({ currentTarget: opener });
+  const [[route, pressed, returnFocus]] = screen.opened;
+  assert.deepEqual(route, { pathname: '/help', params: { topic: 'wrong-charge' } });
+  assert.equal(pressed, opener);
+  assert.equal(returnFocus(), opener);
+
+  screen.setFocused(false);
+  assert.equal(screen.render()('Button', 'Help with a wrong charge').disabled, true);
+  button.onPress({ currentTarget: opener });
+  assert.equal(screen.opened.length, 1);
+  screen.setFocused(true);
+  assert.equal(screen.render()('Field', 'Description').value, 'Draft description');
+  screen.back({ type: 'POP', target: 'root-stack' });
+  const returned = screen.render();
+  assert.equal(returned('LedgerActionDialog').title, 'Discard changes?');
+  assert.equal(returned('Field', 'Description').value, 'Draft description');
+  assert.deepEqual(screen.dispatched, []);
+  assert.deepEqual(screen.saves, []);
 });
 
 test('an allocation owner can explicitly open the original receipt gallery without losing an edited allocation', () => {

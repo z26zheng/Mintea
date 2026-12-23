@@ -195,6 +195,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const categoryTrigger = useRef<View>(null);
   const refundTrigger = useRef<View>(null);
   const originalReceiptsTrigger = useRef<View>(null);
+  const wrongChargeHelpTrigger = useRef<View>(null);
   const pendingOperation = useRef(false);
   const reloadingRef = useRef(false);
   const removedExit = useRef(false);
@@ -812,6 +813,15 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const original = form.baseline.context;
   const draft = form.draft;
   const record = current;
+  const bankImport = Boolean(current.plaid_transaction_id && !current.parent_id && !current.plaid_split_adjustment);
+  const savedBankOverrides = [
+    current.amount_overridden ? 'Amount' : null,
+    current.date_overridden ? 'Date' : null,
+    current.merchant_overridden ? 'Merchant' : null,
+    current.category_overridden ? 'Category' : null,
+  ].filter(Boolean);
+  const bankDescription = current.original_description !== draft.description ? current.original_description : null;
+  const bankHelpDisabled = blocksExit || Boolean(activeDialog) || !focused;
   const pairedRecord = paired.data?.id === record.transfer_pair_id ? paired.data : undefined;
   const categoryById = new Map((categories.data ?? []).map((entry) => [entry.id, entry]));
   const editingCategoryImpact = !record.transfer_pair_id && !record.has_splits
@@ -1023,12 +1033,28 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Details</Text>
               <Field label="Description" value={draft.description} onChangeText={(value) => change({ description: value })}
                 editable={!busy} maxLength={500} error={attempted && !draft.description.trim() ? 'Enter a description.' : undefined} />
-              {current.plaid_transaction_id && current.original_description && current.original_description !== draft.description ? (
-                <View className="gap-1 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
-                  <Text className="text-sm text-ink-700 dark:text-ink-300">Bank description · {current.original_description}</Text>
-                  <View className="self-start">
-                    <Button label="Use bank description" variant="ghost" disabled={busy}
-                      onPress={() => change({ description: current.original_description ?? '' })} />
+              {bankImport ? (
+                <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
+                  <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-100">Bank import</Text>
+                  {savedBankOverrides.length ? (
+                    <Text className="text-sm text-ink-700 dark:text-ink-300">
+                      Saved values kept during bank sync · {savedBankOverrides.join(', ')}
+                    </Text>
+                  ) : null}
+                  {bankDescription ? (
+                    <Text className="text-sm text-ink-700 dark:text-ink-300 web:[overflow-wrap:anywhere]">Bank description · {bankDescription}</Text>
+                  ) : null}
+                  <View className="flex-row flex-wrap gap-1">
+                    {bankDescription ? (
+                      <Button label="Use bank description" variant="ghost" disabled={busy}
+                        onPress={() => change({ description: bankDescription })} />
+                    ) : null}
+                    <Button ref={wrongChargeHelpTrigger} label="Help with a wrong charge" variant="ghost" disabled={bankHelpDisabled}
+                      onPress={(event) => {
+                        if (bankHelpDisabled || pendingOperation.current || reloadingRef.current || !navigation.isFocused()) return;
+                        openModal({ pathname: '/help', params: { topic: 'wrong-charge' } },
+                          event.currentTarget, () => wrongChargeHelpTrigger.current);
+                      }} />
                   </View>
                 </View>
               ) : null}
