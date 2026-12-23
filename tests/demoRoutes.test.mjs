@@ -32,6 +32,7 @@ const empty = () => null;
 const unexpected = () => { throw new Error('An unconfigured build accessed a private provider'); };
 const Wrapper = ({ children }) => children;
 const theme = { useTheme: () => ({ colors: {}, isDark: false }) };
+const recoveryResources = { PublicResourceLink: ({ href, label }) => createElement('a', { href }, label) };
 
 // Render the real route components under Node, substituting the native and Expo interfaces.
 function loadRoute(path, modules, globals = {}) {
@@ -59,6 +60,7 @@ test('the account scene retains the originating transfer while Device app lock d
     'expo-router': { useIsFocused: () => false, useFocusEffect: empty },
     'react-native': { Platform: { OS: 'ios' } },
     '@tanstack/react-query': {}, '../components/ui': {}, './auth': { useAuth: () => ({ retainingSession: false }) },
+    '../components/PublicResources': recoveryResources, './useInlineFocus': {},
     './tabRefresh': {}, './routeModal': {}, './accountAccess': { createAccountFormReceipt: () => receipt },
   });
   gate.AccountAccessScene({ children: null });
@@ -352,6 +354,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   const gate = loadRoute('lib/accountAccessBoundary.tsx', {
     'expo-router': expo, 'react-native': { Platform: { OS: 'web' }, View: pass, Text: pass, ScrollView: pass },
     '@tanstack/react-query': { QueryClientProvider: pass }, '../components/ui': ui,
+    '../components/PublicResources': recoveryResources, './useInlineFocus': {},
     './auth': auth, './tabRefresh': {}, './routeModal': { RouteFocusProvider: pass }, './accountAccess': {
       createAccountFormReceipt, createTransferAccountSetup,
       createAccountAccessMonitor: () => ({ getSnapshot: () => status, subscribe: empty }),
@@ -396,7 +399,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     assert.doesNotMatch(html, /private/);
     assert.match(html, phase === 'checking' ? /Checking account access/ : /Could not verify account access/);
     if (phase === 'checking') assert.doesNotMatch(html, /Sign out|Check account deletion status/);
-    else assert.match(html, /Try again.*Sign out on this device.*Check account deletion status/);
+    else assert.match(html, /Try again.*Switch account.*Sign out on this device.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy and data/);
   }
   status.status = 'ready';
   reader.mfaStatus = 'checking';
@@ -463,19 +466,34 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   }
 });
 
-test('the account-access failure focuses recovery and requires an explicit sign-out confirmation', async () => {
+test('account-access recovery offers public help and requires a separate confirmation before ending a session', async () => {
   for (const platform of ['web', 'ios', 'android']) {
     const events = [];
     const controls = new Map();
     const state = [];
     const effects = [];
     let cursor = 0;
-    const access = { managed: true, revision: 0, status: 'unavailable', cache: { clear: () => events.push('clear') } };
+    let back;
+    let escape;
+    let request = Promise.withResolvers();
+    let sessionScope = {};
+    const authTask = authFlow.createAuthTask();
+    authTask.setUser('reader');
+    const access = { managed: true, revision: 0, status: 'unavailable', cache: { clear: () => events.push('clear') },
+      monitor: { verify: (options) => events.push(['verify', options]) } };
+    const native = { Platform: { OS: platform } };
+    const inlineFocus = loadRoute('lib/useInlineFocus.ts', { 'react-native': native });
     function target(label) { return { focus: () => events.push(['focus', label]), label }; }
     const { AccountAccessScene } = loadRoute('lib/accountAccessBoundary.tsx', {
       react: {
         Activity: pass, createContext: () => ({ Provider: pass }), useCallback: (callback) => callback,
-        useContext: () => access, useEffect: (effect) => effects.push(effect), useMemo: (make) => make(),
+        useContext: () => access, useMemo: (make) => make(),
+        useEffect(effect, deps) {
+          const index = cursor++;
+          const previous = state[index];
+          if (previous && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
+          effects.push(() => { previous?.cleanup?.(); state[index] = { deps, cleanup: effect() }; });
+        },
         useRef: (initial) => state[cursor++] ??= { current: initial },
         useState: (initial) => {
           const index = cursor++;
@@ -484,21 +502,32 @@ test('the account-access failure focuses recovery and requires an explicit sign-
         },
       },
       'expo-router': {
-        useIsFocused: () => true, useFocusEffect: empty, useRouter: () => ({ replace: (href) => events.push(href) }),
+        useIsFocused: () => true, useFocusEffect: empty,
+        useRouter: () => ({ replace: (href) => events.push(href), push: (href) => events.push(['open', href]) }),
       },
       'react-native': {
-        Platform: { OS: platform }, View: pass, ScrollView: pass,
+        ...native, ScrollView: pass,
+        View: ({ children, ...props }) => { if (props.onAccessibilityEscape) escape = props; return children; },
+        BackHandler: { addEventListener: (_name, handler) => { back = handler; return { remove: () => { back = undefined; } }; } },
         AccessibilityInfo: { sendAccessibilityEvent: (node, event) => events.push([event, node.label]) },
         Text: ({ ref, children }) => { if (ref) ref.current = target(children); return children; },
       },
       '@tanstack/react-query': {}, './tabRefresh': {}, './routeModal': {},
       './accountAccess': { createAccountFormReceipt },
+      '../components/PublicResources': recoveryResources, './useInlineFocus': inlineFocus,
       './auth': { useAuth: () => ({
-        signOut: async () => { events.push('sign out'); },
-        authTask: { endSession: async (status, signOut) => { assert.equal(status, 'signed-out'); await signOut(); } },
+        sessionScope,
+        session: { user: { email: 'private@example.test' } },
+        signOut: async () => { await request.promise; authTask.setUser(null); },
+        authTask: { ...authTask, endSession: (status, signOut) => { events.push(['end', status]); return authTask.endSession(status, signOut); } },
       }) },
       '../components/ui': {
-        Button: ({ ref, label, onPress }) => { if (ref) ref.current = target(label); controls.set(label, onPress); return label; },
+        Button: ({ ref, label, onPress, disabled, loading }) => {
+          if (ref) ref.current = target(label);
+          controls.set(label, { onPress, disabled, loading });
+          return label;
+        },
+        ErrorNotice: ({ message }) => message,
       },
     });
     const scene = AccountAccessScene({ children: 'private data', keepTabs: platform === 'web' });
@@ -507,24 +536,68 @@ test('the account-access failure focuses recovery and requires an explicit sign-
     function render() {
       cursor = 0;
       controls.clear();
+      escape = undefined;
       const text = renderToStaticMarkup(recovery);
       for (const effect of effects.splice(0)) effect();
       return text;
     }
-    assert.doesNotMatch(render(), /private data/);
+    const initial = render();
+    assert.doesNotMatch(initial, /private data|private@example\.test/);
+    assert.match(initial, /href="\/help">Help.*href="\/privacy">Privacy and data/);
     assert.deepEqual(events, [['focus', 'Could not verify account access.']]);
-    controls.get('Sign out on this device')();
+    controls.get('Try again').onPress();
+    controls.get('Check account deletion status').onPress();
+    assert.deepEqual(events.slice(-2), [['verify', { block: true }], ['open', { pathname: '/security/delete-account', params: { resume: '1' } }]]);
+    const status = platform === 'ios' ? 'signed-out' : 'switch-account';
+    const opener = status === 'signed-out' ? 'Sign out on this device' : 'Switch account';
+    const confirmation = status === 'signed-out' ? 'Sign out' : 'Switch account';
+    const prompt = status === 'signed-out' ? 'Sign out of Mintea?' : 'Switch accounts?';
+    controls.get(opener).onPress();
+    assert.match(render(), /Other devices stay signed in.*Cancel/);
+    assert.deepEqual([...controls.keys()], ['Cancel', confirmation]);
+    assert.deepEqual(events.at(-1), ['focus', platform === 'web' ? 'Cancel' : prompt]);
+    const staleConfirm = controls.get(confirmation).onPress;
+    const cancel = () => {
+      if (platform === 'android') assert.equal(back(), true);
+      else if (platform === 'ios') escape.onAccessibilityEscape();
+      else escape.onKeyUp({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    };
+    cancel();
     render();
-    assert.deepEqual(events.at(-1), ['focus', 'Sign out of Mintea?']);
-    assert.equal(events.includes('sign out'), false);
-    controls.get('Cancel')();
+    assert.deepEqual(events.at(-1), ['focus', opener]);
+    staleConfirm();
+    assert.ok(events.every(([kind]) => kind !== 'end'));
+
+    controls.get(opener).onPress();
     render();
-    assert.deepEqual(events.at(-1), ['focus', 'Sign out on this device']);
-    controls.get('Sign out on this device')();
+    const replacedConfirm = controls.get(confirmation).onPress;
+    staleConfirm();
+    sessionScope = {};
+    assert.match(render(), /Try again.*Switch account.*Sign out on this device/);
+    replacedConfirm();
+    assert.ok(events.every(([kind]) => kind !== 'end'));
+    controls.get(opener).onPress();
     render();
-    controls.get('Sign out')();
+    const confirm = controls.get(confirmation).onPress;
+    confirm();
+    confirm();
+    render();
+    assert.equal(controls.get('Cancel').disabled, true);
+    assert.equal(controls.get(confirmation).loading, true);
+    cancel();
+    assert.doesNotMatch(render(), /Try again|Check account deletion status/);
+    assert.equal(events.filter(([kind]) => kind === 'end').length, 1);
+    request.reject(new Error('private sign-out failure'));
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(events.slice(-3), ['sign out', 'clear', { pathname: '/(auth)/sign-in', params: { status: 'signed-out' } }]);
+    const failed = render();
+    assert.match(failed, /Couldn’t sign out/);
+    assert.doesNotMatch(failed, /private sign-out failure/);
+    assert.equal(controls.get('Cancel').disabled, false);
+    request = Promise.withResolvers();
+    controls.get(confirmation).onPress();
+    request.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(events.slice(-3), [['end', status], 'clear', { pathname: '/(auth)/sign-in', params: { status } }]);
   }
 });
 

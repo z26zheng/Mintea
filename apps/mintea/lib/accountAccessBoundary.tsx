@@ -1,15 +1,18 @@
 import { Activity, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { AccessibilityInfo, AppState, Platform, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, BackHandler, Platform, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { onlineManager, QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 
 import { Button, ErrorNotice, Loading } from '../components/ui';
+import { PublicResourceLink } from '../components/PublicResources';
 import { useAuth } from './auth';
+import type { SignInStatus } from './authFlow';
 import { linkTabRefresh } from './tabRefresh';
 import {
   createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup, keepPersonalPlans, readAccountAccess,
 } from './accountAccess';
 import { RouteFocusProvider } from './routeModal';
+import { inlineEscape } from './useInlineFocus';
 
 const FOREGROUND_CHECK_MS = 60_000;
 const NAVIGATION_FRESH_MS = 10_000;
@@ -189,68 +192,116 @@ export function useAccountOutcome() {
 
 // Recovery must remain reachable even when a revoked session can no longer
 // read household membership. Keep private data out of this fallback.
+type ExitDecision = { action: SignInStatus; phase: 'confirm' | 'pending' | 'failed'; scope: object };
+
+const exitActions = [
+  { action: 'switch-account', label: 'Switch account' },
+  { action: 'signed-out', label: 'Sign out on this device' },
+] as const;
+
 function AccessRecovery({ access }: { access: AccessContext }) {
-  const { signOut, authTask } = useAuth();
+  const { signOut, authTask, sessionScope } = useAuth();
   const router = useRouter();
-  const [step, setStep] = useState<'retry' | 'confirm' | 'pending' | 'failed'>('retry');
-  const leaving = useRef(false);
+  const [chosen, setDecision] = useState<ExitDecision | null>(null);
+  const current = useRef<ExitDecision | null>(null);
+  const liveScope = useRef(sessionScope);
+  liveScope.current = sessionScope;
   const heading = useRef<Text>(null);
+  const switchButton = useRef<View>(null);
   const signOutButton = useRef<View>(null);
-  const previous = useRef<typeof step | null>(null);
+  const previous = useRef<SignInStatus | null | undefined>(undefined);
+  const decision = chosen?.scope === sessionScope ? chosen : null;
+  const action = decision?.action ?? null;
+  const switching = action === 'switch-account';
+  const pending = decision?.phase === 'pending';
+
+  const show = useCallback((next: ExitDecision | null) => {
+    current.current = next;
+    setDecision(next);
+  }, []);
+  const cancel = useCallback(() => {
+    if (current.current?.phase !== 'pending') show(null);
+  }, [show]);
+
   useEffect(() => {
     const prior = previous.current;
-    previous.current = step;
-    if (step === prior || step === 'pending' || step === 'failed') return;
-    const target = step === 'retry' && prior !== null ? signOutButton.current : heading.current;
+    previous.current = action;
+    if (action === prior) return;
+    const control = action ?? prior;
+    const opener = control === 'switch-account' ? switchButton.current : signOutButton.current;
+    const target = control && (!action || Platform.OS === 'web') ? opener : heading.current;
     if (!target) return;
     if (Platform.OS === 'web') target.focus();
     else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
-  }, [step]);
+  }, [action]);
 
-  async function leave() {
-    if (leaving.current) return;
-    leaving.current = true;
-    setStep('pending');
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !action) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { cancel(); return true; });
+    return () => back.remove();
+  }, [action, cancel]);
+
+  async function leave(confirmed: ExitDecision) {
+    if (current.current !== confirmed || confirmed.phase === 'pending' || confirmed.scope !== liveScope.current) return;
+    const request = { ...confirmed, phase: 'pending' } as const;
+    show(request);
     try {
-      await authTask.endSession('signed-out', signOut);
+      await authTask.endSession(confirmed.action, signOut);
     } catch {
-      leaving.current = false;
-      setStep('failed');
+      if (current.current === request) show({ ...request, phase: 'failed' });
       return;
     }
     access.cache.clear();
-    router.replace({ pathname: '/(auth)/sign-in', params: { status: 'signed-out' } });
+    if (authTask.signInStatus() === confirmed.action) {
+      router.replace({ pathname: '/(auth)/sign-in', params: { status: confirmed.action } });
+    }
   }
 
-  const confirm = step !== 'retry';
   return (
     <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
-      <View className="w-full max-w-md self-center gap-4 px-6 py-12">
+      <View className="w-full max-w-md self-center gap-4 px-6 py-12"
+        {...(action ? inlineEscape(cancel) : {})} onAccessibilityEscape={action ? cancel : undefined}>
         <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1}
+          accessibilityLiveRegion={action && Platform.OS === 'web' ? 'polite' : undefined}
           className="text-2xl font-semibold tracking-tight text-ink-950 dark:text-ink-50">
-          {confirm ? 'Sign out of Mintea?' : 'Could not verify account access.'}
+          {switching ? 'Switch accounts?' : action ? 'Sign out of Mintea?' : 'Could not verify account access.'}
         </Text>
         <Text className="mb-2 text-base leading-6 text-ink-600 dark:text-ink-300">
-          {confirm
-            ? 'Unsaved changes on this device will close. Your accounts, bank connections and other signed-in devices stay as they are.'
-            : 'Your financial details are hidden. Check your connection and try again, or sign out here and sign back in.'}
+          {action ? <>
+            {switching ? 'Sign out on this device to use another account. ' : ''}
+            Unsaved changes on this device will close. Other devices stay signed in and your bank connections stay in place.
+          </> : 'Your financial details are hidden. Check your connection and try again, or switch accounts.'}
         </Text>
-        {confirm ? (
+        {decision?.phase === 'failed' ? <ErrorNotice message={Platform.OS === 'web'
+          ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
+          : 'Couldn’t sign out. Check your connection and try again.'} /> : null}
+        {!action ? <Button label="Try again" onPress={() => { void access.monitor.verify({ block: true }); }} /> : null}
+        <View className="gap-2">
+          {/* The opener stays mounted as Cancel, retaining Android keyboard focus. */}
+          {exitActions.map((entry) => action && action !== entry.action ? null : (
+            <Button key={entry.action} ref={entry.action === 'switch-account' ? switchButton : signOutButton}
+              label={action ? 'Cancel' : entry.label} variant="secondary" disabled={pending}
+              className="android:focus:border-mint-700 dark:android:focus:border-mint-300"
+              onPress={() => {
+                if (action) cancel();
+                else if (sessionScope === liveScope.current && current.current?.scope !== sessionScope) {
+                  show({ action: entry.action, phase: 'confirm', scope: sessionScope });
+                }
+              }} />
+          ))}
+          {decision ? <Button label={switching ? 'Switch account' : 'Sign out'} loading={pending}
+            onPress={() => { void leave(decision); }} /> : null}
+        </View>
+        {!action ? (
           <>
-            {step === 'failed' ? <ErrorNotice message={Platform.OS === 'web'
-              ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
-              : 'Couldn’t sign out. Check your connection and try again.'} /> : null}
-            <Button label="Sign out" loading={step === 'pending'} onPress={() => { void leave(); }} />
-            <Button label="Cancel" variant="secondary" disabled={step === 'pending'} onPress={() => setStep('retry')} />
-          </>
-        ) : (
-          <>
-            <Button label="Try again" onPress={() => { void access.monitor.verify({ block: true }); }} />
-            <Button ref={signOutButton} label="Sign out on this device" variant="secondary" onPress={() => setStep('confirm')} />
             <Button label="Check account deletion status" variant="ghost"
               onPress={() => router.push({ pathname: '/security/delete-account', params: { resume: '1' } })} />
+            <View className="flex-row flex-wrap justify-center gap-x-2">
+              <PublicResourceLink href="/help" label="Help" />
+              <PublicResourceLink href="/privacy" label="Privacy and data" />
+            </View>
           </>
-        )}
+        ) : null}
       </View>
     </ScrollView>
   );
