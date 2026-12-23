@@ -127,7 +127,10 @@ function visible(node: HTMLElement) {
     node.getClientRects().length > 0 && node.ownerDocument.defaultView?.getComputedStyle(node).visibility === 'visible';
 }
 
-export function focusReturnedControl({ opener, fallback, replaceFocus }: FocusTargets & { replaceFocus?: HTMLElement | null }, doc: Document = document) {
+export function focusReturnedControl(
+  { opener, fallback, replaceFocus, scrollBlock = 'nearest' }: FocusTargets & { replaceFocus?: HTMLElement | null; scrollBlock?: ScrollLogicalPosition },
+  doc: Document = document,
+) {
   if (doc.visibilityState !== 'visible') return 'skip';
   const Element = doc.defaultView?.HTMLElement;
   if (!Element) return 'skip';
@@ -144,6 +147,6 @@ export function focusReturnedControl({ opener, fallback, replaceFocus }: FocusTa
 
   candidate.focus({ preventScroll: true });
   if (doc.activeElement !== candidate) return 'wait';
-  candidate.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  candidate.scrollIntoView({ block: scrollBlock, inline: 'nearest', behavior: 'instant' });
   return 'focused';
 }

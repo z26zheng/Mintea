@@ -87,8 +87,9 @@ type PaymentFeedback = { message: string; target: PaymentTarget; status: 'paid' 
 type CalendarPayment = {
   review: number;
   scope: string;
-  target: Omit<PaymentTarget, 'scope'> | null;
+  target: (Omit<PaymentTarget, 'scope'> & { date?: string }) | null;
   origin: 'upcoming' | 'cashflow' | 'alerts';
+  alertRequest?: string;
   previousMode: BillMode;
   previousMonth: string | null;
   previousDay: string | null;
@@ -99,6 +100,7 @@ type CalendarStatusFocus = {
   status: 'expected' | 'paid' | 'skipped';
   cancel: () => void;
 };
+type BillAlertArrival = { request: string; origin: HTMLElement | null; cancelled: boolean; cancel: () => void };
 type Dialog =
   | { kind: 'schedule'; title: string; input: BillPlanInput; id?: string; editedAt?: string; estimate?: VisibleBill; draftVersion?: number }
   | { kind: 'move'; event: BillEvent; fromReview?: boolean }
@@ -186,6 +188,8 @@ export default function Bills() {
   const calendarReview = useRef(0);
   const calendarStatusFocus = useRef<CalendarStatusFocus | null>(null);
   const calendarStatusRow = useRef<View>(null);
+  const alertArrival = useRef<BillAlertArrival | null>(null);
+  const alertRow = useRef<View>(null);
   const [savedCalendarStatus, setSavedCalendarStatus] = useState<CalendarStatusFocus | null>(null);
   const [requestedSubscription, setRequestedSubscription] = useState<SubscriptionVisit>();
   const [returnSubscription, setReturnSubscription] = useState<SubscriptionTarget | null>(null);
@@ -229,6 +233,9 @@ export default function Bills() {
     event.status === paymentFeedback.status) : undefined;
   const paymentLink = mode === 'calendar' && calendarPayment?.scope === reviewScope ? calendarPayment : null;
   const selectedPayment = paymentLink?.target;
+  const alertLink = paymentLink?.origin === 'alerts' ? paymentLink : null;
+  const alertRequest = fromOverview === undefined ? alertLink?.alertRequest
+    : fromOverview === 'calendar' && typeof billAlert === 'string' ? billAlert : undefined;
   const staleCalendarReview = Boolean(calendarPayment && calendarPayment.scope !== reviewScope);
   const manageSearchValue = manageSearch?.scope === reviewScope ? manageSearch.value : '';
   const manageSearchTerm = manageSearchValue.trim().normalize('NFKC').toLowerCase();
@@ -346,7 +353,7 @@ export default function Bills() {
     return () => cancelAnimationFrame(frame);
   }, [focused, dialog, cancellationFocus, reviewScope]);
   useEffect(() => {
-    scroll.current?.scrollTo({ y: 0, animated: false });
+    if (!alertRequest) scroll.current?.scrollTo({ y: 0, animated: false });
     if (mode !== 'calendar') setCalendarPayment(null);
   }, [mode]);
   // A shortcut is a single arrival. Returning from options, refreshing the
@@ -425,10 +432,19 @@ export default function Bills() {
   const calendarEvents = data?.events.filter(({ date }) => date >= month && date <= monthEnd) ?? [];
   const selectedEvents = activeDay ? calendarEvents.filter(({ date }) => date === activeDay) : calendarEvents;
   const showCalendar = mode === 'calendar' || (sideBySide && mode === 'upcoming');
+  const alertTarget = alertLink?.target;
+  const alertEvent = data && alertTarget?.date && activeDay === alertTarget.date
+    ? upcomingBillReminderEvents(selectedEvents, data.today, alertTarget.date).find(({ bill, nominalDate }) =>
+      bill.plan.id === alertTarget.billId && nominalDate === alertTarget.nominalDate &&
+      (completeHistory || !bill.accountId || Boolean(bill.plan.card_account_id))) : undefined;
+  const canFocusAlert = Boolean(alertEvent && !recurring.isRefreshing && recurring.historyStatus !== 'checking');
   const savedCalendarEvent = savedCalendarStatus && selectedEvents.find((event) =>
     event.bill.plan?.id === savedCalendarStatus.billId && event.nominalDate === savedCalendarStatus.nominalDate);
+  const pendingAlert = alertArrival.current;
   const calendarFocusTarget = savedCalendarEvent && calendarStatusFocus.current === savedCalendarStatus
-    ? { event: savedCalendarEvent, ref: calendarStatusRow } : undefined;
+    ? { event: savedCalendarEvent, ref: calendarStatusRow }
+    : alertEvent && pendingAlert && !pendingAlert.cancelled && pendingAlert.request === alertLink?.alertRequest
+      ? { event: alertEvent, ref: alertRow } : undefined;
   // A scope change (including a covering route) retires an in-flight focus handoff.
   useLayoutEffect(() => () => calendarStatusFocus.current?.cancel(),
     [activeDay, dialog, focused, mode, month, recurring.isError, reviewScope, selectedPayment]);
@@ -448,6 +464,56 @@ export default function Bills() {
     });
     return () => cancelAnimationFrame(frame);
   }, [savedCalendarEvent, savedCalendarStatus]);
+
+  // Start listening while the alert's schedule is still being verified.
+  useLayoutEffect(() => {
+    if (!alertRequest || !focused || dialog || recurring.isError || alertArrival.current?.request === alertRequest) return;
+    const doc = Platform.OS === 'web' ? document : null;
+    const origin = doc?.activeElement as HTMLElement | null | undefined;
+    const interruptions = ['pointerdown', 'keydown', 'wheel', 'scroll', 'visibilitychange'] as const;
+    function cancel() {
+      if (arrival.cancelled) return;
+      arrival.cancelled = true;
+      doc?.removeEventListener('focusin', focusMoved, true);
+      for (const type of interruptions) doc?.removeEventListener(type, cancel, true);
+    }
+    function focusMoved(event: FocusEvent) {
+      if (event.target !== origin && event.target !== doc?.body && event.target !== doc?.documentElement) cancel();
+    }
+    const arrival = { request: alertRequest, origin: origin ?? null, cancelled: false, cancel };
+    alertArrival.current = arrival;
+    doc?.addEventListener('focusin', focusMoved, true);
+    for (const type of interruptions) doc?.addEventListener(type, cancel, true);
+    return cancel;
+  }, [alertRequest, dialog, focused, recurring.isError, reviewScope]);
+
+  useLayoutEffect(() => {
+    const arrival = alertArrival.current;
+    if (!alertLink || !arrival || arrival.cancelled || arrival.request !== alertRequest || arrival.request !== alertLink.alertRequest) return;
+    if (!canFocusAlert) { arrival.cancel(); return; }
+    let current = true;
+    const frame = requestAnimationFrame(() => {
+      if (!current) return;
+      const row = alertRow.current;
+      if (arrival.cancelled || !row) { arrival.cancel(); return; }
+      if (Platform.OS === 'web') {
+        arrival.cancel();
+        focusReturnedControl({ opener: row, fallback: () => null, replaceFocus: arrival.origin,
+          scrollBlock: sideBySide ? 'nearest' : 'start' }, document);
+        return;
+      }
+      const content = scrollContent.current;
+      const arrive = (y?: number) => {
+        if (!current || arrival.cancelled || row !== alertRow.current || content !== scrollContent.current) return;
+        arrival.cancel();
+        if (y !== undefined) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+        AccessibilityInfo.sendAccessibilityEvent(row, 'focus');
+      };
+      if (content) row.measureLayout(content, (_x, y) => arrive(y), () => arrive());
+      else arrive();
+    });
+    return () => { current = false; cancelAnimationFrame(frame); };
+  }, [alertLink, alertRequest, canFocusAlert, sideBySide]);
 
   const ready = focused && !dialog && !recurring.isError && !recurring.isSaving;
   const requestsReady = focused && !dialog && recurring.hasScope && !recurring.isSaving && calendarPhase !== 'saving';
@@ -470,8 +536,9 @@ export default function Bills() {
       (intent === 'calendar' && (alertVisit || billDay !== undefined || forecastDay !== undefined))) &&
       (!data || recurring.isRefreshing || recurring.historyStatus === 'checking')) return;
     consumedOverview.current = visit;
-    router.setParams({ fromOverview: undefined, billDay: undefined, forecastDay: undefined, forecastBillId: undefined,
-      billPlanId: undefined, billNominalDate: undefined, billAlert: undefined });
+    const cleared = { fromOverview: undefined, billDay: undefined, forecastDay: undefined, forecastBillId: undefined,
+      billPlanId: undefined, billNominalDate: undefined, billAlert: undefined };
+    if (!alertVisit) router.setParams(cleared);
     if (intent === 'requests') {
       if (calendarPhase === 'checking') cancelCalendar();
       resetSave();
@@ -524,7 +591,7 @@ export default function Bills() {
             : 'This date is no longer in your upcoming bills. Review the current calendar.' : null);
       }
       setReturnSubscription(null);
-      const target = alertTarget && selected ? { billId: alertTarget.planId, nominalDate: alertTarget.nominalDate }
+      const target = alertTarget && selected ? { billId: alertTarget.planId, nominalDate: alertTarget.nominalDate, date: selected }
         : forecastEvent ? { billId: forecastEvent.bill.id, nominalDate: forecastEvent.nominalDate }
           : intent === 'past-due' && selected && typeof billPlanId === 'string' && typeof billNominalDate === 'string'
             ? { billId: billPlanId, nominalDate: billNominalDate } : null;
@@ -534,15 +601,17 @@ export default function Bills() {
         const previous = paymentLink?.origin === origin ? paymentLink
           : { previousMode: mode, previousMonth: monthChoice, previousDay: selectedDay };
         setCalendarPayment({ review: ++calendarReview.current, scope: reviewScope,
-          target, origin, previousMode: previous.previousMode, previousMonth: previous.previousMonth, previousDay: previous.previousDay });
+          target, origin, alertRequest: alertVisit && typeof billAlert === 'string' ? billAlert : undefined,
+          previousMode: previous.previousMode, previousMonth: previous.previousMonth, previousDay: previous.previousDay });
       } else setCalendarPayment(null);
       setMode('calendar');
-      scroll.current?.scrollTo({ y: 0, animated: false });
-      if (selected) requestAnimationFrame(() => {
+      if (alertVisit) router.setParams(cleared);
+      else scroll.current?.scrollTo({ y: 0, animated: false });
+      if (selected && !alertVisit) requestAnimationFrame(() => {
         const heading = agendaHeading.current;
         if (!heading) return;
         if (Platform.OS === 'web') heading.focus();
-        else if ((intent === 'forecast-bill' || alertVisit) && scrollContent.current) {
+        else if (intent === 'forecast-bill' && scrollContent.current) {
           const focusHeading = () => {
             if (heading === agendaHeading.current) AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
           };
@@ -702,6 +771,7 @@ export default function Bills() {
 
   function changeCalendarPaymentStatus(event: BillEvent, status: CalendarStatusFocus['status'], opener: unknown) {
     if (!event.bill.plan || !focused || mode !== 'calendar' || dialog || changing.current || recurring.isSaving) return;
+    alertArrival.current?.cancel();
     calendarStatusFocus.current?.cancel();
     const doc = Platform.OS === 'web' ? document : null;
     const action = doc ? routePressOpener(opener, doc) : null;
@@ -943,7 +1013,9 @@ export default function Bills() {
         onTouchStart={Platform.OS === 'web' ? undefined : () => {
           calendarStatusFocus.current?.cancel();
           cancelEntryFocus.current?.();
+          alertArrival.current?.cancel();
         }}
+        onScrollBeginDrag={Platform.OS === 'web' ? undefined : () => alertArrival.current?.cancel()}
         className="flex-1 bg-ink-50 dark:bg-ink-950"
         contentContainerClassName="pb-16"
         refreshControl={
@@ -1308,7 +1380,7 @@ export default function Bills() {
                                 onPress={returnFromPayment}
                                 disabled={calendarPhase === 'saving'} /> : null}
                               {selectedEvents.length ? <BillEvents key={paymentLink?.review}
-                                initialExpanded={selectedPayment ? selectedEvents.find((event) =>
+                                initialExpanded={alertLink ? alertEvent : selectedPayment ? selectedEvents.find((event) =>
                                   event.bill.id === selectedPayment.billId && event.nominalDate === selectedPayment.nominalDate) : undefined}
                                 events={selectedEvents} today={data.today} completeHistory={completeHistory}
                                 hideDateHeading={Boolean(activeDay)} {...actions}

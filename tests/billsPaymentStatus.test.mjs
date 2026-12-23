@@ -620,6 +620,111 @@ test('a bill reminder waits for current history, expands the exact occurrence an
   assert.deepEqual(ui.destinations, ['/(tabs)/notifications']);
 });
 
+test('a compact bill reminder scrolls and focuses its exact agenda row once', () => {
+  const date = '2026-12-23';
+  const events = Array.from({ length: 6 }, (_, index) => ({
+    bill, date, nominalDate: `2026-12-${index + 17}`, status: 'expected', amountCents: 3200,
+  }));
+  const event = events.at(-1);
+  for (const platform of ['web', 'ios']) {
+    const ui = workspace({ platform, width: 390, historyStatus: 'ready', bills: [bill], events });
+    const billAlert = billAlertHandoff.stageBillAlert(ui.result.verifiedScope, { planId: bill.id, date, nominalDate: event.nominalDate });
+    Object.assign(ui.searchParams, { fromOverview: 'calendar', billAlert });
+    ui.render();
+    const page = ui.render();
+    const rows = page.find('BillEvents');
+    assert.equal(rows.initialExpanded, event, platform);
+    assert.equal(rows.focusTarget?.event, event, platform);
+    const row = ui.control();
+    const scrolls = [];
+    row.scrollIntoView = (options) => scrolls.push(options);
+    row.measureLayout = (_content, measure) => measure(0, 984);
+    rows.focusTarget.ref.current = row;
+    page.find('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+    page.all('View').find((view) => view.collapsable === false).ref.current = ui.control();
+    ui.flushFrames();
+    ui.render();
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [[row, 'focus']], platform);
+    assert.deepEqual(scrolls, platform === 'web'
+      ? [{ block: 'start', inline: 'nearest', behavior: 'instant' }]
+      : [{ y: 972, animated: false }], platform);
+  }
+});
+
+test('a bill reminder respects interaction and changes while the exact row is still arriving', () => {
+  const date = '2026-12-23';
+  const nominalDate = '2026-12-22';
+  const event = { bill, date, nominalDate, status: 'expected', amountCents: 3200 };
+  const other = { ...event, nominalDate: date };
+  for (const scenario of ['scroll while verifying', 'focus then blur', 'paid', 'moved', 'access revoked', 'household', 'covered']) {
+    const ui = workspace({ platform: 'web', historyStatus: 'checking', bills: [bill], events: [other, event] });
+    const request = billAlertHandoff.stageBillAlert(ui.result.verifiedScope, { planId: bill.id, date, nominalDate });
+    Object.assign(ui.searchParams, { fromOverview: 'calendar', billAlert: request });
+    ui.render();
+    if (scenario === 'scroll while verifying') ui.browserEvent('scroll', ui.control());
+    ui.result.historyStatus = 'ready';
+    ui.render();
+    const row = ui.render().find('BillEvents').focusTarget?.ref;
+    if (row) row.current = ui.control();
+    if (scenario === 'focus then blur') {
+      ui.setActive(ui.control());
+      ui.setActive(ui.document.body);
+    }
+    if (scenario === 'paid') ui.data.events = [other, { ...event, status: 'paid' }];
+    if (scenario === 'moved') ui.data.events = [other, { ...event, date: '2026-12-24' }];
+    if (scenario === 'access revoked') ui.data.events = [other];
+    if (scenario === 'household') ui.result.reviewScope = 'reader.other-home';
+    if (scenario === 'covered') ui.focus(false);
+    const changed = ui.render();
+    if (['paid', 'moved', 'access revoked', 'household'].includes(scenario)) {
+      assert.equal(changed.find('BillEvents')?.initialExpanded, undefined, scenario);
+    }
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [], scenario);
+  }
+});
+
+test('a late native measurement yields to a drag or a newer bill reminder', () => {
+  const date = '2026-12-23';
+  const first = { bill, date, nominalDate: '2026-12-22', status: 'expected', amountCents: 3200 };
+  const next = { ...first, nominalDate: date };
+  for (const scenario of ['new drag', 'new reminder']) {
+    const ui = workspace({ platform: 'ios', historyStatus: 'ready', bills: [bill], events: [first, next] });
+    function open(event) {
+      const billAlert = billAlertHandoff.stageBillAlert(ui.result.verifiedScope, { planId: bill.id, date, nominalDate: event.nominalDate });
+      Object.assign(ui.searchParams, { fromOverview: 'calendar', billAlert });
+      ui.render();
+      return ui.render();
+    }
+    const page = open(first);
+    const scrolls = [];
+    page.find('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+    page.all('View').find((view) => view.collapsable === false).ref.current = ui.control();
+    let lateMeasurement;
+    const oldRow = ui.control();
+    oldRow.measureLayout = (_content, measure) => { lateMeasurement = measure; };
+    page.find('BillEvents').focusTarget.ref.current = oldRow;
+    ui.flushFrames();
+    if (scenario === 'new drag') {
+      page.find('ScrollView').onScrollBeginDrag();
+      lateMeasurement(0, 835);
+      assert.deepEqual(scrolls, []);
+      assert.deepEqual(ui.focusEvents, []);
+    } else {
+      const newer = open(next).find('BillEvents').focusTarget;
+      assert.equal(newer.event, next);
+      const row = ui.control();
+      row.measureLayout = (_content, measure) => measure(0, 1246);
+      newer.ref.current = row;
+      lateMeasurement(0, 835);
+      ui.flushFrames();
+      assert.deepEqual(scrolls, [{ y: 1234, animated: false }]);
+      assert.deepEqual(ui.focusEvents, [[row, 'focus']]);
+    }
+  }
+});
+
 test('an unavailable, moved, settled or out-of-scope bill reminder leaves the agenda unselected', () => {
   const date = '2026-12-23';
   const target = { planId: bill.id, date, nominalDate: '2026-12-22' };
