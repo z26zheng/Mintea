@@ -1982,6 +1982,54 @@ test('a late SDK sign-in cannot reopen the session that shared storage already r
   assert.equal(tab.render().session.user.id, 'current');
 });
 
+test('a delayed recovery event cannot replace another saved login, a newer token or a signed-out tab', async () => {
+  const current = knownSession('current', 3);
+  for (const obsolete of [knownSession('previous'), knownSession('current', 1, 'old-login'), knownSession('current', 2)]) {
+    const tab = authProvider('/dashboard', current);
+    tab.render();
+    await tick();
+    tab.render();
+    await tick();
+    const original = tab.render();
+    assert.equal(original.queryViewer, current.user.id);
+    tab.notify('PASSWORD_RECOVERY', obsolete);
+    const after = tab.render();
+    assert.equal(after.session.access_token, current.access_token);
+    assert.equal(after.sessionScope, original.sessionScope);
+    assert.equal(after.queryViewer, current.user.id);
+    assert.equal(after.isRecoveringPassword, false);
+    await tick();
+    assert.equal(tab.items.has('mintea.auth-recovery'), false);
+    assert.deepEqual(JSON.parse(tab.items.get(tab.key)), current);
+  }
+  const signedOut = authProvider('/sign-in', null);
+  signedOut.render();
+  await tick();
+  signedOut.notify('PASSWORD_RECOVERY', current);
+  assert.equal(signedOut.render().session, null);
+  assert.equal(signedOut.render().isRecoveringPassword, false);
+  assert.equal(signedOut.items.has('mintea.auth-recovery'), false);
+});
+
+test('an explicit recovery event for the saved token immediately covers the household without a previous marker', async () => {
+  const current = knownSession('current');
+  const tab = authProvider('/dashboard', current);
+  tab.render();
+  await tick();
+  tab.render();
+  await tick();
+  const original = tab.render();
+  assert.equal(original.queryViewer, current.user.id);
+  assert.equal(tab.items.has('mintea.auth-recovery'), false);
+  tab.notify('PASSWORD_RECOVERY', current);
+  const guarded = tab.render();
+  assert.equal(guarded.isRecoveringPassword, true);
+  assert.equal(guarded.queryViewer, null);
+  await assert.rejects(original.client.accessToken(), /session changed/);
+  await tick();
+  assert.equal(JSON.parse(tab.items.get('mintea.auth-recovery')).sessionId, 'current-session');
+});
+
 test('a recovery response must be bound to a durable marker before replacing a login', async () => {
   for (const failure of ['marker write', 'missing session ID']) {
     const previous = knownSession('first');
