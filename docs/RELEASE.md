@@ -173,7 +173,10 @@ integration can start a production build before GitHub Actions finishes.
    and grants against their pre-upgrade values. Test two equal amounts across
    different currencies on separate pages. A legacy client must never
    silently widen a saved currency filter.
-   Then apply the [recording visibility check](../supabase/migrations/20261223014000_review_recording_visibility.sql).
+   Then apply the [recording visibility check](../supabase/migrations/20261223014000_review_recording_visibility.sql)
+   and [legacy client handling](../supabase/migrations/20261223015000_legacy_recording_review.sql).
+   New unreviewed Family entries require an update (`22023`). A reviewed entry
+   whose sharing changed asks for another review (`MT409`).
    It keeps the current contract and clears the deployment revision. Change
    either transfer account from private to shared during a save. The write
    must stop before recording either entry. Review the new audience, retry

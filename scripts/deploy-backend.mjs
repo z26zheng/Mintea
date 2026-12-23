@@ -175,6 +175,8 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
         as deletion_guard,
       exists (
         select 1 from supabase_migrations.schema_migrations where version = '20261223014000'
+      ) and exists (
+        select 1 from supabase_migrations.schema_migrations where version = '20261223015000'
       ) and to_regprocedure('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid)') is null
         and has_function_privilege('authenticated', capture.rpc, 'EXECUTE')
         and not has_function_privilege('anon', capture.rpc, 'EXECUTE')
