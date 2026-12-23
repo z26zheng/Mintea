@@ -401,9 +401,9 @@ async function verifyArchiveLedger(client: MinteaClient, access: ArchiveAccess, 
     throw new Error(ledgerChanged);
   });
 
-  // Attributions change independently of transaction row revisions. Check the
-  // disclosed rows and compare the same anonymized view used in the file.
-  const ids = ledger.attributions.map(({ transaction_id }) => transaction_id);
+  // Attributions can be added without changing the transaction revision.
+  // Preserve the preparation order for the archive's anonymized labels.
+  const ids = [...archiveIds(ledger.transactions)].sort();
   const current: ArchiveRow[] = [];
   for (let offset = 0; offset < ids.length; offset += ID_BATCH) {
     checkExportActive(signal);
@@ -413,7 +413,6 @@ async function verifyArchiveLedger(client: MinteaClient, access: ArchiveAccess, 
         checkExportActive(signal);
         throw new Error(ledgerChanged);
       });
-    if (rows.length !== batch.length) throw new Error(ledgerChanged);
     current.push(...rows);
   }
   if (JSON.stringify(projectArchiveAttributions(ledger.transactions, current, access)) !== JSON.stringify(ledger.attributions)) {

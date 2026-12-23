@@ -876,3 +876,23 @@ test('saving an archive rejects edited shared transactions, missing rows and wit
     await assert.rejects(check(), /Transactions changed.*Prepare the archive again/);
   }
 });
+
+test('saving an archive checks previously unattributed transactions across ID batches', async () => {
+  const entries = Array.from({ length: 65 }, (_, index) => ({
+    id: `payment-${String(index).padStart(2, '0')}`, account_id: 'shared', household_id: 'family',
+    is_hidden: false, deleted_at: null, updated_at: date, amount_cents: -12n,
+  }));
+  const attribution = (id) => ({ transaction_id: id, account_id: 'shared', household_id: 'family', member_user_id: 'partner' });
+  let attributions = [attribution(entries[3].id), attribution(entries[64].id)];
+  const fixture = createStub({ ledgerState: () => entries, attributionState: () => attributions });
+  const { access, archive, savingsTransfers, openLots, activitySearches, ledgerRevisions } = await prepareArchive(fixture, options());
+  const verify = () => verifyArchiveBeforeSave(fixture, access, archive.data.account_sharing_history,
+    savingsTransfers, openLots, activitySearches, options().signal, {
+      ledger: { revisions: ledgerRevisions, transactions: archive.data.transactions, attributions: archive.data.family_attributions },
+    });
+  await verify();
+  attributions = [...attributions, attribution('outside-this-archive')];
+  await verify();
+  attributions = [...attributions, attribution(entries[62].id)];
+  await assert.rejects(verify(), /Transactions changed.*Prepare the archive again/);
+});
