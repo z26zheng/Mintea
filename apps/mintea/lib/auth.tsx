@@ -16,7 +16,7 @@ import { authSessionKey, sessionDataClient, withWebOAuthClient } from './supabas
 import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, storedAccessToken, webExchangeKey, type AuthStorageEntry } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
-  createNativeLinkQueue, initialNativeUrl, isNativeOAuthPath, NATIVE_OAUTH_CALLBACK, NATIVE_OAUTH_TTL_MS,
+  createNativeLinkQueue, createNativeReturnScopes, initialNativeUrl, isNativeOAuthPath, NATIVE_OAUTH_CALLBACK, NATIVE_OAUTH_TTL_MS,
   readNativeOAuthReturn, socialProviders, watchAndroidAuthReturn, watchNativeTokenRefresh, type SocialProvider,
 } from './nativeAuth';
 import { homeShortcutInbox } from './homeShortcuts';
@@ -309,15 +309,20 @@ type ReturnSession = { session: Session | null; emailRecord: string | null };
 
 // The isolated SDK client has no access to live session storage. A late
 // answer after the deadline cannot commit a login or consume a newer link.
-async function exchangePrivateCode(verifier: string | null, code: string) {
+async function exchangePrivateCode(verifier: string | null, code: string, signal?: AbortSignal) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let retire: (() => void) | undefined;
+  if (signal?.aborted) return null;
   try {
-    return await Promise.race([
-      withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code)),
-      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 20_000); }),
-    ]);
+    const unavailable = new Promise<null>((resolve) => {
+      retire = () => resolve(null);
+      signal?.addEventListener('abort', retire, { once: true });
+      timer = setTimeout(retire, 20_000);
+    });
+    return await Promise.race([withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code)), unavailable]);
   } finally {
     clearTimeout(timer);
+    if (retire) signal?.removeEventListener('abort', retire);
   }
 }
 
@@ -404,7 +409,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const [passwordResetDraft, setPasswordResetDraft] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
   const [queueLink] = useState(createNativeLinkQueue);
-  const [pendingNativeLinks, setPendingNativeLinks] = useState(0);
+  const [nativeReturns] = useState(createNativeReturnScopes);
+  const [pendingNativeLinks, setPendingNativeLinks] = useState<{ epoch: number; count: number } | null>(null);
   const nativeLinkSession = useRef(0);
   const callbackEpoch = useRef(0);
   const androidAuthReturn = useRef<ReturnType<typeof watchAndroidAuthReturn> | null>(null);
@@ -422,6 +428,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (Platform.OS === 'web') clearWebSignInRecovery();
     return runAuthCommand(async () => {
       clearWebOAuthAttempt();
+      if (Platform.OS !== 'web') nativeReturns.cancel();
       const cancel = Platform.OS === 'web' ? authTask.beginWebSignIn(window.location) : undefined;
       signingInForFamily.current = reviewFamily;
       try { return await command(); }
@@ -433,7 +440,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         signingInForFamily.current = false;
       }
     });
-  }, [authTask, runAuthCommand]);
+  }, [authTask, nativeReturns, runAuthCommand]);
   const [assurance, setAssurance] = useState<Assurance | null>(null);
   const [mfaCheck, setMfaCheck] = useState(0);
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
@@ -465,33 +472,34 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   }, []);
 
   const exchangeStoredCode = useCallback(async (code: string, expected: Session | null, isCurrent: () => boolean,
-    { requireRecovery = false, emailRecord }: { requireRecovery?: boolean; emailRecord?: string | null } = {}) => {
-    // Native links already run in the device's command queue. On the web
-    // serialize only the two local steps so another tab can sign in during
-    // the network exchange. Both writes still compare the stored session.
-    const localStep = Platform.OS === 'web' ? runAuthCommand : <T,>(step: () => Promise<T>) => step();
+    { requireRecovery = false, emailRecord, nativeVerifier, signal }: {
+      requireRecovery?: boolean; emailRecord?: string | null; nativeVerifier?: string; signal?: AbortSignal;
+    } = {}) => {
+    // Reserve and commit under the auth queue. The isolated network exchange
+    // has no live storage access and must leave the queue available for sign-in.
     const matches = (raw: string | null) => isCurrent() && matchesStoredSession(raw, expected);
-    const emailExpectation: readonly AuthStorageEntry[] = emailRecord === undefined ? [] : [[EMAIL_LINK_KEY, emailRecord]];
+    const expectations: AuthStorageEntry[] = emailRecord === undefined ? [] : [[EMAIL_LINK_KEY, emailRecord]];
+    if (Platform.OS !== 'web') expectations.push([NATIVE_OAUTH_KEY, null]);
     const reservation: AuthStorageEntry[] = Platform.OS === 'web' ? [[WEB_EXCHANGE_KEY, Crypto.randomUUID()]] : [];
-    const reserved = await localStep(async () => {
+    const reserved = nativeVerifier ? { verifier: nativeVerifier } : await runAuthCommand(async () => {
       const verifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
       // A second tab may have already taken this verifier. Do not change
       // its in-flight reservation or send a request with an empty proof.
       if (!verifier) return null;
       if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null], ...reservation],
-        [[NATIVE_VERIFIER_KEY, verifier], ...emailExpectation])) return null;
+        [[NATIVE_VERIFIER_KEY, verifier], ...expectations])) return null;
       return { verifier };
     });
     if (!reserved || !isCurrent()) return null;
-    const result = await exchangePrivateCode(reserved.verifier, code);
-    if (!result) return null;
+    const result = await exchangePrivateCode(reserved.verifier, code, signal);
+    if (!result || !isCurrent()) return null;
     const next = result.error ? null : result.data.session;
     const recovery = !result.error && 'redirectType' in result.data && result.data.redirectType === 'recovery';
     const accepted = next && (!requireRecovery || recovery) && (!expected || expected.user.id === next.user.id) ? next : null;
     if (!accepted) return null;
-    return localStep(async () => {
+    return runAuthCommand(async () => {
       const updates: AuthStorageEntry[] = Platform.OS === 'web' ? [[WEB_EXCHANGE_KEY, null]] : [];
-      const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...emailExpectation, ...reservation];
+      const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...expectations, ...reservation];
       if (recovery) {
         const sessionId = localSessionId(accepted);
         if (!sessionId) return null;
@@ -560,27 +568,34 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (isNativeOAuthPath(url)) {
       const callback = readNativeOAuthReturn(url);
       if (!callback || !PROVIDERS.length || !authSessionKey) return;
-      const canceled = () => canceledNativeOAuth.current === callback.attempt || expectedCallback !== callbackEpoch.current;
-      return runAuthCommand(async () => {
+      return nativeReturns.run(callback.attempt, async (signal) => {
+        const canceled = () => signal.aborted || canceledNativeOAuth.current === callback.attempt || expectedCallback !== callbackEpoch.current;
         if (canceled() || boundary.snapshot().session) return;
-        const attempt = readNativeOAuthAttempt(await sessionStorage.getItem(NATIVE_OAUTH_KEY));
+        const saved = await sessionStorage.getItem(NATIVE_OAUTH_KEY);
+        const attempt = readNativeOAuthAttempt(saved);
         if (!attempt || attempt.id !== callback.attempt || !PROVIDERS.includes(attempt.provider)) return;
         const { data: restored, error } = await client.auth.getSession();
         if (error || restored.session || canceled()) return;
-        const taskEpoch = authTask.getEpoch();
-        // Consume the attempt before exchanging. The app and the browser can
-        // both deliver the same URL, including while the network is slow.
-        await sessionStorage.removeItem(NATIVE_OAUTH_KEY);
+        const isCurrent = () => !canceled() && !boundary.snapshot().session;
+        const prepared = await runAuthCommand(async () => {
+          if (!isCurrent()) return null;
+          const verifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
+          const taskEpoch = authTask.getEpoch();
+          // The browser result and Linking can both supply the same URL.
+          // Take its attempt and verifier together before releasing the queue.
+          const taken = await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null && isCurrent(),
+            [[NATIVE_VERIFIER_KEY, null], [NATIVE_OAUTH_KEY, null]], [[NATIVE_OAUTH_KEY, saved], [NATIVE_VERIFIER_KEY, verifier]]);
+          return taken ? { verifier, taskEpoch } : null;
+        });
+        if (!prepared || canceled()) return;
         let next: Session | null = null;
-        if (callback.code && attempt.expiresAt > Date.now() && !canceled()) {
-          const result = await exchangeStoredCode(callback.code, null, () => !canceled() && !boundary.snapshot().session).catch(() => null);
+        if (callback.code && prepared.verifier && attempt.expiresAt > Date.now()) {
+          const result = await exchangeStoredCode(callback.code, null, isCurrent, { nativeVerifier: prepared.verifier, signal }).catch(() => null);
           if (result && !result.error) next = result.data.session;
-        } else {
-          await sessionStorage.removeItem(NATIVE_VERIFIER_KEY);
         }
         if (canceled()) return;
         await finishLink({ flow: 'oauth', attempt: attempt.id, hasCode: Boolean(callback.code), hasTokens: false, hasError: !callback.code },
-          next, taskEpoch, expectedCallback, attempt);
+          next, prepared.taskEpoch, expectedCallback, attempt);
       });
     }
     const link = parseAuthLink(url, { scheme });
@@ -591,37 +606,48 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const linkSession = nativeLinkSession.current;
     // Only a code bound to a verifier on this device may start a new session.
     // Accepting tokens supplied by another app could switch the active reader.
-    return queueLink(
-      () => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, link.kind === 'code' ? link.code : url),
-      () => runAuthCommand(async () => {
-        if (await sessionStorage.getItem(NATIVE_OAUTH_KEY) || linkSession !== nativeLinkSession.current) return false;
-        const taskEpoch = authTask.getEpoch();
-        const expected = link.kind === 'code' && !info.hasError && !info.hasTokens ? await sessionForReturn(client, info) : false;
-        if (link.kind !== 'code' || expected === false) {
-          await finishLink(info, null, taskEpoch, expectedCallback);
-          return false;
-        }
-        const { scope } = boundary.snapshot();
-        const result = await exchangeStoredCode(link.code, expected.session,
-          () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope, { requireRecovery: info.flow === 'recovery', emailRecord: expected.emailRecord });
-        const linked = result?.data.session ?? null;
-        const current = boundary.snapshot();
-        const recovering = current.recovering && current.session?.access_token === linked?.access_token;
-        const flow = recovering ? 'recovery' : info.flow;
-        const next = flow === 'recovery' && !recovering ? null : linked;
-        await finishLink({ ...info, flow }, next, taskEpoch, expectedCallback);
-        return Boolean(next);
-      }),
-      () => linkSession === nativeLinkSession.current,
-    );
-  }, [authTask, boundary, client, exchangeStoredCode, finishLink, queueLink, runAuthCommand]);
+    return nativeReturns.run(null, (signal) => {
+      const active = () => !signal.aborted && expectedCallback === callbackEpoch.current;
+      const queued = () => active() && linkSession === nativeLinkSession.current;
+      return queueLink(
+        () => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, link.kind === 'code' ? link.code : url),
+        async () => {
+          if (await sessionStorage.getItem(NATIVE_OAUTH_KEY) || !queued()) return false;
+          const taskEpoch = authTask.getEpoch();
+          const expected = link.kind === 'code' && !info.hasError && !info.hasTokens ? await sessionForReturn(client, info) : false;
+          if (!queued()) return false;
+          if (link.kind !== 'code' || expected === false) {
+            await finishLink(info, null, taskEpoch, expectedCallback);
+            return false;
+          }
+          const { scope } = boundary.snapshot();
+          const result = await exchangeStoredCode(link.code, expected.session,
+            () => active() && scope === boundary.snapshot().scope,
+            { requireRecovery: info.flow === 'recovery', emailRecord: expected.emailRecord, signal });
+          if (!active()) return false;
+          const linked = result?.data.session ?? null;
+          const current = boundary.snapshot();
+          const recovering = current.recovering && current.session?.access_token === linked?.access_token;
+          const flow = recovering ? 'recovery' : info.flow;
+          const next = flow === 'recovery' && !recovering ? null : linked;
+          await finishLink({ ...info, flow }, next, taskEpoch, expectedCallback);
+          return Boolean(next);
+        },
+        queued,
+      );
+    });
+  }, [authTask, boundary, client, exchangeStoredCode, finishLink, nativeReturns, queueLink, runAuthCommand]);
 
   const receiveNativeLink = useCallback((url: string) => {
     if (androidAuthReturn.current?.receive(url) === false) return;
+    const epoch = callbackEpoch.current;
     const pending = handleNativeLink(url);
     if (!pending) return;
-    setPendingNativeLinks((count) => count + 1);
-    return pending.finally(() => setPendingNativeLinks((count) => count - 1));
+    setPendingNativeLinks((current) => ({ epoch, count: current?.epoch === epoch ? current.count + 1 : 1 }));
+    return pending.finally(() => setPendingNativeLinks((current) => {
+      if (current?.epoch !== epoch) return current;
+      return current.count === 1 ? null : { ...current, count: current.count - 1 };
+    }));
   }, [handleNativeLink]);
 
   useEffect(() => {
@@ -666,6 +692,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (event === 'SIGNED_OUT') {
         signedOut = true;
         callbackEpoch.current++;
+        setPendingNativeLinks(null);
+        nativeReturns.cancel();
         clearWebOAuthAttempt();
         // Capture draft guards before the signed-out render removes protected forms.
         if (Platform.OS === 'web' && initialized && previous.session && !next) {
@@ -778,7 +806,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           }
         } catch {
           // A broken return should not prevent restoring an existing session.
-          if (active) setLinkError(LINK_FAILED);
+          if (active && expectedCallback === callbackEpoch.current) setLinkError(LINK_FAILED);
         }
       }
       const callback = webReturn.current;
@@ -889,8 +917,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     });
 
     const links = Platform.OS === 'web' ? null : Linking.addEventListener('url', ({ url }) => {
+      const expectedCallback = callbackEpoch.current;
       authTask.receiveNative(url);
-      void receiveNativeLink(url)?.catch(() => { if (active) setLinkError(LINK_FAILED); });
+      void receiveNativeLink(url)?.catch(() => {
+        if (active && expectedCallback === callbackEpoch.current) setLinkError(LINK_FAILED);
+      });
     });
     return () => {
       active = false;
@@ -904,7 +935,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       void stopRenewal?.();
       subscription.subscription.unsubscribe();
     };
-  }, [authTask, boundary, client, exchangeStoredCode, finishLink, handleNativeLink, receiveNativeLink, runAuthCommand]);
+  }, [authTask, boundary, client, exchangeStoredCode, finishLink, handleNativeLink, nativeReturns, receiveNativeLink, runAuthCommand]);
 
   const leaveSession = useCallback((keepInvite?: FamilySwitch, isActive: () => boolean = () => true) => {
     const changed = () => new AuthActionError('Your session changed. Try again.');
@@ -915,6 +946,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     // Invalidate a queued callback as soon as the user confirms sign-out.
     nativeLinkSession.current += 1;
     callbackEpoch.current++;
+    // An old return can still be waiting on the network. Its completion must
+    // not hold the sign-in screen or release a newer return's loading state.
+    setPendingNativeLinks(null);
+    nativeReturns.cancel();
     androidAuthReturn.current?.cancel();
     clearWebOAuthAttempt();
     const endSession = async () => {
@@ -938,14 +973,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (removed.accessToken && onlineManager.isOnline()) void revokeCurrentDeviceSession(client, removed.accessToken);
     };
     return Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
-  }, [authTask, boundary, client, dataScope]);
+  }, [authTask, boundary, client, dataScope, nativeReturns]);
 
   const value = useMemo<AuthState>(() => ({
     client: dataClient,
     session,
     sessionScope: dataScope,
     credentialScope,
-    isLoading: isLoading || pendingNativeLinks > 0,
+    isLoading: isLoading || pendingNativeLinks !== null,
     isRecoveringPassword,
     mfaStatus,
     retainingSession,
@@ -1050,6 +1085,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           if (!authSessionKey || boundary.snapshot().session || expectedCallback !== callbackEpoch.current) {
             throw new AuthActionError('Your session changed. Try again.');
           }
+          nativeReturns.cancel();
           await clearNativeOAuth();
           const token = normalizeInviteToken(invite);
           const pending = authTask.peekForExternalFlow();
@@ -1094,11 +1130,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           }
         } else if (result.type === 'cancel' || result.type === 'dismiss') {
           canceledNativeOAuth.current = id;
+          nativeReturns.cancel(id);
         } else {
           throw new AuthActionError(failed);
         }
       } catch (error) {
         canceledNativeOAuth.current = id;
+        nativeReturns.cancel(id);
         throw error instanceof AuthActionError ? error : new AuthActionError(failed);
       } finally {
         androidReturn?.cancel();
@@ -1146,7 +1184,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             if (Platform.OS === 'web') {
               clearWebOAuthAttempt();
               authTask.discardPublicTask();
-            }
+            } else nativeReturns.cancel();
             await writeAuthTaskIntent(taskIntent);
           }));
         if (error) throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
@@ -1186,7 +1224,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setRecoveryScope((current) => current === dataScope ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
     }),
-  }), [authReturn, authTask, boundary, client, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session]);
+  }), [authReturn, authTask, boundary, client, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, mfaStatus, nativeReturns, passwordResetDraft, pendingNativeLinks, queryViewer, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

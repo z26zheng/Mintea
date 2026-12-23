@@ -32,7 +32,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 function authProvider(path, first, callback, {
   signupSession = null, afterConfirmationRequest,
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
-  revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordRequest, passwordResult,
+  revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, afterSessionRead, afterStorageRead, nativeStorage, locks, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', sharedItems,
 } = {}) {
@@ -110,6 +110,7 @@ function authProvider(path, first, callback, {
       return { error: null };
     },
     signInWithPassword: async () => {
+      beforePasswordSignIn?.();
       if (!passwordSession) return { error: { message: 'Invalid login credentials' } };
       store(passwordSession);
       authEvent('SIGNED_IN', passwordSession);
@@ -1556,6 +1557,31 @@ test('a cold native reset can exchange before the initial session notification a
   assert.equal(view.items.has(`${view.key}-code-verifier`), false);
 });
 
+test('a native recovery return accepts a refreshed reader and rejects a different returned user', async () => {
+  const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
+  const reader = knownSession('first');
+  const refreshed = knownSession('first', 1);
+  for (const sameReader of [true, false]) {
+    const exchange = Promise.withResolvers();
+    const returned = knownSession(sameReader ? 'first' : 'other', 2, 'recovery-session');
+    const view = authProvider('/', reader, returned, { ...ios, deferExchange: exchange.promise });
+    view.items.set('mintea.auth-signed-in-reset', JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 60_000 }));
+    view.items.set(`${view.key}-code-verifier`, 'fixture-verifier/recovery');
+    view.render();
+    await tick();
+    view.link(`mintea:///reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`);
+    await tick();
+    assert.deepEqual(view.storedCodeExchanges, [['fixture-code', 'fixture-verifier/recovery']]);
+    view.receive('TOKEN_REFRESHED', refreshed);
+    exchange.resolve();
+    await tick();
+    const auth = view.render();
+    assert.equal(auth.isRecoveringPassword, sameReader);
+    assert.deepEqual(auth.session, sameReader ? returned : refreshed);
+    assert.deepEqual(JSON.parse(view.items.get(view.key)), auth.session);
+  }
+});
+
 test('native provider sign-in accepts an iOS browser result without a Linking event and retains its MFA invitation', async () => {
   const invite = 'a'.repeat(64);
   const view = authProvider('/', null, knownSession('apple-reader'), { ...ios, mfaStatus: 'required' });
@@ -1727,10 +1753,17 @@ test('a canceled native browser cannot publish an already-started exchange on iO
     view.link(callback);
     await tick();
     assert.equal(view.calls.length, 1);
-    view.browserOpen.resolve({ type: 'cancel' });
-    await tick();
-    exchange.resolve();
-    await opening;
+    let browserSettled = false;
+    void opening.then(() => { browserSettled = true; });
+    try {
+      view.browserOpen.resolve({ type: 'cancel' });
+      await tick();
+      assert.equal(browserSettled, true);
+      assert.equal(view.render().isLoading, false);
+    } finally {
+      exchange.resolve();
+      await opening;
+    }
     view.link(callback);
     await tick();
     assert.equal(view.calls.length, 1);
@@ -1838,6 +1871,79 @@ test('sign-out during a native exchange retires the result before it can open th
   assert.equal(view.render().session, null);
   assert.equal(view.items.has(view.key), false);
   assert.equal(view.render().authReturn, null);
+});
+
+test('a canceled native provider exchange releases loading and password sign-in before the response', async () => {
+  for (const configuration of [ios, android]) {
+    for (const late of ['success', 'failure']) {
+      const exchange = Promise.withResolvers();
+      let passwordStarted = false;
+      const view = authProvider('/', null, knownSession('stale-reader'), {
+        ...configuration, deferExchange: exchange.promise, beforePasswordSignIn: () => { passwordStarted = true; },
+      });
+      const next = knownSession('password-reader');
+      view.setPasswordSession(next);
+      view.render();
+      await tick();
+      const opened = view.render().signInWithProvider('google', null, false);
+      let password;
+      try {
+        await tick();
+        const [{ options }] = view.authorizations;
+        view.browserOpen.resolve({ type: 'success', url: `${options.redirectTo}&code=in-flight` });
+        await tick();
+        assert.equal(view.calls.length, 1);
+        assert.equal(view.render().isLoading, true);
+
+        await view.render().signOut();
+        password = view.render().signIn('reader@example.test', 'test password');
+        await tick();
+        assert.deepEqual({ loading: view.render().isLoading, passwordStarted }, { loading: false, passwordStarted: true },
+          `${configuration.platform}, late ${late}`);
+        await password;
+        assert.equal(view.render().session?.user.id, next.user.id);
+      } finally {
+        if (late === 'failure') exchange.reject(new Error('Network closed'));
+        else exchange.resolve();
+        await Promise.all([opened, password]);
+      }
+      await tick();
+      assert.equal(view.render().session?.user.id, next.user.id);
+      assert.equal(view.render().authReturn, null);
+      assert.equal(view.render().linkError, null);
+      assert.deepEqual(JSON.parse(view.items.get(view.key)), next);
+    }
+  }
+});
+
+test('sign-out releases a cold native email return so startup and password sign-in can finish', async () => {
+  const exchange = Promise.withResolvers();
+  const view = authProvider('/', null, knownSession('stale-reader'), {
+    ...android, deferExchange: exchange.promise,
+    initialUrl: 'mintea:///auth/callback?flow=signup&code=cold-return',
+    stored: [['sb-project-auth-token-code-verifier', 'fixture-verifier']],
+  });
+  const next = knownSession('password-reader');
+  view.setPasswordSession(next);
+  view.render();
+  let password;
+  try {
+    await tick();
+    assert.deepEqual(view.storedCodeExchanges, [['cold-return', 'fixture-verifier']]);
+    assert.equal(view.render().isLoading, true);
+    await view.render().signOut();
+    password = view.render().signIn('reader@example.test', 'test password');
+    await tick();
+    assert.equal(view.render().isLoading, false);
+    assert.deepEqual(view.render().session, next);
+  } finally {
+    exchange.resolve();
+    await password;
+  }
+  await tick();
+  assert.deepEqual(view.render().session, next);
+  assert.equal(view.render().authReturn, null);
+  assert.deepEqual(JSON.parse(view.items.get(view.key)), next);
 });
 
 for (const method of ['oauth', 'recovery', 'signup']) {
