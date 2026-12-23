@@ -134,7 +134,12 @@ The Android tests generate a fictional receipt, run real OCR against a
 transparent PNG and an EXIF-rotated JPEG, and check the exact printed item
 prices and the upright source picture. They also exercise recovery from an
 interrupted first install with a truncated model and stale staging file.
-The instrumentation host runs without the Android Internet permission.
+On the Android 16 API 36 emulator, all seven instrumentation tests passed
+without the Android Internet permission. Four exercise image recognition
+and retry. Three exercise the private PDF viewer. The viewer renders only
+the requested page, removes its cache copy, accepts harmless `/Encrypt`
+text, and recovers after oversized, damaged, encrypted or out-of-range
+input. A PDF preview does not scan for item prices.
 The JavaScript receipt gallery and parser tests cover explicit reading,
 review, cancellation and parsing. See the
 [Android Release build guide](IOS_ANDROID_PLAN.md#check-an-android-release-build)

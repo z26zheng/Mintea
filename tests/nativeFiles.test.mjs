@@ -306,7 +306,8 @@ test('receipt bytes stay binary, are checked against file type and need explicit
   assert.equal(receiptFormat(Uint8Array.from([0xff, 0xd8, 0xff, 1])), 'image/jpeg');
   assert.equal(receiptFormat(Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0])), 'image/png');
   await assert.rejects(pickReceiptFile('camera'), /Camera access/);
-  assert.deepEqual(await prepareReceiptView(new Blob([bytes]), 'application/pdf'), {});
+  const file = new Blob([bytes]);
+  assert.deepEqual(await prepareReceiptView(file, 'application/pdf'), { pdfFile: file });
   await assert.rejects(prepareReceiptView(new Blob([bytes]), 'image/png'), /does not match|selected receipt format/);
   await assert.rejects(saveReceiptFile('receipt.png', new Blob([bytes]), 'image/png'), /does not match/);
   await saveReceiptFile('receipt.pdf', new Blob([bytes]), 'application/pdf');

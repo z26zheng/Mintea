@@ -27,6 +27,15 @@ public final class ReceiptTextModule: Module {
       }
       return result
     }
+
+    AsyncFunction("renderPdfPage") { (base64: String, pageNumber: Int) -> [String: Any] in
+      try autoreleasepool {
+        let page = try ReceiptPdfRenderer.render(base64, pageNumber: pageNumber)
+        guard var jpeg = self.encodePicture(page.image) else { throw ReceiptPdfError.invalidDocument }
+        jpeg["pageCount"] = page.pageCount
+        return jpeg
+      }
+    }
   }
 
   private func decode(_ bytes: NativeArrayBuffer) throws -> CGImage {

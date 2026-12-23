@@ -206,6 +206,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const scrollToScannedItems = useRef(false);
   const categoryTrigger = useRef<View>(null);
   const refundTrigger = useRef<View>(null);
+  const receiptsTrigger = useRef<View>(null);
   const originalReceiptsTrigger = useRef<View>(null);
   const bankReturnTarget = useRef<Text>(null);
   const bankAmountTrigger = useRef<View>(null);
@@ -1179,7 +1180,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         <View className="flex-row flex-wrap items-center justify-between gap-2">
           <SegmentedControl options={SECTIONS} value={section} onChange={setSection} disabled={splitOpen} className="min-w-44" />
           <View className="flex-row flex-wrap gap-2">
-            {canManageReceipts ? <Button label="Receipts" variant="secondary"
+            {canManageReceipts ? <Button ref={receiptsTrigger} label="Receipts" variant="secondary"
               disabled={busy} onPress={() => { setAddReceiptOnOpen(false); setDialog('receipt'); }} /> : receiptParentId ? (
                 <Button ref={originalReceiptsTrigger} label="View receipts on original transaction" variant="secondary"
                   disabled={busy || !receiptScopeReady || staleSnapshot}
@@ -1452,20 +1453,30 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       </ScrollView>
 
       {activeDialog === 'receipt' ? (
-        <TransactionReceipt key={record.id} transactionId={record.id} initiallyAdding={addReceiptOnOpen}
-          canAttach={receiptEligible}
-          scanTarget={receiptScanScope && focused && !splitOpen ? {
-            key: receiptScanScope, currency: record.currency, postedCents: record.amount_cents,
-            onApply: (items) => {
-              if (pendingOperation.current || reloadingRef.current || !navigation.isFocused()) return;
-              scrollToScannedItems.current = true;
-              setReceiptSeed({ scope: receiptScanScope, items });
-              setSection('actions');
+        <>
+          <DialogFocusReturn fallback={receiptsTrigger} />
+          <TransactionReceipt key={record.id} transactionId={record.id} initiallyAdding={addReceiptOnOpen}
+            canAttach={receiptEligible}
+            scanTarget={receiptScanScope && focused && !splitOpen ? {
+              key: receiptScanScope, currency: record.currency, postedCents: record.amount_cents,
+              onApply: (items) => {
+                if (pendingOperation.current || reloadingRef.current || !navigation.isFocused()) return;
+                scrollToScannedItems.current = true;
+                setReceiptSeed({ scope: receiptScanScope, items });
+                setSection('actions');
+                setAddReceiptOnOpen(false);
+                setDialog(null);
+              },
+            } : undefined}
+            onClose={() => {
               setAddReceiptOnOpen(false);
               setDialog(null);
-            },
-          } : undefined}
-          onClose={() => { setAddReceiptOnOpen(false); setDialog(null); }} />
+              if (native) requestAnimationFrame(() => {
+                const trigger = receiptsTrigger.current;
+                if (trigger && navigation.isFocused()) AccessibilityInfo.sendAccessibilityEvent(trigger, 'focus');
+              });
+            }} />
+        </>
       ) : null}
       {dialog === 'bank' && bankRequest && focused && bankRequest.reader === sessionScope ? (
         <LedgerActionDialog form title={bankRequest.field === 'date' ? 'Review bank date' : 'Review bank amount'}

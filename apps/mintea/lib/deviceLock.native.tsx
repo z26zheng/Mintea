@@ -1,6 +1,6 @@
 import {
-  Activity, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore,
-  type PropsWithChildren,
+  Activity, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  type PropsWithChildren, type ReactNode,
 } from 'react';
 import { AccessibilityInfo, AppState, Keyboard, Modal, Platform, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -135,14 +135,20 @@ export function DeviceLockProvider({ children }: PropsWithChildren) {
   );
 }
 
-function ProtectOlderAndroid({ children }: PropsWithChildren) {
+type AndroidCaptureProtectionProps = PropsWithChildren<{ fallback?: (retry?: () => void) => ReactNode }>;
+
+export function ProtectOlderAndroid(props: AndroidCaptureProtectionProps) {
+  return Platform.OS === 'android' && Number(Platform.Version) < 33 ? <AndroidCaptureProtection {...props} /> : props.children;
+}
+
+function AndroidCaptureProtection({ children, fallback }: AndroidCaptureProtectionProps) {
   const id = useId();
   const generation = useRef(0);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<'checking' | 'ready' | 'unavailable'>('checking');
-  // Android 12 and earlier have no independent Recents setting. Protect
-  // login, authenticator and invitation screens even without a device lock.
-  useEffect(() => {
+  // Android 12 and earlier have no independent Recents setting. Wait for
+  // the activity flag before mounting private content or its native Modal.
+  useLayoutEffect(() => {
     let current = true;
     // Each attempt owns its tag. A late failure from an earlier attempt
     // must not remove protection installed by a successful retry.
@@ -153,19 +159,21 @@ function ProtectOlderAndroid({ children }: PropsWithChildren) {
     );
     return () => {
       current = false;
+      // Activity can disconnect and reconnect effects while retaining state.
+      setStatus('checking');
       void ScreenCapture.allowScreenCaptureAsync(tag).catch(() => {});
     };
   }, [attempt, id]);
 
   if (status === 'ready') return children;
+  const retry = status === 'unavailable' ? () => {
+    setStatus('checking');
+    setAttempt((value) => value + 1);
+  } : undefined;
+  if (fallback) return fallback(retry);
   return (
     <SafeAreaView className="flex-1 justify-center bg-ink-50 p-6 dark:bg-ink-950">
-      {status === 'checking' ? <Loading label="Protecting this screen…" /> : (
-        <ErrorNotice message="Could not protect this screen." onRetry={() => {
-          setStatus('checking');
-          setAttempt((value) => value + 1);
-        }} />
-      )}
+      {retry ? <ErrorNotice message="Could not protect this screen." onRetry={retry} /> : <Loading label="Protecting this screen…" />}
     </SafeAreaView>
   );
 }
@@ -174,9 +182,7 @@ function ProtectOlderAndroid({ children }: PropsWithChildren) {
 export function DeviceLockScene({ children, sensitive }: PropsWithChildren<{ sensitive?: boolean }>) {
   const covered = useContext(DeviceLockContext)?.covered ?? false;
   const scene = <Activity mode={covered ? 'hidden' : 'visible'}>{children}</Activity>;
-  return sensitive && Platform.OS === 'android' && Number(Platform.Version) < 33
-    ? <ProtectOlderAndroid>{scene}</ProtectOlderAndroid>
-    : scene;
+  return sensitive ? <ProtectOlderAndroid>{scene}</ProtectOlderAndroid> : scene;
 }
 
 type LockExit = { status: SignInStatus; phase: 'confirm' | 'pending' | 'failed' };

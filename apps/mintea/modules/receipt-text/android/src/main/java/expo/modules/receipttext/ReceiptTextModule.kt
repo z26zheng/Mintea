@@ -20,6 +20,16 @@ class ReceiptTextModule : Module() {
     AsyncFunction("recognizeWithPicture") { bytes: ByteArray, promise: Promise ->
       resolveScan(promise) { ReceiptTextRecognizer.recognizeWithPicture(it, bytes) }
     }.runOnQueue(CoroutineScope(Dispatchers.Default))
+
+    AsyncFunction("renderPdfPage") { base64: String, pageNumber: Int, promise: Promise ->
+      try {
+        promise.resolve(ReceiptPdfRenderer.render(requireNotNull(appContext.reactContext), base64, pageNumber))
+      } catch (_: Exception) {
+        promise.reject("ERR_RECEIPT_PDF", "Could not preview this PDF.", null)
+      } catch (_: LinkageError) {
+        promise.reject("ERR_RECEIPT_PDF", "Could not preview this PDF.", null)
+      }
+    }.runOnQueue(CoroutineScope(Dispatchers.IO))
   }
 
   private fun resolveScan(promise: Promise, recognize: (Context) -> Any) {

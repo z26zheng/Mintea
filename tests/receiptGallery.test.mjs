@@ -19,7 +19,7 @@ function loadComponent(name, modules, exportName = name) {
   return exports[exportName];
 }
 
-const node = (type, props) => ({ type, props });
+const node = (type, props, key) => ({ type, props, key });
 const jsxRuntime = { jsx: node, jsxs: node, Fragment: 'Fragment' };
 const sourcePicture = { uri: 'data:image/jpeg;base64,/9j/4A==', width: 900, height: 1800 };
 const teaScan = { text: 'Tea 8.00', picture: sourcePicture };
@@ -46,11 +46,14 @@ function entryControl(elements) {
   })?.props.children.props.label;
 }
 
-function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download,
-  platform = 'ios', items = [], openSettings = async () => {} } = {}) {
+function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, remove,
+  platform = 'ios', items = [], openSettings = async () => {}, protection } = {}) {
   const state = [];
   const mutations = [];
   const calls = [];
+  const pending = new Map();
+  const requests = [];
+  const refreshes = [];
   const bytes = new Uint8Array([1, 2, 3]).buffer;
   const chosen = { file: bytes, name: 'fixture.jpg', contentType: 'image/jpeg' };
   const query = { isPending: true, isPaused: true };
@@ -61,6 +64,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     return () => accessListeners.delete(listener);
   } };
   let online = false;
+  let focused = true;
   let closed = 0;
   let sessionScope = {};
   let index;
@@ -70,9 +74,17 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     listeners.add(listener);
     return { remove: () => listeners.delete(listener) };
   } };
+  const navigation = { isFocused: () => focused };
   const modules = {
     react: {
       Activity: 'Activity',
+      useCallback(callback, deps) {
+        const slot = index++;
+        const old = state[slot];
+        if (old && deps.every((value, i) => Object.is(value, old.dependencies[i]))) return old.callback;
+        state[slot] = { callback, dependencies: deps };
+        return callback;
+      },
       useEffect(effect, deps) {
         const slot = index++;
         const previous = state[slot];
@@ -89,7 +101,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
       useState(initial) {
         const slot = index++;
         if (!(slot in state)) state[slot] = initial;
-        return [state[slot], (next) => { state[slot] = next; }];
+        return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
       },
       useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
     },
@@ -97,28 +109,39 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     'react-native': { AppState, AccessibilityInfo: { sendAccessibilityEvent() {} }, Linking: { openSettings },
       Image: 'Image', Platform: { OS: platform }, Text: 'Text', View: 'View' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
-    'expo-router': { useNavigation: () => ({ isFocused: () => true }) },
+    'expo-router': { useNavigation: () => navigation, useIsFocused: () => focused },
     'expo-crypto': { randomUUID: () => 'synthetic-request' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online, subscribe: () => () => {} },
       useQuery: () => query,
-      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useQueryClient: () => ({ invalidateQueries: async () => { refreshes.push('refresh'); } }),
       useMutation: (options) => {
+        const slot = mutations.length;
         mutations.push(options);
-        return { isPending: false, reset: () => {}, mutate: options.mutationFn,
-          mutateAsync(value) { calls.push(value); return options.mutationFn(value); } };
+        const run = async (value) => {
+          const action = { value };
+          pending.set(slot, action);
+          try { return await options.mutationFn(value); }
+          finally { if (pending.get(slot) === action) pending.delete(slot); }
+        };
+        return { isPending: pending.has(slot), variables: pending.get(slot)?.value, reset: () => pending.delete(slot),
+          mutate: (value) => { void run(value).catch(() => {}); },
+          mutateAsync(value) { calls.push(value); return run(value); } };
       },
     },
     '@mintea/core': {
       receiptFileTypes: { 'image/jpeg': { label: 'JPEG' }, 'image/png': { label: 'PNG' }, 'application/pdf': { label: 'PDF' } },
       uploadGalleryReceipt: async (...args) => { calls.push(args.slice(1)); },
-      downloadTransactionReceipt: (_client, id) => {
+      downloadTransactionReceipt: (_client, id, signal) => {
         calls.push(['download', id]);
+        requests.push(signal);
         return download ? download(id) : Promise.resolve(new Blob([bytes]));
       },
       receiptFileName: ({ id }) => `${id}.jpg`,
+      deleteTransactionReceipt: (_client, id) => remove?.(id),
     },
     '../lib/auth': { useAuth: () => ({ client: {}, sessionScope }) },
+    '../lib/deviceLock': { ProtectOlderAndroid: 'ProtectOlderAndroid' },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...access, monitor }) },
     '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: chooseFile ?? (async () => chosen), prepareReceiptView: prepare,
       saveReceiptFile: async (name, _file, type, isCurrent) => { if (isCurrent()) calls.push(['save', name, type]); } },
@@ -134,12 +157,14 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
   const TransactionReceipt = loadComponent('TransactionReceipt', modules);
 
   return {
-    mutations, calls, chosen, access,
+    mutations, calls, requests, refreshes, chosen, access,
     get closed() { return closed; },
     replaceSession() { sessionScope = {}; },
     changeAccess(patch) { Object.assign(access, patch); accessListeners.forEach((listener) => listener()); },
     connect() { online = true; Object.assign(query, { isPending: false, isPaused: false, isSuccess: true, data: items }); },
     disconnect() { online = false; },
+    changeReceipts(rows) { query.data = rows; },
+    changeFocus(value) { focused = value; },
     changeAppState(value) { AppState.currentState = value; listeners.forEach((listener) => listener(value)); },
     suspend() {
       // React Activity tears down the effects but keeps state and refs.
@@ -153,17 +178,46 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
       index = 0;
       effects = [];
       mutations.length = 0;
-      const elements = renderedElements(TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, onClose: () => { closed++; } }));
+      const scene = TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, onClose: () => { closed++; } });
+      const dialog = !protection || protection.ready ? scene.props.children : scene.props.fallback(protection.retry);
+      const elements = renderedElements(dialog);
       const preview = elements.find(({ type }) => type.name === 'Preview');
       if (preview) elements.push(...renderedElements(preview.type(preview.props)));
       effects.forEach((effect) => effect());
       const get = (type, label, occurrence = 0) => elements.filter((element) => element.type === type &&
         (label === undefined || element.props.label === label))[occurrence]?.props;
       get.entryControl = () => entryControl(elements);
+      get.dialogKey = dialog.key;
       return get;
     },
   };
 }
+
+test('receipt protection uses a separate closeable dialog without mounting private content', () => {
+  let retries = 0;
+  const protection = { ready: false };
+  const view = gallery({ platform: 'android', items: [{ ...savedReceipt, content_type: 'application/pdf' }], protection });
+  view.connect();
+  const checking = view.render();
+  assert.equal(checking.dialogKey, 'protect-receipts');
+  assert.equal(checking('Button', 'Open'), undefined);
+  assert.equal(checking('Text').children, 'Protecting receipts…');
+
+  protection.retry = () => { retries++; };
+  const failed = view.render();
+  assert.equal(failed('ErrorNotice').message, 'Could not protect receipts on this device.');
+  failed('ErrorNotice').onRetry();
+  assert.equal(retries, 1);
+
+  protection.ready = true;
+  const ready = view.render();
+  assert.equal(ready.dialogKey, 'private-receipts');
+  assert.ok(ready('Button', 'Open'));
+
+  protection.ready = false;
+  view.render()('LedgerActionDialog').onClose();
+  assert.equal(view.closed, 1);
+});
 
 test('camera settings are explicit, available only after permanent denial, and never start a capture on return', async () => {
   const events = [];
@@ -257,7 +311,7 @@ test('Android receipt entry targets the first gallery or staged-file action with
 test('preview failures leave an authenticated save action for the receipt the user opened', async () => {
   const items = ['first', 'second'].map((id) => ({ id, description: null, content_type: 'image/jpeg', state: 'available',
     size_bytes: 3, created_at: '2026-12-21' }));
-  for (const [platform, label] of [['web', 'Download'], ['ios', 'Open or share']]) {
+  for (const [platform, label] of [['web', 'Download'], ['ios', 'Save or share receipt'], ['android', 'Share receipt']]) {
     const view = gallery({ platform, items, prepare: async () => { throw new Error('Preview unavailable'); } });
     view.connect();
     assert.ok(view.render()('Button', 'Open'));
@@ -267,6 +321,7 @@ test('preview failures leave an authenticated save action for the receipt the us
     await Promise.resolve();
     const preview = view.render();
     assert.equal(preview('ErrorNotice').message, 'Preview unavailable');
+    if (platform !== 'web') assert.match(preview('Text', undefined, 1).children.join(''), /system share sheet.*original receipt image/);
     preview('Button', label).onPress();
     await Promise.resolve();
     assert.deepEqual(view.calls, [['download', 'second'], ['download', 'second'], ['save', 'second.jpg', 'image/jpeg']]);
@@ -285,6 +340,74 @@ async function openSavedPreview(view, target, receipt = savedReceipt) {
   await flush();
   return view.render(target);
 }
+
+test('Close aborts a stalled receipt download or share and ignores its late result on web and native', async () => {
+  for (const [platform, label] of [['web', 'Download'], ['ios', 'Save or share PDF'], ['android', 'Share PDF']]) {
+    for (const action of ['open', 'share']) {
+      const receipt = { ...savedReceipt, content_type: 'application/pdf' };
+      const file = new Blob(['%PDF-1.4']);
+      const stalled = Promise.withResolvers();
+      let reads = 0;
+      const view = gallery({ platform, items: [receipt], prepare: async (pdfFile) => ({ pdfFile }),
+        download: () => action === 'share' && reads++ === 0 ? Promise.resolve(file) : stalled.promise });
+      if (action === 'share') (await openSavedPreview(view, undefined, receipt))('Button', label).onPress();
+      else {
+        view.connect();
+        view.render()('Button', 'Open').onPress();
+      }
+      const signal = view.requests.at(-1);
+      assert.equal(signal.aborted, false);
+      const pending = view.render();
+      assert.equal(pending('Button', action === 'share' ? label : 'Open').loading, true);
+      pending('LedgerActionDialog').onClose();
+      assert.equal(view.closed, 1);
+      assert.equal(signal.aborted, true);
+      if (platform === 'android') stalled.reject(new Error('late provider detail'));
+      else stalled.resolve(file);
+      await flush();
+      assert.equal(view.calls.some(([operation]) => operation === 'save'), false);
+      assert.deepEqual(view.refreshes, []);
+      assert.equal(view.render()('ErrorNotice'), undefined);
+      assert.equal(view.render()('PdfReceiptPreview'), undefined);
+    }
+  }
+});
+
+test('Back to receipts abandons an in-flight share without closing the gallery', async () => {
+  const pdfFile = new Blob(['%PDF-1.4']);
+  const receipt = { ...savedReceipt, content_type: 'application/pdf' };
+  const stalled = Promise.withResolvers();
+  let reads = 0;
+  const view = gallery({ platform: 'ios', items: [receipt], prepare: async (file) => ({ pdfFile: file }),
+    download: () => ++reads === 2 ? stalled.promise : Promise.resolve(pdfFile) });
+  (await openSavedPreview(view, undefined, receipt))('Button', 'Save or share PDF').onPress();
+  const pending = view.render();
+  assert.equal(pending('Button', 'Back to receipts').disabled, false);
+  pending('Button', 'Back to receipts').onPress();
+  assert.equal(view.requests[1].aborted, true);
+  assert.equal(view.closed, 0);
+  assert.equal(view.render()('Button', 'Open').disabled, false);
+  stalled.resolve(pdfFile);
+  await flush();
+  assert.equal(view.calls.some(([operation]) => operation === 'save'), false);
+  assert.equal(view.render()('PdfReceiptPreview'), undefined);
+});
+
+test('Close still waits for a receipt write to settle', async () => {
+  const removal = Promise.withResolvers();
+  const view = gallery({ items: [savedReceipt], remove: () => removal.promise });
+  view.connect();
+  view.render()('Button', 'Remove').onPress();
+  view.render()('Button', 'Remove receipt').onPress();
+  const pending = view.render();
+  assert.equal(pending('Button', 'Remove receipt').loading, true);
+  pending('LedgerActionDialog').onClose();
+  assert.equal(view.closed, 0);
+  removal.resolve();
+  await flush();
+  view.render()('LedgerActionDialog').onClose();
+  assert.equal(view.closed, 1);
+});
 
 test('a saved image reuses its preview bytes for explicit on-device reading and split review', async () => {
   for (const platform of ['android', 'ios']) {
@@ -335,6 +458,7 @@ test('a web PDF stays inside the signed-in receipt view and never opens or saves
   assert.equal(screen('PdfReceiptPreview').label, 'Parking');
   assert.equal(screen('Button', 'Open PDF in new tab'), undefined);
   assert.equal(screen.entryControl(), 'Download');
+  assert.equal(screen('Text', undefined, 1).children, 'Downloaded copies stay on this device after you sign out.');
   assert.deepEqual(view.calls, [['download', receipt.id]]);
   view.changeAccess({ status: 'checking' });
   assert.equal(view.render()('PdfReceiptPreview'), undefined);
@@ -342,6 +466,177 @@ test('a web PDF stays inside the signed-in receipt view and never opens or saves
   view.changeAccess({ status: 'ready', revision: 1 });
   assert.equal(view.render()('PdfReceiptPreview'), undefined);
   assert.deepEqual(view.calls, [['download', receipt.id]]);
+});
+
+test('native opens a PDF inside its receipt and shares only on explicit request', async () => {
+  for (const [platform, label] of [['ios', 'Save or share PDF'], ['android', 'Share PDF']]) {
+    const receipt = { ...savedReceipt, content_type: 'application/pdf' };
+    const pdfFile = new Blob(['%PDF-1.4']);
+    const view = gallery({ platform, items: [receipt], download: async () => pdfFile, prepare: async (file) => ({ pdfFile: file }) });
+    const screen = await openSavedPreview(view, undefined, receipt);
+    assert.equal(screen('PdfReceiptPreview').file, pdfFile);
+    assert.equal(screen('PdfReceiptPreview').isCurrent(), true);
+    assert.equal(screen('Button', 'Read item prices on this device'), undefined);
+    assert.match(screen('Text', undefined, 1).children.join(''), /system share sheet.*complete original PDF, including every page.*copies stay outside Mintea/);
+    assert.equal(screen('Button', label).accessibilityLabel, `${label}, all pages`);
+    assert.deepEqual(view.calls, [['download', receipt.id]]);
+    await screen('Button', label).onPress();
+    await flush();
+    assert.deepEqual(view.calls, [['download', receipt.id], ['download', receipt.id], ['save', receipt.id + '.jpg', 'application/pdf']]);
+    screen('Button', 'Back to receipts').onPress();
+    assert.equal(screen('PdfReceiptPreview').isCurrent(), false);
+    assert.equal(view.render()('PdfReceiptPreview'), undefined);
+  }
+});
+
+test('a native PDF is retired when the device locks, access changes or the receipt disappears', async () => {
+  const receipt = { ...savedReceipt, content_type: 'application/pdf' };
+  const transitions = [
+    [(view) => view.changeAppState('inactive'), (view) => view.changeAppState('active')],
+    [(view) => view.changeAccess({ status: 'checking' }), (view) => view.changeAccess({ status: 'ready' })],
+    [(view) => view.replaceSession(), () => {}],
+    [(view) => view.changeFocus(false), (view) => view.changeFocus(true)],
+    [(view) => view.changeReceipts([]), (view) => view.changeReceipts([receipt])],
+    [(view) => view.suspend(), () => {}],
+  ];
+  for (const [revoke, returnToGallery] of transitions) {
+    const view = gallery({ platform: 'android', items: [receipt], prepare: async (file) => ({ pdfFile: file }) });
+    const before = await openSavedPreview(view, undefined, receipt);
+    const isCurrent = before('PdfReceiptPreview').isCurrent;
+    assert.equal(isCurrent(), true);
+    revoke(view);
+    assert.equal(view.render()('PdfReceiptPreview'), undefined);
+    assert.equal(isCurrent(), false);
+    returnToGallery(view);
+    assert.equal(view.render()('PdfReceiptPreview'), undefined);
+    before('Button', 'Share PDF').onPress();
+    await flush();
+    assert.deepEqual(view.calls, [['download', receipt.id]]);
+  }
+});
+
+test('an explicit PDF share cannot finish after the attachment leaves the verified gallery', async () => {
+  const receipt = { ...savedReceipt, content_type: 'application/pdf' };
+  const pdfFile = new Blob(['%PDF-1.4']);
+  const pendingShare = Promise.withResolvers();
+  let downloads = 0;
+  const view = gallery({ platform: 'android', items: [receipt], prepare: async (file) => ({ pdfFile: file }),
+    download: () => ++downloads === 1 ? Promise.resolve(pdfFile) : pendingShare.promise });
+  const active = await openSavedPreview(view, undefined, receipt);
+  active('Button', 'Share PDF').onPress();
+  assert.equal(downloads, 2);
+  view.changeReceipts([]);
+  assert.equal(view.render()('PdfReceiptPreview'), undefined);
+  pendingShare.resolve(pdfFile);
+  await flush();
+  assert.deepEqual(view.calls, [['download', receipt.id], ['download', receipt.id]]);
+});
+
+function nativePdfView({ available = true } = {}) {
+  const values = [];
+  const requests = [];
+  const file = new Blob(['%PDF-1.4']);
+  let next;
+  let effects;
+  let current = true;
+  const isCurrent = () => current;
+  const PdfReceiptPreview = loadComponent('PdfReceiptPreview', {
+    react: {
+      useState(initial) {
+        const slot = next++;
+        if (!(slot in values)) values[slot] = initial;
+        return [values[slot], (value) => { values[slot] = typeof value === 'function' ? value(values[slot]) : value; }];
+      },
+      useRef(value) { return values[next++] ??= { current: value }; },
+      useEffect(effect, deps) {
+        const slot = next++;
+        const previous = values[slot];
+        if (previous && deps.every((value, index) => Object.is(value, previous.deps[index]))) return;
+        effects.push(() => {
+          previous?.cleanup();
+          values[slot] = { deps, cleanup: effect() };
+        });
+      },
+    },
+    'react/jsx-runtime': jsxRuntime,
+    'react-native': { Image: 'Image', ScrollView: 'ScrollView', Text: 'Text', View: 'View', Platform: { OS: 'android' } },
+    '../lib/receiptPdf': { receiptPdfRenderer: { available, render: (incoming, number, valid) => {
+      assert.equal(incoming, file);
+      const request = Promise.withResolvers();
+      requests.push({ ...request, number, valid });
+      return request.promise;
+    } } },
+    './ui': { Button: 'Button', IconButton: 'IconButton', ErrorNotice: 'ErrorNotice' },
+  });
+  return {
+    requests,
+    withdraw() { current = false; },
+    render() {
+      next = 0;
+      effects = [];
+      const nodes = renderedElements(PdfReceiptPreview({ file, label: 'Parking receipt', isCurrent }));
+      effects.forEach((effect) => effect());
+      return (type, label) => nodes.find((node) => node.type === type &&
+        (label === undefined || node.props.label === label))?.props;
+    },
+  };
+}
+
+test('the native reader shows one exact page and fits or zooms it in a narrow dialog', async () => {
+  const view = nativePdfView();
+  view.render()('View').onLayout({ nativeEvent: { layout: { width: 280 } } });
+  assert.equal(view.requests[0].number, 1);
+  assert.equal(view.render()('Image'), undefined);
+  view.requests[0].resolve({ ...sourcePicture, pageCount: 2 });
+  await flush();
+  let get = view.render();
+  assert.equal(get('IconButton', 'Previous page').disabled, true);
+  assert.deepEqual(get('Image').style, { width: 280, height: 560 });
+  assert.equal(get('Image').accessibilityLabel, 'Preview of Parking receipt, page 1 of 2');
+  assert.equal(get('Image').screenReaderFocusable, true);
+  get('Button', 'Zoom in').onPress();
+  get = view.render();
+  assert.deepEqual(get('Image').style, { width: 560, height: 1120 });
+  assert.equal(get('ScrollView').horizontal, true);
+  assert.equal(view.requests.length, 1);
+  get('Button', 'Fit width').onPress();
+  view.render()('IconButton', 'Next page').onPress();
+  get = view.render();
+  assert.equal(get('Image'), undefined);
+  assert.equal(get('IconButton', 'Next page').disabled, true);
+  assert.equal(view.requests[1].number, 2);
+
+  get('IconButton', 'Previous page').onPress();
+  view.render();
+  assert.equal(view.requests[1].valid(), false);
+  assert.equal(view.requests[2].number, 1);
+  view.requests[1].resolve({ uri: 'data:image/jpeg;base64,page2', width: 1, height: 1800, pageCount: 2 });
+  await flush();
+  assert.equal(view.render()('Image'), undefined);
+  view.requests[2].resolve({ ...sourcePicture, width: 1, height: 1800, pageCount: 2 });
+  await flush();
+  assert.deepEqual(view.render()('Image').style, { width: 1, height: 1800 });
+});
+
+test('native render failure and an unavailable renderer fall back without opening a receipt', async () => {
+  const unavailable = nativePdfView({ available: false });
+  assert.match(unavailable.render()('ErrorNotice').message, /share the original file/);
+  assert.deepEqual(unavailable.requests, []);
+  for (const retired of [false, true]) {
+    const view = nativePdfView();
+    view.render();
+    if (retired) view.withdraw();
+    view.requests[0].reject(new Error('Private document parser message'));
+    await flush();
+    const get = view.render();
+    assert.equal(get('Image'), undefined);
+    const error = get('ErrorNotice')?.message;
+    if (retired) assert.equal(error, undefined);
+    else {
+      assert.match(error, /share the original file/);
+      assert.doesNotMatch(error, /Private document parser/);
+    }
+  }
 });
 
 test('a preview URL prepared after a session ends is immediately released', async () => {
@@ -450,12 +745,11 @@ test('a missing saved preview never traps the user in an unfinished scan', async
       if (reason === 'removed') items.pop();
       if (reason === 'offline') view.disconnect();
       if (reason === 'access') view.changeAccess({ status: 'checking' });
+      view.render(target);
       const missing = view.render(target);
       assert.equal(missing('Image'), undefined);
-      assert.equal(missing.entryControl(), 'Cancel reading');
+      assert.equal(missing('Button', 'Cancel reading'), undefined);
       if (reason === 'removed') missing('Button', 'Back to receipts').onPress();
-      const after = view.render(target);
-      after('Button', 'Cancel reading').onPress();
       view.render(target)('LedgerActionDialog').onClose();
       assert.equal(view.closed, 1);
       result.resolve(teaScan);
@@ -485,38 +779,39 @@ test('a saved image returning after an outage requires a fresh scan', async () =
 });
 
 test('a receipt request from before suspension cannot open a preview or share after resume', async () => {
-  const receipt = { id: 'fixture', description: null, content_type: 'image/jpeg', state: 'available', size_bytes: 3,
+  const receipt = { id: 'fixture', description: null, content_type: 'application/pdf', state: 'available', size_bytes: 3,
     created_at: '2026-12-21' };
   for (const request of ['open', 'share']) {
     const download = Promise.withResolvers();
-    const view = gallery({ items: [receipt], download: () => download.promise });
-    view.connect();
-    view.render();
-    const pending = view.mutations[request === 'open' ? 1 : 2].mutationFn(receipt);
+    let reads = 0;
+    const view = gallery({ items: [receipt], prepare: async (pdfFile) => ({ pdfFile }), download: () => request === 'share' && reads++ === 0
+      ? Promise.resolve(new Blob(['receipt'])) : download.promise });
+    if (request === 'share') await openSavedPreview(view, undefined, receipt);
+    else view.connect();
+    view.render()('Button', request === 'open' ? 'Open' : 'Save or share PDF').onPress();
     view.changeAppState('background');
     view.suspend();
     view.changeAppState('active');
     view.render();
     download.resolve(new Blob(['receipt']));
-    await pending;
+    await flush();
     const resumed = view.render();
     assert.ok(resumed('Button', 'Open'));
-    assert.equal(resumed('Button', 'Open or share'), undefined);
-    assert.deepEqual(view.calls, [['download', receipt.id]]);
+    assert.equal(resumed('Button', 'Save or share PDF'), undefined);
+    assert.deepEqual(view.calls, Array.from({ length: request === 'share' ? 2 : 1 }, () => ['download', receipt.id]));
   }
 });
 
 test('a downloaded receipt cannot be shared after the account access revision changes', async () => {
-  const receipt = { id: 'fixture', content_type: 'image/jpeg' };
+  const receipt = { ...savedReceipt, id: 'fixture' };
   const download = Promise.withResolvers();
-  const view = gallery({ download: () => download.promise });
-  view.connect();
-  view.render();
-  const pending = view.mutations[2].mutationFn(receipt);
+  let reads = 0;
+  const view = gallery({ items: [receipt], download: () => reads++ === 0 ? Promise.resolve(new Blob(['receipt'])) : download.promise });
+  (await openSavedPreview(view, undefined, receipt))('Button', 'Save or share receipt').onPress();
   view.access.revision++;
   download.resolve(new Blob(['receipt']));
-  await pending;
-  assert.deepEqual(view.calls, [['download', receipt.id]]);
+  await flush();
+  assert.deepEqual(view.calls, [['download', receipt.id], ['download', receipt.id]]);
 });
 
 test('only the most recent open request can choose the receipt preview', async () => {
@@ -589,6 +884,48 @@ test('finishing a receipt scan during suspension keeps the picked file and allow
   resumed('Button', 'Read item prices on this device').onPress();
   await Promise.resolve();
   assert.equal(view.render(target)('ReceiptPasteReview').sourcePicture, sourcePicture);
+});
+
+test('an interrupted native receipt read releases the staged file for retry before the old read finishes', async () => {
+  for (const platform of ['android', 'ios']) {
+    for (const interruption of ['background', 'access check', 'navigation']) {
+      const first = Promise.withResolvers();
+      const second = Promise.withResolvers();
+      let reads = 0;
+      const target = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply: () => {} };
+      const view = gallery({ platform, initiallyAdding: true, read: () => (reads++ ? second.promise : first.promise) });
+      view.connect();
+      await view.render(target)('Button', 'Choose a photo').onPress();
+      view.render(target)('Button', 'Read item prices on this device').onPress();
+      assert.ok(view.render(target)('Button', 'Cancel reading'));
+
+      if (interruption === 'background') {
+        view.changeAppState('background');
+        view.suspend();
+        view.changeAppState('active');
+      } else if (interruption === 'access check') {
+        view.changeAccess({ status: 'checking' });
+        view.changeAccess({ status: 'ready' });
+      } else {
+        view.changeFocus(false);
+        view.render(target);
+        view.changeFocus(true);
+      }
+
+      const resumed = view.render(target);
+      assert.equal(resumed('Button', 'Cancel reading'), undefined, `${platform}: ${interruption}`);
+      assert.equal(resumed('Button', 'Save receipt').disabled, false);
+      resumed('Button', 'Read item prices on this device').onPress();
+      first.resolve({ ...teaScan, text: 'Retired scan 8.00' });
+      await first.promise;
+      assert.ok(view.render(target)('Button', 'Cancel reading'), 'the late result must not release the newer read');
+      assert.equal(view.render(target)('ReceiptPasteReview'), undefined);
+      second.resolve(teaScan);
+      await second.promise;
+      assert.equal(view.render(target)('ReceiptPasteReview').initialScannedText, teaScan.text);
+      assert.equal(reads, 2);
+    }
+  }
 });
 
 test('Android Back cannot lose a pending selection during resume, and cancel retires only that picker result', async () => {

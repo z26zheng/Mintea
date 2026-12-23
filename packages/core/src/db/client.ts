@@ -73,10 +73,12 @@ export async function invokeFunction<T>(
   name: string,
   body?: Record<string, unknown> | Blob | ArrayBuffer,
   headers?: Record<string, string>,
+  signal?: NonNullable<Parameters<MinteaClient['functions']['invoke']>[1]>['signal'],
 ): Promise<T> {
   const { data, error } = await client.functions.invoke<T>(name, {
     body: body ?? {},
     headers,
+    ...(signal ? { signal } : {}),
   });
 
   if (error) {

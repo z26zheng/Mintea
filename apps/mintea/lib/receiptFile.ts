@@ -152,7 +152,7 @@ export async function saveReceiptFile(filename: string, file: Blob, contentType:
 
 export async function prepareReceiptView(file: Blob, contentType: ReceiptContentType) {
   await checkedReceiptBytes(file, contentType);
-  if (contentType === 'application/pdf') return {};
+  if (contentType === 'application/pdf') return { pdfFile: file };
 
   const imageUri = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();

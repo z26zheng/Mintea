@@ -1,4 +1,4 @@
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 import type { DeviceLockControls } from './deviceLockState';
 
 export function DeviceLockProvider({ children }: PropsWithChildren) {
@@ -6,6 +6,10 @@ export function DeviceLockProvider({ children }: PropsWithChildren) {
 }
 
 export function DeviceLockScene({ children }: PropsWithChildren<{ sensitive?: boolean }>) {
+  return children;
+}
+
+export function ProtectOlderAndroid({ children }: PropsWithChildren<{ fallback?: (retry?: () => void) => ReactNode }>) {
   return children;
 }
 

@@ -35,7 +35,7 @@ function privateScreen(version) {
   const jsx = (type, props) => ({ type, props });
   const modules = {
     react: {
-      Activity: 'Activity', createContext: () => null, useContext: () => null, useEffect,
+      Activity: 'Activity', createContext: () => null, useContext: () => null, useEffect, useLayoutEffect: useEffect,
       useId: () => 'private-form',
       useRef: (current) => (states[slot++] ??= { current }),
       useState: (initial) => {
@@ -62,7 +62,7 @@ function privateScreen(version) {
   new Function('require', 'exports', outputText)((id) => modules[id] ?? {}, exports);
   return {
     protections, released,
-    render(sensitive = true) {
+    render(sensitive = true, dialog = false) {
       slot = 0;
       scheduled = [];
       const nodes = [];
@@ -73,7 +73,8 @@ function privateScreen(version) {
         nodes.push(element);
         visit(element.props.children);
       }
-      visit(exports.DeviceLockScene({ sensitive, children: jsx('PrivateForm', {}) }));
+      visit(dialog ? exports.ProtectOlderAndroid({ children: jsx('PrivateModal', {}), fallback: (retry) => jsx('PrivacyStatusModal', { retry }) })
+        : exports.DeviceLockScene({ sensitive, children: jsx('PrivateForm', {}) }));
       scheduled.forEach((commit) => commit());
       return (type) => nodes.find((node) => node.type === type)?.props;
     },
@@ -113,6 +114,31 @@ test('modern Android and ordinary older Android routes do not acquire private-fo
     assert.ok(screen.render(sensitive)('PrivateForm'));
     assert.equal(screen.protections.length, 0);
   }
+});
+
+test('an older Android receipt window waits for capture protection again after scene suspension', async () => {
+  const screen = privateScreen(32);
+  const render = () => screen.render(true, true);
+  assert.ok(render()('PrivacyStatusModal'));
+  assert.equal(render()('PrivateModal'), undefined);
+  screen.protections[0].resolve();
+  await Promise.resolve();
+  assert.ok(render()('PrivateModal'));
+  assert.equal(render()('PrivacyStatusModal'), undefined);
+
+  screen.unmount();
+  assert.deepEqual(screen.released, [screen.protections[0].key]);
+  assert.ok(render()('PrivacyStatusModal'));
+  assert.equal(render()('PrivateModal'), undefined);
+  screen.protections[1].resolve();
+  await Promise.resolve();
+  assert.ok(render()('PrivateModal'));
+  screen.unmount();
+  assert.deepEqual(screen.released, screen.protections.map(({ key }) => key));
+
+  const modern = privateScreen(33);
+  assert.ok(modern.render(true, true)('PrivateModal'));
+  assert.equal(modern.protections.length, 0);
 });
 
 function lockedScreen(platform, { readPreference = async () => true, supported = async () => true, authenticate, signOut }) {

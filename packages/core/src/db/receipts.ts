@@ -56,8 +56,8 @@ export async function setReceiptDescription(client: MinteaClient, receipt: Trans
   if (error) throw new Error(error.message);
 }
 
-export function downloadTransactionReceipt(client: MinteaClient, id: string) {
-  return invokeFunction<Blob>(client, 'transaction-receipt', { action: 'download', receiptId: id });
+export function downloadTransactionReceipt(client: MinteaClient, id: string, signal?: RequestSignal) {
+  return invokeFunction<Blob>(client, 'transaction-receipt', { action: 'download', receiptId: id }, undefined, signal);
 }
 
 export function deleteTransactionReceipt(client: MinteaClient, id: string) {

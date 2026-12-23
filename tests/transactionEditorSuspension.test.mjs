@@ -36,6 +36,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const editRemovals = [];
   const saves = [];
   const dismissed = [];
+  const focusedControls = [];
   const mutations = [];
   let pendingAction;
   const params = { focus };
@@ -104,6 +105,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     react: { useState, useEffect, useLayoutEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() {} }, Text: 'Text', View: 'View', ScrollView: 'ScrollView',
+      AccessibilityInfo: { sendAccessibilityEvent: (control) => focusedControls.push(control) },
       BackHandler: { addEventListener: () => ({ remove() {} }) } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
     'expo-router': { useRouter: () => ({ replace: (href) => replaced.push(href) }), useNavigation: () => navigation, usePathname: () => '/transaction/transaction',
@@ -241,10 +243,11 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)(
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'window', outputText)(
     (id) => modules[id] ?? components, exports,
     (callback) => { timers.add(callback); return callback; }, (callback) => timers.delete(callback),
-    () => 1, () => {},
+    (callback) => { callback(); return 1; }, () => {},
+    { history: { state: null }, location: { pathname: '/transaction/transaction' }, addEventListener() {}, removeEventListener() {} },
   );
   return {
     dispatched,
@@ -260,6 +263,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     editRemovals,
     saves,
     dismissed,
+    focusedControls,
     finishAction: () => pendingAction,
     setFocused(value) { focused = value; },
     setEditAccess(next) { Object.assign(editAccess, next); },
@@ -982,6 +986,22 @@ test('ordinary transactions retain the receipt button and Record and add receipt
   pending.render();
   pending.render();
   assert.equal(pending.render()('TransactionReceipt'), undefined);
+});
+
+test('closing the receipt dialog restores its launcher on web and native', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = transactionScreen({ platform });
+    screen.render();
+    const opener = screen.render()('Button', 'Receipts');
+    const control = {};
+    opener.ref.current = control;
+    opener.onPress();
+    const opened = screen.render();
+    assert.equal(opened('DialogFocusReturn').fallback, opener.ref);
+    opened('TransactionReceipt').onClose();
+    assert.equal(screen.render()('TransactionReceipt'), undefined);
+    assert.deepEqual(screen.focusedControls, platform === 'web' ? [] : [control]);
+  }
 });
 
 function reviewRemoval(screen) {

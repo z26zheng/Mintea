@@ -1,7 +1,7 @@
-import { Activity, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Activity, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, AppState, Image, Linking, Platform, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useNavigation } from 'expo-router';
+import { useIsFocused, useNavigation } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -11,6 +11,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
+import { ProtectOlderAndroid } from '../lib/deviceLock';
 import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
 import { ReceiptCameraPermissionError } from '../lib/receiptCameraAccess';
@@ -56,6 +57,10 @@ type DetailPanel =
   | { kind: 'remove'; receipt: TransactionReceiptRow }
   | ReceiptPreview;
 
+function isNativePdfPreview(panel: DetailPanel | null): panel is ReceiptPreview {
+  return Platform.OS !== 'web' && panel?.kind === 'preview' && panel.receipt.content_type === 'application/pdf';
+}
+
 function kb(size: number) {
   return Math.max(1, Math.round(size / 1024)) + ' KB';
 }
@@ -64,15 +69,17 @@ function receiptLabel(receipt: TransactionReceiptRow) {
   return receipt.description || receiptFileTypes[receipt.content_type].label;
 }
 
-function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRead }: {
+function Preview({ receipt, file, onBack, backDisabled, busy, sharing, scanning, onShare, onRead, pdfIsCurrent }: {
   receipt: TransactionReceiptRow;
   file: Blob;
   onBack: () => void;
+  backDisabled: boolean;
   busy: boolean;
   sharing: boolean;
   scanning: boolean;
   onShare: () => void;
   onRead?: ((loadImage: LoadScanImage) => void) | undefined;
+  pdfIsCurrent?: (() => boolean) | undefined;
 }) {
   const [view, setView] = useState<{
     imageUri?: string; pdfFile?: Blob; dispose?: () => void; loadScanImage?: LoadScanImage;
@@ -94,6 +101,9 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
   }, [file, receipt.content_type]);
   const loadScanImage = !error ? view?.loadScanImage : undefined;
   const showRead = Boolean(loadScanImage && onRead);
+  const web = Platform.OS === 'web';
+  const pdf = receipt.content_type === 'application/pdf';
+  const shareLabel = web ? 'Download' : `${Platform.OS === 'ios' ? 'Save or share' : 'Share'} ${pdf ? 'PDF' : 'receipt'}`;
   return (
     <View className="gap-3">
       <Text accessibilityRole="header" aria-level={3} className={title}>{receiptLabel(receipt)}</Text>
@@ -102,8 +112,8 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
           <Image {...previewAccessibility} accessibilityLabel={`Preview of ${receiptLabel(receipt)}`} source={{ uri: view.imageUri }}
             onError={() => setError('Could not display a preview of this receipt.')}
             resizeMode="contain" style={{ width: '100%', height: 240 }} />
-        ) : Platform.OS === 'web' && view.pdfFile ? (
-          <PdfReceiptPreview file={view.pdfFile} label={receiptLabel(receipt)} />
+        ) : view.pdfFile ? (
+          <PdfReceiptPreview file={view.pdfFile} label={receiptLabel(receipt)} isCurrent={pdfIsCurrent} />
         ) : <Text className={detail}>PDF document · {kb(receipt.size_bytes)}</Text>
       ) : <Text accessibilityLiveRegion="polite" className={detail}>Preparing preview…</Text>}
       {loadScanImage && onRead ? (
@@ -115,13 +125,18 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
           </ReceiptEntryControl>
         </View>
       ) : null}
+      {!web ? <Text className={detail}>
+        {pdf ? 'The system share sheet opens with the complete original PDF, including every page.' :
+          'The system share sheet opens with the original receipt image.'} Saved or shared copies stay outside Mintea.
+      </Text> : null}
       <View className="flex-row flex-wrap gap-2">
         <ReceiptEntryControl first={!showRead}>
-          <Button label={Platform.OS === 'web' ? 'Download' : 'Open or share'} variant="secondary" loading={sharing} disabled={busy} onPress={onShare} />
+          <Button label={shareLabel} accessibilityLabel={!web && pdf ? `${shareLabel}, all pages` : shareLabel}
+            variant="secondary" loading={sharing} disabled={busy} onPress={onShare} />
         </ReceiptEntryControl>
       </View>
-      {Platform.OS === 'web' ? <Text className={detail}>Downloaded copies stay on this device after you sign out.</Text> : null}
-      <Button label="Back to receipts" variant="ghost" disabled={busy} onPress={onBack} />
+      {web ? <Text className={detail}>Downloaded copies stay on this device after you sign out.</Text> : null}
+      <Button label="Back to receipts" variant="ghost" disabled={backDisabled} onPress={onBack} />
     </View>
   );
 }
@@ -133,6 +148,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 }) {
   const { client, sessionScope } = useAuth();
   const navigation = useNavigation();
+  const focused = useIsFocused();
   const { monitor, revision: accessRevision, status: accessStatus } = useAccountAccess() ?? {};
   const queryClient = useQueryClient();
   const { colors } = useTheme();
@@ -140,7 +156,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const heading = useRef<Text>(null);
   const wasConfirmingDiscard = useRef(false);
   const mounted = useRef(false);
-  const fileRequestRevision = useRef(0);
+  const fileRequest = useRef<AbortController | null>(null);
   const scanTicket = useRef(0);
   const targetKey = canAttach ? scanTarget?.key : undefined;
   const scanScope: ScanScope = { transactionId, sessionScope, targetKey, monitor, accessRevision };
@@ -172,9 +188,38 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const active = panel && items.find(({ id }) => id === panel.receipt.id);
   const availablePreview = panel?.kind === 'preview' && active?.state === 'available' && receipts.isSuccess && !offline &&
     (!monitor || accessStatus === 'ready') &&
+    (!isNativePdfPreview(panel) || (focused && AppState.currentState === 'active')) &&
+    panel.scope.sessionScope === sessionScope &&
     panel.scope.transactionId === transactionId && panel.scope.monitor === monitor && panel.scope.accessRevision === accessRevision &&
     active.content_type === panel.receipt.content_type && active.size_bytes === panel.receipt.size_bytes &&
     active.owner_user_id === panel.receipt.owner_user_id && active.household_id === panel.receipt.household_id ? panel : null;
+  const latestPreview = useRef(availablePreview);
+  latestPreview.current = availablePreview;
+  const pdfIsCurrent = useCallback(() => {
+    if (!availablePreview || latestPreview.current !== availablePreview || !mounted.current ||
+        !navigation.isFocused() || AppState.currentState !== 'active' || !readOnline()) return false;
+    const access = availablePreview.scope.monitor?.getSnapshot();
+    return !access || (access.status === 'ready' && access.revision === availablePreview.scope.accessRevision);
+  }, [availablePreview, navigation]);
+  const retirePdf = useCallback(() => {
+    if (isNativePdfPreview(latestPreview.current)) latestPreview.current = null;
+    if (Platform.OS !== 'web') setPanel((current) => isNativePdfPreview(current) ? null : current);
+  }, []);
+  const retireFileRequest = useCallback(() => {
+    fileRequest.current?.abort();
+    fileRequest.current = null;
+  }, []);
+
+  const retireScan = useCallback(() => {
+    scanTicket.current++;
+    setScanReview(null);
+    // The native read may still finish. Release its UI without canceling a picker.
+    if (localWork.current?.kind === 'scan') {
+      localWork.current = null;
+      setScanning(false);
+    }
+  }, []);
+
   const savedScanPreview = targetKey ? availablePreview : null;
   const latestSavedPreview = useRef(savedScanPreview);
   latestSavedPreview.current = savedScanPreview;
@@ -183,33 +228,44 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     mounted.current = true;
     const subscription = Platform.OS !== 'web' ? AppState.addEventListener('change', (state) => {
       if (state === 'active') return;
-      fileRequestRevision.current++;
-      scanTicket.current++;
-      setScanReview(null);
+      retireFileRequest();
+      retireScan();
+      retirePdf();
     }) : undefined;
     return () => {
       mounted.current = false;
-      fileRequestRevision.current++;
-      scanTicket.current++;
+      retireFileRequest();
+      retireScan();
+      retirePdf();
       subscription?.remove();
     };
-  }, []);
+  }, [retireFileRequest, retirePdf, retireScan]);
   useEffect(() => {
     return monitor?.subscribe(() => {
       const access = monitor.getSnapshot();
       if (access.status === 'ready' && access.revision === accessRevision) return;
-      scanTicket.current++;
-      setScanReview(null);
+      retireFileRequest();
+      retireScan();
+      retirePdf();
     });
-  }, [monitor, accessRevision]);
+  }, [monitor, accessRevision, retireFileRequest, retirePdf, retireScan]);
   useEffect(() => {
-    scanTicket.current++;
-  }, [transactionId, targetKey, monitor, accessRevision, accessStatus]);
+    if (isNativePdfPreview(panel) && !availablePreview) retirePdf();
+  }, [panel, availablePreview, retirePdf]);
+  useEffect(() => {
+    if (Platform.OS === 'web' || focused) return;
+    retireFileRequest();
+    retireScan();
+    retirePdf();
+  }, [focused, retireFileRequest, retirePdf, retireScan]);
+  useEffect(() => {
+    retireScan();
+  }, [transactionId, sessionScope, targetKey, monitor, accessRevision, accessStatus, retireScan]);
   useEffect(() => {
     // A disappearing preview must stay invalid even if a refetch brings
     // the same receipt back before the native reader finishes.
-    if (scanning && panel?.kind === 'preview' && !savedScanPreview) scanTicket.current++;
-  }, [panel, savedScanPreview, scanning]);
+    if (scanning && panel?.kind === 'preview' && !savedScanPreview) retireScan();
+  }, [panel, savedScanPreview, scanning, retireScan]);
   useEffect(() => {
     if (reviewIsCurrent) return;
     if (discard === 'review') setDiscard(null);
@@ -224,7 +280,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     // the document body or refocus on every description keystroke.
     const changedPanel = previousPanel.current !== panel?.kind;
     previousPanel.current = panel?.kind;
-    const shouldFocus = Boolean(discard) || wasConfirmingDiscard.current || (changedPanel && Platform.OS === 'web');
+    const shouldFocus = Boolean(discard) || wasConfirmingDiscard.current || changedPanel;
     wasConfirmingDiscard.current = Boolean(discard);
     if (!shouldFocus) return;
     const frame = requestAnimationFrame(() => {
@@ -242,13 +298,18 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   function startFileRequest() {
     // A second tap can arrive before disabled controls render. Only the
     // newest open or share action may disclose the downloaded file.
-    const requestRevision = ++fileRequestRevision.current;
-    return () => {
+    retireFileRequest();
+    const request = new AbortController();
+    fileRequest.current = request;
+    const isCurrent = () => {
       const access = monitor?.getSnapshot();
-      return mounted.current && requestRevision === fileRequestRevision.current && navigation.isFocused() &&
+      return mounted.current && fileRequest.current === request && !request.signal.aborted && navigation.isFocused() &&
+        latestScanScope.current.sessionScope === sessionScope && latestScanScope.current.transactionId === transactionId &&
+        readOnline() &&
         (Platform.OS === 'web' || AppState.currentState === 'active') &&
         (!access || (access.status === 'ready' && access.revision === accessRevision));
     };
+    return { signal: request.signal, isCurrent };
   }
   const upload = useMutation({
     gcTime: 0,
@@ -263,25 +324,39 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     networkMode: 'always',
     meta: { shareChanges: false },
     mutationFn: async (receipt: TransactionReceiptRow) => {
-      const isCurrent = startFileRequest();
+      const { isCurrent, signal } = startFileRequest();
       if (!isCurrent()) return;
-      const file = await downloadTransactionReceipt(client, receipt.id);
-      if (isCurrent()) setPanel({ kind: 'preview', receipt, file, scope: scanScope });
+      try {
+        const file = await downloadTransactionReceipt(client, receipt.id, signal);
+        if (isCurrent()) setPanel({ kind: 'preview', receipt, file, scope: scanScope });
+      } catch (caught) {
+        if (!isCurrent()) return;
+        refresh();
+        throw caught;
+      }
     },
-    onError: refresh,
   });
   const share = useMutation({
     gcTime: 0,
     networkMode: 'always',
     meta: { shareChanges: false },
-    mutationFn: async (receipt: TransactionReceiptRow) => {
+    mutationFn: async (preview: ReceiptPreview) => {
       // Recheck access before releasing another copy to the device.
-      const isCurrent = startFileRequest();
+      if (latestPreview.current !== preview) return;
+      const { receipt } = preview;
+      const { isCurrent: isRequestCurrent, signal } = startFileRequest();
+      const isCurrent = () => isRequestCurrent() &&
+        latestPreview.current === preview;
       if (!isCurrent()) return;
-      const file = await downloadTransactionReceipt(client, receipt.id);
-      if (isCurrent()) await saveReceiptFile(receiptFileName(receipt), file, receipt.content_type, isCurrent);
+      try {
+        const file = await downloadTransactionReceipt(client, receipt.id, signal);
+        if (isCurrent()) await saveReceiptFile(receiptFileName(receipt), file, receipt.content_type, isCurrent);
+      } catch (caught) {
+        if (!isCurrent()) return;
+        refresh();
+        throw caught;
+      }
     },
-    onError: refresh,
   });
   const remove = useMutation({
     networkMode: 'always',
@@ -297,7 +372,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     onSettled: refresh,
   });
 
-  const busy = choosing || scanning || upload.isPending || open.isPending || share.isPending || remove.isPending || rename.isPending;
+  const dismissalBlocked = choosing || scanning || upload.isPending || remove.isPending || rename.isPending;
+  const busy = dismissalBlocked || open.isPending || share.isPending;
   const error = fileError ?? upload.error?.message ?? open.error?.message ?? share.error?.message ?? remove.error?.message ?? rename.error?.message;
   const progress = scanning ? 'Reading item prices on this device…' : choosing ? 'Preparing your selection…' : upload.isPending ? 'Uploading receipt…' :
     open.isPending ? 'Opening receipt…' : share.isPending ? 'Preparing receipt to share…' :
@@ -349,7 +425,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 
   async function openCameraSettings() {
     if (Platform.OS === 'web' || !canCaptureReceipt || !cameraBlock || !cameraScopeMatches(cameraBlock) || busy || localWork.current) return;
-    const isCurrent = startFileRequest();
+    const { isCurrent } = startFileRequest();
     if (!isCurrent()) return;
     try {
       await Linking.openSettings();
@@ -364,25 +440,17 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     const latest = latestScanScope.current;
     const access = scan.monitor?.getSnapshot();
     return mounted.current && navigation.isFocused() && AppState.currentState === 'active' && scan.ticket === scanTicket.current &&
+      scan.sessionScope === latest.sessionScope &&
       scan.transactionId === latest.transactionId && scan.targetKey === latest.targetKey && scan.monitor === latest.monitor &&
       (!scan.preview || (scan.preview === latestSavedPreview.current && readOnline())) &&
       (!access || (access.status === 'ready' && access.revision === scan.accessRevision && access.revision === latest.accessRevision));
   }
 
-  function discardScanReview() {
-    scanTicket.current++;
-    setScanReview(null);
-  }
-
   function cancelLocalWork() {
-    if (!localWork.current) return;
-    const { kind } = localWork.current;
-    localWork.current = null;
-    if (kind === 'choose') {
+    if (localWork.current?.kind === 'scan') retireScan();
+    else if (localWork.current?.kind === 'choose') {
+      localWork.current = null;
       setChoosing(false);
-    } else {
-      discardScanReview();
-      setScanning(false);
     }
   }
 
@@ -405,8 +473,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
         setFileError(caught instanceof Error ? caught.message : 'Could not read item prices.');
       }
     } finally {
-      // An Activity can hide this scene, run effect cleanup, and still
-      // preserve its state. Always release the busy flag for a later retry.
+      // A retired native read must not release a newer read or picker.
       if (localWork.current === work) {
         localWork.current = null;
         setScanning(false);
@@ -418,13 +485,17 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 
   function closeReceipt() {
     mounted.current = false;
-    fileRequestRevision.current++;
-    discardScanReview();
+    latestPreview.current = null;
+    retireFileRequest();
+    open.reset();
+    share.reset();
+    retireScan();
+    setPanel(null);
     onClose();
   }
 
   function requestClose() {
-    if (busy || localWork.current) return;
+    if (dismissalBlocked || localWork.current) return;
     if (discard) setDiscard(null);
     else if (reviewTarget) setDiscard('review');
     else if (adding && picked) setDiscard('close');
@@ -434,7 +505,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   function confirmDiscard() {
     setDiscard(null);
     if (discard === 'review') {
-      discardScanReview();
+      retireScan();
       return;
     }
     clearActionErrors();
@@ -475,7 +546,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       )}
       disabled={busy} onCancel={() => setDiscard('review')} onApply={(items) => {
         if (!scanIsCurrent(scanReview)) return;
-        discardScanReview();
+        retireScan();
         reviewTarget.onApply(items);
       }} />
   ) : (
@@ -495,15 +566,25 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
           </>
         ) : panel?.kind === 'preview' ? (
           availablePreview ? (
-            <Preview receipt={panel.receipt} file={panel.file} busy={busy} sharing={share.isPending} scanning={scanning}
+            <Preview key={panel.receipt.id} receipt={panel.receipt} file={panel.file} busy={busy} backDisabled={dismissalBlocked}
+              sharing={share.isPending} scanning={scanning}
+              pdfIsCurrent={isNativePdfPreview(panel) ? pdfIsCurrent : undefined}
               onRead={receiptTextReader.available && savedScanPreview ? (loadImage) => { void readImage(loadImage, savedScanPreview); } : undefined}
               onBack={() => {
-                if (busy || localWork.current) return;
+                if (dismissalBlocked || localWork.current) return;
+                retireFileRequest();
+                latestPreview.current = null;
                 latestSavedPreview.current = null;
+                retirePdf();
                 clearActionErrors();
                 setPanel(null);
               }}
-              onShare={() => { clearActionErrors(); share.mutate(panel.receipt); }} />
+              onShare={() => {
+                if (latestPreview.current !== panel) return;
+                if (isNativePdfPreview(panel) && !pdfIsCurrent()) return;
+                clearActionErrors();
+                share.mutate(panel);
+              }} />
           ) : (
             <><ErrorNotice message="This receipt is no longer available to open." />
               <Button label="Back to receipts" variant="ghost" onPress={() => setPanel(null)} /></>
@@ -615,8 +696,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     </ReceiptDialogContent>
   );
 
-  return (
-    <LedgerActionDialog form title={dialogTitle} titleRef={heading} onClose={requestClose} dismissOnBackdrop={!adding && !discard}>
+  const dialog = (
+    <LedgerActionDialog key="private-receipts" form title={dialogTitle} titleRef={heading} onClose={requestClose} dismissOnBackdrop={!adding && !discard}>
       {discard ? (
         <ReceiptDialogContent>
           <Text className={detail}>{discard === 'review'
@@ -631,5 +712,20 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       ) : null}
       <Activity mode={discard ? 'hidden' : 'visible'}>{content}</Activity>
     </LedgerActionDialog>
+  );
+
+  // Android's Modal inherits FLAG_SECURE when its window is created. Keep the
+  // status dialog separate so it cannot be reused to present the private body.
+  return (
+    <ProtectOlderAndroid fallback={(retry) => (
+      <LedgerActionDialog key="protect-receipts" form title="Receipts" onClose={requestClose}>
+        <ReceiptDialogContent>
+          {retry ? <ErrorNotice message="Could not protect receipts on this device." onRetry={retry} /> :
+            <Text accessibilityLiveRegion="polite" className={detail}>Protecting receipts…</Text>}
+        </ReceiptDialogContent>
+      </LedgerActionDialog>
+    )}>
+      {dialog}
+    </ProtectOlderAndroid>
   );
 }
