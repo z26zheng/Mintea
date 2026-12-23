@@ -93,6 +93,7 @@ type AuthState = {
   isSigningOut: boolean;
   verificationExit: VerificationExit['phase'] | null;
   resumeVerification: () => void;
+  dismissExitWarning: () => void;
   signInRestore: SignInRestore | null;
   isRecoveringPassword: boolean;
   mfaStatus: MfaStatus;
@@ -133,6 +134,7 @@ const APP_SCHEME = Constants.expoConfig?.scheme;
 const INTENT_KEY = 'mintea.auth-intent';
 const TASK_KEY = 'mintea.auth-task';
 const WEB_OAUTH_KEY = `${authSessionKey}-web-oauth`;
+const WEB_EXIT_KEY = `${authSessionKey}-interrupted-exit`;
 // The shared marker contains only a nonce. A null credential alone cannot
 // distinguish an untouched browser from a completed sign-in/sign-out cycle.
 const WEB_EXCHANGE_KEY = webExchangeKey(authSessionKey);
@@ -229,6 +231,27 @@ function writeTaskStorage(value: string | null) {
     if (value === null) window.sessionStorage.removeItem(TASK_KEY);
     else window.sessionStorage.setItem(TASK_KEY, value);
   } catch { /* Browsers can deny storage. */ }
+}
+
+// A reload interrupts the storage operation. Keep the warning in this tab
+// only, scoped by the opaque login ID. The marker never grants access.
+function rememberWebExit(session: Session | null) {
+  if (Platform.OS !== 'web') return;
+  try {
+    const id = session && localSessionId(session);
+    if (id) window.sessionStorage.setItem(WEB_EXIT_KEY, id);
+    else window.sessionStorage.removeItem(WEB_EXIT_KEY);
+  } catch { /* The in-memory exit remains available if tab storage is denied. */ }
+}
+
+function restoreWebExit(session: Session | null, scope: object): VerificationExit | null {
+  if (Platform.OS !== 'web') return null;
+  try {
+    const id = window.sessionStorage.getItem(WEB_EXIT_KEY);
+    if (id && session && localSessionId(session) === id) return { scope, phase: 'failed' };
+    if (id) window.sessionStorage.removeItem(WEB_EXIT_KEY);
+  } catch { /* The normal assurance check still runs. */ }
+  return null;
 }
 
 type WebOAuthAttempt = { id: string; verifier: string; expiresAt: number; invite: string | null; reviewFamily?: true; switching?: true };
@@ -569,6 +592,15 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   // The assurance response can win the race against a blocked credential
   // removal. Never open the household after the reader canceled that check.
   const pausedExit = verificationExit?.scope === dataScope ? verificationExit : null;
+  const priorPause = useRef<VerificationExit | null>(null);
+  useEffect(() => {
+    // Clear only after accepting this exact resume, never on unmount or
+    // from a stale button belonging to an earlier attempt.
+    if (!pausedExit && priorPause.current?.phase === 'failed' && priorPause.current.scope === dataScope) {
+      rememberWebExit(null);
+    }
+    priorPause.current = pausedExit;
+  }, [dataScope, pausedExit]);
   const { mfaStatus, retainingSession, queryViewer } = sessionAccess(session, pausedExit ? null : assurance, isRecoveringPassword);
   const emailChangeRedirect = Platform.OS === 'web' && typeof window === 'undefined' ? null : signInEmailChangeRedirect({
     authUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? '',
@@ -892,7 +924,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
       if (initialized) {
         setDataScope(scope);
-        if (previous.scope !== scope) setVerificationExit(null);
+        if (previous.scope !== scope) setVerificationExit(restoreWebExit(next, scope));
         setAssurance((prior) => previous.scope === scope ? transitionAssurance(prior, event, next) : null);
         setCredential((previous) => transitionCredential(previous, event, next));
         // Recovery can arrive for the same credential, so revalidate even if
@@ -1265,6 +1297,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
       initialized = true;
       setDataScope(boundary.snapshot().scope);
+      setVerificationExit(restoreWebExit(current, boundary.snapshot().scope));
       setCredential((previous) => transitionCredential(previous, 'INITIAL_SESSION', current));
       setIsLoading(false);
     };
@@ -1348,6 +1381,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (cover) setClosing(cover);
     const cancelCheck: VerificationExit | null = initial.session && mfaStatus === 'checking' && !retainingSession
       ? { scope: dataScope, phase: 'pending' } : null;
+    if (initial.session && (cancelCheck || (cover && (retainingSession || mfaStatus === 'ready')))) {
+      rememberWebExit(initial.session);
+    }
     if (cancelCheck) {
       setAssurance(null);
       setVerificationExit(cancelCheck);
@@ -1541,6 +1577,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     resumeVerification: () => {
       if (pausedExit?.phase !== 'failed' || boundary.snapshot().scope !== dataScope) return;
       setVerificationExit((current) => current === pausedExit ? null : current);
+    },
+    dismissExitWarning: () => {
+      if (!pausedExit && !closing && boundary.snapshot().scope === dataScope) rememberWebExit(null);
     },
     credentialScope,
     isLoading: isLoading || pendingNativeLinks !== null,

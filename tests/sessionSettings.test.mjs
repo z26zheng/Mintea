@@ -131,7 +131,7 @@ function setup(platform = 'web') {
       events.push(email);
       await screen.resetWait;
       if (screen.failReset) throw new Error('Private provider response');
-    }, signOut: async () => {
+    }, dismissExitWarning: () => { events.push('dismiss'); }, signOut: async () => {
       events.push('exit');
       await screen.signOutWait;
       if (screen.offline) throw new Error('private details');
@@ -791,6 +791,26 @@ test('Profile and Access share the same single-submit exit with safe retry and t
       assert.equal(ui.authTask.signInStatus(), status);
     }
   }
+});
+
+test('canceling a failed profile exit dismisses its reload warning only after the failure', async () => {
+  const ui = setup();
+  ui.render();
+  ui.press('Switch account');
+  ui.render();
+  ui.press('Cancel');
+  assert.deepEqual(ui.events, []);
+  ui.render();
+  ui.press('Sign out');
+  ui.render();
+  ui.screen.offline = true;
+  ui.press('Sign out');
+  await ui.settled();
+  assert.match(ui.render(), /Sign-out hasn’t been confirmed/);
+  assert.deepEqual(ui.events, ['exit']);
+  ui.press('Cancel');
+  assert.deepEqual(ui.events, ['exit', 'dismiss']);
+  assert.doesNotMatch(ui.render(), /Sign-out hasn’t been confirmed/);
 });
 
 test('showing the original decision after a failed exit does not take focus back from Retry', async () => {

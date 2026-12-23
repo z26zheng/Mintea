@@ -494,6 +494,87 @@ test('a blocked sign-out and its late failure cannot pause a replacement session
   assert.equal(view.render().verificationExit, null);
 });
 
+test('a reload during a blocked exit keeps this tab private without pausing another login', async () => {
+  for (const initial of [true, false]) {
+    const original = knownSession('first', 1, randomUUID());
+    const storage = Promise.withResolvers();
+    let locked = false;
+    const assurance = Promise.withResolvers();
+    const view = authProvider('/sign-in', original, null, {
+      readAssurance: () => assurance.promise,
+      beforeStorageWrite() { if (locked) return storage.promise; },
+    });
+    view.render();
+    await tick();
+    view.render();
+    if (!initial) {
+      assurance.resolve(noSecondFactor);
+      await tick();
+      assert.equal(view.render().queryViewer, 'first');
+    }
+    locked = true;
+    const current = view.render();
+    const exit = assert.rejects(current.signOut(), /sign-in storage/);
+    const key = view.key + '-interrupted-exit';
+    assert.equal(view.items.has(key), false);
+    assert.equal(view.tabItems.get(key), boundaries.localSessionId(original));
+    assert.doesNotMatch(view.tabItems.get(key), /first|@|header|signature/);
+    const during = new Map(view.tabItems);
+    storage.reject(new Error('busy'));
+    await exit;
+    assert.equal(view.tabItems.get(key), during.get(key));
+    const newer = knownSession('first', 2, boundaries.localSessionId(original));
+    let checks = 0;
+    const reloaded = authProvider('/dashboard', newer, null, {
+      tabStored: during, readAssurance: async () => { checks++; return noSecondFactor; },
+    });
+    reloaded.render();
+    await tick();
+    const warning = reloaded.render();
+    assert.equal(warning.verificationExit, 'failed');
+    assert.equal(warning.queryViewer, null);
+    assert.equal(checks, 0);
+    warning.dismissExitWarning();
+    assert.ok(reloaded.tabItems.has(key));
+    warning.resumeVerification();
+    assert.equal(reloaded.render().queryViewer, null);
+    assert.equal(reloaded.tabItems.has(key), false);
+    await tick();
+    assert.equal(checks, 1);
+    assert.equal(reloaded.render().queryViewer, 'first');
+
+    const replacement = authProvider('/dashboard', knownSession('first', 3, randomUUID()), null, { tabStored: during });
+    replacement.render();
+    await tick();
+    assert.equal(replacement.render().verificationExit, null);
+    assert.equal(replacement.tabItems.has(key), false);
+    await tick();
+    assert.equal(replacement.render().queryViewer, 'first');
+    if (!initial) {
+      view.render().dismissExitWarning();
+      assert.equal(view.tabItems.has(key), false);
+    }
+  }
+});
+
+test('denied tab storage still keeps the interrupted verification private in memory and permits retry', async () => {
+  let locked = false;
+  const view = authProvider('/sign-in', knownSession('reader'), null, {
+    beforeStorageWrite() { if (locked) throw new Error('busy'); },
+  });
+  Object.defineProperty(view.browser, 'sessionStorage', { get() { throw new Error('Blocked'); } });
+  view.render();
+  await tick();
+  locked = true;
+  await assert.rejects(view.render().signOut(), /sign-in storage/);
+  const failed = view.render();
+  assert.equal(failed.queryViewer, null);
+  assert.equal(failed.verificationExit, 'failed');
+  locked = false;
+  await failed.signOut();
+  assert.equal(view.render().session, null);
+});
+
 test('an initial SDK notification cannot replace the authoritative session read', async () => {
   for (const platform of ['web', 'ios', 'android']) {
     const current = knownSession('current');

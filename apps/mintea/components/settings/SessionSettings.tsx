@@ -30,7 +30,7 @@ const minimumTarget = 'ios:min-h-[44px] android:min-h-[48px]';
 // Profile and Access use the same two-step flow. Opening a shortcut, a search
 // result or a deep link can focus the controls but never ends a session.
 export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, onStart, revealSession, invitationSwitch, profileLayout }: SessionProps) {
-  const { session, signOut, authTask } = useAuth();
+  const { session, signOut, authTask, dismissExitWarning } = useAuth();
   const { colors } = useTheme();
   const android = Platform.OS === 'android';
   const focused = useIsFocused();
@@ -69,6 +69,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
 
   function cancel() {
     if (submitting.current) return;
+    if (leave.isError && Platform.OS === 'web') dismissExitWarning();
     retryFocus.cancel();
     leave.reset();
     setAction(null);

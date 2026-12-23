@@ -204,7 +204,7 @@ type RecoveryScope = { monitor: Monitor; scope: object };
 const exitActions = ['switch-account', 'signed-out'] as const;
 
 function AccessRecovery({ access }: { access: AccessContext }) {
-  const { signOut, authTask, sessionScope } = useAuth();
+  const { signOut, authTask, sessionScope, dismissExitWarning } = useAuth();
   const router = useRouter();
   const ownedReview = useRef<AccountRecoveryExit | null>(null);
   const live = useRef<RecoveryScope | null>(null);
@@ -222,8 +222,9 @@ function AccessRecovery({ access }: { access: AccessContext }) {
   const pending = decision?.phase === 'pending';
 
   const cancel = useCallback(() => {
+    if (decision?.phase === 'failed' && monitor.getSnapshot().recoveryExit === decision && web) dismissExitWarning();
     if (decision) monitor.cancelRecoveryExit(decision);
-  }, [decision, monitor]);
+  }, [decision, dismissExitWarning, monitor, web]);
 
   useLayoutEffect(() => {
     live.current = { monitor, scope: sessionScope };
