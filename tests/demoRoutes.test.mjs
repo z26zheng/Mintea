@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
 
-import { createAccountFormReceipt, createTransferAccountSetup } from '../apps/mintea/lib/accountAccess.ts';
+import { createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as transactionEditorExit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
@@ -1043,11 +1043,15 @@ test('account-access recovery offers public help and requires a separate confirm
     let sessionScope = {};
     const authTask = authFlow.createAuthTask();
     authTask.setUser('reader');
-    const access = { managed: true, revision: 0, status: 'unavailable', cache: { clear: () => events.push('clear') },
-      monitor: { getSnapshot: () => access, verify: (options) => {
-        events.push(['verify', options]);
-        access.status = 'retrying';
-      } } };
+    let accessRead = Promise.withResolvers();
+    const cache = { clear: () => events.push('clear') };
+    const inspector = createAccountAccessMonitor({ initialCache: cache, read: () => accessRead.promise, replaceCache: () => cache });
+    const initialCheck = inspector.activate();
+    accessRead.reject(new Error('Offline'));
+    await initialCheck;
+    accessRead = Promise.withResolvers();
+    const monitor = { ...inspector, verify(options) { events.push(['verify', options]); return inspector.verify(options); } };
+    const readContext = () => ({ ...monitor.getSnapshot(), monitor, managed: true });
     const native = { Platform: { OS: platform } };
     const inlineFocus = loadRoute('lib/useInlineFocus.ts', { 'react-native': native });
     function target(label) { return { focus: () => events.push(['focus', label]), label }; }
@@ -1060,7 +1064,7 @@ test('account-access recovery offers public help and requires a separate confirm
     const { AccountAccessScene } = loadRoute('lib/accountAccessBoundary.tsx', {
       react: {
         Activity: pass, createContext: () => ({ Provider: pass }), useCallback: (callback) => callback,
-        useContext: () => access, useMemo: (make) => make(),
+        useContext: readContext, useMemo: (make) => make(),
         useEffect, useLayoutEffect: useEffect,
         useRef: (initial) => state[cursor++] ??= { current: initial },
         useState: (initial) => {
@@ -1100,12 +1104,14 @@ test('account-access recovery offers public help and requires a separate confirm
       },
     });
     let mounted;
+    let privateContent;
     effects.length = 0;
     function render() {
       cursor = 0;
       controls.clear();
       escape = undefined;
       const scene = AccountAccessScene({ children: 'private data', keepTabs: platform === 'web' });
+      privateContent = scene.props.children[0].props.children.props;
       const recovery = scene.props.children[1]?.props.children;
       if (mounted !== recovery?.type) {
         for (const hook of state) hook?.cleanup?.();
@@ -1136,9 +1142,11 @@ test('account-access recovery offers public help and requires a separate confirm
     assert.match(reviewed, /Other devices stay signed in.*You can sign out offline.*Cancel/);
     assert.match(reviewed, platform === 'web' ? /All Mintea tabs in this browser will sign out/ : /You’ll sign out on this device/);
     if (status === 'switch-account') assert.match(reviewed, /Connect to the internet to sign in with another account/);
-    access.status = 'unavailable';
+    accessRead.reject(new Error('Still offline'));
+    await inspector.verify();
     assert.match(render(), /Other devices stay signed in.*Cancel/);
-    access.status = 'retrying';
+    accessRead = Promise.withResolvers();
+    const retry = inspector.verify({ block: true });
     assert.match(render(), /Other devices stay signed in.*Cancel/);
     assert.deepEqual([...controls.keys()], ['Cancel', confirmation]);
     assert.deepEqual(events.at(-1), ['focus', platform === 'web' ? 'Cancel' : prompt]);
@@ -1166,14 +1174,20 @@ test('account-access recovery offers public help and requires a separate confirm
     controls.get(opener).onPress();
     render();
     const expiredConfirm = controls.get(confirmation).onPress;
-    access.status = 'ready';
+    accessRead.resolve('same scope');
+    await retry;
     expiredConfirm();
     assert.equal(render(), '');
-    access.status = 'unavailable';
+    accessRead = Promise.withResolvers();
+    const failure = inspector.verify();
+    accessRead.reject(new Error('Offline again'));
+    await failure;
     assert.match(render(), /Try again.*Switch account.*Sign out/);
     expiredConfirm();
     assert.ok(events.every(([kind]) => kind !== 'end'));
 
+    accessRead = Promise.withResolvers();
+    const lastRetry = inspector.verify({ block: true });
     controls.get(opener).onPress();
     render();
     const confirm = controls.get(confirmation).onPress;
@@ -1185,6 +1199,14 @@ test('account-access recovery offers public help and requires a separate confirm
     cancel();
     assert.doesNotMatch(render(), /Try again|Check account deletion status/);
     assert.equal(events.filter(([kind]) => kind === 'end').length, 1);
+    // Access can be restored while the credential store is still committing
+    // the exit. Neither the current scene nor a second financial scene may open.
+    accessRead.resolve('same scope');
+    await lastRetry;
+    assert.match(render(), /Other devices stay signed in.*Cancel/);
+    assert.equal(platform === 'web' ? privateContent.value.blocked : privateContent.mode === 'hidden', true);
+    const other = AccountAccessScene({ children: 'another private scene', keepTabs: false });
+    assert.equal(other.props.children[0].props.children.props.mode, 'hidden');
     request.reject(new Error('private sign-out failure'));
     await new Promise((resolve) => setImmediate(resolve));
     const failed = render();
@@ -1196,6 +1218,11 @@ test('account-access recovery offers public help and requires a separate confirm
     request.resolve();
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(events.slice(-3), [['end', status], 'clear', { pathname: '/(auth)/sign-in', params: { status } }]);
+    sessionScope = {};
+    authTask.setUser('next reader');
+    assert.equal(render(), '');
+    confirm();
+    assert.equal(events.filter((event) => Array.isArray(event) && event[0] === 'end').length, 2);
   }
 });
 

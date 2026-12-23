@@ -1,5 +1,6 @@
 import type { CategoryRow, ManualCaptureKind, MinteaClient } from '@mintea/core';
 import type { QueryClient } from '@tanstack/react-query';
+import type { SignInStatus } from './authFlow';
 import type { CsvAccountSetup } from './csvImportChecklist';
 
 type MemberAccess = { household_id: string; user_id: string; role: string };
@@ -189,10 +190,13 @@ export function keepPersonalPlans(prior: QueryClient, next: QueryClient, viewer:
   return next;
 }
 
+export type AccountRecoveryExit = { scope: object; action: SignInStatus; phase: 'pending' | 'failed' };
+
 type AccessState<Cache> = {
   cache: Cache;
   revision: number;
   status: 'checking' | 'ready' | 'unavailable' | 'retrying';
+  recoveryExit: AccountRecoveryExit | null;
 };
 
 type CheckOptions = { block?: boolean; maxAgeMs?: number; blockAfterMs?: number };
@@ -204,7 +208,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
   now?: () => number;
   timeoutMs?: number;
 }) {
-  let state: AccessState<Cache> = { cache: initialCache, revision: 0, status: 'checking' };
+  let state: AccessState<Cache> = { cache: initialCache, revision: 0, status: 'checking', recoveryExit: null };
   let lastFingerprint: string | undefined;
   let previousFingerprint: string | undefined;
   let lastCheckedAt = 0;
@@ -213,7 +217,8 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
   const listeners = new Set<() => void>();
 
   function publish(next: AccessState<Cache>) {
-    if (next.cache === state.cache && next.status === state.status && next.revision === state.revision) return;
+    if (next.cache === state.cache && next.status === state.status && next.revision === state.revision &&
+        next.recoveryExit === state.recoveryExit) return;
     state = next;
     for (const listener of listeners) listener();
   }
@@ -255,6 +260,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       // scene back into checking with no request left to wake it.
       pending = undefined;
       publish({
+        ...state,
         cache,
         revision: changed ? state.revision + 1 : state.revision,
         status: 'ready',
@@ -271,6 +277,20 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
 
   return {
     getSnapshot: () => state,
+    beginRecoveryExit(scope: object, action: SignInStatus, retry?: AccountRecoveryExit) {
+      const current = state.recoveryExit;
+      if (retry ? current !== retry || retry.phase !== 'failed' || retry.scope !== scope || retry.action !== action
+        : current?.scope === scope || (state.status !== 'unavailable' && state.status !== 'retrying')) return null;
+      const request = { scope, action, phase: 'pending' } as const;
+      publish({ ...state, recoveryExit: request });
+      return request;
+    },
+    failRecoveryExit(request: AccountRecoveryExit) {
+      if (state.recoveryExit === request) publish({ ...state, recoveryExit: { ...request, phase: 'failed' } });
+    },
+    cancelRecoveryExit(failed: AccountRecoveryExit) {
+      if (state.recoveryExit === failed && failed.phase === 'failed') publish({ ...state, recoveryExit: null });
+    },
     verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
     verifiedAccountAdded({ revision, accountId, viewer, householdId }: AccountRecordingReceipt) {
       return state.revision === revision + 1 && Boolean(accountId && previousFingerprint && lastFingerprint &&

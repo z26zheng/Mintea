@@ -10,7 +10,7 @@ import type { SignInStatus } from './authFlow';
 import { linkTabRefresh } from './tabRefresh';
 import {
   createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup, keepPersonalPlans, readAccountAccess,
-  type AccountRecordingReceipt,
+  type AccountRecordingReceipt, type AccountRecoveryExit,
 } from './accountAccess';
 import { RouteFocusProvider } from './routeModal';
 import { inlineEscape } from './useInlineFocus';
@@ -118,7 +118,8 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
   return (
     <AccountAccessContext.Provider value={access}>
       <QueryClientProvider client={state.cache}>
-        <RouteFocusProvider scope={monitor} sessionScope={sessionScope} revision={state.revision} ready={managed && state.status === 'ready'}>
+        <RouteFocusProvider scope={monitor} sessionScope={sessionScope} revision={state.revision}
+          ready={managed && state.status === 'ready' && state.recoveryExit?.scope !== sessionScope}>
           {children}
         </RouteFocusProvider>
       </QueryClientProvider>
@@ -195,7 +196,7 @@ export function useAccountOutcome() {
 // Recovery must remain reachable even when a revoked session can no longer
 // read household membership. Keep private data out of this fallback.
 type RecoveryScope = { monitor: Monitor; scope: object };
-type ExitDecision = RecoveryScope & { action: SignInStatus; phase: 'confirm' | 'pending' | 'failed' };
+type ExitReview = RecoveryScope & { action: SignInStatus; phase: 'confirm' };
 
 const exitActions = ['switch-account', 'signed-out'] as const;
 
@@ -206,8 +207,8 @@ function isAccessRecovery(status: AccessContext['status']) {
 function AccessRecovery({ access }: { access: AccessContext }) {
   const { signOut, authTask, sessionScope } = useAuth();
   const router = useRouter();
-  const [chosen, setDecision] = useState<ExitDecision | null>(null);
-  const current = useRef<ExitDecision | null>(null);
+  const [chosen, setDecision] = useState<ExitReview | null>(null);
+  const current = useRef<ExitReview | null>(null);
   const live = useRef<RecoveryScope | null>(null);
   const { monitor, revision } = access;
   const web = Platform.OS === 'web';
@@ -216,18 +217,21 @@ function AccessRecovery({ access }: { access: AccessContext }) {
   const switchButton = useRef<View>(null);
   const signOutButton = useRef<View>(null);
   const previous = useRef<SignInStatus | null | undefined>(undefined);
-  const decision = chosen && chosen.scope === sessionScope && chosen.monitor === monitor ? chosen : null;
+  const activeExit = access.recoveryExit?.scope === sessionScope ? access.recoveryExit : null;
+  const review = chosen && chosen.scope === sessionScope && chosen.monitor === monitor ? chosen : null;
+  const decision = activeExit ?? review;
   const action = decision?.action ?? null;
   const switching = action === 'switch-account';
   const pending = decision?.phase === 'pending';
 
-  const show = useCallback((next: ExitDecision | null) => {
+  const show = useCallback((next: ExitReview | null) => {
     current.current = next;
     setDecision(next);
   }, []);
   const cancel = useCallback(() => {
-    if (current.current?.phase !== 'pending') show(null);
-  }, [show]);
+    if (decision?.phase === 'confirm' && current.current === decision) show(null);
+    if (decision?.phase === 'failed') monitor.cancelRecoveryExit(decision);
+  }, [decision, monitor, show]);
 
   useLayoutEffect(() => {
     live.current = { monitor, scope: sessionScope };
@@ -258,21 +262,28 @@ function AccessRecovery({ access }: { access: AccessContext }) {
     return () => back.remove();
   }, [action, cancel]);
 
-  function canReview() {
+  function currentAccess() {
     const reviewed = live.current;
-    if (!reviewed || reviewed.scope !== sessionScope || reviewed.monitor !== monitor) return false;
+    if (!reviewed || reviewed.scope !== sessionScope || reviewed.monitor !== monitor) return;
     const latest = monitor.getSnapshot();
-    return latest.revision === revision && isAccessRecovery(latest.status);
+    if (latest.revision === revision) return latest;
   }
 
-  async function leave(confirmed: ExitDecision) {
-    if (current.current !== confirmed || confirmed.phase === 'pending' || !canReview()) return;
-    const request = { ...confirmed, phase: 'pending' } as const;
-    show(request);
+  function canReview() {
+    const latest = currentAccess();
+    return Boolean(latest && isAccessRecovery(latest.status) && latest.recoveryExit?.scope !== sessionScope);
+  }
+
+  async function leave(confirmed: ExitReview | AccountRecoveryExit) {
+    if (confirmed.phase === 'pending' || confirmed.scope !== sessionScope || !currentAccess() ||
+        (confirmed.phase === 'confirm' && current.current !== confirmed)) return;
+    const request = monitor.beginRecoveryExit(sessionScope, confirmed.action, confirmed.phase === 'failed' ? confirmed : undefined);
+    if (!request) return;
+    show(null);
     try {
       await authTask.endSession(confirmed.action, signOut);
     } catch {
-      if (current.current === request) show({ ...request, phase: 'failed' });
+      monitor.failRecoveryExit(request);
       return;
     }
     access.cache.clear();
@@ -338,11 +349,14 @@ function AccessRecovery({ access }: { access: AccessContext }) {
 }
 
 export function AccountAccessScene({ children, keepTabs = false }: { children: ReactNode; keepTabs?: boolean }) {
-  const { retainingSession } = useAuth();
+  const { retainingSession, sessionScope } = useAuth();
   const access = useContext(AccountAccessContext);
   const focused = useIsFocused();
   useAccountAccessOnFocus();
-  const blocked = Boolean(access?.managed && access.status !== 'ready') || (keepTabs && retainingSession);
+  const exit = access?.recoveryExit;
+  const leaving = Boolean(exit && exit.scope === sessionScope);
+  const blocked = leaving || Boolean(access?.managed && access.status !== 'ready') || (keepTabs && retainingSession);
+  const recover = access && (leaving || (access.managed && isAccessRecovery(access.status))) ? access : null;
   const revision = access?.revision ?? 0;
   const receipt = useMemo(() => createAccountFormReceipt(), [access?.monitor]);
   const gate = useMemo(() => ({ blocked, revision }), [blocked, revision]);
@@ -357,8 +371,8 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
         // Cover it, otherwise the status and recovery actions are pushed
         // into a second panel at the bottom of the viewport.
         <View className={keepTabs ? 'absolute inset-0 bg-ink-50 dark:bg-ink-950' : 'flex-1'}>
-          {access?.managed && isAccessRecovery(access.status) ? (
-            <AccessRecovery key={revision} access={access} />
+          {recover ? (
+            <AccessRecovery key={revision} access={recover} />
           ) : <Loading label={retainingSession ? "Checking your sign-in…" : "Checking account access…"} />}
         </View>
       ) : null}
