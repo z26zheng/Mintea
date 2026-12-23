@@ -142,19 +142,25 @@ integration can start a production build before GitHub Actions finishes.
    previously copied limit, a changed source purchase and a second submission
    of the same review. A conflicting submission must leave the saved limit
    intact.
-   Apply the three deletion updates in order. First,
+   Apply the four deletion updates in order. First,
    [preserve remaining household records](../supabase/migrations/20261222152000_preserve_household_on_deletion.sql).
    Check that manual bills belonging to another member retain their terms
    and price history with matching paused. Next,
    [require the reviewed scope](../supabase/migrations/20261222153000_confirm_reviewed_account_deletion.sql).
    A change in members, accounts or bank connections must invalidate approval
    before any disconnect. Confirm the older preparation method is private.
-   Finally, [handle simultaneous edits](../supabase/migrations/20261222154000_avoid_deletion_lock_inversion.sql).
+   Then [handle simultaneous edits](../supabase/migrations/20261222154000_avoid_deletion_lock_inversion.sql).
    A busy record must require review again without preparing a deletion.
    This advances the contract to `20261222154000` and clears the previous
-   deployment revision. Apply the complete sequence before deploying workers.
+   deployment revision.
+   Finally, [protect final cleanup](../supabase/migrations/20261222154500_lock_deletion_rows_before_cleanup.sql).
+   This patch keeps the API contract and clears the deployment revision.
+   A busy household or membership must interrupt cleanup before any deletion.
+   Retry after the competing operation finishes. Check the remaining member’s
+   account and the existing disconnection records.
 5. The job verifies the schema, checks that the temporary write hold is
-   gone and confirms that the bill evidence guard is enabled.
+   gone and confirms that the bill evidence guard is enabled. It also verifies
+   the cleanup migration and service-only access to the completion function.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
    integrations for email feedback and native dispatch require their own

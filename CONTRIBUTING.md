@@ -192,6 +192,28 @@ email, redeems the fresh link from separate client storage and verifies
 that the family invitation survives. Never print the verification links.
 Stop the fixture and remove its database and credentials after the checks.
 
+### Optional local account deletion check
+
+On macOS or Linux, install the workspace dependencies and make PostgreSQL 17
+(`initdb` and `postgres`, with `pgcrypto` and `pg_trgm`) and PostgREST 16
+available on `PATH`. Run as a regular user from the repository root.
+
+```sh
+MINTEA_LOCAL_DELETION_QA=1 node --experimental-strip-types scripts/test-local-account-deletion.mjs
+```
+
+If the binaries are elsewhere, set `MINTEA_LOCAL_LEDGER_PG_BIN` to the
+directory containing the PostgreSQL binaries and `MINTEA_LOCAL_LEDGER_POSTGREST`
+to the PostgREST executable. The script starts a disposable database on
+private Unix sockets, applies migrations and creates fictional household
+members. It removes its temporary files on completion, SIGINT or SIGTERM.
+
+Separate sessions hold records during review and final cleanup. The check
+also races a Family role change against deletion, repeats a partially
+completed cleanup and verifies the remaining member’s ledger and subscriptions.
+It simulates connection acknowledgements and authentication. It never
+contacts a hosted account, a bank or an identity provider.
+
 ### E2E testing
 
 There is no automated E2E harness yet (Playwright for web is the likely first

@@ -58,8 +58,8 @@ PostgreSQL 17 database from 19 migrations to 179, including stops on both sides 
 the compatibility cutover and a failed worker rollout with a simulated deployment.
 All 61 local API scenarios passed, including transfer removals, duplicate
 subscriptions, split bill payments, concurrent category imports and cross-household access checks.
-The services run reached 191 migrations. The populated database now has
-212 migrations through contract `20261222154000`. The iOS simulator and Android
+The populated database reached 212 migrations. A separate [cleanup rehearsal](PRODUCT_REVIEW.md#cleanup-during-a-family-role-change-december-23)
+passed with 213 migrations under contract `20261222154000`. The iOS simulator and Android
 emulator each switched between two fictional households. Hosted rollout,
 independent review and signed store builds remain open. Physical device
 tests are deferred.

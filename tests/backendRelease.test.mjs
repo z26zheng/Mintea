@@ -125,8 +125,10 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
     }
     if (capture && args.at(-1).includes('mintea_release_version() as contract')) {
       assert.match(args.at(-1), /recurring_bill_account_guard/);
+      assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261222154500'/);
+      assert.match(args.at(-1), /finish_account_deletion\(uuid\)/);
       return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : release,
-        released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard' }]);
+        released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard' }]);
     }
     if (capture) return stdout([{ populated, upgraded, compatible, protected: upgraded && hook }]);
     let command = args.slice(0, 2).join(' ');
@@ -207,7 +209,7 @@ test('failures and unclear remote state stop before the next deployment step', a
     assert.equal(rehearsal.order.includes('confirm-revision'), false);
     assert.equal(rehearsal.clean(), true);
   }
-  for (const fail of ['incomplete', 'held', 'missing-bill-guard']) {
+  for (const fail of ['incomplete', 'held', 'missing-bill-guard', 'missing-deletion-guard']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /expected Mintea schema/);
     assert.equal(interrupted.order.at(-1), 'db push');
@@ -253,6 +255,30 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     const milestones = [];
     await applyRemaining(async (path) => {
       const step = path.slice(0, 14);
+      if (step === '20261222154000') {
+        // Verify that a new lock-only migration retires a previously confirmed build.
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step }]);
+        await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+        return;
+      }
+      if (step === '20261222154500') {
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: '20261222154000' }]);
+        const marker = readFileSync('supabase/migrations/20261222154500_lock_deletion_rows_before_cleanup.sql', 'utf8');
+        for (const change of [
+          'grant execute on function public.finish_account_deletion(uuid) to authenticated',
+          'grant execute on function public.finish_account_deletion(uuid) to anon',
+          'revoke execute on function public.finish_account_deletion(uuid) from service_role',
+        ]) {
+          await db.exec('begin');
+          try {
+            await db.exec(change);
+            await assert.rejects(db.exec(marker), /account deletion completion permissions/);
+          } finally {
+            await db.exec('rollback');
+          }
+        }
+        return;
+      }
       if (step < '20261221045000' || step === release) return;
       if (step === '20261222142500') {
         // This lock-only patch preserves the API and invalidates prior builds.
