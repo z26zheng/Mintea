@@ -55,7 +55,7 @@ import { SpendingEvidenceAccounts } from '../../components/SpendingTransactions'
 import { AccountPicker } from '../../components/AccountPicker';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
-type BalanceChoice = { purpose: 'today' | 'earlier'; id: string | null };
+type BalanceChoice = { purpose: 'today' | 'update' | 'earlier'; id: string | null };
 
 function BusyPanel() {
   return (
@@ -130,10 +130,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const open = useRouteModal();
   const importTrigger = useRef<View>(null);
   const todayBalanceTrigger = useRef<View>(null);
+  const updateBalanceTrigger = useRef<View>(null);
   const historyTrigger = useRef<View>(null);
   const overviewHeading = useRef<Text>(null);
   const todayPickerReturnFocus = useMemo(() => ({
     get current() { return todayBalanceTrigger.current ?? overviewHeading.current; },
+  }), []);
+  const updatePickerReturnFocus = useMemo(() => ({
+    get current() { return updateBalanceTrigger.current ?? overviewHeading.current; },
   }), []);
   const activityHeading = useRef<Text>(null);
   const { colors } = useTheme();
@@ -212,11 +216,23 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const partialFirstDay = Boolean(coverage && coverage.recordedAccounts > 0 &&
     coverage.recordedAccounts === coverage.coveredAccounts && coverage.coveredAccounts < coverage.eligibleAccounts &&
     !coverage.unverifiedAccounts && chart.data?.find(({ balanceCoverage }) => balanceCoverage)?.date === today);
-  const eligibleTodayAccounts = trendDisplay.metric === 'netWorth' && (noBalanceHistory || partialFirstDay)
+  const balanceAccounts = trendDisplay.metric === 'netWorth'
     ? historyAccounts.filter((account) => canConfirmManualAccountBalance(account, profile.id)) : [];
-  const todayAccounts = noBalanceHistory || eligibleTodayAccounts.length > 1 ? eligibleTodayAccounts : [];
+  const todayAccounts = noBalanceHistory || (partialFirstDay && balanceAccounts.length > 1) ? balanceAccounts : [];
+  const chartReady = !chart.isFetching && !chart.isStale &&
+    (preset !== 'ALL' || (earliest.isSuccess && !earliest.isFetching && !earliest.isStale && !earliest.isPaused && !earliest.isPlaceholderData));
+  // The closing observation can be carried forward from an earlier day.
+  // Match its coverage to the current net worth scope before offering an edit.
+  const completeCoverage = coverage && coverage.eligibleAccounts > 0 &&
+    coverage.eligibleAccounts === currencyAccounts.filter(({ include_in_net_worth }) => include_in_net_worth).length &&
+    coverage.coveredAccounts === coverage.eligibleAccounts && coverage.lastRecordedDate && coverage.lastRecordedDate <= today &&
+    Number.isSafeInteger(verifiedClosingDay?.netCents) &&
+    chart.data?.every(({ balanceCoverage, netCents }) =>
+      !balanceCoverage?.netWorth?.unverifiedAccounts && (netCents === null || Number.isSafeInteger(netCents)));
+  const updateAccounts = chartReady && completeCoverage ? balanceAccounts : [];
   const choosingToday = pickerPurpose === 'today';
-  const pickerAccounts = choosingToday ? todayAccounts : historyAccounts;
+  const updatingBalance = pickerPurpose === 'update';
+  const pickerAccounts = choosingToday ? todayAccounts : updatingBalance ? updateAccounts : historyAccounts;
   const pickerVisible = focused && balanceChoice?.id === null && pickerAccounts.length > 1;
   const pendingBalanceChoice = balanceChoice?.id ? balanceChoice : null;
   const canOpenPendingBalance = focused && pickerAccounts.some(({ id }) => id === pendingBalanceChoice?.id);
@@ -320,16 +336,19 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     addAction.current, () => addAction.current);
   const openHistory = useCallback((id: string) => open({ pathname: '/account/history', params: { id, add: '1' } },
     historyTrigger.current, () => historyTrigger.current ?? addAction.current), [addAction, open]);
-  const openTodayBalance = useCallback((id: string) => open({ pathname: '/account/[id]', params: { id, focus: 'balance' } },
-    todayBalanceTrigger.current, () => todayPickerReturnFocus.current), [open, todayPickerReturnFocus]);
+  const openBalance = useCallback((id: string, purpose: 'today' | 'update') => {
+    const trigger = purpose === 'today' ? todayBalanceTrigger : updateBalanceTrigger;
+    const returnFocus = purpose === 'today' ? todayPickerReturnFocus : updatePickerReturnFocus;
+    open({ pathname: '/account/[id]', params: { id, focus: 'balance' } }, trigger.current, () => returnFocus.current);
+  }, [open, todayPickerReturnFocus, updatePickerReturnFocus]);
   const finishBalanceChoice = useCallback(() => {
     if (!pendingBalanceChoice?.id || currentBalanceChoice.current !== pendingBalanceChoice) return;
     changeBalanceChoice(null);
     if (canOpenPendingBalance) {
-      const openBalance = pendingBalanceChoice.purpose === 'today' ? openTodayBalance : openHistory;
-      openBalance(pendingBalanceChoice.id);
+      if (pendingBalanceChoice.purpose === 'earlier') openHistory(pendingBalanceChoice.id);
+      else openBalance(pendingBalanceChoice.id, pendingBalanceChoice.purpose);
     }
-  }, [canOpenPendingBalance, changeBalanceChoice, openHistory, openTodayBalance, pendingBalanceChoice]);
+  }, [canOpenPendingBalance, changeBalanceChoice, openBalance, openHistory, pendingBalanceChoice]);
   useEffect(() => {
     // Android does not emit Modal.onDismiss. The picker hides without an
     // exit animation there so the next route can open on the next frame.
@@ -343,8 +362,17 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     trigger: todayBalanceTrigger,
     open: () => {
       if (currentBalanceChoice.current) return;
-      if (todayAccounts.length === 1) openTodayBalance(todayAccounts[0]!.id);
+      if (todayAccounts.length === 1) openBalance(todayAccounts[0]!.id, 'today');
       else changeBalanceChoice({ purpose: 'today', id: null });
+    },
+  } : undefined;
+  const updateBalance = focused && updateAccounts.length ? {
+    label: 'Update balance',
+    trigger: updateBalanceTrigger,
+    open: () => {
+      if (currentBalanceChoice.current) return;
+      if (updateAccounts.length === 1) openBalance(updateAccounts[0]!.id, 'update');
+      else changeBalanceChoice({ purpose: 'update', id: null });
     },
   } : undefined;
   const earlierBalances = historyAccounts.length ? {
@@ -415,7 +443,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         error={unavailableRead(chart) || earliestFailed}
         balancesStale={unavailable}
         retry={() => earliestFailed ? earliest.refetch() : chart.refetch()}
-        noBalanceHistory={noBalanceHistory} todayBalance={todayBalance}
+        noBalanceHistory={noBalanceHistory} todayBalance={todayBalance} updateBalance={updateBalance}
         earlierBalances={earlierBalances}
         openAccounts={openAccounts} openCombined={openCombined} openCashFlow={preset !== 'ALL' || earliest.isSuccess ? cashFlowReport : undefined}
         balanceDetails={!unavailable && household ? (details) => (
@@ -629,8 +657,9 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         </View>
       </ScrollView>
       <AccountPicker visible={pickerVisible} accounts={pickerAccounts} qualifiers={historyQualifiers}
-        subtitle={choosingToday ? 'Choose where to record today’s balance' : 'Choose where to record earlier balances'}
-        returnFocusRef={choosingToday ? todayPickerReturnFocus : historyTrigger}
+        subtitle={choosingToday ? 'Choose where to record today’s balance'
+          : updatingBalance ? 'Choose where to update a balance' : 'Choose where to record earlier balances'}
+        returnFocusRef={choosingToday ? todayPickerReturnFocus : updatingBalance ? updatePickerReturnFocus : historyTrigger}
         dismissWithoutAnimation={Platform.OS === 'android'} onDismiss={finishBalanceChoice}
         onClose={() => {
           if (balanceChoice?.id === null && currentBalanceChoice.current === balanceChoice) changeBalanceChoice(null);

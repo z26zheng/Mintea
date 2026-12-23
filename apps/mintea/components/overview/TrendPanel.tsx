@@ -35,7 +35,7 @@ type BalanceAction = { label: string; trigger: Ref<View>; open: () => void };
 export function TrendPanel({
   data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, earlierBalances,
   openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false,
-  noBalanceHistory = false, todayBalance,
+  noBalanceHistory = false, todayBalance, updateBalance,
 }: {
   data?: FinancialSeriesPoint[];
   summary: NetWorthSummary | null;
@@ -49,6 +49,7 @@ export function TrendPanel({
   openAccounts: (event: GestureResponderEvent) => void;
   earlierBalances?: BalanceAction & { showAlongsideToday?: boolean };
   todayBalance?: BalanceAction;
+  updateBalance?: BalanceAction;
   noBalanceHistory?: boolean;
   openCashFlow?: () => void;
   openCombined?: () => void;
@@ -238,6 +239,11 @@ export function TrendPanel({
   const balanceActions = !balanceAction ? []
     : balanceAction === todayBalance && earlierBalances?.showAlongsideToday ? [balanceAction, earlierBalances] : [balanceAction];
   const highlightBalanceAction = compactBalance || Boolean(todayBalance && balanceAction === todayBalance);
+  const ongoingAction = metric === 'netWorth' && !error && !balancesStale && !noBalanceScope &&
+    !startingHistory && !outOfRange && !unverifiedNotice && total !== null &&
+    latestCoverage && latestCoverage.eligibleAccounts > 0 && latestCoverage.coveredAccounts === latestCoverage.eligibleAccounts
+    ? updateBalance : undefined;
+  const inlineUpdate = ongoingAction && (!small || !accountTotals);
 
   return (
     <Card className="overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
@@ -323,32 +329,43 @@ export function TrendPanel({
       {balanceDetails && !error && !balancesStale && !outOfRange && !noBalanceScope && !singleBalance && metric !== 'cashFlow' && balanceEndpoints &&
         balanceEndpoints.first.date < balanceEndpoints.last.date
         ? balanceDetails({ metric, currency, first: balanceEndpoints.first, last: balanceEndpoints.last }) : null}
-      {!balancesStale ? <Pressable accessibilityRole="button" onPress={openAccounts}
-        accessibilityHint={`Open account balances in ${currency}.`}
-        className={`mx-3 min-h-11 gap-2 rounded-lg border-t border-ink-100 px-1 py-2.5 hover:bg-ink-50 sm:py-3 dark:border-ink-800 dark:hover:bg-ink-800 ${small ? 'items-stretch' : 'flex-row items-center'} ${focus}`}>
-        {accountTotals ? (
-          <View className={`min-w-0 gap-1.5 ${small ? '' : 'flex-1'}`}>
-            {showCurrentTotals ? <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Current account totals</Text> : null}
-            <View className={`gap-2 ${readableWidth < 250 ? '' : 'flex-row'}`}>
-              {[
-                { label: 'Assets', amount: accountTotals.assetsCents },
-                { label: (accountTotals.liabilitiesCents ?? 0) > 0 ? 'Net credit' : 'Liabilities', amount: accountTotals.liabilitiesCents === null ? null : Math.abs(accountTotals.liabilitiesCents) },
-              ].map(({ label, amount }) => (
-                <View key={label} className={`min-w-0 gap-1 ${readableWidth < 250 ? '' : 'flex-1'}`}>
-                  <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{showCurrentTotals ? label : `Latest ${label.toLowerCase()}`}</Text>
-                  <Money cents={amount} currency={currency} size={panelWidth > 440 ? 'lg' : 'sm'} />
+      {!balancesStale ? (
+        <View className={`mx-3 border-t border-ink-100 dark:border-ink-800 ${inlineUpdate ? 'flex-row flex-wrap items-center gap-x-2' : ''}`}>
+          <Pressable accessibilityRole="button" onPress={openAccounts} accessibilityHint={`Open account balances in ${currency}.`}
+            className={`min-h-11 gap-2 rounded-lg px-1 py-2.5 hover:bg-ink-50 sm:py-3 dark:hover:bg-ink-800 ${small ? 'items-stretch' : 'flex-row items-center'} ${inlineUpdate ? 'min-w-0 grow' : ''} ${focus}`}>
+            {accountTotals ? (
+              <View className={`min-w-0 gap-1.5 ${small ? '' : 'flex-1'}`}>
+                {showCurrentTotals ? <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Current account totals</Text> : null}
+                <View className={`gap-2 ${readableWidth < 250 ? '' : 'flex-row'}`}>
+                  {[
+                    { label: 'Assets', amount: accountTotals.assetsCents },
+                    { label: (accountTotals.liabilitiesCents ?? 0) > 0 ? 'Net credit' : 'Liabilities', amount: accountTotals.liabilitiesCents === null ? null : Math.abs(accountTotals.liabilitiesCents) },
+                  ].map(({ label, amount }) => (
+                    <View key={label} className={`min-w-0 gap-1 ${readableWidth < 250 ? '' : 'flex-1'}`}>
+                      <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{showCurrentTotals ? label : `Latest ${label.toLowerCase()}`}</Text>
+                      <Money cents={amount} currency={currency} size={panelWidth > 440 ? 'lg' : 'sm'} />
+                    </View>
+                  ))}
                 </View>
-              ))}
+              </View>
+            ) : null}
+            <View className={`max-w-full flex-row items-center gap-1 ${small || !accountTotals ? 'justify-between' : ''} ${compactBalance && !accountTotals && !small ? 'flex-1' : ''}`}>
+              <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
+                {!summary || currencies.length > 1 ? `View accounts in ${currency}` : 'View accounts'}
+              </Text>
+              <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
             </View>
-          </View>
-        ) : null}
-        <View className={`max-w-full flex-row items-center gap-1 ${small || !accountTotals ? 'justify-between' : ''} ${compactBalance && !accountTotals && !small ? 'flex-1' : ''}`}>
-          <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
-            {!summary || currencies.length > 1 ? `View accounts in ${currency}` : 'View accounts'}
-          </Text>
-          <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
+          </Pressable>
+          {ongoingAction ? (
+            <Pressable ref={ongoingAction.trigger} accessibilityRole="button" onPress={ongoingAction.open}
+              className={`min-h-11 max-w-full self-start justify-center rounded-lg px-2 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+              <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">
+                {ongoingAction.label}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
-      </Pressable> : null}
+      ) : null}
     </Card>
   );
 }

@@ -734,6 +734,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let width = 390;
   let fontScale = 1;
   let measureContent;
+  let reportingDate = '2026-12-21';
   const setFocus = (name) => ({ focus: () => focused.push(name) });
   const attach = (ref, name) => {
     if (typeof ref === 'function') ref(setFocus(name));
@@ -842,7 +843,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       './accountDisambiguation': accountDisambiguation, './auth': { useAuth: () => ({ queryViewer: 'reader' }) },
       './bankConnectionLabels': {},
     }),
-    '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
+    '../../lib/useReportingDate': { useReportingDate: () => reportingDate },
     '../../lib/recurringBills': { useRecurringBills: () => ({}) },
     '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({ sync: { goals: [] }, localGoals: [] }) },
     '../../lib/choiceKeyboard': {}, '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },
@@ -859,14 +860,15 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
     '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({
-      noBalanceHistory: emptyHistory, todayBalance, earlierBalances, openAccounts, openCombined,
+      noBalanceHistory: emptyHistory, todayBalance, updateBalance, earlierBalances, onCurrency, openAccounts, openCombined,
     }) => {
       noBalanceHistory = emptyHistory;
       actions.set('View accounts in selected currency', openAccounts);
       actions.set('All currencies in Accounts', openCombined);
+      actions.set('Select trend currency', onCurrency);
       const balanceAction = todayBalance ?? earlierBalances;
       const balanceActions = [balanceAction,
-        todayBalance && earlierBalances?.showAlongsideToday ? earlierBalances : null].filter(Boolean);
+        todayBalance && earlierBalances?.showAlongsideToday ? earlierBalances : null, updateBalance].filter(Boolean);
       const triggers = balanceActions.map(({ trigger }) => trigger);
       for (const trigger of mountedBalanceTriggers) if (!triggers.includes(trigger)) trigger.current = null;
       mountedBalanceTriggers = triggers;
@@ -1141,13 +1143,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     historyPicker.onDismiss();
     assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'cash', focus: 'balance' } });
 
-    const completeDay = { ...partialDay, balanceCoverage: { netWorth: {
+    const completeDay = { ...partialDay, netCents: 432198, balanceCoverage: { netWorth: {
       ...partialDay.balanceCoverage.netWorth, coveredAccounts: 2, recordedAccounts: 2,
     } } };
     reads.chart = successful([completeDay]);
     render();
     assert.ok(!actions.has('Update today’s balance'));
     assert.ok(actions.has('Add earlier balances'));
+    assert.ok(actions.has('Update balance'));
     routeFocus.at(-1).fallback().focus();
     assert.equal(focused.at(-1), 'Overview');
 
@@ -1192,6 +1195,96 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     hideDetails = false;
     render();
     assert.equal(historyPicker.visible, false);
+    reads.chart = originalChart;
+  });
+  await context.test('ongoing balance updates require complete fresh coverage and keep their own picker and focus', () => {
+    const originalChart = reads.chart;
+    const date = reportingDate;
+    const savings = { ...checking, id: 'savings' };
+    const euAccount = { ...checking, id: 'eu', name: 'Euro checking', currency: 'EUR' };
+    const accounts = [checking, savings, euAccount,
+      { ...checking, id: 'linked', name: 'Bank checking', plaid_item_id: 'bank' },
+      { ...checking, id: 'shared', name: 'Family checking', owner_user_id: 'another-user', visibility: 'family' },
+      { ...checking, id: 'hidden', name: 'Hidden checking', is_hidden: true },
+      { ...checking, id: 'asset', name: 'Brokerage', type: 'investment' },
+      { ...checking, id: 'excluded', name: 'Excluded cash', include_in_net_worth: false }];
+    const coverage = { eligibleAccounts: 6, coveredAccounts: 6, recordedAccounts: 6, lastRecordedDate: date };
+    const point = { date, netCents: 432198, balanceCoverage: { netWorth: coverage } };
+    width = 320;
+    reads.accounts = successful(accounts);
+    reads.chart = successful([point]);
+    render();
+    assert.ok(!actions.has('Update today’s balance'));
+    assert.ok(actions.has('Add earlier balances'));
+    actions.get('Update balance')();
+    render();
+    assert.equal(historyPicker.visible, true);
+    assert.match(historyPicker.subtitle, /update a balance/);
+    assert.deepEqual(historyPicker.accounts.map(({ id }) => id), ['cash', 'savings']);
+    assert.deepEqual(historyPicker.accounts.map((row) => accountDisambiguation.accountChoiceLabel(row, historyPicker.qualifiers)),
+      ['Willow Checking · Account 1', 'Willow Checking · Account 2']);
+    const before = routes.length;
+    historyPicker.onClose();
+    render();
+    historyPicker.onDismiss();
+    historyPicker.returnFocusRef.current.focus();
+    assert.equal(focused.at(-1), 'Update balance');
+    assert.equal(routes.length, before);
+
+    reportingDate = '2026-12-22';
+    const carried = { ...point, date: reportingDate, balanceCoverage: { netWorth: { ...coverage, recordedAccounts: 0 } } };
+    const verified = successful([point, carried]);
+    reads.chart = verified;
+    render();
+    actions.get('Update balance')();
+    render();
+    historyPicker.onSelect(savings);
+    render();
+    historyPicker.onDismiss();
+    assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'savings', focus: 'balance' } });
+    routeFocus.at(-1).fallback().focus();
+    assert.equal(focused.at(-1), 'Update balance');
+
+    actions.get('Update balance')();
+    render();
+    historyPicker.onSelect(savings);
+    render();
+    const staleDismiss = historyPicker.onDismiss;
+    for (const chart of [
+      { ...verified, isFetching: true }, { ...verified, isStale: true }, { ...verified, isPaused: true },
+      { ...verified, isSuccess: false, isError: true }, { ...verified, isPlaceholderData: true },
+      successful([]), successful([point]), successful([{ ...carried, netCents: null }]),
+      successful([{ ...carried, balanceCoverage: null }]),
+      successful([{ ...carried, balanceCoverage: { netWorth: { ...coverage, coveredAccounts: 5 } } }]),
+      successful([{ ...carried, balanceCoverage: { netWorth: { ...coverage, eligibleAccounts: 2, coveredAccounts: 2 } } }]),
+      successful([{ ...point, balanceCoverage: { netWorth: { ...coverage, unverifiedAccounts: 1 } } }, carried]),
+      successful([{ ...point, netCents: Number.MAX_SAFE_INTEGER + 1 }, carried]),
+    ]) {
+      reads.chart = chart;
+      render();
+      assert.ok(!actions.has('Update balance'));
+      assert.equal(historyPicker.visible, false);
+      staleDismiss();
+      historyPicker.onDismiss();
+      assert.equal(routes.length, before);
+    }
+
+    reads.chart = verified;
+    hideDetails = true;
+    render();
+    assert.ok(!actions.has('Update balance'));
+    hideDetails = false;
+    render();
+    actions.get('Select trend currency')('EUR');
+    reads.chart = successful([{ ...carried, balanceCoverage: {
+      netWorth: { ...coverage, eligibleAccounts: 1, coveredAccounts: 1, recordedAccounts: 0 },
+    } }]);
+    render();
+    actions.get('Update balance')();
+    assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'eu', focus: 'balance' } });
+    actions.get('Select trend currency')('USD');
+    reportingDate = date;
+    width = 390;
     reads.chart = originalChart;
   });
   reads.accounts = successful([checking, { ...checking, id: 'savings' }]);
@@ -1553,7 +1646,8 @@ test('Overview shows one amount before and after the first balance date, with ra
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
       Pressable: ({ accessibilityLabel, children, onPress }) => {
         if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
-        if (typeof children?.[0]?.props?.children === 'string') actions.set(children[0].props.children, onPress);
+        const label = (Array.isArray(children) ? children[0] : children)?.props?.children;
+        if (typeof label === 'string') actions.set(label, onPress);
         return createElement('button', { 'aria-label': accessibilityLabel }, children);
       } },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
@@ -1626,15 +1720,21 @@ test('Overview shows one amount before and after the first balance date, with ra
   const carried = { ...firstObservation, date: nextDate, balanceCoverage: {
     netWorth: { ...firstObservation.balanceCoverage.netWorth, recordedAccounts: 0 },
   } };
-  const afterOneDay = recorded([firstObservation, carried], { balanceDetails: () => 'Account changes' });
-  assert.match(afterOneDay, /Recorded December 21, 2026/);
+  let updates = 0;
+  const updateBalance = { label: 'Update balance', trigger: { current: null }, open: () => { updates++; } };
+  const afterOneDay = recorded([firstObservation, carried], { balanceDetails: () => 'Account changes', updateBalance });
+  assert.match(afterOneDay, /Recorded December 21, 2026.*Add earlier balances.*<button>View accounts<\/button><button>Update balance<\/button>/);
+  actions.get('Update balance')();
+  assert.equal(updates, 1);
+  assert.doesNotMatch(recorded([partialObservation, partialCarried], { updateBalance }), /Update balance/);
+  assert.doesNotMatch(recorded([firstObservation, carried], { updateBalance, balancesStale: true }), /Update balance/);
   assert.doesNotMatch(afterOneDay, /December 22|data-chart|Account changes/);
 
   const nextObservation = { ...carried, netCents: 433000, balanceCoverage: {
     netWorth: { ...firstObservation.balanceCoverage.netWorth, lastRecordedDate: nextDate },
   } };
-  const afterTwoDays = recorded([firstObservation, nextObservation], { balanceDetails: () => 'Account changes' });
-  assert.match(afterTwoDays, /data-chart="true">\$4,330\.00.*Account changes/);
+  const afterTwoDays = recorded([firstObservation, nextObservation], { balanceDetails: () => 'Account changes', updateBalance });
+  assert.match(afterTwoDays, /data-chart="true">\$4,330\.00.*Account changes.*View accounts.*Update balance/);
   assert.doesNotMatch(afterTwoDays, /A second balance date starts the trend|Add earlier balances/);
 
   const debt = recorded([firstObservation], { currency: 'CAD', currencies: ['USD', 'CAD'],
