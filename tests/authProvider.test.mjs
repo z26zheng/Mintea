@@ -33,7 +33,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordRequest, passwordResult,
-  beforeOAuthExchange, afterSessionRead, afterStorageRead, nativeStorage, locks, emailChange, resetRequest, beforeResetVerifier,
+  beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, locks, emailChange, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult,
 } = {}) {
   const key = 'sb-project-auth-token';
@@ -191,6 +191,7 @@ function authProvider(path, first, callback, {
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
       withWebOAuthClient: (verifier, run, publishVerifier) => run({
         signInWithOAuth: async (credentials) => {
+          await beforeOAuthAuthorize?.();
           verifier = randomUUID();
           return authorize(credentials);
         },
@@ -812,6 +813,54 @@ test('navigation away, a rejected password and password recovery retire the open
     await reopened.render().signIn('new@example.test', 'Fictional password');
     assert.equal(reopened.render().finishAuthTask('new-reader').path, null, exit);
   }
+});
+
+test('a queued web OAuth launch is dropped when Back leaves sign-in', async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let holdLock = false;
+  const view = authProvider('/sign-in', null, null, {
+    locks: { async request(_key, command) {
+      if (holdLock) {
+        entered.resolve();
+        await release.promise;
+      }
+      return command();
+    } },
+  });
+  view.render();
+  await tick();
+  holdLock = true;
+  const pending = view.render().signInWithProvider('google', null, false);
+  await entered.promise;
+  view.visit('/preview');
+  release.resolve();
+  const result = await pending;
+  assert.deepEqual(view.authorizations, []);
+  assert.deepEqual(view.redirects, []);
+  assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
+  assert.equal(result, false);
+});
+
+test('a web OAuth response cannot redirect the demo or carry over the sign-in task', async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const view = authProvider('/budget?month=2027-04', null, null, {
+    beforeOAuthAuthorize() { entered.resolve(); return release.promise; },
+  });
+  view.render();
+  await tick();
+  openTaskSignIn(view);
+  const pending = view.render().signInWithProvider('google', null, false);
+  await entered.promise;
+  view.visit('/preview');
+  release.resolve();
+  const result = await pending;
+  assert.deepEqual(view.redirects, []);
+  assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
+  assert.equal(view.tabItems.has('mintea.auth-task'), false);
+  assert.equal(view.render().authTask.peek(), null);
+  assert.equal(result, false);
 });
 
 test('web OAuth keeps a public task out of the callback URL and resumes it only on the matching return', async () => {
