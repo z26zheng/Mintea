@@ -561,8 +561,21 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // A refresh can finish saving just before sign-out wins the storage lock
       // and still deliver its notification after the local session is retired.
       if (next && boundary.wasRetired(next)) return;
-      sessionEvent = next;
       const previous = boundary.snapshot();
+      if (next && event !== 'PASSWORD_RECOVERY' && Platform.OS === 'web') {
+        // A running tab can receive SIGNED_IN for another tab's reset
+        // before the storage listener runs. Guard it before publication.
+        const stored = 'readSessionSnapshot' in sessionStorage
+          ? sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY) : null;
+        if (!stored || storedAccessToken(stored.session) !== next.access_token) return;
+        const id = localSessionId(next);
+        if (readRecoveryRecord(stored.recovery, next.user.id, id, Date.now())) {
+          const sameReset = previous.recovering && previous.session?.user.id === next.user.id &&
+            localSessionId(previous.session) === id;
+          event = sameReset ? 'TOKEN_REFRESHED' : 'PASSWORD_RECOVERY';
+        }
+      }
+      sessionEvent = next;
       const scope = boundary.record(event, next);
       const changedUser = authTask.setUser(next?.user.id ?? null);
       if (next && !previous.session && !signingInForFamily.current) setFamilySwitch(null);
@@ -721,7 +734,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             receiveSession.current?.('SIGNED_IN', linked);
             return result;
           });
-          webExchange.current = isOAuth ? exchange.catch(() => null) : exchange;
+          // A failed verifier or recovery-marker write invalidates the link.
+          // Keep bootstrapping the session that was already on this device.
+          webExchange.current = exchange.catch(() => null);
         }
         const exchanged = await webExchange.current;
         if (!active) return;
