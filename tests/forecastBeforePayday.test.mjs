@@ -340,7 +340,7 @@ test('a CAD cushion can be applied, edited, canceled and removed without changin
   assert.doesNotMatch(render(), /The cushion covers the projected shortfalls/);
 });
 
-test('excluded plans show their next occurrence, distinguish unassigned accounts and open the right day', () => {
+test('excluded plans open the exact bill occurrence, including a date moved into the new year', () => {
   const actions = new Map();
   let expanded = false;
   const { ForecastExcludedBills } = load('ForecastExcludedBills.tsx', {
@@ -357,15 +357,17 @@ test('excluded plans show their next occurrence, distinguish unassigned accounts
     '../../lib/useInlineFocus': { inlineEscape: () => ({}), useInlineFocus: () => ({ target: () => undefined }) },
     react: { useState: () => [expanded, (next) => { expanded = next; }] },
   });
-  const dates = [];
+  const reviews = [];
   const plans = [
-    { id: 'manual', name: 'Cell plan', date: '2026-12-24', amountCents: 9900, reason: 'unassigned' },
-    { id: 'card', name: 'Music', date: '2027-01-04', amountCents: 1200, reason: 'outside-cash', accountName: 'Travel card' },
+    { id: 'manual', name: 'Cell plan', date: '2026-12-24', amountCents: 9900, reason: 'unassigned',
+      billOccurrence: { billId: 'manual', date: '2026-12-24', nominalDate: '2026-12-24' } },
+    { id: 'card', name: 'Music', date: '2027-01-04', amountCents: 1200, reason: 'outside-cash', accountName: 'Travel card',
+      billOccurrence: { billId: 'card', date: '2027-01-04', nominalDate: '2026-12-31' } },
   ];
   const render = (bills) => {
     actions.clear();
     return renderToStaticMarkup(createElement(ForecastExcludedBills, {
-      bills, currency: 'CAD', onReview: (date) => dates.push(date),
+      bills, currency: 'CAD', onReview: (occurrence) => reviews.push(occurrence),
     }));
   };
   assert.equal(render([]), '');
@@ -376,7 +378,7 @@ test('excluded plans show their next occurrence, distinguish unassigned accounts
   const details = render(plans);
   assert.match(details, /No payment account.*Review Dec 24 in Bills.*Music.*Scheduled on Travel card.*Review Jan 4 in Bills/);
   for (const [label, open] of actions) if (label.startsWith('Review ')) open();
-  assert.deepEqual(dates, plans.map(({ date }) => date));
+  assert.deepEqual(reviews, plans.map(({ billOccurrence }) => billOccurrence));
   actions.get('2 bills outside this forecast')();
   assert.match(render([plans[1]]), /1 bill outside this forecast.*CA\$12.00 on Jan 4/);
 });
