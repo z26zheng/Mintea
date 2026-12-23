@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type Ref } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -115,16 +115,18 @@ const blockerMessages: Record<FamilyExitBlocker, string> = {
   unverified: 'Mintea could not verify every record type. Check again before leaving.',
 };
 
-export function FamilySeparationReview({ client, readerId, householdId, checking, onSharing, onLeave }: {
+export function FamilySeparationReview({ client, readerId, householdId, checking, expanded, onExpandedChange, triggerRef, onSharing, onLeave }: {
   client: MinteaClient;
   readerId: string;
   householdId: string;
   checking: boolean;
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+  triggerRef?: Ref<View>;
   onSharing: () => void;
   onLeave: (revision: string) => Promise<void>;
 }) {
   const id = useId();
-  const [expanded, setExpanded] = useState(false);
   const [confirmation, setConfirmation] = useState<FamilyExitReview | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -141,6 +143,7 @@ export function FamilySeparationReview({ client, readerId, householdId, checking
     },
     enabled: expanded && !checking,
     retry: false,
+    staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
@@ -170,18 +173,18 @@ export function FamilySeparationReview({ client, readerId, householdId, checking
 
   return (
     <Card className="overflow-hidden">
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded, disabled: checking }} aria-expanded={expanded}
-        aria-controls={expanded ? id : undefined} disabled={checking} onPress={() => {
-          if (!expanded && review.data) void review.refetch();
-          setExpanded(!expanded);
-        }}
+      <Pressable ref={triggerRef} accessibilityRole="button" accessibilityLabel="Separation review"
+        accessibilityHint="Review what changes when you leave Family." accessibilityState={{ expanded, disabled: checking }} aria-expanded={expanded}
+        aria-controls={expanded ? id : undefined} disabled={checking} onPress={() => onExpandedChange(!expanded)}
         className="min-h-12 flex-row items-center justify-between gap-3 rounded-lg px-4 py-3 hover:bg-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:hover:bg-ink-800 dark:focus-visible:ring-mint-300 sm:px-5">
-        <Text className={`min-w-0 flex-1 text-base ${title}`}>Separation review</Text>
+        <View className="min-w-0 flex-1 gap-1">
+          <Text className={`text-base ${title}`}>Separation review</Text>
+          <Text className={detail}>See what you keep and what access changes if you leave Family.</Text>
+        </View>
         <DecorativeIcon name={expanded ? 'chevron-up' : 'chevron-down'} color={colors.textMuted} size={16} />
       </Pressable>
       {expanded ? (
         <View nativeID={id} className="gap-3 border-t border-ink-200 px-4 pb-4 pt-3 dark:border-ink-800 sm:px-5">
-          <Text className={detail}>Check your records and what leaving would change before deciding whether to keep using Mintea on your own.</Text>
           {checking || ((review.isPending || review.isFetching) && !review.isPaused) ? (
             <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Checking your records…</Text>
           ) : review.isPaused ? (
@@ -197,7 +200,7 @@ export function FamilySeparationReview({ client, readerId, householdId, checking
                   <Text key={blocker} className={detail}>{blockerMessages[blocker] ?? 'Mintea could not verify this change.'}</Text>
                 )) : (
                   <>
-                    <Text className={detail}>Keep your Mintea sign-in and plans saved on this device. Your current Family keeps its people, shared accounts and ledger history.</Text>
+                    <Text className={detail}>You keep your Mintea sign-in and plans saved on this device. The Family keeps its shared accounts and history. You lose access to them.</Text>
                     <Button label="Review leaving Family" variant="secondary" onPress={() => {
                       setConfirmError(null);
                       setConfirmation(visible.exit);
@@ -205,7 +208,7 @@ export function FamilySeparationReview({ client, readerId, householdId, checking
                   </>
                 )}
               </View>
-              <InventoryDetails data={visible.inventory} onSharing={() => { setExpanded(false); onSharing(); }} />
+              <InventoryDetails data={visible.inventory} onSharing={() => { onExpandedChange(false); onSharing(); }} />
             </>
           ) : null}
         </View>

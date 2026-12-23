@@ -9,6 +9,7 @@ function familyExit({ exit, onLeave }) {
     fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const state = [];
+  let expanded = false;
   let position = 0;
   const node = (type, props) => ({ type, props });
   const modules = {
@@ -48,7 +49,8 @@ function familyExit({ exit, onLeave }) {
       visit(element.props.children);
     }
     visit(exports.FamilySeparationReview({
-      client: {}, readerId: 'reader', householdId: 'family', checking, onSharing() {}, onLeave,
+      client: {}, readerId: 'reader', householdId: 'family', checking, expanded,
+      onExpandedChange(next) { expanded = next; }, onSharing() {}, onLeave,
     }));
     return {
       headings: elements.filter(({ props }) => props.accessibilityRole === 'header')
@@ -71,6 +73,7 @@ test('opening a review and confirmation makes no changes and a busy confirmation
   });
   render().find('Pressable').onPress();
   assert.deepEqual(render().headings, [[3, 'You can start a personal workspace']]);
+  assert.match(render().text, /You keep your Mintea sign-in.*The Family keeps its shared accounts and history\. You lose access to them\./);
   render().find('Button', 'Review leaving Family').onPress();
   assert.deepEqual(calls, []);
   assert.equal(render().find('LedgerActionDialog').headingLevel, 2);

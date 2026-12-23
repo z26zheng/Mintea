@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -198,20 +198,19 @@ export function AccountVisibilityReview({ client, account, expectedVersion, disa
   );
 }
 
-export function FamilyVisibility({ client, accounts, householdId, readerId, checking, reviewVisible, headingRef, onViewAccounts }: {
+export function FamilyVisibility({ client, accounts, householdId, readerId, checking, reviewVisible, onReviewSeparation, onViewAccounts }: {
   client: MinteaClient;
   accounts: AccountRow[];
   householdId: string;
   readerId: string;
   checking: boolean;
   reviewVisible: boolean;
-  headingRef?: RefObject<Text | null>;
+  onReviewSeparation?: () => void;
   onViewAccounts: () => void;
 }) {
   const [draft, setDraft] = useState<Record<string, AccountVisibility>>({});
   const [notice, setNotice] = useState<string | null>(null);
-  const fallbackHeading = useRef<Text>(null);
-  const visibilityHeading = headingRef ?? fallbackHeading;
+  const visibilityHeading = useRef<Text>(null);
   const owned = accounts.filter((row) => row.household_id === householdId && row.owner_user_id === readerId && row.deleted_at === null && !row.merged_into_account_id);
   const privateAccounts = owned.filter((row) => row.visibility === 'private');
   const familyAccounts = owned.filter((row) => row.visibility === 'family');
@@ -240,6 +239,7 @@ export function FamilyVisibility({ client, accounts, householdId, readerId, chec
           <Text className={detail}>Private accounts stay with you. Select accounts to review changes before applying them.</Text>
         </View>
       </View>
+      {onReviewSeparation ? <Button label="Separation review" variant="ghost" disabled={checking} onPress={onReviewSeparation} className="self-start" /> : null}
       {notice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm font-medium text-mint-800 dark:text-mint-300">{notice}</Text> : null}
       {error ? <ErrorNotice message={error} /> : null}
       {owned.length === 0 ? (

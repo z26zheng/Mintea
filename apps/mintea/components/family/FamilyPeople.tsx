@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import * as Linking from 'expo-linking';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -29,7 +29,7 @@ const focus = 'min-h-11 justify-center rounded-lg px-2.5 hover:bg-ink-50 focus-v
 
 function inviteUrl(token: string) {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    return new URL(`/family/accept?token=${encodeURIComponent(token)}`, window.location.origin).toString();
+    return new URL(`/family/accept#token=${encodeURIComponent(token)}`, window.location.origin).toString();
   }
   return productionFamilyInviteUrl(token, process.env.EXPO_PUBLIC_SUPABASE_URL) ??
     Linking.createURL('/family/accept', { queryParams: { token } });
@@ -65,11 +65,12 @@ function reviewCopy(review: Review) {
   };
 }
 
-export function FamilyPeople({ workspace, readerId, checking, section }: {
+export function FamilyPeople({ workspace, readerId, checking, section, afterMembers }: {
   workspace: FamilyWorkspace;
   readerId: string;
   checking: boolean;
   section: Section;
+  afterMembers?: ReactNode;
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -190,6 +191,7 @@ export function FamilyPeople({ workspace, readerId, checking, section }: {
               );
             })}
           </Card>
+          {afterMembers}
           {isOwner ? (
             <Card className="gap-3 p-4 sm:p-5">
               <View className="flex-row flex-wrap items-center justify-between gap-2">
@@ -215,8 +217,8 @@ export function FamilyPeople({ workspace, readerId, checking, section }: {
       ) : (
         <>
           <Card className="gap-2 p-4 sm:p-5">
-            <Text ref={sectionHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>Invite a family member</Text>
-            <Text className={detail}>{isOwner ? 'Send a link to someone with a new or empty Mintea account. It works only for their email and expires after 7 days. Members can see each other’s email addresses and display names.'
+            <Text ref={sectionHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>{isOwner ? 'Invite a family member' : 'Family invitations'}</Text>
+            <Text className={detail}>{isOwner ? 'Create a link for someone with a new or empty Mintea account. It works only for their email and expires after 7 days. Members can see each other’s email addresses and display names.'
               : 'An owner can invite someone with a new or empty Mintea account.'}</Text>
             {isOwner ? (
               <View className="gap-3 pt-1">

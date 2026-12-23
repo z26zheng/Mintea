@@ -1,5 +1,5 @@
 import { Activity, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { commitFamilyExit, fetchProfile } from '@mintea/core';
@@ -16,15 +16,12 @@ import { FamilySharingHistory } from '../../components/family/FamilySharingHisto
 import { FamilyVisibility } from '../../components/family/FamilyVisibility';
 import { useFamilyAccess } from '../../lib/useFamilyMoney';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
+import { useInlineFocus } from '../../lib/useInlineFocus';
 import { preparePlanningForFamilyJoin } from '../../lib/usePlanningWorkspace';
 
-type FamilyPanel = 'money' | 'access';
+type FamilyPanel = 'money' | 'sharing' | 'people' | 'invitations';
 const PANELS: { value: FamilyPanel; label: string }[] = [
   { value: 'money', label: 'Shared money' },
-  { value: 'access', label: 'People & access' },
-];
-type AccessPanel = 'sharing' | 'people' | 'invitations';
-const ACCESS_PANELS: { value: AccessPanel; label: string }[] = [
   { value: 'sharing', label: 'Account sharing' },
   { value: 'people', label: 'People' },
   { value: 'invitations', label: 'Invitations' },
@@ -44,11 +41,14 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   const dismiss = useDismiss('/(tabs)/settings');
   const sidebar = useWorkspaceSidebar();
   const accountAccess = useFamilyAccess(client, readerId);
+  const { width, fontScale } = useWindowDimensions();
   const [panel, setPanel] = useState<FamilyPanel>('money');
-  const [accessPanel, setAccessPanel] = useState<AccessPanel>('sharing');
+  const [taskWidth, setTaskWidth] = useState(0);
   const [visitedAccess, setVisitedAccess] = useState(false);
+  const [expandedReviewFor, setExpandedReviewFor] = useState<string | null>(null);
   const scroll = useRef<ScrollView>(null);
-  const accountHeading = useRef<Text>(null);
+  useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [panel]);
+  const focus = useInlineFocus<FamilyPanel | 'separation'>();
   const verified = accountAccess.verified && !accountAccess.isError ? accountAccess.data : undefined;
   const [previousAccess, setPreviousAccess] = useState<typeof verified>(undefined);
   if (verified && verified !== previousAccess) setPreviousAccess(verified);
@@ -56,19 +56,24 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   // mounted while checks or cache eviction temporarily remove the live data.
   const access = verified ?? previousAccess;
   const checking = !verified || accountAccess.isFetching;
-  const sharing = panel === 'access' && accessPanel === 'sharing';
-  const people = panel === 'access' && accessPanel !== 'sharing';
+  const sharing = panel === 'sharing';
+  const people = panel === 'people' || panel === 'invitations';
+  const solo = access?.workspace.members.length === 1;
+  const householdId = access?.workspace.household.id;
+  const taskSpace = (taskWidth || width - 32) / Math.max(1, fontScale);
+  const columns = taskSpace >= 500 ? undefined : taskSpace >= 250 ? 2 : 1;
 
-  useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [panel, accessPanel]);
-
-  function selectPanel(next: FamilyPanel) {
-    if (next === 'access') setVisitedAccess(true);
+  function selectPanel(next: FamilyPanel, target?: FamilyPanel | 'separation') {
+    if (target) focus.request(target);
+    else focus.cancel();
+    if (next === panel) return;
+    if (next !== 'money') setVisitedAccess(true);
     setPanel(next);
+    void accountAccess.refetch({ cancelRefetch: false });
   }
 
   function openAccountSharing() {
-    setAccessPanel('sharing');
-    selectPanel('access');
+    selectPanel('sharing', 'sharing');
   }
 
   async function finishFamilyExit(householdId: string, revision: string) {
@@ -92,13 +97,10 @@ function FamilyScreen({ readerId }: { readerId: string }) {
     router.replace('/(tabs)/dashboard');
   }
 
-  function focusAccountSharing() {
-    scroll.current?.scrollTo({ y: 0, animated: false });
-    requestAnimationFrame(() => {
-      if (!accountHeading.current) return;
-      if (Platform.OS === 'web') accountHeading.current.focus();
-      else AccessibilityInfo.sendAccessibilityEvent(accountHeading.current, 'focus');
-    });
+  function openSeparationReview() {
+    if (!householdId || solo || checking) return;
+    setExpandedReviewFor(householdId);
+    selectPanel('people', 'separation');
   }
 
   return (
@@ -123,58 +125,60 @@ function FamilyScreen({ readerId }: { readerId: string }) {
                   {sidebar ? `${access.workspace.household.name} · ` : ''}{access.reader.role === 'owner' ? 'Owner' : 'Member'} · {access.workspace.members.length} {access.workspace.members.length === 1 ? 'person' : 'people'}
                 </Text>
               </View>
-              <IconButton name="refresh-outline" label="Refresh family" disabled={accountAccess.isFetching} onPress={() => {
-                void accountAccess.refetch();
-              }} />
+              <View className="flex-row flex-wrap items-center gap-2">
+                <Button label="Join a family" variant="secondary" onPress={() => router.push('/family/accept')} />
+                <IconButton name="refresh-outline" label="Refresh family" disabled={accountAccess.isFetching} onPress={() => {
+                  void accountAccess.refetch();
+                }} />
+              </View>
             </View>
-            <SegmentedControl options={PANELS} value={panel} onChange={selectPanel} className="w-full sm:max-w-[360px]" />
-            {panel === 'money' && access.workspace.members.length === 1 && access.shared.length === 0 && !accountAccess.isFetching ? (
+            <View role="group" accessibilityLabel="Family sections" className="w-full max-w-[640px]"
+              onLayout={(event) => setTaskWidth(event.nativeEvent.layout.width)}>
+              <SegmentedControl options={PANELS} value={panel} columns={columns} selectedRef={focus.target<View>(panel)}
+                onChange={(next) => selectPanel(next)} />
+            </View>
+            {panel === 'money' && solo ? (
               <Card className="items-start gap-4 rounded-[22px] p-5 sm:p-6">
                 <IconBadge name="people-outline" size={46} />
                 <View className="gap-1">
                   <Text accessibilityRole="header" aria-level={3} className="text-lg font-semibold text-ink-900 dark:text-ink-50">Set up family sharing</Text>
-                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">You’re the only member right now. Begin by choosing which accounts you want a future family member to see.</Text>
-                </View>
-                <View className="gap-1 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
-                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Review accounts before inviting someone</Text>
-                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Private accounts stay with their owners. People who join can see Family accounts and their history.</Text>
+                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Private accounts stay with you. People who join can see Family accounts and their history.</Text>
                 </View>
                 <View className="flex-row flex-wrap gap-2">
-                  <Button label="Choose account access" onPress={openAccountSharing} />
-                  <Button label="Invite someone" variant="secondary" onPress={() => { setAccessPanel('invitations'); selectPanel('access'); }} />
+                  <Button label="Choose account access" disabled={checking} onPress={openAccountSharing} />
+                  {access.reader.role === 'owner' ? <Button label="Invite someone" variant="secondary" disabled={checking}
+                    onPress={() => selectPanel('invitations', 'invitations')} /> : null}
                 </View>
               </Card>
-            ) : panel === 'money' ? (
+            ) : null}
+            {panel === 'money' && (!solo || access.shared.length > 0) ? (
               <FamilyMoney key={access.workspace.household.id} client={client} readerId={readerId} workspace={access.workspace}
                 accounts={access.shared} accessPending={checking} onManage={openAccountSharing}
                 onMyActivity={() => router.dismissTo({ pathname: '/(tabs)/transactions', params: { mine: '1', resetFilters: '1' } })} />
             ) : null}
             {visitedAccess ? (
-              <Activity mode={panel === 'access' ? 'visible' : 'hidden'}>
-                <View className="gap-3">
-                  <View role="group" accessibilityLabel="People and access">
-                    <SegmentedControl options={ACCESS_PANELS} value={accessPanel} onChange={setAccessPanel} className="w-full sm:max-w-[465px]" />
+              <>
+                <Activity mode={sharing ? 'visible' : 'hidden'}>
+                  <View className="gap-3">
+                    <FamilyVisibility client={client} accounts={access.owned} householdId={access.workspace.household.id}
+                      readerId={readerId} checking={checking || !sharing} reviewVisible={Boolean(verified) && sharing}
+                      onReviewSeparation={solo ? undefined : openSeparationReview} onViewAccounts={() => router.push('/(tabs)/accounts')} />
+                    {access.owned.length ? <FamilySharingHistory client={client} accounts={access.owned} householdId={access.workspace.household.id}
+                      readerId={readerId} timeZone={access.workspace.household.timezone} checking={checking || !sharing} /> : null}
                   </View>
-                  <Activity mode={sharing ? 'visible' : 'hidden'}>
-                    <View className="gap-3">
-                      {access.workspace.members.length > 1 ? (
-                        <FamilySeparationReview client={client} readerId={readerId} householdId={access.workspace.household.id}
-                          checking={checking || !sharing} onSharing={focusAccountSharing}
-                          onLeave={(revision) => finishFamilyExit(access.workspace.household.id, revision)} />
-                      ) : null}
-                      <FamilyVisibility client={client} accounts={access.owned} householdId={access.workspace.household.id}
-                        readerId={readerId} checking={checking || !sharing} reviewVisible={Boolean(verified) && sharing}
-                        headingRef={accountHeading} onViewAccounts={() => router.push('/(tabs)/accounts')} />
-                      {access.owned.length ? <FamilySharingHistory client={client} accounts={access.owned} householdId={access.workspace.household.id}
-                        readerId={readerId} timeZone={access.workspace.household.timezone} checking={checking || !sharing} /> : null}
-                    </View>
-                  </Activity>
-                  <Activity mode={people ? 'visible' : 'hidden'}>
-                    <FamilyPeople key={access.reader.role} workspace={access.workspace} readerId={readerId}
-                      checking={checking || !people} section={accessPanel === 'invitations' ? 'invitations' : 'people'} />
-                  </Activity>
-                </View>
-              </Activity>
+                </Activity>
+                <Activity mode={people ? 'visible' : 'hidden'}>
+                  <FamilyPeople key={access.reader.role} workspace={access.workspace} readerId={readerId}
+                    checking={checking || !people} section={panel === 'invitations' ? 'invitations' : 'people'}
+                    afterMembers={solo ? null : (
+                      <FamilySeparationReview client={client} readerId={readerId} householdId={access.workspace.household.id}
+                        checking={checking || panel !== 'people'} expanded={expandedReviewFor === householdId}
+                        onExpandedChange={(expanded) => setExpandedReviewFor(expanded ? access.workspace.household.id : null)}
+                        triggerRef={checking || panel !== 'people' ? undefined : focus.target<View>('separation')}
+                        onSharing={openAccountSharing} onLeave={(revision) => finishFamilyExit(access.workspace.household.id, revision)} />
+                    )} />
+                </Activity>
+              </>
             ) : null}
           </ScrollView>
         </Activity>
