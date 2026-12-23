@@ -13,7 +13,7 @@ import {
 
 import { sessionStorage } from './sessionStorage';
 import { authSessionKey, sessionDataClient, withWebOAuthClient } from './supabase';
-import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, storedAccessToken, type AuthStorageEntry } from './authSession';
+import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, storedAccessToken, webExchangeKey, type AuthStorageEntry } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
   createNativeLinkQueue, initialNativeUrl, isNativeOAuthPath, NATIVE_OAUTH_CALLBACK, NATIVE_OAUTH_TTL_MS,
@@ -108,6 +108,9 @@ const APP_SCHEME = Constants.expoConfig?.scheme;
 const INTENT_KEY = 'mintea.auth-intent';
 const TASK_KEY = 'mintea.auth-task';
 const WEB_OAUTH_KEY = `${authSessionKey}-web-oauth`;
+// The shared marker contains only a nonce. A null credential alone cannot
+// distinguish an untouched browser from a completed sign-in/sign-out cycle.
+const WEB_EXCHANGE_KEY = webExchangeKey(authSessionKey);
 const WEB_OAUTH_TTL_MS = 10 * 60_000;
 const RECOVERY_KEY = 'mintea.auth-recovery';
 const SIGNED_IN_RESET_KEY = 'mintea.auth-signed-in-reset';
@@ -418,9 +421,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const localStep = Platform.OS === 'web' ? runAuthCommand : <T,>(step: () => Promise<T>) => step();
     const matches = (raw: string | null) => isCurrent() && matchesStoredSession(raw, expected);
     const resetExpectation: readonly AuthStorageEntry[] = signedInResetRecord === undefined ? [] : [[SIGNED_IN_RESET_KEY, signedInResetRecord]];
+    const reservation: AuthStorageEntry[] = Platform.OS === 'web' ? [[WEB_EXCHANGE_KEY, Crypto.randomUUID()]] : [];
     const reserved = await localStep(async () => {
       const verifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
-      if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null]],
+      if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null], ...reservation],
         [[NATIVE_VERIFIER_KEY, verifier], ...resetExpectation])) return null;
       return { verifier };
     });
@@ -432,8 +436,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const accepted = next && (!requireRecovery || recovery) && (!expected || expected.user.id === next.user.id) ? next : null;
     if (!accepted) return null;
     return localStep(async () => {
-      const updates: AuthStorageEntry[] = [];
-      const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...resetExpectation];
+      const updates: AuthStorageEntry[] = Platform.OS === 'web' ? [[WEB_EXCHANGE_KEY, null]] : [];
+      const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...resetExpectation, ...reservation];
       if (recovery) {
         const sessionId = localSessionId(accepted);
         if (!sessionId) return null;
@@ -755,8 +759,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             const isCurrent = () => oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
               expectedCallback === callbackEpoch.current &&
               readWebOAuthAttempt(oauth.id)?.verifier === oauth.verifier;
-            const available = await runAuthCommand(async () => isCurrent() &&
-              await sessionStorage.getItem(authSessionKey) === null && isCurrent());
+            const reservation: AuthStorageEntry = [WEB_EXCHANGE_KEY, Crypto.randomUUID()];
+            const available = await runAuthCommand(() => sessionStorage.updateIfCurrent(authSessionKey,
+              (raw) => raw === null && isCurrent(), [reservation], [[WEB_EXCHANGE_KEY, oauth.id]]));
             if (!available) return null;
             const result = await exchangePrivateCode(oauth.verifier, code);
             const linked = result?.data.session;
@@ -764,7 +769,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             return runAuthCommand(async () => {
               // A tab can sign in while the exchange is in flight. Check again
               // under the same write lock used for ordinary SDK session writes.
-              if (!await sessionStorage.setIfCurrent?.(authSessionKey, JSON.stringify(linked), (raw) => raw === null && isCurrent())) return null;
+              if (!await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null && isCurrent(),
+                [[WEB_EXCHANGE_KEY, null], [authSessionKey, JSON.stringify(linked)]], [reservation])) return null;
               const stored = storedAccessToken(await sessionStorage.getItem(authSessionKey));
               const current = boundary.snapshot().session;
               if (stored !== linked.access_token || expectedCallback !== callbackEpoch.current ||
@@ -857,7 +863,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     androidAuthReturn.current?.cancel();
     clearWebOAuthAttempt();
     const endSession = async () => {
-      const related = Platform.OS === 'web' ? [SIGNED_IN_RESET_KEY] : [SIGNED_IN_RESET_KEY, NATIVE_OAUTH_KEY];
+      const related = [SIGNED_IN_RESET_KEY, Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY];
       const isCurrent = () => boundary.snapshot().scope === dataScope;
       const removed = authSessionKey ? await forgetLocalSession(sessionStorage, authSessionKey, initial.session, related,
         () => isCurrent() && isActive()) : null;
@@ -973,6 +979,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           });
           if (launchedWebOAuth.current !== id) return;
           if (!url || !verifier) throw new AuthActionError('Could not reach Google. Try again.');
+          // Another tab may finish a sign-in and sign out while this tab is
+          // away at the chooser. Require this launch when reserving the return.
+          const started = await sessionStorage.updateIfCurrent(authSessionKey,
+            (raw) => raw === null && !boundary.snapshot().session && launchedWebOAuth.current === id,
+            [[WEB_EXCHANGE_KEY, id]]);
+          if (!started) throw new AuthActionError('Your session changed. Try again.');
+          if (launchedWebOAuth.current !== id) return;
           try {
             window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
               id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(providerInvite),
@@ -1066,7 +1079,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
       await verifyReader();
       const keys = [NATIVE_VERIFIER_KEY, SIGNED_IN_RESET_KEY, INTENT_KEY];
-      if (Platform.OS !== 'web') keys.push(NATIVE_OAUTH_KEY);
+      keys.push(Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY);
       const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
       let resetSessionId: string | undefined;
       if (session) {
@@ -1085,7 +1098,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const { error } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
           (verifier) => runAuthCommand(async () => {
             const updates = [[SIGNED_IN_RESET_KEY, resetRecord], [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]] as const;
-            const entries = Platform.OS === 'web' ? updates : [[NATIVE_OAUTH_KEY, null] as const, ...updates];
+            const entries = [[Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY, null] as const, ...updates];
             if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, entries, expected)) throw changed();
             published = verifier;
             await verifyReader();

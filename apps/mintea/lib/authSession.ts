@@ -119,6 +119,8 @@ export async function forgetLocalSession(
   return removed ? { accessToken } : null;
 }
 
+export const webExchangeKey = (sessionKey: string) => `${sessionKey}-pending-return`;
+
 /** Give the SDK its own view of shared storage, separate from app reads and sign-out. */
 export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKey: string,
   staleWrite: () => Error, send: typeof fetch = globalThis.fetch) {
@@ -127,9 +129,14 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   const observed = new Set<string>();
   const verifierKey = sessionKey + '-code-verifier';
   const userKey = sessionKey + '-user';
+  // Implicit SDK sign-out (expiry or revocation) also retires browser returns.
+  const browserExit: AuthStorageEntry[] = 'readSessionSnapshot' in storage ? [[webExchangeKey(sessionKey), null]] : [];
   let lastRead: string | null = null;
   let verifier: string | null = null;
   let failedRefresh: CleanupSnapshot | null = null;
+  // Supabase coalesces refresh calls on this client. Match only the returned
+  // token so an abandoned refresh can never block a separate password login.
+  let rotated: { token: string; original: string | null } | null = null;
   let revokedUser: CleanupSnapshot | null = null;
   let retry: RefreshAttempt | null = null;
   let retryExpiry: ReturnType<typeof setTimeout> | undefined;
@@ -198,6 +205,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     const original = retry?.body === init.body && Date.now() < retry.retryUntil ? retry : null;
     clearRetry();
     failedRefresh = null;
+    rotated = null;
     const attempt = original ?? await captureRefresh(init.body);
     try {
       const response = await send(input, init);
@@ -205,6 +213,12 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
         allowRetry(attempt);
       } else if (!response.ok) {
         failedRefresh = attempt.snapshot;
+      } else {
+        // The SDK checks storage before saving, but another tab can sign out
+        // between that check and setItem. Even an opaque token is a refresh.
+        const session = await response.clone().json();
+        if (typeof session?.access_token !== 'string' || !session.access_token) throw staleWrite();
+        rotated = { token: session.access_token, original: attempt.snapshot.raw };
       }
       return response;
     } catch (error) {
@@ -235,9 +249,14 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     },
     async setItem(key: string, value: string) {
       const id = key === sessionKey ? sessionId(value) : null;
-      // A refresh preserves the ID it read. A new sign-in creates a new ID.
-      if (!id || !observed.has(id)) await storage.setItem(key, value);
-      else if (!await storage.setIfCurrent(key, value, (raw) => sessionId(raw) === id)) throw staleWrite();
+      if (key === sessionKey && rotated && storedAccessToken(value) === rotated.token) {
+        const { original } = rotated;
+        rotated = null;
+        if (!original || !await storage.setIfCurrent(key, value, (raw) => raw === original)) throw staleWrite();
+      } else if (id && observed.has(id)) {
+        // Other updates (e.g. MFA) must still belong to the current login.
+        if (!await storage.setIfCurrent(key, value, (raw) => sessionId(raw) === id)) throw staleWrite();
+      } else await storage.setItem(key, value);
       if (key === sessionKey) lastRead = value;
       if (key === verifierKey) verifier = value;
     },
@@ -261,7 +280,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       verifier = null;
       if (expected === null) return;
       await storage.updateIfCurrent(key, (raw) => raw === expected,
-        [[key, null], [verifierKey, null], [userKey, null]],
+        [...browserExit, [key, null], [verifierKey, null], [userKey, null]],
         attempt ? [[verifierKey, attempt.verifier]] : []);
     },
   };
