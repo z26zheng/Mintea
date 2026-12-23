@@ -54,7 +54,8 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
     destinationFrame.current = null;
   }, []);
 
-  const focusDestinationTab = useCallback((route: string, previous: HTMLElement | null, findEntry: boolean) => {
+  const focusDestinationTab = useCallback((route: string, previous: HTMLElement | null, findEntry: boolean,
+    selector = findEntry ? 'input[role="searchbox"]' : undefined) => {
     const source = document.getElementById('mintea-content');
     const deadline = performance.now() + 1500;
     const expectedRevision = activeRevision.current;
@@ -74,7 +75,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
       if (current && current !== source && !destination) return;
       // React Native Web may restore the Search opener when the dialog unmounts.
       // The page can take that focus, but leave any newer control alone.
-      const target = findEntry ? destination?.querySelector('input[role="searchbox"]') : destination;
+      const target = selector ? destination?.querySelector(selector) : destination;
       if (focusReturnedControl({ opener: null, fallback: () => target, replaceFocus: previous }, document) !== 'wait') return;
       destinationFrame.current = requestAnimationFrame(readDestination);
     }
@@ -127,6 +128,13 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
       if (command) {
         const pathname = typeof command.href === 'string' ? command.href : command.href.pathname;
         if (pathname.startsWith('/(tabs)/')) {
+          const planTask = pathname === '/(tabs)/plan' && typeof command.href !== 'string' ? command.href.params?.task : undefined;
+          if (Platform.OS === 'web' && (planTask === 'recurring-contributions' || planTask === 'automated-savings')) {
+            // The sidebar survives tab navigation and can receive focus again
+            // when Search closes. Let the requested guide take that focus.
+            const opener = launcher?.current;
+            focusDestinationTab('plan', previous ?? (opener instanceof HTMLElement ? opener : null), false, `#${planTask}`);
+          }
           // Settings disclosures and other task-specific routes own their focus.
           const findEntry = command.id === 'find-transaction';
           if (Platform.OS === 'web' && (typeof command.href === 'string' || findEntry)) {
