@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { createElement } from 'react';
+import { createElement, isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
@@ -114,7 +114,8 @@ function setup(platform = 'web') {
     '../../lib/authFlow': { CONFIRMATION_RESEND_DELAY_MS },
   }, '../apps/mintea/components/auth/useEmailCooldown.ts') };
   modules['./PasswordSettings'] = { PasswordSettings: load('PasswordSettings', modules) };
-  modules['./SessionSettings'] = { SessionSettings: load('SessionSettings', modules) };
+  const SessionSettings = load('SessionSettings', modules);
+  modules['./SessionSettings'] = { SessionSettings };
   const Profile = load('ProfileSettings', modules);
   const Access = load('AccessSettings', modules);
   return {
@@ -122,6 +123,10 @@ function setup(platform = 'web') {
     remount(nextScope = scope) { state.length = 0; sessionScope = nextScope; },
     settled: () => pending,
     press: (name) => buttons.get(name).onPress(),
+    renderSessionTree() {
+      position = 0;
+      return SessionSettings({ hasDrafts: false });
+    },
     render({ access = false, hasDrafts = false, topic } = {}) {
       position = 0;
       buttons.clear();
@@ -321,6 +326,44 @@ test('native Cancel, Android Back and iOS accessibility escape preserve the curr
       assert.equal(ui.authTask.signInStatus(), null);
       assert.deepEqual(ui.events, []);
     }
+  }
+});
+
+test('Android keeps the focused session opener in place as Cancel before the explicit confirmation', () => {
+  function controls(element, path = []) {
+    if (!isValidElement(element)) return [];
+    const { props } = element;
+    const children = Array.isArray(props.children) ? props.children : [props.children];
+    const descendants = children.flatMap((child, index) => controls(child, [...path, index]));
+    const label = props.accessibilityLabel ?? props.label;
+    return label ? [{ element, path, label }, ...descendants] : descendants;
+  }
+  for (const [label, other] of [['Switch account', 'Sign out'], ['Sign out', 'Switch account']]) {
+    const ui = setup('android');
+    const initial = controls(ui.renderSessionTree());
+    const opener = initial.find((control) => control.label === label);
+    assert.match(opener.element.props.className, /android:focus:border-ink-950/);
+    opener.element.props.onPress();
+    assert.deepEqual(ui.events, []);
+
+    const decision = controls(ui.renderSessionTree());
+    const [cancel, confirm] = decision.filter(({ element }) => !element.props.disabled);
+    assert.equal(cancel.label, 'Cancel');
+    assert.equal(confirm.label, label);
+    assert.deepEqual(cancel.path, opener.path);
+    assert.equal(cancel.element.type, opener.element.type);
+    assert.equal(cancel.element.props.ref, opener.element.props.ref);
+    assert.match(cancel.element.props.className, /android:focus:border-ink-950/);
+    assert.match(confirm.element.props.className, /dark:android:focus:border-ink-50/);
+    const inactive = decision.find((control) => control.label === other).element.props;
+    assert.equal(inactive.tabIndex, -1);
+    assert.equal(inactive.importantForAccessibility, 'no-hide-descendants');
+    cancel.element.props.onPress();
+
+    const restored = controls(ui.renderSessionTree()).find((control) => control.label === label);
+    assert.deepEqual(restored.path, opener.path);
+    assert.equal(restored.element.props.ref, opener.element.props.ref);
+    assert.deepEqual(ui.events, []);
   }
 });
 

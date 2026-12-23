@@ -16,11 +16,14 @@ type SessionProps = {
   revealSession?: (node: View) => void;
 };
 
+const androidFocusBorder = 'android:border-2 android:focus:border-ink-950 dark:android:focus:border-ink-50';
+
 // Profile and Access use the same two-step flow. Opening a shortcut, a search
 // result or a deep link can focus the controls but never ends a session.
 export function SessionSettings({ hasDrafts, children, targetRef, onStart, revealSession }: SessionProps) {
   const { session, signOut, authTask } = useAuth();
   const { colors } = useTheme();
+  const android = Platform.OS === 'android';
   const focused = useIsFocused();
   const queries = useQueryClient();
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
@@ -90,52 +93,95 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
   const disabled = busy || leave.isPending;
   const switching = action === 'switch-account';
   const control = 'min-h-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+  const initialRow = `max-w-full flex-row flex-wrap items-center gap-1 ${disabled ? 'opacity-50' : ''}`;
+  const decisionStyle = 'gap-2 border-t border-ink-200 pt-3 dark:border-ink-800 web:scroll-my-2';
+  const decisionRow = 'flex-row flex-wrap justify-end gap-2 pt-1';
+
+  function revealDecision() {
+    if (focused && decision.current) revealSession?.(decision.current);
+  }
+
+  function sessionButton(status: SignInStatus) {
+    const switchAction = status === 'switch-account';
+    const cancelAction = android && action === status;
+    const hidden = android && action !== null && !cancelAction;
+    const inactive = cancelAction ? leave.isPending : disabled;
+    const label = cancelAction ? 'Cancel' : switchAction ? 'Switch account' : 'Sign out';
+    const surface = cancelAction ? 'min-h-12 min-w-11 border-ink-300 bg-white px-3 dark:border-ink-700 dark:bg-ink-800'
+      : switchAction ? 'bg-mint-50 hover:bg-mint-100 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900'
+        : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800';
+    const border = cancelAction ? '' : 'android:border-transparent';
+    const opacity = cancelAction && inactive ? 'opacity-50' : '';
+    return (
+      <Pressable ref={switchAction ? switchButton : signOutButton} accessibilityRole="button" accessibilityLabel={label}
+        disabled={inactive || hidden} accessibilityState={{ disabled: inactive || hidden }}
+        tabIndex={hidden ? -1 : undefined} importantForAccessibility={hidden ? 'no-hide-descendants' : undefined}
+        onPress={cancelAction ? cancel : () => start(status)}
+        className={`${control} ${androidFocusBorder} ${surface} ${border} ${opacity} ${hidden ? 'hidden' : ''}`}>
+        {!cancelAction ? <DecorativeIcon name={switchAction ? 'swap-horizontal-outline' : 'log-out-outline'} size={17}
+          color={switchAction ? colors.accent : colors.textMuted} /> : null}
+        <Text className={`min-w-0 shrink text-center text-sm font-semibold ${switchAction && !cancelAction
+          ? 'text-mint-800 dark:text-mint-300' : 'text-ink-700 dark:text-ink-200'}`}>{label}</Text>
+      </Pressable>
+    );
+  }
+
+  const explanation = action ? (
+    <>
+      <Text ref={confirmation} tabIndex={-1} accessibilityRole="header" aria-level={3} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+        {switching ? 'Switch accounts?' : 'Sign out of Mintea?'}
+      </Text>
+      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        {switching ? 'Sign out here to use another account. ' : ''}
+        Other devices stay signed in. Your banks stay connected.
+        {hasDrafts ? ' You’ll lose unsaved settings drafts and scenarios on this device.' : ' Unsaved scenarios on this device will close.'}
+      </Text>
+      {leave.isError ? <ErrorNotice message={Platform.OS === 'web'
+        ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
+        : 'Couldn’t sign out. Check your connection and try again.'} /> : null}
+    </>
+  ) : null;
+  const confirm = action ? (
+    <Button label={switching ? 'Switch account' : 'Sign out'} className={`!px-3 android:border-transparent ${androidFocusBorder}`}
+      loading={leave.isPending} disabled={busy && !leave.isPending}
+      onPress={() => {
+        if (disabled || submitting.current) return;
+        submitting.current = true;
+        leave.mutate(action);
+      }} />
+  ) : null;
+
   return (
     <View className="gap-3" {...escape} onAccessibilityEscape={action ? cancel : undefined}>
-      <View className="flex-row flex-wrap items-center justify-between gap-3">
+      <View collapsable={android ? false : undefined} className="flex-row flex-wrap items-center justify-between gap-3">
         {children ?? (
           <Text selectable className="max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{session?.user.email}</Text>
         )}
-        {!action ? (
-          <View className={`max-w-full flex-row flex-wrap items-center gap-1 ${disabled ? 'opacity-50' : ''}`}>
-            <Pressable ref={switchButton} accessibilityRole="button" accessibilityLabel="Switch account"
-              disabled={disabled} accessibilityState={{ disabled }} onPress={() => start('switch-account')}
-              className={`${control} bg-mint-50 hover:bg-mint-100 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900`}>
-              <DecorativeIcon name="swap-horizontal-outline" size={17} color={colors.accent} />
-              <Text className="min-w-0 shrink text-center text-sm font-semibold text-mint-800 dark:text-mint-300">Switch account</Text>
-            </Pressable>
-            <Pressable ref={signOutButton} accessibilityRole="button" accessibilityLabel="Sign out"
-              disabled={disabled} accessibilityState={{ disabled }} onPress={() => start('signed-out')}
-              className={`${control} hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800`}>
-              <DecorativeIcon name="log-out-outline" size={17} color={colors.textMuted} />
-              <Text className="min-w-0 shrink text-center text-sm font-semibold text-ink-700 dark:text-ink-200">Sign out</Text>
-            </Pressable>
+        {android ? (
+          // Keep the initiating native view attached. Its keyboard focus stays
+          // on Cancel, with the confirmation after it in the normal Tab order.
+          <View ref={decision} collapsable={false} className={action ? `${decisionStyle} w-full` : 'max-w-full'}
+            onLayout={action ? revealDecision : undefined}>
+            {explanation}
+            <View collapsable={false} className={action ? decisionRow : initialRow}>
+              {sessionButton('switch-account')}
+              {sessionButton('signed-out')}
+              {confirm}
+            </View>
+          </View>
+        ) : !action ? (
+          <View className={initialRow}>
+            {sessionButton('switch-account')}
+            {sessionButton('signed-out')}
           </View>
         ) : null}
       </View>
-      {action ? (
-        <View ref={decision} collapsable={false}
-          onLayout={() => { if (focused && decision.current) revealSession?.(decision.current); }}
-          className="gap-2 border-t border-ink-200 pt-3 dark:border-ink-800 web:scroll-my-2">
-          <Text ref={confirmation} tabIndex={-1} accessibilityRole="header" aria-level={3} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">
-            {switching ? 'Switch accounts?' : 'Sign out of Mintea?'}
-          </Text>
-          <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-            {switching ? 'Sign out here to use another account. ' : ''}
-            Other devices stay signed in. Your banks stay connected.
-            {hasDrafts ? ' You’ll lose unsaved settings drafts and scenarios on this device.' : ' Unsaved scenarios on this device will close.'}
-          </Text>
-          {leave.isError ? <ErrorNotice message={Platform.OS === 'web'
-            ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
-            : 'Couldn’t sign out. Check your connection and try again.'} /> : null}
-          <View className="flex-row flex-wrap justify-end gap-2 pt-1">
+      {!android && action ? (
+        <View ref={decision} collapsable={false} onLayout={revealDecision} className={decisionStyle}>
+          {explanation}
+          <View className={decisionRow}>
             <Button label="Cancel" className="!px-3" variant="secondary" disabled={leave.isPending} onPress={cancel} />
-            <Button label={switching ? 'Switch account' : 'Sign out'} className="!px-3" loading={leave.isPending} disabled={busy && !leave.isPending}
-              onPress={() => {
-                if (disabled || submitting.current) return;
-                submitting.current = true;
-                leave.mutate(action);
-              }} />
+            {confirm}
           </View>
         </View>
       ) : null}
