@@ -215,7 +215,9 @@ export default function SignIn() {
     dismissNativeAuthKeyboard();
     clearPassword();
     try {
-      await signInWithProvider(provider, externalInvite, statusKey === 'switch-account', pastedWebInvite);
+      const switching = statusKey === 'switch-account';
+      if (pastedWebInvite) await signInWithProvider(provider, null, switching, true);
+      else await signInWithProvider(provider, invite, switching);
     } catch (caught) {
       setProviderError(caught instanceof AuthActionError ? caught.message : 'Could not open sign-in. Try again.');
       finish();

@@ -3,7 +3,7 @@ import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-ro
 import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { isAuthenticatorCode, listAuthenticators, verifyAuthenticator } from '@mintea/core';
 
-import { AuthButton, AuthFrame, AuthNotice, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
+import { AuthButton, AuthFrame, AuthNotice, AuthResourceLink, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
 import { FinishSignIn } from '../../components/auth/FinishSignIn';
 import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { Field, Loading } from '../../components/ui';
@@ -15,6 +15,16 @@ type VerificationAction = RefObject<'verify' | 'cancel' | null>;
 type Cancellation = { action: VerificationAction; cancelling: boolean; onCancelChange: (busy: boolean) => void };
 
 export default function VerifyMfaRoute() {
+  const { sessionScope } = useAuth();
+  const [owner, setOwner] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  if (owner.scope !== sessionScope) {
+    setOwner({ scope: sessionScope, revision: owner.revision + 1 });
+    return null;
+  }
+  return <VerificationSession key={owner.revision} />;
+}
+
+function VerificationSession() {
   const { session, isLoading, isRecoveringPassword, mfaStatus, recheckMfa, authReturn, familySwitch, resumedInvite } = useAuth();
   const action = useRef<VerificationAction['current']>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -24,7 +34,14 @@ export default function VerifyMfaRoute() {
   const invite = familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite) ?? (reviewFamily ? familySwitch?.token : null) ??
     authReturn?.invite ?? resumedInvite;
 
-  if (isLoading || mfaStatus === 'checking') return <Loading label="Checking your sign-in…" />;
+  if (isLoading || mfaStatus === 'checking') {
+    return (
+      <AuthFrame title="Checking your sign-in" glyph="lock-closed-outline">
+        <Loading />
+        <AuthenticatorHelp />
+      </AuthFrame>
+    );
+  }
   if (!session) return <Redirect href={reviewFamily ? familySwitchDestination('/(auth)/sign-in')
     : familyInviteDestination('/(auth)/sign-in', invite, Platform.OS === 'web')} />;
   if (mfaStatus === 'ready') {
@@ -36,11 +53,26 @@ export default function VerifyMfaRoute() {
       <AuthFrame title="Check your sign-in" glyph="lock-closed-outline"
         description="Mintea could not confirm whether this session needs a second step.">
         <AuthButton label="Try again" disabled={cancelling} onPress={() => { if (!action.current) recheckMfa(); }} />
+        <AuthenticatorHelp disabled={cancelling} />
         <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} disabled={false} {...cancellation} />
       </AuthFrame>
     );
   }
   return <AuthenticatorChallenge key={session.user.id} invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} {...cancellation} />;
+}
+
+function AuthenticatorHelp({ disabled }: { disabled?: boolean }) {
+  return (
+    <View className="gap-1">
+      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        You can use a backup authenticator you’ve already added. From an already verified session, you can add one in Settings → Access → Two-factor sign-in.
+      </Text>
+      <View className="items-start">
+        <AuthResourceLink href={{ pathname: '/help', params: { topic: 'authenticator' } }}
+          label="Help with a lost authenticator" disabled={disabled} />
+      </View>
+    </View>
+  );
 }
 
 function CancelVerification({ invite, reviewFamily, disabled, action, cancelling, onCancelChange }: Cancellation & {
@@ -180,9 +212,7 @@ function AuthenticatorChallenge({ invite, reviewFamily, ...cancellation }: Cance
             disabled={cancelling} onPress={() => { void verify(); }} />
         </>
       )}
-      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-        Lost your authenticator? Try another one you added or manage authenticators from a verified session. Resetting your password still requires a code.
-      </Text>
+      <AuthenticatorHelp disabled={disabled} />
       <CancelVerification invite={invite} reviewFamily={reviewFamily} disabled={busy} {...cancellation} />
     </AuthFrame>
   );

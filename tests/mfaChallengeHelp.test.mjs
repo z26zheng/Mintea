@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+import * as flow from '../apps/mintea/lib/authFlow.ts';
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const invite = 'a'.repeat(64);
+const backup = { id: 'backup', status: 'verified', friendly_name: 'Backup phone' };
+
+function screen(platform) {
+  const auth = {
+    client: {}, session: { user: { id: 'reader' } }, sessionScope: {}, mfaStatus: 'required', recheckMfa() {},
+    signOut() { assert.fail('Opening Help must keep the verification session'); },
+    resumeInvite() { assert.fail('Opening Help must keep the pending invitation in place'); },
+  };
+  const fixture = { params: platform === 'web' ? { '#': `token=${invite}` } : { invite }, factors: [], attempts: [] };
+  const jsx = (type, props, key) => ({ type, props, key });
+  const frames = new Map();
+  let focused = true;
+  let frame, cursor;
+  let seen;
+
+  function useState(initial) {
+    const slots = frame;
+    const index = cursor++;
+    if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+    return [slots[index], (value) => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }];
+  }
+
+  function useEffect(effect, deps) {
+    const index = cursor++;
+    const prior = frame[index];
+    if (prior && deps.every((value, i) => Object.is(value, prior.deps[i]))) return;
+    prior?.cleanup?.();
+    frame[index] = { deps, cleanup: effect() };
+  }
+
+  const modules = {
+    react: { useEffect, useState, useRef: (current) => useState({ current })[0], useCallback: (fn) => fn },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View', Keyboard: { dismiss() {} } },
+    'expo-router': {
+      Link: 'Link', Redirect: 'Redirect', useIsFocused: () => focused, useLocalSearchParams: () => fixture.params,
+      useFocusEffect: (fn) => useEffect(() => { if (focused) return fn(); }, [focused]), useRouter: () => ({}),
+    },
+    'react-native-safe-area-context': {}, 'react-native-svg': {}, '@expo/vector-icons/Ionicons': {}, '../BrandMark': {}, '../ui': {},
+    '../../lib/theme': {}, '../../lib/formKeyboard': {}, '../../lib/authFlow': flow,
+    '../../lib/auth': { useAuth: () => auth },
+    '@mintea/core': {
+      isAuthenticatorCode: (code) => /^\d{6}$/.test(code),
+      async listAuthenticators() {
+        if (fixture.loadError) throw new Error('Unavailable');
+        return fixture.factors;
+      },
+      async verifyAuthenticator(_client, id, code) {
+        fixture.attempts.push([id, code]);
+        await fixture.verify?.();
+      },
+    },
+    '../../components/ui': { Field: 'Field', Loading: 'Loading' },
+    '../../components/auth/FinishSignIn': { FinishSignIn: 'FinishSignIn' },
+  };
+
+  function load(relative) {
+    const source = new URL(relative, import.meta.url);
+    const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
+      fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+    });
+    const exports = {};
+    new Function('require', 'exports', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((id) => {
+      assert.ok(Object.hasOwn(modules, id), id);
+      return modules[id];
+    }, exports, { addEventListener() {}, removeEventListener() {} }, () => 1, () => {});
+    return exports;
+  }
+
+  const { AuthResourceLink } = load('../apps/mintea/components/auth/AuthFrame.tsx');
+  modules['../../components/auth/AuthFrame'] = {
+    AuthResourceLink, AuthFrame: 'AuthFrame', AuthNotice: 'Notice', AuthButton: 'Button', AuthTextButton: 'Button',
+    dismissNativeAuthKeyboard() {}, authKeyboardSubmit: {},
+  };
+  modules['../../components/auth/useClearOnLeave'] = load('../apps/mintea/components/auth/useClearOnLeave.ts');
+  const Route = load('../apps/mintea/app/(auth)/verify-mfa.tsx').default;
+
+  function collect(element, path, nodes) {
+    if (Array.isArray(element)) {
+      element.forEach((child, i) => collect(child, `${path}.${i}`, nodes));
+    } else if (typeof element?.type === 'function') {
+      const id = `${path}:${element.type.name}:${element.key ?? ''}`;
+      seen.add(id);
+      if (!frames.has(id)) frames.set(id, []);
+      frame = frames.get(id);
+      cursor = 0;
+      collect(element.type(element.props), id, nodes);
+    } else if (element?.props) {
+      nodes.push(element);
+      collect(element.props.children, path, nodes);
+    }
+  }
+
+  return {
+    auth, fixture, setFocused(value) { focused = value; },
+    render() {
+      seen = new Set();
+      const nodes = [];
+      collect(jsx(Route, {}), 'route', nodes);
+      for (const [id, slots] of frames) {
+        if (seen.has(id)) continue;
+        slots.forEach((slot) => slot?.cleanup?.());
+        frames.delete(id);
+      }
+      return nodes;
+    },
+  };
+}
+
+function help(nodes) {
+  const link = nodes.find(({ type, props }) => type === 'Link' && props.children.props.accessibilityLabel === 'Help with a lost authenticator');
+  assert.ok(link);
+  assert.equal(link.props.push, true);
+  assert.deepEqual(link.props.href, { pathname: '/help', params: { topic: 'authenticator' } });
+  return link;
+}
+
+test('public authenticator Help is available during checking, load failures, and missing factors without losing the invite', async () => {
+  for (const platform of ['web', 'ios']) {
+    const view = screen(platform);
+    view.auth.mfaStatus = 'checking';
+    help(view.render());
+    view.auth.mfaStatus = 'unavailable';
+    help(view.render());
+    view.auth.mfaStatus = 'required';
+    view.fixture.loadError = true;
+    help(view.render());
+    await tick();
+    const failed = view.render();
+    assert.ok(failed.some(({ props }) => props.children === 'Could not load your authenticators.'));
+    help(failed).props.children.props.onPress();
+    view.setFocused(false);
+    view.render();
+    view.fixture.loadError = false;
+    view.setFocused(true);
+    view.render();
+    await tick();
+    const missing = view.render();
+    assert.ok(missing.some(({ props }) => props.children === 'No supported authenticator is available for this session.'));
+    help(missing);
+    assert.deepEqual(view.fixture.attempts, []);
+
+    view.auth.mfaStatus = 'ready';
+    const destination = view.render().find(({ type }) => type === 'FinishSignIn');
+    assert.equal(destination.props.invite, invite);
+  }
+});
+
+test('a backup factor remains usable and leaving for Help clears the code while preserving password recovery', async () => {
+  const view = screen('web');
+  view.auth.isRecoveringPassword = true;
+  view.fixture.factors = [{ id: 'primary', status: 'verified', friendly_name: 'Primary phone' }, backup];
+  const response = Promise.withResolvers();
+  view.fixture.verify = () => response.promise;
+  view.render();
+  await tick();
+  view.render().find(({ type, props }) => type === 'Pressable' && props.children?.props?.children === 'Backup phone').props.onPress();
+  view.render().find(({ type }) => type === 'Field').props.onChangeText('123456');
+  view.render().find(({ props }) => props.label === 'Verify sign-in').props.onPress();
+  assert.deepEqual(view.fixture.attempts, [['backup', '123456']]);
+  const busy = view.render();
+  assert.equal(busy.find(({ props }) => props.accessibilityLabel === 'Help with a lost authenticator').props.disabled, true);
+  response.reject(new Error('Enter a fresh code.'));
+  await tick();
+  assert.ok(view.render().some(({ props }) => props.error === 'Enter a fresh code.'));
+
+  view.render().find(({ type }) => type === 'Field').props.onChangeText('654321');
+  help(view.render()).props.children.props.onPress();
+  view.setFocused(false);
+  view.render();
+  view.setFocused(true);
+  view.render();
+  await tick();
+  assert.equal(view.render().find(({ type }) => type === 'Field').props.value, '');
+  assert.equal(view.auth.isRecoveringPassword, true);
+  assert.deepEqual(view.fixture.params, { '#': `token=${invite}` });
+
+  view.render().find(({ type }) => type === 'Field').props.onChangeText('112233');
+  view.auth.sessionScope = {};
+  assert.deepEqual(view.render(), []);
+  view.render();
+  await tick();
+  assert.equal(view.render().find(({ type }) => type === 'Field').props.value, '');
+
+  view.auth.mfaStatus = 'ready';
+  assert.equal(view.render().find(({ type }) => type === 'Redirect').props.href, '/(auth)/reset-password');
+});

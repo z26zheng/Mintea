@@ -266,7 +266,9 @@ export function AuthResourceLinks({ disabled = false }: { disabled?: boolean }) 
   );
 }
 
-function AuthResourceLink({ href, label, disabled }: { href: '/help' | '/privacy'; label: string; disabled: boolean }) {
+type AuthResourceHref = '/help' | '/privacy' | { pathname: '/help'; params: { topic: 'authenticator' } };
+
+export function AuthResourceLink({ href, label, disabled = false }: { href: AuthResourceHref; label: string; disabled?: boolean }) {
   const control = (
     <Pressable accessibilityRole="link" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled}
       onPress={dismissNativeAuthKeyboard}
