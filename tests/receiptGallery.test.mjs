@@ -670,14 +670,29 @@ test('receipt handoff can stage a photo offline and only uploads after an explic
   assert.deepEqual(reads, []);
 });
 
-test('receipt dialog keeps its primary action outside the list when space allows and scrolls it at the start when squeezed', () => {
+test('receipt dialog pins the primary action when space allows and keeps Android traversal in the body first', () => {
   const primaryAction = node('Button', { label: 'Add 12 items to draft' });
   const priceList = node('View', { testID: 'price-list' });
   for (const [platform, dismissMode] of [['ios', 'interactive'], ['android', 'on-drag'], ['web', 'none']]) {
+    const android = platform === 'android';
     const heights = [];
     let index = 0;
+    let deps;
+    let cleanup;
+    let nextFocus;
+    const register = (tag) => {
+      nextFocus = tag;
+      return () => { nextFocus = undefined; };
+    };
     const ReceiptDialogContent = loadComponent('ReceiptDialogContent', {
       react: {
+        useRef: () => ({ current: { getScrollableNode: () => { assert.ok(android); return 47; } } }),
+        useLayoutEffect(effect, next) {
+          if (deps && next.every((value, slot) => value === deps[slot])) return;
+          cleanup?.();
+          deps = next;
+          cleanup = effect();
+        },
         useState(initial) {
           const slot = index++;
           heights[slot] ??= initial;
@@ -687,16 +702,20 @@ test('receipt dialog keeps its primary action outside the list when space allows
       'react/jsx-runtime': jsxRuntime,
       'react-native': { Platform: { OS: platform }, ScrollView: 'ScrollView', View: 'View' },
       '../lib/formKeyboard': { formKeyboardDismissMode },
+      './LedgerActionDialog': { useDialogScrollFocus: () => register },
     });
-    function render() {
+    function render(action = primaryAction) {
       index = 0;
-      const layout = ReceiptDialogContent({ children: priceList, primaryAction });
+      const layout = ReceiptDialogContent({ children: priceList, primaryAction: action });
       const [scroll, footer] = layout.props.children;
-      const [inlineAction, content] = scroll.props.children;
+      const [before, content, after] = scroll.props.children;
+      const inlineAction = android ? after : before;
+      assert.equal(android ? before : after, null);
       assert.equal(content.props.children, priceList);
       assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled');
       assert.equal(scroll.props.keyboardDismissMode, dismissMode);
-      assert.equal(Number(Boolean(footer)) + Number(Boolean(inlineAction)), 1);
+      assert.equal(Number(Boolean(footer)) + Number(Boolean(inlineAction)), Number(Boolean(action)));
+      assert.equal(nextFocus, android && footer ? 47 : undefined);
       return { layout, footer, inlineAction };
     }
     function measure(element, height) {
@@ -717,6 +736,7 @@ test('receipt dialog keeps its primary action outside the list when space allows
     assert.equal(result.inlineAction.props.children, primaryAction);
     measure(result.layout, 290);
     assert.equal(render().footer.props.children, primaryAction);
+    assert.equal(render(null).footer, null);
   }
 });
 

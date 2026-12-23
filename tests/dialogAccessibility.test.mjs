@@ -335,8 +335,15 @@ for (const style of ['fade', 'slide']) {
   });
 }
 
+const dialogReact = {
+  createContext: () => ({ Provider: 'scrollFocusProvider' }),
+  useCallback: (callback) => callback,
+  useState: (value) => [value, () => {}],
+};
+
 test('transaction confirmation exposes its title as the dialog name and a level 2 heading', () => {
   const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
+    react: dialogReact,
     'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -349,6 +356,7 @@ test('transaction confirmation exposes its title as the dialog name and a level 
 
 test('a protected receipt backdrop keeps the dim surface without dismissing through it', () => {
   const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
+    react: dialogReact,
     'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -363,6 +371,39 @@ test('a protected receipt backdrop keeps the dim surface without dismissing thro
   assert.equal(backdropProps(protectedDialog).onPress, undefined);
   assert.equal(protectedDialog.props.onRequestClose, onClose);
   assert.equal(find(protectedDialog, (props) => props.accessibilityLabel === 'Close').onPress, onClose);
+});
+
+test('Android form dialog Close enters the current receipt scroll view before reaching the footer', () => {
+  let registeredTag = null;
+  const Platform = { OS: 'android' };
+  const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
+    react: { ...dialogReact, useState: () => [registeredTag, (value) => {
+      registeredTag = typeof value === 'function' ? value(registeredTag) : value;
+    }] },
+    'react-native': { Platform, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
+  });
+  const render = (form = true) => LedgerActionDialog({ title: 'Receipts', onClose() {}, form, children: 'Receipt form' });
+  const close = (dialog) => find(dialog, (props) => props.accessibilityLabel === 'Close');
+  const before = render();
+  assert.equal(close(before).nextFocusForward, undefined);
+  const target = find(before, (props) => typeof props.value === 'function');
+  assert.equal(target.children, 'Receipt form');
+  const removeOriginal = target.value(47);
+  assert.equal(close(render()).nextFocusForward, 47);
+  const removeReplacement = target.value(51);
+  removeOriginal();
+  assert.equal(close(render()).nextFocusForward, 51);
+  assert.equal(close(render(false)).nextFocusForward, undefined);
+  for (const platform of ['ios', 'web']) {
+    Platform.OS = platform;
+    assert.equal(close(render()).nextFocusForward, undefined, platform);
+  }
+  Platform.OS = 'android';
+  removeReplacement();
+  assert.equal(close(render()).nextFocusForward, undefined);
 });
 
 test('a web form dialog follows the visual viewport as the keyboard resizes and pans it', (context) => {
@@ -384,7 +425,7 @@ test('a web form dialog follows the visual viewport as the keyboard resizes and 
     else delete globalThis.window;
   });
   const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
-    react: { useEffect(setup) { effect = setup; }, useState: () => [bounds, (value) => { bounds = value; }] },
+    react: { ...dialogReact, useEffect(setup) { effect = setup; }, useState: () => [bounds, (value) => { bounds = value; }] },
     'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },

@@ -1,9 +1,15 @@
-import { useEffect, useState, type ReactNode, type Ref } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode, type Ref } from 'react';
 import { Platform, Pressable, ScrollView, Text, View, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useTheme } from '../lib/theme';
 import { PickerBackdrop, PickerModal } from './PickerModal';
+
+const DialogScrollFocus = createContext<((tag: number) => () => void) | null>(null);
+
+export function useDialogScrollFocus() {
+  return useContext(DialogScrollFocus);
+}
 
 export function LedgerActionDialog({ title, onClose, children, visible = true, onDismiss, onShow, titleRef,
   contentKey, headingLevel = 2, dismissOnBackdrop = true, form = false }: {
@@ -21,6 +27,15 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
   form?: boolean;
 }) {
   const { colors } = useTheme();
+  const androidForm = form && Platform.OS === 'android';
+  const [scrollTag, setScrollTag] = useState<number | null>(null);
+  const registerScroll = useCallback((tag: number) => {
+    setScrollTag(tag);
+    return () => setScrollTag((current) => current === tag ? null : current);
+  }, []);
+  // The native focus search can jump from Close to a footer outside the
+  // ScrollView. Send forward keyboard focus into the scrollable body first.
+  const closeFocus = androidForm && scrollTag !== null ? { nextFocusForward: scrollTag } : {};
   const backdrop = `absolute inset-0 ${Platform.OS === 'web' ? 'bg-ink-950/45' : ''}`;
   const frame = (
     <View className={`flex-1 items-center justify-end sm:justify-center ${form ? 'px-2 py-2 sm:px-4' : 'px-4 pb-5'}`}>
@@ -32,12 +47,12 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
           <Text ref={titleRef} tabIndex={titleRef ? -1 : undefined} accessibilityRole="header" aria-level={headingLevel} className="min-w-0 flex-1 text-base font-semibold text-ink-900 dark:text-ink-50">
             {title}
           </Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose}
+          <Pressable {...closeFocus} accessibilityRole="button" accessibilityLabel="Close" onPress={onClose}
             className="h-11 w-11 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
             <Ionicons name="close" size={20} color={colors.textMuted} />
           </Pressable>
         </View>
-        {form ? children : (
+        {androidForm ? <DialogScrollFocus.Provider value={registerScroll}>{children}</DialogScrollFocus.Provider> : form ? children : (
           <ScrollView key={contentKey} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-2 p-4">
             {children}
           </ScrollView>
