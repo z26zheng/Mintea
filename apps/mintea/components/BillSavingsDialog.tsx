@@ -30,10 +30,10 @@ type SavingsBill = {
 export type BillSavingsDraft = {
   current: string;
   currentCadence: BillSavingsCadence;
-  currentFirstCharge: string;
+  currentFirstCharge?: string;
   offer: string;
   offerCadence: BillSavingsCadence;
-  offerFirstCharge: string;
+  offerFirstCharge?: string;
   fee: string;
   promo: Promotion;
   introductory: string;
@@ -59,11 +59,10 @@ const CHARGE_WINDOW_ERROR = 'Both first charges must fall within the same compar
 const TRACKED_DATES_ERROR = 'Couldn’t verify the tracked charge dates. Review the schedule and any possible payments in Bills, then reopen the comparison.';
 const UNSUPPORTED_OFFER = 'Ask for a quote in the bill’s currency with a fixed billing frequency, a single introductory price and end date if applicable, and all one-time fees.';
 
-function initialDraft({ plan, nextTrackedDue }: SavingsBill, today: string): BillSavingsDraft {
-  const firstCharge = nextTrackedDue && isChargeDate(nextTrackedDue, today) ? nextTrackedDue : '';
+function initialDraft({ plan }: SavingsBill): BillSavingsDraft {
   return {
-    current: formatBudgetAmount(plan.amount_cents), currentCadence: plan.cadence, currentFirstCharge: firstCharge,
-    offer: '', offerCadence: plan.cadence, offerFirstCharge: firstCharge,
+    current: formatBudgetAmount(plan.amount_cents), currentCadence: plan.cadence,
+    offer: '', offerCadence: plan.cadence,
     fee: '', promo: 'none', introductory: '', months: '', endsBefore: '',
   };
 }
@@ -210,7 +209,16 @@ export function BillSavingsDialog({
   const offerField = useRef<TextInput>(null);
   const feeField = useRef<TextInput>(null);
   const available = bill && !issue;
-  const form = available ? draft ?? initialDraft(bill, today) : null;
+  const editableDraft = available ? draft ?? initialDraft(bill) : null;
+  const nextCharge = bill?.nextTrackedDue;
+  const firstCharge = nextCharge && isChargeDate(nextCharge, today) ? nextCharge : '';
+  // Store only entered dates. A posted payment can advance the tracked date
+  // without changing the plan revision used to save comparison drafts.
+  const form = editableDraft && {
+    ...editableDraft,
+    currentFirstCharge: editableDraft.currentFirstCharge ?? firstCharge,
+    offerFirstCharge: editableDraft.offerFirstCharge ?? firstCharge,
+  };
   const currency = bill?.plan.currency ?? '';
   const offerType = form?.offerType ?? 'fixed';
   const current = form ? readAmount(form.current) : null;
@@ -259,7 +267,7 @@ export function BillSavingsDialog({
     : target?.kind === 'fixed-costs-too-high' ? ' Could you waive or reduce the fees or introductory charges?' : '';
 
   function update<K extends keyof BillSavingsDraft>(field: K, value: BillSavingsDraft[K]) {
-    if (form) onDraft({ ...form, [field]: value });
+    if (editableDraft) onDraft({ ...editableDraft, [field]: value });
   }
 
   function showGuide(from: Exclude<Step, 'guide'>) {
@@ -274,7 +282,7 @@ export function BillSavingsDialog({
     setAttempted(false);
     setAssumptions(false);
     setCancellation(false);
-    onDraft(initialDraft(bill, today));
+    onDraft(initialDraft(bill));
   }
 
   function review() {
