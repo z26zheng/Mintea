@@ -82,7 +82,8 @@ type DescriptionReplacement = Pick<DescriptionReview, 'reader' | 'accessRevision
   decision: NonNullable<DescriptionReview['decision']>;
 };
 type EditorForm = { baseline: Baseline; draft: Draft };
-type SaveRequest = { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
+type EditorAccess = { reader: object; accessRevision: number };
+type SaveRequest = EditorAccess & { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
 type RemovalRequest = { accountRevision: string; revision: string; requestId: string; startedAt: number };
 type EditorAction = (ReviewedTransactionAction & { removal?: RemovalRequest; activityScope?: ActivityScope }) |
   { kind: 'remove-transfer'; transferRemoval: { reviewRevision: string; requestId: string }; removal?: never; counterpartId?: never };
@@ -96,6 +97,7 @@ type RemovalOutcome =
   | { status: 'restored' | 'expired' | 'unconfirmed' };
 const REMOVAL_UNDO_MS = 10 * 60 * 1000;
 const REPLACEMENT_DESCRIPTION_LIMIT = 200;
+const DEFINITIVE_SAVE_FAILURES = new Set(['40001', '42501', '22023', 'P0002', '23503', '23505', '23514', 'PGRST202', '42883']);
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
 
@@ -231,8 +233,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const bankDateTrigger = useRef<View>(null);
   const descriptionTrigger = useRef<View>(null);
   const descriptionHeading = useRef<Text>(null);
-  const descriptionReader = useRef(sessionScope);
-  descriptionReader.current = sessionScope;
+  const editorReader = useRef(sessionScope);
+  editorReader.current = sessionScope;
   const wrongChargeHelpTrigger = useRef<View>(null);
   const pendingOperation = useRef(false);
   const reloadingRef = useRef(false);
@@ -313,6 +315,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const [{ attempt: discardAttempt, closing: leaving }, setDiscardTransition] = useState({ attempt: 0, closing: false });
   const closingDiscard = useRef<number | null>(null);
   const [reloadError, setReloadError] = useState(false);
+  const [unconfirmedSave, setUnconfirmedSave] = useState<SaveRequest | null>(null);
+  const uncheckedSave = useRef<SaveRequest | null>(null);
   const [updateBlocked, setUpdateBlocked] = useState<string | null>(null);
   const removal = useQuery({
     queryKey: ['transaction-removal-preview', session?.user.id, id, form?.baseline.transaction.updated_at, removalAttempt],
@@ -377,7 +381,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [canManageReceipts, dialog, focus, focused, form, navigation, picker, receiptEligible, receiptParentId, receiptRequested, receiptScopeReady, splitOpen]);
 
   function change(patch: Partial<Draft>) {
-    if (pendingOperation.current || reloadingRef.current || splitOpen) return;
+    if (uncheckedSave.current || pendingOperation.current || reloadingRef.current || splitOpen) return;
     setForm((current) => current ? { ...current, draft: { ...current.draft, ...patch } } : null);
   }
 
@@ -386,7 +390,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }
 
   function canCommit(baseline: Baseline) {
-    if (pendingOperation.current || reloadingRef.current || splitOpen || !navigation.isFocused()) return false;
+    if (uncheckedSave.current || pendingOperation.current || reloadingRef.current || splitOpen || !navigation.isFocused()) return false;
     if (!onlineManager.isOnline() || transaction.isPaused) {
       setUpdateBlocked('Reconnect before updating this transaction.');
       return false;
@@ -401,6 +405,11 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
   async function reload(resetAction = true, stillCurrent = () => true) {
     if (reloadingRef.current) return;
+    const check = uncheckedSave.current;
+    if (check && !editorAccessIsCurrent(check)) {
+      setReloadError(true);
+      return;
+    }
     if (!onlineManager.isOnline()) {
       setReloadError(true);
       setUpdateBlocked('Reconnect to reload this transaction.');
@@ -411,15 +420,25 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     setReloadError(false);
     try {
       const record = await transaction.refetch();
-      if (!stillCurrent()) return;
-      if (record.isError || record.isPaused || !record.data) {
+      if (!stillCurrent() || (check && (!editorAccessIsCurrent(check) || uncheckedSave.current !== check))) return;
+      if (record.isError || record.isPaused || record.isFetching || record.isPlaceholderData || !record.data) {
         setReloadError(true);
         return;
+      }
+      if (check) {
+        uncheckedSave.current = null;
+        setUnconfirmedSave(null);
+        if (sameTransactionEditorSnapshot(check.baseline, record.data)) {
+          setStatus('The saved transaction is unchanged. Review your edits before trying again.');
+          setUpdateBlocked(null);
+          save.reset();
+          return record.data.transaction;
+        }
       }
       initialize(record.data);
       setBankIssue(null);
       setDescriptionIssue(null);
-      setStatus(null);
+      setStatus(check ? 'Latest saved values loaded. Review them before editing again.' : null);
       setUpdateBlocked(null);
       setUndo(null);
       save.reset();
@@ -453,8 +472,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
   const save = useMutation({
     networkMode: 'always',
+    retry: false,
+    meta: { refreshOnError: true },
     mutationFn: (input: SaveRequest) => saveTransactionEdit(client, input.baseline.transaction, input.baseline.context, input.patch, input.allowUnlink),
     onSuccess: async (result, request) => {
+      if (!editorAccessIsCurrent(request)) {
+        await queryClient.invalidateQueries();
+        return;
+      }
       await publishSnapshot(result);
       setStatus(request.reverse ? 'Previous transaction values restored.' : 'Transaction saved.');
       reportActivityEdit(result.transaction, request.reverse ? 'undone' : 'updated');
@@ -462,10 +487,17 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       setUndo(request.reverse || request.patch.rule || request.allowUnlink || !exactUndo ? null : {
         baseline: result,
         patch: inverseTransactionEdit(request.baseline.transaction, request.baseline.context.tag_ids, request.patch),
+        reader: request.reader, accessRevision: request.accessRevision,
         reverse: true,
       });
       scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
       await queryClient.invalidateQueries();
+    },
+    onError: (error, request) => {
+      if (DEFINITIVE_SAVE_FAILURES.has((error as { code?: string } | null)?.code ?? '')) return;
+      uncheckedSave.current = request;
+      setUnconfirmedSave(request);
+      void queryClient.invalidateQueries();
     },
     onSettled: () => { pendingOperation.current = false; },
   });
@@ -480,6 +512,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       await publishSnapshot(result);
       save.reset();
       setStatus(`Bank ${preview.field} restored. Future bank updates will apply to this ${preview.field}.`);
+      reportActivityEdit(result.transaction, 'updated');
       scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
       await queryClient.invalidateQueries();
     },
@@ -498,9 +531,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     onSettled: () => { pendingOperation.current = false; },
   });
 
-  function descriptionAccessIsCurrent(review: Pick<DescriptionReview, 'reader' | 'accessRevision'>) {
+  function editorAccessIsCurrent(review: EditorAccess) {
     const accountAccess = access?.monitor.getSnapshot();
-    return navigation.isFocused() && descriptionReader.current === review.reader && (!access?.managed ||
+    return navigation.isFocused() && editorReader.current === review.reader && (!access?.managed ||
       (accountAccess?.status === 'ready' && accountAccess.revision === review.accessRevision));
   }
 
@@ -511,13 +544,13 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     mutationFn: (input: DescriptionReplacement) =>
       replaceManualDescription(client, { id, ...input.decision, requestId: input.attempt }),
     onSuccess: async (_, input) => {
-      if (liveDescriptionReview.current?.attempt === input.attempt && descriptionAccessIsCurrent(input)) {
+      if (liveDescriptionReview.current?.attempt === input.attempt && editorAccessIsCurrent(input)) {
         // Keep the old description out of the editor until its replacement is read back.
         setDescriptionIssue('Description replaced. Reload to view the saved transaction.');
         setDescriptionReview(null);
         setDialog(null);
-        const entry = await reload(false, () => descriptionAccessIsCurrent(input));
-        if (entry && descriptionAccessIsCurrent(input)) {
+        const entry = await reload(false, () => editorAccessIsCurrent(input));
+        if (entry && editorAccessIsCurrent(input)) {
           setStatus(input.decision.review.scope === 'transfer' ? 'Descriptions replaced on both transfer entries.' : 'Description replaced.');
           reportActivityEdit(entry, 'updated');
           scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
@@ -684,7 +717,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [picker, refundAvailable]);
   useEffect(() => {
     if (!focused || !transaction.isSuccess || transaction.isPaused || transaction.isFetching
-      || pendingOperation.current || reloadingRef.current || dialog || picker || splitOpen) return;
+      || uncheckedSave.current || pendingOperation.current || reloadingRef.current || dialog || picker || splitOpen) return;
     if (!form && !transaction.isFetchedAfterMount) return;
     if (form && (!staleSnapshot || review?.unsaved)) return;
     // A success notice from an earlier revision can describe the opposite
@@ -758,7 +791,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     !descriptionAccount.deleted_at && !descriptionAccount.merged_into_account_id && !descriptionAccount.merged_at);
   const descriptionReady = offerDescriptionReplacement && online && focused && !review?.dirty && !staleSnapshot &&
     transaction.isSuccess && !transaction.isPaused && !transaction.isFetching && !accounts.isFetching;
-  const descriptionOpen = dialog === 'replace-description' && descriptionReview && !loadError && descriptionAccessIsCurrent(descriptionReview);
+  const descriptionOpen = dialog === 'replace-description' && descriptionReview && !loadError && editorAccessIsCurrent(descriptionReview);
   const descriptionCurrent = descriptionOpen && descriptionReady && descriptionReview?.baseline === form?.baseline &&
     descriptionReview.accountRevision === descriptionAccount?.updated_at;
   const descriptionPreview = useQuery({
@@ -854,14 +887,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [removalOutcome]);
   const removalStatus = removalOutcome?.status;
   useEffect(() => {
-    if (!focused || (!removalStatus && !bankIssue && !descriptionIssue)) return;
+    if (!focused || (!removalStatus && !bankIssue && !descriptionIssue && !unconfirmedSave)) return;
     const frame = requestAnimationFrame(() => {
       if (!outcomeHeading.current) return;
       if (Platform.OS === 'web') outcomeHeading.current.focus();
       else AccessibilityInfo.sendAccessibilityEvent(outcomeHeading.current, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [bankIssue, descriptionIssue, focused, removalStatus]);
+  }, [bankIssue, descriptionIssue, focused, removalStatus, unconfirmedSave]);
   const confirmationOpen = dialog === 'discard' || dialog === 'reload';
   const activeDialog = confirmationOpen || (!loadError && (dialog !== 'receipt' || canManageReceipts)) ? dialog : null;
   const blocksExit = busy || leaving || Boolean(!loadError && picker) || Boolean(activeDialog && activeDialog !== 'discard');
@@ -983,17 +1016,21 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }
 
   const confirmation = confirmationOpen ? (
-    <LedgerActionDialog key={discardAttempt} title={dialog === 'reload' ? 'Reload latest transaction?' : 'Discard changes?'}
+    <LedgerActionDialog key={discardAttempt} title={dialog === 'reload' ? 'Reload latest transaction?'
+      : unconfirmedSave ? 'Close without checking?' : 'Discard changes?'}
       visible={!leaving} onClose={keepEditing} onDismiss={() => {
         if (leaving && completeDiscardTransition(discardAttempt)) finishDiscard();
       }}>
       <DialogFocusReturn />
-      <Text className="text-sm text-ink-600 dark:text-ink-400">Confirm to discard your unsaved edits.</Text>
+      <Text className="text-sm text-ink-600 dark:text-ink-400">
+        {unconfirmedSave ? 'Closing clears this draft. If the save reached Mintea, the saved changes will stay.'
+          : 'Confirm to discard your unsaved edits.'}
+      </Text>
       {dialog === 'reload' && reloadError ? <ErrorNotice message="Could not reload the latest transaction. Your edits are still here." /> : null}
       <Button label="Keep editing" variant="secondary" disabled={pending || leaving} onPress={keepEditing} />
       {dialog === 'reload'
         ? <Button label="Reload and discard edits" variant="danger" loading={reloading} onPress={() => void reload()} />
-        : <Button label="Discard changes" variant="danger" disabled={pending || leaving} onPress={discardChanges} />}
+        : <Button label={unconfirmedSave ? 'Close transaction' : 'Discard changes'} variant="danger" disabled={pending || leaving} onPress={discardChanges} />}
     </LedgerActionDialog>
   ) : null;
 
@@ -1047,15 +1084,20 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       </Screen>
     );
   }
-  const reloadIssue = bankIssue ?? descriptionIssue;
+  const reloadIssue = unconfirmedSave ? 'We couldn’t confirm this save. Check the saved transaction before editing again.' : bankIssue ?? descriptionIssue;
   if (reloadIssue) return (
     <Screen maxWidth="5xl">
       <ModalHeader title={bankIssue ? 'Check this purchase' : 'Check this transaction'} titleRef={outcomeHeading} onClose={dismiss} closeDisabled={reloading} />
       <View className="gap-3 p-4 sm:p-6">
         <ErrorNotice message={reloadIssue} />
+        {unconfirmedSave && review?.unsaved ? <Text className="text-sm text-ink-600 dark:text-ink-300">
+          If the saved transaction changed, checking replaces this draft with the latest values.
+        </Text> : null}
         {reloadError ? <ErrorNotice message="Could not reload the transaction. Check your connection and try again." /> : null}
-        <Button label="Reload transaction" loading={reloading} onPress={requestReload} />
+        {unconfirmedSave ? <Button label="Check saved transaction" loading={reloading} onPress={() => { void reload(); }} />
+          : <Button label="Reload transaction" loading={reloading} onPress={requestReload} />}
       </View>
+      {confirmation}
     </Screen>
   );
   if (!form || !review || removeSucceeded) {
@@ -1134,7 +1176,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     pendingOperation.current = true;
     setDialog(null);
     setStatus(null);
-    save.mutate({ baseline: form.baseline, patch, allowUnlink });
+    save.mutate({ baseline: form.baseline, patch, allowUnlink, reader: sessionScope, accessRevision: access?.revision ?? 0 });
   }
 
   const account = accounts.data?.find((entry) => entry.id === record.account_id);
@@ -1143,7 +1185,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     if (!descriptionReady || !descriptionAccount || !form || dialog || !canCommit(form.baseline)) return;
     const request = { baseline: form.baseline, accountRevision: descriptionAccount.updated_at, accessRevision: access?.revision ?? 0,
       reader: sessionScope, attempt: randomUUID(), draft: '' };
-    if (!descriptionAccessIsCurrent(request)) return;
+    if (!editorAccessIsCurrent(request)) return;
     replaceDescription.reset();
     setDescriptionReview(request);
     setDialog('replace-description');
@@ -1157,21 +1199,21 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     setDialog(null);
   }
   function changeReplacementDescription(text: string) {
-    if (!descriptionReview || liveDescriptionReview.current !== descriptionReview || !descriptionAccessIsCurrent(descriptionReview) ||
+    if (!descriptionReview || liveDescriptionReview.current !== descriptionReview || !editorAccessIsCurrent(descriptionReview) ||
         descriptionReview.decision || pendingOperation.current) return;
     setDescriptionReview({ ...descriptionReview, draft: text });
   }
   const replacementLength = Array.from(descriptionReview?.draft.trim() ?? '').length;
   const replacementValid = replacementLength > 0 && replacementLength <= REPLACEMENT_DESCRIPTION_LIMIT;
   function reviewReplacement() {
-    if (!descriptionReview || liveDescriptionReview.current !== descriptionReview || !descriptionAccessIsCurrent(descriptionReview) ||
+    if (!descriptionReview || liveDescriptionReview.current !== descriptionReview || !editorAccessIsCurrent(descriptionReview) ||
         !descriptionScope || !replacementValid || !form || !canCommit(form.baseline)) return;
     Keyboard.dismiss();
     liveDescriptionReview.current = null;
     setDescriptionReview({ ...descriptionReview, decision: { review: descriptionScope, description: descriptionReview.draft.trim() } });
   }
   function confirmDescriptionReplacement() {
-    if (!descriptionReview?.decision || liveDescriptionReview.current !== descriptionReview || !descriptionAccessIsCurrent(descriptionReview) ||
+    if (!descriptionReview?.decision || liveDescriptionReview.current !== descriptionReview || !editorAccessIsCurrent(descriptionReview) ||
         pendingOperation.current || descriptionNeedsReview || !onlineManager.isOnline()) return;
     if (!descriptionUnconfirmed && (!descriptionCurrent || !form || !canCommit(form.baseline))) return;
     pendingOperation.current = true;
@@ -1716,7 +1758,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                       <Text className="text-sm text-ink-700 dark:text-ink-300 web:[overflow-wrap:anywhere]">{descriptionReview.decision.description}</Text>
                       <DialogEntryControl><Button label="Replace description" variant="danger" disabled={busy} onPress={confirmDescriptionReplacement} /></DialogEntryControl>
                       <Button label="Edit replacement" variant="secondary" disabled={busy} onPress={() => {
-                        if (liveDescriptionReview.current === descriptionReview && descriptionAccessIsCurrent(descriptionReview)) {
+                        if (liveDescriptionReview.current === descriptionReview && editorAccessIsCurrent(descriptionReview)) {
                           liveDescriptionReview.current = null;
                           setDescriptionReview({ ...descriptionReview, decision: undefined });
                         }

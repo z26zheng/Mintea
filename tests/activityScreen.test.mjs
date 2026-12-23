@@ -1092,6 +1092,44 @@ test('Activity offers balance information without an edit shortcut for bank or p
   }
 });
 
+test('a confirmed edit to a posted bank entry stays reachable outside its original Activity filters', () => {
+  const screen = activityScreen({ params: { accountId, startDate: '2026-12-01', endDate: '2026-12-31' } });
+  const purchase = { ...transaction, id: 'bank-purchase', account_id: accountId, household_id: 'household',
+    description: 'Groceries', plaid_transaction_id: 'bank-entry', is_hidden: false, is_pending: false };
+  const pending = { ...purchase, id: 'pending', is_pending: true };
+  screen.page.data.pages[0].transactions = [purchase, pending];
+  screen.render();
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'Groceries' } });
+  screen.render();
+  const filters = screen.filters();
+  const open = (item) => screen.list().props.renderItem({ item }).props.children.props.onPress({ currentTarget: {} });
+  open(pending);
+  assert.equal(screen.opened.at(-1).params.activityEdit, undefined);
+  open(purchase);
+  const { activityEdit } = screen.opened.at(-1).params;
+  assert.equal(typeof activityEdit, 'string');
+  screen.render();
+  assert.equal(screen.action('View updated transaction'), undefined);
+
+  const updated = { ...purchase, date: '2026-11-30' };
+  screen.deliverEdit(activityEdit, { ...updated, account_id: 'other' });
+  screen.render();
+  assert.equal(screen.action('View updated transaction'), undefined);
+  screen.deliverEdit(activityEdit, updated);
+  screen.page.data = { pages: [{ transactions: [pending], merchants: [], tagIdsByTransaction: {} }] };
+  screen.page.dataUpdatedAt = Date.now();
+  screen.setDetail(updated);
+  screen.render();
+  assert.ok(screen.find(({ props }) => props.role === 'status' &&
+    props.children === 'Transaction updated. Your current Activity filters don’t show it.'));
+  screen.action('View updated transaction').props.onPress({ currentTarget: {} });
+  assert.equal(screen.opened.at(-1).params.id, purchase.id);
+  assert.deepEqual(screen.filters(), filters);
+  screen.setAccess({ revision: 5 });
+  screen.render();
+  assert.equal(screen.action('View updated transaction'), undefined);
+});
+
 test('a corrected CAD purchase can be reopened after leaving the exact-amount search results', () => {
   const params = { accountId, startDate: '2026-12-01', endDate: '2026-12-31' };
   const screen = activityScreen({ params, width: 390 });

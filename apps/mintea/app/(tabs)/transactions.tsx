@@ -69,7 +69,7 @@ import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useRouteModal } from '../../lib/routeModal';
 import { recordedActivityBalanceNote, recordedActivityKey, sameActivityScope, type ActivityScope, type RecordedActivityOutcome } from '../../lib/recordedActivityOutcome';
-import { editedActivityKey, isManualActivityEditTarget, type EditedActivityOutcome } from '../../lib/editedActivityOutcome';
+import { editedActivityKey, isActivityEditTarget, type EditedActivityOutcome } from '../../lib/editedActivityOutcome';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { inlineEscape } from '../../lib/useInlineFocus';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
@@ -1312,7 +1312,7 @@ function Transactions() {
     if (latestSearchInput.current.trim() !== search || !activityAccessIsCurrent()) return;
     const id = inReviewQueue || (scopeHidden && !item.is_hidden) ? item.parent_id ?? item.id : item.id;
     const activityEdit = (hasResultContext || recordedEntry?.id === id) && id === item.id && item.household_id === activityScope?.householdId &&
-      activityAccounts?.accounts.some((account) => account.id === item.account_id) && isManualActivityEditTarget(item)
+      activityAccounts?.accounts.some((account) => account.id === item.account_id) && isActivityEditTarget(item)
       ? beginActivityEdit(id, item.account_id) : undefined;
     openModal({ pathname: '/transaction/[id]', params: { id, ...(activityEdit ? { activityEdit } : {}) } }, opener,
       () => (search ? searchField.current : null) ?? heading.current);
@@ -1491,7 +1491,7 @@ function Transactions() {
               <BulkButton label={recordedTransfer ? 'View transfer' : 'View transaction'} disabled={false} onPress={(event) => {
                 const current = latestReceiptEntries.current.recorded;
                 if (!entryAccessIsCurrent() || current?.id !== recordedEntry.id || current.accountId !== recordedAccount.id) return;
-                const activityEdit = !recordedTransfer && (!recordedReceipt.row || isManualActivityEditTarget(recordedReceipt.row))
+                const activityEdit = !recordedTransfer && (!recordedReceipt.row || isActivityEditTarget(recordedReceipt.row))
                   ? beginActivityEdit(recordedEntry.id, recordedAccount.id) : undefined;
                 openModal({ pathname: '/transaction/[id]', params: { id: recordedEntry.id, ...(activityEdit ? { activityEdit } : {}) } },
                   event.currentTarget, () => heading.current);

@@ -17,7 +17,8 @@ import { formatMoney } from '../packages/core/src/domain/money.ts';
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
   moveTarget = false, moveError, moveRead = {}, bank = {}, categoryGroups = [], treeStatus = {}, platform = 'ios', activityEdit,
-  insets = { top: 0, right: 0, bottom: 0, left: 0 }, pair = {}, context = {}, qualifiers = new Map(), manualDescription = {} } = {}) {
+  insets = { top: 0, right: 0, bottom: 0, left: 0 }, pair = {}, context = {}, qualifiers = new Map(), manualDescription = {},
+  saveCheck = {} } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -85,7 +86,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   let latest = initial;
   const editorResult = () => ({
     isSuccess: !unavailable, isError: unavailable, isFetchedAfterMount: true,
-    data: unavailable ? undefined : latest, refetch: async () => editorResult(),
+    data: unavailable ? undefined : latest, refetch: async () => {
+      saveCheck.reads = (saveCheck.reads ?? 0) + 1;
+      if (saveCheck.readError) return { isError: true };
+      if (saveCheck.wait) await saveCheck.wait();
+      return editorResult();
+    },
   });
   const bankRead = (options) => {
     bank.query = options;
@@ -155,12 +161,16 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         const index = mutationIndex++;
         if (options.meta?.refreshOnError) bank.refreshOnError = true;
         if (index === 0) return {
-          reset() {},
+          ...mutations[index],
+          reset() { mutations[index] = {}; },
           mutate(request) {
             saves.push(request);
-            saveRequest = async () => {
-              latest = { ...latest, transaction: { ...latest.transaction, ...request.patch, updated_at: `edited-${saves.length}` } };
-              await options.onSuccess(latest, request);
+            saveRequest = async ({ error, committed = !error } = {}) => {
+              if (committed) latest = { ...latest, transaction: { ...latest.transaction, ...request.patch, updated_at: `edited-${saves.length}` } };
+              if (error) {
+                mutations[index] = { error };
+                await options.onError?.(error, request);
+              } else await options.onSuccess(latest, request);
               options.onSettled();
             };
           },
@@ -295,7 +305,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     setFocused(value) { focused = value; },
     setEditAccess(next) { Object.assign(editAccess, next); },
     setMotionAllowed(value) { motionAllowed = value; },
-    finishSave() { assert.ok(saveRequest); return saveRequest(); },
+    finishSave(result) { assert.ok(saveRequest); return saveRequest(result); },
     restoreAccess() { unavailable = false; },
     currentRecord() { return latest.transaction; },
     receiveRevision(changes) { latest = { ...latest, transaction: { ...latest.transaction, ...changes } }; },
@@ -437,6 +447,98 @@ test('a manual correction returns only the confirmed edit to its Activity origin
   screen.setEditAccess({ revision: 4 });
   await screen.finishSave();
   assert.equal(screen.editDeliveries.length, 2);
+});
+
+test('an uncertain edit checks saved values without replaying or inferring success', async () => {
+  const bank = {};
+  const saveCheck = {};
+  const screen = transactionScreen({ activityEdit: 'activity-origin', bank, saveCheck });
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('Edited description');
+  const save = screen.render()('TransactionFormHeader').onSave;
+  save();
+  await screen.finishSave({ error: new Error('Private transport detail'), committed: true });
+  let view = screen.render();
+  assert.match(view('ErrorNotice').message, /couldn’t confirm this save/);
+  assert.equal(view('Field', 'Description'), undefined);
+  assert.equal(screen.editDeliveries.length, 0);
+  assert.equal(bank.invalidations, 1);
+  save();
+  assert.equal(screen.saves.length, 1);
+
+  view('Button', 'Check saved transaction').onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  view = screen.render();
+  assert.equal(saveCheck.reads, 1);
+  assert.equal(view('Field', 'Description').value, 'Edited description');
+  assert.ok(view('Text', ({ children }) => children === 'Latest saved values loaded. Review them before editing again.'));
+  assert.equal(view('Button', 'Undo last save'), undefined);
+  assert.equal(screen.editDeliveries.length, 0);
+  assert.equal(screen.saves.length, 1);
+});
+
+test('a failed read-back keeps the check available and an unchanged revision keeps the draft', async () => {
+  const saveCheck = { readError: true };
+  const screen = transactionScreen({ activityEdit: 'activity-origin', saveCheck });
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('Retry this edit');
+  screen.render()('TransactionFormHeader').onSave();
+  await screen.finishSave({ error: new Error('Reply unavailable') });
+  screen.render()('Button', 'Check saved transaction').onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  let view = screen.render();
+  assert.ok(view('ErrorNotice', ({ message }) => /Could not reload the transaction/.test(message)));
+  assert.equal(view('TransactionFormHeader'), undefined);
+  screen.back({ type: 'GO_BACK' });
+  view = screen.render();
+  assert.equal(view('LedgerActionDialog').title, 'Close without checking?');
+  view('Button', 'Keep editing').onPress();
+
+  saveCheck.readError = false;
+  screen.render()('Button', 'Check saved transaction').onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  view = screen.render();
+  assert.equal(saveCheck.reads, 2);
+  assert.equal(view('Field', 'Description').value, 'Retry this edit');
+  assert.ok(view('Text', ({ children }) => String(children).startsWith('The saved transaction is unchanged.')));
+  assert.equal(screen.saves.length, 1);
+  assert.equal(screen.editDeliveries.length, 0);
+  view('TransactionFormHeader').onSave();
+  await screen.finishSave();
+  assert.equal(screen.saves.length, 2);
+  assert.equal(screen.editDeliveries[0].result, 'updated');
+});
+
+test('a stale server rejection still offers the ordinary reload review', async () => {
+  const screen = transactionScreen();
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('Edited description');
+  screen.render()('TransactionFormHeader').onSave();
+  await screen.finishSave({ error: Object.assign(new Error('Transaction changed'), { code: '40001' }) });
+  const view = screen.render();
+  assert.equal(view('Field', 'Description').value, 'Edited description');
+  assert.equal(view('Button', 'Check saved transaction'), undefined);
+  view('ErrorNotice').onRetry();
+  assert.equal(screen.render()('LedgerActionDialog').title, 'Reload latest transaction?');
+});
+
+test('a save check cannot publish values after the account access revision changes', async () => {
+  const waiting = Promise.withResolvers();
+  const saveCheck = { wait: () => waiting.promise };
+  const screen = transactionScreen({ activityEdit: 'activity-origin', saveCheck });
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('Edited description');
+  screen.render()('TransactionFormHeader').onSave();
+  await screen.finishSave({ error: new Error('Reply unavailable'), committed: true });
+  screen.render()('Button', 'Check saved transaction').onPress();
+  assert.equal(saveCheck.reads, 1);
+  screen.setEditAccess({ revision: 4 });
+  screen.render();
+  waiting.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(screen.render()('Field', 'Description'), undefined);
+  assert.deepEqual(screen.editDeliveries, []);
+  assert.deepEqual(screen.cacheWrites, []);
 });
 
 test('manual transfer Details identify both accounts before a correction, from either leg', () => {
@@ -683,7 +785,7 @@ function purchaseReview(options = {}) {
 }
 
 test('bank details load only after an explicit review and never become a regular save or a second mutation', async () => {
-  const { screen, bank, editor } = purchaseReview();
+  const { screen, bank, editor } = purchaseReview({ activityEdit: 'activity-origin' });
   assert.equal(bank.query.enabled, false);
   assert.equal(editor('Button', 'Review bank amount').disabled, false);
   editor('Button', 'Review bank amount').onPress();
@@ -728,6 +830,7 @@ test('bank details load only after an explicit review and never become a regular
   const done = screen.render();
   assert.equal(screen.restores[1].transactionRevision, 'restored-1');
   assert.equal(screen.cacheWrites[3].value.transaction.date, '2026-11-30');
+  assert.deepEqual(screen.editDeliveries.map(({ token, result }) => [token, result]), [['activity-origin', 'updated'], ['activity-origin', 'updated']]);
   assert.equal(done('Button', 'Review bank date'), undefined);
   assert.equal(done('Field', 'Amount (USD)').value, '11.23');
   assert.equal(screen.saves.length, 0);
