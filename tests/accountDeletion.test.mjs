@@ -3,11 +3,19 @@ import test from 'node:test';
 
 import {
   isAlreadyDisconnected,
+  isDeletionRevision,
   runAccountDeletion,
 } from '../supabase/functions/_shared/accountDeletion.ts';
 
+test('deletion confirmation needs the complete revision returned by the review', () => {
+  const revision = '0123456789abcdef'.repeat(4);
+  assert.equal(isDeletionRevision(revision), true);
+  for (const invalid of [null, undefined, true, 42, [revision], {}, revision.toUpperCase(), revision.slice(1),
+    revision + '\n', revision.slice(1) + '\n', 'x'.repeat(64)]) assert.equal(isDeletionRevision(invalid), false);
+});
+
 test('a blocked deletion stops at preparation and leaves the identity and bank untouched', async () => {
-  for (const blockedReason of ['shared-owned-history', 'savings-pending', 'credit-session']) {
+  for (const blockedReason of ['scope-changed', 'shared-owned-history', 'savings-pending', 'credit-session']) {
     const calls = [];
     const result = await runAccountDeletion({
       prepare: async () => ({ blockedReason }),

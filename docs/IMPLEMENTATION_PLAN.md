@@ -48,8 +48,8 @@ to its base. Revalidate the household, source spending and both saved
 limits together. If confirmation is lost, check both the new limit and
 the carry amount. [Budget](roadmap/P3-budgeting.md)
 
-The release gate requires schema contract `20261222151000` and the matching
-published Edge revision. The populated isolated run reached 209 migrations. Hosted
+The release gate requires schema contract `20261222154000` and the matching
+published Edge revision. The populated isolated run reached 212 migrations. Hosted
 verification, provider connections and signed store review remain pending.
 [Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 

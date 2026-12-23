@@ -4,7 +4,7 @@ export const deletionBlocked = {
   'credit-session': 'Close your temporary report session in Credit center. Once the provider confirms cleanup, check again here.',
   'savings-pending': 'A savings transfer is still being confirmed. Check transfer activity in Goals, then come back when it has a final status.',
   'last-owner': 'Make another family member an owner before you delete this account.',
-  'shared-owned-history': 'You own shared account history. Resolve ownership of those accounts before deleting your sign-in.',
+  'shared-owned-history': 'You own accounts shared with your Family. Review each account’s Family visibility, including hidden accounts. Making an account Private removes your Family’s access to its history. Check again when you’re ready.',
   'another-deletion': 'Someone in your household is already deleting their account. Try again when they finish.',
   'inconsistent-ownership': 'Mintea couldn’t confirm which records belong to you. Deletion is paused to protect the household.',
 } satisfies Record<NonNullable<DeleteAccountPreview['blockedReason']>, string>;
@@ -15,6 +15,9 @@ export function canConfirmDeletion(
   resumeOnly = false,
 ) {
   return confirmation === 'DELETE' && preview?.blockedReason === null
+    && typeof preview.inProgress === 'boolean'
+    && typeof preview.reviewRevision === 'string' && preview.reviewRevision.length === 64
+    && /^[0-9a-f]{64}$/.test(preview.reviewRevision)
     && (!resumeOnly || preview.inProgress === true)
     && (preview.outcome === 'left-household' || preview.outcome === 'household-deleted')
     && Number.isSafeInteger(preview.ownedAccounts) && preview.ownedAccounts >= 0
@@ -22,7 +25,8 @@ export function canConfirmDeletion(
 }
 
 export function deletionScopeMatches(reviewed: DeleteAccountPreview, fresh: DeleteAccountPreview) {
-  return fresh.outcome === reviewed.outcome && fresh.connections === reviewed.connections
-    && fresh.ownedAccounts === reviewed.ownedAccounts && fresh.inProgress === reviewed.inProgress
-    && fresh.blockedReason === null;
+  return canConfirmDeletion(reviewed, 'DELETE') && canConfirmDeletion(fresh, 'DELETE')
+    && fresh.reviewRevision === reviewed.reviewRevision
+    && fresh.outcome === reviewed.outcome && fresh.connections === reviewed.connections
+    && fresh.ownedAccounts === reviewed.ownedAccounts && fresh.inProgress === reviewed.inProgress;
 }

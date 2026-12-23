@@ -45,7 +45,8 @@ test('web promotion verifies the exact schema and all client endpoints without s
   }
   for (const prior of ['old', '20261222130000@' + revision, '20261222132000@' + revision, '20261222133000@' + revision,
     '20261222140000@' + revision, '20261222142000@' + revision, '20261222144000@' + revision,
-    '20261222146000@' + revision, '20261222150000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    '20261222146000@' + revision, '20261222150000@' + revision, '20261222151000@' + revision,
+    '20261222152000@' + revision, '20261222153000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -277,7 +278,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= '20261222150000' ? '20261222150000'
+        const expected = step >= '20261222153000' ? '20261222153000'
+          : step >= '20261222152000' ? '20261222152000'
+          : step >= '20261222151000' ? '20261222151000'
+          : step >= '20261222150000' ? '20261222150000'
           : step >= '20261222146000' ? '20261222146000'
           : step >= '20261222144000' ? '20261222144000'
           : step >= '20261222142000' ? '20261222142000'
@@ -287,6 +291,27 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           : step >= '20261222130000' ? '20261222130000'
           : step > '20261221057000' ? '20261221057000' : step;
         assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: expected }]);
+        if (step === '20261222153000') {
+          const marker = readFileSync('supabase/migrations/20261222154000_avoid_deletion_lock_inversion.sql', 'utf8');
+          const checks = [
+            'grant execute on function public.prepare_account_deletion(uuid) to service_role',
+            'grant execute on function public.preview_account_deletion(uuid) to service_role',
+            'grant execute on function public.prepare_household_deletion(uuid) to service_role',
+            'revoke execute on function public.review_account_deletion(uuid) from service_role',
+            'grant execute on function public.prepare_reviewed_account_deletion(uuid,text) to authenticated',
+            'grant execute on function public.review_account_deletion(uuid) to anon',
+          ];
+          for (const change of checks) {
+            await db.exec('begin');
+            try {
+              await db.exec(change);
+              await assert.rejects(db.exec(marker), /reviewed account deletion permissions/);
+            } finally {
+              await db.exec('rollback');
+            }
+            assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: expected }]);
+          }
+        }
         if (step === '20261222149000') {
           const marker = readFileSync('supabase/migrations/20261222150000_plaid_restore_release.sql', 'utf8');
           const restore = 'public.restore_plaid_amount(uuid,timestamptz,uuid)';

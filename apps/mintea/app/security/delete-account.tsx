@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ScrollView, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { deleteAccount, previewAccountDeletion, queryKeys, type ProfileRow } from '@mintea/core';
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isAuthSessionMissingError } from '@supabase/supabase-js';
+import { deleteAccount, previewAccountDeletion, queryKeys, type DeleteAccountPreview, type ProfileRow } from '@mintea/core';
 
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, ErrorNotice, Field, ModalHeader, Screen } from '../../components/ui';
@@ -13,91 +14,167 @@ import { removeDevicePlans } from '../../lib/usePlanningWorkspace';
 
 export default function DeleteAccountRoute() {
   const { resume } = useLocalSearchParams<{ resume?: string }>();
-  return <RequireAuth><DeletionReview resumeOnly={resume === '1'} /></RequireAuth>;
+  const { session, sessionScope } = useAuth();
+  const auth = { scope: sessionScope, signedIn: session !== null };
+  const currentAuth = useRef(auth);
+  currentAuth.current = auth;
+  const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  if (scene.scope !== sessionScope) {
+    setScene({ scope: sessionScope, revision: scene.revision + 1 });
+    return null;
+  }
+  return <RequireAuth><DeletionReview key={scene.revision} resumeOnly={resume === '1'} currentAuth={currentAuth} /></RequireAuth>;
 }
 
-function DeletionReview({ resumeOnly }: { resumeOnly: boolean }) {
-  const { client, session, signOut } = useAuth();
+type DeletionReviewResult = { preview: DeleteAccountPreview };
+type CompletedDeletion = { userId: string; householdId?: string };
+const changedReview = 'Your deletion details changed. Review them again before confirming.';
+const changedSession = 'Your session changed. Open the deletion review again.';
+const offline = 'Connect to the internet to check your deletion status.';
+
+function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; currentAuth: RefObject<{ scope: object; signedIn: boolean }> }) {
+  const { client, session, sessionScope, signOut } = useAuth();
+  const focused = useIsFocused();
   const router = useRouter();
   const dismiss = useDismiss('/(tabs)/settings?section=access');
   const queries = useQueryClient();
   const user = session?.user.id;
-  const [confirmation, setConfirmation] = useState('');
-  const [completed, setCompleted] = useState<{ householdId?: string } | null>(null);
+  const reviewKey = ['deletion-review', user, useId()] as const;
+  const active = useRef(false);
+  const submitting = useRef(false);
+  const cleanupStarted = useRef(false);
+  const plansCleared = useRef(false);
+  const [confirmation, setConfirmation] = useState<{ review: DeletionReviewResult; text: string } | null>(null);
+  const [completed, setCompleted] = useState<CompletedDeletion | null>(null);
   const [finishError, setFinishError] = useState<'plans' | 'session' | null>(null);
   const [finishing, setFinishing] = useState(false);
 
+  useLayoutEffect(() => {
+    active.current = focused;
+    return () => { active.current = false; };
+  }, [focused]);
+
+  function sameSessionScope() {
+    return currentAuth.current.scope === sessionScope;
+  }
+
   async function deletionCredential() {
+    if (!onlineManager.isOnline()) throw new Error(offline);
+    if (!sameSessionScope()) throw new Error(changedSession);
     const { data, error } = await client.auth.getSession();
-    if (error || !data.session || data.session.user.id !== user) {
-      throw new Error('Your session changed. Open the deletion review again.');
+    if (error || !data.session || data.session.user.id !== user ||
+        data.session.access_token !== session?.access_token || !sameSessionScope()) {
+      throw new Error(changedSession);
     }
     return data.session.access_token;
   }
 
   const review = useQuery({
-    queryKey: ['deletion-review', user],
-    queryFn: async () => previewAccountDeletion(client, await deletionCredential()),
+    queryKey: reviewKey,
+    queryFn: async (): Promise<DeletionReviewResult> => ({ preview: await previewAccountDeletion(client, await deletionCredential()) }),
     enabled: Boolean(user && !completed),
+    // A refetch creates a new review even when its server revision is unchanged.
+    structuralSharing: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: 'always',
+    networkMode: 'always',
     staleTime: 0,
     retry: false,
   });
-  const preview = review.data;
+  const preview = review.data?.preview;
+  const confirmationText = confirmation && confirmation.review === review.data ? confirmation.text : '';
 
-  async function finish(householdId?: string, clearPlans = true) {
-    setFinishing(true);
-    setFinishError(null);
+  function requireCurrentReview(reviewed: DeletionReviewResult) {
+    if (!sameSessionScope()) throw new Error(changedSession);
+    if (!onlineManager.isOnline()) throw new Error(offline);
+    const state = queries.getQueryState<DeletionReviewResult>(reviewKey);
+    if (!active.current || state?.fetchStatus !== 'idle' || state.status !== 'success' || state.isInvalidated || state.data !== reviewed) {
+      throw new Error(changedReview);
+    }
+  }
+
+  async function finish(deletion: CompletedDeletion, clearPlans = true) {
+    if (cleanupStarted.current || (!sameSessionScope() && currentAuth.current.signedIn)) return;
+    cleanupStarted.current = true;
+    if (sameSessionScope()) {
+      setFinishing(true);
+      setFinishError(null);
+    }
     try {
-      if (user && clearPlans) {
+      // The deletion response identifies the owner of these keys. An SDK
+      // refresh can sign out the deleted account before the screen can retry.
+      if (clearPlans && !plansCleared.current) {
         try {
-          await removeDevicePlans(user, householdId);
+          await removeDevicePlans(deletion.userId, deletion.householdId);
+          plansCleared.current = true;
         } catch {
-          setFinishError('plans');
+          if (sameSessionScope()) setFinishError('plans');
           return;
         }
       }
-      try {
-        const { data, error } = await client.auth.getSession();
-        if (error) throw error;
-        if (data.session && data.session.user.id !== user) return;
-        if (data.session) await signOut();
-        queries.clear();
-        router.replace({ pathname: '/(auth)/sign-in', params: { status: 'signed-out' } });
-      } catch {
-        setFinishError('session');
-      }
+      if (!sameSessionScope()) return;
+      const { data, error } = await client.auth.getSession();
+      if (!sameSessionScope()) return;
+      if (error && !isAuthSessionMissingError(error) && error.code !== 'refresh_token_not_found') throw error;
+      if (data.session && data.session.access_token !== session?.access_token) throw new Error(changedSession);
+      if (data.session) await signOut();
+      if (!sameSessionScope()) return;
+      queries.clear();
+      router.replace({ pathname: '/(auth)/sign-in', params: { status: 'signed-out' } });
+    } catch {
+      if (sameSessionScope()) setFinishError('session');
     } finally {
-      setFinishing(false);
+      cleanupStarted.current = false;
+      if (sameSessionScope()) setFinishing(false);
     }
   }
 
   const remove = useMutation({
-    mutationFn: async () => {
-      if (!user || !preview || !canConfirmDeletion(preview, confirmation, resumeOnly)) {
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async ({ review: reviewed, text }: NonNullable<typeof confirmation>) => {
+      if (!user || !canConfirmDeletion(reviewed.preview, text, resumeOnly)) {
         throw new Error('Review deletion first.');
       }
+      requireCurrentReview(reviewed);
       // Pin both requests to the reviewed identity if sign-in changes in another tab.
       const credential = await deletionCredential();
       const current = await previewAccountDeletion(client, credential);
-      if (!deletionScopeMatches(preview, current)) {
-        throw new Error('Your household or connections changed. Check the updated details before continuing.');
-      }
+      if (!deletionScopeMatches(reviewed.preview, current)) throw new Error(changedReview);
+      await deletionCredential();
+      requireCurrentReview(reviewed);
 
       // Keep this identifier for local cleanup even if deletion retires the
       // financial cache. A recovery session may have no cached profile.
       const profile = queries.getQueryData<ProfileRow>(queryKeys.profile);
-      const result = await deleteAccount(client, credential);
+      const result = await deleteAccount(client, credential, reviewed.preview.reviewRevision);
       if (result.deleted !== true) throw new Error('Deletion couldn’t be confirmed. Review the current status before retrying.');
-      return { householdId: profile?.id === user ? profile.household_id : undefined };
+      return { userId: user, householdId: profile?.id === user ? profile.household_id : undefined };
     },
     onSuccess: async (result) => {
-      setCompleted(result);
-      await finish(result.householdId);
+      if (sameSessionScope()) setCompleted(result);
+      await finish(result);
     },
-    onError: () => { setConfirmation(''); void review.refetch(); },
+    onError: () => {
+      if (sameSessionScope() && active.current) void review.refetch();
+    },
+    onSettled: () => { submitting.current = false; },
   });
+
+  function confirmDeletion() {
+    if (!active.current || !sameSessionScope() || submitting.current || !confirmation || confirmation.review !== review.data ||
+        review.isFetching || !review.isSuccess || !canConfirmDeletion(preview, confirmationText, resumeOnly)) return;
+    submitting.current = true;
+    setConfirmation(null);
+    remove.mutate(confirmation);
+  }
+
+  function refreshReview() {
+    setConfirmation(null);
+    remove.reset();
+    void review.refetch();
+  }
 
   const busy = remove.isPending || finishing;
   const title = completed ? 'Account deleted' : preview?.inProgress ? 'Finish deleting your account' : 'Review account deletion';
@@ -115,9 +192,9 @@ function DeletionReview({ resumeOnly }: { resumeOnly: boolean }) {
                   : 'Your Mintea account was deleted. Signing out…'}
               </Text>
               {finishError ? <Button label={finishError === 'plans' ? 'Retry cleanup and sign out' : 'Finish signing out'}
-                loading={finishing} onPress={() => { void finish(completed.householdId, finishError === 'plans'); }} /> : null}
+                loading={finishing} onPress={() => { void finish(completed); }} /> : null}
               {finishError === 'plans' ? <Button label="Sign out and leave plans on this device" variant="secondary"
-                disabled={finishing} onPress={() => { void finish(completed.householdId, false); }} /> : null}
+                disabled={finishing} onPress={() => { void finish(completed, false); }} /> : null}
             </>
           ) : (
             <>
@@ -126,7 +203,8 @@ function DeletionReview({ resumeOnly }: { resumeOnly: boolean }) {
               {review.isFetching ? (
                 <Text className="text-sm text-ink-600 dark:text-ink-300">Checking your deletion status and bank connections…</Text>
               ) : review.isError || !preview ? (
-                <ErrorNotice message="Couldn’t check your deletion details." onRetry={() => review.refetch()} />
+                <ErrorNotice message={review.error?.message === offline ? offline : 'Couldn’t check your deletion details.'}
+                  onRetry={refreshReview} />
               ) : resumeOnly && !preview.inProgress ? (
                 <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">There is no account deletion to resume.</Text>
               ) : preview.blockedReason ? (
@@ -137,19 +215,25 @@ function DeletionReview({ resumeOnly }: { resumeOnly: boolean }) {
                   {preview.blockedReason === 'credit-session' ? <Button label="Open Credit center" variant="secondary" onPress={() => router.push('/credit')} /> : null}
                   {preview.blockedReason === 'savings-pending' ? <Button label="View savings goals" variant="secondary"
                     onPress={() => router.navigate({ pathname: '/(tabs)/plan', params: { section: 'goals', goalLocation: 'synced' } })} /> : null}
-                  <Button label="Check again" variant="ghost" loading={review.isFetching} onPress={() => { setConfirmation(''); void review.refetch(); }} />
+                  <Button label="Check again" variant="ghost" loading={review.isFetching} onPress={refreshReview} />
                   {preview.blockedReason === 'last-owner' ? <Button label="Manage family" variant="secondary" onPress={() => router.push('/family')} /> : null}
                   {preview.blockedReason === 'shared-owned-history' ? <Button label="View accounts" variant="secondary" onPress={() => router.navigate('/(tabs)/accounts')} /> : null}
                 </View>
               ) : !canConfirmDeletion(preview, 'DELETE', resumeOnly) ? (
-                <ErrorNotice message="Your deletion details are incomplete. Try again." onRetry={() => review.refetch()} />
+                <ErrorNotice message="Your deletion details couldn’t be verified. Update Mintea or refresh this page, then check again."
+                  onRetry={refreshReview} />
               ) : (
                 <>
                   <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
                     {preview.outcome === 'left-household'
-                      ? 'Your sign-in, private accounts, personal records and bank connections will be removed. The family will keep its shared history and other members’ data.'
+                      ? 'Your sign-in, accounts, personal records and bank connections will be permanently removed, including accounts still available to restore. Other members keep their accounts and shared household history.'
                       : 'Your sign-in and entire household will be deleted, including transactions, properties, goals, bills, reports and settings.'}
                   </Text>
+                  {preview.outcome === 'left-household' ? (
+                    <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                      Bills based on your payments or card statements will be removed with those records. Other members’ manually entered bills linked to your accounts will move to Bills → Manage → Hidden.
+                    </Text>
+                  ) : null}
                   <Text className="text-sm font-semibold leading-5 text-ink-900 dark:text-ink-50">
                     {preview.ownedAccounts} {preview.ownedAccounts === 1 ? 'account' : 'accounts'} · {preview.connections} bank {preview.connections === 1 ? 'connection' : 'connections'}
                   </Text>
@@ -160,14 +244,16 @@ function DeletionReview({ resumeOnly }: { resumeOnly: boolean }) {
                     <Button label="Export first" variant="ghost" disabled={busy} className="self-start" onPress={() => router.push('/export')} />
                   </> : null}
                   <Field label="Type DELETE to confirm" autoCapitalize="characters" autoCorrect={false}
-                    autoComplete="off" value={confirmation} editable={!busy} onChangeText={setConfirmation} />
+                    autoComplete="off" value={confirmationText} editable={!busy} onChangeText={(text) => {
+                      if (review.data) setConfirmation({ review: review.data, text });
+                    }} />
                 </>
               )}
               <View className="flex-row flex-wrap justify-end gap-2">
                 <Button label="Cancel" variant="secondary" disabled={busy} onPress={dismiss} />
                 {!review.isError && canConfirmDeletion(preview, 'DELETE', resumeOnly) ? (
                   <Button label={preview?.inProgress ? 'Resume deletion' : 'Delete permanently'} variant="danger" loading={busy}
-                    disabled={review.isFetching || !canConfirmDeletion(preview, confirmation, resumeOnly)} onPress={() => remove.mutate()} />
+                    disabled={review.isFetching || !canConfirmDeletion(preview, confirmationText, resumeOnly)} onPress={confirmDeletion} />
                 ) : null}
               </View>
             </>

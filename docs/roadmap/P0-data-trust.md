@@ -74,7 +74,7 @@ Changing a manual limit in Mintea has no effect at the card issuer.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261222151000`. Existing bank purchases must stay unchanged until sync
+`20261222154000`. Existing bank purchases must stay unchanged until sync
 supplies new evidence. Compare a saved date and amount separately. Reject
 a stale review without touching either edit. [Bank import](P1-smart-transactions.md#reviewing-bank-values)
 
@@ -321,6 +321,18 @@ with the same account and select **Check account deletion status** on the
 account access screen. Mintea verifies the session and requires fresh typed
 confirmation before resuming a deletion already in progress. Financial screens
 remain covered while account access is unavailable.
+
+The confirmation belongs to the membership, affected accounts and bank
+connections shown at review time. A change can invalidate it even when
+the counts stay the same. If an edit is still in progress, review again
+and type **DELETE** only after checking who and what will be affected.
+An active account shared with Family can block deletion even when hidden.
+A removed account or a completed merge source alone does not.
+
+A remaining reader’s own manually entered bill can survive removal of
+the account it used for matching. Look in **Hidden** before recreating
+the bill. Review the terms and dates before restoring reminders. Imported
+payment evidence stays with its source.
 [Store submission checks](../STORE_SUBMISSION.md)
 
 ## Review manual account removal

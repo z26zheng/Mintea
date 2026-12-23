@@ -6,7 +6,7 @@ const headers = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Cache-Control': 'no-store',
-  'X-Mintea-Release': 'updating-20261222151000',
+  'X-Mintea-Release': 'updating-20261222154000',
 };
 
 Deno.serve((request) => request.method === 'OPTIONS'

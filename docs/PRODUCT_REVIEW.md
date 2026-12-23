@@ -17,7 +17,7 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | The isolated services build applied 191 migrations. The populated PostgreSQL 17 database then reached 193 through `20261222132000`, retaining 9 accounts, 303 transactions and 7 memberships. A schema test caught a missing restrictive MFA policy on the private Undo table. Direct table grants were already revoked. Migration 194 adds the policy and advances the contract to `20261222133000`. Five further migrations added reviewed moves, recovery and account identification through `20261222142000`. Those upgrades retained all 14 accounts, 304 entries and 7 memberships. Two signed-in sessions tested the bill evidence guard with both orders of a concurrent move and bill save. A clean upgrade through 202 migrations reached `20261222144000`. The populated test after the guard retained all 16 accounts, 310 entries and 7 memberships. Two balance migrations reached 204 and `20261222146000` with 16 accounts, 312 entries and 7 memberships intact. | Verify the hosted upgrade, matching Edge revision, auth returns, actual provider sync and controlled delivery. [Release procedure](RELEASE.md) |
+| Schema and Edge | The isolated PostgreSQL 17 run reached 212 migrations, contract `20261222154000`. All 61 local API scenarios passed. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Four offline Android instrumentation tests passed on API 36. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry after invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
@@ -38,6 +38,20 @@ The browser used two fictional households and a local provider. The separate
 local GoTrue and a local mailbox. They also covered confirmation resend on a
 second client, revocation on other devices, offline sign-out and both orders
 of a two-inbox address change. No external email or live bank was required.
+
+### Account deletion, December 23
+
+The isolated database had seven accounts and 302 transactions at migration
+212. In separate tests, changing who belonged to a household or replacing
+an account with another of the same count invalidated the original deletion
+review. A busy household required a new review before any request was saved.
+The old service entry point could no longer prepare a deletion.
+
+All 38 focused checks passed on the rerun. They covered a switch during
+confirmation, an offline submission and a late server reply. A remaining
+member’s manual subscription kept its terms and price history. The member
+could restore it from Hidden without inheriting the former bank connection.
+No real account was deleted.
 
 ### Budget carry after an early copy, December 22
 

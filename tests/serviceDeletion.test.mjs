@@ -5,12 +5,18 @@ import { scenario, asUser, outsider, otherHome, owner, member, rows } from './su
 const rpc = async (db, name, id = outsider) =>
   (await rows(db, 'select public.' + name + '($1) as result', [id]))[0].result;
 
+async function prepare(db) {
+  const approved = await rpc(db, 'review_account_deletion');
+  return (await rows(db, 'select public.prepare_reviewed_account_deletion($1, $2) as result',
+    [outsider, approved.reviewRevision]))[0].result;
+}
+
 async function assertBlocked(db, expected) {
-  assert.equal((await rpc(db, 'preview_account_deletion')).blockedReason, expected);
-  assert.deepEqual(await rpc(db, 'prepare_account_deletion'), { blockedReason: expected });
+  assert.equal((await rpc(db, 'review_account_deletion')).blockedReason, expected);
+  assert.deepEqual(await prepare(db), { blockedReason: expected });
   assert.deepEqual(await rows(db, 'select user_id from account_deletion_requests'), []);
-  assert.equal((await rpc(db, 'preview_account_deletion', member)).blockedReason, null);
-  assert.equal((await rpc(db, 'preview_account_deletion', owner)).blockedReason, 'last-owner');
+  assert.equal((await rpc(db, 'review_account_deletion', member)).blockedReason, null);
+  assert.equal((await rpc(db, 'review_account_deletion', owner)).blockedReason, 'last-owner');
   await assert.rejects(db.query("insert into account_deletion_requests(user_id,household_id,outcome) values($1,$2,'household-deleted')",
     [outsider,otherHome]), { code:'55000' });
 }
@@ -20,7 +26,7 @@ test('Credit cleanup precedes deletion, private records disappear even before Au
     await asUser(db, outsider, async () => {
       await db.query("select save_credit_entry($1,'Experian','FICO_SCORE_8',708,current_date-1,null,null)", [outsider]);
       await db.query("select set_credit_review($1,'TransUnion',null,true)", [outsider]);
-      await assert.rejects(rpc(db,'preview_account_deletion'), { code: '42501' });
+      await assert.rejects(rpc(db,'review_account_deletion'), { code: '42501' });
       await assert.rejects(rpc(db,'prepare_account_deletion'), { code: '42501' });
     });
     await db.query("insert into mintea_credit.testers values ($1,'simulator',now()+interval '1 day')",[outsider]);
@@ -28,19 +34,19 @@ test('Credit cleanup precedes deletion, private records disappear even before Au
       values ($1,'simulator','Equifax',now()-interval '1 hour',now()-interval '45 minutes','close',now())`,[outsider]);
     await db.exec('set role service_role');
     await assert.rejects(rpc(db,'prepare_household_deletion'), { code: '42501' });
-    assert.deepEqual(await rpc(db,'prepare_account_deletion'), { blockedReason: 'credit-session' });
+    assert.deepEqual(await prepare(db), { blockedReason: 'credit-session' });
     await db.exec('reset role');
     await assertBlocked(db, 'credit-session');
     await db.exec("update mintea_credit.consents set phase='removed',removed_at=now()");
-    assert.equal((await rpc(db,'preview_account_deletion')).blockedReason, null);
-    assert.deepEqual(await rpc(db,'prepare_account_deletion'), { itemIds: [], blockedReason:null });
+    assert.equal((await rpc(db,'review_account_deletion')).blockedReason, null);
+    assert.deepEqual(await prepare(db), { itemIds: [], blockedReason:null });
     await asUser(db, outsider, () => assert.rejects(rpc(db,'read_credit_journal'), { code:'42501' }));
     assert.equal((await rpc(db,'finish_account_deletion')).outcome, 'household-deleted');
     for (const table of ['consents','entries','reviews','testers']) {
       assert.deepEqual(await rows(db,'select user_id from mintea_credit.' + table), []);
     }
     assert.equal((await rows(db,'select id from auth.users where id=$1',[outsider])).length,1);
-    assert.deepEqual(await rpc(db,'prepare_account_deletion'), { itemIds: [], blockedReason:null });
+    assert.deepEqual(await prepare(db), { itemIds: [], blockedReason:null });
   }));
 
 test('Saving, submitting, pending and unknown transfers respect deletion locks without blocking the other household', () =>
@@ -70,8 +76,8 @@ test('Saving, submitting, pending and unknown transfers respect deletion locks w
       await assertBlocked(db,'savings-pending');
     }
     await db.exec("update automated_savings_occurrences set status='returned'");
-    assert.equal((await rpc(db,'preview_account_deletion')).blockedReason, null);
-    assert.deepEqual(await rpc(db,'prepare_account_deletion'), { blockedReason: null, itemIds: [] });
+    assert.equal((await rpc(db,'review_account_deletion')).blockedReason, null);
+    assert.deepEqual(await prepare(db), { blockedReason: null, itemIds: [] });
     assert.equal((await rpc(db,'finish_account_deletion')).outcome, 'household-deleted');
     assert.deepEqual(await rows(db,'select id from automated_savings_rules'),[]);
     assert.deepEqual(await rows(db,`select relname from pg_class t join pg_namespace n on n.oid=t.relnamespace

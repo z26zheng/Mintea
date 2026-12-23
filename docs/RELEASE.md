@@ -138,10 +138,21 @@ integration can start a production build before GitHub Actions finishes.
    `20261222150000` and clears the previous worker revision.
    Then apply the [existing-limit carry review](../supabase/migrations/20261222151000_adjust_reviewed_budget_carry.sql).
    Only authenticated household members with the required assurance should
-   be able to apply it. The final contract is `20261222151000`. Test a
+   be able to apply it. At `20261222151000`, test a
    previously copied limit, a changed source purchase and a second submission
    of the same review. A conflicting submission must leave the saved limit
-   intact. Apply the complete sequence before deploying the workers.
+   intact.
+   Apply the three deletion updates in order. First,
+   [preserve remaining household records](../supabase/migrations/20261222152000_preserve_household_on_deletion.sql).
+   Check that manual bills belonging to another member retain their terms
+   and price history with matching paused. Next,
+   [require the reviewed scope](../supabase/migrations/20261222153000_confirm_reviewed_account_deletion.sql).
+   A change in members, accounts or bank connections must invalidate approval
+   before any disconnect. Confirm the older preparation method is private.
+   Finally, [handle simultaneous edits](../supabase/migrations/20261222154000_avoid_deletion_lock_inversion.sql).
+   A busy record must require review again without preparing a deletion.
+   This advances the contract to `20261222154000` and clears the previous
+   deployment revision. Apply the complete sequence before deploying workers.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled.
    It deploys the new Edge Functions and checks the version on the
@@ -154,7 +165,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261222151000@<full commit SHA>` for the exact build.
+   result must equal `20261222154000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -163,6 +174,12 @@ integration can start a production build before GitHub Actions finishes.
    A failed probe leaves the last production web version in place.
 
 ## Rehearsal and verification
+
+An isolated PostgreSQL 17 run reached contract `20261222154000` with 212
+migrations, 302 transactions and seven accounts. All 61 local API scenarios
+passed. [Deletion review checks](PRODUCT_REVIEW.md#account-deletion-december-23)
+exercised interrupted confirmation, changes to the household and retention
+of another reader’s subscriptions.
 
 The everyday controls build extended the populated PostgreSQL 17 environment
 to 193 migrations. The first Undo cutover kept all nine accounts, 303 transactions

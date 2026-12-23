@@ -1,4 +1,5 @@
 export type DeletionBlocker =
+  | 'scope-changed'
   | 'last-owner'
   | 'shared-owned-history'
   | 'another-deletion'
@@ -7,6 +8,7 @@ export type DeletionBlocker =
   | 'credit-session';
 
 export const deletionBlockedMessage: Record<DeletionBlocker, string> = {
+  'scope-changed': 'Mintea couldn’t confirm your deletion details. Review them again before confirming.',
   'savings-pending': 'A savings transfer is awaiting confirmation. Check transfer activity in Goals before deleting your account.',
   'credit-session': 'Close temporary report access in Credit center and wait for cleanup before deleting this account.',
   'last-owner': 'Make another member a family owner before deleting your account.',
@@ -14,6 +16,10 @@ export const deletionBlockedMessage: Record<DeletionBlocker, string> = {
   'another-deletion': 'Another account deletion is in progress for this family. Try again shortly.',
   'inconsistent-ownership': 'Your account ownership needs to be reviewed before deletion can continue.',
 };
+
+export function isDeletionRevision(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 64 && /^[a-f0-9]+$/.test(value);
+}
 
 type Preparation =
   | { blockedReason: DeletionBlocker }

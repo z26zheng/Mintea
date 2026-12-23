@@ -778,8 +778,8 @@ test('a signup household with saved resources cannot be discarded during invite 
 
 async function deletionOperation(db, name, user, item) {
   const allowed = {
-    preview: 'preview_account_deletion($1)',
-    prepare: 'prepare_account_deletion($1)',
+    preview: 'review_account_deletion($1)',
+    prepare: "prepare_reviewed_account_deletion($1, review_account_deletion($1)->>'reviewRevision')",
     record: 'record_account_deletion_disconnect($1, $2)',
     finish: 'finish_account_deletion($1)',
   };
@@ -841,7 +841,9 @@ test('sole account deletion locks the household, waits for all revocations and i
       db.query("select token from create_family_invitation('bob@example.com')"));
     await assert.rejects(asUser(db, ids.alice, () =>
       db.query('select prepare_account_deletion($1)', [ids.alice])), /permission denied/);
-    assert.deepEqual(await deletionOperation(db, 'preview', ids.alice), {
+    const { reviewRevision, ...details } = await deletionOperation(db, 'preview', ids.alice);
+    assert.match(reviewRevision, /^[a-f0-9]{64}$/);
+    assert.deepEqual(details, {
       outcome: 'household-deleted', blockedReason: null, ownedAccounts: 0, connections: 1, inProgress: false,
     });
     assert.deepEqual(await deletionOperation(db, 'prepare', ids.alice), {
@@ -863,7 +865,10 @@ test('sole account deletion locks the household, waits for all revocations and i
     ));
     assert.throws(() => accountAccessFingerprint(ids.alice, membership.rows, []), /verify your current household/);
     const recovery = await deletionOperation(db, 'preview', ids.alice);
+    assert.match(recovery.reviewRevision, /^[a-f0-9]{64}$/);
+    assert.notEqual(recovery.reviewRevision, reviewRevision);
     assert.deepEqual(recovery, {
+      reviewRevision: recovery.reviewRevision,
       outcome: 'household-deleted', blockedReason: null, ownedAccounts: 0, connections: 0, inProgress: true,
     });
     assert.equal(canConfirmDeletion(recovery, 'DELETE', true), true);

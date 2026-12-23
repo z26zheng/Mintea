@@ -6,6 +6,7 @@
 import {
   deletionBlockedMessage,
   isAlreadyDisconnected,
+  isDeletionRevision,
   runAccountDeletion,
 } from '../_shared/accountDeletion.ts';
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
@@ -17,6 +18,7 @@ import { requireUser } from '../_shared/supabase.ts';
 type Body = {
   preview?: boolean;
   confirm?: boolean;
+  reviewRevision?: unknown;
 };
 
 Deno.serve(
@@ -26,18 +28,26 @@ Deno.serve(
     const args = { p_user_id: userId };
 
     if (body?.preview === true) {
-      const { data, error } = await admin.rpc('preview_account_deletion', args);
-      if (error) throw new HttpError(500, 'Could not check whether your account can be deleted.');
+      const { data, error } = await admin.rpc('review_account_deletion', args);
+      if (error || !isDeletionRevision(data?.reviewRevision)) {
+        throw new HttpError(503, 'Could not check whether your account can be deleted.');
+      }
       return json(data);
     }
 
     if (body?.confirm !== true) {
       throw new HttpError(400, 'Deletion must be confirmed');
     }
+    const revision = body.reviewRevision;
+    if (!isDeletionRevision(revision)) {
+      throw new HttpError(400, 'Update Mintea and review your account before confirming deletion.');
+    }
 
     const result = await runAccountDeletion({
       prepare: async () => {
-        const { data, error } = await admin.rpc('prepare_account_deletion', args);
+        const { data, error } = await admin.rpc('prepare_reviewed_account_deletion', {
+          ...args, p_review_revision: revision,
+        });
         if (error) throw new HttpError(503, 'Could not prepare deletion. Try again.');
         return data;
       },

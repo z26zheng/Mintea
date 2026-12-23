@@ -4,6 +4,7 @@ import { canConfirmDeletion, deletionScopeMatches } from '../apps/mintea/lib/del
 
 const preview = {
   outcome: 'left-household', blockedReason: null, ownedAccounts: 3, connections: 2, inProgress: false,
+  reviewRevision: 'a'.repeat(64),
 };
 
 test('only an explicit confirmation of a complete, permitted preview can start deletion', () => {
@@ -13,7 +14,9 @@ test('only an explicit confirmation of a complete, permitted preview can start d
     assert.equal(canConfirmDeletion({ ...preview, blockedReason }, 'DELETE'), false);
   }
   for (const invalid of [undefined, {}, { ...preview, outcome: null }, { ...preview, connections: -1 },
-    { ...preview, ownedAccounts: NaN }]) {
+    { ...preview, ownedAccounts: NaN }, { ...preview, inProgress: undefined },
+    ...[undefined, 'a'.repeat(63), 'A'.repeat(64), 'z'.repeat(64), `${preview.reviewRevision}\n`]
+      .map((reviewRevision) => ({ ...preview, reviewRevision }))]) {
     assert.equal(canConfirmDeletion(invalid, 'DELETE'), false);
   }
 });
@@ -21,6 +24,7 @@ test('only an explicit confirmation of a complete, permitted preview can start d
 test('a changed preflight requires a fresh review', () => {
   assert.equal(deletionScopeMatches(preview, { ...preview }), true);
   for (const change of [{ outcome: 'household-deleted' }, { connections: 3 }, { ownedAccounts: 4 },
+    { reviewRevision: 'b'.repeat(64) }, { reviewRevision: undefined },
     { inProgress: true }, { blockedReason: 'last-owner' }, { blockedReason: 'credit-session' }, { blockedReason: 'savings-pending' }]) {
     assert.equal(deletionScopeMatches(preview, { ...preview, ...change }), false);
   }

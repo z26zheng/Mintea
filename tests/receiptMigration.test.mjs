@@ -224,7 +224,7 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
     await db.query('delete from household_members where user_id = $1', [member]);
     await db.query('delete from profiles where id = $1', [member]);
     await asRole(db, 'service_role', {}, async () => {
-      await db.query('select prepare_account_deletion($1)', [owner]);
+      await db.query("select prepare_reviewed_account_deletion($1, review_account_deletion($1)->>'reviewRevision')", [owner]);
       assert.deepEqual((await db.query('select prepare_receipt_account_cleanup($1) as id', [owner])).rows, [{ id }]);
       await assert.rejects(db.query('select finish_account_deletion($1)', [owner]), /foreign key constraint/);
       await assert.rejects(db.query('select finish_transaction_receipt_removal($1)', [id]), /still exists/);
