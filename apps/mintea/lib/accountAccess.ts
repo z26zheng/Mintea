@@ -20,8 +20,8 @@ export function accountAccessFingerprint(viewer: string, members: MemberAccess[]
 
 const PAGE_SIZE = 500;
 
-/** Only a single new, unlinked account owned by this reader may resume the
- * statement. Any other access change still discards the entire import. */
+/** An account-creation handoff requires exactly one new, unlinked account
+ * owned by this reader, with the rest of the access scope intact. */
 function addedOwnAccount(before: string, after: string, viewer: string, household: string, expectedId?: string) {
   type Scope = [string, string[][], [string, string, string | null, string][]];
   try {
@@ -138,6 +138,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
 }) {
   let state: AccessState<Cache> = { cache: initialCache, revision: 0, status: 'checking' };
   let lastFingerprint: string | undefined;
+  let previousFingerprint: string | undefined;
   let lastCheckedAt = 0;
   let active = false;
   let pending: { controller: AbortController; result: Promise<void> } | undefined;
@@ -171,6 +172,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       if (pending?.controller !== controller) return;
       const changed = lastFingerprint !== undefined && lastFingerprint !== fingerprint;
       const cache = changed ? replaceCache(state.cache) : state.cache;
+      if (changed) previousFingerprint = lastFingerprint;
       lastFingerprint = fingerprint;
       lastCheckedAt = now();
       // React can synchronously run a newly visible screen’s focus effect
@@ -195,6 +197,10 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
   return {
     getSnapshot: () => state,
     verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
+    verifiedAccountAdded({ revision, accountId, viewer, householdId }: AccountRecordingReceipt) {
+      return state.revision === revision + 1 && Boolean(accountId && previousFingerprint && lastFingerprint &&
+        addedOwnAccount(previousFingerprint, lastFingerprint, viewer, householdId, accountId));
+    },
     async verifyAfterReturn({ repeatAfterRotation = false } = {}) {
       // An earlier query may have started before the editor saved the account.
       const priorRevision = state.revision;
