@@ -422,10 +422,16 @@ function Transactions() {
   currentWorkspace.current = workspace;
   const currentSessionScope = useRef(sessionScope);
   currentSessionScope.current = sessionScope;
-  const [recordingToken, setRecordingToken] = useState<string | null>(null);
-  const { data: recordingOutcome } = useQuery<RecordedActivityOutcome>({
-    queryKey: recordedActivityKey(recordingToken), queryFn: skipToken,
+  const [pendingRecordingToken, setPendingRecordingToken] = useState<string | null>(null);
+  const [confirmationToken, setConfirmationToken] = useState<string | null>(null);
+  const { data: pendingRecording } = useQuery<RecordedActivityOutcome>({
+    queryKey: recordedActivityKey(pendingRecordingToken), queryFn: skipToken,
   });
+  const { data: previousConfirmation } = useQuery<RecordedActivityOutcome>({
+    queryKey: recordedActivityKey(confirmationToken), queryFn: skipToken,
+  });
+  // An open composer leaves the last confirmation in place until it saves.
+  const recordingOutcome = pendingRecording?.entry ? pendingRecording : previousConfirmation;
   const recordingScope = session && householdId
     ? { viewerId: session.user.id, householdId, revision: access?.revision ?? 0, sessionScope } : null;
   const recordedEntry = recordingOutcome?.entry && recordingScope && sameActivityScope(recordingOutcome, recordingScope) &&
@@ -460,10 +466,16 @@ function Transactions() {
       return;
     }
     if (!recordingScope) return;
-    if (recordingToken) queryClient.removeQueries({ queryKey: recordedActivityKey(recordingToken), exact: true });
+    const pendingKey = recordedActivityKey(pendingRecordingToken);
+    if (pendingRecordingToken && queryClient.getQueryData<RecordedActivityOutcome>(pendingKey)?.entry) {
+      if (confirmationToken) queryClient.removeQueries({ queryKey: recordedActivityKey(confirmationToken), exact: true });
+      setConfirmationToken(pendingRecordingToken);
+    } else if (pendingRecordingToken) {
+      queryClient.removeQueries({ queryKey: pendingKey, exact: true });
+    }
     const activityReturn = globalThis.crypto?.randomUUID?.() ?? `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     queryClient.setQueryData<RecordedActivityOutcome>(recordedActivityKey(activityReturn), recordingScope);
-    setRecordingToken(activityReturn);
+    setPendingRecordingToken(activityReturn);
     openModal({ pathname: '/transaction/new', params: { activityReturn, ...(filteredAccountId ? { accountId: filteredAccountId } : {}) } },
       opener, fallback);
   }
@@ -1098,8 +1110,12 @@ function Transactions() {
               openModal({ pathname: '/transaction/[id]', params: { id: recordedEntry.id } }, event.currentTarget, () => heading.current);
             }} />
             <BulkButton label="Dismiss confirmation" disabled={false} onPress={() => {
-              queryClient.removeQueries({ queryKey: recordedActivityKey(recordingToken), exact: true });
-              setRecordingToken(null);
+              if (confirmationToken) queryClient.removeQueries({ queryKey: recordedActivityKey(confirmationToken), exact: true });
+              setConfirmationToken(null);
+              if (pendingRecording?.entry) {
+                queryClient.removeQueries({ queryKey: recordedActivityKey(pendingRecordingToken), exact: true });
+                setPendingRecordingToken(null);
+              }
               if (!heading.current) return;
               if (Platform.OS === 'web') heading.current.focus();
               else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');

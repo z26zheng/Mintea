@@ -131,7 +131,10 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
       setSaveIssue(null);
       finish(request.recordActivity ? { viewer: request.viewer, householdId: request.input.householdId,
         accountId: account.id, ...request.recordActivity } : undefined);
-      return queryClient.invalidateQueries();
+      const refreshing = queryClient.invalidateQueries();
+      // The recorder checks its account and scope separately. Other refreshes
+      // can finish while the confirmation is available.
+      if (!request.recordActivity) return refreshing;
     },
     onError: (error: Error & { code?: string }, { input, check }) => {
       // Only a rejection of the original request rules out a save. A retry

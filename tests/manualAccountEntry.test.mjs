@@ -86,7 +86,7 @@ function load(file, modules) {
   return exports;
 }
 
-function accountEntry(platform, { transferSetup, recordActivity } = {}) {
+function accountEntry(platform, { transferSetup, recordActivity, invalidateQueries } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -149,7 +149,7 @@ function accountEntry(platform, { transferSetup, recordActivity } = {}) {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
-      useQueryClient: () => ({ invalidateQueries: noop }),
+      useQueryClient: () => ({ invalidateQueries: invalidateQueries ?? noop }),
       useQuery: (query) => {
         const key = query.queryKey[0];
         options.push(query);
@@ -208,7 +208,12 @@ function accountEntry(platform, { transferSetup, recordActivity } = {}) {
     run() { return mutation.mutationFn(attempts.at(-1)); },
     get dirty() { return draftExit.dirty; }, get dismissed() { return dismissed; },
     reject(error) { mutation.onError(error, attempts.at(-1)); pending = false; mutation.onSettled(); },
-    complete() { mutation.onSuccess({ id: 'created' }, attempts.at(-1)); pending = false; mutation.onSettled(); },
+    complete() {
+      const refresh = mutation.onSuccess({ id: 'created' }, attempts.at(-1));
+      const finish = () => { pending = false; mutation.onSettled(); };
+      if (refresh) return refresh.then(finish);
+      finish();
+    },
   };
 }
 
@@ -217,7 +222,7 @@ function completeAccountSetup(entry) {
   screen('Account name').onChangeText('Checking');
   screen('Balance held (USD)').onChangeText('0');
   entry.render()('Add account').onPress();
-  entry.complete();
+  return entry.complete();
 }
 
 const createdAccount = {
@@ -254,6 +259,32 @@ test('account setup can finish without opening the recorder', () => {
   saved('Done').onPress();
   assert.equal(entry.dismissed, 1);
   assert.deepEqual(entry.routes, []);
+});
+
+test('first-account recording can continue while unrelated queries refresh', async () => {
+  const refresh = Promise.withResolvers();
+  const invalidateQueries = () => refresh.promise;
+  const recording = accountEntry('web', { recordActivity: '1', invalidateQueries });
+  const recordingCompletion = completeAccountSetup(recording);
+  recording.accounts.isFetching = true;
+  recording.accounts.data = [createdAccount];
+  assert.equal(recording.render()('Done').disabled, false);
+  assert.equal(recording.render()('Record activity'), undefined);
+  recording.accounts.isFetching = false;
+  recording.access.revision = 1;
+  const next = recording.render()('Record activity');
+  assert.equal(next.disabled, false);
+  next.onPress();
+  assert.deepEqual(recording.routes, [{ pathname: '/transaction/new', params: { accountId: 'created' } }]);
+
+  const regular = accountEntry('web', { invalidateQueries });
+  const regularCompletion = completeAccountSetup(regular);
+  assert.equal(regular.render()('ModalHeader').closeDisabled, true);
+  assert.equal(regular.dismissed, 0);
+  refresh.resolve();
+  await Promise.all([recordingCompletion, regularCompletion]);
+  regular.render();
+  assert.equal(regular.dismissed, 1);
 });
 
 test('a stale Record activity action cannot cross a replacement session or an account becoming hidden', () => {

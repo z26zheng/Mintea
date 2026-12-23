@@ -735,6 +735,37 @@ test('a recording confirmation cannot cross account access revisions or sign-ins
   }
 });
 
+test('canceling a new draft keeps the last recording confirmation and a later save replaces it', () => {
+  const params = { accountId, review: '1' };
+  const screen = activityScreen({ params });
+  screen.render();
+  const open = () => {
+    screen.action('Add transaction').props.onPress({ currentTarget: {} });
+    return screen.opened.at(-1).params.activityReturn;
+  };
+  const assertView = (id) => {
+    screen.action('View transaction').props.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened.at(-1), { pathname: '/transaction/[id]', params: { id } });
+  };
+
+  const first = open();
+  assert.equal(screen.deliverRecording(first, 'first-entry'), true);
+  screen.render();
+  const discarded = open();
+  screen.render();
+  assertView('first-entry');
+  const next = open();
+  assert.equal(screen.deliverRecording(discarded, 'abandoned-entry'), false);
+  assert.equal(screen.deliverRecording(next, 'second-entry'), true);
+  screen.render();
+  assertView('second-entry');
+  assert.deepEqual(params, { accountId, review: '1' });
+
+  screen.action('Dismiss confirmation').props.onPress();
+  screen.render();
+  assert.equal(screen.action('View transaction'), undefined);
+});
+
 test('Activity measures the scene, keys results by committed search and keeps text and scope when removing filters', () => {
   const screen = activityScreen({ params: { accountId, review: '1' } });
   screen.render();
