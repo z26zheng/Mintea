@@ -739,6 +739,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   });
   const breakpoints = loadOverview('../../lib/breakpoints.ts', shared);
   let evidenceAccounts;
+  let noBalanceHistory;
   let hideDetails = false;
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read },
@@ -770,12 +771,16 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/PrivateOverview': { PrivateOverview: () => 'Details hidden' },
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
-    '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({ earlierBalances, openAccounts, openCombined }) => {
+    '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({
+      noBalanceHistory: emptyHistory, todayBalance, earlierBalances, openAccounts, openCombined,
+    }) => {
+      noBalanceHistory = emptyHistory;
       actions.set('View accounts in selected currency', openAccounts);
       actions.set('All currencies in Accounts', openCombined);
-      if (earlierBalances) {
-        attach(earlierBalances.trigger, earlierBalances.label);
-        actions.set(earlierBalances.label, earlierBalances.open);
+      const balanceAction = emptyHistory ? todayBalance ?? earlierBalances : earlierBalances;
+      if (balanceAction) {
+        attach(balanceAction.trigger, balanceAction.label);
+        actions.set(balanceAction.label, balanceAction.open);
       }
       return 'Balance chart';
     } },
@@ -923,6 +928,39 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   width = 390;
 
   const checking = { ...reads.accounts.data[0], name: 'Willow Checking' };
+  await context.test('a verified blank closing day opens the manual account balance editor', () => {
+    const originalChart = reads.chart;
+    const closingDay = { date: '2026-12-21', balanceCoverage: null };
+    reads.accounts = successful([checking]);
+    reads.chart = successful([closingDay]);
+    render();
+    assert.equal(noBalanceHistory, true);
+    actions.get('Update today’s balance')();
+    assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'cash', focus: 'balance' } });
+    assert.equal(routeFocus.at(-1).opener, historyPicker.returnFocusRef.current);
+    assert.equal(historyPicker.visible, false);
+
+    for (const chart of [successful([]), successful([{ ...closingDay, date: '2026-12-20' }]),
+      successful([{ ...closingDay, balanceCoverage: undefined }]),
+      successful([{ ...closingDay, balanceCoverage: { netWorth: { coveredAccounts: 1, recordedAccounts: 0 } } }]),
+      successful([{ ...closingDay, balanceCoverage: { netWorth: { coveredAccounts: 0, unverifiedAccounts: 1 } } }]),
+      { ...successful([closingDay]), isPlaceholderData: true }]) {
+      reads.chart = chart;
+      render();
+      assert.equal(noBalanceHistory, false);
+      assert.ok(!actions.has('Update today’s balance'));
+    }
+
+    reads.chart = successful([closingDay]);
+    const investment = { ...checking, id: 'investment', type: 'investment' };
+    reads.accounts = successful([investment]);
+    render();
+    assert.equal(noBalanceHistory, true);
+    assert.ok(!actions.has('Update today’s balance'));
+    actions.get('Add earlier balances to Willow Checking')();
+    assert.deepEqual(routes.pop(), { pathname: '/account/history', params: { id: 'investment', add: '1' } });
+    reads.chart = originalChart;
+  });
   reads.accounts = successful([checking, { ...checking, id: 'savings' }]);
   const transfers = ['cash', 'savings'].map((id, index) => ({ ...purchase, id: `transfer-${index}`, account_id: id,
     transfer_pair_id: `transfer-${1 - index}`, description: 'Move the tea fund', amount_cents: index ? 1275 : -1275 }));
@@ -1265,6 +1303,51 @@ test('no included balances is unavailable while zero is still a recorded amount'
     ...props, balancesStale: true, summary: { netCents: 0, assetsCents: 0, liabilitiesCents: 0 },
   }));
   assert.doesNotMatch(stale, /View accounts/);
+});
+
+test('Overview first balance state shows the current total and one action before historical charts', () => {
+  const actions = new Map();
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+      Pressable: ({ accessibilityLabel, children, onPress }) => {
+        if (typeof children?.[0]?.props?.children === 'string') actions.set(children[0].props.children, onPress);
+        return createElement('button', { 'aria-label': accessibilityLabel }, children);
+      } },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '6M', 'ALL'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: ({ cents }) => cents === null ? 'Out of range' : formatMoney(cents) },
+    '../FinancialChart': { FinancialChart: ({ headlineCents }) => formatMoney(headlineCents), balancePointStatus: () => null },
+    './TrendControls': { TrendControls: empty },
+  });
+  let opens = 0;
+  const props = {
+    data: [{ date: '2026-12-21', netCents: null, cashFlowCents: -1000, balanceCoverage: null }],
+    preset: '6M', currency: 'USD', currencies: ['USD'], openAccounts() {},
+    summary: { netCents: 432198, assetsCents: 432198, liabilitiesCents: 0 },
+    todayBalance: { label: 'Update today’s balance', trigger: null, open: () => { opens++; } },
+    earlierBalances: { label: 'Add earlier balances', trigger: null, open() {} },
+  };
+  const render = (overrides = {}) => renderToStaticMarkup(createElement(TrendPanel, { ...props, noBalanceHistory: true, ...overrides }));
+  const firstBalance = render();
+  assert.match(firstBalance, /Current total.*\$4,321\.98.*Record a balance.*Update today’s balance.*View accounts/);
+  assert.equal(firstBalance.match(/\$4,321\.98/g).length, 1);
+  assert.doesNotMatch(firstBalance, /chart range|Latest assets|Add earlier balances/);
+  actions.get('Update today’s balance')();
+  assert.equal(opens, 1);
+  assert.match(render({ todayBalance: undefined }), /Add earlier balances/);
+  assert.match(render({ summary: { netCents: null } }), /Current total.*Out of range/);
+  assert.match(render({ summary: { netCents: 0 } }), /Current total.*\$0\.00/);
+  assert.match(render({ display: { metric: 'cashFlow', chart: 'line' } }), /1M chart range/);
+  assert.match(render({ noBalanceHistory: false }), /1M chart range/);
+
+  const firstObservation = { ...props.data[0], netCents: 432198, balanceCoverage: {
+    netWorth: { eligibleAccounts: 1, coveredAccounts: 1, recordedAccounts: 1, lastRecordedDate: '2026-12-21' },
+  } };
+  const withHistory = render({ data: [firstObservation], noBalanceHistory: false });
+  assert.match(withHistory, /1M chart range.*\$4,321\.98/);
+  assert.doesNotMatch(withHistory, /Update today’s balance|Current total/);
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {

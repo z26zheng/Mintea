@@ -30,10 +30,12 @@ const focus = `${ring} focus-visible:ring-mint-600 dark:focus-visible:ring-mint-
 
 export type { TrendDisplay } from './TrendControls';
 export const DEFAULT_TREND_DISPLAY: TrendDisplay = { metric: 'netWorth', chart: 'line' };
+type BalanceAction = { label: string; trigger: Ref<View>; open: () => void };
 
 export function TrendPanel({
   data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, earlierBalances,
   openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false,
+  noBalanceHistory = false, todayBalance,
 }: {
   data?: FinancialSeriesPoint[];
   summary: NetWorthSummary | null;
@@ -45,7 +47,9 @@ export function TrendPanel({
   error: boolean;
   retry: () => void;
   openAccounts: (event: GestureResponderEvent) => void;
-  earlierBalances?: { label: string; trigger: Ref<View>; open: () => void };
+  earlierBalances?: BalanceAction;
+  todayBalance?: BalanceAction;
+  noBalanceHistory?: boolean;
   openCashFlow?: () => void;
   openCombined?: () => void;
   balanceDetails?: (period: BalanceChangePeriod) => ReactNode;
@@ -59,6 +63,8 @@ export function TrendPanel({
   const [localDisplay, setLocalDisplay] = useState(DEFAULT_TREND_DISPLAY);
   const { metric, chart } = display ?? localDisplay;
   const noBalanceScope = summary === null && metric !== 'cashFlow';
+  const currentTotal = noBalanceHistory && metric === 'netWorth' && !error && !balancesStale ? summary : null;
+  const startingHistory = currentTotal !== null;
   const setDisplay = onDisplay ?? setLocalDisplay;
   const [panelWidth, setPanelWidth] = useState(0);
   const readableWidth = (panelWidth || windowWidth || 0) / Math.max(1, fontScale);
@@ -183,7 +189,7 @@ export function TrendPanel({
   // Keep the range above loading, but share a row with the metric on
   // wide cards. Measure the card itself, since desktop columns can be narrow.
   const inlineRanges = panelWidth > 0 && readableWidth >= (currencies.length > 1 || currency !== 'USD' ? 586 : 502);
-  const selector = !balancesStale && !noBalanceScope ? (
+  const selector = !balancesStale && !noBalanceScope && !startingHistory ? (
     <View accessibilityRole="radiogroup" accessibilityLabel="Chart range"
       {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}
       className={`rounded-2xl bg-ink-50 dark:bg-ink-950 ${inlineRanges ? 'w-[304px] p-1' : 'mb-3 sm:mb-4 ' + rangeInset}`}>
@@ -211,6 +217,9 @@ export function TrendPanel({
       ))}
     </View>
   ) : null;
+  const balanceAction = startingHistory ? todayBalance ?? earlierBalances
+    : data && !error && !outOfRange && !noBalanceScope && metric !== 'cashFlow' && balance.observations < 2
+      ? earlierBalances : undefined;
 
   return (
     <Card className="overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
@@ -234,6 +243,14 @@ export function TrendPanel({
         <Text className="px-4 py-5 text-sm leading-5 text-ink-600 dark:text-ink-300">
           No {currency} accounts are included in net worth.
         </Text>
+      ) : currentTotal ? (
+        <View className="gap-1.5 px-4 pb-3 pt-2 sm:pt-3">
+          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Current total</Text>
+          <Money cents={currentTotal.netCents} currency={currency} size="xl" />
+          <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+            {balanceAction ? 'Record a balance to start your net worth history.' : 'Your net worth history starts with the first recorded balance.'}
+          </Text>
+        </View>
       ) : data === undefined ? error ? null : (
         <View aria-live="polite" accessibilityLiveRegion="polite" className="gap-2 px-4 pb-4">
           <Text className="text-sm text-ink-500 dark:text-ink-400">Loading history…</Text>
@@ -262,10 +279,11 @@ export function TrendPanel({
       {!balancesStale && total !== null && unverifiedNotice ? (
         <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice}</Text>
       ) : null}
-      {data && !error && !outOfRange && !noBalanceScope && metric !== 'cashFlow' && balance.observations < 2 && earlierBalances ? (
-        <Pressable ref={earlierBalances.trigger} accessibilityRole="button" onPress={earlierBalances.open}
-          className={`mx-4 min-h-11 flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
-          <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">{earlierBalances.label}</Text>
+      {balanceAction ? (
+        <Pressable ref={balanceAction.trigger} accessibilityRole="button" onPress={balanceAction.open}
+          className={`mx-4 min-h-11 flex-row items-center gap-2 self-start rounded-lg ${startingHistory
+            ? 'mb-3 bg-mint-50 px-3 py-2 hover:bg-mint-100 dark:bg-mint-950 dark:hover:bg-mint-900' : 'px-1'} ${focus}`}>
+          <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">{balanceAction.label}</Text>
           <Ionicons aria-hidden name="arrow-forward" color={colors.accent} size={15} accessible={false} />
         </Pressable>
       ) : null}
@@ -281,7 +299,7 @@ export function TrendPanel({
       {!balancesStale ? <Pressable accessibilityRole="button" onPress={openAccounts}
         accessibilityHint={`Open account balances in ${currency}.`}
         className={`mx-3 min-h-11 gap-2 rounded-lg border-t border-ink-100 px-1 py-2.5 hover:bg-ink-50 sm:py-3 dark:border-ink-800 dark:hover:bg-ink-800 ${small ? 'items-stretch' : 'flex-row items-center'} ${focus}`}>
-        {summary ? (
+        {summary && !startingHistory ? (
           <View className={`min-w-0 gap-1.5 ${small ? '' : 'flex-1'}`}>
             {partialCoverage ? <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Current account totals</Text> : null}
             <View className={`gap-2 ${readableWidth < 250 ? '' : 'flex-row'}`}>
@@ -297,7 +315,7 @@ export function TrendPanel({
             </View>
           </View>
         ) : null}
-        <View className={`max-w-full flex-row items-center gap-1 ${small || !summary ? 'justify-between' : ''}`}>
+        <View className={`max-w-full flex-row items-center gap-1 ${small || !summary || startingHistory ? 'justify-between' : ''} ${startingHistory && !small ? 'flex-1' : ''}`}>
           <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
             {!summary || currencies.length > 1 ? `View accounts in ${currency}` : 'View accounts'}
           </Text>

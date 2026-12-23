@@ -11,7 +11,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, BUDGET_CURRENCY, breakdownByCategory, budgetMonthCapQuery,
   budgetIrregularTargetsQuery, budgetPlansQuery, monthlyBudget,
-  buildGroupTypeByCategoryId, categoriesQuery, estimateSavingsGoal, fetchEarliestFinancialActivityDate,
+  buildGroupTypeByCategoryId, canConfirmManualAccountBalance, categoriesQuery, estimateSavingsGoal, fetchEarliestFinancialActivityDate,
   fetchFinancialChartSeries, fetchReportPeriod, formatCompactDate, formatFullDate, formatMoney, formatMonthLabel,
   formatMonthName, hydrateTransactions,
   isBudgetCategory, isManualAccountCurrency, manualActivityAccounts, profileQuery, queryKeys, reportCurrencyCode,
@@ -206,6 +206,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     queryFn: () => fetchFinancialChartSeries(client, range, currency),
     enabled: chartVisible && !unavailable && (preset !== 'ALL' || earliest.isSuccess),
     refetchOnReconnect: 'always', refetchOnWindowFocus: 'always' });
+  // The series carries earlier observations through today, including when
+  // their currency is unverified. Null coverage means no observation exists.
+  const closingDay = chart.data?.at(-1);
+  const noBalanceHistory = chart.isSuccess && !chart.isPlaceholderData &&
+    closingDay?.date === today && closingDay.balanceCoverage === null;
   const monthlyAccounts = useMemo(() => new Set(accounts.filter((account) => account.household_id === household &&
     !account.deleted_at && !account.merged_into_account_id && (account.visibility === 'family' || account.owner_user_id === profile.id))
     .map(({ id }) => id)), [accounts, household, profile.id]);
@@ -308,6 +313,12 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     return () => cancelAnimationFrame(frame);
   }, [finishHistoryChoice, pendingHistoryChoice]);
   const onlyHistoryAccount = historyAccounts.length === 1 ? historyAccounts[0] : undefined;
+  const todayBalance = noBalanceHistory && focused && onlyHistoryAccount && canConfirmManualAccountBalance(onlyHistoryAccount, profile.id) ? {
+    label: 'Update today’s balance',
+    trigger: historyTrigger,
+    open: () => open({ pathname: '/account/[id]', params: { id: onlyHistoryAccount.id, focus: 'balance' } },
+      historyTrigger.current, () => historyTrigger.current ?? overviewHeading.current),
+  } : undefined;
   const earlierBalances = historyAccounts.length ? {
     label: onlyHistoryAccount ? `Add earlier balances to ${accountChoiceLabel(onlyHistoryAccount, historyQualifiers)}` : 'Add earlier balances',
     trigger: historyTrigger,
@@ -374,6 +385,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         error={unavailableRead(chart) || earliestFailed}
         balancesStale={unavailable}
         retry={() => earliestFailed ? earliest.refetch() : chart.refetch()}
+        noBalanceHistory={noBalanceHistory} todayBalance={todayBalance}
         earlierBalances={earlierBalances}
         openAccounts={openAccounts} openCombined={openCombined} openCashFlow={preset !== 'ALL' || earliest.isSuccess ? cashFlowReport : undefined}
         balanceDetails={!unavailable && household ? (details) => (
