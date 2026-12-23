@@ -200,7 +200,8 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   }, [binding, client, deviceId, getLockSnapshot, mayRoute, monitor, navigationRef, online, reader, retriedTap, revision, router, tap]);
 
   const canReadPermission = authenticated && unlocked && foreground && Boolean(pushProjectId) && snapshot.loaded &&
-    (binding?.phase === 'revoking' || (!binding && !snapshot.busy));
+    (binding?.phase === 'revoking' || (binding?.phase === 'active' && samePushReader(reader, binding)) ||
+      (!binding && !snapshot.busy));
   type PermissionStatus = Awaited<ReturnType<typeof nativePushPermissionStatus>> | 'unavailable';
   type PermissionRead = {
     reader: PushReader; lifecycle: typeof appLifecycle; monitor: typeof monitor; revision: typeof revision; status: PermissionStatus;

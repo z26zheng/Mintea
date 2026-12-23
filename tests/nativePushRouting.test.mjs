@@ -257,6 +257,34 @@ test('retryable notification permission, failed checks and disabled builds have 
   assert.equal(unsupported.openDeviceSettings, undefined);
 });
 
+test('an active device can repair blocked notifications offline or turn them off without a server check', async (t) => {
+  const events = [];
+  const binding = { ...reader, id: deviceId, phase: 'active' };
+  const pushEnrollment = {
+    getSnapshot: () => ({ binding, loaded: true, busy: false }),
+    reconcile: async () => assert.fail('an offline permission check must stay local'),
+    enable: () => events.push('register'),
+    revoke: () => events.push('remove'),
+  };
+  const view = loadProvider(t, { connection: { online: false }, pushEnrollment, permissionStatus: async () => 'blocked',
+    openSettings: async () => { events.push('settings'); } });
+  for (let pass = 0; pass < 4; pass++) { view.render(); await Promise.resolve(); }
+  const active = view.render();
+  assert.equal(active.status, 'on');
+  assert.equal(active.canEnable, false);
+  const buttons = notificationSettingsButtons(active);
+  assert.deepEqual(buttons.map(({ label, disabled }) => [label, disabled]), [
+    ['Open device settings', false], ['Turn off on this device', false],
+  ]);
+  buttons[0].onPress();
+  buttons[1].onPress();
+  active.enable();
+  assert.deepEqual(events, ['settings', 'remove']);
+  view.setAppState('background');
+  active.openDeviceSettings();
+  assert.deepEqual(events, ['settings', 'remove']);
+});
+
 test('blocked OS notifications can be repaired while registration removal is pending', async (t) => {
   const events = [];
   let binding = { ...reader, id: deviceId, phase: 'revoking' };
