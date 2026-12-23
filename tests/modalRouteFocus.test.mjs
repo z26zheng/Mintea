@@ -84,6 +84,44 @@ test('a different transaction replacing an interrupted push cannot adopt its ope
   assert.equal(focus.pending(), null);
 });
 
+test('creating an account, recording and viewing its activity returns focus to the original workspace', () => {
+  const focus = createModalRouteFocus();
+  const home = tabs('dashboard');
+  const account = route('setup', 'account/new');
+  const recorder = route('record', 'transaction/new');
+  focus.arm(stack(home), 'dashboard', '/dashboard', { name: account.name }, 'add a first account');
+  focus.observe(stack(home, account));
+  focus.replace(stack(home, account), account.key, { name: recorder.name });
+  focus.observe(stack(home, account)); // An intermediate render of the old route.
+  focus.observe(stack(home, recorder));
+  focus.replace(stack(home, recorder), recorder.key, transaction);
+  focus.observe(stack(home, editor));
+  assert.equal(focus.pending(), null);
+  focus.observe(stack(home));
+  assert.equal(focus.pending()?.focus, 'add a first account');
+  assert.equal(focus.matches(stack(home), '/dashboard'), true);
+  focus.finish();
+  focus.observe(stack(home));
+  assert.equal(focus.pending(), null);
+});
+
+test('stale or unrelated replacements cannot carry an opener to another record', () => {
+  for (const reason of ['wrong id', 'stale route', 'expired', 'wrong parent']) {
+    let now = 0;
+    const focus = createModalRouteFocus(() => now);
+    const home = tabs('dashboard');
+    const recorder = route('record', 'transaction/new');
+    focus.arm(stack(home), 'dashboard', '/dashboard', { name: recorder.name }, 'add activity');
+    focus.observe(stack(home, recorder));
+    focus.replace(stack(home, recorder), reason === 'stale route' ? 'previous' : recorder.key, transaction);
+    if (reason === 'expired') now = 1000;
+    const owner = reason === 'wrong parent' ? route('other') : home;
+    focus.observe(stack(owner, reason === 'wrong id' ? { ...editor, params: { id: 'other' } } : editor));
+    focus.observe(stack(home));
+    assert.equal(focus.pending(), null, reason);
+  }
+});
+
 function documentFixture() {
   const doc = { body: {}, documentElement: {}, visibilityState: 'visible', dialogs: [] };
   class Element {

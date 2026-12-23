@@ -37,7 +37,7 @@ function atOrigin(state: Navigation, origin: Origin) {
 }
 
 export function createModalRouteFocus<T>(now = Date.now) {
-  let opening: (Target<T> & { expiresAt: number }) | null = null;
+  let opening: (Target<T> & { expiresAt: number; replacing?: string }) | null = null;
   let returning: Target<T> | null = null;
   const children = new Map<string, Target<T>>();
 
@@ -55,6 +55,18 @@ export function createModalRouteFocus<T>(now = Date.now) {
       returning = null;
       opening = { origin: { root: top.key, leaf: active, location }, destination, focus, expiresAt: now() + 1_000 };
     },
+    // Only a deliberate replacement can inherit an opener. A deep link,
+    // unrelated redirect, or an editor for another record must not adopt it.
+    replace(navigation: Navigation, leaf: string, destination: Destination) {
+      const state = appStack(navigation);
+      if (!state) return;
+      const top = activeRoute(state);
+      if (!top?.key || activeLeaf(top) !== leaf) return;
+      const child = children.get(top.key);
+      if (!child) return;
+      returning = null;
+      opening = { origin: child.origin, focus: child.focus, destination, replacing: top.key, expiresAt: now() + 1_000 };
+    },
     observe(navigation: Navigation) {
       const state = appStack(navigation);
       if (!state) return;
@@ -63,7 +75,7 @@ export function createModalRouteFocus<T>(now = Date.now) {
       if (returning && !atOrigin(state, returning.origin)) returning = null;
 
       if (opening && opening.expiresAt <= now()) opening = null;
-      if (opening && !atOrigin(state, opening.origin)) {
+      if (opening && (opening.replacing ? top.key !== opening.replacing : !atOrigin(state, opening.origin))) {
         const previous = state.routes[(state.index ?? state.routes.length - 1) - 1];
         const id = top.params && 'id' in top.params ? top.params.id : undefined;
         if (top.name === opening.destination.name && opening.destination.id === id && previous?.key === opening.origin.root) {

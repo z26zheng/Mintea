@@ -1,7 +1,7 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -20,6 +20,7 @@ import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDraftExit } from '../../components/useDraftExit';
 import { verifiedOutcomeAccount } from '../../lib/accountAccess';
 import { useAccountFormReceipt, useTransferAccountSetup } from '../../lib/accountAccessBoundary';
+import { useReplaceRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { accountTypeColumns, normalizeOpeningBalance } from '../../lib/manualAccountEntry';
 import { useTheme } from '../../lib/theme';
@@ -52,7 +53,7 @@ const rejectedBeforeSave = new Set(['22023', '42501', '40001']);
 
 function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<object> }) {
   const { client, session, sessionScope } = useAuth();
-  const router = useRouter();
+  const replaceModal = useReplaceRouteModal();
   const { transferSetup, recordActivity } = useLocalSearchParams<{ transferSetup?: string; recordActivity?: string }>();
   const { handoff, monitor, revision } = useTransferAccountSetup();
   const focused = useIsFocused();
@@ -176,7 +177,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     if (!recordAccountId || latestRecordAccount.current !== recordAccountId || !focused || create.isPending ||
         currentSessionScope.current !== sessionScope ||
         !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision || !take()) return;
-    router.replace({ pathname: '/transaction/new', params: { accountId: recordAccountId } });
+    replaceModal({ pathname: '/transaction/new', params: { accountId: recordAccountId } });
   }
 
   function updateBalance(change: Partial<BalanceDraft>) {
@@ -394,7 +395,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
               loading={create.isPending} disabled={!householdReady || !canUseCurrency || inputsLocked ||
                 (visibility === 'family' && !audience.expectedReaders)} /> : null}
             <Pressable accessibilityRole="button" accessibilityState={{ disabled: inputsLocked }}
-              onPress={() => { if (!attempt.current && !completed) router.replace('/account/new-property'); }} disabled={inputsLocked}
+              onPress={() => { if (!attempt.current && !completed) replaceModal('/account/new-property'); }} disabled={inputsLocked}
               className="min-h-11 justify-center rounded-xl px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600">
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Add a property instead</Text>
             </Pressable>

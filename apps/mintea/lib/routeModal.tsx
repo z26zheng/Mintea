@@ -85,13 +85,30 @@ export function useRememberRouteModal() {
   return useCallback((href: Href, opener: unknown, fallback: () => unknown) => {
     if (tracker && nav.isReady()) {
       const state = nav.getRootState();
-      const pathname = typeof href === 'string' ? href : href.pathname;
-      const params = typeof href === 'string' ? undefined : href.params;
-      const name = modalRouteName(pathname);
-      const destination = { name, ...(typeof params?.id === 'string' ? { id: params.id } : {}) };
-      if (state) tracker.arm(state, route.key, currentLocation(), destination, { opener: routePressOpener(opener), fallback });
+      if (state) tracker.arm(state, route.key, currentLocation(), modalDestination(href), { opener: routePressOpener(opener), fallback });
     }
   }, [nav, route.key, tracker]);
+}
+
+function modalDestination(href: Href) {
+  const pathname = typeof href === 'string' ? href : href.pathname;
+  const params = typeof href === 'string' ? undefined : href.params;
+  const name = modalRouteName(pathname);
+  return { name, ...(typeof params?.id === 'string' ? { id: params.id } : {}) };
+}
+
+export function useReplaceRouteModal() {
+  const tracker = useContext(Context);
+  const nav = useNavigationContainerRef();
+  const route = useRoute();
+  const router = useRouter();
+  return (href: Href) => {
+    if (tracker && nav.isReady()) {
+      const state = nav.getRootState();
+      if (state) tracker.replace(state, route.key, modalDestination(href));
+    }
+    router.replace(href);
+  };
 }
 
 export function useRouteModal() {
