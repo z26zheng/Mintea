@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
@@ -32,7 +32,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordRequest, passwordResult,
-  beforeOAuthExchange, afterSessionRead, nativeStorage, locks,
+  beforeOAuthExchange, afterSessionRead, nativeStorage, locks, resetRequest,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = new Map(stored);
@@ -152,7 +152,8 @@ function authProvider(path, first, callback, {
       getLinkingURL: () => cachedUrl, getInitialURL: async () => null,
       addEventListener(_event, listener) { linkingListener = listener; return { remove() {} }; },
     },
-    'expo-crypto': { randomUUID },
+    'expo-crypto': { randomUUID, CryptoDigestAlgorithm: { SHA256: 'sha256' },
+      digestStringAsync: async (algorithm, input) => createHash(algorithm).update(input).digest('hex') },
     'expo-web-browser': { openAuthSessionAsync: (...args) => {
       assert.match(args[0], /^https:\/\/example\.test\/auth\/v1\/authorize\?/);
       assert.equal(args[1], native.NATIVE_OAUTH_CALLBACK);
@@ -173,17 +174,27 @@ function authProvider(path, first, callback, {
     './supabase': {
       authSessionKey: key,
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
-      withWebOAuthClient: (verifier, run) => run({
+      withWebOAuthClient: (verifier, run, publishVerifier) => run({
         signInWithOAuth: async (credentials) => {
           verifier = randomUUID();
           return authorize(credentials);
         },
         exchangeCodeForSession: async (code) => {
-          beforeOAuthExchange?.();
-          oauthExchanges.push([code, verifier]);
+          const info = flow.readAuthReturn(browser.location.href);
+          if (platform === 'web' && info.flow === 'oauth') {
+            beforeOAuthExchange?.();
+            oauthExchanges.push([code, verifier]);
+          } else calls.push([code, browser.location.href]);
           if (deferExchange) await deferExchange;
-          return callback ? { data: { session: callback }, error: null }
+          const recovery = info.flow === 'recovery' || verifier?.endsWith('/recovery');
+          return callback ? { data: { session: callback, redirectType: recovery ? 'recovery' : null }, error: null }
             : { data: { session: null }, error: { message: 'Expired' } };
+        },
+        resetPasswordForEmail: async (email, options) => {
+          calls.push([email, options.redirectTo]);
+          verifier = 'recovery-verifier';
+          await publishVerifier?.(verifier);
+          return resetRequest ? resetRequest() : { error: null };
         },
       }, () => verifier),
     },
@@ -779,6 +790,58 @@ test('a sign-out queued before a new login cannot clear the replacement session 
   assert.equal(view.items.get(`${view.key}-code-verifier`), 'new-verifier');
 });
 
+test('local sign-out bypasses a password reset holding the auth command lock and protects replacement PKCE', async () => {
+  for (const response of [{ error: null }, { error: { message: 'Request failed' } }]) {
+    const started = Promise.withResolvers();
+    const reset = Promise.withResolvers();
+    const first = knownSession('first');
+    let lockBusy = false;
+    const view = authProvider('/settings', first, null, {
+      locks: { async request(_key, command) {
+        if (lockBusy) await reset.promise;
+        lockBusy = true;
+        try { return await command(); } finally { lockBusy = false; }
+      } },
+      resetRequest() { started.resolve(); return reset.promise; },
+    });
+    view.render();
+    await tick();
+    view.render();
+    await tick();
+    const old = view.render();
+    const requesting = assert.rejects(old.requestPasswordReset(first.user.email), /session changed|reset link/i);
+    await started.promise;
+    assert.equal(lockBusy, true);
+    const exit = old.signOut();
+    await tick();
+    assert.equal(view.render().session, null);
+    await exit;
+    assert.equal(view.items.has(view.key), false);
+    const replacement = knownSession('replacement');
+    view.signIn(replacement);
+    view.items.set(`${view.key}-code-verifier`, 'replacement-verifier');
+    reset.resolve(response);
+    await requesting;
+    assert.equal(view.render().session.user.id, 'replacement');
+    assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-verifier');
+    assert.deepEqual(view.revocations, [[first.access_token, 'local']]);
+  }
+});
+
+test('sign-out accepts a stored rotation of the same session and revokes the newer token', async () => {
+  const first = knownSession('first');
+  const refreshed = knownSession('first', 1);
+  const view = authProvider('/settings', first);
+  view.render();
+  await tick();
+  const old = view.render();
+  view.store(refreshed);
+  await old.signOut();
+  assert.equal(view.render().session, null);
+  assert.equal(view.items.has(view.key), false);
+  assert.deepEqual(view.revocations, [[refreshed.access_token, 'local']]);
+});
+
 test('an invitation switch publishes only an in-memory handoff after local sign-out on web and native', async () => {
   for (const [platform, pasted] of [['web', true], ['web', false], ['ios', true]]) {
     const first = knownSession('first');
@@ -1005,6 +1068,23 @@ test('a signed-in reset link cannot exchange under a different browser session',
 
 const ios = { platform: 'ios', flags: { iosGoogleAndApple: true } };
 const android = { platform: 'android', flags: { androidGoogle: true } };
+
+test('a cold native reset can exchange before the initial session notification arrives', async () => {
+  const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
+  const reader = knownSession('first');
+  const recovered = knownSession('first', 1);
+  const view = authProvider('/', reader, recovered, { ...ios,
+    initialUrl: `mintea:///reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`,
+  });
+  view.items.set('mintea.auth-signed-in-reset', JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 1000 }));
+  view.items.set(`${view.key}-code-verifier`, 'fixture-verifier/recovery');
+  view.render();
+  await tick();
+  const auth = view.render();
+  assert.equal(auth.isRecoveringPassword, true);
+  assert.equal(auth.session.access_token, recovered.access_token);
+  assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+});
 
 test('native provider sign-in accepts an iOS browser result without a Linking event and retains its MFA invitation', async () => {
   const invite = 'a'.repeat(64);
@@ -1281,8 +1361,10 @@ test('sign-out during a native exchange retires the result before it can open th
   await tick();
   assert.equal(view.calls.length, 1);
   const signedOut = auth.signOut();
+  await signedOut;
+  assert.equal(view.render().session, null);
   exchange.resolve();
-  await Promise.all([opened, signedOut]);
+  await opened;
   assert.equal(view.render().session, null);
   assert.equal(view.items.has(view.key), false);
   assert.equal(view.render().authReturn, null);

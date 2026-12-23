@@ -1,3 +1,5 @@
+import type { AuthStorageEntry } from './authSession';
+
 type BrowserStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type Write = <T>(operation: () => T) => Promise<T>;
 const storageLock = 'mintea:auth-storage:v1';
@@ -69,6 +71,17 @@ export function createWebAuthStorage(
       return true;
     }),
     removeItem: (key: string) => write(() => readStore().removeItem(key)),
+    updateIfCurrent: (key: string, matches: (raw: string | null) => boolean,
+      updates: readonly AuthStorageEntry[], expected: readonly AuthStorageEntry[] = [], onCommit?: () => void) => write(() => {
+      const storage = readStore();
+      if (!matches(storage.getItem(key)) || expected.some(([name, value]) => storage.getItem(name) !== value)) return false;
+      for (const [name, value] of updates) {
+        if (value === null) storage.removeItem(name);
+        else storage.setItem(name, value);
+      }
+      onCommit?.();
+      return true;
+    }),
     removeIfCurrent: (key: string, matches: (raw: string | null) => boolean, related: readonly string[]) => write(() => {
       const storage = readStore();
       if (!matches(storage.getItem(key))) return false;

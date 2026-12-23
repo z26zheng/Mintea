@@ -1,4 +1,5 @@
 import { chunkKey, joinChunks, parseChunkCount, splitIntoChunks } from '@mintea/core';
+import type { AuthStorageEntry } from './authSession';
 
 export type SessionStorage = {
   getItem(key: string): Promise<string | null>;
@@ -11,6 +12,7 @@ export type SessionStorage = {
 const MAX_CHUNKS = 64;
 const REMOVED = 'session-v2:removed';
 type Bank = 'a' | 'b';
+type ConditionalCommit = { previousPointer: string | null; onCommit: () => void };
 type Manifest =
   | { kind: 'missing' | 'removed' | 'invalid' }
   | { kind: 'legacy'; count: number }
@@ -113,7 +115,8 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
     ]);
   }
 
-  async function commit(key: string, value: string, previous: Manifest, canPublish: () => boolean) {
+  async function commit(key: string, value: string, previous: Manifest, canPublish: () => boolean,
+    conditional?: ConditionalCommit) {
     const chunks = splitIntoChunks(value, undefined, MAX_CHUNKS);
     const bank = previous.kind === 'bank' ? otherBank(previous.bank) : 'a';
     const prefix = bankKey(key, bank);
@@ -127,8 +130,17 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
     for (const [index, chunk] of chunks.entries()) {
       await secure.setItem(chunkKey(prefix, index), chunk);
     }
-    if (!canPublish()) return;
+    if (!canPublish()) return false;
     await secure.setItem(key, `session-v2:${bank}:${chunks.length}`);
+    if (conditional && !canPublish()) {
+      // Cancellation can arrive while the native pointer write is in flight.
+      // Restore the prior pointer while its chunks are still available.
+      if (conditional.previousPointer === null) await secure.removeItem(key);
+      else await secure.setItem(key, conditional.previousPointer);
+      await Promise.allSettled([cleanBank(key, bank)]);
+      return false;
+    }
+    conditional?.onCommit();
 
     // The new value is committed. Cleanup must not turn that into a failed save.
     await Promise.allSettled([
@@ -137,6 +149,7 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
       cleanBank(key, otherBank(bank), 0, previous.kind === 'bank' ? previous.count : 0),
       cleanLegacyChunks(key),
     ]);
+    return true;
   }
 
   async function removeDurably(key: string, previous: Manifest) {
@@ -162,7 +175,7 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
     });
   }
 
-  return {
+  const storage = {
     getItem(key: string) {
       return inOrder(key, async () => {
         if (removalFences.has(key)) return null;
@@ -224,6 +237,35 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
         removalFences.set(key, Symbol());
         for (const name of related) await removeItem(name);
         await removeDurably(key, previous);
+        return true;
+      });
+    },
+  };
+  return {
+    ...storage,
+    updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
+      updates: readonly AuthStorageEntry[], expected: readonly AuthStorageEntry[] = [], onCommit?: () => void) {
+      return inOrder(key, async () => {
+        const previousPointer = await secure.getItem(key);
+        const previous = parseManifest(previousPointer);
+        for (const [name, value] of expected) {
+          if (await inOrder(name, async () => readDurable(name, parseManifest(await secure.getItem(name)))) !== value) return false;
+        }
+        const raw = await readDurable(key, previous);
+        if (!matches(raw)) return false;
+        for (const [name, value] of updates) {
+          if (name === key && value !== null) {
+            const fence = removalFences.get(key);
+            const canPublish = () => removalFences.get(key) === fence && matches(raw);
+            if (!await commit(key, value, previous, canPublish, {
+              previousPointer,
+              onCommit: () => { removalFences.delete(key); onCommit?.(); },
+            })) return false;
+          } else if (name === key) {
+            await removeDurably(key, previous);
+          } else if (value === null) await storage.removeItem(name);
+          else await storage.setItem(name, value);
+        }
         return true;
       });
     },

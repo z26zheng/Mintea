@@ -13,7 +13,7 @@ import {
 
 import { sessionStorage } from './sessionStorage';
 import { authSessionKey, sessionDataClient, withWebOAuthClient } from './supabase';
-import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, recoverySessionId, storedAccessToken } from './authSession';
+import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, storedAccessToken } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
   createNativeLinkQueue, initialNativeUrl, isNativeOAuthPath, NATIVE_OAUTH_CALLBACK, NATIVE_OAUTH_TTL_MS,
@@ -212,7 +212,10 @@ function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
 }
 
 async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>,
-  { resetSessionId, webOAuthAttempt }: { resetSessionId?: string; webOAuthAttempt?: string } = {}): Promise<string> {
+  { resetSessionId, webOAuthAttempt, storeReset }: {
+    resetSessionId?: string; webOAuthAttempt?: string;
+    storeReset?: (record: string | null, inviteRecord: string | null) => Promise<void>;
+  } = {}): Promise<string> {
   const token = normalizeInviteToken(invite);
   const pending = token ? null : task.peekForExternalFlow();
   const destination = flow === 'recovery' && typeof pending !== 'string' ? null : pending;
@@ -227,11 +230,13 @@ async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnTy
   const taskIntent: AuthTaskIntent | null = destination && attempt
     ? { flow, attempt, path: destination, expiresAt: Date.now() + (typeof destination === 'string' ? AUTH_INTENT_TTL_MS : WEB_TASK_TTL_MS) }
     : null;
+  const inviteRecord = intent && JSON.stringify(intent);
+  const resetRecord = resetSessionId
+    ? JSON.stringify({ attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }) : null;
   await Promise.all([
-    webOAuthAttempt ? undefined : writeFlowStorage(INTENT_KEY, intent && JSON.stringify(intent)),
+    webOAuthAttempt || storeReset ? undefined : writeFlowStorage(INTENT_KEY, inviteRecord),
     writeAuthTaskIntent(taskIntent),
-    flow === 'recovery' ? writeFlowStorage(SIGNED_IN_RESET_KEY, resetSessionId
-      ? JSON.stringify({ attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }) : null) : undefined,
+    flow === 'recovery' ? storeReset ? storeReset(resetRecord, inviteRecord) : writeFlowStorage(SIGNED_IN_RESET_KEY, resetRecord) : undefined,
   ]);
 
   const path = flow === 'recovery' && !attempt ? '/reset-password' : authReturnPath(flow, attempt);
@@ -255,13 +260,13 @@ async function authSessionId(client: MinteaClient, session: Session): Promise<st
   return !error && claims?.sub === session.user.id && typeof claims.session_id === 'string' ? claims.session_id : null;
 }
 
-async function canExchangeReturn(client: MinteaClient, info: ReturnType<typeof readAuthReturn>): Promise<boolean> {
-  if (!info.attempt?.startsWith(SIGNED_IN_RESET_PREFIX)) return true;
-  if (info.flow !== 'recovery') return false;
-  const raw = await readFlowStorage(SIGNED_IN_RESET_KEY);
+async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof readAuthReturn>): Promise<Session | null | false> {
   const { data, error } = await client.auth.getSession();
-  if (error || !data.session) return false;
-  return matchesSignedInReset(raw, info.attempt, await authSessionId(client, data.session), Date.now());
+  if (error) return false;
+  if (!info.attempt?.startsWith(SIGNED_IN_RESET_PREFIX)) return data.session;
+  if (info.flow !== 'recovery' || !data.session) return false;
+  const raw = await readFlowStorage(SIGNED_IN_RESET_KEY);
+  return matchesSignedInReset(raw, info.attempt, await authSessionId(client, data.session), Date.now()) ? data.session : false;
 }
 
 let recoveryStorage = Promise.resolve();
@@ -391,6 +396,25 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     setMfaCheck((current) => current + 1);
   }, []);
 
+  const exchangeStoredCode = useCallback(async (code: string, expected: Session | null, isCurrent: () => boolean,
+    requireRecovery = false) => {
+    const verifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
+    const matches = (raw: string | null) => isCurrent() && matchesStoredSession(raw, expected);
+    if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null]],
+      [[NATIVE_VERIFIER_KEY, verifier]])) return null;
+    // The SDK consumes its verifier and saves its result in private storage.
+    // Only a still-current attempt may publish anything to the live session.
+    const result = await withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code));
+    const next = result.error ? null : result.data.session;
+    const recovery = !result.error && 'redirectType' in result.data && result.data.redirectType === 'recovery';
+    const accepted = next && (!requireRecovery || recovery) && (!expected || expected.user.id === next.user.id) ? next : null;
+    if (!accepted) return null;
+    const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches,
+      [[authSessionKey, JSON.stringify(accepted)]], [[NATIVE_VERIFIER_KEY, null]],
+      () => receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted));
+    return committed ? result : null;
+  }, []);
+
 
   const finishLink = useCallback(async (
     info: ReturnType<typeof readAuthReturn>,
@@ -452,22 +476,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         await sessionStorage.removeItem(NATIVE_OAUTH_KEY);
         let next: Session | null = null;
         if (callback.code && attempt.expiresAt > Date.now() && !canceled()) {
-          const result = await client.auth.exchangeCodeForSession(callback.code).catch(() => null);
+          const result = await exchangeStoredCode(callback.code, null, () => !canceled() && !boundary.snapshot().session).catch(() => null);
           if (result && !result.error) next = result.data.session;
         } else {
           await sessionStorage.removeItem(NATIVE_VERIFIER_KEY);
-        }
-        if (next && canceled() && boundary.snapshot().session?.access_token === next.access_token) {
-          // Sign-out can be requested while the SDK is finishing its exchange.
-          // Retire only that result before releasing the queue or loading gate.
-          const token = next.access_token;
-          const isCurrent = () => boundary.snapshot().session?.access_token === token;
-          if (await forgetLocalSession(sessionStorage, authSessionKey, token, [], isCurrent)) {
-            boundary.retire(next);
-            if (isCurrent()) receiveSession.current?.('SIGNED_OUT', null);
-            if (onlineManager.isOnline()) void revokeCurrentDeviceSession(client, token);
-          }
-          return;
         }
         if (canceled()) return;
         await finishLink({ flow: 'oauth', attempt: attempt.id, hasCode: Boolean(callback.code), hasTokens: false, hasError: !callback.code },
@@ -487,21 +499,25 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       () => runAuthCommand(async () => {
         if (await sessionStorage.getItem(NATIVE_OAUTH_KEY) || linkSession !== nativeLinkSession.current) return false;
         const taskEpoch = authTask.getEpoch();
-        if (link.kind !== 'code' || info.hasError || info.hasTokens || !await canExchangeReturn(client, info)) {
+        const expected = link.kind === 'code' && !info.hasError && !info.hasTokens ? await sessionForReturn(client, info) : false;
+        if (link.kind !== 'code' || expected === false) {
           await finishLink(info, null, taskEpoch, expectedCallback);
           return false;
         }
-        const { data, error } = await client.auth.exchangeCodeForSession(link.code);
+        const { scope } = boundary.snapshot();
+        const result = await exchangeStoredCode(link.code, expected,
+          () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope, info.flow === 'recovery');
+        const linked = result?.data.session ?? null;
         const current = boundary.snapshot();
-        const recovering = current.recovering && current.session?.access_token === data.session?.access_token;
+        const recovering = current.recovering && current.session?.access_token === linked?.access_token;
         const flow = recovering ? 'recovery' : info.flow;
-        const next = error || (flow === 'recovery' && !recovering) ? null : data.session;
+        const next = flow === 'recovery' && !recovering ? null : linked;
         await finishLink({ ...info, flow }, next, taskEpoch, expectedCallback);
         return Boolean(next);
       }),
       () => linkSession === nativeLinkSession.current,
     );
-  }, [authTask, boundary, client, finishLink, queueLink, runAuthCommand]);
+  }, [authTask, boundary, client, exchangeStoredCode, finishLink, queueLink, runAuthCommand]);
 
   const receiveNativeLink = useCallback((url: string) => {
     if (androidAuthReturn.current?.receive(url) === false) return;
@@ -664,7 +680,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           const exchange = runAuthCommand(async () => {
             if (signedOut) return null;
             if (!isOAuth) {
-              return await canExchangeReturn(client, callback.info) ? client.auth.exchangeCodeForSession(code) : null;
+              const expected = await sessionForReturn(client, callback.info);
+              const { scope } = boundary.snapshot();
+              return expected !== false ? exchangeStoredCode(code, expected,
+                () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope, callback.info.flow === 'recovery') : null;
             }
             if (!authSessionKey || !oauth || bootSession) return null;
             const isCurrent = () => oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
@@ -742,7 +761,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       void stopRenewal?.();
       subscription.subscription.unsubscribe();
     };
-  }, [authTask, boundary, client, finishLink, handleNativeLink, receiveNativeLink, runAuthCommand]);
+  }, [authTask, boundary, client, exchangeStoredCode, finishLink, handleNativeLink, receiveNativeLink, runAuthCommand]);
 
   const leaveSession = useCallback((keepInvite?: FamilySwitch, isActive: () => boolean = () => true) => {
     const changed = () => new AuthActionError('Your session changed. Try again.');
@@ -755,33 +774,28 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     callbackEpoch.current++;
     androidAuthReturn.current?.cancel();
     clearWebOAuthAttempt();
-    const endSession = () => runAuthCommand(async () => {
-      const queued = boundary.snapshot();
-      if (queued.scope !== dataScope) {
-        if (!queued.session && !keepInvite) return;
-        throw changed();
-      }
-      const token = queued.session?.access_token;
+    const endSession = async () => {
       const related = Platform.OS === 'web' ? [SIGNED_IN_RESET_KEY] : [SIGNED_IN_RESET_KEY, NATIVE_OAUTH_KEY];
       const isCurrent = () => boundary.snapshot().scope === dataScope;
-      if (!authSessionKey || !await forgetLocalSession(sessionStorage, authSessionKey, token, related,
-        () => isCurrent() && isActive())) throw changed();
+      const removed = authSessionKey ? await forgetLocalSession(sessionStorage, authSessionKey, initial.session, related,
+        () => isCurrent() && isActive()) : null;
+      if (!removed) throw changed();
 
       authTask.suppress();
       void writeAuthTaskIntent(null);
       void revokeNativePushForSignOut().catch(() => {});
-      if (queued.session) {
-        boundary.retire(queued.session);
+      if (initial.session) {
+        boundary.retire(initial.session);
         if (isCurrent()) {
           const invitation = keepInvite && isActive() ? keepInvite : null;
           receiveSession.current?.('SIGNED_OUT', null);
           if (invitation && !boundary.snapshot().session) setFamilySwitch(invitation);
         }
       }
-      if (token && onlineManager.isOnline()) void revokeCurrentDeviceSession(client, token);
-    });
+      if (removed.accessToken && onlineManager.isOnline()) void revokeCurrentDeviceSession(client, removed.accessToken);
+    };
     return Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
-  }, [authTask, boundary, client, dataScope, runAuthCommand]);
+  }, [authTask, boundary, client, dataScope]);
 
   const value = useMemo<AuthState>(() => ({
     client: dataClient,
@@ -983,13 +997,31 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!resetSessionId) throw new AuthActionError('Could not verify your session. Try again.');
       }
       await clearNativeOAuth();
-      const redirectTo = await redirectFor('recovery', session ? null : invite ?? null, authTask, { resetSessionId });
+      const isCurrent = () => boundary.snapshot().scope === dataScope && boundary.snapshot().session?.access_token === session?.access_token;
+      const matches = (raw: string | null) => isCurrent() && storedAccessToken(raw) === expected;
+      const redirectTo = await redirectFor('recovery', session ? null : invite ?? null, authTask, { resetSessionId,
+        storeReset: async (record, inviteRecord) => {
+          if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[SIGNED_IN_RESET_KEY, record], [INTENT_KEY, inviteRecord]])) {
+            throw new AuthActionError('Your session changed. Open password reset again.');
+          }
+        } });
       await verifyReader();
-      const { error } = await client.auth.resetPasswordForEmail(
-        address,
-        { redirectTo },
-      );
-      if (error) throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
+      const previousVerifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
+      let published: string | null = null;
+      try {
+        const { error } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
+          async (verifier) => {
+            if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, verifier]],
+              [[NATIVE_VERIFIER_KEY, previousVerifier]])) throw new AuthActionError('Your session changed. Open password reset again.');
+            published = verifier;
+          });
+        if (error) throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
+      } catch (error) {
+        if (published) await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null]],
+          [[NATIVE_VERIFIER_KEY, published]]).catch(() => {});
+        throw error;
+      }
+      await verifyReader();
     }),
 
     updatePassword: (password) => runAuthCommand(async () => {

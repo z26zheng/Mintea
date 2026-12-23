@@ -135,6 +135,27 @@ test('interrupting a chunk write or final manifest preserves the previous commit
   }
 });
 
+test('canceling a conditional credential publication during the pointer write preserves the old commit', async () => {
+  const { secure, storage, open } = fixture();
+  await storage.setItem(key, oldValue);
+  const entered = deferred();
+  const resume = deferred();
+  secure.before = async (action, name) => {
+    if (action === 'set' && name === key) {
+      entered.resolve();
+      await resume.promise;
+    }
+  };
+  let current = true;
+  const publish = storage.updateIfCurrent(key, (raw) => current && raw === oldValue,
+    [[key, newValue]], [], () => assert.fail('Canceled credentials must not be published.'));
+  await entered.promise;
+  current = false;
+  resume.resolve();
+  assert.equal(await publish, false);
+  assert.equal(await open().getItem(key), oldValue);
+});
+
 test('a failed shorter-value cleanup does not fail the committed save, and sign-out retries it', async () => {
   const { secure, storage, open } = fixture();
   await storage.setItem(key, oldValue);

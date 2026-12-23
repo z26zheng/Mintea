@@ -5,10 +5,10 @@
  * This mode requires email autoconfirm off, an empty SMTP capture queue, and
  * the fixture's minimum SMTP frequency set to 1 second or less.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { AuthRetryableFetchError, createClient } from '@supabase/supabase-js';
+import { AuthClient, AuthRetryableFetchError, createClient } from '@supabase/supabase-js';
 import ts from 'typescript';
 
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
@@ -96,8 +96,8 @@ function mountProvider({ client, storage, storageKey, href, makeSdk, env, webFet
   const supabase = loadModule(compileLib('supabase.ts'), {
     'react-native-url-polyfill/auto': {},
     'react-native': reactNative,
-    'expo-crypto': {},
-    '@supabase/supabase-js': { createClient: makeSdk },
+    'expo-crypto': { randomUUID },
+    '@supabase/supabase-js': { AuthClient, createClient: makeSdk },
     '@mintea/core': core,
     './sessionStorage': sessionStorage,
     './nativeAuth': nativeAuth,
@@ -110,7 +110,7 @@ function mountProvider({ client, storage, storageKey, href, makeSdk, env, webFet
     '@tanstack/react-query': { onlineManager: { isOnline: () => !offline } },
     'expo-constants': { default: { expoConfig: {} } },
     'expo-linking': {},
-    'expo-crypto': {},
+    'expo-crypto': { randomUUID },
     'expo-web-browser': {},
     '@mintea/core': core,
     './sessionStorage': sessionStorage,

@@ -1,6 +1,7 @@
 import { toByteArray } from 'base64-js';
 
 type Session = { access_token: string; user: { id: string } };
+export type AuthStorageEntry = readonly [key: string, value: string | null];
 
 export function createAuthSessionBoundary<S extends Session = Session>(sessionId: (value: S) => string | null = () => null) {
   let session: S | null = null;
@@ -86,16 +87,33 @@ export function storedAccessToken(serialized: string | null): string | null {
   }
 }
 
+export function matchesStoredSession(raw: string | null, expected: Session | null): boolean {
+  if (!expected) return raw === null;
+  try {
+    const actual: Session | null = raw === null ? null : JSON.parse(raw);
+    if (!actual || actual.user?.id !== expected.user.id || !storedAccessToken(raw)) return false;
+    const previous = localSessionId(expected);
+    const current = localSessionId(actual);
+    return previous && current ? previous === current : actual.access_token === expected.access_token;
+  } catch {
+    return false;
+  }
+}
+
 /** A retryable auth error can leave a session on disk. Forget only the attempted session. */
 export async function forgetLocalSession(
-  storage: Pick<LocalStorage, 'removeIfCurrent'>, key: string, expectedToken: string | undefined,
+  storage: Pick<LocalStorage, 'removeIfCurrent'>, key: string, expected: Session | null,
   related: readonly string[] = [], isCurrent: () => boolean = () => true,
 ) {
   // Re-read under the same storage lock as credential and verifier writes.
   // Native storage's public read can mask a failed durable deletion.
-  return storage.removeIfCurrent(key, (raw) => isCurrent() && (
-    expectedToken === undefined ? raw === null : storedAccessToken(raw) === expectedToken
-  ), [`${key}-code-verifier`, ...related]);
+  let accessToken: string | null = null;
+  const removed = await storage.removeIfCurrent(key, (raw) => {
+    if (!isCurrent() || !matchesStoredSession(raw, expected)) return false;
+    accessToken = storedAccessToken(raw);
+    return true;
+  }, [`${key}-code-verifier`, ...related]);
+  return removed ? { accessToken } : null;
 }
 
 /** Close the SDK refresh race between its final session read and its storage write. */

@@ -62,12 +62,12 @@ test('offline sign-out forgets the old credential and PKCE verifier without remo
     getItem: (item) => data.get(item) ?? null,
     removeItem: (item) => { data.delete(item); },
   }), async (write) => write());
-  assert.equal(await forgetLocalSession(storage, key, 'obsolete-token'), false);
+  assert.equal(await forgetLocalSession(storage, key, session('first', 'obsolete-token')), null);
   assert.equal(data.size, 2);
-  assert.equal(await forgetLocalSession(storage, key, 'first-token'), true);
+  assert.deepEqual(await forgetLocalSession(storage, key, session('first', 'first-token')), { accessToken: 'first-token' });
   assert.equal(data.size, 0);
   data.set(`${key}-code-verifier`, 'orphaned-verifier');
-  assert.equal(await forgetLocalSession(storage, key, undefined), true);
+  assert.deepEqual(await forgetLocalSession(storage, key, null), { accessToken: null });
   assert.equal(data.size, 0);
 });
 
@@ -90,7 +90,7 @@ test('an old refresh write cannot restore a signed-out browser session or overwr
   assert.equal(await oldTab.getItem(key), first);
   await oldTab.setItem(key, refreshed);
   assert.equal(await oldTab.getItem(key), refreshed);
-  assert.equal(await forgetLocalSession(newTab, key, JSON.parse(refreshed).access_token), true);
+  assert.deepEqual(await forgetLocalSession(newTab, key, JSON.parse(first)), { accessToken: JSON.parse(refreshed).access_token });
   await assert.rejects(oldTab.setItem(key, refreshed), /stale refresh/);
   assert.equal(await newTab.getItem(key), null);
   await newTab.setItem(key, replacement);
@@ -120,14 +120,14 @@ test('a credential replacement inside the old read/delete interval wins over a w
   const replacement = JSON.stringify(session('second', 'replacement-token'));
   const saves = [newTab.setItem(key, replacement), newTab.setItem(key + '-code-verifier', 'new flow')];
   assert.equal(JSON.parse(await oldTab.getItem(key)).user.id, 'first');
-  const leaving = forgetLocalSession(oldTab, key, 'old-token');
+  const leaving = forgetLocalSession(oldTab, key, session('first', 'old-token'));
   release.resolve();
   await Promise.all(saves);
-  assert.equal(await leaving, false);
+  assert.equal(await leaving, null);
   assert.equal(writes, 3);
   assert.equal(await oldTab.getItem(key), replacement);
   assert.equal(await oldTab.getItem(key + '-code-verifier'), 'new flow');
-  assert.equal(await forgetLocalSession(newTab, key, 'replacement-token'), true);
+  assert.deepEqual(await forgetLocalSession(newTab, key, JSON.parse(replacement)), { accessToken: 'replacement-token' });
   assert.equal(writes, 4);
   assert.equal(values.size, 0);
 });
@@ -147,14 +147,14 @@ test('denied browser storage never falls back to an uncoordinated delete or disp
     assert.doesNotMatch(error.message, /private browser details/);
     return true;
   };
-  await assert.rejects(forgetLocalSession(storage, key, 'fixture-only'), safeError);
+  await assert.rejects(forgetLocalSession(storage, key, session('first', 'fixture-only')), safeError);
   await assert.rejects(storage.setItem(key, 'new'), safeError);
   await assert.rejects(storage.setIfCurrent(key, 'new', () => true), safeError);
   await assert.rejects(createWebAuthStorage(blocked).getItem(key), safeError);
   assert.equal(writes, 0);
 });
 
-test('sign-out waits behind a running exchange and a rejected command does not stall the queue', async () => {
+test('a queued auth command waits for a running exchange and proceeds after it rejects', async () => {
   const run = createAuthCommandQueue();
   const exchange = Promise.withResolvers();
   const calls = [];
@@ -163,10 +163,10 @@ test('sign-out waits behind a running exchange and a rejected command does not s
     await exchange.promise;
     throw new Error('expired return');
   }), /expired return/);
-  const second = run(async () => { calls.push('sign-out'); });
+  const second = run(async () => { calls.push('next'); });
   await Promise.resolve();
   assert.deepEqual(calls, ['exchange']);
   exchange.resolve();
   await Promise.all([first, second]);
-  assert.deepEqual(calls, ['exchange', 'sign-out']);
+  assert.deepEqual(calls, ['exchange', 'next']);
 });
