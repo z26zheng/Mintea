@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Image, ScrollView, View, useWindowDimensions } from 'react-native';
 
 import type { ReceiptScanPicture } from '../lib/receiptScanData';
+import { ReceiptEntryControl } from './ReceiptDialogContent';
 import { Button, ErrorNotice } from './ui';
 
 function PictureViewport({ picture }: { picture: ReceiptScanPicture }) {
@@ -42,8 +43,10 @@ export function ReceiptReviewPicture({ picture }: { picture: ReceiptScanPicture 
 
   return (
     <View className="gap-2">
-      <Button label={expanded ? 'Hide source picture' : 'Show source picture'} variant="secondary" expanded={expanded}
-        className="self-start" onPress={() => setExpanded((prior) => !prior)} />
+      <ReceiptEntryControl>
+        <Button label={expanded ? 'Hide source picture' : 'Show source picture'} variant="secondary" expanded={expanded}
+          className="self-start" onPress={() => setExpanded((prior) => !prior)} />
+      </ReceiptEntryControl>
       {expanded ? <PictureViewport picture={picture} /> : null}
     </View>
   );

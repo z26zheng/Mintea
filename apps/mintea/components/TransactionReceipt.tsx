@@ -17,7 +17,7 @@ import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
 import type { ReceiptScanImage, ReceiptScanResult } from '../lib/receiptScanData';
 import { useTheme } from '../lib/theme';
 import { LedgerActionDialog } from './LedgerActionDialog';
-import { ReceiptDialogContent } from './ReceiptDialogContent';
+import { ReceiptDialogContent, ReceiptEntryControl } from './ReceiptDialogContent';
 import { ReceiptPasteReview, type PastedReceiptItem } from './ReceiptPasteReview';
 import { Button, ErrorNotice, Field } from './ui';
 
@@ -25,6 +25,10 @@ const title = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
+// Keep image descriptions in TalkBack without adding a hardware Tab stop.
+const previewAccessibility = Platform.OS === 'android'
+  ? { accessible: false, accessibilityRole: 'image', importantForAccessibility: 'yes', screenReaderFocusable: true } as const
+  : { accessible: true, accessibilityRole: 'image' } as const;
 
 type StagedReceipt = PickedReceiptFile & { requestId: string };
 export type ReceiptScanTarget = {
@@ -86,28 +90,39 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
     });
     return () => { current = false; dispose?.(); };
   }, [file, receipt.content_type]);
+  const loadScanImage = !error ? view?.loadScanImage : undefined;
+  const showRead = Boolean(loadScanImage && onRead);
+  const openDocument = !error && view?.openDocument;
 
   return (
     <View className="gap-3">
       <Text accessibilityRole="header" aria-level={3} className={title}>{receiptLabel(receipt)}</Text>
       {error ? <ErrorNotice message={error} /> : view ? (
         view.imageUri ? (
-          <Image accessible accessibilityLabel={`Preview of ${receiptLabel(receipt)}`} source={{ uri: view.imageUri }}
+          <Image {...previewAccessibility} accessibilityLabel={`Preview of ${receiptLabel(receipt)}`} source={{ uri: view.imageUri }}
             onError={() => setError('Could not display a preview of this receipt.')}
             resizeMode="contain" style={{ width: '100%', height: 240 }} />
         ) : <Text className={detail}>PDF document · {kb(receipt.size_bytes)}</Text>
       ) : <Text accessibilityLiveRegion="polite" className={detail}>Preparing preview…</Text>}
-      {!error && view?.loadScanImage && onRead ? (
+      {loadScanImage && onRead ? (
         <View className="gap-2">
           <Text className={detail}>Review the detected prices before adding items to your split draft.</Text>
-          <Button label="Read item prices on this device" variant="secondary" loading={scanning} disabled={busy}
-            onPress={() => { if (view.loadScanImage) onRead(view.loadScanImage); }} />
+          <ReceiptEntryControl>
+            <Button label="Read item prices on this device" variant="secondary" loading={scanning} disabled={busy}
+              onPress={() => onRead(loadScanImage)} />
+          </ReceiptEntryControl>
         </View>
       ) : null}
-      {scanning ? <Button label="Cancel reading" variant="secondary" onPress={onCancelReading} /> : null}
+      {scanning ? <ReceiptEntryControl>
+        <Button label="Cancel reading" variant="secondary" onPress={onCancelReading} />
+      </ReceiptEntryControl> : null}
       <View className="flex-row flex-wrap gap-2">
-        {!error && view?.openDocument ? <Button label="Open PDF in new tab" disabled={busy} onPress={view.openDocument} /> : null}
-        <Button label={Platform.OS === 'web' ? 'Download' : 'Open or share'} variant="secondary" loading={sharing} disabled={busy} onPress={onShare} />
+        {openDocument ? <ReceiptEntryControl first={!showRead}>
+          <Button label="Open PDF in new tab" disabled={busy} onPress={openDocument} />
+        </ReceiptEntryControl> : null}
+        <ReceiptEntryControl first={!showRead && !openDocument}>
+          <Button label={Platform.OS === 'web' ? 'Download' : 'Open or share'} variant="secondary" loading={sharing} disabled={busy} onPress={onShare} />
+        </ReceiptEntryControl>
       </View>
       <Button label="Back to receipts" variant="ghost" disabled={busy} onPress={onBack} />
     </View>
@@ -403,6 +418,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     </>
   );
   const galleryReady = !adding && !offline && !receipts.isPending && !receipts.isError && !panel;
+  const canReadSelectedFile = picked && receiptTextReader.available && scanTarget && canReadReceiptImage(picked);
+  const verifyReceiptAccess = !offline && receipts.isError;
   const primaryAction = adding && picked ? (
     <Button label="Save receipt" loading={upload.isPending} disabled={busy || !canUpload}
       onPress={() => {
@@ -454,8 +471,10 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
           )
         ) : panel?.kind === 'description' ? (
           <View className="gap-3">
-            <Field label="Receipt description" value={panel.description} maxLength={80} editable={!busy}
-              onChangeText={(description) => setPanel({ ...panel, description })} placeholder="Optional" />
+            <ReceiptEntryControl>
+              <Field label="Receipt description" value={panel.description} maxLength={80} editable={!busy}
+                onChangeText={(description) => setPanel({ ...panel, description })} placeholder="Optional" />
+            </ReceiptEntryControl>
             <View className="flex-row flex-wrap gap-2">
               <Button label="Save description" loading={rename.isPending}
                 disabled={busy || (panel.description.trim() || null) === panel.receipt.description}
@@ -468,32 +487,39 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
             <Text className={title}>Remove {receiptLabel(panel.receipt)}?</Text>
             <Text className={detail}>This permanently removes this receipt from the transaction.</Text>
             <View className="flex-row flex-wrap gap-2">
-              <Button label="Remove receipt" variant="danger" loading={remove.isPending} disabled={busy}
-                onPress={() => { clearActionErrors(); remove.mutate(panel.receipt.id); }} />
+              <ReceiptEntryControl>
+                <Button label="Remove receipt" variant="danger" loading={remove.isPending} disabled={busy}
+                  onPress={() => { clearActionErrors(); remove.mutate(panel.receipt.id); }} />
+              </ReceiptEntryControl>
               <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => { clearActionErrors(); setPanel(null); }} />
             </View>
           </View>
         ) : adding ? (
           <View className="gap-3">
-            {choosing || scanning ? <Button label={choosing ? 'Cancel selection' : 'Cancel reading'} variant="secondary"
-              onPress={cancelLocalWork} /> : null}
+            {choosing || scanning ? <ReceiptEntryControl>
+              <Button label={choosing ? 'Cancel selection' : 'Cancel reading'} variant="secondary" onPress={cancelLocalWork} />
+            </ReceiptEntryControl> : null}
             {picked ? (
               <>
                 <View className="gap-1 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
                   <Text className={title} numberOfLines={2}>{picked.name || receiptFileTypes[picked.contentType].label}</Text>
                   <Text className={detail}>{receiptFileTypes[picked.contentType].label} · {kb(picked.file instanceof ArrayBuffer ? picked.file.byteLength : picked.file.size)}</Text>
                 </View>
-                {receiptTextReader.available && scanTarget && canReadReceiptImage(picked) ? (
+                {canReadSelectedFile ? (
                   <View className="gap-2">
                     <Text className={detail}>Reading prices is optional. Mintea reads the picture offline and shows you the results to review. To upload the file, choose Save receipt.</Text>
-                    <Button label="Read item prices on this device" variant="secondary" disabled={busy} loading={scanning}
-                      onPress={() => { void readImage(picked); }} />
+                    <ReceiptEntryControl>
+                      <Button label="Read item prices on this device" variant="secondary" disabled={busy} loading={scanning}
+                        onPress={() => { void readImage(picked); }} />
+                    </ReceiptEntryControl>
                   </View>
                 ) : null}
-                {!offline && receipts.isError ? <ErrorNotice message="Could not verify receipt access." onRetry={() => { void receipts.refetch(); }} /> : null}
-                <Button label="Choose another file" variant="ghost" disabled={busy}
-                  onPress={() => { clearActionErrors(); setPicked(null); }} />
-                {picked.thumbnail ? <Image accessible accessibilityLabel="Selected receipt preview" source={{ uri: picked.thumbnail }}
+                {verifyReceiptAccess ? <ErrorNotice message="Could not verify receipt access." onRetry={() => { void receipts.refetch(); }} /> : null}
+                <ReceiptEntryControl first={!canReadSelectedFile && !verifyReceiptAccess}>
+                  <Button label="Choose another file" variant="ghost" disabled={busy}
+                    onPress={() => { clearActionErrors(); setPicked(null); }} />
+                </ReceiptEntryControl>
+                {picked.thumbnail ? <Image {...previewAccessibility} accessibilityLabel="Selected receipt preview" source={{ uri: picked.thumbnail }}
                   resizeMode="contain" style={{ height: 172, width: '100%' }} /> : null}
               </>
             ) : (
@@ -528,14 +554,18 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                   </View>
                   <View className="flex-row flex-wrap gap-2">
                     {receipt.state === 'available' ? <>
-                      <Button label="Open" accessibilityLabel={`Open ${identifier}`} variant="secondary" disabled={busy} loading={open.isPending && open.variables?.id === receipt.id}
-                        onPress={() => { clearActionErrors(); open.mutate(receipt); }} />
+                      <ReceiptEntryControl first={index === 0}>
+                        <Button label="Open" accessibilityLabel={`Open ${identifier}`} variant="secondary" disabled={busy} loading={open.isPending && open.variables?.id === receipt.id}
+                          onPress={() => { clearActionErrors(); open.mutate(receipt); }} />
+                      </ReceiptEntryControl>
                       <Button label="Edit description" accessibilityLabel={`Edit description for ${identifier}`} variant="ghost" disabled={busy} onPress={() => {
                         clearActionErrors(); setPanel({ kind: 'description', receipt, description: receipt.description ?? '' });
                       }} />
                     </> : null}
-                    <Button label={removeLabel} accessibilityLabel={`${receipt.state === 'available' ? 'Remove' : 'Finish removal of'} ${identifier}`} variant="ghost" disabled={busy}
-                      onPress={() => { clearActionErrors(); setPanel({ kind: 'remove', receipt }); }} />
+                    <ReceiptEntryControl first={index === 0 && receipt.state !== 'available'}>
+                      <Button label={removeLabel} accessibilityLabel={`${receipt.state === 'available' ? 'Remove' : 'Finish removal of'} ${identifier}`} variant="ghost" disabled={busy}
+                        onPress={() => { clearActionErrors(); setPanel({ kind: 'remove', receipt }); }} />
+                    </ReceiptEntryControl>
                   </View>
                 </View>
               );
@@ -554,7 +584,9 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
             ? scanReview?.preview ? 'Your reviewed prices will be cleared. You can read the saved receipt again.'
               : 'Your reviewed prices will be cleared. You can still save the receipt or read its prices again.'
             : 'The selected file will be cleared from this form.'}</Text>
-          <Button label={discard === 'review' ? 'Keep reviewing' : 'Keep receipt'} variant="secondary" onPress={() => setDiscard(null)} />
+          <ReceiptEntryControl>
+            <Button label={discard === 'review' ? 'Keep reviewing' : 'Keep receipt'} variant="secondary" onPress={() => setDiscard(null)} />
+          </ReceiptEntryControl>
           <Button label={discard === 'review' ? 'Discard review' : 'Discard selection'} variant="danger" onPress={confirmDiscard} />
         </ReceiptDialogContent>
       ) : null}

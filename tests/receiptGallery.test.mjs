@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 import * as receiptCalculations from '../packages/core/src/domain/splits.ts';
 
-function loadComponent(name, modules) {
+function loadComponent(name, modules, exportName = name) {
   const file = new URL(`../apps/mintea/components/${name}.tsx`, import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -15,7 +15,7 @@ function loadComponent(name, modules) {
     assert.ok(Object.hasOwn(modules, specifier), specifier);
     return modules[specifier];
   }, exports, (callback) => { callback(); return 1; }, () => {});
-  return exports[name];
+  return exports[exportName];
 }
 
 const node = (type, props) => ({ type, props });
@@ -35,6 +35,14 @@ function renderedElements(root) {
   }
   visit(root);
   return elements;
+}
+
+function entryControl(elements) {
+  return elements.find(({ type, props }) => {
+    if (type !== 'ReceiptEntryControl' || props.first === false) return false;
+    const { disabled, loading, editable } = props.children.props;
+    return !disabled && !loading && editable !== false;
+  })?.props.children.props.label;
 }
 
 function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, platform = 'ios', items = [] } = {}) {
@@ -114,7 +122,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     '../lib/receiptScan': { canReadReceiptImage: () => true, receiptTextReader: { available: Boolean(read), read } },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
-    './ReceiptDialogContent': { ReceiptDialogContent: 'ReceiptDialogContent' },
+    './ReceiptDialogContent': { ReceiptDialogContent: 'ReceiptDialogContent', ReceiptEntryControl: 'ReceiptEntryControl' },
     './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },
   };
@@ -142,8 +150,10 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
       const preview = elements.find(({ type }) => type.name === 'Preview');
       if (preview) elements.push(...renderedElements(preview.type(preview.props)));
       effects.forEach((effect) => effect());
-      return (type, label, occurrence = 0) => elements.filter((element) => element.type === type &&
+      const get = (type, label, occurrence = 0) => elements.filter((element) => element.type === type &&
         (label === undefined || element.props.label === label))[occurrence]?.props;
+      get.entryControl = () => entryControl(elements);
+      return get;
     },
   };
 }
@@ -161,6 +171,44 @@ test('receipt actions identify each item even with two identical descriptions an
   assert.equal(get('Button', 'Edit description', 1).accessibilityLabel, 'Edit description for receipt 2 of 3, Parking');
   assert.equal(get('Button', 'Remove', 0).accessibilityLabel, 'Remove receipt 1 of 3, Parking');
   assert.equal(get('Button', 'Finish removal').accessibilityLabel, 'Finish removal of receipt 3 of 3, JPEG');
+});
+
+test('Android receipt entry targets the first gallery or staged-file action without targeting the preview', async () => {
+  const first = { id: 'first', description: 'Parking', content_type: 'image/jpeg', created_at: '2026-12-20', size_bytes: 1200, state: 'available' };
+  const pendingRead = Promise.withResolvers();
+  const view = gallery({ items: [first], platform: 'android', read: () => pendingRead.promise });
+  const target = { key: 'purchase-v1', currency: 'USD', postedCents: -800, onApply() {} };
+  Object.assign(view.chosen, { thumbnail: sourcePicture.uri });
+  view.connect();
+
+  let get = view.render(target);
+  assert.equal(get.entryControl(), 'Open');
+  const contentButtons = () => renderedElements(get('ReceiptDialogContent').children)
+    .filter(({ type }) => type === 'Button').map(({ props }) => props.label);
+  assert.deepEqual(contentButtons(), ['Open', 'Edit description', 'Remove']);
+  get('Button', 'Add a receipt').onPress();
+  await view.render(target)('Button', 'Choose a photo').onPress();
+  get = view.render(target);
+  assert.equal(get.entryControl(), 'Read item prices on this device');
+  assert.deepEqual(contentButtons(), ['Read item prices on this device', 'Choose another file', 'Cancel']);
+  assert.equal(get('ReceiptDialogContent').primaryAction.props.label, 'Save receipt');
+  const image = get('Image');
+  assert.equal(image.accessible, false);
+  assert.equal(image.screenReaderFocusable, true);
+  assert.equal(image.importantForAccessibility, 'yes');
+  assert.equal(image.accessibilityLabel, 'Selected receipt preview');
+
+  get('Button', 'Read item prices on this device').onPress();
+  assert.equal(view.render(target).entryControl(), 'Cancel reading');
+  view.render(target)('Button', 'Cancel reading').onPress();
+  pendingRead.resolve(teaScan);
+  await pendingRead.promise;
+  assert.equal(view.render(target).entryControl(), 'Read item prices on this device');
+  assert.equal(view.render().entryControl(), 'Choose another file');
+
+  const unfinished = gallery({ items: [{ ...first, state: 'deleting' }, { ...first, id: 'second' }], platform: 'android' });
+  unfinished.connect();
+  assert.equal(unfinished.render().entryControl(), 'Finish removal');
 });
 
 test('preview failures leave an authenticated save action for the receipt the user opened', async () => {
@@ -210,6 +258,9 @@ test('a saved image reuses its preview bytes for explicit on-device reading and 
     const unchecked = await openSavedPreview(view, undefined);
     assert.equal(unchecked('Button', 'Read item prices on this device'), undefined);
     const preview = view.render(target);
+    assert.equal(preview.entryControl(), 'Read item prices on this device');
+    assert.equal(preview('Image').accessible, platform === 'ios');
+    if (platform === 'android') assert.equal(preview('Image').screenReaderFocusable, true);
     assert.deepEqual(reads, []);
     assert.equal(preview('Button', 'Save receipt'), undefined);
     preview('Button', 'Read item prices on this device').onPress();
@@ -526,6 +577,7 @@ test('showing and zooming the source picture preserves edited prices and selecti
     'react/jsx-runtime': jsxRuntime,
     'react-native': { Image: 'Image', ScrollView: 'ScrollView', View: 'View', useWindowDimensions: () => ({ height: windowHeight }) },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice' },
+    './ReceiptDialogContent': { ReceiptEntryControl: 'ReceiptEntryControl' },
   });
   const ReceiptPasteReview = loadComponent('ReceiptPasteReview', {
     react: { useEffect: () => {}, useRef: () => ({ current: null }), useState },
@@ -535,6 +587,7 @@ test('showing and zooming the source picture preserves edited prices and selecti
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './ReceiptReviewPicture': { ReceiptReviewPicture },
+    './ReceiptDialogContent': { ReceiptEntryControl: 'ReceiptEntryControl' },
     './transactionPresentation': { formatTransactionAmount: (cents) => String(cents) },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },
   });
@@ -561,16 +614,19 @@ test('showing and zooming the source picture preserves edited prices and selecti
     elements.push(...pictureElements);
     const get = (type, label) => elements.find((element) => element.type === type && (label === undefined ||
       [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label)))?.props;
+    get.entryControl = () => entryControl(elements);
     get.measurePicture = (width) => pictureElements.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } });
     return get;
   }
 
   let get = render();
   assert.ok(get('Text', 'Review scanned prices'));
+  assert.equal(get.entryControl(), 'Show source picture');
   assert.equal(get('ReceiptDialogContent').primaryAction.props.label, 'Add 2 items to draft');
   get('Button', 'Edit scanned text').onPress();
   get = render();
   assert.equal(get('ReceiptDialogContent').phase, 'text');
+  assert.equal(get.entryControl(), 'Show source picture');
   assert.equal(get('ReceiptDialogContent').primaryAction.props.label, 'Review receipt lines');
   get('ReceiptDialogContent').primaryAction.props.onPress();
   get = render();
@@ -670,29 +726,15 @@ test('receipt handoff can stage a photo offline and only uploads after an explic
   assert.deepEqual(reads, []);
 });
 
-test('receipt dialog pins the primary action when space allows and keeps Android traversal in the body first', () => {
+test('receipt dialog pins the primary action when space allows and keeps it after the Android body when squeezed', () => {
   const primaryAction = node('Button', { label: 'Add 12 items to draft' });
   const priceList = node('View', { testID: 'price-list' });
   for (const [platform, dismissMode] of [['ios', 'interactive'], ['android', 'on-drag'], ['web', 'none']]) {
     const android = platform === 'android';
     const heights = [];
     let index = 0;
-    let deps;
-    let cleanup;
-    let nextFocus;
-    const register = (tag) => {
-      nextFocus = tag;
-      return () => { nextFocus = undefined; };
-    };
     const ReceiptDialogContent = loadComponent('ReceiptDialogContent', {
       react: {
-        useRef: () => ({ current: { getScrollableNode: () => { assert.ok(android); return 47; } } }),
-        useLayoutEffect(effect, next) {
-          if (deps && next.every((value, slot) => value === deps[slot])) return;
-          cleanup?.();
-          deps = next;
-          cleanup = effect();
-        },
         useState(initial) {
           const slot = index++;
           heights[slot] ??= initial;
@@ -702,7 +744,7 @@ test('receipt dialog pins the primary action when space allows and keeps Android
       'react/jsx-runtime': jsxRuntime,
       'react-native': { Platform: { OS: platform }, ScrollView: 'ScrollView', View: 'View' },
       '../lib/formKeyboard': { formKeyboardDismissMode },
-      './LedgerActionDialog': { useDialogScrollFocus: () => register },
+      './LedgerActionDialog': {},
     });
     function render(action = primaryAction) {
       index = 0;
@@ -715,7 +757,7 @@ test('receipt dialog pins the primary action when space allows and keeps Android
       assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled');
       assert.equal(scroll.props.keyboardDismissMode, dismissMode);
       assert.equal(Number(Boolean(footer)) + Number(Boolean(inlineAction)), Number(Boolean(action)));
-      assert.equal(nextFocus, android && footer ? 47 : undefined);
+      assert.equal(scroll.props.ref, undefined);
       return { layout, footer, inlineAction };
     }
     function measure(element, height) {
@@ -738,6 +780,36 @@ test('receipt dialog pins the primary action when space allows and keeps Android
     assert.equal(render().footer.props.children, primaryAction);
     assert.equal(render(null).footer, null);
   }
+});
+
+test('receipt entry registration uses the live native control and skips disabled, busy, or read-only controls', () => {
+  let tag;
+  let register = (next) => {
+    tag = next;
+    return () => { tag = undefined; };
+  };
+  const ReceiptEntryControl = loadComponent('ReceiptDialogContent', {
+    react: { cloneElement: (element, props) => node(element.type, { ...element.props, ...props }), useCallback: (fn) => fn },
+    'react/jsx-runtime': jsxRuntime,
+    'react-native': { findNodeHandle: (control) => control.tag },
+    '../lib/formKeyboard': { formKeyboardDismissMode },
+    './LedgerActionDialog': { useDialogEntryFocus: () => register },
+  }, 'ReceiptEntryControl');
+  const control = node('Button', { label: 'Open' });
+  const target = ReceiptEntryControl({ children: control });
+  assert.equal(target.type, control.type);
+  assert.notEqual(target, control);
+  const detach = target.props.ref({ tag: 47 });
+  assert.equal(tag, 47);
+  detach();
+  assert.equal(tag, undefined);
+  for (const props of [{ disabled: true }, { loading: true }, { editable: false }]) {
+    const unavailable = node('Button', props);
+    assert.equal(ReceiptEntryControl({ children: unavailable }), unavailable);
+  }
+  assert.equal(ReceiptEntryControl({ children: control, first: false }), control);
+  register = null;
+  assert.equal(ReceiptEntryControl({ children: control }), control);
 });
 
 test('receipt gallery and staged file expose their primary actions apart from the scrollable content', async () => {
@@ -777,7 +849,7 @@ test('both ends of the receipt draft can open allocation and the review exposes 
     '@mintea/core': receiptCalculations,
     './CategoryPicker': { CategoryPicker: 'CategoryPicker' },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
-    './ReceiptDialogContent': { ReceiptDialogContent: 'ReceiptDialogContent' },
+    './ReceiptDialogContent': { ReceiptDialogContent: 'ReceiptDialogContent', ReceiptEntryControl: 'ReceiptEntryControl' },
     './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
     './transactionPresentation': { formatTransactionAmount: String },
     './ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice', Field: 'Field', IconBadge: 'IconBadge' },
@@ -801,6 +873,8 @@ test('both ends of the receipt draft can open allocation and the review exposes 
   for (const action of actions) {
     action.props.onPress();
     const review = render();
+    const entry = review.find(({ type }) => type === 'ReceiptEntryControl').props.children;
+    assert.equal(entry.props.children.props.children, 'Show item adjustments');
     const save = review.find(({ type }) => type === 'ReceiptDialogContent').props.primaryAction.props;
     assert.equal(save.label, 'Save split');
     assert.equal(save.disabled, false);

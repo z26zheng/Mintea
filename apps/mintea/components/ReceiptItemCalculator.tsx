@@ -7,7 +7,7 @@ import {
 
 import { CategoryPicker } from './CategoryPicker';
 import { LedgerActionDialog } from './LedgerActionDialog';
-import { ReceiptDialogContent } from './ReceiptDialogContent';
+import { ReceiptDialogContent, ReceiptEntryControl } from './ReceiptDialogContent';
 import { ReceiptPasteReview, type PastedReceiptItem } from './ReceiptPasteReview';
 import { formatTransactionAmount } from './transactionPresentation';
 import { Button, Card, ErrorNotice, Field, IconBadge } from './ui';
@@ -184,12 +184,14 @@ export function ReceiptItemCalculator({
               ) : null}
               {shared ? <Text className={secondary}>People with access to this transaction can see the saved categories and amounts.</Text> : null}
             </View>
-            <Pressable accessibilityRole="button" aria-expanded={showItemAmounts} accessibilityState={{ expanded: showItemAmounts }}
-              className={`min-h-11 justify-center self-start rounded-lg px-2 ${focus}`} onPress={() => setShowItemAmounts((show) => !show)}>
-              <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">
-                {showItemAmounts ? 'Hide item adjustments' : 'Show item adjustments'}
-              </Text>
-            </Pressable>
+            <ReceiptEntryControl first={!stale || saving || !onUseLatest}>
+              <Pressable accessibilityRole="button" aria-expanded={showItemAmounts} accessibilityState={{ expanded: showItemAmounts }}
+                className={`min-h-11 justify-center self-start rounded-lg px-2 ${focus}`} onPress={() => setShowItemAmounts((show) => !show)}>
+                <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">
+                  {showItemAmounts ? 'Hide item adjustments' : 'Show item adjustments'}
+                </Text>
+              </Pressable>
+            </ReceiptEntryControl>
             {showItemAmounts ? <View className="gap-2">
               {calculation.allocated.map((item, index) => (
                 <View key={items[index]!.key} className="flex-row items-center justify-between gap-3">

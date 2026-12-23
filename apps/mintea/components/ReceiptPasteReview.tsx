@@ -8,6 +8,7 @@ import {
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ReceiptScanPicture } from '../lib/receiptScanData';
 import { useTheme } from '../lib/theme';
+import { ReceiptEntryControl } from './ReceiptDialogContent';
 import { ReceiptReviewPicture } from './ReceiptReviewPicture';
 import { formatTransactionAmount } from './transactionPresentation';
 import { Button, ErrorNotice, Field } from './ui';
@@ -112,14 +113,18 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
     return layout(
       <View className="gap-3">
         {sourcePicture ? <ReceiptReviewPicture picture={sourcePicture} /> : null}
-        <Field label="Receipt text" value={raw} onChangeText={(text) => { setRaw(text); setError(null); }}
-          autoFocus multiline autoComplete="off" autoCorrect={false} spellCheck={false} autoCapitalize="none"
-          textAlignVertical="top" numberOfLines={5} maxLength={MAX_RECEIPT_PASTE_CHARS + 1} error={error ?? undefined}
-          editable={!disabled} placeholder={`Coffee 4.50\nSandwich 8.25 ${currency}`}
-          description={initialScannedText ? 'Enter one item and its final price per line. The text stays on this device.'
-            : 'Paste one item and its final price per line. The text stays in this calculator.'} />
+        <ReceiptEntryControl first={!sourcePicture}>
+          <Field label="Receipt text" value={raw} onChangeText={(text) => { setRaw(text); setError(null); }}
+            autoFocus multiline autoComplete="off" autoCorrect={false} spellCheck={false} autoCapitalize="none"
+            textAlignVertical="top" numberOfLines={5} maxLength={MAX_RECEIPT_PASTE_CHARS + 1} error={error ?? undefined}
+            editable={!disabled} placeholder={`Coffee 4.50\nSandwich 8.25 ${currency}`}
+            description={initialScannedText ? 'Enter one item and its final price per line. The text stays on this device.'
+              : 'Paste one item and its final price per line. The text stays in this calculator.'} />
+        </ReceiptEntryControl>
         {parsed && parsed.raw !== raw ? <Text className={detail}>Reviewing new text replaces the candidate list.</Text> : null}
-        <Button label={initialScannedText ? 'Back to receipt' : 'Back to items'} className="self-start" variant="ghost" onPress={onCancel} />
+        <ReceiptEntryControl first={!sourcePicture && disabled}>
+          <Button label={initialScannedText ? 'Back to receipt' : 'Back to items'} className="self-start" variant="ghost" onPress={onCancel} />
+        </ReceiptEntryControl>
       </View>,
       <Button label={initialScannedText ? 'Review receipt lines' : 'Review pasted lines'} disabled={disabled || !raw.trim()} onPress={reviewText} />,
       'text',
@@ -147,7 +152,9 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
       {initialScannedText ? <Text className={detail}>Check the names and prices against your receipt. You can edit or deselect any item.</Text> : null}
       {sourcePicture ? <ReceiptReviewPicture picture={sourcePicture} /> : null}
       <View className="flex-row flex-wrap gap-2">
-        <Button label={initialScannedText ? 'Back to receipt' : 'Back to items'} variant="ghost" onPress={onCancel} />
+        <ReceiptEntryControl first={!sourcePicture}>
+          <Button label={initialScannedText ? 'Back to receipt' : 'Back to items'} variant="ghost" onPress={onCancel} />
+        </ReceiptEntryControl>
         <Button label={initialScannedText ? 'Edit scanned text' : 'Edit pasted text'} variant="secondary"
           onPress={() => setReviewing(false)} disabled={disabled} />
       </View>

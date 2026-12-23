@@ -5,10 +5,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../lib/theme';
 import { PickerBackdrop, PickerModal } from './PickerModal';
 
-const DialogScrollFocus = createContext<((tag: number) => () => void) | null>(null);
+const DialogEntryFocus = createContext<((tag: number) => () => void) | null>(null);
 
-export function useDialogScrollFocus() {
-  return useContext(DialogScrollFocus);
+export function useDialogEntryFocus() {
+  return useContext(DialogEntryFocus);
 }
 
 export function LedgerActionDialog({ title, onClose, children, visible = true, onDismiss, onShow, titleRef,
@@ -28,14 +28,15 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
 }) {
   const { colors } = useTheme();
   const androidForm = form && Platform.OS === 'android';
-  const [scrollTag, setScrollTag] = useState<number | null>(null);
-  const registerScroll = useCallback((tag: number) => {
-    setScrollTag(tag);
-    return () => setScrollTag((current) => current === tag ? null : current);
+  const [entry, setEntry] = useState<{ tag: number } | null>(null);
+  const registerEntry = useCallback((tag: number) => {
+    const target = { tag };
+    setEntry(target);
+    return () => setEntry((current) => current === target ? null : current);
   }, []);
-  // The native focus search can jump from Close to a footer outside the
-  // ScrollView. Send forward keyboard focus into the scrollable body first.
-  const closeFocus = androidForm && scrollTag !== null ? { nextFocusForward: scrollTag } : {};
+  // Point at the control itself. Entering a scroll container lets Android pick
+  // a different child based on its distance from the right-aligned Close.
+  const closeFocus = androidForm && visible && entry ? { nextFocusForward: entry.tag } : {};
   const backdrop = `absolute inset-0 ${Platform.OS === 'web' ? 'bg-ink-950/45' : ''}`;
   const frame = (
     <View className={`flex-1 items-center justify-end sm:justify-center ${form ? 'px-2 py-2 sm:px-4' : 'px-4 pb-5'}`}>
@@ -52,7 +53,7 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
             <Ionicons name="close" size={20} color={colors.textMuted} />
           </Pressable>
         </View>
-        {androidForm ? <DialogScrollFocus.Provider value={registerScroll}>{children}</DialogScrollFocus.Provider> : form ? children : (
+        {androidForm ? <DialogEntryFocus.Provider value={visible ? registerEntry : null}>{children}</DialogEntryFocus.Provider> : form ? children : (
           <ScrollView key={contentKey} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-2 p-4">
             {children}
           </ScrollView>

@@ -336,7 +336,7 @@ for (const style of ['fade', 'slide']) {
 }
 
 const dialogReact = {
-  createContext: () => ({ Provider: 'scrollFocusProvider' }),
+  createContext: () => ({ Provider: 'entryFocusProvider' }),
   useCallback: (callback) => callback,
   useState: (value) => [value, () => {}],
 };
@@ -373,7 +373,7 @@ test('a protected receipt backdrop keeps the dim surface without dismissing thro
   assert.equal(find(protectedDialog, (props) => props.accessibilityLabel === 'Close').onPress, onClose);
 });
 
-test('Android form dialog Close enters the current receipt scroll view before reaching the footer', () => {
+test('Android form dialog Close targets the current entry control and clears it when hidden or detached', () => {
   let registeredTag = null;
   const Platform = { OS: 'android' };
   const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
@@ -385,7 +385,7 @@ test('Android form dialog Close enters the current receipt scroll view before re
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
   });
-  const render = (form = true) => LedgerActionDialog({ title: 'Receipts', onClose() {}, form, children: 'Receipt form' });
+  const render = (form = true, visible = true) => LedgerActionDialog({ title: 'Receipts', onClose() {}, form, visible, children: 'Receipt form' });
   const close = (dialog) => find(dialog, (props) => props.accessibilityLabel === 'Close');
   const before = render();
   assert.equal(close(before).nextFocusForward, undefined);
@@ -396,13 +396,17 @@ test('Android form dialog Close enters the current receipt scroll view before re
   const removeReplacement = target.value(51);
   removeOriginal();
   assert.equal(close(render()).nextFocusForward, 51);
+  const removeReused = target.value(51);
+  removeReplacement();
+  assert.equal(close(render()).nextFocusForward, 51);
   assert.equal(close(render(false)).nextFocusForward, undefined);
+  assert.equal(close(render(true, false)).nextFocusForward, undefined);
   for (const platform of ['ios', 'web']) {
     Platform.OS = platform;
     assert.equal(close(render()).nextFocusForward, undefined, platform);
   }
   Platform.OS = 'android';
-  removeReplacement();
+  removeReused();
   assert.equal(close(render()).nextFocusForward, undefined);
 });
 
