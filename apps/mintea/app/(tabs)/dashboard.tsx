@@ -203,9 +203,18 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   // The series carries earlier observations through today, including when
   // their currency is unverified. Null coverage means no observation exists.
   const closingDay = chart.data?.at(-1);
-  const noBalanceHistory = chart.isSuccess && !chart.isPlaceholderData &&
-    closingDay?.date === today && closingDay.balanceCoverage === null;
-  const todayAccounts = noBalanceHistory ? historyAccounts.filter((account) => canConfirmManualAccountBalance(account, profile.id)) : [];
+  const verifiedClosingDay = chart.isSuccess && !chart.isPaused && !chart.isPlaceholderData &&
+    closingDay?.date === today ? closingDay : undefined;
+  const noBalanceHistory = verifiedClosingDay?.balanceCoverage === null;
+  const coverage = verifiedClosingDay?.balanceCoverage?.netWorth;
+  // Coverage counts verified readings, but does not identify the accounts.
+  // Continue first-day setup for partial coverage and let each editor check its own balance.
+  const partialFirstDay = Boolean(coverage && coverage.recordedAccounts > 0 &&
+    coverage.recordedAccounts === coverage.coveredAccounts && coverage.coveredAccounts < coverage.eligibleAccounts &&
+    !coverage.unverifiedAccounts && chart.data?.find(({ balanceCoverage }) => balanceCoverage)?.date === today);
+  const eligibleTodayAccounts = trendDisplay.metric === 'netWorth' && (noBalanceHistory || partialFirstDay)
+    ? historyAccounts.filter((account) => canConfirmManualAccountBalance(account, profile.id)) : [];
+  const todayAccounts = noBalanceHistory || eligibleTodayAccounts.length > 1 ? eligibleTodayAccounts : [];
   const choosingToday = pickerPurpose === 'today';
   const pickerAccounts = choosingToday ? todayAccounts : historyAccounts;
   const pickerVisible = focused && balanceChoice?.id === null && pickerAccounts.length > 1;

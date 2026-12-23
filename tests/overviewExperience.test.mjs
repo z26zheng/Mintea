@@ -778,9 +778,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       noBalanceHistory = emptyHistory;
       actions.set('View accounts in selected currency', openAccounts);
       actions.set('All currencies in Accounts', openCombined);
-      const balanceAction = emptyHistory ? todayBalance ?? earlierBalances : earlierBalances;
+      const balanceAction = todayBalance ?? earlierBalances;
       const balanceActions = [balanceAction,
-        emptyHistory && todayBalance && earlierBalances?.showAlongsideToday ? earlierBalances : null].filter(Boolean);
+        todayBalance && earlierBalances?.showAlongsideToday ? earlierBalances : null].filter(Boolean);
       const triggers = balanceActions.map(({ trigger }) => trigger);
       for (const trigger of mountedBalanceTriggers) if (!triggers.includes(trigger)) trigger.current = null;
       mountedBalanceTriggers = triggers;
@@ -1026,6 +1026,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     historyPicker.onClose();
     render();
 
+    reads.accounts = successful([checking, savings]);
+    render();
     openToday();
     historyPicker.onSelect(investment);
     assert.equal(routes.length, routeCount);
@@ -1039,11 +1041,44 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     historyPicker.onDismiss();
     assert.equal(routes.length, routeCount);
     const returnFocus = routeFocus.at(-1);
-    reads.chart = successful([{ ...emptyDay, balanceCoverage: { netWorth: { coveredAccounts: 1, recordedAccounts: 1 } } }]);
+    const partialDay = { ...emptyDay, balanceCoverage: { netWorth: {
+      eligibleAccounts: 2, coveredAccounts: 1, recordedAccounts: 1, lastRecordedDate: emptyDay.date, unverifiedAccounts: 0,
+    } } };
+    reads.chart = successful([partialDay]);
     render();
     returnFocus.fallback().focus();
+    assert.equal(focused.at(-1), 'Update today’s balance');
+    openToday();
+    historyPicker.onSelect(checking);
+    historyPicker.onClose();
+    render();
+    historyPicker.onDismiss();
+    assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'cash', focus: 'balance' } });
+
+    const completeDay = { ...partialDay, balanceCoverage: { netWorth: {
+      ...partialDay.balanceCoverage.netWorth, coveredAccounts: 2, recordedAccounts: 2,
+    } } };
+    reads.chart = successful([completeDay]);
+    render();
+    assert.ok(!actions.has('Update today’s balance'));
+    assert.ok(actions.has('Add earlier balances'));
+    routeFocus.at(-1).fallback().focus();
     assert.equal(focused.at(-1), 'Overview');
 
+    for (const chart of [
+      successful([{ ...partialDay, date: '2026-12-20' }, partialDay]),
+      successful([{ ...partialDay, balanceCoverage: { netWorth: {
+        ...partialDay.balanceCoverage.netWorth, unverifiedAccounts: 1,
+      } } }]),
+      { ...successful([partialDay]), isPlaceholderData: true },
+    ]) {
+      reads.chart = chart;
+      render();
+      assert.ok(!actions.has('Update today’s balance'));
+      assert.ok(actions.has('Add earlier balances'));
+    }
+
+    reads.accounts = successful(accountRows);
     reads.chart = successful([emptyDay]);
     render();
     openToday();
@@ -1472,7 +1507,7 @@ test('Overview shows one amount before and after the first balance date, with ra
   const firstObservation = { ...props.data[0], netCents: 432198, balanceCoverage: {
     netWorth: { eligibleAccounts: 1, coveredAccounts: 1, recordedAccounts: 1, lastRecordedDate: '2026-12-21' },
   } };
-  const recorded = (data, overrides = {}) => render({ data, noBalanceHistory: false, ...overrides });
+  const recorded = (data, overrides = {}) => render({ data, noBalanceHistory: false, todayBalance: undefined, ...overrides });
   const withHistory = recorded([firstObservation]);
   assert.match(withHistory, /Up to five years of history.*Recorded December 21, 2026.*\$4,321\.98.*A second balance date starts the trend.*Add earlier balances.*View accounts/);
   assert.equal(withHistory.match(/\$4,321\.98/g).length, 1);
@@ -1485,7 +1520,23 @@ test('Overview shows one amount before and after the first balance date, with ra
   assert.equal(selectedRange, 'ALL');
   assert.equal(earlier, 1);
 
+  const partialObservation = { ...firstObservation, netCents: 132198, balanceCoverage: {
+    netWorth: { ...firstObservation.balanceCoverage.netWorth, eligibleAccounts: 2 },
+  } };
+  const partial = recorded([partialObservation], {
+    todayBalance: props.todayBalance, earlierBalances: { ...props.earlierBalances, showAlongsideToday: true },
+  });
+  assert.match(partial, /Current total.*\$4,321\.98.*History covers 1 of 2 accounts on December 21, 2026.*Update today’s balance.*Add earlier balances/);
+  assert.doesNotMatch(partial, /\$1,321\.98|data-chart/);
+
   const nextDate = '2026-12-22';
+  const partialCarried = { ...partialObservation, date: nextDate, balanceCoverage: {
+    netWorth: { ...partialObservation.balanceCoverage.netWorth, recordedAccounts: 0 },
+  } };
+  const carriedPartialHistory = recorded([partialObservation, partialCarried]);
+  assert.match(carriedPartialHistory, /Current total.*\$4,321\.98.*History covers 1 of 2 accounts on December 21, 2026/);
+  assert.doesNotMatch(carriedPartialHistory, /December 22|Update today’s balance|\$1,321\.98/);
+
   const carried = { ...firstObservation, date: nextDate, balanceCoverage: {
     netWorth: { ...firstObservation.balanceCoverage.netWorth, recordedAccounts: 0 },
   } };
@@ -1568,8 +1619,10 @@ test('Overview separates current account totals from the partial chart and keeps
   }));
   for (const recorded of [0, 1, 2]) {
     assert.match(render(recorded), /Current account totals.*Assets.*\$215\.00.*Liabilities.*\$15\.00.*View accounts/);
-    assert.doesNotMatch(render(recorded), /2 of 5 accounts/);
   }
+  assert.doesNotMatch(render(0), /2 of 5 accounts/);
+  assert.doesNotMatch(render(1), /2 of 5 accounts/);
+  assert.match(render(2), /Current total.*\$200\.00.*History covers 2 of 5 accounts on December 22, 2026/);
   for (const recorded of [0, 1]) {
     assert.match(render(recorded, 2), /Latest assets/);
     assert.doesNotMatch(render(recorded, 2), /Current account totals|2 of 2 accounts/);

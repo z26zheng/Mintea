@@ -123,14 +123,17 @@ export function TrendPanel({
   const latestCoverage = latest?.coverage;
   const partialCoverage = latestCoverage && latestCoverage.coveredAccounts < latestCoverage.eligibleAccounts;
   const recordedDate = latestCoverage?.lastRecordedDate;
-  // The first displayed value must have one verified reading for every
-  // account on that date. Later days may carry that same balance forward.
-  const singleBalance = metric === 'netWorth' && summary && !error && !balancesStale && !outOfRange &&
+  // A single verified reading can be carried forward. Keep its real date so
+  // a partial historical subtotal is never mistaken for current net worth.
+  const singleObservation = metric === 'netWorth' && summary && !error && !balancesStale && !outOfRange &&
     latest && recordedDate && recordedDate === first?.date && first.coverage &&
-    first.coverage.recordedAccounts === first.coverage.eligibleAccounts && !partialCoverage &&
     balance.observations === 1 && !balance.scopeChanged && !balanceEndpoints?.hasUnverified
-    ? { date: recordedDate, cents: latest.valueCents } : null;
-  const compactBalance = startingHistory || singleBalance !== null;
+    ? { date: recordedDate, cents: latest.valueCents, coverage: first.coverage } : null;
+  const singleBalance = singleObservation && !partialCoverage &&
+    singleObservation.coverage.recordedAccounts === singleObservation.coverage.eligibleAccounts ? singleObservation : null;
+  const partialSingleBalance = singleObservation && partialCoverage &&
+    singleObservation.coverage.recordedAccounts === singleObservation.coverage.coveredAccounts ? singleObservation : null;
+  const compactBalance = startingHistory || singleBalance !== null || partialSingleBalance !== null;
   const duplicateTotals = singleBalance && summary?.netCents === singleBalance.cents &&
     summary.assetsCents === singleBalance.cents && summary.liabilitiesCents === 0;
   const accountTotals = startingHistory || duplicateTotals ? null : summary;
@@ -140,7 +143,7 @@ export function TrendPanel({
   const view = `${metric}-${chart}-${preset}`;
   const pendingTransition = useRef<{ scope: string; view: string } | null>(null);
   const canRequestTransition = motionAllowed && !error && !balancesStale;
-  const canTransition = canRequestTransition && !noBalanceScope && !outOfRange && !singleBalance;
+  const canTransition = canRequestTransition && !noBalanceScope && !outOfRange && !singleBalance && !partialSingleBalance;
   function changeView(next: TrendDisplay, nextPreset: RangePreset) {
     const target = `${next.metric}-${next.chart}-${nextPreset}`;
     if (canRequestTransition && target !== view) pendingTransition.current = { scope, view: target };
@@ -231,9 +234,10 @@ export function TrendPanel({
   ) : null;
   const balanceAction = startingHistory ? todayBalance ?? earlierBalances
     : data && !error && !outOfRange && !noBalanceScope && metric !== 'cashFlow' && balance.observations < 2
-      ? earlierBalances : undefined;
+      ? todayBalance ?? earlierBalances : undefined;
   const balanceActions = !balanceAction ? []
     : balanceAction === todayBalance && earlierBalances?.showAlongsideToday ? [balanceAction, earlierBalances] : [balanceAction];
+  const highlightBalanceAction = compactBalance || Boolean(todayBalance && balanceAction === todayBalance);
 
   return (
     <Card className="overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
@@ -257,14 +261,15 @@ export function TrendPanel({
         <Text className="px-4 py-5 text-sm leading-5 text-ink-600 dark:text-ink-300">
           No {currency} accounts are included in net worth.
         </Text>
-      ) : currentTotal || singleBalance ? (
+      ) : currentTotal || singleBalance || partialSingleBalance ? (
         <View className="gap-1.5 px-4 pb-2 pt-1 sm:pt-2">
           <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
             {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
           </Text>
-          <Money cents={singleBalance?.cents ?? currentTotal?.netCents ?? null} currency={currency} size="xl" />
+          <Money cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} size="xl" />
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-            {singleBalance ? 'A second balance date starts the trend.'
+            {partialSingleBalance ? `History covers ${partialSingleBalance.coverage.coveredAccounts} of ${partialSingleBalance.coverage.eligibleAccounts} accounts on ${formatFullDate(partialSingleBalance.date)}.`
+              : singleBalance ? 'A second balance date starts the trend.'
               : balanceAction ? 'Record a balance to start your net worth history.' : 'Your net worth history starts with the first recorded balance.'}
           </Text>
         </View>
@@ -297,11 +302,11 @@ export function TrendPanel({
         <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice}</Text>
       ) : null}
       {balanceActions.length ? (
-        <View className={`mx-4 flex-row flex-wrap items-center gap-x-2 ${compactBalance ? 'mb-2' : ''}`}>
+        <View className={`mx-4 flex-row flex-wrap items-center gap-x-2 ${highlightBalanceAction ? 'mb-2' : ''}`}>
           {balanceActions.map((action) => (
             <Pressable key={action === todayBalance ? 'today' : 'earlier'} ref={action.trigger}
               accessibilityRole="button" onPress={action.open}
-              className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-lg ${compactBalance && action === balanceAction
+              className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-lg ${highlightBalanceAction && action === balanceAction
                 ? 'bg-mint-50 px-3 py-2 hover:bg-mint-100 dark:bg-mint-950 dark:hover:bg-mint-900' : 'px-1'} ${focus}`}>
               <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">{action.label}</Text>
               <Ionicons aria-hidden name="arrow-forward" color={colors.accent} size={15} accessible={false} />
