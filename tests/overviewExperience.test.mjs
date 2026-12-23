@@ -40,6 +40,52 @@ function loadOverview(file, modules, globals = {}) {
   return exports;
 }
 
+test('balance cards and chart groups keep the same duplicate labels and exact history targets', () => {
+  const viewerId = 'owner';
+  const householdId = 'house';
+  const accounts = ['a', 'b'].map((id) => account(id, { owner_user_id: viewerId, household_id: householdId,
+    name: 'Maple Checking', is_manual: true, current_balance_cents: id === 'a' ? 152010 : 65000 }));
+  const { labels } = accountDisambiguation.activityAccountCatalog(accounts, { viewerId, householdId });
+  const first = { date: '2026-12-10' };
+  const last = { date: '2026-12-22', coverage: { eligibleAccounts: 2 } };
+  const scope = { viewerId, householdId, first, last, metric: 'netWorth', currency: 'USD' };
+  const record = (account, changeCents) => ({ id: account.id, name: account.name, asset: true,
+    start: changeCents === null ? null : { ...first, cents: 130000 },
+    end: { ...last, cents: account.current_balance_cents }, changeCents });
+  const targets = new Map();
+  const opened = [];
+  const modules = {
+    react: { ...createRequire(import.meta.url)('react'), useState: (initial) => [initial === false ? true : initial, empty] },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass,
+      Pressable: (props) => { targets.set(props.accessibilityLabel, props); return props.children; } },
+    '@tanstack/react-query': { useQuery: () => ({ data: {
+      comparable: [record(accounts[0], 22010)], newBalances: [record(accounts[1], null)], missing: [],
+      changeCents: 22010, newBalanceCents: 65000,
+    } }) },
+    '@mintea/core': { formatMoney, formatFullDate, formatShortDate, accountDisplayBalance: (entry) => ({ cents: entry.current_balance_cents }),
+      reportCurrencyCode: (currency) => currency },
+    'expo-router': { useRouter: () => ({ push: empty }) },
+    '@expo/vector-icons/Ionicons': { default: empty, __esModule: true },
+    '../../lib/auth': { useClient: empty },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/routeModal': { useRouteModal: () => (href) => opened.push(href) },
+    '../ui': { Card: pass, Money: empty, DecorativeIcon: empty }, '../SpendingTransactions': {}, './Activity': { SectionTop: empty },
+  };
+  const { BalanceChanges } = loadOverview('BalanceChanges.tsx', modules);
+  const { AccountBalances } = loadOverview('OverviewDetails.tsx', modules);
+  const card = renderToStaticMarkup(createElement(AccountBalances, { accounts, labels, currency: 'USD' }));
+  assert.match(card, /Maple Checking · Account 1.*Maple Checking · Account 2/);
+  const evidence = renderToStaticMarkup(createElement(BalanceChanges, { accounts, labels, scope, chartVersion: 1, refresh: empty }));
+  assert.match(evidence, /Same accounts.*Maple Checking · Account 1.*New to this chart.*Maple Checking · Account 2/);
+  for (const [index, entry] of accounts.entries()) {
+    const text = [...targets.keys()].find((key) => key?.startsWith('Maple Checking · Account ' + (index + 1)));
+    assert.match(text, index ? /No opening balance/ : /Change \+\$220\.10/);
+    targets.get(text).onPress({ currentTarget: {} });
+    assert.deepEqual(opened.pop(), { pathname: '/account/history', params: { id: entry.id, from: first.date, to: last.date } });
+  }
+  assert.doesNotMatch(renderToStaticMarkup(createElement(AccountBalances, { accounts, labels, stale: true, currency: 'USD' })), /Maple/);
+});
+
 test('the Overview editor names the web dialog, focuses its heading on every platform and tracks its opener', () => {
   for (const os of ['web', 'ios', 'android']) {
     const slots = [{ key: overviewLayout.overviewStorageKey('reader'), layout: overviewLayout.DEFAULT_OVERVIEW }];

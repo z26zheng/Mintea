@@ -237,9 +237,12 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     hasMore: review.data?.pages[0]?.nextPage != null });
   const page = recent.data?.pages[0];
   const activityChanged = page && !overviewPageMatches(household, monthlyAccounts, page.transactions);
-  const activityAccounts = useMemo(() => verified && activityVisible
-    ? activityAccountCatalog(accounts, { viewerId: profile.id, householdId: household }) : null,
-  [accounts, activityVisible, household, profile.id, verified]);
+  // Keep the same account numbers across cards and chart groups. Connection
+  // phone hints stay in account management, outside the balance breakdown.
+  const labels = useMemo(() => details && !unavailable
+    ? activityAccountCatalog(accounts, { viewerId: profile.id, householdId: household })?.labels : undefined,
+  [accounts, details, household, profile.id, unavailable]);
+  const activityLabels = verified && activityVisible ? labels : undefined;
   const rows = useMemo(() => {
     if (!page || !categories.data || activityChanged) return [];
     return hydrateTransactions(page.transactions.slice(0, 6), {
@@ -248,10 +251,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       id: entry.id, name: entry.merchant?.name ?? entry.description, date: entry.date,
       category: entry.transfer_pair_id ? 'Transfer' : entry.has_splits ? 'Split'
         : transactionCategoryLabel(entry.category_id, entry.category?.name),
-      account: activityAccounts?.labels.get(entry.account_id), amountCents: entry.amount_cents,
+      account: activityLabels?.get(entry.account_id), amountCents: entry.amount_cents,
       currency: entry.currency, pending: entry.is_pending,
     }));
-  }, [accounts, activityAccounts, activityChanged, categories.data, page]);
+  }, [accounts, activityLabels, activityChanged, categories.data, page]);
 
   const monthly = useMemo(() => {
     if (!period.data || period.data.truncated) return null;
@@ -363,7 +366,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         openAccounts={openAccounts} openCombined={openCombined} openCashFlow={preset !== 'ALL' || earliest.isSuccess ? cashFlowReport : undefined}
         balanceDetails={!unavailable && household ? (details) => (
           <BalanceChanges key={`${details.metric}-${currency}-${preset}-${details.first.date}-${details.last.date}`}
-            scope={{ ...details, viewerId: profile.id, householdId: household }} accounts={accounts}
+            scope={{ ...details, viewerId: profile.id, householdId: household }} accounts={accounts} labels={labels}
             chartVersion={chart.dataUpdatedAt} refresh={() => { retry(); void chart.refetch(); }} />
         ) : undefined}
         display={trendDisplay} onDisplay={setTrendDisplay} historyScope={historyScope} fill />
@@ -456,7 +459,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       </Card>
     ),
     spending: periodFallback ?? (monthly && <TopSpending key={currency} rows={monthly.spending} currency={currency} month={monthName} onReport={reports} />),
-    balances: <AccountBalances accounts={accounts} currency={currency} openAccounts={openAccounts} stale={unavailable} />,
+    balances: <AccountBalances accounts={accounts} labels={labels} currency={currency} openAccounts={openAccounts} stale={unavailable} />,
   };
   return <SpendingEvidenceAccounts accounts={verified ? accounts : undefined} viewerId={profile.id} householdId={household}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">

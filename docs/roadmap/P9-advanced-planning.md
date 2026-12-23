@@ -186,7 +186,10 @@ closing cash. A same-day bill can clear before the deposit arrives.
   its chosen account and asks you to review again if access changes.
   An opening balance is a balance observation. Recorded zeroes remain visible.
 - **Start a history.** A single balance gives today’s starting point.
-  **Add earlier balances** lets the account owner enter a dated observation.
+  **Add earlier balances** names a single eligible account. With several,
+  choose an account in the chart’s currency and group before entering a date.
+  The balance card and **What changed?** use the same labels as recent
+  activity, including when duplicate names appear in different groups.
   Imported transactions leave the recorded balance intact. Compare two
   observations to see the change without inventing a value before the
   first date. [Statement review](P8-connectivity.md)

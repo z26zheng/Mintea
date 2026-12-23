@@ -72,12 +72,13 @@ export function TopSpending({ rows, currency, month, onReport }: {
   );
 }
 
-export function AccountBalances({ accounts, currency, openAccounts, stale = false }: {
+export function AccountBalances({ accounts, labels, currency, openAccounts, stale = false }: {
+  labels?: ReadonlyMap<string, string>;
   accounts: AccountRow[]; currency: string; openAccounts: () => void; stale?: boolean;
 }) {
   const { colors } = useTheme();
   const router = useRouter();
-  const visible = accounts.filter((account) => reportCurrencyCode(account.currency) === currency && !account.is_hidden && !account.deleted_at);
+  const visible = accounts.filter((account) => reportCurrencyCode(account.currency) === currency && !account.is_hidden && !account.deleted_at && !account.merged_into_account_id);
   return (
     <Card className="overflow-hidden pb-3">
       <SectionTop title="Account balances" action="See all" onPress={openAccounts} />
@@ -90,7 +91,7 @@ export function AccountBalances({ accounts, currency, openAccounts, stale = fals
             <Ionicons name={account.is_asset ? 'wallet-outline' : 'card-outline'} color={colors.textMuted} size={18} accessible={false} aria-hidden />
           </View>
           <View className="min-w-0 flex-1 gap-0.5">
-            <Text className="text-sm font-medium text-ink-900 dark:text-ink-100">{account.name}</Text>
+            <Text className="text-sm font-medium text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]">{labels?.get(account.id) ?? account.name}</Text>
             <Text className="text-xs text-ink-500 dark:text-ink-400">
               {account.is_asset ? 'Asset' : account.current_balance_cents > 0 ? 'Credit' : account.current_balance_cents === 0 ? 'Paid off' : 'Owed'}
               {!account.include_in_net_worth ? ' · Excluded from net worth' : ''}

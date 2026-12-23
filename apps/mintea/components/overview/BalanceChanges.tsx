@@ -20,11 +20,13 @@ const PAGE_SIZE = 6;
 type Props = {
   scope: BalanceChangeScope;
   accounts: readonly AccountRow[];
+  labels?: ReadonlyMap<string, string>;
   chartVersion: number;
   refresh: () => void;
 };
 
-function ChangeGroup({ heading, entries, scope, fallback, total }: {
+function ChangeGroup({ heading, entries, labels, scope, fallback, total }: {
+  labels?: ReadonlyMap<string, string>;
   heading: string;
   entries: AccountBalanceChange[];
   scope: BalanceChangeScope;
@@ -75,8 +77,9 @@ function ChangeGroup({ heading, entries, scope, fallback, total }: {
           unverifiedStart && `Start from ${formatDay(unverifiedStart.date)} · ${unverifiedStart.currency ?? 'currency unverified'}`,
           unverifiedEnd && `End from ${formatDay(unverifiedEnd.date)} · ${unverifiedEnd.currency ?? 'currency unverified'}`,
         ].filter(Boolean);
+        const name = labels?.get(entry.id) ?? entry.name;
         const label = [
-          entry.name, entry.hidden ? 'Hidden from account list' : null,
+          name, entry.hidden ? 'Hidden from account list' : null,
           opening ? `Start ${money(opening.cents)} on ${formatFullDate(opening.date)}` : !unverifiedStart ? 'No opening balance' : null,
           closing ? `End ${money(closing.cents)} on ${formatFullDate(closing.date)}` : !unverifiedEnd ? 'No closing balance' : null,
           ...unverified,
@@ -91,7 +94,7 @@ function ChangeGroup({ heading, entries, scope, fallback, total }: {
             <View className="min-w-0 flex-1 gap-0.5">
               <View className="flex-row flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
                 <Text className="max-w-full text-sm font-medium leading-5 text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-                  {entry.name}{entry.hidden ? ' · Hidden' : ''}
+                  {name}{entry.hidden ? ' · Hidden' : ''}
                 </Text>
                 {change ? <Text className={`max-w-full text-sm font-semibold tabular-nums web:[overflow-wrap:anywhere] ${tone}`}>{change}</Text> : null}
               </View>
@@ -122,7 +125,7 @@ function ChangeGroup({ heading, entries, scope, fallback, total }: {
   );
 }
 
-function Evidence({ scope, accounts, chartVersion, refresh, fallback }: Props & { fallback: () => unknown }) {
+function Evidence({ scope, accounts, labels, chartVersion, refresh, fallback }: Props & { fallback: () => unknown }) {
   const client = useClient();
   const { first, last, currency, metric, viewerId, householdId } = scope;
   const result = useQuery({
@@ -150,19 +153,19 @@ function Evidence({ scope, accounts, chartVersion, refresh, fallback }: Props & 
         {debts ? <Text className={detail}>Debt reduces net worth. Paying it down adds to the change.</Text> : null}
         {metric === 'liabilities' ? <Text className={detail}>A decrease means less owed. A negative balance is a credit.</Text> : null}
       </View>
-      <ChangeGroup entries={comparable} heading={newBalances.length || missing.length || unverified.length ? 'Same accounts' : 'Total change'}
+      <ChangeGroup labels={labels} entries={comparable} heading={newBalances.length || missing.length || unverified.length ? 'Same accounts' : 'Total change'}
         total={formatMoney(changeCents, { currency, signDisplay: 'exceptZero' })} scope={scope} fallback={fallback} />
       {newBalances.length ? (
         <View className="gap-1">
           <Text className={`px-2 ${detail}`}>These accounts have no opening balance on file. Their ending balances are separate from the change above.</Text>
-          <ChangeGroup entries={newBalances} heading="New to this chart" total={formatMoney(newBalanceCents, { currency })} scope={scope} fallback={fallback} />
+          <ChangeGroup labels={labels} entries={newBalances} heading="New to this chart" total={formatMoney(newBalanceCents, { currency })} scope={scope} fallback={fallback} />
         </View>
       ) : null}
-      <ChangeGroup entries={missing} heading="No balance on file by this date" scope={scope} fallback={fallback} />
+      <ChangeGroup labels={labels} entries={missing} heading="No balance on file by this date" scope={scope} fallback={fallback} />
       {unverified.length ? (
         <View className="gap-1">
           <Text className={`px-2 ${detail}`}>These accounts have a reading in a different or unverified currency on one or both dates.</Text>
-          <ChangeGroup entries={unverified} heading="Currency needs verification" scope={scope} fallback={fallback} />
+          <ChangeGroup labels={labels} entries={unverified} heading="Currency needs verification" scope={scope} fallback={fallback} />
         </View>
       ) : null}
     </View>
