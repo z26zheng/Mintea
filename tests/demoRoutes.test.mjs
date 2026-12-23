@@ -580,6 +580,8 @@ test('deletion information renders with accessible headings and routes only into
     assert.match(html, /<h1>Delete your Mintea account<\/h1>.*<h2>What Mintea removes<\/h2>/);
     assert.match(html, /href="\/help\?topic=sign-in">Sign-in help/);
     assert.match(html, /href="\/privacy">Privacy and data/);
+    assert.match(html, /Forgot your password\?.*same provider and account where that option is available/);
+    assert.match(html, /mobile app only offers email sign-in, choose Used Google on the web\?.*same verified email address.*enrolled authenticator/);
     assert.doesNotMatch(html, /<form|<input|confirm=true|mailto:/);
     const review = links.find(({ href }) => href === '/security/delete-account');
     assert.equal(Boolean(review), configured);

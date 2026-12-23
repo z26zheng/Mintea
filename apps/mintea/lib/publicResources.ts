@@ -58,7 +58,8 @@ export const deletionSections = [
   {
     title: 'If you can’t sign in or finish',
     paragraphs: [
-      'Use Forgot your password? on the sign-in screen or sign in with the Google or Apple account you originally used. If you enabled two-factor sign-in, use an enrolled authenticator.',
+      'If you use a Mintea password, choose Forgot your password? on the sign-in screen. If you sign in through a provider, use the same provider and account where that option is available.',
+      'If you used Google on the web and the mobile app only offers email sign-in, choose Used Google on the web? and use the same verified email address to set a Mintea password. If you enabled two-factor sign-in, use an enrolled authenticator.',
       'If you already confirmed deletion and it was interrupted, sign in with the same account and reopen the review or choose Check account deletion status when it appears.',
     ],
   },

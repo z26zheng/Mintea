@@ -139,7 +139,7 @@ test('production public URLs get independent metadata and readable content witho
   for (const [index, [slug, title, heading, expected]] of [
     ['help', 'Help', 'Mintea support', /Forgot your password.*Known issues.*public issues/s],
     ['privacy', 'Privacy and data', 'Privacy and data', /private Supabase storage.*expires 30 days after provider cleanup.*No real funds move/s],
-    ['delete-account', 'Delete your Mintea account', 'Delete your Mintea account', /href="\/security\/delete-account".*type DELETE.*keeps its shared history.*Check account deletion status/s],
+    ['delete-account', 'Delete your Mintea account', 'Delete your Mintea account', /href="\/security\/delete-account".*type DELETE.*keeps its shared history.*mobile app only offers email sign-in, choose Used Google on the web\?.*Check account deletion status/s],
   ].entries()) {
     const { source, destination } = rewrites[index];
     assert.equal(source, `/${slug}`);

@@ -42,18 +42,26 @@ security constraint with prior approval. Google requires access details for
 restricted portions even when public content is available.
 [Apple review, §2.1(a)](https://developer.apple.com/app-store/review/guidelines/#app-completeness) · [Google App access](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
 
-Native sign-in uses Mintea email and password with both store switches off.
-Existing Google users can choose **Used Google on the web?** to set a
-separate Mintea password through their verified inbox. The app never asks
-for a Google password. Verify this path with the signed build.
-An opted-in Android build adds Google. An opted-in iOS build pairs Google
-with Sign in with Apple. Complete the provider, account deletion and device
-checks before enabling the applicable [store build switch](STORE_BUILDS.md#native-provider-sign-in).
+Both store builds default to Mintea email and password. In an email-only build,
+existing Google users can choose **Used Google on the web?** to set a Mintea
+password through their verified inbox. Verify this path with the signed build.
+Android can add Google after the provider and device checks. The iOS store
+build requires email and password until Mintea revokes Apple tokens during
+account deletion and that flow has passed signed-device verification. The iOS
+Google and Apple switch is for builds outside the store profile.
+[Store sign-in configuration](STORE_BUILDS.md#native-provider-sign-in)
+
 In the release, Plaid syncs account activity read-only. Credit
 scores are entered manually and savings goals track progress. Spinwheel and
 Dwolla integrations run in restricted test configurations and must stay
 unavailable to ordinary production accounts.
 [Native sign-in guard](../apps/mintea/app/(auth)/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts)
+
+Reviewers can use cancellation guides, official provider links and negotiation
+preparation. Users confirm any cancellation or offer with their biller and
+record the result themselves. Verify concierge intake and staff desk work are
+disabled in the release backend before submission.
+[Bill guidance and concierge availability](ASSISTED_BILLS.md)
 
 ## Public URLs
 
