@@ -620,8 +620,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     let stopRenewal: ReturnType<typeof watchNativeTokenRefresh> | undefined;
     let signedOut = false;
     let sessionEvent: Session | null | undefined;
+    let pendingExit: Promise<void> | undefined;
     const onSession = (event: AuthChangeEvent, next: Session | null) => {
-      if (event === 'INITIAL_SESSION' && sessionEvent !== undefined) return;
+      // initialize() performs its own session read. The SDK's parallel initial
+      // notification can still carry the previous reader or a refresh error.
+      if (event === 'INITIAL_SESSION') return;
       // A refresh can finish saving just before sign-out wins the storage lock
       // and still deliver its notification after the local session is retired.
       if (next && boundary.wasRetired(next)) return;
@@ -792,10 +795,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (forgetting) return;
         if (next) void receiveRestoredSession(event === 'INITIAL_SESSION' ? 'SIGNED_IN' : event, next, expected).catch(() => {});
         else if (event === 'SIGNED_OUT') void reconcileRestoreStorage(expected);
-      } else if (event === 'SIGNED_OUT' && (bootstrapRetired || initialized)) {
+      } else if (event === 'SIGNED_OUT') {
         // A delayed SDK notification cannot sign out a newer credential.
         const { scope } = boundary.snapshot();
-        void readStoredSignIn().then((stored) => {
+        pendingExit = readStoredSignIn().then((stored) => {
           if (active && stored === null && scope === boundary.snapshot().scope) onSession(event, null);
         });
       } else onSession(event, next);
@@ -922,6 +925,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (Platform.OS !== 'web') stopRenewal = watchNativeTokenRefresh(client.auth, AppState);
       if (bootstrapRetired) return;
       const { data } = await client.auth.getSession();
+      // Finish a real exit that raced the read before installing its result.
+      if (pendingExit) await pendingExit;
       if (!active || bootstrapRetired) return;
       if (normalBootstrap && !data.session && !sessionEvent && !forgetting) {
         const saved = await readStoredSignIn();
@@ -998,7 +1003,17 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const readScope = boundary.snapshot().scope;
       const recovery = await restoreRecovery(client, next);
       if (!active || bootstrapRetired) return;
-      const current = sessionEvent === undefined ? data.session : sessionEvent;
+      let current = boundary.snapshot().session;
+      if (current && Platform.OS === 'web' && 'readSessionSnapshot' in sessionStorage) {
+        // A different tab can switch users while we await recovery storage,
+        // before either a storage event or SDK broadcast reaches this tab.
+        const snapshot = sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY);
+        if (!snapshot || !matchesStoredSession(snapshot.session, current)) {
+          onSession('SIGNED_OUT', null);
+          current = null;
+          if (snapshot?.session) reconcileBrowserSession();
+        }
+      }
       authTask.setUser(current?.user.id ?? null);
       if (!signedOut && recovery && next && boundary.snapshot().scope === readScope && current?.user.id === next.user.id) {
         if (recovery.destination) authTask.restore(recovery.destination, next.user.id, taskEpoch);
