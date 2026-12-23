@@ -89,6 +89,17 @@ purchases, accounts, email addresses and provider responses were fictional.
 | Check the savings rate | With $92.99 of spending, an unclassified $1.13 refund was the only income. The review explained why the rate came to −8,129.2%. Moving the refund to Groceries left $91.86 of spending and no income. Net cash flow remained −$91.86. The explanation now said positive net income was needed. |
 | Reach Profile without scrolling the whole sidebar | At 1280 × 720 the desktop sidebar kept Search, Appearance and Profile visible around the navigation links. The links can scroll independently. |
 
+### Switching, setup and finding a purchase
+
+| Task | Result with fictional data |
+|---|---|
+| Check the redesigned Profile | At 1,907 × 949 in dark mode the active name, email, **Switch account** and **Sign out** fit in one row. At 320 × 600 in light mode the buttons stacked below the email and both were visible without scrolling. Cancel returned keyboard focus to **Sign out**. |
+| Review an invitation under a different account | An invitation for Parker opened under Riley. Cancel kept the pasted link. Switching by password returned Parker to review. **Check invitation** showed an explicit **Join family** step. Closing kept Parker’s own household and Riley revoked the unused invitation. No email was sent. |
+| Begin with an overdraft | An opening balance of −$100 survived a change from Cash to Other asset and back. **Record activity** chose the new account. A $4.15 purchase opened the saved transaction and left net worth at −$100. |
+| Record a transfer | From one of two Willow Checking accounts, **Record activity** opened with Account 1 selected. The other choice was Account 2. The $1.25 summary displayed both, the date and the reminder that no money moved. **Done** returned focus to the original shortcut. The balance remained $2,476.59. |
+| Find a receipt | Both `11.32` and `-$11.32` with **Find exact amount** matched the $11.32 purchase. Reports showed $3.77 and $7.55 across the two categories. Cash flow stayed at −$91.86. |
+| Protect the next reader | A pending name edit survived cancelling exit. Switching accounts dropped that draft and the invitation. The previous household did not appear in the new profile. |
+
 ### Earlier hosted observations
 
 The production website served the August build. Read-only checks confirmed

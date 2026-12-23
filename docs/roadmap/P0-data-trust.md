@@ -201,10 +201,12 @@ controls first. Editing the display name in Profile accepts an empty value
 to remove the name. The form warns that some family views then show the
 email address.
 
-A local exit can clear stored access while offline. It cannot confirm
-remote revocation during an outage. Open tabs reconcile the changed
-credential, and pending reads cannot take the next user’s token. If the
-account check is unavailable, retry it or sign out on this device.
+Mintea clears stored access on this device before attempting remote
+revocation of that session. It cannot confirm remote revocation during an
+outage. Open tabs reconcile the changed credential, and pending reads
+cannot take the next user’s token. When account verification is unavailable,
+the access screen offers Retry, **Switch account**, **Sign out**, Help
+and Privacy. The sign-in challenge also links to authenticator guidance.
 
 If an older page can no longer load sign-in after a confirmed exit, Mintea
 can reload the sign-in page once. Recovery is limited to the expected route

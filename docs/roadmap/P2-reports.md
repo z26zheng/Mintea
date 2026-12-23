@@ -6,6 +6,12 @@ Reports use a common set of filters across cash flow, trends and the
 spending calendar. Save a personal view or publish a reviewed copy of
 its settings within a Family. Exports remain a separate decision.
 
+Reports distinguish accounts with the same name in filters, breakdowns
+and account-level cash flow. Shared views derive their labels from the
+published account set without bank connection or account number hints.
+A numbered label identifies an account within its visible set. Saved
+selections continue to use the underlying account IDs.
+
 ### Check money counted as income
 
 When a posted, visible credit has no category, it can increase reported

@@ -12,6 +12,7 @@ test('help finds common tasks, including privacy questions, using only published
     ['CANCEL sub', 'subscriptions'], ['how do I track NET WÓRTH', 'worth'], ['csv upload', 'import'],
     ['log out', 'session'], ['switch user', 'session'], ['sign out', 'session'],
     ['lost authenticator', 'authenticator'], ['lost phone', 'authenticator'], ['leave family', 'leave-family'],
+    ['find exact amount', 'find-amount'], ['record activity', 'manual'],
     ['wrong charge', 'wrong-charge'], ['duplicate charge', 'wrong-charge'], ['dispute', 'wrong-charge'],
     ['unrecognized charge', 'wrong-charge'], ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
   ]) assert.equal(guideResults('help', query)[0]?.id, result, query);
@@ -35,6 +36,8 @@ test('saved receipts can be scanned again without confusing a split with an uplo
 
 test('access and correction guides describe the limits of a local change', () => {
   const help = (id) => guideTopic('help', id).paragraphs.join(' ');
+  assert.match(help('manual'), /Add manual account.*Record activity.*manual balance is a separate reading/);
+  assert.match(help('find-amount'), /Find exact amount.*money out.*money in.*other filters stay in place/);
   assert.match(help('wrong-charge'), /contact the issuer.*cannot reverse a charge or open a dispute/);
   assert.match(help('authenticator'), /Keep that session open.*Two-factor sign-in.*password reset cannot replace/);
   assert.equal(guideTopic('help', 'authenticator').command, undefined);

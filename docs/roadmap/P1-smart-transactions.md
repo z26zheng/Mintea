@@ -13,6 +13,14 @@ locked in the open form. **Retry recording** reuses the same request ID,
 amount, date, account and receipt choice after checking the reader. A
 definitive rejection of the first request allows corrections.
 
+On the first account confirmation, **Record activity** opens the verified
+account. The same shortcut is available from eligible account details.
+A direct save shows the amount, date and account. Transfers show both
+accounts. **Done** returns to the previous screen. From Activity, the
+result offers a link to the saved entry without changing the current
+filters. Recording activity leaves manual balances unchanged. An entry
+added manually to a connected account may duplicate the next bank import.
+
 While a search changes, Activity clears the previous matches and pauses
 pagination. Returning from a purchase on the web restores focus to its row
 or the search field if that row is gone. **Clear filters** keeps the text
@@ -75,6 +83,11 @@ activity. Other removals use their existing review. It does not add
 recovery to past removals. [Eligibility and restore checks](../../supabase/migrations/20261222131000_undo_reviewed_manual_transaction_removal.sql)
 
 ### Search and review
+
+Typing an amount still searches for text until you choose **Find exact
+amount**. A leading minus selects money out and a plus selects money in.
+Without a sign, the existing direction stays in place. The amount becomes
+a filter, leaving the other filters intact.
 
 **Needs review** can find a purchase through the category or tag of an
 individual split. **Review original** opens the purchase that owns the review

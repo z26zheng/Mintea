@@ -14,8 +14,8 @@ const help: readonly GuideTopic[] = [
     id: 'manual', group: 'Getting started', title: 'Can I start without a bank connection?',
     aliases: 'free cash first setup manual add account plaid',
     paragraphs: [
-      'Yes. Choose Accounts → Add manually. Pick the account type, enter its name and balance, then check who can see it. A checking or savings account is a good place to start.',
-      'Use Add transaction to record a purchase. A manual balance is a separate reading. Update it in Accounts when your balance changes.',
+      'Yes. Choose Accounts → Add manual account. Pick the account type, enter its name and balance, then check who can see it. A checking or savings account is a good place to start.',
+      'Open the account and choose Record activity, or use Add transaction in Transactions. A manual balance is a separate reading. Update it in Accounts when your balance changes.',
     ], command: 'add-account',
   },
   {
@@ -67,6 +67,14 @@ const help: readonly GuideTopic[] = [
       'Your savings rate is net cash flow divided by positive net income. If net income is positive only because of uncategorized credits, choose Review inflows and savings rate to see the calculation and check those entries.',
       'Open a total to see its entries. Check the Budget exclusions and the reporting time zone under Settings → Profile if a purchase still looks out of place.',
     ], command: 'reports',
+  },
+  {
+    id: 'find-amount', group: 'Accounts and activity', title: 'How do I find a transaction by amount?',
+    aliases: 'find exact amount search value price spent money in out',
+    paragraphs: [
+      'Type the amount in the Transactions search box. Choose Find exact amount to apply it as a filter. Until you choose it, the search still looks for text.',
+      'Try -$11.32 for money out or +$11.32 for money in. The other filters stay in place. If an entry is missing, check the date, account and currency.',
+    ], command: 'transactions',
   },
   {
     id: 'wrong-charge', group: 'Accounts and activity', title: 'What if a charge is wrong or I don’t recognize it?',
