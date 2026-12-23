@@ -1592,6 +1592,91 @@ function browserResetAttempt(name) {
   };
 }
 
+test('a second tab opening at the first recovery credential write cannot read financial data', async () => {
+  const previous = knownSession('first');
+  const recovered = knownSession('first', 1, 'recovered-session');
+  const reset = browserResetAttempt('early-open');
+  const key = 'sb-project-auth-token';
+  let firstVisible;
+  const sharedItems = new class extends Map {
+    set(item, value) {
+      super.set(item, value);
+      if (item === key && value === JSON.stringify(recovered)) firstVisible ??= new Map(this);
+      return this;
+    }
+  }([['mintea.auth-signed-in-reset', reset.record], [key + '-code-verifier', reset.verifier]]);
+  const initiator = authProvider(reset.path, previous, recovered, { sharedItems });
+  initiator.render();
+  await tick();
+  assert.ok(firstVisible);
+  const reopened = authProvider('/dashboard', null, null, { sharedItems: firstVisible });
+  reopened.render();
+  await tick();
+  const gate = reopened.render();
+  assert.equal(gate.isRecoveringPassword, true);
+  assert.equal(gate.queryViewer, null);
+  await assert.rejects(gate.client.accessToken(), /session changed/);
+  assert.equal(initiator.render().isRecoveringPassword, true);
+});
+
+test('a recovery response must be bound to a durable marker before replacing a login', async () => {
+  for (const failure of ['marker write', 'missing session ID']) {
+    const previous = knownSession('first');
+    const recovered = knownSession('first', 1, failure === 'marker write' ? 'new-session' : null);
+    const reset = browserResetAttempt('blocked');
+    const sharedItems = new class extends Map {
+      set(item, value) {
+        if (item === 'mintea.auth-recovery' && failure === 'marker write') throw Error('Storage full');
+        return super.set(item, value);
+      }
+    }([['mintea.auth-signed-in-reset', reset.record]]);
+    const view = authProvider(reset.path, previous, recovered, { sharedItems });
+    view.render();
+    await tick();
+    assert.equal(view.storedCodeExchanges.length, 1);
+    assert.deepEqual(JSON.parse(sharedItems.get(view.key)), previous, failure);
+    assert.equal(view.render().isRecoveringPassword, false);
+  }
+});
+
+test('another reset cannot replace the recovery protecting an unfinished session', async () => {
+  const previous = knownSession('first');
+  const reset = browserResetAttempt('unfinished');
+  const guard = JSON.stringify({ userId: 'first', sessionId: 'first-session', expiresAt: Date.now() + 10000 });
+  const view = authProvider(reset.path, previous, knownSession('first', 2, 'later-session'), {
+    stored: [['mintea.auth-signed-in-reset', reset.record], ['mintea.auth-recovery', guard]],
+  });
+  view.render();
+  await tick();
+  assert.equal(view.items.get('mintea.auth-recovery'), guard);
+  assert.deepEqual(JSON.parse(view.items.get(view.key)), previous);
+  assert.equal(view.render().isRecoveringPassword, true);
+  assert.equal(view.render().queryViewer, null);
+});
+
+test('a delayed password recovery notification cannot overwrite another tab’s recovery', async () => {
+  const first = knownSession('first');
+  const replacement = knownSession('first', 2, 'other-session');
+  const guard = JSON.stringify({ userId: 'first', sessionId: 'other-session', expiresAt: Date.now() + 10000 });
+  let replace = false;
+  const view = authProvider('/reset-password', first, null, {
+    beforeStorageWrite() {
+      if (!replace) return;
+      replace = false;
+      view.store(replacement);
+      view.items.set('mintea.auth-recovery', guard);
+    },
+  });
+  view.render();
+  await tick();
+  replace = true;
+  view.receive('PASSWORD_RECOVERY', first);
+  await tick();
+  assert.equal(replace, false);
+  assert.equal(view.items.get('mintea.auth-recovery'), guard);
+  assert.deepEqual(JSON.parse(view.items.get(view.key)), replacement);
+});
+
 test('an older browser reset cannot reserve a newer verifier after validating its own record', async () => {
   const first = knownSession('first');
   const recovered = knownSession('first', 1, 'recovered-session');

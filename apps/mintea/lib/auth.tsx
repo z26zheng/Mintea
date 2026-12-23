@@ -322,12 +322,13 @@ async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof re
     ? { session: data.session, signedInResetRecord: raw } : false;
 }
 
+function recoveryRecord(userId: string, sessionId: string, invite: string | null, destination: AccountPath | null) {
+  return JSON.stringify({ userId, sessionId, expiresAt: Date.now() + RECOVERY_INVITE_TTL_MS, invite, destination });
+}
+
 let recoveryStorage = Promise.resolve();
-function writeRecovery(makeRecord: () => Promise<string | null | undefined>) {
-  recoveryStorage = recoveryStorage.then(async () => {
-    const record = await makeRecord();
-    if (record !== undefined) await writeFlowStorage(RECOVERY_KEY, record);
-  }).catch(() => {});
+function writeRecovery(save: () => Promise<void>) {
+  recoveryStorage = recoveryStorage.then(save).catch(() => {});
   return recoveryStorage;
 }
 
@@ -349,24 +350,19 @@ function rememberRecovery(client: MinteaClient, session: Session, invite: string
     if (!isCurrent()) return;
     const sessionId = await authSessionId(client, session);
     if (!sessionId || !isCurrent()) return;
-    if (!invite && !destination) {
-      const existing = readRecoveryRecord(await readFlowStorage(RECOVERY_KEY), session.user.id, sessionId, Date.now());
-      if (existing || !isCurrent()) return;
-    }
-    return JSON.stringify({ userId: session.user.id, sessionId, expiresAt: Date.now() + RECOVERY_INVITE_TTL_MS, invite, destination });
+    const raw = await sessionStorage.getItem(RECOVERY_KEY);
+    if (!invite && !destination && readRecoveryRecord(raw, session.user.id, sessionId, Date.now())) return;
+    // A delayed notification must not overwrite a newer tab’s recovery.
+    await sessionStorage.updateIfCurrent(authSessionKey, (stored) => isCurrent() && matchesStoredSession(stored, session),
+      [[RECOVERY_KEY, recoveryRecord(session.user.id, sessionId, invite, destination)]], [[RECOVERY_KEY, raw]]);
   });
 }
 
 function clearRecovery(client: MinteaClient, session: Session, isCurrent = () => true) {
   return writeRecovery(async () => {
     const id = await authSessionId(client, session);
-    if (sessionStorage.removeIfCurrent) {
-      await sessionStorage.removeIfCurrent(RECOVERY_KEY,
-        (raw) => isCurrent() && Boolean(readRecoveryRecord(raw, session.user.id, id, Date.now())), []);
-      return;
-    }
-    const raw = await readFlowStorage(RECOVERY_KEY);
-    if (isCurrent() && readRecoveryRecord(raw, session.user.id, id, Date.now())) return null;
+    await sessionStorage.removeIfCurrent(RECOVERY_KEY,
+      (raw) => isCurrent() && Boolean(readRecoveryRecord(raw, session.user.id, id, Date.now())), []);
   });
 }
 
@@ -474,8 +470,22 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const recovery = !result.error && 'redirectType' in result.data && result.data.redirectType === 'recovery';
     const accepted = next && (!requireRecovery || recovery) && (!expected || expected.user.id === next.user.id) ? next : null;
     if (!accepted) return null;
-    const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches,
-      [[authSessionKey, JSON.stringify(accepted)]], [[NATIVE_VERIFIER_KEY, null], ...resetExpectation],
+    const updates: AuthStorageEntry[] = [];
+    const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...resetExpectation];
+    if (recovery) {
+      const sessionId = localSessionId(accepted);
+      if (!sessionId) return null;
+      const previous = await sessionStorage.getItem(RECOVERY_KEY);
+      // A second callback must not replace the guard on a recovery already
+      // in progress. Otherwise a failed credential write could unlock it.
+      if (expected && readRecoveryRecord(previous, expected.user.id, localSessionId(expected), Date.now())) return null;
+      checks.push([RECOVERY_KEY, previous]);
+      // A tab can open (or a native process can restart) as soon as the
+      // credential is visible. Publish its session-bound guard first.
+      updates.push([RECOVERY_KEY, recoveryRecord(accepted.user.id, sessionId, null, null)]);
+    }
+    updates.push([authSessionKey, JSON.stringify(accepted)]);
+    const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, checks,
       () => receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted));
     return committed ? result : null;
   }, []);
