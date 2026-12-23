@@ -267,7 +267,7 @@ test('a paused setup offers the correct retry and preserves the opening balance 
   assert.equal(entry.writes[0].balanceCents, -5000);
 });
 
-test('changing the account type resets every direction while keeping amounts in their currencies', () => {
+test('changing between an asset and a debt resets directions while keeping amounts in their currencies', () => {
   const entry = accountEntry('web');
   entry.render()('Balance held (USD)').onChangeText('1032.17');
   entry.render()('Overdrawn balance').onChange('reverse');
@@ -282,6 +282,42 @@ test('changing the account type resets every direction while keeping amounts in 
   assert.ok(card(formatMoney(-103217, { currency: 'USD' })));
   card('Cash or bank').onPress();
   assert.equal(entry.render()('Balance held (USD)').value, '1032.17');
+});
+
+test('changing asset types preserves an overdraft in every drafted currency', () => {
+  const entry = accountEntry('web');
+  entry.render()('Account name').onChangeText('Overdrawn account');
+  entry.render()('Balance held (USD)').onChangeText('100');
+  entry.render()('Overdrawn balance').onChange('reverse');
+  entry.render()('ManualCurrencyPicker').onSelect('CAD');
+  entry.render()('Balance held (CAD)').onChangeText('50');
+  entry.render()('Overdrawn balance').onChange('reverse');
+  entry.render()('Other asset').onPress();
+  assert.equal(entry.render()('Overdrawn balance (CAD)').value, '50');
+  entry.render()('ManualCurrencyPicker').onSelect('USD');
+  const form = entry.render();
+  assert.equal(form('Overdrawn balance (USD)').value, '100');
+  assert.ok(form(formatMoney(-10000, { currency: 'USD' })));
+  form('Add account').onPress();
+  assert.equal(entry.writes[0].type, 'other');
+  assert.equal(entry.writes[0].isAsset, true);
+  assert.equal(entry.writes[0].balanceCents, -10000);
+});
+
+test('changing liability types preserves an account credit', () => {
+  const entry = accountEntry('web');
+  entry.render()('Account name').onChangeText('Overpaid account');
+  entry.render()('Credit card').onPress();
+  entry.render()('Amount owed (USD)').onChangeText('100');
+  entry.render()('Credit balance').onChange('reverse');
+  entry.render()('Other debt').onPress();
+  const form = entry.render();
+  assert.equal(form('Credit balance (USD)').value, '100');
+  assert.ok(form(formatMoney(10000, { currency: 'USD' })));
+  form('Add account').onPress();
+  assert.equal(entry.writes[0].type, 'other');
+  assert.equal(entry.writes[0].isAsset, false);
+  assert.equal(entry.writes[0].balanceCents, -10000);
 });
 
 test('a direction-only draft stays dirty across currencies without becoming a blank balance of zero', () => {

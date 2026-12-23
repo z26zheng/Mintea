@@ -152,7 +152,8 @@ function NewAccount() {
   function changeKind(option: typeof kind) {
     if (option.key === kind.key || attempt.current || completed) return;
     setKind(option);
-    // Keep the amounts, but don't carry an overdraft or credit choice to a different account type.
+    if (option.isAsset === kind.isAsset) return;
+    // An overdraft and a credit describe different balances when switching between assets and debts.
     setBalanceDrafts((drafts) => Object.fromEntries(Object.entries(drafts).map(([code, draft]) =>
       [code, draft && { ...draft, direction: 'usual' as const }])));
   }
