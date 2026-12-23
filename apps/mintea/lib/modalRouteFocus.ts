@@ -9,7 +9,7 @@ export function modalRouteName(pathname: string) {
 }
 
 type Origin = { root: string; leaf: string; location: string };
-type Destination = { name: string; id?: string };
+type Destination = { name: string; id?: string; accountId?: string };
 type Target<T> = { origin: Origin; destination: Destination; focus: T };
 
 function activeRoute(state: Navigation) {
@@ -67,6 +67,18 @@ export function createModalRouteFocus<T>(now = Date.now) {
       returning = null;
       opening = { origin: child.origin, focus: child.focus, destination, replacing: top.key, expiresAt: now() + 1_000 };
     },
+    originFor(navigation: Navigation, leaf: string) {
+      const state = appStack(navigation);
+      const top = state && activeRoute(state);
+      if (top?.key && activeLeaf(top) === leaf) return children.get(top.key)?.origin;
+    },
+    reset(keep?: Origin) {
+      if (opening?.origin !== keep) opening = null;
+      if (returning?.origin !== keep) returning = null;
+      for (const [key, target] of children) {
+        if (target.origin !== keep) children.delete(key);
+      }
+    },
     observe(navigation: Navigation) {
       const state = appStack(navigation);
       if (!state) return;
@@ -78,7 +90,9 @@ export function createModalRouteFocus<T>(now = Date.now) {
       if (opening && (opening.replacing ? top.key !== opening.replacing : !atOrigin(state, opening.origin))) {
         const previous = state.routes[(state.index ?? state.routes.length - 1) - 1];
         const id = top.params && 'id' in top.params ? top.params.id : undefined;
-        if (top.name === opening.destination.name && opening.destination.id === id && previous?.key === opening.origin.root) {
+        const accountId = top.params && 'accountId' in top.params ? top.params.accountId : undefined;
+        if (top.name === opening.destination.name && opening.destination.id === id && previous?.key === opening.origin.root &&
+            (!opening.destination.accountId || opening.destination.accountId === accountId)) {
           children.set(top.key, opening);
         }
         opening = null;
