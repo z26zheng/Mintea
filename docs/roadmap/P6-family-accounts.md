@@ -2,12 +2,21 @@
 
 # P6 — Family accounts and household collaboration
 
-In the development branch, **Shared money** opens the current Family balances
-and the posted activity behind them. **People & access** manages account
-sharing, people and invitations. A reader can accept an invitation when
-joining from an eligible signup household. Verified non-owners can leave
-when they have no dependent records. Moving financial history between
-households remains planned.
+**Shared money** opens the current Family balances and the posted activity
+behind them. Choose **Account sharing** to control visibility, **People** to
+check membership or **Invitations** to manage outstanding links. Members can
+see each other’s sign-in email, role and any display name.
+
+**Join a family** lets someone review a received invitation. New web links
+use a URL fragment so the invitation token stays out of HTTP requests to the
+website. Older links still open. If the email shown is wrong, use **Switch
+account** and confirm. A pasted invitation stays in memory through password
+sign-in and two-factor verification. On the web, Google or an email link may
+require pasting it again. **Check invitation** previews a change. Joining
+requires a separate confirmation.
+
+Verified non-owners can leave when they have no dependent records. Moving
+financial history between households remains planned.
 
 The development branch rechecks eligibility on acceptance. A populated source
 household stays intact when a join is blocked. Eligible users carry personal
@@ -143,11 +152,11 @@ database and inherited from the account; it is not a client-side filter.
 | Situation | Family-account behavior |
 |---|---|
 | A current solo user | Their existing household is their family of one. |
-| A user sets up Family Sharing | **People & access** offers a review for all Private accounts or individually selected changes. The existing account settings keep their current visibility until the user confirms. |
+| A user sets up Family Sharing | **Account sharing** offers a review for all Private accounts or individually selected changes. The existing account settings keep their current visibility until the user confirms. |
 | An invited new or empty user | They join the target family and can review each account's visibility after adding it. Their automatically created empty household is removed. |
 | An invited user with existing accounts or bank connections | The join is blocked and the original household stays intact. Reviewed migration with per-account visibility is planned. |
 | The same real account exists twice | Use the existing duplicate review for eligible accounts. Detecting and resolving duplicates during a populated-household join is planned. |
-| A member wants to separate | **People & access → Account sharing → Separation review** explains which records need attention and offers eligible verified non-owners a two-step exit that keeps their Mintea sign-in. |
+| A member wants to separate | **People → Separation review** explains which records need attention and offers eligible verified non-owners a two-step exit that keeps their Mintea sign-in. |
 
 ## P6.1 — Family sharing and account privacy
 
@@ -172,9 +181,9 @@ database and inherited from the account; it is not a client-side filter.
   posted money in and out, and exact transaction drilldowns from Family-visible
   accounts in the current household. Choose this month or last month in the
   household’s reporting time zone. Each currency is shown separately.
-- **Implemented** — **People & access** distinguishes the signed-in member and
-  their role, lists members and active invitations, and lets account owners
-  select one or many of their accounts for a confirmed visibility change.
+- **Implemented** — **People** identifies the signed-in member and their role.
+  Active invitations have their own section. Account owners can select one
+  or several accounts for a confirmed visibility change under **Account sharing**.
 - **Implemented** — first-time Family setup explains account access before inviting
   someone. Owners can review every Private account at once or choose individual
   changes. The preview shows the institution when available, account type, last
@@ -301,7 +310,7 @@ the join is the only safe answer; there is no partial migration worth offering.
 
 ## P6.3 — Quit a family safely
 
-**Separation review** is under **People & access → Account sharing**.
+**Separation review** is under **People**, with a shortcut in **Account sharing**.
 It lists the current reader’s records and Family dependencies and links to
 the relevant controls. It returns no account names, balances, other readers’
 private records, or provider details. Opening it makes no changes.
@@ -401,7 +410,7 @@ member's new household.
   or ending Family visibility clears the assignment. Sharing again starts
   unassigned. The editor checks the current roster, transaction, account
   and assignment before saving. Deploy `20261221011000` before the client.
-- **Implemented locally** — **People & access → Sharing history** shows owners
+- **Implemented locally** — **Account sharing → Sharing history** shows owners
   when they changed visibility for an account they still own in their current
   household. Each entry shows the eligible audience at the time and current
   visibility. Recording starts with migration `20261221014100`. The history

@@ -35,7 +35,7 @@ const blockerMessages: Record<FamilyJoinBlocker, string> = {
   family_goals: 'You have an open shared goal. If you want to end sharing, open Plan → Savings → Family goals and choose Stop sharing.',
   bill_plans: 'Your current family has saved bill plans.',
   retained_records: 'Your current family has other records that stay with this family.',
-  open_invitations: 'Your current family has outstanding invitations. You can review them in Family → People & access.',
+  open_invitations: 'Your current family has outstanding invitations. You can review them in Family → Invitations.',
   renamed_household: 'Your current family has a custom name. Only the original signup household can be replaced.',
   custom_categories: 'Your current family’s categories differ from the signup defaults.',
   already_member: 'You already belong to the inviting family.',

@@ -163,7 +163,7 @@ const help: readonly GuideTopic[] = [
     id: 'invitation', group: 'Sign-in and access', title: 'Why can’t I join a Family?',
     aliases: 'invite partner household member invitation shared link merge',
     paragraphs: [
-      'Open the newest invitation. If you see a different email, choose Switch account and confirm. Sign in with the address that received the invitation. If asked, paste the link again after signing in.',
+      'Open the newest invitation or choose Family → Join a family and paste the link. If you see a different email, choose Switch account and confirm. Sign in with the address that received the invitation. If asked, paste the link again after signing in.',
       'Choose Check invitation to see the Family name, your role and anything that would prevent you from joining. Switching accounts never joins a Family automatically. If you join, other members can see your sign-in email and any display name.',
       'An existing household with bank connections or account history cannot move automatically. Keep your records. Removing an account can still leave history that blocks a move.',
     ], command: 'family',
@@ -173,7 +173,7 @@ const help: readonly GuideTopic[] = [
     aliases: 'partner move separate household separation exit stop sharing split divorce',
     paragraphs: [
       'If you only want to switch users on this device, use Switch account in Profile. Signing out keeps your Family membership.',
-      'To review leaving a Family with other members, choose Family → People & access → Account sharing → Separation review. Review any records or ownership that need attention. You can change which accounts you share without leaving.',
+      'To review leaving a Family with other members, choose Family → People → Separation review. Review any records or ownership that need attention. You can change which accounts you share without leaving.',
       'When eligible, choose Review leaving Family. You keep your sign-in and start a personal workspace. The Family keeps its shared records and you lose access to them. People may still have copies they saved. Stay in Family cancels the change.',
     ], command: 'family',
   },
@@ -184,9 +184,9 @@ const privacy: readonly GuideTopic[] = [
     id: 'family', group: 'What others can see', title: 'Who can see my balances and purchases?',
     aliases: 'privacy visibility private partner spouse shared family members hide',
     paragraphs: [
-      'Family → People & access → People shows your sign-in email, your role and any display name to other members. Setting or removing a display name does not hide your email.',
+      'Family → People shows your sign-in email, your role and any display name to other members. Setting or removing a display name does not hide your email.',
       'Private accounts and their transactions are visible only to their owner in the household. Members with Family access can see the shared account’s balance and its past and future transactions. People who join later can see them too.',
-      'New manual accounts and properties start private. Sharing a property includes its address, value and history. Open Family → People & access to review your choices. Hiding an account from a list does not change who can see it.',
+      'New manual accounts and properties start private. Sharing a property includes its address, value and history. Open Family → Account sharing to review your choices. Hiding an account from a list does not change who can see it.',
     ], command: 'family',
   },
   {
