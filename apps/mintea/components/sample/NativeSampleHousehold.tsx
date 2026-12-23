@@ -155,7 +155,9 @@ function Task({ label, description, icon, onPress, expanded, value, stackValue }
   );
 }
 
-export function NativeSampleHousehold({ configured, signedIn }: { configured: boolean; signedIn: boolean }) {
+export function NativeSampleHousehold({ configured, signedIn, authPending = false }: {
+  configured: boolean; signedIn: boolean; authPending?: boolean;
+}) {
   const router = useRouter();
   const { params: routeParams } = useRoute();
   const { section, entry, limit, monthly, basket, paid: linkedPaid, from } = useLocalSearchParams<
@@ -326,8 +328,9 @@ export function NativeSampleHousehold({ configured, signedIn }: { configured: bo
 
   const backLabel = page !== 'overview' ? `Back to ${pages[previous]}` : startedAtAuth === 'sign-up' ? 'Back to account setup'
     : startedAtAuth === 'sign-in' ? 'Back to sign in' : 'Exit sample';
-  const showMainAction = configured && !selectedPlan && (signedIn || page !== 'overview' || startedAtAuth !== 'sign-up');
-  const showSignIn = configured && !signedIn && page === 'overview' && startedAtAuth !== 'sign-in';
+  const showAccountActions = configured && !authPending;
+  const showMainAction = showAccountActions && !selectedPlan && (signedIn || page !== 'overview' || startedAtAuth !== 'sign-up');
+  const showSignIn = showAccountActions && !signedIn && page === 'overview' && startedAtAuth !== 'sign-in';
   const feedback = (
     <Text accessibilityLiveRegion="polite" className={notice
       ? 'rounded-xl bg-mint-50 p-3 text-sm font-medium leading-5 text-mint-900 dark:bg-mint-950 dark:text-mint-100'

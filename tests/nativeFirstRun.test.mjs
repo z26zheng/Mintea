@@ -214,12 +214,14 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     module['../components/SetupScreen'] = { SetupScreen: empty };
     module['../components/landing/LandingPage'] = { LandingPage: () => 'Welcome to Mintea' };
   }
-  if (path === 'components/landing/LandingPage.tsx' || path === 'components/sample/NativeSampleHousehold.tsx') {
+  const sampleRoute = path === 'app/preview.native.tsx';
+  const sampleComponent = 'components/sample/NativeSampleHousehold.tsx';
+  if (path === 'components/landing/LandingPage.tsx' || path === sampleComponent || sampleRoute) {
     const card = load('components/sample/SampleBalanceCard.tsx', { ...module, '../landing/sampleGraph': graph });
     module['../sample/SampleBalanceCard'] = card;
     module['./SampleBalanceCard'] = card;
   }
-  if (path === 'components/sample/NativeSampleHousehold.tsx') {
+  if (path === sampleComponent || sampleRoute) {
     module['../../lib/sampleBudget'] = load('lib/sampleBudget.ts');
     module['../../lib/samplePreviewNavigation'] = load('lib/samplePreviewNavigation.ts', { './sample': sample });
     const billCalendar = load('components/BillCalendar.tsx', {
@@ -228,6 +230,12 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     module['./SampleBillCalendar'] = load('components/sample/SampleBillCalendar.tsx', {
       ...module, '../BillCalendar': billCalendar,
     });
+    if (sampleRoute) {
+      module['../components/sample/NativeSampleHousehold'] = load(sampleComponent);
+      module['../components/ui'] = { Loading: () => 'Opening sample household' };
+      module['../lib/auth'] = module['../../lib/auth'];
+      module['../lib/supabase'] = { isSupabaseConfigured: configured };
+    }
   }
   const exports = load(path);
   return {
@@ -473,6 +481,28 @@ test('conversion stays visible in sample panels, leaves drafts alone, and sends 
   cold.render();
   cold.actions.get('Open app').onPress();
   assert.deepEqual(cold.calls, [['replace', '/']]);
+});
+
+test('native demos can be used and exited while a saved sign-in is restoring', () => {
+  for (const platform of ['ios', 'android']) {
+    const auth = { isLoading: true };
+    const demo = view('app/preview.native.tsx', { platform, auth });
+    assert.match(demo.render(), /Exit sample.*Sample household/);
+    assert.equal(demo.actions.has('Sign in'), false);
+    assert.equal(demo.actions.has('Start free'), false);
+    assert.equal(demo.actions.has('Open app'), false);
+    demo.actions.get('Exit sample').onPress();
+    assert.deepEqual(demo.calls, [['replace', '/']]);
+
+    auth.isLoading = false;
+    auth.signInRestore = { canForget: true };
+    assert.doesNotMatch(demo.render(), /Sign in|Start free|Open app/);
+    auth.signInRestore = null;
+    assert.match(demo.render(), /Sign in.*Start free/);
+    auth.isRecoveringPassword = true;
+    demo.render();
+    assert.deepEqual(demo.calls.at(-1), ['redirect', '/(auth)/reset-password']);
+  }
 });
 
 test('invitation, failed-auth and web forms retain their existing navigation', () => {

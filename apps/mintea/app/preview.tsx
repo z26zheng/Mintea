@@ -21,13 +21,13 @@ import {
 } from '../lib/sample';
 import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../lib/sampleBudget';
 import { previewPages, previewPanel, previewSession, previewStack, type PreviewPage } from '../lib/samplePreviewNavigation';
-import { MinteaLockup, MinteaMark } from '../components/BrandMark';
+import { MinteaLockup } from '../components/BrandMark';
 import { ActivityGlyph } from '../components/ActivityGlyph';
 import { Activity, ComingUp } from '../components/overview/Activity';
 import { BudgetSnapshot, CashSnapshot } from '../components/overview/MonthlyCards';
 import { TrendPanel } from '../components/overview/TrendPanel';
 import { SampleBillCalendar } from '../components/sample/SampleBillCalendar';
-import { Button, Card, Field, IconBadge, IconButton, Loading, Money } from '../components/ui';
+import { Button, Card, Field, IconBadge, IconButton, Money } from '../components/ui';
 import '../sample-preview.css';
 
 const noSubscription = () => () => {};
@@ -80,17 +80,16 @@ function Progress({ ratio }: { ratio: number }) {
 
 /** Auth is used only to choose the exit destination and honor recovery links. */
 function SessionPreview() {
-  const { session, isRecoveringPassword, isLoading } = useAuth();
+  const { session, isRecoveringPassword, isLoading, signInRestore } = useAuth();
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
-  if (isLoading) return <Loading />;
-  return <Preview signedIn={!!session} />;
+  return <Preview signedIn={Boolean(session)} authPending={isLoading || Boolean(signInRestore)} />;
 }
 
 export default function PreviewRoute() {
   return isSupabaseConfigured ? <SessionPreview /> : <Preview signedIn={false} />;
 }
 
-function Preview({ signedIn }: { signedIn: boolean }) {
+function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPending?: boolean }) {
   const router = useRouter();
   const navigation = useNavigation();
   const route = useRoute();
@@ -260,6 +259,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
     session?.reset();
     router.dismissTo('/');
   };
+  // The child handler lets Expo compose this with its normal in-app navigation.
   const discardOnExitLink: NonNullable<LinkProps['onPress']> = (event) => {
     if (event.defaultPrevented || !('button' in event) || event.button !== 0 ||
         event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -267,14 +267,16 @@ function Preview({ signedIn }: { signedIn: boolean }) {
     if (!target || target === '_self') session?.reset();
   };
   const accountDestination = signedIn ? '/(tabs)/dashboard' : { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } } as const;
-  const showAccountSetup = isSupabaseConfigured && !signedIn;
+  const showAccountActions = isSupabaseConfigured && !authPending;
+  const showAccountSetup = showAccountActions && !signedIn;
   const categorize = (category: string) => {
     const updated = { ...assignments, [row.id]: category };
     updateSample((current) => ({ ...current, assignments: { ...current.assignments, [row.id]: category } }));
     returnTo(previous, sampleCategoryNotice(row.name, category, sampleSpending(sampleRows(updated), limits)));
   };
   const primaryExit = (
-    <Pressable accessibilityRole={isSupabaseConfigured ? 'link' : 'button'} onPress={isSupabaseConfigured ? undefined : exitDemo}
+    <Pressable accessibilityRole={isSupabaseConfigured ? 'link' : 'button'}
+      onPress={isSupabaseConfigured ? discardOnExitLink : exitDemo}
       aria-describedby={showAccountSetup ? sampleNotice : undefined}
       className={`min-h-11 justify-center rounded-full bg-ink-900 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 hover:bg-ink-700 dark:bg-mint-300 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 dark:hover:bg-mint-200`}>
       <Text className="text-sm font-semibold text-white dark:text-ink-950">
@@ -306,11 +308,11 @@ function Preview({ signedIn }: { signedIn: boolean }) {
       <View className="border-b border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900">
         <View className="w-full max-w-[1232px] flex-row flex-wrap items-center justify-between gap-2 self-center px-4 py-3 sm:px-8">
           {isSupabaseConfigured ? (
-            <Link href="/" replace asChild onPress={discardOnExitLink}>
-              <Pressable accessibilityRole="link" accessibilityLabel="Mintea home"
-                className={`min-h-11 min-w-11 flex-row items-center gap-2 rounded-xl px-1 ${focus}`}>
-                {isWeb ? <MinteaMark size={34} /> : <Ionicons name="arrow-back" size={21} color={colors.text} accessible={false} />}
-                {!isWeb || width >= 540 ? <Text className="text-xl font-bold tracking-tight text-ink-900 dark:text-ink-50">Mintea</Text> : null}
+            <Link href="/" replace asChild>
+              <Pressable accessibilityRole="link" onPress={discardOnExitLink}
+                className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-xl px-2 ${focus}`}>
+                <Ionicons name="arrow-back" size={18} color={colors.text} accessible={false} aria-hidden />
+                <Text className="shrink text-sm font-semibold text-ink-900 dark:text-ink-50">Exit demo</Text>
               </Pressable>
             </Link>
           ) : <MinteaLockup compact />}
@@ -320,17 +322,17 @@ function Preview({ signedIn }: { signedIn: boolean }) {
               <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Reset</Text>
             </Pressable>
             {showAccountSetup ? (
-              <Link href="/(auth)/sign-in" asChild onPress={discardOnExitLink}>
-                <Pressable accessibilityRole="link" className={`min-h-11 justify-center rounded-xl px-2 ${focus}`}>
+              <Link href="/(auth)/sign-in" asChild>
+                <Pressable accessibilityRole="link" onPress={discardOnExitLink} className={`min-h-11 justify-center rounded-xl px-2 ${focus}`}>
                   <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Sign in</Text>
                 </Pressable>
               </Link>
             ) : null}
-            {isSupabaseConfigured ? (
-              <Link href={accountDestination} push={!signedIn} replace={signedIn} asChild onPress={discardOnExitLink}>
+            {showAccountActions ? (
+              <Link href={accountDestination} push={!signedIn} replace={signedIn} asChild>
                 {primaryExit}
               </Link>
-            ) : primaryExit}
+            ) : isSupabaseConfigured ? null : primaryExit}
           </View>
         </View>
       </View>

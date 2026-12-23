@@ -1592,7 +1592,7 @@ test('landing what-if results expose the same cents and goal dates that the samp
 
 let previewKey = 0;
 
-function webPreview(section, width = 320, { configured = true, signedIn = false, fontScale = 1, limit } = {}) {
+function webPreview(section, width = 320, { configured = true, signedIn = false, auth = {}, fontScale = 1, limit } = {}) {
   const params = section ? { section, ...(limit ? { limit } : {}) } : {};
   const entries = [{ name: 'preview', key: `preview-${++previewKey}`, params, slots: [], controls: new Map() }];
   const actions = new Map();
@@ -1715,7 +1715,9 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
     'expo-router': {
       Link: ({ href, children, onPress }) => {
         const path = typeof href === 'string' ? href : `${href.pathname}?${new URLSearchParams(href.params)}`;
-        links.set(path, onPress);
+        // A Link-level onPress overrides the handler injected into RN Web Pressable.
+        assert.equal(onPress, undefined);
+        links.set(path, children.props.onPress);
         return createElement('a', { href: path }, children);
       },
       useFocusEffect: (effect) => onFocus.push(effect),
@@ -1723,7 +1725,7 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
       useNavigation: () => ({ getState: () => ({ routes: entries.slice(0, index + 1) }), setParams }),
     },
     '@mintea/core': core,
-    '../lib/auth': { useAuth: () => ({ session: signedIn ? {} : null }) }, '../lib/breakpoints': { useBreakpoint: native.useWindowDimensions },
+    '../lib/auth': { useAuth: () => ({ session: signedIn ? {} : null, ...auth }) }, '../lib/breakpoints': { useBreakpoint: native.useWindowDimensions },
     '../lib/supabase': { isSupabaseConfigured: configured }, '../lib/sample': sample, '../lib/useInlineFocus': inline,
     '../lib/sampleBudget': sampleBudget,
     '../lib/formKeyboard': formKeyboard,
@@ -1737,7 +1739,7 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
       CashSnapshot: (props) => { summaries.set('report', props); return null; },
     },
     '../components/sample/SampleBillCalendar': sampleBillCalendar,
-    '../components/ui': ui,
+    '../components/ui': { ...ui, Loading: () => 'Opening Mintea' },
   }, { document, HTMLElement: Control, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
   return {
     actions, fields, focused, summaries, control,
@@ -2039,6 +2041,36 @@ test('abandoning an editor and leaving the demo clears its draft even when the b
   screen.press('Edit Groceries limit');
   screen.render();
   assert.equal(screen.fields.get('Groceries limit (USD)').value, '550.00');
+});
+
+test('configured web demos visibly offer Exit demo to return home on small and wide screens', () => {
+  for (const width of [320, 1080]) {
+    for (const signedIn of [false, true]) {
+      const screen = webPreview('bills', width, { signedIn });
+      assert.match(screen.render(), /<a href="\/">Exit demo<\/a>/);
+      assert.equal(screen.actions.get('Exit demo').accessibilityRole, 'link');
+    }
+  }
+});
+
+test('the web demo stays interactive and offers Exit while a saved sign-in is restoring', () => {
+  const auth = { isLoading: true };
+  const screen = webPreview('goal', 320, { auth });
+  assert.match(screen.render(), /<a href="\/">Exit demo<\/a>.*Savings goal/);
+  assert.equal(screen.actions.has('Sign in'), false);
+  assert.equal(screen.actions.has('Create account'), false);
+  assert.equal(screen.actions.has('Open app'), false);
+  screen.press('$800');
+  assert.match(screen.render(), /2 months/);
+
+  auth.isLoading = false;
+  auth.signInRestore = { canForget: true };
+  assert.doesNotMatch(screen.render(), /Create account|Open app/);
+  auth.signInRestore = null;
+  auth.session = {};
+  assert.match(screen.render(), /Open app.*2 months/);
+  screen.pressLink('/');
+  assert.match(screen.render(), /4 months/);
 });
 
 test('configured exit links discard the demo only when followed in the same tab', () => {
