@@ -1,6 +1,6 @@
 import { isValidIsoDate } from '../domain/dates';
 import { reportCurrencyCode } from '../domain/reports';
-import { sameTransactionEditorSnapshot, type TransactionEditorContext, type TransactionEditorSnapshot } from '../domain/transactionEditor';
+import { sameTransactionTags, type TransactionEditorContext, type TransactionEditorSnapshot } from '../domain/transactionEditor';
 import type { TransactionRow } from '../types/database';
 import { unwrap, type MinteaClient } from './client';
 
@@ -74,10 +74,12 @@ function validTransaction(value: unknown): value is TransactionRow {
 }
 
 function validContext(value: unknown): value is TransactionEditorContext {
-  return record(value) && Array.isArray(value.tag_ids) && value.tag_ids.every(uuid)
-    && new Set(value.tag_ids).size === value.tag_ids.length && nullable(value.rule_id, uuid)
-    && nullable(value.rule_updated_at, timestamp) && nullable(value.counterpart_updated_at, timestamp)
-    && typeof value.rule_enabled === 'boolean' && typeof value.manually_recorded_pair === 'boolean';
+  if (!record(value) || !Array.isArray(value.tag_ids) || !value.tag_ids.every(uuid)
+    || new Set(value.tag_ids).size !== value.tag_ids.length || !nullable(value.counterpart_updated_at, timestamp)
+    || typeof value.manually_recorded_pair !== 'boolean') return false;
+  return value.rule_id === null
+    ? value.rule_updated_at === null && value.rule_enabled === false
+    : uuid(value.rule_id) && timestamp(value.rule_updated_at) && typeof value.rule_enabled === 'boolean';
 }
 
 function validSnapshot(value: unknown): value is TransactionEditorSnapshot {
@@ -170,7 +172,11 @@ export async function restorePlaidField(client: MinteaClient, preview: PlaidRest
   };
   const actual: Record<string, unknown> = saved.transaction;
   const matches = Object.entries(reviewedResult).every(([key, value]) => sameValue(value, actual[key]));
-  if (advanced === null || expected === null || advanced <= expected || !matches ||
-      !sameTransactionEditorSnapshot({ transaction: reviewedResult, context: baseline.context }, saved)) throw new Error(uncertainRestore);
+  // Automation can change independently of a transaction's revision. The
+  // restored value, tags and transfer context still belong to the reviewed row.
+  const contextMatches = sameTransactionTags(baseline.context.tag_ids, saved.context.tag_ids)
+    && baseline.context.counterpart_updated_at === saved.context.counterpart_updated_at
+    && baseline.context.manually_recorded_pair === saved.context.manually_recorded_pair;
+  if (advanced === null || expected === null || advanced <= expected || !matches || !contextMatches) throw new Error(uncertainRestore);
   return saved;
 }
