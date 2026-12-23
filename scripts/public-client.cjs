@@ -17,6 +17,8 @@ function checkStoreSupportContact(env) {
 }
 
 function checkIosStoreSignIn(env, settings) {
+  // Store config can be evaluated before EAS supplies a platform, and local
+  // exports can omit it. The iOS provider switch belongs to non-store builds.
   if (env.EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN === 'true' || settings?.iosGoogleAndApple === true) {
     throw new Error('Keep iOS store provider sign-in off until Apple token revocation is available on account deletion. Set EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN to false.');
   }
