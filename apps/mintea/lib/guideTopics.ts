@@ -156,7 +156,9 @@ const help: readonly GuideTopic[] = [
     aliases: 'login forgot password reset locked out confirmation email recovery link verify 2fa mfa two factor code',
     paragraphs: [
       'Choose Forgot your password? on the sign-in screen. To change your password while signed in, open Settings → Access → Password and sign-in and choose Email me a reset link. Stay signed in and open the newest link in the browser or app that requested it. Check spam if the email is missing.',
-      'If you used Google or Apple to sign up, use the same provider and account. Google is available on the web. Provider options in the app depend on your version. If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
+      'If your confirmation email never arrived, choose Resend confirmation on the sign-in screen. Open the newest email on the device that sent the request.',
+      'For Google or Apple, use the same provider and account when available. If the app offers only email sign-in, choose Used Google on the web? and enter the email you used with Google. Open the reset link on that phone to set a separate Mintea password. Your Google password stays the same.',
+      'If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
     ],
   },
   {

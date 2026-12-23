@@ -353,7 +353,9 @@ function AccountHistory({ account, accountList, viewerId, startAdd, accountError
               }}>
               <Card className="gap-3 p-4">
                 <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Record a past balance</Text>
-                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">Use dates before today. Open the account editor to update today’s balance or confirm a cash balance.</Text>
+                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+                  Use dates before today. Open the account editor to update today’s balance or confirm a cash or card balance.
+                </Text>
                 {!today ? profile.isPaused ? <ErrorNotice message="Reconnect to check the household calendar." onRetry={() => void profile.refetch()} />
                   : profile.isError || (profile.isFetchedAfterMount && !profile.isFetching)
                     ? <ErrorNotice message="Could not verify the household calendar." onRetry={() => void profile.refetch()} />

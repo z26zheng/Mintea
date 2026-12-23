@@ -411,6 +411,7 @@ export async function saveBillOccurrence(
     p_moved_date: occurrence.moved_date,
     p_ignored_payment_ids: occurrence.ignored_payment_ids,
   });
+  if (error?.code === '40001') throw new Error('This bill or payment changed. Review the latest schedule.');
   if (error) throw new Error('Could not update the due date. Refresh and try again.');
   if (!data) throw new Error('This bill or due date changed. Review the latest schedule.');
 }

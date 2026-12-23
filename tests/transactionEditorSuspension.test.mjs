@@ -23,7 +23,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const layoutSlots = new Set();
   const dispatched = [];
   const opened = [];
+  const replaced = [];
   const removals = [];
+  const transferRemovals = [];
   const undos = [];
   const moves = [];
   const restores = [];
@@ -104,7 +106,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() {} }, Text: 'Text', View: 'View', ScrollView: 'ScrollView',
       BackHandler: { addEventListener: () => ({ remove() {} }) } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
-    'expo-router': { useRouter: () => ({}), useNavigation: () => navigation, usePathname: () => '/transaction/transaction',
+    'expo-router': { useRouter: () => ({ replace: (href) => replaced.push(href) }), useNavigation: () => navigation, usePathname: () => '/transaction/transaction',
       useIsFocused: () => focused, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
     'expo-crypto': { randomUUID: () => 'fixed-removal-id' },
     'expo-router/react-navigation': { usePreventRemove: (guarded, callback) => useEffect(() => {
@@ -116,6 +118,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       useQuery: (options) => { const { queryKey } = options;
         return queryKey[0] === 'bank-restore-preview' ? bankRead(options) : queryKey[1] === 'editor' ? editorResult()
         : queryKey[1] === 'detail' ? { isSuccess: true, data: pair.transaction, ...pair.status }
+        : queryKey[0] === 'transfer-removal-preview' ? { isSuccess: true, data: pair.removalPreview, ...pair.removalRead }
         : ({ isSuccess: true, ...(queryKey[0] === 'category-tree' ? treeStatus : {}),
           ...(queryKey[0] === 'transaction-removal-preview' ? previewStatus : {}),
           ...(['accounts', 'transaction-move-preview'].includes(queryKey[0]) ? {
@@ -185,6 +188,11 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         return latest;
       },
       applyReviewedTransactionAction: async (_client, id) => { removals.push({ id }); unavailable = true; },
+      removeReviewedManualTransfer: async (_client, id, request) => {
+        transferRemovals.push({ id, ...request });
+        unavailable = true;
+        if (pair.lostRemoval && transferRemovals.length === 1) throw new Error('Connection lost');
+      },
       removeManualTransactionWithUndo: async (_client, request) => {
         removals.push(request);
         unavailable = true;
@@ -241,7 +249,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   return {
     dispatched,
     opened,
+    replaced,
     removals,
+    transferRemovals,
     undos,
     moves,
     restores,
@@ -985,6 +995,93 @@ function confirmRemoval(screen) {
   reviewRemoval(screen)('Button', (props) => props.label === 'Remove transaction' && 'loading' in props).onPress();
   return screen.finishAction();
 }
+
+function manualTransferScreen({ visibility = 'private', destinationType = 'credit', preview = {}, lostRemoval = false } = {}) {
+  return transactionScreen({
+    visibility,
+    context: { manually_recorded_pair: true, counterpart_updated_at: 'pair-revision' },
+    record: { household_id: 'home', transfer_pair_id: 'paired' },
+    bank: { account: { household_id: 'home', is_manual: true } },
+    pair: {
+      profile: { id: 'reader', household_id: 'home' },
+      transaction: { id: 'paired', account_id: 'card', household_id: 'home', currency: 'USD',
+        amount_cents: 1200, transfer_pair_id: 'transaction', updated_at: 'pair-revision' },
+      account: { id: 'card', owner_user_id: 'reader', name: 'Card', is_manual: true, type: destinationType, visibility: 'private',
+        household_id: 'home', updated_at: 'card-revision' },
+      removalPreview: {
+        source_id: 'transaction', source_revision: 'reviewed-revision', source_account_id: 'checking', source_account_revision: 'source-revision',
+        destination_id: 'paired', destination_revision: 'pair-revision', destination_account_id: 'card', destination_account_revision: 'card-revision',
+        review_revision: 'exact-transfer-review', blocked_reason: null, ...preview,
+      },
+      lostRemoval,
+    },
+  });
+}
+
+test('removing a recorded transfer requires a clean draft and reviews both accounts before replaying a lost response', async () => {
+  const screen = manualTransferScreen({ visibility: 'family', lostRemoval: true });
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('Unsaved');
+  screen.render()('SegmentedControl').onChange('actions');
+  assert.equal(screen.render()('Button', 'Remove transfer').disabled, true);
+  screen.render()('TransferMatchPanel').onOpenPair();
+  assert.deepEqual(screen.replaced, []);
+  screen.render()('Button', 'Reset form').onPress();
+  screen.render()('TransferMatchPanel').onOpenPair();
+  assert.deepEqual(screen.replaced, [{ pathname: '/transaction/[id]', params: { id: 'paired' } }]);
+  screen.render()('Button', 'Remove transfer').onPress();
+  let get = screen.render();
+  assert.ok(get('LedgerActionDialog', ({ title }) => title === 'Remove both transfer entries?'));
+  assert.ok(get('Text', ({ children }) => Array.isArray(children) && children.join('') === 'From Checking'));
+  assert.ok(get('Text', ({ children }) => Array.isArray(children) && children.join('') === 'To Card'));
+  assert.ok(get('Text', ({ children }) => /everyone who can see either account/.test(String(children))));
+  assert.ok(get('Text', ({ children }) => /statement matched to this payment/.test(String(children))));
+  assert.equal(get('Button', 'Remove transaction'), undefined);
+  const confirm = get('Button', (props) => props.label === 'Remove transfer' && 'loading' in props);
+  confirm.onPress();
+  confirm.onPress();
+  await screen.finishAction();
+  get = screen.render();
+  assert.equal(get('ModalHeader').title, 'Transfer removal unconfirmed');
+  assert.equal(get('Button', 'Undo removal'), undefined);
+  assert.deepEqual(screen.transferRemovals, [{ id: 'transaction', reviewRevision: 'exact-transfer-review', requestId: 'fixed-removal-id' }]);
+  get('Button', 'Check removal').onPress();
+  await screen.finishAction();
+  assert.equal(screen.render()('ModalHeader').title, 'Transfer removed');
+  assert.deepEqual(screen.transferRemovals, [screen.transferRemovals[0], screen.transferRemovals[0]]);
+  assert.deepEqual(screen.removals, []);
+});
+
+test('paired removal cannot proceed on an account revision mismatch or attached receipt', () => {
+  for (const [preview, message] of [[{ destination_account_revision: 'changed' }, /changed or is unavailable/],
+    [{ blocked_reason: 'receipt' }, /has a receipt/]]) {
+    const screen = manualTransferScreen({ preview });
+    screen.render();
+    screen.render()('SegmentedControl').onChange('actions');
+    screen.render()('Button', 'Remove transfer').onPress();
+    const get = screen.render();
+    assert.ok(get('ErrorNotice', (props) => message.test(props.message)));
+    const confirm = get('Button', (props) => props.label === 'Remove transfer' && 'loading' in props);
+    assert.equal(confirm.disabled, true);
+    confirm.onPress();
+    assert.deepEqual(screen.transferRemovals, []);
+  }
+});
+
+test('a recorded transfer to a manual investment presents paired removal', async () => {
+  const screen = manualTransferScreen({ destinationType: 'investment' });
+  screen.render();
+  screen.render()('SegmentedControl').onChange('actions');
+  const actions = screen.render();
+  assert.equal(actions('Button', 'Remove transaction'), undefined);
+  actions('Button', 'Remove transfer').onPress();
+  const review = screen.render();
+  assert.ok(review('LedgerActionDialog', ({ title }) => title === 'Remove both transfer entries?'));
+  review('Button', (props) => props.label === 'Remove transfer' && 'loading' in props).onPress();
+  await screen.finishAction();
+  assert.equal(screen.transferRemovals.length, 1);
+  assert.deepEqual(screen.removals, []);
+});
 
 function reviewMove(screen) {
   screen.render();

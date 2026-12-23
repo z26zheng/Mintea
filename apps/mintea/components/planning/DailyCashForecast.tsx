@@ -563,7 +563,9 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     !includeDetected ? 'Estimated bills are turned off.' : '',
   ].filter(Boolean).join(' ');
   const evidenceActions: ForecastEvidenceActions = {
-    openBill: (forecastDay) => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', forecastDay } }),
+    openBill: ({ billId, date, nominalDate }) => router.navigate({ pathname: '/(tabs)/bills', params: {
+      fromOverview: 'forecast-bill', forecastDay: date, forecastBillId: billId, billNominalDate: nominalDate,
+    } }),
     openPaycheck: (id) => router.push({ pathname: '/transaction/[id]', params: { id } }),
     openScenario: () => onReviewScenario(chosenScenario?.id ?? null),
     openDebt: onEditDebtPlan,
@@ -628,9 +630,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
         ) : null}
         {partialStatements.map(({ bill, date, nominalDate }) => (
           <Button key={bill.id} label={`Review ${bill.name} for a possible partial payment`} variant="secondary"
-            className="self-start max-w-full" onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: {
-              fromOverview: 'calendar', forecastDay: date, billPlanId: bill.id, billNominalDate: nominalDate,
-            } })} />
+            className="self-start max-w-full" onPress={() => evidenceActions.openBill({ billId: bill.id, date, nominalDate })} />
         ))}
         <ForecastShortfallReview key={cushionReviewKey} result={result} beforeCushion={models?.reviewed} cushion={cushion}
             currency={currency} limitations={limitations} scheduledOnly={showSpendingHistory || !includeEveryday}

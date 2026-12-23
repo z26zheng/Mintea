@@ -4,7 +4,7 @@ import { Pressable, Text, View } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   fetchFamilyReportRecipients, formatBudgetAmount, formatFullDate, formatMoney, isPlanningAmount,
-  type FamilyReportRecipient, type FamilySavingsActivityRow, type FamilySavingsGoalSummary,
+  type FamilyReportRecipient, type FamilySavingsActivityRow, type FamilySavingsGoalSummary, type MinteaClient,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -40,6 +40,17 @@ function writeError(error: Error) {
   return 'Could not confirm the change. Try again when you’re connected.';
 }
 
+export function familyGoalRecipientsQuery(client: MinteaClient, householdId: string, userId: string | undefined) {
+  return {
+    queryKey: ['family', 'goal-recipients', userId, householdId],
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchFamilyReportRecipients(client, householdId, signal),
+    gcTime: 0,
+    refetchOnMount: 'always' as const,
+    refetchOnWindowFocus: 'always' as const,
+    refetchOnReconnect: 'always' as const,
+  };
+}
+
 export function FamilySavingsEditor({
   mode, householdId, latestGoal, visible, close, commit,
 }: {
@@ -62,18 +73,14 @@ export function FamilySavingsEditor({
       : mode.kind === 'leave' ? { kind: 'leave', goal: mode.goal }
         : mode.kind === 'remove' ? { kind: 'remove', goal: mode.goal, entry: mode.entry } : undefined);
   const recipients = useQuery({
-    queryKey: ['family', 'goal-recipients', session?.user.id, householdId],
-    queryFn: ({ signal }) => fetchFamilyReportRecipients(client, householdId, signal),
+    ...familyGoalRecipientsQuery(client, householdId, session?.user.id),
     enabled: visible && mode.kind === 'create',
-    gcTime: 0,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: 'always',
-    refetchOnReconnect: 'always',
   });
   const save = useMutation({ mutationFn: commit, onSuccess: close });
   const recipientList = recipients.data ?? [];
   const selected = recipientList.filter((recipient) => selectedIds.includes(recipient.user_id));
   const audienceReady = recipients.isSuccess && !recipients.isFetching && !recipients.isPaused;
+  const noRecipients = audienceReady && recipientList.length === 0;
   const changedGoal = !!goal && goal.revision !== latestGoal?.revision;
   // Keep a submitted request frozen, including after a lost response. The
   // server can safely recognize retries even if the first write succeeded.
@@ -164,13 +171,14 @@ export function FamilySavingsEditor({
                     </Pressable>
                   );
                 })
-              ) : <Text className={detail}>Invite someone to your Family to create a shared goal.</Text>}
-              {attempted && audienceReady && (!selected.length || selected.length !== selectedIds.length) ? (
+              ) : <Text className={detail}>No Family recipients are available. Open Family to invite someone.</Text>}
+              {attempted && audienceReady && !noRecipients && (!selected.length || selected.length !== selectedIds.length) ? (
                 <ErrorNotice message="Choose at least one current Family recipient." />
               ) : null}
             </View>
           ) : null}
-          <Button label="Review" className="self-start" onPress={makeReview} disabled={changedGoal || (mode.kind === 'create' && !audienceReady)} />
+          <Button label="Review" className="self-start" onPress={makeReview}
+            disabled={changedGoal || (mode.kind === 'create' && (!audienceReady || noRecipients))} />
         </>
       )}
       {changedGoal && latestGoal ? (

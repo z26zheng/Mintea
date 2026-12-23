@@ -9,9 +9,9 @@ import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountsQuery, applyReviewedTransactionAction, BUDGET_CURRENCY, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
-  fetchManualTransactionMoveTargets, fetchPlaidRestorePreview, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
+  fetchManualTransactionMoveTargets, fetchManualTransferRemovalPreview, fetchPlaidRestorePreview, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
   inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
-  moveManualTransaction, parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, restorePlaidField, sameTransactionEditorSnapshot, sameTransactionTags,
+  moveManualTransaction, parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, removeReviewedManualTransfer, restorePlaidField, sameTransactionEditorSnapshot, sameTransactionTags,
   saveTransactionEdit, tagsQuery, transactionQuery, transferCandidatesQuery, undoManualTransactionRemoval,
   type PlaidRestoreField, type PlaidRestorePreview, type ReviewedManualTransactionMove, type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
 } from '@mintea/core';
@@ -60,7 +60,7 @@ type EditorSection = 'details' | 'actions';
 const SECTIONS: { value: EditorSection; label: string }[] = [
   { value: 'details', label: 'Details' }, { value: 'actions', label: 'Actions' },
 ];
-type EditorDialog = 'bank' | 'receipt' | 'discard' | 'reload' | 'remove' | 'move' | 'unlink' | 'unlink-match';
+type EditorDialog = 'bank' | 'receipt' | 'discard' | 'reload' | 'remove' | 'remove-transfer' | 'move' | 'unlink' | 'unlink-match';
 const DIRECTIONS: { value: Direction; label: string }[] = [
   { value: 'out', label: 'Money out' }, { value: 'in', label: 'Money in / refund' },
 ];
@@ -76,12 +76,15 @@ type BankRequest = {
 type EditorForm = { baseline: Baseline; draft: Draft };
 type SaveRequest = { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
 type RemovalRequest = { accountRevision: string; revision: string; requestId: string; startedAt: number };
-type EditorAction = ReviewedTransactionAction & { removal?: RemovalRequest; activityScope?: ActivityScope };
+type EditorAction = (ReviewedTransactionAction & { removal?: RemovalRequest; activityScope?: ActivityScope }) |
+  { kind: 'remove-transfer'; transferRemoval: { reviewRevision: string; requestId: string }; removal?: never; counterpartId?: never };
 type MoveDecision = { request: ReviewedManualTransactionMove; source: string; destination: string };
 type RecoverableRemoval = { status: 'removed'; requestId: string; deadline: number; activityScope?: ActivityScope | undefined };
 type RemovalOutcome =
   | RecoverableRemoval
   | { status: 'checking'; action: EditorAction; deadline: number }
+  | { status: 'checking-transfer'; action: EditorAction }
+  | { status: 'transfer-removed' | 'transfer-unconfirmed' }
   | { status: 'restored' | 'expired' | 'unconfirmed' };
 const REMOVAL_UNDO_MS = 10 * 60 * 1000;
 
@@ -293,6 +296,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     staleTime: Infinity,
     gcTime: 0,
   });
+  const transferRemoval = useQuery({
+    queryKey: ['transfer-removal-preview', session?.user.id, id, removalAttempt],
+    queryFn: ({ signal }) => fetchManualTransferRemovalPreview(client, id, signal),
+    enabled: dialog === 'remove-transfer',
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
   const moveTargets = useQuery({
     queryKey: ['transaction-move-preview', session?.user.id, id, form?.baseline.transaction.updated_at],
     queryFn: ({ signal }) => fetchManualTransactionMoveTargets(client, form!.baseline.transaction, signal),
@@ -461,16 +472,21 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const action = useMutation({
     networkMode: 'always',
     gcTime: 0,
-    mutationFn: async (input: EditorAction) => input.removal
-      ? removeManualTransactionWithUndo(client, { id, ...input.removal })
-      : applyReviewedTransactionAction(client, id, input),
+    mutationFn: async (input: EditorAction) => {
+      if (input.kind === 'remove-transfer') return removeReviewedManualTransfer(client, id, input.transferRemoval);
+      if (input.removal) return removeManualTransactionWithUndo(client, { id, ...input.removal });
+      return applyReviewedTransactionAction(client, id, input);
+    },
     onSuccess: async (result, input) => {
       if (input.kind === 'remove' && input.activityScope) {
         const requestId = input.removal?.requestId;
         updateEditedActivityRemoval(queryClient, input.activityScope, id, requestId && result?.status === 'restored'
           ? { kind: 'restored', requestId } : { kind: 'removed', requestId: requestId ?? null });
       }
-      if (input.removal && result) {
+      if (input.kind === 'remove-transfer') {
+        setUndoError(null);
+        setRemovalOutcome({ status: 'transfer-removed' });
+      } else if (input.removal && result) {
         setUndoError(null);
         const deadline = Math.min(Date.parse(result.expires_at), input.removal.startedAt + REMOVAL_UNDO_MS);
         setRemovalOutcome(result.status === 'restored' ? { status: 'restored' }
@@ -488,7 +504,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     },
     onError: async (error, input) => {
       const code = (error as Error & { code?: string }).code;
-      if (input.removal && !['40001', '42501', '22023'].includes(code ?? '')) {
+      if (input.kind === 'remove-transfer') {
+        if (!['40001', '42501', '22023', 'PGRST202', '42883'].includes(code ?? '')) {
+          setRemovalOutcome({ status: 'checking-transfer', action: input });
+          await queryClient.invalidateQueries();
+        } else {
+          setRemovalOutcome((current) => current?.status === 'checking-transfer' ? { status: 'transfer-unconfirmed' } : current);
+        }
+      } else if (input.removal && !['40001', '42501', '22023'].includes(code ?? '')) {
         const deadline = input.removal.startedAt + REMOVAL_UNDO_MS;
         setRemovalOutcome(deadline > Date.now() ? { status: 'checking', action: input, deadline } : { status: 'unconfirmed' });
       } else if (input.removal) {
@@ -556,8 +579,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }
 
   function checkRemoval() {
-    if (removalOutcome?.status !== 'checking' || pendingOperation.current || !navigation.isFocused()) return;
-    if (Date.now() >= removalOutcome.deadline) {
+    if ((removalOutcome?.status !== 'checking' && removalOutcome?.status !== 'checking-transfer') ||
+        pendingOperation.current || !navigation.isFocused()) return;
+    if (removalOutcome.status === 'checking' && Date.now() >= removalOutcome.deadline) {
       setRemovalOutcome({ status: 'unconfirmed' });
       return;
     }
@@ -878,6 +902,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       expired: 'Undo unavailable',
       checking: 'Removal unconfirmed',
       unconfirmed: 'Removal unconfirmed',
+      'checking-transfer': 'Transfer removal unconfirmed',
+      'transfer-removed': 'Transfer removed',
+      'transfer-unconfirmed': 'Transfer removal unconfirmed',
     }[removalOutcome.status];
     const message = {
       restored: 'The original transaction is back in your ledger.',
@@ -885,6 +912,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       expired: 'Return to Activity to check whether the transaction is in your ledger.',
       checking: 'Check whether the removal went through.',
       unconfirmed: 'Return to Activity to check whether the transaction is still there.',
+      'checking-transfer': 'Check whether both entries were removed.',
+      'transfer-removed': 'Both entries were removed from Activity.',
+      'transfer-unconfirmed': 'Review the accounts’ activity to check whether the transfer is still there.',
     }[removalOutcome.status];
     return (
       <Screen maxWidth="5xl">
@@ -897,7 +927,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           {undoError ? <ErrorNotice message={undoError} /> : null}
           <View className="flex-row flex-wrap gap-2">
             {removalOutcome.status === 'removed' ? <Button label="Undo removal" loading={undoRemoval.isPending} disabled={busy} onPress={confirmUndo} /> : null}
-            {removalOutcome.status === 'checking' ? <Button label="Check removal" loading={action.isPending} disabled={busy} onPress={checkRemoval} /> : null}
+            {removalOutcome.status === 'checking' || removalOutcome.status === 'checking-transfer'
+              ? <Button label="Check removal" loading={action.isPending} disabled={busy} onPress={checkRemoval} /> : null}
             <Button label="Done" variant="secondary" disabled={busy} onPress={dismiss} />
           </View>
         </View>
@@ -1054,7 +1085,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     paired.isSuccess && !paired.isPaused && !paired.isFetching && !paired.isPlaceholderData &&
     pairedRecord?.updated_at === original.counterpart_updated_at && pairedRecord.transfer_pair_id === current.id &&
     pairedRecord.household_id === current.household_id && pairedRecord.currency === current.currency &&
-    current.amount_cents !== 0 && pairedRecord.amount_cents === -current.amount_cents;
+    Number.isSafeInteger(current.amount_cents) && current.amount_cents !== 0 && pairedRecord.amount_cents === -current.amount_cents;
   const transferAccounts = pairMatchesBaseline && session && account && pairedAccount && account.id !== pairedAccount.id &&
     profile.isSuccess && !profile.isPaused && !profile.isPlaceholderData &&
     profile.data?.id === session.user.id && profile.data.household_id === current.household_id &&
@@ -1064,6 +1095,25 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     ? (current.amount_cents < 0 ? [account, pairedAccount] : [pairedAccount, account])
       .map((entry) => accountChoiceLabel(entry, accountQualifiers))
     : null;
+  const offerTransferRemoval = original.manually_recorded_pair && account && pairedAccount &&
+    [account, pairedAccount].every((entry) => entry.is_manual && entry.type !== 'real_estate' &&
+      !entry.plaid_item_id && !entry.plaid_account_id && !entry.merged_at);
+  const transferPreview = transferRemoval.data;
+  const outgoing = current.amount_cents < 0 ? current : pairedRecord;
+  const incoming = current.amount_cents < 0 ? pairedRecord : current;
+  const [sourceAccount, destinationAccount] = current.amount_cents < 0 ? [account, pairedAccount] : [pairedAccount, account];
+  const reviewedTransfer = transferAccounts && outgoing && incoming && sourceAccount && destinationAccount &&
+    transferRemoval.isSuccess && !transferRemoval.isPaused && !transferRemoval.isFetching && transferPreview &&
+    transferPreview.source_id === outgoing.id && transferPreview.source_revision === outgoing.updated_at &&
+    transferPreview.source_account_id === sourceAccount.id && transferPreview.source_account_revision === sourceAccount.updated_at &&
+    transferPreview.destination_id === incoming.id && transferPreview.destination_revision === incoming.updated_at &&
+    transferPreview.destination_account_id === destinationAccount.id &&
+    transferPreview.destination_account_revision === destinationAccount.updated_at ? transferPreview : null;
+  function refreshTransferReview() {
+    if (busy || dirty || pendingOperation.current || !navigation.isFocused()) return;
+    setDialog(null);
+    void Promise.all([reload(), accounts.refetch(), paired.refetch()]);
+  }
   const reviewedRemoval = !staleSnapshot && !staleAction && removal.isSuccess && !removal.isPaused && !removal.isFetching
     ? removal.data : undefined;
   const correctionSummary = dialog === 'move' || dialog === 'remove' ? (
@@ -1321,7 +1371,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                     disabled={busy || Boolean(current.transfer_pair_id && !original.counterpart_updated_at)}
                     onValueChange={(hidden) => change({ hidden })} trackColor={{ true: colors.accent }} />} />
               </Card>
-              {dirty ? <Text className="text-xs text-ink-600 dark:text-ink-400">Save or reset the form to move or remove the transaction, match transfers, or edit splits.</Text> : null}
+              {dirty ? <Text className="text-xs text-ink-600 dark:text-ink-400">Save or reset your edits to use these actions.</Text> : null}
               <View className="flex-row flex-wrap gap-2 self-start">
                 {mayMove ? <Button label="Move to another account" variant="secondary" disabled={busy || dirty || staleSnapshot}
                   onPress={() => {
@@ -1331,10 +1381,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                     void accounts.refetch();
                     setDialog('move');
                   }} /> : null}
-                <Button label="Remove transaction" variant="danger" disabled={busy || dirty || staleSnapshot} onPress={() => {
+                <Button label={offerTransferRemoval ? 'Remove transfer' : 'Remove transaction'} variant="danger"
+                  disabled={busy || dirty || staleSnapshot || (original.manually_recorded_pair && !transferAccounts)} onPress={() => {
                   action.reset();
+                  setUpdateBlocked(null);
                   setRemovalAttempt((previous) => previous + 1);
-                  setDialog('remove');
+                  setDialog(offerTransferRemoval ? 'remove-transfer' : 'remove');
                 }} />
               </View>
             </View>
@@ -1368,6 +1420,11 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                   (!pairedRecord || pairedRecord.updated_at !== original.counterpart_updated_at || paired.isFetching || paired.isError))}
                 matchingId={action.isPending ? action.variables?.counterpartId : null}
                 unlinking={action.isPending && action.variables?.kind === 'unlink'}
+                onOpenPair={pairedRecord ? () => {
+                  if (dirty || busy || staleSnapshot || !navigation.isFocused() || pendingOperation.current ||
+                      pairedRecord.updated_at !== original.counterpart_updated_at || pairedRecord.transfer_pair_id !== current.id) return;
+                  router.replace({ pathname: '/transaction/[id]', params: { id: pairedRecord.id } });
+                } : undefined}
                 onMatch={(entry) => mutateAction({
                   kind: 'match',
                   counterpartId: entry.id,
@@ -1503,6 +1560,45 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
             </>
           )}
           <Button label="Cancel move" variant="ghost" disabled={busy} onPress={() => setDialog(null)} />
+        </LedgerActionDialog>
+      ) : null}
+      {dialog === 'remove-transfer' ? (
+        <LedgerActionDialog title="Remove both transfer entries?" onClose={() => { if (!pendingOperation.current) setDialog(null); }}>
+          <DialogFocusReturn />
+          {transferAccounts ? <View className="gap-1 rounded-xl bg-ink-50 px-3 py-3 dark:bg-ink-800">
+            <Text className="font-semibold text-ink-900 dark:text-ink-100">{current.description}</Text>
+            <Text className="text-sm text-ink-700 dark:text-ink-300">
+              {formatMoney(Math.abs(current.amount_cents), { currency: current.currency })} · {formatFullDate(current.date)}
+            </Text>
+            <Text className="text-sm text-ink-700 dark:text-ink-300">From {transferAccounts[0]}</Text>
+            <Text className="text-sm text-ink-700 dark:text-ink-300">To {transferAccounts[1]}</Text>
+          </View> : null}
+          <Text className="text-sm text-ink-600 dark:text-ink-400">
+            Both entries will be removed from Activity and statement comparisons. Account balances are recorded separately. This removal is permanent.
+            {account?.visibility === 'family' || pairedAccount?.visibility === 'family'
+              ? ' This affects everyone who can see either account.' : ''}
+            {account?.type === 'credit' || pairedAccount?.type === 'credit'
+              ? ' A card statement matched to this payment may show it as due again.' : ''}
+          </Text>
+          {transferRemoval.isPaused ? <ErrorNotice message="Reconnect to review both transfer entries." />
+            : transferRemoval.isError ? <ErrorNotice message={transferRemoval.error.message} onRetry={() => void transferRemoval.refetch()} />
+              : transferRemoval.isFetching || transferRemoval.isPending ? <Loading label="Checking both transfer entries…" />
+                : !reviewedTransfer ? <ErrorNotice message="This transfer changed or is unavailable. Review the latest details."
+                  onRetry={refreshTransferReview} /> : reviewedTransfer.blocked_reason ? (
+                  <ErrorNotice message={reviewedTransfer.blocked_reason === 'receipt'
+                    ? 'A transfer entry has a receipt. Remove the attachment from that entry before removing the transfer.'
+                    : 'This transfer is used by other activity. Review that link before removing the transfer.'} />
+                ) : null}
+          {updateBlocked ? <ErrorNotice message={updateBlocked} /> : null}
+          {action.error ? <ErrorNotice message={action.error.message} onRetry={staleAction ? refreshTransferReview : undefined} /> : null}
+          <Button label="Remove transfer" variant="danger" loading={action.isPending}
+            disabled={busy || dirty || !reviewedTransfer || Boolean(reviewedTransfer.blocked_reason) || Boolean(action.error)} onPress={() => {
+              if (busy || dirty || !reviewedTransfer || reviewedTransfer.blocked_reason || action.error) return;
+              mutateAction({ kind: 'remove-transfer', transferRemoval: {
+                reviewRevision: reviewedTransfer.review_revision, requestId: randomUUID(),
+              } });
+            }} />
+          <Button label="Cancel removal" variant="ghost" disabled={busy} onPress={() => setDialog(null)} />
         </LedgerActionDialog>
       ) : null}
       {dialog === 'remove' ? (

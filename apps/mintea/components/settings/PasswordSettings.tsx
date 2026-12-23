@@ -41,7 +41,10 @@ function PasswordSettingsPanel({ topic, onTopic, targetRef }: SettingsPanelProps
   const google = methods.has('google');
   const apple = methods.has('apple');
   const password = methods.has('email');
-  const canReset = (password || methods.size === 0) && !validateAuthEmail(email);
+  // Setting a password on a verified Google login does not add an 'email'
+  // identity in GoTrue. Never infer that a password has already been set.
+  const googleEmail = google && !apple && !password && Boolean(user?.email_confirmed_at) && !user?.new_email;
+  const canReset = (password || googleEmail || methods.size === 0) && !validateAuthEmail(email);
   const reset = useMutation({
     mutationKey: settingsAuthMailKey,
     networkMode: 'always',
@@ -64,7 +67,7 @@ function PasswordSettingsPanel({ topic, onTopic, targetRef }: SettingsPanelProps
   }
 
   const expanded = topic === 'password';
-  const detail = canReset ? 'Change your Mintea password by email.'
+  const detail = canReset ? (googleEmail ? 'Set or reset a Mintea password.' : 'Change your Mintea password by email.')
     : [google && 'Google', apple && 'Apple'].filter(Boolean).join(' · ') || 'Review your sign-in method.';
   const sent = canReset && lastDeadline !== undefined;
   return (
@@ -87,7 +90,10 @@ function PasswordSettingsPanel({ topic, onTopic, targetRef }: SettingsPanelProps
             ) : null}
             {canReset ? (
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-                We’ll email a link to change your Mintea password. Stay signed in and open the newest link {Platform.OS === 'web'
+                {googleEmail
+                  ? 'Use the same account on a phone that only offers email sign-in. The link lets you set or reset a separate Mintea password.'
+                  : 'We’ll email a link to change your Mintea password.'}
+                {' '}Stay signed in and open the newest link {Platform.OS === 'web'
                   ? 'in this browser' : 'in Mintea on this device'}.
                 {' '}Have your authenticator ready if you use two-factor sign-in.
               </Text>

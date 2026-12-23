@@ -2002,6 +2002,18 @@ export type Database = {
         Args: { p_id: string; p_revision: string };
         Returns: string | null;
       };
+      preview_manual_transfer_removal: {
+        Args: { p_id: string };
+        Returns: {
+          source_id: string; source_revision: string; source_account_id: string; source_account_revision: string;
+          destination_id: string; destination_revision: string; destination_account_id: string; destination_account_revision: string;
+          review_revision: string; blocked_reason: 'receipt' | 'linked-activity' | null;
+        }[];
+      };
+      remove_reviewed_manual_transfer: {
+        Args: { p_id: string; p_review_revision: string; p_request_id: string };
+        Returns: undefined;
+      };
       preview_manual_transaction_move: {
         Args: { p_id: string; p_revision: string };
         Returns: { source_id: string; source_revision: string; destination_id: string; destination_revision: string }[];

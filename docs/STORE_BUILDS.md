@@ -35,6 +35,21 @@ intended mobile build. Verify the native return after each inbox confirms.
 Check that an active two-factor session remains verified and that a
 signed-out reader still needs to sign in.
 
+## Moving an existing login to a phone
+
+Email-only builds offer **Used Google on the web?** on sign-in. Follow the
+email link to set a Mintea password for the verified address. Check the
+same account and household on a second client. Confirm a previous link
+cannot override the latest request. Sign-in also offers **Resend confirmation**
+for a signup that has not been verified. Test delivery, return to the app,
+MFA and switching to another household before distribution.
+
+For a separate Mintea website backed by the same Supabase project, set
+`EXPO_PUBLIC_MINTEA_WEB_ORIGIN` to its exact HTTPS origin. Paste a Family
+link from that website on both platforms. Reject another host and check
+that returning from the review restores the original screen. No wildcard
+or invitation token belongs in the build configuration.
+
 ## Native provider sign-in
 
 Store and preview builds offer email and password by default. Set

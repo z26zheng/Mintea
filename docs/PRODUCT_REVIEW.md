@@ -17,7 +17,7 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | The isolated PostgreSQL 17 run reached 212 migrations, contract `20261222154000`. All 61 local API scenarios passed. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | The isolated PostgreSQL 17 run reached 215 migrations, contract `20261222161000`. All 61 local API scenarios passed on a clean installation. A populated upgrade preserved 24 accounts, 336 transactions and seven memberships. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Four offline Android instrumentation tests passed on API 36. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry after invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
@@ -38,6 +38,33 @@ The browser used two fictional households and a local provider. The separate
 local GoTrue and a local mailbox. They also covered confirmation resend on a
 second client, revocation on other devices, offline sign-out and both orders
 of a two-inbox address change. No external email or live bank was required.
+
+### Everyday account and activity checks, December 23
+
+A local Google-only test identity with a verified email received a recovery
+link. Setting a Mintea password and signing in on a second client kept the
+same user ID and Google identity. The SDK test for sign-out also used a
+fresh client with no local session guard. GoTrue rejected the old refresh
+token and accepted the independent login. These checks used no live provider.
+
+A populated PostgreSQL 17 upgrade through migration 214 preserved 328
+transactions, 21 accounts and seven memberships. Two simultaneous manual
+balance confirmations produced one dated observation per card, including
+a card in credit. Neither the balance nor the credit limit changed. A
+different household could not confirm either card.
+
+In the browser a card opened with $75 owed. A $40 charge, a $10 refund
+and a $30 payment matched a $75 close. A $76 close showed $1 more owed.
+**Cancel removal** restored keyboard focus to **Remove transfer**.
+**View other entry** then opened the $30 withdrawal in the paying account.
+
+Two API submissions behind the same PostgreSQL lock retired one pair.
+A different household and an outdated review were rejected. Migration 215
+then preserved all 336 transactions, 24 accounts and seven memberships,
+including the new fixtures. An independent clean installation with 302
+transactions and seven accounts passed all 61 API scenarios. Embedded
+database tests cover a private rejected match, a stale bill, a manual
+investment transfer and an acknowledged removal after hiding an account.
 
 ### Cleanup during a Family role change, December 23
 

@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   accountsQuery, addBillDays, canReconcileManualAccount, filterStatementRows, formatFullDate, formatShortDate,
   formatStatementCents, isStatementDate, parseManualAccountAmount, readStatementLedger,
-  profileQuery, statementComparison, type AccountRow, type DateRange, type StatementBalances,
+  profileQuery, statementComparison, statementMovementCents, type AccountRow, type DateRange, type StatementBalances,
   type StatementLedgerRow, type StatementRowFilter,
 } from '@mintea/core';
 
@@ -59,7 +59,8 @@ function StatementReview({ account, accounts, viewerId }: {
   const [filter, setFilter] = useState<StatementRowFilter>('all');
   const [search, setSearch] = useState('');
   const [shown, setShown] = useState(PAGE_SIZE);
-  const { currency } = account;
+  const { currency, is_asset: isAsset } = account;
+  const balanceLabel = isAsset ? 'balance' : 'amount owed';
   const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
   const accountQualifiers = useConfirmedAccountQualifiers(accounts, profile, viewerId);
   const timezone = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPaused &&
@@ -87,8 +88,8 @@ function StatementReview({ account, accounts, viewerId }: {
 
   const current = result && result.request === request ? result : null;
   const rows = current && 'rows' in current ? current.rows : null;
-  const comparison = useMemo(() => rows && request ? statementComparison(rows, request.balances, currency) : null,
-    [rows, request, currency]);
+  const comparison = useMemo(() => rows && request ? statementComparison(rows, request.balances, currency, isAsset) : null,
+    [rows, request, currency, isAsset]);
   const visible = useMemo(() => rows ? filterStatementRows(rows, filter, search, currency) : [],
     [rows, filter, search, currency]);
   const resultCount = rows && visible.length < rows.length
@@ -200,16 +201,17 @@ function StatementReview({ account, accounts, viewerId }: {
               </View>
             </View>
             <View className="gap-3 sm:flex-row sm:items-start">
-              <Field ref={openingInput} label={`Opening balance (${currency})`} description="Before the first day’s activity."
+              <Field ref={openingInput} label={`Opening ${balanceLabel} (${currency})`} description="Before the first day’s activity."
                 returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => endingInput.current?.focus()}
                 value={draft.opening} onChangeText={(value) => edit('opening', value)} keyboardType="numbers-and-punctuation"
                 maxLength={24} className="min-w-0 flex-1" error={attempted && openingCents === null ? 'Enter a balance with up to two decimal places.' : undefined} />
-              <Field ref={endingInput} label={`Closing balance (${currency})`} description="After the last day’s activity."
+              <Field ref={endingInput} label={`Closing ${balanceLabel} (${currency})`} description="After the last day’s activity."
                 returnKeyType="done" submitBehavior="submit" onSubmitEditing={compare}
                 value={draft.ending} onChangeText={(value) => edit('ending', value)} keyboardType="numbers-and-punctuation"
                 maxLength={24} className="min-w-0 flex-1" error={attempted && endingCents === null ? 'Enter a balance with up to two decimal places.' : undefined} />
             </View>
-            <Text className={detail}>Use a minus sign for an overdraft.</Text>
+            <Text className={detail}>{isAsset ? 'Use a minus sign for an overdraft.'
+              : 'Enter a positive amount owed or a negative credit.'}</Text>
             <Button label="Compare statement" onPress={compare} />
           </Card>
         ) : !current ? (
@@ -239,16 +241,16 @@ function StatementReview({ account, accounts, viewerId }: {
                       </Text>
                       <Text role="status" accessibilityLiveRegion="polite" className={detail}>
                         {comparison.totals.differenceCents === 0n ? 'The closing balances match.'
-                          : comparison.totals.differenceCents > 0n ? 'Your statement closes higher than expected.'
-                            : 'Your statement closes lower than expected.'}
+                          : isAsset ? `Your statement closes ${comparison.totals.differenceCents > 0n ? 'higher' : 'lower'} than expected.`
+                            : `Your statement shows ${comparison.totals.differenceCents > 0n ? 'more' : 'less'} owed than expected.`}
                       </Text>
                     </View>
                     <View className="gap-2">
-                      <BalanceLine label="Opening balance" cents={BigInt(request.balances.openingCents)} currency={currency} />
-                      <BalanceLine label="Posted activity" cents={comparison.totals.movementCents} currency={currency} signed />
+                      <BalanceLine label={`Opening ${balanceLabel}`} cents={BigInt(request.balances.openingCents)} currency={currency} />
+                      <BalanceLine label={isAsset ? 'Posted activity' : 'Change in amount owed'} cents={comparison.totals.movementCents} currency={currency} signed />
                       <View className="gap-2 border-t border-ink-100 pt-2 dark:border-ink-800">
-                        <BalanceLine label="Expected closing" cents={comparison.totals.expectedEndingCents} currency={currency} />
-                        <BalanceLine label="Statement closing" cents={BigInt(request.balances.endingCents)} currency={currency} />
+                        <BalanceLine label={isAsset ? 'Expected closing' : 'Expected amount owed'} cents={comparison.totals.expectedEndingCents} currency={currency} />
+                        <BalanceLine label={isAsset ? 'Statement closing' : 'Statement amount owed'} cents={BigInt(request.balances.endingCents)} currency={currency} />
                       </View>
                     </View>
                   </>
@@ -264,7 +266,7 @@ function StatementReview({ account, accounts, viewerId }: {
                 </View>
                 {expanded ? <Text className={detail}>
                   Both dates count. Posted transfers and hidden entries count on this account. A split counts once at its full amount.
-                  Pending and removed entries are excluded. The difference is your statement closing balance minus the expected closing balance.
+                  Pending and removed entries are excluded. The difference is your statement closing amount minus the expected closing amount.
                 </Text> : null}
               </>
             ) : null}
@@ -281,6 +283,7 @@ function StatementReview({ account, accounts, viewerId }: {
         {rows ? (
           <Card className="gap-3 p-4 sm:p-5">
             <Text accessibilityRole="header" aria-level={2} className={heading}>Statement activity</Text>
+            {!isAsset ? <Text className={detail}>Purchases increase the amount owed. Refunds and payments reduce it.</Text> : null}
             <Field ref={searchInput} label="Find a transaction" value={search} onChangeText={(value) => { setSearch(value); setShown(PAGE_SIZE); }}
               placeholder="Search descriptions" />
             <View role="group" accessibilityLabel="Filter statement activity" className="flex-row flex-wrap gap-2">
@@ -318,7 +321,7 @@ function StatementReview({ account, accounts, viewerId }: {
                   </Text>
                 </View>
                 <Text className="min-w-0 max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-                  {formatStatementCents(BigInt(row.amount_cents), row.currency, true)}
+                  {formatStatementCents(statementMovementCents(row.amount_cents, isAsset), row.currency, true)}
                 </Text>
               </Pressable>
             ))}
@@ -354,9 +357,9 @@ function StatementReconciliation() {
       {!eligible || accounts.isError ? <ModalHeader title="Statement reconciliation" onClose={dismiss} /> : null}
       {accounts.isPending ? <Loading label="Loading account" />
         : accounts.isError ? <ErrorNotice message="Could not load this account." onRetry={() => void accounts.refetch()} />
-          : eligible ? <StatementReview key={`${viewerId}:${account.id}:${account.currency}`} account={account} accounts={accounts} viewerId={viewerId} />
+          : eligible ? <StatementReview key={`${viewerId}:${account.id}:${account.type}:${account.currency}`} account={account} accounts={accounts} viewerId={viewerId} />
             : <EmptyState icon="wallet-outline" title="Account unavailable"
-              message="Open an owned manual depository account to reconcile its statement." />}
+              message="Open a manual cash or credit card account you own to reconcile its statement." />}
     </Screen>
   );
 }

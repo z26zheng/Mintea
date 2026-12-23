@@ -15,7 +15,7 @@ const file = new URL('../apps/mintea/app/(tabs)/bills.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
   fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
-const node = (type, props) => ({ type, props });
+const node = (type, props, key) => ({ type, props, key });
 const elements = (...names) => Object.fromEntries(names.map((name) => [name, name]));
 const today = '2026-12-21';
 const plan = { id: 'phone', name: 'Phone', state: 'tracked', classification: 'bill', amount_cents: 3200,
@@ -163,6 +163,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
         text,
         all: (type) => nodes.filter((item) => item.type === type).map(({ props }) => props),
         find: (type, label) => find(type, label)?.props,
+        key: (type) => find(type)?.key,
         parent: (type, label) => find(type, label)?.parent,
       };
     },
@@ -406,6 +407,59 @@ test('a Plan review leaves the Bills tab switch in Bills and retires a different
   ui.result.reviewScope = 'reader.other-household';
   assert.equal(ui.render().find('Button', 'Back to Cash flow'), undefined);
   assert.deepEqual(ui.destinations, []);
+});
+
+test('a forecast review opens only the named occurrence on a shared date and returns to the prior Bills view', () => {
+  const date = '2027-01-25';
+  const nominalDate = '2027-01-26';
+  const estimate = { ...bill, id: 'estimated', plan: null };
+  const other = { bill, date, nominalDate: date, status: 'expected', amountCents: 3200 };
+  for (const [platform, width, target] of [['android', 320, bill], ['web', 1440, estimate]]) {
+    const event = { ...other, bill: target, nominalDate };
+    const ui = workspace({ platform, width, bills: [bill], events: [other, event] });
+    ui.render().find('Pressable', 'Manage').onPress();
+    Object.assign(ui.searchParams, { fromOverview: 'forecast-bill', forecastDay: date, billNominalDate: nominalDate, forecastBillId: target.id });
+    ui.render();
+    assert.equal(ui.searchParams.fromOverview, 'forecast-bill');
+
+    ui.result.historyStatus = 'ready';
+    ui.render();
+    const calendarView = ui.render();
+    assert.equal(ui.searchParams.forecastBillId, undefined);
+    assert.equal(calendarView.find('BillCalendar').selected, date);
+    const rows = calendarView.find('BillEvents');
+    assert.equal(rows.initialExpanded, event);
+    assert.deepEqual(rows.events, [other, event]);
+    Object.assign(ui.searchParams, { fromOverview: 'forecast-bill', forecastDay: date, billNominalDate: nominalDate, forecastBillId: target.id });
+    ui.render();
+    const reopened = ui.render();
+    assert.notEqual(reopened.key('BillEvents'), calendarView.key('BillEvents'));
+    assert.equal(reopened.find('BillEvents').initialExpanded, event);
+    reopened.find('Button', 'Back to Cash flow').onPress();
+    assert.deepEqual(ui.destinations, [{ pathname: '/(tabs)/plan', params: { section: 'cashflow', task: 'overdue-bill-return' } }]);
+    assert.equal(ui.render().find('Pressable', 'Manage').accessibilityState.selected, true);
+  }
+});
+
+test('a moved, paid or unavailable forecast bill never opens another occurrence', () => {
+  const date = '2027-01-25';
+  const nominalDate = '2027-01-26';
+  const event = { bill, date, nominalDate, status: 'expected', amountCents: 3200 };
+  const other = { ...event, bill: { ...bill, id: 'other' } };
+  for (const events of [[other], [{ ...event, date: '2027-01-27' }, other], [{ ...event, status: 'paid' }, other]]) {
+    const ui = workspace({ historyStatus: 'ready', bills: [bill], events });
+    Object.assign(ui.searchParams, { fromOverview: 'forecast-bill', forecastDay: date, billNominalDate: nominalDate, forecastBillId: bill.id });
+    ui.render();
+    const stale = ui.render();
+    assert.match(stale.text, /Could not verify that bill and due date/);
+    assert.equal(stale.find('BillCalendar').selected, null);
+    assert.ok(stale.all('BillEvents').every(({ initialExpanded }) => !initialExpanded));
+    assert.ok(stale.find('Button', 'Back to Cash flow'));
+    ui.result.reviewScope = 'someone.other-home';
+    const otherHome = ui.render();
+    assert.equal(otherHome.find('Button', 'Back to Cash flow'), undefined);
+    assert.equal(otherHome.find('BillCalendar').selected, null);
+  }
 });
 
 test('Upcoming and Subscriptions agree on duplicate counts for the verified reader', () => {

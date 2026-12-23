@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { Text, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  accountBalanceHistoryKey, confirmManualAccountBalance, currentManualBalanceQuery, formatExactMoney,
+  accountBalanceHistoryKey, cardUsageBalancesKey, confirmManualAccountBalance, currentManualBalanceQuery, formatExactMoney,
   formatFullDate, historicalCurrencyBalancesKey, manualAccountAmountInput, profileQuery, syncedSavingsGoalsKey,
   type AccountRow, type MinteaClient,
 } from '@mintea/core';
@@ -38,6 +38,7 @@ export function ConfirmManualBalance({ account, client, viewerId, disabled, onBu
       await Promise.all([
         accountBalanceHistoryKey, historicalCurrencyBalancesKey, ['financial-chart'], ['net-worth'],
         syncedSavingsGoalsKey(viewerId, account.household_id),
+        ...(account.type === 'credit' ? [[...cardUsageBalancesKey, viewerId, account.household_id]] : []),
       ].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
     },
   });
@@ -47,7 +48,9 @@ export function ConfirmManualBalance({ account, client, viewerId, disabled, onBu
     (alreadyConfirmed || !recorded.isSuccess);
   const errorCode = (save.error as (Error & { code?: string }) | null)?.code;
   const conflict = errorCode === '40001';
-  const confirmationUnavailable = errorCode === 'PGRST202' || errorCode === '42883';
+  const confirmationUnavailable = errorCode === 'PGRST202' || errorCode === '42883' ||
+    (account.type === 'credit' && errorCode === '42501' &&
+      save.error?.message === 'Only the owner of a manual cash account can confirm its balance.');
   const unavailable = profile.isError || profile.isPaused || recorded.isError || recorded.isPaused;
   const checking = !today || profile.isFetching || recorded.isPending || recorded.isFetching;
   const locked = disabled || save.isPending || pending.current;
@@ -69,8 +72,15 @@ export function ConfirmManualBalance({ account, client, viewerId, disabled, onBu
     await Promise.all([refreshAccount(), profile.refetch(), ...(today ? [recorded.refetch()] : [])]);
   }
 
-  const previous = snapshot && (snapshot.currency ? formatExactMoney(snapshot.balanceCents, snapshot.currency)
-    : `${manualAccountAmountInput(snapshot.balanceCents, true)} (currency unverified)`);
+  function balanceLabel(cents: number, currency?: string | null) {
+    const amount = account.is_asset ? cents : Math.abs(cents);
+    const value = currency ? formatExactMoney(amount, currency) : manualAccountAmountInput(amount, true);
+    const direction = account.is_asset || cents === 0 ? '' : cents < 0 ? ' owed' : ' in credit';
+    return value + direction + (currency ? '' : ' (currency unverified)');
+  }
+
+  const previous = snapshot && balanceLabel(snapshot.balanceCents, snapshot.currency);
+  const confirmedAmount = balanceLabel(account.current_balance_cents, account.currency);
 
   return (
     <View className="items-start gap-2">
@@ -85,8 +95,8 @@ export function ConfirmManualBalance({ account, client, viewerId, disabled, onBu
         <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">Checking today’s balance history…</Text>
       ) : (
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          {previous ? `Today’s snapshot is ${previous}. Confirming replaces it with ${formatExactMoney(account.current_balance_cents, account.currency)}.`
-            : 'Record this amount in Balance history for today.'}
+          {previous ? `Today’s snapshot is ${previous}. Confirming replaces it with ${confirmedAmount}.`
+            : `Record ${confirmedAmount} in Balance history for today.`}
         </Text>
       )}
       {save.error && !conflict && !alreadyConfirmed && !justConfirmed ? (

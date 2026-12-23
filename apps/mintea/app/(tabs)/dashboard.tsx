@@ -121,6 +121,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const open = useRouteModal();
   const importTrigger = useRef<View>(null);
   const historyTrigger = useRef<View>(null);
+  const overviewHeading = useRef<Text>(null);
   const activityHeading = useRef<Text>(null);
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -335,6 +336,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const controlTarget = search ? 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px]' : undefined;
   const controls = (
     <View className={`max-w-full flex-row flex-wrap items-center ${search ? 'justify-center gap-[4px]' : 'gap-1 sm:gap-2'}`}>
+      {details && !hasAccounts ? (
+        <Button label="Weekly review" variant="secondary" className="min-h-11 px-3 py-2"
+          onPress={(event) => open('/review', event.currentTarget, () => overviewHeading.current)} />
+      ) : null}
       <IconButton ref={privacyFocus.target('privacy')} label={details ? 'Hide overview details' : 'Show overview details'}
         className={controlTarget} name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
         disabled={!privacy.ready} onPress={() => {
@@ -475,7 +480,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         <View className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
           <View className={`flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 ${search ? 'gap-x-2 pb-2' : 'gap-x-3 pb-3 sm:pb-5'}`}>
             <View className="min-w-[112px] max-w-full flex-1">
-              <Text accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
+              <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
+                accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
               <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
             </View>
             {showActions && inlineActions ? actions : null}

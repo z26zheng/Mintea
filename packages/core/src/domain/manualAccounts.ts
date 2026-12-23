@@ -19,7 +19,8 @@ export function canReviewManualActivityBalance(account: AccountRow | undefined, 
 }
 
 export function canConfirmManualAccountBalance(account: AccountRow, viewerId: string): boolean {
-  return account.owner_user_id === viewerId && account.is_manual && account.type === 'depository' && account.is_asset &&
+  const supportedType = (account.type === 'depository' && account.is_asset) || (account.type === 'credit' && !account.is_asset);
+  return account.owner_user_id === viewerId && account.is_manual && supportedType &&
     !account.plaid_item_id && !account.plaid_account_id && !account.is_hidden && !account.deleted_at && !account.merged_into_account_id &&
     Number.isSafeInteger(account.current_balance_cents) && isManualAccountCurrency(account.currency);
 }

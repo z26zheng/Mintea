@@ -6,18 +6,20 @@ import { isManualAccountCurrency } from '../domain/manualAccounts';
 import type { StatementLedgerRow } from '../domain/statementReconciliation';
 import type { AccountRow } from '../types/database';
 
-const ACCOUNT_FIELDS = 'id,household_id,owner_user_id,type,is_asset,is_manual,plaid_item_id,currency,deleted_at,merged_into_account_id';
+const ACCOUNT_FIELDS = 'id,household_id,owner_user_id,type,is_asset,is_manual,plaid_item_id,plaid_account_id,currency,deleted_at,merged_into_account_id';
 const ENTRY_FIELDS = 'id,updated_at,date,description,currency,amount_cents::text,is_pending,is_hidden,has_splits,transfer_pair_id';
 const STATEMENT_LIMIT = 10_000;
 const PAGE_SIZE = 500;
 type StatementAccount = Pick<AccountRow,
-  'id' | 'household_id' | 'owner_user_id' | 'type' | 'is_asset' | 'is_manual' | 'plaid_item_id' | 'currency' | 'deleted_at' | 'merged_into_account_id'>;
+  'id' | 'household_id' | 'owner_user_id' | 'type' | 'is_asset' | 'is_manual' | 'plaid_item_id' | 'plaid_account_id' |
+  'currency' | 'deleted_at' | 'merged_into_account_id'>;
 type EntryRevision = { id: string; updated_at: string };
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
 export function canReconcileManualAccount(account: StatementAccount, viewerId: string) {
-  return account.owner_user_id === viewerId && account.type === 'depository' && account.is_asset &&
-    account.is_manual && !account.plaid_item_id && !account.deleted_at && !account.merged_into_account_id &&
+  const supportedType = (account.type === 'depository' && account.is_asset) || (account.type === 'credit' && !account.is_asset);
+  return account.owner_user_id === viewerId && supportedType && account.is_manual &&
+    !account.plaid_item_id && !account.plaid_account_id && !account.deleted_at && !account.merged_into_account_id &&
     isManualAccountCurrency(account.currency);
 }
 
@@ -40,7 +42,8 @@ export async function readStatementLedger(
       .abortSignal(signal).maybeSingle();
     ensurePageReadActive(signal);
     if (error) throw new Error('Could not verify this account. Try again.');
-    if (!data || !canReconcileManualAccount(data, viewerId) || data.currency !== account.currency) {
+    if (!data || !canReconcileManualAccount(data, viewerId) || data.currency !== account.currency ||
+        data.type !== account.type || data.is_asset !== account.is_asset) {
       throw new Error('This account changed or is unavailable for reconciliation.');
     }
   }

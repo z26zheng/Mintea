@@ -11,7 +11,13 @@ export type StatementLedgerRow = Pick<TransactionRow,
 
 export type StatementRowFilter = 'all' | 'posted' | 'pending' | 'hidden' | 'transfers' | 'otherCurrency';
 
-export function statementComparison(rows: StatementLedgerRow[], balances: StatementBalances, currency: string) {
+/** Card statements express a purchase as an increase in the amount owed. */
+export function statementMovementCents(amountCents: string, isAsset: boolean): bigint {
+  const amount = BigInt(amountCents);
+  return isAsset ? amount : -amount;
+}
+
+export function statementComparison(rows: StatementLedgerRow[], balances: StatementBalances, currency: string, isAsset = true) {
   let movementCents = 0n;
   let pendingCount = 0;
   const otherCurrencies = new Set<string>();
@@ -21,7 +27,7 @@ export function statementComparison(rows: StatementLedgerRow[], balances: Statem
     } else if (row.currency !== currency) {
       otherCurrencies.add(row.currency);
     } else {
-      movementCents += BigInt(row.amount_cents);
+      movementCents += statementMovementCents(row.amount_cents, isAsset);
     }
   }
   const expectedEndingCents = BigInt(balances.openingCents) + movementCents;

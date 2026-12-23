@@ -19,6 +19,14 @@ action and never requests a bank login.
   session and cached data are absent. Start with a short display and the
   keyboard open. In **More**, both **Profile** and **Settings** should be
   easy to find. In Search try “log out of this phone”.
+- On an email-only build, choose **Used Google on the web?** and follow
+  **Set a Mintea password** for an existing verified Google email. Verify
+  that the same household opens. Try **Resend confirmation** for a separate
+  unverified test address. Test a pasted invitation from the configured web
+  origin and reject a similar host from another deployment.
+- Compare a manual card statement with a purchase, refund and payment. Check
+  an unchanged balance, a credit, both entries of a transfer, and cancellation
+  of the removal review. Verify the recorded balance stays the same.
 - Request two reset emails. Try the older link and then the newer one.
   Reopen the newer link while the exchange is pending. Check that the
   original request completes once. If a link is still loading when the
@@ -514,7 +522,7 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261222154000` and
+1. **Staging.** Rehearse a populated upgrade through `20261222161000` and
    verify row access, authentication assurance, private storage and the
    deployed Edge revision. Verify email delivery and suppression in staging
    before enabling hosted delivery. [Release procedure](RELEASE.md)

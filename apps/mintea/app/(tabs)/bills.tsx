@@ -82,7 +82,9 @@ type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; 
 type PaymentTarget = { scope: string; billId: string; nominalDate: string };
 type PaymentFeedback = { message: string; target: PaymentTarget; status: 'paid' | 'skipped' };
 type CalendarPayment = {
-  target: PaymentTarget;
+  review: number;
+  scope: string;
+  target: Omit<PaymentTarget, 'scope'> | null;
   origin: 'upcoming' | 'cashflow';
   previousMode: BillMode;
   previousMonth: string | null;
@@ -138,9 +140,9 @@ function EmptyMessage({ children }: Pick<ViewProps, 'children'>) {
 export default function Bills() {
   const router = useRouter();
   const focused = useIsFocused();
-  const { fromOverview, billDay, billPlanId, billNominalDate, forecastDay, fromStatement } = useLocalSearchParams<{
+  const { fromOverview, billDay, billPlanId, billNominalDate, forecastDay, forecastBillId, fromStatement } = useLocalSearchParams<{
     fromOverview?: string | string[]; billDay?: string | string[]; forecastDay?: string | string[]; fromStatement?: string;
-    billPlanId?: string | string[]; billNominalDate?: string | string[];
+    billPlanId?: string | string[]; billNominalDate?: string | string[]; forecastBillId?: string | string[];
   }>();
   const consumedOverview = useRef<string | null>(null);
   const { colors } = useTheme();
@@ -175,6 +177,7 @@ export default function Bills() {
   const [monthChoice, setMonthChoice] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [calendarPayment, setCalendarPayment] = useState<CalendarPayment | null>(null);
+  const calendarReview = useRef(0);
   const calendarStatusFocus = useRef<CalendarStatusFocus | null>(null);
   const calendarStatusRow = useRef<View>(null);
   const [savedCalendarStatus, setSavedCalendarStatus] = useState<CalendarStatusFocus | null>(null);
@@ -218,8 +221,9 @@ export default function Bills() {
   const reviewablePayment = paymentFeedback && focused && !recurring.isError && mode === 'upcoming' ? data?.events.find((event) =>
     event.bill.plan?.id === paymentFeedback.target.billId && event.nominalDate === paymentFeedback.target.nominalDate &&
     event.status === paymentFeedback.status) : undefined;
-  const paymentLink = mode === 'calendar' && calendarPayment?.target.scope === reviewScope ? calendarPayment : null;
+  const paymentLink = mode === 'calendar' && calendarPayment?.scope === reviewScope ? calendarPayment : null;
   const selectedPayment = paymentLink?.target;
+  const staleCalendarReview = Boolean(calendarPayment && calendarPayment.scope !== reviewScope);
   const manageSearchValue = manageSearch?.scope === reviewScope ? manageSearch.value : '';
   const manageSearchTerm = manageSearchValue.trim().normalize('NFKC').toLowerCase();
   const matchesBillName = (bills: VisibleBill[]) => manageSearchTerm
@@ -292,9 +296,14 @@ export default function Bills() {
     setAnnualReviews((previous) => previous?.scope === reviewScope ? previous : null);
     setPriceReviews((previous) => previous?.scope === reviewScope ? previous : null);
     setDuplicateReviews((previous) => previous?.scope === reviewScope ? previous : null);
-    setCalendarPayment((previous) => previous?.target.scope === reviewScope ? previous : null);
     setFeedback((previous) => typeof previous === 'string' || previous?.target.scope === reviewScope ? previous : null);
   }, [reviewScope]);
+  useEffect(() => {
+    if (!staleCalendarReview) return;
+    setCalendarPayment(null);
+    setMonthChoice(null);
+    setSelectedDay(null);
+  }, [staleCalendarReview]);
   useEffect(() => {
     if (!dialogAccountUnavailable || recurring.isSaving || opened?.scope !== reviewScope) return;
     setOpened((previous) => closeBillDialog(previous, reviewScope, activeDialog?.id));
@@ -349,8 +358,8 @@ export default function Bills() {
   const earliestMonth = data ? addBillMonths(currentMonth, -12) : '';
   const latestMonth = data ? addBillMonths(currentMonth, 12) : '';
   const outsideMonth = monthChoice && data ? data.events.some(({ date }) => date.slice(0, 7) === monthChoice.slice(0, 7)) : false;
-  const month = monthChoice && (outsideMonth || monthChoice >= earliestMonth && monthChoice <= latestMonth) ? monthChoice : currentMonth;
-  const activeDay = selectedBillCalendarDay(selectedDay, data?.today, month);
+  const month = !staleCalendarReview && monthChoice && (outsideMonth || monthChoice >= earliestMonth && monthChoice <= latestMonth) ? monthChoice : currentMonth;
+  const activeDay = selectedBillCalendarDay(staleCalendarReview ? null : selectedDay, data?.today, month);
   const due = data ? upcomingBillWindow(data.upcoming, data.today, days) : null;
   const monthEnd = data ? addBillDays(addBillMonths(month, 1), -1) : '';
   const calendarEvents = data?.events.filter(({ date }) => date >= month && date <= monthEnd) ?? [];
@@ -395,11 +404,11 @@ export default function Bills() {
     const addFromShortcut = intent === 'add' || intent === 'add-subscription';
     if (addFromShortcut && (!recurring.hasScope || changing.current || calendarPhase === 'saving')) return;
     if (intent === 'past-due' && !completeHistory) return;
-    if ((intent === 'upcoming' || intent === 'estimate-review' || intent === 'past-due' ||
+    if ((intent === 'upcoming' || intent === 'estimate-review' || intent === 'past-due' || intent === 'forecast-bill' ||
       (intent === 'calendar' && (billDay !== undefined || forecastDay !== undefined))) &&
       (!data || recurring.isRefreshing || recurring.historyStatus === 'checking')) return;
     consumedOverview.current = intent;
-    router.setParams({ fromOverview: undefined, billDay: undefined, forecastDay: undefined, billPlanId: undefined, billNominalDate: undefined });
+    router.setParams({ fromOverview: undefined, billDay: undefined, forecastDay: undefined, forecastBillId: undefined, billPlanId: undefined, billNominalDate: undefined });
     if (intent === 'requests') {
       if (calendarPhase === 'checking') cancelCalendar();
       resetSave();
@@ -418,27 +427,53 @@ export default function Bills() {
       setFeedback(intent === 'cancel' ? 'Open a tracked subscription to check its cancellation options.'
         : 'Open a tracked bill to look for Compare prices.');
       scroll.current?.scrollTo({ y: 0, animated: false });
-    } else if ((intent === 'calendar' || intent === 'past-due') && today) {
+    } else if ((intent === 'calendar' || intent === 'past-due' || intent === 'forecast-bill') && today) {
       const exact = billPlanId !== undefined || billNominalDate !== undefined ? { planId: billPlanId, nominalDate: billNominalDate } : undefined;
       const eligible = intent === 'past-due' ? exact ? data?.overdue : []
         : exact && !completeHistory ? []
           : forecastDay === undefined ? data?.upcoming : data?.events.filter(({ date, status }) => date >= today && status === 'expected');
-      const { selected, missing } = overviewCalendarDay(forecastDay ?? billDay, eligible ?? [], exact);
+      // The forecast's proposed payment is still reviewable only while this
+      // exact occurrence is visible, unpaid, and due on the reviewed day.
+      const forecastEvent = intent === 'forecast-bill' && completeHistory && typeof forecastDay === 'string' &&
+        typeof forecastBillId === 'string' && typeof billNominalDate === 'string'
+        ? data?.events.find(({ bill, date, nominalDate, status }) => bill.id === forecastBillId &&
+          date === forecastDay && nominalDate === billNominalDate && date >= today && status === 'expected')
+        : undefined;
+      const { selected, missing } = intent === 'forecast-bill'
+        ? { selected: forecastEvent?.date ?? null, missing: !forecastEvent }
+        : overviewCalendarDay(forecastDay ?? billDay, eligible ?? [], exact);
       setMonthChoice(selected ? selected.slice(0, 7) + '-01' : null);
       setSelectedDay(selected);
-      setFeedback(missing && completeHistory ? (exact ? 'Could not verify that bill and due date. Review the current calendar.'
-        : 'This date is no longer in your upcoming bills. Review the current calendar.') : null);
+      setFeedback(missing && (completeHistory || intent === 'forecast-bill')
+        ? exact || intent === 'forecast-bill' ? 'Could not verify that bill and due date. Review the current calendar.'
+          : 'This date is no longer in your upcoming bills. Review the current calendar.' : null);
       setReturnSubscription(null);
-      if (intent === 'past-due' && selected && typeof billPlanId === 'string' && typeof billNominalDate === 'string') {
-        setCalendarPayment({ target: { scope: reviewScope, billId: billPlanId, nominalDate: billNominalDate },
-          origin: 'cashflow', previousMode: mode, previousMonth: monthChoice, previousDay: selectedDay });
+      const target = forecastEvent ? { billId: forecastEvent.bill.id, nominalDate: forecastEvent.nominalDate }
+        : intent === 'past-due' && selected && typeof billPlanId === 'string' && typeof billNominalDate === 'string'
+          ? { billId: billPlanId, nominalDate: billNominalDate } : null;
+      if (intent === 'forecast-bill' || target) {
+        // A second review can arrive while Bills is still showing the first.
+        const previous = paymentLink?.origin === 'cashflow' ? paymentLink
+          : { previousMode: mode, previousMonth: monthChoice, previousDay: selectedDay };
+        setCalendarPayment({ review: ++calendarReview.current, scope: reviewScope,
+          target, origin: 'cashflow', previousMode: previous.previousMode, previousMonth: previous.previousMonth, previousDay: previous.previousDay });
       } else setCalendarPayment(null);
       setMode('calendar');
       scroll.current?.scrollTo({ y: 0, animated: false });
       if (selected) requestAnimationFrame(() => {
-        if (!agendaHeading.current) return;
-        if (Platform.OS === 'web') agendaHeading.current.focus();
-        else AccessibilityInfo.sendAccessibilityEvent(agendaHeading.current, 'focus');
+        const heading = agendaHeading.current;
+        if (!heading) return;
+        if (Platform.OS === 'web') heading.focus();
+        else if (intent === 'forecast-bill' && scrollContent.current) {
+          const focusHeading = () => {
+            if (heading === agendaHeading.current) AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
+          };
+          heading.measureLayout(scrollContent.current, (_x, y) => {
+            if (heading !== agendaHeading.current) return;
+            scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+            focusHeading();
+          }, focusHeading);
+        } else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
       });
     } else if (intent === 'upcoming' || intent === 'estimate-review') {
       // A prior visit can leave the seven-day list or a different calendar month open.
@@ -472,7 +507,7 @@ export default function Bills() {
       setMode(subscription ? 'subscriptions' : 'upcoming');
       openDialog(newBill(today, defaultCurrency, subscription ? 'subscription' : 'bill'));
     }
-  }, [billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, forecastDay, fromOverview, mode, monthChoice, ready,
+  }, [billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, forecastBillId, forecastDay, fromOverview, mode, monthChoice, paymentLink, ready,
     recurring.hasScope, recurring.historyStatus, recurring.isRefreshing, requestsReady, resetSave, reviewScope, router, selectedDay, today]);
   useEffect(() => {
     if (!fromStatement || !ready || !data || recurring.isRefreshing || recurring.historyStatus === 'checking') return;
@@ -614,7 +649,7 @@ export default function Bills() {
 
   function showUpdatedPayment() {
     if (!paymentFeedback || !reviewablePayment) return;
-    setCalendarPayment({ target: paymentFeedback.target, origin: 'upcoming', previousMode: mode,
+    setCalendarPayment({ review: ++calendarReview.current, scope: reviewScope, target: paymentFeedback.target, origin: 'upcoming', previousMode: mode,
       previousMonth: monthChoice, previousDay: selectedDay });
     setReturnSubscription(null);
     setMonthChoice(`${reviewablePayment.date.slice(0, 7)}-01`);
@@ -1184,9 +1219,9 @@ export default function Bills() {
                                 label={paymentLink.origin === 'cashflow' ? 'Back to Cash flow' : 'Return to Upcoming'} variant="ghost"
                                 onPress={returnFromPayment}
                                 disabled={calendarPhase === 'saving'} /> : null}
-                              {selectedEvents.length ? <BillEvents key={selectedPayment ? `${selectedPayment.billId}:${selectedPayment.nominalDate}` : undefined}
+                              {selectedEvents.length ? <BillEvents key={paymentLink?.review}
                                 initialExpanded={selectedPayment ? selectedEvents.find((event) =>
-                                  event.bill.plan?.id === selectedPayment.billId && event.nominalDate === selectedPayment.nominalDate) : undefined}
+                                  event.bill.id === selectedPayment.billId && event.nominalDate === selectedPayment.nominalDate) : undefined}
                                 events={selectedEvents} today={data.today} completeHistory={completeHistory}
                                 hideDateHeading={Boolean(activeDay)} {...actions}
                                 focusTarget={calendarFocusTarget}

@@ -48,8 +48,15 @@ to its base. Revalidate the household, source spending and both saved
 limits together. If confirmation is lost, check both the new limit and
 the carry amount. [Budget](roadmap/P3-budgeting.md)
 
-The release gate requires schema contract `20261222154000` and the matching
-published Edge revision. The populated isolated run reached 212 migrations. Hosted
+For a manual credit card, keep a dated balance separate from activity.
+Show a credit and an amount owed with opposite signs. A reviewed removal of
+a manual transfer retires both entries together. A second device can check
+the same request even if an account has since been hidden. A stale bill
+cannot start ignoring a payment that is already gone.
+[Transfer review](roadmap/P1-smart-transactions.md#remove-a-recorded-transfer)
+
+The release gate requires schema contract `20261222161000` and the matching
+published Edge revision. The populated isolated run reached 215 migrations. Hosted
 verification, provider connections and signed store review remain pending.
 [Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 

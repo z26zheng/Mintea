@@ -80,6 +80,29 @@ are ineligible. A matching entry at the destination blocks that choice.
 A changed account or transaction requires a fresh review.
 [Move checks](../../supabase/migrations/20261222134000_move_manual_transaction.sql)
 
+### Remove a recorded transfer
+
+On either entry, open **Actions → Remove transfer**. The review shows both
+accounts, the amount and the date. **View other entry** opens the linked entry.
+Both entries are removed together when the transfer was recorded in Mintea
+and you own both eligible manual accounts. If either account is visible to
+Family, anyone who can see it loses that entry. Account balances are recorded
+separately.
+
+Save or reset edits before opening the review. Remove attached receipts and
+review any linked savings or bill evidence first. If this transfer was
+automatically matched to a card statement, the statement may show its payment
+as due again. This removal is permanent. A lost response can be checked with
+the same review, including after an account is hidden. Owned manual
+investment accounts are eligible. Removing their transfer leaves holdings
+and the separate cash-flow journal intact. A reader’s private decision to
+ignore a match stays private and cannot block removal. A stale schedule
+cannot add a new rejection after the payment is removed.
+[Payment and retry checks](../../supabase/migrations/20261222161000_reliable_manual_transfer_removal.sql)
+
+Bank matches still support removing one entry or unlinking
+the match. [Transfer removal checks](../../supabase/migrations/20261222160000_remove_reviewed_manual_transfer.sql)
+
 ### Undo a manual removal
 
 When the confirmation offers Undo, restore the original entry there or

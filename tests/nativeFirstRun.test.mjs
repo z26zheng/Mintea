@@ -185,6 +185,11 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     const { AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx');
     Object.assign(module['../../components/auth/AuthFrame'], { AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard });
   }
+  if (['app/(auth)/sign-in.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
+    module['../../components/auth/RequestConfirmationLink'] = load('components/auth/RequestConfirmationLink.tsx', {
+      ...module, './AuthFrame': module['../../components/auth/AuthFrame'], '../ui': module['../../components/ui'],
+    });
+  }
   if (['app/(auth)/forgot-password.tsx', 'app/(auth)/reset-password.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
     module['../../components/auth/SignedInAccountHelp'] = load('components/auth/SignedInAccountHelp.tsx', {
       ...module, './AuthFrame': module['../../components/auth/AuthFrame'],
@@ -193,7 +198,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   if (path === 'app/(auth)/auth/callback.tsx') {
     for (const name of ['lib/auth', 'lib/authFlow', 'components/ui', 'components/auth/AuthFrame', 'components/auth/SignedInAccountHelp',
-      'components/auth/FinishSignIn', 'components/auth/useEmailCooldown']) {
+      'components/auth/FinishSignIn', 'components/auth/RequestConfirmationLink', 'components/auth/useEmailCooldown']) {
       module[`../../../${name}`] = module[`../../${name}`];
     }
   }
@@ -732,6 +737,81 @@ test('native Home is disabled while submitting signup and returns on email confi
   assertAuthResources(screen);
 });
 
+test('fresh signed-out readers can resend a missing confirmation on web, Android and iOS', async () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const calls = [];
+    const delivered = Promise.withResolvers();
+    const cooldown = {
+      seconds: 0,
+      canResend: () => cooldown.seconds === 0,
+      start: () => { cooldown.seconds = 60; },
+      clear: () => { cooldown.seconds = 0; },
+    };
+    const auth = { resendConfirmation: (...args) => { calls.push(args); return delivered.promise; } };
+    const screen = view('app/(auth)/sign-in.tsx', { platform, auth, emailCooldown: cooldown, width: 320, height: 530 });
+    screen.render();
+    assert.equal(screen.actions.has('Forgot your password?'), true, platform);
+    screen.fields.get('Password').onChangeText('previous-draft');
+    screen.actions.get('Resend confirmation').onPress();
+    assert.match(screen.render(), /Send a new confirmation email/, platform);
+    screen.focusCurrentRoute();
+    if (platform !== 'web') assert.equal(screen.focus.at(-1), 'Send a new confirmation email', platform);
+    assert.deepEqual([...screen.fields.keys()], ['Email address'], platform);
+    assert.deepEqual(calls, [], platform);
+
+    await screen.actions.get('Send confirmation email').onPress();
+    assert.equal(screen.focus.at(-1), 'Email address', platform);
+    screen.fields.get('Email address').onChangeText(' reader@example.test ');
+    screen.render();
+    const submit = screen.fields.get('Email address').onSubmitEditing;
+    const sending = submit();
+    await submit();
+    screen.render();
+    assert.equal(screen.actions.get('Back to sign in').disabled, true, platform);
+    assertAuthResources(screen, false);
+    assert.deepEqual(calls, [['reader@example.test', null]], platform);
+    delivered.resolve();
+    await sending;
+    const notice = screen.render();
+    assert.match(notice, /If this address still needs confirmation, a new link is on its way/, platform);
+    assert.match(notice, platform === 'web' ? /in this browser\./ : /in Mintea on this device\./);
+    if (platform === 'ios') {
+      screen.focusCurrentRoute();
+      assert.match(screen.focus.at(-1), /Check your inbox.*Open it in Mintea on this device/);
+      assert.equal(screen.hiddenNotices.some((notice) => notice.includes('a new link is on its way')), true);
+    }
+    assert.equal(screen.actions.get('Resend in 60s').disabled, true, platform);
+    assertAuthResources(screen);
+
+    screen.actions.get('Back to sign in').onPress();
+    screen.render();
+    assert.equal(screen.fields.get('Password').value, '', platform);
+    screen.actions.get('Resend confirmation').onPress();
+    screen.render();
+    assert.equal(screen.actions.get('Resend in 60s').disabled, true, platform);
+    assert.deepEqual(screen.calls, [], platform);
+  }
+});
+
+test('resending from sign-in preserves a delivered invitation and keeps a pasted invitation private', async () => {
+  const invite = 'a'.repeat(64);
+  for (const [params, expectedInvite] of [[{ '#': `token=${invite}` }, invite], [{ resume: 'family-switch' }, null]]) {
+    const calls = [];
+    const screen = view('app/(auth)/sign-in.tsx', { params, platform: 'web', auth: {
+      familySwitch: { token: invite, pasted: true },
+      resendConfirmation: async (...args) => { calls.push(args); },
+    } });
+    screen.render();
+    screen.fields.get('Email address').onChangeText('reader@example.test');
+    screen.render();
+    screen.actions.get('Resend confirmation').onPress();
+    assert.equal(screen.render().includes('paste your invitation again'), !expectedInvite);
+    assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
+    await screen.actions.get('Send confirmation email').onPress();
+    assert.deepEqual(calls, [['reader@example.test', expectedInvite]]);
+  }
+});
+
 test('an expired signup link can be resent by email with its family invitation intact', async () => {
   const invite = 'a'.repeat(64);
   const requests = [];
@@ -817,7 +897,7 @@ test('a confirmation resend failure leaves the entered email available to retry'
   assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
   assert.equal(screen.fields.get('Email address').editable, true);
   await screen.actions.get('Send confirmation email').onPress();
-  assert.match(screen.render(), /If this address still needs confirmation.*Open it on this device/);
+  assert.match(screen.render(), /If this address still needs confirmation.*Open it in Mintea on this device/);
   assert.equal(requests, 2);
 });
 
@@ -1182,4 +1262,53 @@ test('native category review previews a refund against the current limits, witho
   assert.match(cashFlow, /Net cash flow\$3,732\.90/);
   assert.match(cashFlow, /Net spending\$2,763\.10/);
   assert.equal(sample.sampleRows()[10].category, 'Shopping');
+});
+
+test('an email-only phone can set a Mintea password for an existing web account without creating another one', async () => {
+  for (const platform of ['ios', 'android']) {
+    const invite = 'a'.repeat(64);
+    const calls = [];
+    const auth = {
+      resumeInvite: (token) => calls.push(['invite', token]),
+      setPasswordResetDraft: (address) => calls.push(['draft', address]),
+      requestPasswordReset: async (...args) => calls.push(['reset', ...args]),
+      signUp: () => assert.fail('Setup must not create an account.'),
+      signInWithProvider: () => assert.fail('This build has no native browser provider.'),
+    };
+    const signIn = view('app/(auth)/sign-in.tsx', { platform, auth, params: { invite }, width: 320, height: 530 });
+    signIn.render();
+    signIn.fields.get('Password').onChangeText('do-not-carry');
+    signIn.fields.get('Email address').onChangeText(' web@example.test ');
+    signIn.render();
+    signIn.actions.get('Used Google on the web?').onPress();
+    signIn.render();
+    assert.equal(signIn.fields.get('Password').value, '');
+    assert.deepEqual(calls, [['invite', invite], ['draft', 'web@example.test']]);
+    const params = { setup: 'google', resume: 'family' };
+    assert.deepEqual(signIn.calls, [['push', { pathname: '/(auth)/forgot-password', params }]]);
+    const request = view('app/(auth)/forgot-password.tsx', { platform, params, auth: {
+      ...auth, resumedInvite: invite, passwordResetDraft: 'web@example.test',
+    } });
+    assert.match(request.render(), /Set a Mintea password.*existing Mintea account.*Google password stays the same/);
+    assert.deepEqual([...request.fields.keys()], ['Email address']);
+    assert.equal(calls.some(([name]) => name === 'reset'), false);
+    await request.actions.get('Send reset link').onPress();
+    assert.deepEqual(calls.at(-1), ['reset', 'web@example.test', invite]);
+    assert.match(request.render(), /Check your inbox.*If a Mintea account uses.*on this device/);
+    assertAuthResources(request);
+  }
+});
+
+test('Google-enabled builds retain direct provider sign-in and web setup does not claim a native provider', () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const options = { platform, auth: { providers: platform === 'ios' ? ['google', 'apple'] : ['google'] } };
+    const form = view('app/(auth)/sign-in.tsx', options);
+    form.render();
+    assert.equal(form.actions.has('Used Google on the web?'), false);
+    assert.ok(form.actions.has('Continue with Google'));
+    if (platform === 'web') {
+      const signup = view('app/(auth)/sign-in.tsx', { ...options, params: { mode: 'sign-up' } });
+      assert.match(signup.render(), /set a Mintea password for the same account/);
+    }
+  }
 });

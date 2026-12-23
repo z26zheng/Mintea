@@ -43,6 +43,9 @@ restricted portions even when public content is available.
 [Apple review, §2.1(a)](https://developer.apple.com/app-store/review/guidelines/#app-completeness) · [Google App access](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
 
 Native sign-in uses Mintea email and password with both store switches off.
+Existing Google users can choose **Used Google on the web?** to set a
+separate Mintea password through their verified inbox. The app never asks
+for a Google password. Verify this path with the signed build.
 An opted-in Android build adds Google. An opted-in iOS build pairs Google
 with Sign in with Apple. Complete the provider, account deletion and device
 checks before enabling the applicable [store build switch](STORE_BUILDS.md#native-provider-sign-in).

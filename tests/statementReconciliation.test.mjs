@@ -3,7 +3,7 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
-import { filterStatementRows, formatStatementCents, statementComparison } from '../packages/core/src/domain/statementReconciliation.ts';
+import { filterStatementRows, formatStatementCents, statementComparison, statementMovementCents } from '../packages/core/src/domain/statementReconciliation.ts';
 import { asUser, card, cash, home, linked, member, outsider, owner, rows, scenario } from './support/household.mjs';
 
 const source = new URL('../packages/core/src/', import.meta.url).href;
@@ -38,6 +38,7 @@ test('statement arithmetic is exact for large ledger amounts, overdrafts and eit
   assert.equal(isStatementDate('2024-02-29'), true);
   assert.equal(isStatementDate('2026-02-29'), false);
   assert.equal(isStatementDate('0000-01-01'), false);
+  assert.equal(statementMovementCents('-9223372036854775808', false), 9223372036854775808n);
 });
 
 /** Exercise the SDK query against PGlite with a deliberately smaller response cap. */
@@ -55,7 +56,7 @@ function localLedgerClient(db, requests, beforeRevisionPage = () => {}) {
       let result;
       if (pathname.endsWith('/accounts')) {
         result = await rows(db, `
-          select id,household_id,owner_user_id,type,is_asset,is_manual,plaid_item_id,currency,deleted_at,merged_into_account_id
+          select id,household_id,owner_user_id,type,is_asset,is_manual,plaid_item_id,plaid_account_id,currency,deleted_at,merged_into_account_id
           from accounts where id=$1 and household_id=$2 and owner_user_id=$3
         `, [value('id', 'eq'), value('household_id', 'eq'), value('owner_user_id', 'eq')]);
       } else {
@@ -151,4 +152,47 @@ test('statement read uses both dates, whole entries, exact keyset pages, account
   assert.equal(canReconcileManualAccount(bankAccount, owner), false);
   await db.query("insert into auth.mfa_factors(user_id,status) values ($1,'verified')", [owner]);
   await asUser(db, owner, () => assert.rejects(read(client), /unavailable/));
+}));
+
+test('a manual card statement adds purchases and subtracts refunds and payments from the amount owed', () => scenario(async (db) => {
+  const [account] = await rows(db, 'select * from accounts where id=$1', [card]);
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency,is_pending)
+    values ($1,$2,'2026-01-11',-4000,'Purchase','CAD',false),
+      ($1,$2,'2026-01-16',1000,'Refund','CAD',false),
+      ($1,$2,'2026-01-17',-2000,'Pending','EUR',true)`, [home, card]);
+  await asUser(db, owner, () => rows(db, `
+    select * from capture_manual_transaction($1,'statement-card-payment','transfer',$2,'CAD',
+      '2026-01-20',3000,'Card payment',null,null,'{}',$3)
+  `, [home, cash, card]));
+  const transactions = () => rows(db, 'select id,updated_at from transactions where account_id=$1 order by id', [card]);
+  const before = await transactions();
+  const snapshots = () => rows(db, 'select date,balance_cents from account_balances where account_id=$1 order by date', [card]);
+  const beforeSnapshots = await snapshots();
+  const client = localLedgerClient(db, []);
+  const read = (viewer = owner, target = account) => readStatementLedger(client, target, viewer, range, new AbortController().signal);
+  const statement = await asUser(db, owner, () => read());
+  assert.deepEqual(statement.map(({ description, amount_cents }) => [description, statementMovementCents(amount_cents, false)]), [
+    ['Card payment', -3000n], ['Pending', 2000n], ['Refund', -1000n], ['Purchase', 4000n],
+  ]);
+  assert.deepEqual(statementComparison(statement, { openingCents: 7500, endingCents: 7500 }, 'CAD', false), {
+    pendingCount: 1, postedCount: 3, otherCurrencies: [],
+    totals: { movementCents: 0n, expectedEndingCents: 7500n, differenceCents: 0n },
+  });
+  const compareCredit = (endingCents) => statementComparison(statement, { openingCents: -2500, endingCents }, 'CAD', false).totals;
+  assert.equal(compareCredit(-2500).expectedEndingCents, -2500n);
+  assert.equal(compareCredit(-2400).differenceCents, 100n);
+  assert.equal(compareCredit(-2600).differenceCents, -100n);
+  assert.deepEqual(await transactions(), before);
+  assert.deepEqual(await snapshots(), beforeSnapshots);
+  assert.equal((await rows(db, 'select current_balance_cents from accounts where id=$1', [card]))[0].current_balance_cents,
+    account.current_balance_cents);
+
+  await db.query("update accounts set visibility='family' where id=$1", [card]);
+  await asUser(db, member, async () => {
+    assert.equal((await transactions()).length, 4);
+    await assert.rejects(read(member), /unavailable/);
+  });
+  for (const changes of [{ plaid_account_id: 'linked-card' }, { is_asset: true }, { currency: 'JPY' }, { type: 'loan' }]) {
+    assert.equal(canReconcileManualAccount({ ...account, ...changes }, owner), false);
+  }
 }));

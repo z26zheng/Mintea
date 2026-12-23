@@ -466,6 +466,7 @@ export function TransferMatchPanel<Candidate extends TransferCandidateRow>({
   disabled = false,
   onMatch,
   onUnlink,
+  onOpenPair,
 }: {
   transaction: TransactionRow;
   pairedTransaction?: TransactionRow | null;
@@ -479,6 +480,7 @@ export function TransferMatchPanel<Candidate extends TransferCandidateRow>({
   disabled?: boolean;
   onMatch: (candidate: Candidate) => void;
   onUnlink: () => void;
+  onOpenPair?: () => void;
 }) {
   if (!transaction.transfer_pair_id && !error && candidates.length === 0) {
     return null;
@@ -538,14 +540,10 @@ export function TransferMatchPanel<Candidate extends TransferCandidateRow>({
               )}
             </View>
 
-            <Button
-              label="Unlink transfer"
-              variant="secondary"
-              onPress={onUnlink}
-              loading={unlinking}
-              disabled={disabled}
-              className="mt-3"
-            />
+            <View className="mt-3 flex-row flex-wrap gap-2">
+              {onOpenPair ? <Button label="View other entry" variant="secondary" onPress={onOpenPair} disabled={disabled} /> : null}
+              <Button label="Unlink transfer" variant="secondary" onPress={onUnlink} loading={unlinking} disabled={disabled} />
+            </View>
           </View>
         ) : loading ? (
           <Text className="text-sm text-ink-500 dark:text-ink-400 mt-3">

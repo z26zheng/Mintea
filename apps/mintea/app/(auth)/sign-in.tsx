@@ -23,6 +23,7 @@ import { AuthButton, AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, Auth
 import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { AuthPasswordField } from '../../components/auth/AuthPasswordField';
 import { FinishSignIn } from '../../components/auth/FinishSignIn';
+import { RequestConfirmationLink } from '../../components/auth/RequestConfirmationLink';
 import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
 import { Field, Loading } from '../../components/ui';
 
@@ -74,6 +75,7 @@ export default function SignIn() {
   const [notice, setNotice] = useState<string | null>(status?.notice ?? null);
   const [busy, setBusy] = useState<Action | null>(null);
   const [confirmation, setConfirmation] = useState<{ email: string; sent: boolean } | null>(null);
+  const [requestingConfirmation, setRequestingConfirmation] = useState(false);
   const cooldown = useEmailCooldown();
   const clearCooldown = cooldown.clear;
 
@@ -118,6 +120,7 @@ export default function SignIn() {
     setPassword('');
     setPasswordTouched(false);
     setConfirmation(null);
+    setRequestingConfirmation(false);
     setEmailTouched(false);
     setError(null);
     setProviderError(null);
@@ -168,6 +171,22 @@ export default function SignIn() {
     if (activeAction.current !== action) return;
     activeAction.current = null;
     setBusy(null);
+  }
+
+  function openPasswordHelp(setup = false) {
+    if (activeAction.current) return;
+    if (Platform.OS === 'web') cancelWebSignIn();
+    dismissNativeAuthKeyboard();
+    clearPassword();
+    resumeInvite(externalInvite);
+    setPasswordResetDraft(passwordResetPrefill(email));
+    router.push({
+      pathname: '/(auth)/forgot-password',
+      ...(externalInvite || setup ? { params: {
+        ...(externalInvite ? { resume: 'family' } : {}),
+        ...(setup ? { setup: 'google' } : {}),
+      } } : {}),
+    });
   }
 
   function showConfirmation(sent: boolean) {
@@ -259,6 +278,22 @@ export default function SignIn() {
       finish(action);
     }
   }
+
+  function openConfirmationRequest() {
+    if (activeAction.current) return;
+    dismissNativeAuthKeyboard();
+    clearPassword();
+    setError(null);
+    setProviderError(null);
+    setRequestingConfirmation(true);
+    clearLinkError();
+  }
+
+  if (requestingConfirmation) return (
+    <RequestConfirmationLink initialEmail={email} nativeHome={Boolean(nativeHome)} familyPaste={pastedWebInvite}
+      cooldown={cooldown} onSend={(address) => resendConfirmation(address, externalInvite)}
+      backLabel="Back to sign in" goToSignIn={() => setRequestingConfirmation(false)} />
+  );
 
   if (confirmation) {
     return (
@@ -370,20 +405,9 @@ export default function SignIn() {
         disabled={Boolean(busy && busy !== 'password')}
       />
       {!isSignUp ? (
-        <View className="items-center">
-          <AuthTextButton
-            label="Forgot your password?"
-            onPress={() => {
-              if (Platform.OS === 'web') cancelWebSignIn();
-              resumeInvite(externalInvite);
-              setPasswordResetDraft(passwordResetPrefill(email));
-              router.push({
-                pathname: '/(auth)/forgot-password',
-                ...(externalInvite ? { params: { resume: 'family' } } : {}),
-              });
-            }}
-            disabled={Boolean(busy)}
-          />
+        <View className="flex-row flex-wrap justify-center gap-x-1">
+          <AuthTextButton label="Forgot your password?" onPress={() => openPasswordHelp()} disabled={Boolean(busy)} />
+          <AuthTextButton label="Resend confirmation" onPress={openConfirmationRequest} disabled={Boolean(busy)} />
         </View>
       ) : null}
       <View className="flex-row flex-wrap items-center justify-center">
@@ -396,7 +420,17 @@ export default function SignIn() {
           disabled={Boolean(busy)}
         />
       </View>
+      {Platform.OS !== 'web' && !providers.includes('google') ? (
+        <View className="items-center">
+          <AuthTextButton label="Used Google on the web?" onPress={() => openPasswordHelp(true)} disabled={Boolean(busy)} />
+        </View>
+      ) : null}
       {!providersFirst && providerButtons ? <><AuthDivider />{providerButtons}</> : null}
+      {isSignUp && Platform.OS === 'web' && providers.includes('google') ? (
+        <Text className="text-center text-sm leading-5 text-ink-600 dark:text-ink-300">
+          If your phone only offers email sign-in, you can set a Mintea password for the same account.
+        </Text>
+      ) : null}
 
       <AuthResourceLinks disabled={Boolean(busy)} />
       {Platform.OS !== 'web' && !invite && !reviewFamily && !linkError ? (

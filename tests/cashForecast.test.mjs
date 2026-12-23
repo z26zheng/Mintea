@@ -370,6 +370,7 @@ test('manual bill takes precedence over a detected stream and follows moved, pai
   assert.deepEqual(result.events, [{
     id: 'bill:manual:2026-12-25', date: '2026-12-30', name: 'Internet',
     amountCents: -5000, kind: 'tracked-bill',
+    billOccurrence: { billId: 'manual', date: '2026-12-30', nominalDate: '2026-12-25' },
   }]);
   assert.deepEqual([...result.coveredPayments], ['internet-november']);
 });
@@ -499,9 +500,12 @@ test('cash and currency scope excludes card bills and stale account inference', 
   assert.equal(result.excludedTrackedCount, 1);
   assert.deepEqual(result.unmappedBills, [{
     id: 'card-payment', name: 'Card payment', accountName: 'credit', date: '2026-12-25', amountCents: 5000, reason: 'outside-cash',
+    billOccurrence: { billId: 'card-payment', date: '2026-12-25', nominalDate: '2026-12-25' },
   }]);
-  assert.ok(result.events.some((event) => event.id.startsWith('bill:known-manual:')));
-  assert.ok(result.events.some((event) => event.id.startsWith('bill:detected:')));
+  for (const billId of ['known-manual', 'detected']) {
+    assert.deepEqual(result.events.find(({ id }) => id.startsWith(`bill:${billId}:`))?.billOccurrence,
+      { billId, date: '2026-12-25', nominalDate: '2026-12-25' });
+  }
   assert.ok(result.events.every((event) => !/card-payment|foreign-bill|stale-detected/.test(event.id)));
   assert.deepEqual(setupBills({ plans: [], includeDetected: false }).events, []);
 });

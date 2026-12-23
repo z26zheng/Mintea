@@ -364,6 +364,24 @@ export async function applyReviewedTransactionAction(client: MinteaClient, id: s
   if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
+export async function fetchManualTransferRemovalPreview(client: MinteaClient, id: string, signal: RequestSignal) {
+  const { data, error } = await client.rpc('preview_manual_transfer_removal', { p_id: id }).abortSignal(signal).maybeSingle();
+  if (error) {
+    if (['PGRST202', '42883'].includes(error.code)) throw new Error('Removing both entries requires a Mintea update.');
+    throw Object.assign(new Error(error.message), { code: error.code });
+  }
+  return data;
+}
+
+export async function removeReviewedManualTransfer(
+  client: MinteaClient, id: string, removal: { reviewRevision: string; requestId: string },
+) {
+  const { error } = await client.rpc('remove_reviewed_manual_transfer', {
+    p_id: id, p_review_revision: removal.reviewRevision, p_request_id: removal.requestId,
+  });
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
+}
+
 export async function removeManualTransactionWithUndo(
   client: MinteaClient, input: { id: string; revision: string; accountRevision: string; requestId: string },
 ) {

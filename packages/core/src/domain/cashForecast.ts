@@ -73,6 +73,8 @@ export function reviewPartialStatementPayments(
   return [...new Set([...owners].flatMap(([id, event]) => ambiguous.has(id) ? [] : [event]))];
 }
 
+export type ForecastBillOccurrence = { billId: string; date: string; nominalDate: string };
+
 export type ForecastEvent = {
   id: string;
   date: string;
@@ -81,6 +83,7 @@ export type ForecastEvent = {
   kind: 'paycheck' | 'tracked-bill' | 'estimated-bill' | 'debt-extra' | 'cash-cushion';
   paycheckSource?: 'entered';
   paycheckEvidence?: Pick<CashActivity, 'id' | 'date' | 'amountCents'>[];
+  billOccurrence?: ForecastBillOccurrence;
 };
 
 export type EnteredPaycheck = { date: string; amountCents: number };
@@ -345,6 +348,7 @@ export function collectForecastBills({
   const ambiguousPaymentDates = new Set<string>();
   const unmapped = new Map<string, {
     id: string; name: string; date: string; amountCents: number; accountName: string | null;
+    billOccurrence: ForecastBillOccurrence;
     reason: 'unassigned' | 'outside-cash';
   }>();
   for (const event of events) {
@@ -355,6 +359,7 @@ export function collectForecastBills({
       ambiguousPaymentDates.add(event.date);
     }
     if (event.date < today) continue;
+    const billOccurrence = { billId: bill.id, date: event.date, nominalDate: event.nominalDate };
     if (!inScope(bill) || !eligible(bill)) {
       // A payment assigned to another known cash account is simply outside
       // this selection. Keep the next occurrence of each other excluded plan
@@ -366,6 +371,7 @@ export function collectForecastBills({
         if (!previous || event.date < previous.date) {
           unmapped.set(bill.id, {
             id: bill.id, name: bill.name, date: event.date, amountCents: event.amountCents,
+            billOccurrence,
             reason: bill.accountId ? 'outside-cash' : 'unassigned',
             accountName: bill.accountId ? bill.accountName || null : null,
           });
@@ -378,6 +384,7 @@ export function collectForecastBills({
     modeled.push({
       id: `bill:${bill.id}:${event.nominalDate}`, date: event.date, name: bill.name,
       amountCents: -event.amountCents, kind: bill.plan ? 'tracked-bill' : 'estimated-bill',
+      billOccurrence,
     });
   }
 

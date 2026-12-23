@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { formatFullDate, formatMoney, formatShortDate, type collectForecastBills } from '@mintea/core';
+import { formatFullDate, formatMoney, formatShortDate, type collectForecastBills, type ForecastBillOccurrence } from '@mintea/core';
 
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { Money } from '../ui';
@@ -12,7 +12,7 @@ const ROW = 'min-h-11 flex-row items-center justify-between gap-2 rounded-lg foc
 export function ForecastExcludedBills({ bills, currency, onReview }: {
   bills: ReturnType<typeof collectForecastBills>['unmappedBills'];
   currency: string;
-  onReview: (date: string) => void;
+  onReview: (bill: ForecastBillOccurrence) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const focus = useInlineFocus<'summary'>();
@@ -38,7 +38,7 @@ export function ForecastExcludedBills({ bills, currency, onReview }: {
         const reason = bill.reason === 'unassigned' ? 'No payment account'
           : bill.accountName ? `Scheduled on ${bill.accountName}` : 'Payment account outside this cash forecast';
         return (
-          <Pressable key={bill.id} accessibilityRole="button" onPress={() => onReview(bill.date)}
+          <Pressable key={bill.id} accessibilityRole="button" onPress={() => onReview(bill.billOccurrence)}
             accessibilityLabel={`Review ${bill.name} in Bills, ${formatFullDate(bill.date)}, ${formatMoney(bill.amountCents, { currency })}. ${reason}.`}
             className={`${ROW} flex-wrap border-t border-ink-100 py-2 dark:border-ink-800`}>
             <View className="min-w-[118px] flex-1">

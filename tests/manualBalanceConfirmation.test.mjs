@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { summarizeCardUsage } from '../packages/core/src/domain/cardUsage.ts';
 import { scenario, asUser, rows, owner, member, outsider, home, cash, card, linked, property } from './support/household.mjs';
 
 const session = 'bc090000-0000-4000-8000-000000000001';
@@ -7,6 +8,7 @@ const memberSession = 'bc090000-0000-4000-8000-000000000002';
 const outsiderSession = 'bc090000-0000-4000-8000-000000000003';
 const goal = 'bc090000-0000-4000-8000-000000000004';
 const savings = 'bc090000-0000-4000-8000-000000000005';
+const overpaidCard = 'bc090000-0000-4000-8000-000000000006';
 const claim = (db, id, aal = 'aal1') => rows(db, "select set_config('request.jwt.claims', $1, false)",
   [JSON.stringify({ session_id: id, aal })]);
 const draft = async (db, id = cash) => (await rows(db, `select account.id, account.updated_at::text as revision,
@@ -81,18 +83,68 @@ test('a stale account, reporting day or same-day observation cannot overwrite ne
   await asUser(db, owner, () => assert.rejects(confirm(db, { ...reviewed, day: latestDay }), conflict));
 }));
 
-test('balance confirmation requires the active owner session and an unlinked visible manual deposit account', () => scenario(async (db) => {
+test('the existing confirmation RPC also dates manual card debt and overpayment after upgrade', () => scenario(async (db, upgrade) => {
+  await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal1')", [session, owner]);
+  await claim(db, session);
+  await db.query('update accounts set limit_cents=100000 where id=$1', [card]);
+  await db.query(`insert into accounts (id,household_id,owner_user_id,name,type,is_manual,visibility,is_asset,current_balance_cents,currency,limit_cents)
+    values ($1,$2,$3,'Overpaid Card','credit',true,'private',false,1234,'CAD',100000)`, [overpaidCard, home, owner]);
+  const reviewed = await draft(db, card);
+  const overpaid = await draft(db, overpaidCard);
+  await db.query(`insert into account_balances (household_id,account_id,date,balance_cents,balance_currency)
+    values ($1,$2,$3::date-5,$4,$5)`, [home, card, reviewed.day, reviewed.cents, reviewed.currency]);
+  const previous = await history(db, card);
+  const accounts = await rows(db, 'select * from accounts where id in ($1,$2)', [card, overpaidCard]);
+  const activity = () => rows(db, 'select id,amount_cents from transactions where account_id in ($1,$2) order by id', [card, overpaidCard]);
+  const before = await activity();
+  const usage = async () => summarizeCardUsage({
+    accounts, scope: { householdId: home, readerId: owner }, connections: [], now: Date.now(), today: reviewed.day,
+    balances: await rows(db, `select distinct on (account_id) account_id as "accountId", date::text,
+      balance_cents::text as "balanceCents", balance_currency as currency
+      from account_balances where account_id in ($1,$2) order by account_id,date desc`, [card, overpaidCard]),
+  })[0];
+  assert.deepEqual((await usage()).cards.map(({ state }) => state).sort(), ['stale-balance', 'unverified-balance']);
+  await asUser(db, owner, async () => {
+    await assert.rejects(confirm(db, reviewed), forbidden);
+    const cashBeforeUpgrade = await draft(db);
+    assert.deepEqual(await confirm(db, cashBeforeUpgrade), [{ confirmed_on: cashBeforeUpgrade.day }]);
+  });
+  await upgrade();
+  await asUser(db, owner, async () => {
+    const cashAfterUpgrade = await draft(db);
+    assert.deepEqual(await confirm(db, cashAfterUpgrade), [{ confirmed_on: cashAfterUpgrade.day }]);
+    for (const target of [reviewed, overpaid]) {
+      await assert.rejects(confirm(db, { ...target, cents: -target.cents }), conflict);
+      assert.deepEqual(await confirm(db, target), [{ confirmed_on: target.day }]);
+      assert.deepEqual(await confirm(db, target), [{ confirmed_on: target.day }]);
+    }
+  });
+  assert.deepEqual(await history(db, card), [...previous, { date: reviewed.day, cents: reviewed.cents, currency: 'CAD' }]);
+  assert.deepEqual(await history(db, overpaidCard), [{ date: overpaid.day, cents: 1234, currency: 'CAD' }]);
+  const group = await usage();
+  assert.equal(group.included, 2);
+  assert.equal(group.owedCents, 28345n);
+  assert.equal(group.creditCents, 1234n);
+  assert.equal(group.limitCents, 200000n);
+  assert.deepEqual(await draft(db, card), reviewed);
+  assert.deepEqual(await draft(db, overpaidCard), overpaid);
+  assert.deepEqual(await activity(), before);
+}, { deferFrom: '20261222155000' }));
+
+test('balance confirmation requires the active owner session and an unlinked visible manual cash account or card', () => scenario(async (db) => {
   await db.exec('alter table auth.sessions add column not_after timestamptz');
   await db.query(`insert into auth.sessions (id,user_id,aal) values ($1,$4,'aal1'),($2,$5,'aal1'),($3,$6,'aal1')`,
     [session, memberSession, outsiderSession, owner, member, outsider]);
   const reviewed = await draft(db);
+  const reviewedCard = await draft(db, card);
   await asUser(db, owner, () => assert.rejects(confirm(db, reviewed), forbidden));
   for (const [id, reader] of [[memberSession, member], [outsiderSession, outsider], [memberSession, owner]]) {
     await claim(db, id);
     await asUser(db, reader, () => assert.rejects(confirm(db, reviewed), forbidden));
+    await asUser(db, reader, () => assert.rejects(confirm(db, reviewedCard), forbidden));
   }
   await claim(db, session);
-  for (const id of [card, property, linked]) {
+  for (const id of [property, linked]) {
     const ineligible = await draft(db, id);
     await asUser(db, owner, () => assert.rejects(confirm(db, ineligible), forbidden));
   }
@@ -101,9 +153,13 @@ test('balance confirmation requires the active owner session and an unlinked vis
   await db.query('update auth.sessions set not_after=null where id=$1', [session]);
   await db.query("insert into auth.mfa_factors (user_id,status) values ($1,'verified')", [owner]);
   await asUser(db, owner, () => assert.rejects(confirm(db, reviewed), forbidden));
+  await asUser(db, owner, () => assert.rejects(confirm(db, reviewedCard), forbidden));
   await claim(db, session, 'aal2');
   await asUser(db, owner, () => assert.rejects(confirm(db, reviewed), forbidden));
   await db.query("update auth.sessions set aal='aal2' where id=$1", [session]);
+  await db.query('update accounts set is_hidden=true where id=$1', [card]);
+  const hiddenCard = await draft(db, card);
+  await asUser(db, owner, () => assert.rejects(confirm(db, hiddenCard), forbidden));
   await db.query('update accounts set is_hidden=true where id=$1', [cash]);
   const hidden = await draft(db);
   await asUser(db, owner, () => assert.rejects(confirm(db, hidden), forbidden));

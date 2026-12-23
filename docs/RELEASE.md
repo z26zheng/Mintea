@@ -158,6 +158,17 @@ integration can start a production build before GitHub Actions finishes.
    A busy household or membership must interrupt cleanup before any deletion.
    Retry after the competing operation finishes. Check the remaining member’s
    account and the existing disconnection records.
+   Apply [manual card confirmation](../supabase/migrations/20261222155000_confirm_manual_card_balance.sql).
+   Verify both a balance owed and a credit. Simultaneous confirmations
+   must preserve the credit limit, activity and one dated observation.
+   Apply [reviewed transfer removal](../supabase/migrations/20261222160000_remove_reviewed_manual_transfer.sql)
+   and [the payment guard and retry checks](../supabase/migrations/20261222161000_reliable_manual_transfer_removal.sql).
+   Confirm only authenticated owners can approve eligible pairs. Existing
+   receipts and linked bill evidence must block removal. A private ignored
+   match must stay private. Try a second submission after hiding the account
+   and check that a stale bill cannot ignore a removed payment.
+   Verify contract `20261222161000` and a cleared deployment revision before
+   deploying workers.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
    the cleanup migration and service-only access to the completion function.
@@ -171,7 +182,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261222154000@<full commit SHA>` for the exact build.
+   result must equal `20261222161000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -181,7 +192,12 @@ integration can start a production build before GitHub Actions finishes.
 
 ## Rehearsal and verification
 
-An isolated PostgreSQL 17 run reached contract `20261222154000` with 212
+The populated upgrade from migration 214 to 215 kept all 24 accounts,
+336 transactions and seven memberships. A separate clean installation at
+`20261222161000` passed 61 local API scenarios on PostgreSQL 17.
+[Card and transfer results](PRODUCT_REVIEW.md#everyday-account-and-activity-checks-december-23)
+
+An earlier PostgreSQL 17 run reached contract `20261222154000` with 212
 migrations, 302 transactions and seven accounts. All 61 local API scenarios
 passed. [Deletion review checks](PRODUCT_REVIEW.md#account-deletion-december-23)
 exercised interrupted confirmation, changes to the household and retention

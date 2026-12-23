@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,8 +10,9 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { useHouseholdCalendarReady, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
+import { useRouteModal } from '../../lib/routeModal';
 import { Button, Card, DecorativeIcon, ErrorNotice, IconButton, Money, Skeleton } from '../ui';
-import { FamilySavingsEditor, type FamilySavingsChange, type FamilySavingsEditorMode } from './FamilySavingsEditor';
+import { FamilySavingsEditor, familyGoalRecipientsQuery, type FamilySavingsChange, type FamilySavingsEditorMode } from './FamilySavingsEditor';
 import { GoalProgress } from './GoalProgress';
 import { useTheme } from '../../lib/theme';
 
@@ -31,12 +32,22 @@ function VerifiedFamilySavings({ userId, householdId }: { userId: string; househ
   const queryClient = useQueryClient();
   const [editor, setEditor] = useState<FamilySavingsEditorMode>();
   const [notice, setNotice] = useState<string>();
+  const heading = useRef<Text>(null);
+  const openModal = useRouteModal();
   const goals = useQuery({
     ...familySavingsGoalsQuery(client, userId, householdId),
     enabled: calendarReady,
     refetchInterval: 15_000,
   });
   const visible = goals.isSuccess && goals.isFetchedAfterMount && !goals.isPaused && !!goals.data;
+  const recipientsQuery = familyGoalRecipientsQuery(client, householdId, userId);
+  const recipients = useQuery({
+    ...recipientsQuery,
+    enabled: calendarReady && visible,
+  });
+  const audienceReady = recipients.isSuccess && recipients.isFetchedAfterMount && !recipients.isPaused;
+  const canCreate = audienceReady && recipients.data.length > 0;
+  const needsFamily = audienceReady && recipients.data.length === 0;
   const activeGoal = editor && 'goal' in editor ? goals.data?.find(({ id }) => id === editor.goal.id) : undefined;
 
   async function commit(change: FamilySavingsChange) {
@@ -60,7 +71,7 @@ function VerifiedFamilySavings({ userId, householdId }: { userId: string; househ
     } finally {
       await queryClient.invalidateQueries({ queryKey: queryKeys.familySavingsGoals(userId, householdId) });
       if (change.kind === 'create') {
-        await queryClient.invalidateQueries({ queryKey: ['family', 'goal-recipients', userId, householdId] });
+        await queryClient.invalidateQueries({ queryKey: recipientsQuery.queryKey });
       }
     }
   }
@@ -73,15 +84,25 @@ function VerifiedFamilySavings({ userId, householdId }: { userId: string; househ
       <>
         <View className="flex-row flex-wrap items-center justify-between gap-3">
           <View className="min-w-[170px] flex-1 gap-1">
-            <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold text-ink-900 dark:text-ink-50">Family savings</Text>
+            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-lg font-semibold text-ink-900 dark:text-ink-50">Family savings</Text>
           </View>
-          <Button label="New Family goal" onPress={() => { setNotice(undefined); setEditor({ kind: 'create' }); }} />
+          {canCreate ? <Button label="New Family goal" disabled={recipients.isFetching}
+            onPress={() => { setNotice(undefined); setEditor({ kind: 'create' }); }} /> : null}
         </View>
+        {recipients.isError ? <ErrorNotice message="Could not check who you can share a new goal with." onRetry={() => { void recipients.refetch(); }} />
+          : recipients.isPaused ? <Text className={muted}>Connect to check who you can share a new goal with.</Text>
+            : !audienceReady ? <Text className={muted}>Checking who you can share a new goal with…</Text> : null}
         {notice ? <Text accessibilityLiveRegion="polite" className={muted}>{notice}</Text> : null}
-        {!goals.data.length ? (
+        {needsFamily ? (
+          <Card className="items-start gap-2 p-4 sm:p-5">
+            <Text className={muted}>Invite someone or join a Family to create a shared goal.</Text>
+            <Button label="Open Family" variant="secondary" onPress={(event) => openModal('/family', event.currentTarget, () => heading.current)} />
+          </Card>
+        ) : null}
+        {!goals.data.length && !needsFamily ? (
           <Card className="gap-1 p-4 sm:p-5">
             <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">No shared savings goals yet</Text>
-            <Text className={muted}>Create one for an expense you’re saving for together.</Text>
+            {canCreate ? <Text className={muted}>Create one for an expense you’re saving for together.</Text> : null}
           </Card>
         ) : goals.data.map((goal) => (
           <FamilySavingsCard key={goal.id} goal={goal} householdId={householdId} userId={userId}

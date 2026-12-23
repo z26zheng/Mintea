@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, Text, View, type TextInput } from 'react-native';
-import { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount, formatFullDate, formatMoney, formatShortDate, type ForecastDay } from '@mintea/core';
+import { compareForecastPurchase, forecastDaysBetween, formatBudgetAmount, formatFullDate, formatMoney, formatShortDate,
+  type ForecastBillOccurrence, type ForecastDay } from '@mintea/core';
 
 import { useTheme } from '../../lib/theme';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
@@ -130,7 +131,7 @@ export function ForecastPurchaseCheck({
   spendingHistory?: { window: string; onUseScheduledCash: () => void };
   actions: ForecastEvidenceActions;
   onEnterCash?: () => void;
-  excludedBill?: { name: string; date: string } | undefined;
+  excludedBill?: { name: string; billOccurrence: ForecastBillOccurrence } | undefined;
   budgetPurchase?: BudgetPurchaseTransfer | null;
   onRevealBudgetPurchase?: RevealBudgetPurchase;
 }) {
@@ -311,7 +312,7 @@ export function ForecastPurchaseCheck({
               {budgetWaitsForForecast ? null : unavailableStatus}
               {onEnterCash ? <Button label="Enter current starting cash" variant="secondary" className="self-start" onPress={onEnterCash} />
                 : excludedBill ? <Button label={`Review ${excludedBill.name} in Bills`} variant="secondary" className="self-start"
-                  onPress={() => actions.openBill(excludedBill.date)} /> : null}
+                  onPress={() => actions.openBill(excludedBill.billOccurrence)} /> : null}
               {current ? <Button label="Reset purchase" variant="ghost" className="self-start" onPress={reset} /> : null}
             </>
           )}

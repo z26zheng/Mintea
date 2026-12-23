@@ -632,6 +632,75 @@ test('recurring savings offers one setup action and keeps due, upcoming, and lin
   assert.equal(view.render(props), '<section>Goal actions</section>');
 });
 
+test('Family savings offers setup for a verified empty audience and goal creation when a recipient is available', () => {
+  const visits = [];
+  const editors = [];
+  const history = { isSuccess: true, isFetchedAfterMount: true, data: [] };
+  let audience = { ...history, isFetchedAfterMount: false };
+  const view = budgetView('FamilySavingsGoals', {
+    'expo-router': { useIsFocused: () => true },
+    '../../lib/auth': { useAuth: () => ({ mfaStatus: 'ready' }) },
+    '../../lib/routeModal': { useRouteModal: () => (...args) => visits.push(args) },
+    '@mintea/core': { familySavingsGoalsQuery: () => ({ queryKey: ['goals'] }) },
+    '@tanstack/react-query': {
+      useQuery: ({ queryKey }) => queryKey[0] === 'goals' ? history : audience,
+      useQueryClient: () => ({}),
+    },
+    './FamilySavingsEditor': {
+      FamilySavingsEditor: (props) => { editors.push(props.mode); return null; },
+      familyGoalRecipientsQuery: () => ({ queryKey: ['recipients'] }),
+    },
+    './GoalProgress': { GoalProgress: empty },
+  }, 'FamilySavingsGoals', planningComponents);
+
+  const props = { userId: 'viewer', householdId: 'home' };
+  view.render(props);
+  assert.equal(view.buttons.has('Open Family'), false);
+  assert.equal(view.buttons.has('New Family goal'), false);
+
+  audience = history;
+  assert.match(view.render(props), /Invite someone or join a Family to create a shared goal/);
+  assert.equal(view.buttons.has('New Family goal'), false);
+  const trigger = {};
+  view.buttons.get('Open Family').onPress({ currentTarget: trigger });
+  assert.deepEqual(visits[0].slice(0, 2), ['/family', trigger]);
+
+  audience = { ...history, data: [{ user_id: 'partner' }] };
+  view.render(props);
+  assert.equal(view.buttons.has('Open Family'), false);
+  view.buttons.get('New Family goal').onPress();
+  view.render(props);
+  assert.deepEqual(editors, [{ kind: 'create' }]);
+});
+
+test('a Family goal draft keeps its entries when the last eligible recipient leaves', () => {
+  const partner = { user_id: 'partner', display_name: 'Casey', membership_token: 'current' };
+  let members = [partner];
+  let selectPartner;
+  const view = budgetView('FamilySavingsEditor', {
+    'react-native': { Text: pass, View: pass, Pressable: ({ children, onPress }) => { selectPartner = onPress; return children; } },
+    '@mintea/core': { formatBudgetAmount: budget.formatBudgetAmount, formatMoney, isPlanningAmount },
+    '@tanstack/react-query': { useQuery: () => ({ isSuccess: true, data: members }), useMutation: () => ({}) },
+    'expo-crypto': { randomUUID: () => 'goal-request' },
+    '../../lib/auth': { useAuth: () => ({}) },
+    '../budget/BudgetDialog': { BudgetDialog: pass },
+    './fields': { MoneyField: (props) => { view.fields.set(props.label, props); return null; }, readPlanMoney: parseBudgetAmount },
+  }, 'FamilySavingsEditor', planningComponents);
+  const props = { mode: { kind: 'create' }, householdId: 'home', visible: true };
+  view.render(props);
+  view.fields.get('Goal name').onChangeText('Trip');
+  view.fields.get('Target amount (USD)').onChange('52.99');
+  selectPartner();
+  view.render(props);
+  assert.equal(view.buttons.get('Review').disabled, false);
+
+  members = [];
+  assert.match(view.render(props), /No Family recipients are available/);
+  assert.equal(view.buttons.get('Review').disabled, true);
+  assert.equal(view.fields.get('Goal name').value, 'Trip');
+  assert.equal(view.fields.get('Target amount (USD)').value, '52.99');
+});
+
 test('retrying a removed Family contribution shows the removal and keeps the goal review open', async () => {
   let mutationError;
   let closed = false;
@@ -1239,6 +1308,24 @@ test('entered paycheck edits validate native cents and a future date, then chang
   assert.equal(requested.at(-1), 'trigger');
 });
 
+test('forecast day links distinguish two bills scheduled for the same date', () => {
+  const view = budgetView('ForecastDayReview', { '@mintea/core': { formatMoney, formatFullDate } }, 'ForecastDayReview', planningComponents);
+  const opening = [];
+  const first = { billId: 'internet', date: '2027-01-04', nominalDate: '2027-01-03' };
+  const second = { billId: 'insurance', date: '2027-01-04', nominalDate: '2027-01-04' };
+  view.render({
+    currency: 'USD',
+    day: { openingCents: 10000, balanceCents: 9300, everydayCents: 0, scenarioCents: 0, events: [
+      { id: 'first', name: 'Internet', kind: 'tracked-bill', amountCents: -200, billOccurrence: first },
+      { id: 'second', name: 'Insurance', kind: 'estimated-bill', amountCents: -500, billOccurrence: second },
+    ] },
+    actions: { openBill: (bill) => opening.push(bill) },
+  });
+  view.buttons.get('Review Insurance in Bills').onPress();
+  view.buttons.get('Review Internet in Bills').onPress();
+  assert.deepEqual(opening, [second, first]);
+});
+
 test('purchase check reviews one dated native amount, withholds stale results, and resets the draft', async () => {
   const forecastUrl = new URL('../packages/core/src/domain/cashForecast.ts', import.meta.url).href;
   const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -1419,10 +1506,11 @@ test('purchase check reviews one dated native amount, withholds stale results, a
   assert.match(unavailable, /Budget purchase.*Three tracked bills are outside this forecast.*Dismiss Budget purchase/);
   assert.doesNotMatch(unavailable, /\$7\.25/);
   const opened = [];
-  view.render({ ...arrival, excludedBill: { name: 'Electric', date: '2027-01-04' },
-    actions: { openBill: (date) => opened.push(date) }, budgetPurchase: { ...budgetPurchase, request: checking.request } });
+  const billOccurrence = { billId: 'electric', date: '2027-01-04', nominalDate: '2027-01-03' };
+  view.render({ ...arrival, excludedBill: { name: 'Electric', billOccurrence },
+    actions: { openBill: (bill) => opened.push(bill) }, budgetPurchase: { ...budgetPurchase, request: checking.request } });
   view.buttons.get('Review Electric in Bills').onPress();
-  assert.deepEqual(opened, ['2027-01-04']);
+  assert.deepEqual(opened, [billOccurrence]);
   view.render({ ...arrival, budgetPurchase: { ...budgetPurchase, request: checking.request } });
   assert.equal(view.buttons.has('Review Electric in Bills'), false);
   view.paint();

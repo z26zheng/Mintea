@@ -955,7 +955,7 @@ test('the owner’s credit-limit field saves together with a balance and other v
   assert.equal(manualCardEditor('viewer', { is_manual: false, plaid_item_id: 'bank' }).render()(limit), undefined);
 });
 
-test('a clean manual cash account offers confirmation independently of account edits', () => {
+test('a clean manual cash or card account offers confirmation independently of account edits', () => {
   const cash = { type: 'depository', is_asset: true, current_balance_cents: 271300 };
   const editor = manualCardEditor('viewer', cash);
   const clean = editor.render();
@@ -967,11 +967,20 @@ test('a clean manual cash account offers confirmation independently of account e
   for (const blocked of [{ plaid_item_id: 'bank' }, { plaid_account_id: 'bank-account' }, { is_hidden: true }]) {
     assert.equal(manualCardEditor('viewer', { ...cash, ...blocked }).render()('ConfirmManualBalance'), undefined);
   }
+  const card = { type: 'credit', is_asset: false, current_balance_cents: -1500 };
+  const cardEditor = manualCardEditor('viewer', card);
+  const cardControls = cardEditor.render();
+  assert.equal(cardControls('ConfirmManualBalance').disabled, false);
+  cardControls('Credit limit (CAD)').onChangeText('1000');
+  assert.equal(cardEditor.render()('ConfirmManualBalance').disabled, true);
+  assert.equal(manualCardEditor('other-owner', card).render()('ConfirmManualBalance'), undefined);
+  assert.equal(manualCardEditor('viewer', { ...card, currency: 'JPY' }).render()('ConfirmManualBalance'), undefined);
 });
 
 test('balance confirmation handles older backends, duplicate taps and a changed observation', async () => {
   const snapshot = { balanceCents: 270000, currency: 'USD' };
-  const account = { id: 'cash', household_id: 'home', updated_at: 'revision', current_balance_cents: 271300, currency: 'USD' };
+  let account = { id: 'cash', household_id: 'home', updated_at: 'revision', type: 'depository',
+    is_asset: true, current_balance_cents: 271300, currency: 'USD' };
   const day = '2026-12-19';
   let result = {};
   let current = snapshot;
@@ -1014,11 +1023,12 @@ test('balance confirmation handles older backends, duplicate taps and a changed 
       profileQuery: () => ({ queryKey: ['profile'] }),
       currentManualBalanceQuery: () => ({ queryKey: ['day'] }),
       accountBalanceHistoryKey: ['account-balance-history'], historicalCurrencyBalancesKey: ['historical-balances'],
+      cardUsageBalancesKey: ['accounts', 'card-usage'],
       syncedSavingsGoalsKey: (...scope) => ['accounts', 'synced-savings-goals', ...scope],
       async confirmManualAccountBalance(_client, reviewed, date, expected) {
         requested.push({ reviewed, date, expected });
         if (failure) throw failure;
-        current = { balanceCents: 271300, currency: 'USD' };
+        current = { balanceCents: reviewed.current_balance_cents, currency: reviewed.currency };
         return { confirmed_on: day };
       },
     },
@@ -1068,6 +1078,22 @@ test('balance confirmation handles older backends, duplicate taps and a changed 
   const changed = render();
   assert.ok(!changed.some(({ label }) => label === 'Done'));
   assert.ok(changed.some(({ label }) => label === 'Confirm today’s balance'));
+
+  account = { ...account, id: 'card', type: 'credit', is_asset: false, current_balance_cents: 1234 };
+  result = {};
+  current = { balanceCents: -2713, currency: 'USD' };
+  failure = Object.assign(new Error('Only the owner of a manual cash account can confirm its balance.'), { code: '42501' });
+  const card = render();
+  assert.match(card.flatMap(({ children }) => children)
+    .filter((child) => typeof child === 'string').join(''), /27\.13 owed.*replaces it.*12\.34 in credit/);
+  card.find(({ label }) => label === 'Confirm today’s balance').onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(render().some(({ message }) => message === 'Balance confirmation isn’t available yet. Try again after Mintea updates.'));
+  assert.ok(!invalidated.some((key) => key[1] === 'card-usage'));
+  failure = null;
+  render().find(({ label }) => label === 'Confirm today’s balance').onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(invalidated.some((key) => key.join('/') === 'accounts/card-usage/viewer/home'));
 });
 
 test('account privacy can be confirmed while other account controls remain locked', async () => {

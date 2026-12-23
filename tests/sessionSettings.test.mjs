@@ -265,7 +265,7 @@ test('a reset countdown reopened in its last second enables Resend without anoth
   assert.deepEqual(ui.events, ['taylor@example.test']);
 });
 
-test('reset is unavailable for Google-only accounts and never queues stale requests or shows provider errors', async () => {
+test('unverified Google-only accounts cannot request setup and stale requests never queue or show provider errors', async () => {
   const ui = setup();
   const render = () => ui.render({ access: true, topic: 'password' });
   ui.user.app_metadata = { providers: ['google'] };
@@ -651,4 +651,22 @@ test('Profile and Access share the same single-submit exit with safe retry and t
       assert.equal(ui.authTask.signInStatus(), status);
     }
   }
+});
+
+
+test('verified Google readers can set a separate Mintea password using their current inbox', async () => {
+  const ui = setup();
+  ui.user.app_metadata = { providers: ['google'] };
+  ui.user.email_confirmed_at = '2026-12-22T15:00:00Z';
+  const render = () => ui.render({ access: true, topic: 'password' });
+  ui.user.new_email = 'pending@example.test';
+  render();
+  assert.equal(ui.buttons.has('Email me a reset link'), false);
+  delete ui.user.new_email;
+  assert.match(render(), /Manage your Google password.*separate Mintea password.*authenticator/);
+  assert.deepEqual(ui.events, []);
+  ui.press('Email me a reset link');
+  await ui.settled();
+  assert.deepEqual(ui.events, ['taylor@example.test']);
+  assert.match(render(), /Reset link requested/);
 });

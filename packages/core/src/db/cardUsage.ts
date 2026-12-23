@@ -9,12 +9,14 @@ type ObservedAccount = Pick<CardRevision, 'id' | 'updated_at'> & {
   account_balances: { date: string; balance_cents: string; balance_currency: string | null }[];
 };
 
+export const cardUsageBalancesKey = ['accounts', 'card-usage'] as const;
+
 export function cardUsageBalancesQuery(
   client: MinteaClient, scope: { readerId: string; householdId: string }, cards: readonly CardRevision[], today: string,
 ) {
   const revisions = cards.map(({ id, updated_at, plaid_item_id }) => ({ id, updated_at, plaid_item_id })).sort((a, b) => a.id.localeCompare(b.id));
   return queryOptions({
-    queryKey: ['accounts', 'card-usage', scope.readerId, scope.householdId, today, revisions],
+    queryKey: [...cardUsageBalancesKey, scope.readerId, scope.householdId, today, revisions],
     enabled: revisions.length > 0,
     retry: false,
     staleTime: 0,

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Keyboard, Platform, Text, View, type TextInput } from 'react-native';
 import { formatBudgetAmount, formatFullDate, formatMoney, formatShortDate, parseBudgetAmount,
-  summarizeForecastShortfall, type ForecastCushion, type ForecastDay } from '@mintea/core';
+  summarizeForecastShortfall, type ForecastBillOccurrence, type ForecastCushion, type ForecastDay } from '@mintea/core';
 
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
@@ -11,7 +11,7 @@ const DETAIL = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const TITLE = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 
 export type ForecastEvidenceActions = {
-  openBill: (date: string) => void;
+  openBill: (bill: ForecastBillOccurrence) => void;
   openPaycheck: (id: string) => void;
   openScenario: () => void;
   openDebt: () => void;
@@ -34,23 +34,23 @@ export function ForecastDayReview({ day, currency, baseline, comparison, actions
   return (
     <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
       <CashLine label="Opening cash" cents={day.openingCents} currency={currency} />
-      {day.events.map((event) => (
-        <View key={event.id} className="gap-1">
-          <CashLine label={`${event.name} · ${{
-            paycheck: event.paycheckSource === 'entered' ? 'entered for this forecast' : 'estimated paycheck',
+      {day.events.map(({ id, name, kind, amountCents, billOccurrence, paycheckSource, paycheckEvidence }) => (
+        <View key={id} className="gap-1">
+          <CashLine label={`${name} · ${{
+            paycheck: paycheckSource === 'entered' ? 'entered for this forecast' : 'estimated paycheck',
             'tracked-bill': 'tracked bill', 'estimated-bill': 'estimated bill',
             'debt-extra': 'planned extra payment', 'cash-cushion': 'one-time preview',
-          }[event.kind]}`} cents={event.amountCents} currency={currency} />
-          {event.kind === 'tracked-bill' || event.kind === 'estimated-bill' ? (
-            <Button label={`Review ${event.name} in Bills`} variant="ghost" className="self-start"
-              onPress={() => actions.openBill(event.date)} />
-          ) : event.kind === 'debt-extra' ? (
+          }[kind]}`} cents={amountCents} currency={currency} />
+          {billOccurrence ? (
+            <Button label={`Review ${name} in Bills`} variant="ghost" className="self-start"
+              onPress={() => actions.openBill(billOccurrence)} />
+          ) : kind === 'debt-extra' ? (
             <Button label="Review debt plan" variant="ghost" className="self-start" onPress={actions.openDebt} />
-          ) : event.paycheckEvidence?.length ? (
+          ) : paycheckEvidence?.length ? (
             <>
-              <Button label={paycheck === event.id ? 'Hide observed deposits' : 'Show observed deposits'} variant="ghost"
-                className="self-start" onPress={() => setPaycheck(paycheck === event.id ? null : event.id)} />
-              {paycheck === event.id ? event.paycheckEvidence.map((deposit) => (
+              <Button label={paycheck === id ? 'Hide observed deposits' : 'Show observed deposits'} variant="ghost"
+                className="self-start" onPress={() => setPaycheck(paycheck === id ? null : id)} />
+              {paycheck === id ? paycheckEvidence.map((deposit) => (
                 <Button key={deposit.id}
                   label={`${formatFullDate(deposit.date)} · ${formatMoney(deposit.amountCents, { currency })}`}
                   variant="secondary" className="self-start" onPress={() => actions.openPaycheck(deposit.id)} />

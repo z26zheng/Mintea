@@ -19,6 +19,10 @@ changes to sign-in, navigation or saved drafts.
 | Task | Development build | Release check |
 |---|---|---|
 | Leave or switch accounts | Open **Profile** from the sidebar or **More**. Choose **Switch account** or **Sign out** and check the email before confirming. Search and **Settings → Access** offer the same choices. | Cancel with a draft open. Try an offline bank action, then sign out. After switching, try Back, a second tab, a cold start and an outdated page. No earlier household data should appear. |
+| Return on a new phone | **Used Google on the web?** lets an existing reader set a Mintea password in an email-only build. **Resend confirmation** is available from sign-in. | Use the same verified email and check the household ID after sign-in. Open an older link, then the latest one. |
+| Review the first week | **Weekly review** is available from an empty Overview. A named bill in Cash flow opens the matching due date. **Open Family** helps when nobody can share a goal yet. | Change a due date from a second session. Check the message and return path. Leave a goal draft open when a reader leaves. |
+| Reconcile a card | Compare the amount owed with posted activity. Confirm an unchanged manual balance for today. | Check a payment, refund and credit. A comparison must never change the saved balance. |
+| Remove a recorded transfer | **Actions → Remove transfer** names both accounts before permanent removal. **View other entry** opens the paired side. | Cancel, retry a lost response and check removal against a simultaneous bill edit. [Review rules](roadmap/P1-smart-transactions.md#remove-a-recorded-transfer) |
 | Recover a saved sign-in | Retry the connection or choose **Forget this sign-in** from the locked screen. | Interrupt a refresh, retry and forget during the retry. Release the old response, reload and check a new household. |
 | Protect a lost device | On a trusted device, choose **Settings → Access → Sign out other devices**. Other sessions lose renewal and may retain access until expiry. | Verify that the other login cannot renew. This login, tabs sharing it and unrelated accounts should still work. |
 | Find a task | Open Search from Overview on a phone or the sidebar on a laptop. The sign-out result opens the controls for review. | Search for “log out of this phone” at 320 pixels with the keyboard open. Reach the result by arrow keys and verify that Cancel returns focus to the opener. |
@@ -58,8 +62,9 @@ PostgreSQL 17 database from 19 migrations to 179, including stops on both sides 
 the compatibility cutover and a failed worker rollout with a simulated deployment.
 All 61 local API scenarios passed, including transfer removals, duplicate
 subscriptions, split bill payments, concurrent category imports and cross-household access checks.
-The populated database reached 212 migrations. A separate [cleanup rehearsal](PRODUCT_REVIEW.md#cleanup-during-a-family-role-change-december-23)
-passed with 213 migrations under contract `20261222154000`. The iOS simulator and Android
+The [cleanup rehearsal](PRODUCT_REVIEW.md#cleanup-during-a-family-role-change-december-23) now also covers a concurrent role edit.
+The populated upgrade before that lock patch reached
+215 migrations through contract `20261222161000`. The iOS simulator and Android
 emulator each switched between two fictional households. Hosted rollout,
 independent review and signed store builds remain open. Physical device
 tests are deferred.
@@ -125,7 +130,7 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
-| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261222154000`, the reviewed deletion permissions, the existing-limit carry permissions, the private observation table and restore permissions, the manual balance confirmation permissions, the bill evidence guard and the matching worker revision before publishing. |
+| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261222161000`, the transfer review permissions and payment guard, the reviewed deletion permissions, the existing-limit carry permissions, the private observation table and restore permissions, the manual balance confirmation permissions, the bill evidence guard and the matching worker revision before publishing. |
 | Service records and deletion | Check that unresolved credit cleanup or a pending test transfer blocks deletion before bank and receipt cleanup. Retry after resolution. Change a household member or replace an account without changing the count. Require another review before unlinking a bank. Verify that another reader’s manual subscription survives with matching paused. [Credit center](CREDIT_CENTER.md) · [Assisted bills](ASSISTED_BILLS.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Matched bank transfers | With [transfer removal review](../supabase/migrations/20261221057000_review_removed_bank_transfers.sql), remove one side of a matched $12 transfer. Confirm that only the owner can approve, withdraw and retry. An unchanged repost should restore the match and zero both totals. A $13 repost should remain separate for review. |
 | Split payments | Divide a posted $140 payment into $85 and $55. Check that Weekly review, the calendar and Before payday still count it as paid. Reject and restore the match, then remove the split. |

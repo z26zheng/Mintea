@@ -71,12 +71,22 @@ checks the saved revision and currency and can save the balance and limit
 together. A limit-only edit leaves the last balance date and history intact.
 Changing a manual limit in Mintea has no effect at the card issuer.
 
+If the amount owed or credit is unchanged, choose **Confirm today’s balance**
+from the manual card’s account editor. This saves an observation for today and
+refreshes Card usage when a limit is on file. The observation keeps the current
+amount, currency and limit. It also leaves activity intact.
+
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261222154000`. Existing bank purchases must stay unchanged until sync
+`20261222161000`. Existing bank purchases must stay unchanged until sync
 supplies new evidence. Compare a saved date and amount separately. Reject
 a stale review without touching either edit. [Bank import](P1-smart-transactions.md#reviewing-bank-values)
+
+Check [card confirmation](../../supabase/migrations/20261222155000_confirm_manual_card_balance.sql)
+with a credit, an amount owed and a simultaneous update. For a recorded
+transfer, test the [paired review](P1-smart-transactions.md#remove-a-recorded-transfer)
+and reject new attempts to match or unmatch a deleted payment.
 
 Verify the [bill evidence guard](../../supabase/migrations/20261222142500_lock_bill_account_before_evidence.sql)
 and matching Edge revision before publishing the
@@ -130,15 +140,17 @@ the comparison without changing a more recent balance.
 
 ### Check a statement
 
-On a manual depository account you own, open **Reconcile statement**.
+On a manual cash or credit card account you own, open **Reconcile statement**.
 Enter the inclusive dates, opening amount and closing amount in the account
-currency. Compare the closing amount with the opening amount plus posted
-activity. Transfers and hidden entries still change the account. A split
+currency. For cards, enter amounts owed as positive and credits as negative.
+Purchases increase the amount owed. Refunds and payments reduce it. Transfers
+and hidden entries still change the account. A split
 counts once at its full value. Pending entries appear separately. A posted
 entry in another currency prevents a comparison until it is resolved.
 
 Open the supporting entries to investigate a discrepancy. Reconciliation
 never writes a balance, saves a snapshot or posts a balancing transaction.
+Use the card’s **Statements** shortcut to plan the payment.
 [Local evidence](../PRODUCT_REVIEW.md) includes a 1,013-entry statement.
 
 ### Scope
