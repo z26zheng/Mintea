@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { Platform, ScrollView, Text, View } from 'react-native';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   acceptReviewedFamilyInvitation, fetchProfile, formatMonthLabel, previewFamilyInvitation,
   type FamilyInvitationReview, type FamilyJoinBlocker,
@@ -56,6 +56,8 @@ function invitationToken(input: string) {
   return readFamilyInvitationInput(input, process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN);
 }
 
+type PreviewRequest = { token: string; isCurrent: () => boolean };
+
 function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   initialToken: string; switchReview: boolean; pastedHandoff: boolean;
 }) {
@@ -64,38 +66,54 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   const dismiss = useDismiss('/(tabs)/dashboard');
   const focused = useIsFocused();
   const queryClient = useQueryClient();
-  const { session, switchFamilyAccount } = useAuth();
+  const { session, sessionScope, switchFamilyAccount } = useAuth();
   const [token, setToken] = useState(initialToken);
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<FamilyInvitationReview | null>(null);
   const [inputRevision, setInputRevision] = useState(0);
   const [leaving, setLeaving] = useState(false);
-  const reviewedToken = useRef<string | null>(null);
+  const reviewed = useRef<FamilyInvitationReview | null>(null);
+  const pendingPreview = useRef<PreviewRequest | null>(null);
   const submitting = useRef(false);
   const active = useRef(focused);
-  const latestInput = useRef(token);
+  const latestInputRevision = useRef(0);
+  const latestSession = useRef(sessionScope);
   const validToken = invitationToken(token);
   const original = normalizeInviteToken(initialToken);
   const pasted = pastedHandoff || validToken !== original;
   useLayoutEffect(() => {
     active.current = focused;
+    latestSession.current = sessionScope;
     return () => { active.current = false; };
-  }, [focused]);
+  }, [focused, sessionScope]);
+  const isActiveSession = () => active.current && latestSession.current === sessionScope;
+  const isCurrent = () => isActiveSession() && latestInputRevision.current === inputRevision;
 
   const preview = useMutation({
-    mutationFn: () => {
-      if (!reviewedToken.current) throw new Error('Enter your invitation link or token.');
-      return previewFamilyInvitation(client, reviewedToken.current);
+    mutationFn: (request: PreviewRequest) => {
+      if (pendingPreview.current !== request || !request.isCurrent()) throw new Error('Check your invitation and try again.');
+      if (!onlineManager.isOnline()) throw new Error('Reconnect to check the invitation.');
+      return previewFamilyInvitation(client, request.token);
     },
-    onSuccess: setReview,
-    onError: (caught) => setError(caught.message),
-    onSettled: () => { submitting.current = false; },
+    onSuccess: (result, request) => {
+      if (pendingPreview.current !== request || !request.isCurrent()) return;
+      reviewed.current = result;
+      setReview(result);
+    },
+    onError: (caught, request) => {
+      if (pendingPreview.current === request && request.isCurrent()) setError(caught.message);
+    },
+    onSettled: (_data, _error, request) => {
+      if (pendingPreview.current === request) pendingPreview.current = null;
+    },
+    networkMode: 'always',
+    retry: false,
     gcTime: 0,
     meta: { shareChanges: false },
   });
   const accept = useMutation({
     mutationFn: async () => {
-      if (!review || review.status !== 'ready' || !review.revision || !validToken || reviewedToken.current !== validToken) {
+      if (!isCurrent() || !review || review.status !== 'ready' || !review.revision || !validToken || reviewed.current !== review) {
         throw new Error('Review the invitation before joining.');
       }
       const profile = await fetchProfile(client);
@@ -112,6 +130,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
       router.replace('/(tabs)/dashboard');
     },
     onError: (caught) => {
+      reviewed.current = null;
       setReview(null);
       setError(caught.message);
     },
@@ -121,24 +140,31 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   const busy = preview.isPending || accept.isPending || leaving;
 
   function inspect() {
-    if (!validToken || submitting.current) return;
-    submitting.current = true;
-    reviewedToken.current = validToken;
+    if (!validToken || !isCurrent() || submitting.current || pendingPreview.current) return;
+    const request = { token: validToken, isCurrent };
+    pendingPreview.current = request;
+    reviewed.current = null;
     setReview(null);
     setError(null);
-    preview.mutate();
+    preview.mutate(request);
   }
 
   async function switchAccount() {
-    const isActive = () => active.current && latestInput.current === token;
-    if (!validToken || submitting.current || !isActive()) throw new Error('Check your invitation and try again.');
+    if (!validToken || submitting.current || !isCurrent()) throw new Error('Check your invitation and try again.');
     submitting.current = true;
+    // A read may stall after the user confirms. Retire its callbacks before
+    // starting the switch so its response can't affect a later review.
+    pendingPreview.current = null;
+    preview.reset();
+    reviewed.current = null;
+    setReview(null);
+    setError(null);
     setLeaving(true);
     try {
-      await switchFamilyAccount({ token: validToken, pasted, from: original }, isActive);
+      await switchFamilyAccount({ token: validToken, pasted, from: original }, isCurrent);
     } finally {
       submitting.current = false;
-      if (active.current) setLeaving(false);
+      setLeaving(false);
     }
   }
 
@@ -149,7 +175,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
       <ModalHeader
         title="Join a family"
         headingLevel={1}
-        onClose={() => { if (!submitting.current) dismiss(); }}
+        onClose={() => { if (!submitting.current && !pendingPreview.current) dismiss(); }}
       />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="flex-grow justify-center p-4 sm:p-6">
         <View className="w-full max-w-lg self-center">
@@ -167,13 +193,13 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
               label="Invitation link or token"
               value={token}
               onChangeText={(value) => {
-                if (submitting.current) return;
-                latestInput.current = value;
+                if (!isActiveSession() || submitting.current || pendingPreview.current) return;
+                latestInputRevision.current += 1;
                 setToken(value);
-                setInputRevision((current) => current + 1);
+                setInputRevision(latestInputRevision.current);
                 setReview(null);
                 setError(null);
-                reviewedToken.current = null;
+                reviewed.current = null;
               }}
               editable={!busy}
               autoCapitalize="none"
@@ -189,7 +215,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
               <Button label={preview.isPending ? 'Checking invitation…' : review ? 'Check again' : 'Check invitation'}
                 variant={review ? 'ghost' : 'primary'} onPress={inspect} loading={preview.isPending} disabled={!validToken || busy} />
               <SessionSettings key={inputRevision} hasDrafts={false}
-                invitationSwitch={{ enabled: Boolean(validToken) && !busy, mayNeedRepaste: Platform.OS === 'web' && pasted,
+                invitationSwitch={{ enabled: Boolean(validToken) && !accept.isPending && !leaving, mayNeedRepaste: Platform.OS === 'web' && pasted,
                   confirm: switchAccount }} />
             </View>
 
@@ -243,7 +269,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
                     {review.status === 'ready' ? (
                       <Button label={accept.isPending ? 'Joining…' : 'Join family'} loading={accept.isPending} disabled={busy}
                         onPress={() => {
-                          if (submitting.current) return;
+                          if (!isCurrent() || submitting.current || pendingPreview.current || reviewed.current !== review) return;
                           submitting.current = true;
                           setError(null);
                           accept.mutate();
