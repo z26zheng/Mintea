@@ -61,7 +61,7 @@ function receiptLabel(receipt: TransactionReceiptRow) {
   return receipt.description || receiptFileTypes[receipt.content_type].label;
 }
 
-function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRead, onCancelReading }: {
+function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRead }: {
   receipt: TransactionReceiptRow;
   file: Blob;
   onBack: () => void;
@@ -70,7 +70,6 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
   scanning: boolean;
   onShare: () => void;
   onRead?: ((loadImage: LoadScanImage) => void) | undefined;
-  onCancelReading: () => void;
 }) {
   const [view, setView] = useState<{
     imageUri?: string; openDocument?: () => void; dispose?: () => void; loadScanImage?: LoadScanImage;
@@ -113,9 +112,6 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
           </ReceiptEntryControl>
         </View>
       ) : null}
-      {scanning ? <ReceiptEntryControl>
-        <Button label="Cancel reading" variant="secondary" onPress={onCancelReading} />
-      </ReceiptEntryControl> : null}
       <View className="flex-row flex-wrap gap-2">
         {openDocument ? <ReceiptEntryControl first={!showRead}>
           <Button label="Open PDF in new tab" disabled={busy} onPress={openDocument} />
@@ -206,6 +202,11 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   useEffect(() => {
     scanTicket.current++;
   }, [transactionId, targetKey, monitor, accessRevision, accessStatus]);
+  useEffect(() => {
+    // A disappearing preview must stay invalid even if a refetch brings
+    // the same receipt back before the native reader finishes.
+    if (scanning && panel?.kind === 'preview' && !savedScanPreview) scanTicket.current++;
+  }, [panel, savedScanPreview, scanning]);
   useEffect(() => {
     if (reviewIsCurrent) return;
     if (discard === 'review') setDiscard(null);
@@ -444,8 +445,12 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       }} />
   ) : (
     <ReceiptDialogContent key={adding ? (picked ? 'file' : 'choose') : panel?.kind ?? 'gallery'} primaryAction={primaryAction}>
+      {choosing || scanning ? <ReceiptEntryControl>
+        <Button label={choosing ? 'Cancel selection' : 'Cancel reading'} variant="secondary" onPress={cancelLocalWork} />
+      </ReceiptEntryControl> : null}
       {offline ? <ErrorNotice message={adding ? 'You can choose a receipt now. Reconnect to save it.' : 'Reconnect to check your receipts.'} /> : null}
-      {!adding && offline ? (canAttach ? <Button label="Choose a receipt" variant="secondary" onPress={() => setAdding(true)} /> : null) :
+      {!adding && offline ? (canAttach ? <Button label="Choose a receipt" variant="secondary" disabled={busy}
+        onPress={() => { setPanel(null); setAdding(true); }} /> : null) :
         !adding && receipts.isPending ? <Text accessibilityLiveRegion="polite" className={detail}>Checking receipts…</Text> :
         !adding && receipts.isError ? <ErrorNotice message="Could not check receipts." onRetry={() => { void receipts.refetch(); }} /> :
         panel && !active ? (
@@ -457,7 +462,6 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
           availablePreview ? (
             <Preview receipt={panel.receipt} file={panel.file} busy={busy} sharing={share.isPending} scanning={scanning}
               onRead={receiptTextReader.available && savedScanPreview ? (loadImage) => { void readImage(loadImage, savedScanPreview); } : undefined}
-              onCancelReading={cancelLocalWork}
               onBack={() => {
                 if (busy || localWork.current) return;
                 latestSavedPreview.current = null;
@@ -496,9 +500,6 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
           </View>
         ) : adding ? (
           <View className="gap-3">
-            {choosing || scanning ? <ReceiptEntryControl>
-              <Button label={choosing ? 'Cancel selection' : 'Cancel reading'} variant="secondary" onPress={cancelLocalWork} />
-            </ReceiptEntryControl> : null}
             {picked ? (
               <>
                 <View className="gap-1 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
