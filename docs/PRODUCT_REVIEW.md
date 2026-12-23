@@ -39,6 +39,23 @@ local GoTrue and a local mailbox. They also covered confirmation resend on a
 second client, revocation on other devices, offline sign-out and both orders
 of a two-inbox address change. No external email or live bank was required.
 
+### Cleanup during a Family role change, December 23
+
+The [local deletion check](../CONTRIBUTING.md#optional-local-account-deletion-check)
+reproduced a deadlock on PostgreSQL 17.12. A Family role edit had locked
+the departing member while final cleanup held the household. The failed
+transaction preserved the member, a $250 balance and the surviving profile.
+
+With [the cleanup patch](../supabase/migrations/20261222154500_lock_deletion_rows_before_cleanup.sql),
+the same role edit and four separate locks on a household, membership,
+account and bank connection each interrupted cleanup within 1.5 seconds.
+The receipt stayed incomplete and no balances changed. The pending
+deletion prevented the role edit. Two concurrent retries returned the
+same result. The surviving ledger and subscription history stayed intact.
+
+The fixture applied 213 migrations and used fictional identities and
+simulated disconnect acknowledgements. Hosted cleanup remains unverified.
+
 ### Account deletion, December 23
 
 The isolated database had seven accounts and 302 transactions at migration

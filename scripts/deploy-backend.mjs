@@ -166,10 +166,16 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
           and tgname = 'recurring_bill_account_guard'
           and tgfoid = to_regprocedure('public.lock_recurring_bill_evidence_account()')
           and tgenabled in ('O', 'A')
-      ) as bill_guard
+      ) as bill_guard,
+      exists (
+        select 1 from supabase_migrations.schema_migrations where version = '20261222154500'
+      ) and has_function_privilege('service_role', 'public.finish_account_deletion(uuid)', 'EXECUTE')
+        and not has_function_privilege('anon', 'public.finish_account_deletion(uuid)', 'EXECUTE')
+        and not has_function_privilege('authenticated', 'public.finish_account_deletion(uuid)', 'EXECUTE')
+        as deletion_guard
   `);
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
-      || schema[0]?.bill_guard !== true) {
+      || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true) {
     throw new Error('The expected Mintea schema was not released. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);

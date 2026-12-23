@@ -1,0 +1,187 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createClient } from '@supabase/supabase-js';
+
+const origin = 'http://127.0.0.1';
+const migrations = new URL('../supabase/migrations/', import.meta.url);
+const bootstrap = `
+  create role anon;
+  create role authenticated;
+  create role service_role bypassrls;
+  create role fixture_api login noinherit;
+  grant anon, authenticated to fixture_api;
+  create schema auth;
+  grant usage on schema auth to anon, authenticated, service_role;
+  create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}');
+  create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
+  create table auth.mfa_factors (user_id uuid not null, status text not null);
+  create function auth.uid() returns uuid language sql stable as $$
+    select (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')::uuid
+  $$;
+  create schema storage;
+  create table storage.objects (bucket_id text, name text, primary key(bucket_id, name));
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+  alter table storage.objects enable row level security;
+  alter table storage.buckets enable row level security;
+  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+`;
+
+function reader(name) {
+  return { id: randomUUID(), email: `${name}@example.test`, session: randomUUID() };
+}
+
+function seed(readers, memberAgain) {
+  const { owner, member } = readers;
+  return `
+    insert into auth.users (id, email) values ${Object.values(readers).map(({ id, email }) => `('${id}', '${email}')`).join(', ')};
+    insert into auth.sessions (id, user_id, aal) values
+      ${[...Object.values(readers), memberAgain].map(({ id, session }) => `('${session}', '${id}', 'aal1')`).join(', ')};
+    update household_members set household_id = (select household_id from profiles where id = '${owner.id}'), role = 'member'
+      where user_id = '${member.id}';
+    update profiles set household_id = (select household_id from profiles where id = '${owner.id}') where id = '${member.id}';
+    update households set plaid_environment = 'sandbox';
+  `;
+}
+
+// PostgreSQL's standalone mode uses a blank line after the semicolon as a
+// command delimiter. Encode each file so embedded SQL retains its formatting.
+function sqlCommand(sql, stage) {
+  const encoded = Buffer.from(sql).toString('base64');
+  return `do $fixture$ begin execute convert_from(decode('${encoded}', 'base64'), 'UTF8');
+    exception when others then raise exception 'Ledger fixture ${stage} (%): %', sqlstate, sqlerrm;
+    end $fixture$;\n\n`;
+}
+
+function start(executable, args, env, services) {
+  const child = spawn(executable, args, { env, stdio: 'ignore' });
+  const service = { child, stopped: false };
+  service.closed = new Promise((resolve) => {
+    child.once('error', (error) => { service.error = error.code; });
+    child.once('close', () => { service.stopped = true; resolve(); });
+  });
+  services.push(service);
+  return service;
+}
+
+async function stop(service) {
+  if (!service.stopped) service.child.kill('SIGTERM');
+  const timeout = setTimeout(() => { if (!service.stopped) service.child.kill('SIGKILL'); }, 3000);
+  try { await service.closed; } finally { clearTimeout(timeout); }
+}
+
+function socketFetch(socketPath, runSignal) {
+  return async (input, options) => {
+    const incoming = new Request(input, options);
+    const url = new URL(incoming.url);
+    if (url.origin !== origin || !url.pathname.startsWith('/rest/v1/')) {
+      throw new Error('The ledger fixture only accepts its own REST requests.');
+    }
+    const body = incoming.body ? Buffer.from(await incoming.arrayBuffer()) : null;
+    const headers = Object.fromEntries(incoming.headers);
+    if (body) headers['content-length'] = String(body.length);
+    const signal = AbortSignal.any([runSignal, incoming.signal, AbortSignal.timeout(8000)]);
+    return new Promise((resolve, reject) => {
+      const outgoing = httpRequest({ socketPath, path: url.pathname.slice('/rest/v1'.length) + url.search,
+        method: incoming.method, headers, signal }, (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('error', reject);
+        response.on('end', () => {
+          const status = response.statusCode;
+          const empty = [204, 205, 304].includes(status) || incoming.method === 'HEAD';
+          resolve(new Response(empty ? null : Buffer.concat(chunks), { status, headers: response.headers }));
+        });
+      });
+      outgoing.on('error', reject);
+      outgoing.end(body);
+    });
+  };
+}
+
+export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceAccess = false } = {}) {
+  const temporary = mkdtempSync(join(tmpdir(), 'mt-ledger-'));
+  const data = join(temporary, 'pg');
+  const socket = join(temporary, 'rest.sock');
+  const services = [];
+  const env = Object.fromEntries(['PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'LD_LIBRARY_PATH']
+    .filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
+  const pgBin = process.env.MINTEA_LOCAL_LEDGER_PG_BIN;
+  const pg = (name) => pgBin ? join(pgBin, name) : name;
+  const readers = { owner: reader('owner'), member: reader('member'), newcomer: reader('newcomer'), outsider: reader('outsider') };
+  const memberAgain = { ...readers.member, session: randomUUID() };
+  try {
+    if (Buffer.byteLength(join(temporary, '.s.PGSQL.5432')) >= 104) {
+      throw new Error('Use a shorter local temporary directory for the Unix sockets.');
+    }
+    const init = spawnSync(pg('initdb'), ['-D', data, '-U', 'fixture_admin', '--auth-local=trust',
+      '--auth-host=reject', '--no-locale', '--encoding=UTF8'], { env, encoding: 'utf8', timeout: 60_000 });
+    if (init.status !== 0) throw new Error(`Could not initialize disposable PostgreSQL (${init.error?.code ?? init.status}). Check the local binary and run as a regular user.`);
+
+    const names = readdirSync(migrations).filter((name) => name.endsWith('.sql')).sort();
+    if (!names.length || names.some((name) => !/^\d{14}_[\w-]+\.sql$/.test(name))) {
+      throw new Error('The fixture expects timestamped SQL migrations.');
+    }
+    const input = sqlCommand(bootstrap, 'bootstrap') + names.map((name) =>
+      sqlCommand(readFileSync(new URL(name, migrations), 'utf8'), name)).join('') + sqlCommand(seed(readers, memberAgain), 'seed') +
+      (serviceAccess ? sqlCommand('grant service_role to fixture_api;', 'local service role') : '') +
+      (fixtureSql ? sqlCommand(fixtureSql, 'test setup') : '');
+    const setup = spawnSync(pg('postgres'), ['--single', '-D', data, '-j', 'postgres'], {
+      env, input, encoding: 'utf8', timeout: 90_000, maxBuffer: 4_000_000,
+    });
+    const diagnostic = setup.stderr?.match(/ERROR:\s+Ledger fixture [^\r\n]+/)?.[0];
+    if (setup.status !== 0 || diagnostic || /\b(?:ERROR|FATAL|PANIC):/.test(setup.stderr ?? '')) {
+      throw new Error(diagnostic ?? `Could not apply the disposable ledger migrations (${setup.error?.code ?? setup.status}).`);
+    }
+
+    signal.throwIfAborted();
+    const database = start(pg('postgres'), ['-D', data, '-c', 'listen_addresses=', '-c', 'port=5432',
+      '-c', `unix_socket_directories="${temporary.replaceAll('"', '""')}"`], env, services);
+    const key = randomBytes(48).toString('hex');
+    const api = start(process.env.MINTEA_LOCAL_LEDGER_POSTGREST ?? 'postgrest', [], {
+      ...env, PGRST_DB_URI: `postgresql://fixture_api@/postgres?host=${encodeURIComponent(temporary)}&port=5432`,
+      PGRST_JWT_SECRET: key, PGRST_DB_ANON_ROLE: 'anon', PGRST_DB_PRE_REQUEST: 'public.enforce_financial_mfa',
+      PGRST_DB_MAX_ROWS: '1000', PGRST_SERVER_HOST: '127.0.0.1', PGRST_SERVER_UNIX_SOCKET: socket,
+      PGRST_SERVER_UNIX_SOCKET_MODE: '600',
+    }, services);
+
+    function token(user, role) {
+      const claims = user ? { role, sub: user.id, session_id: user.session, aal: 'aal1', email: user.email } : { role };
+      const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+      const body = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ ...claims, exp: Math.floor(Date.now() / 1000) + 600 })}`;
+      return `${body}.${createHmac('sha256', key).update(body).digest('base64url')}`;
+    }
+
+    const transport = socketFetch(socket, signal);
+    const anon = token(null, 'anon');
+    const connect = (user, role, adapt = (fetch) => fetch) => createClient(origin, anon, {
+      accessToken: async () => token(user, role),
+      global: { fetch: adapt(transport), headers: { 'X-Client-Info': 'mintea/ledger-v2' } },
+    });
+    const client = (user, adapt) => connect(user, user ? 'authenticated' : 'anon', adapt);
+    const probe = client(readers.owner);
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      const failed = [database, api].find((service) => service.stopped || service.error);
+      if (failed) throw new Error(`Could not start the disposable ${failed === database ? 'PostgreSQL' : 'PostgREST'} service (${failed.error ?? 'exited'}).`);
+      if (existsSync(socket)) {
+        const result = await probe.rpc('mintea_release_version');
+        if (!result.error && typeof result.data === 'string') {
+          console.log(`Applied ${names.length} migrations. Backend contract ${result.data}.`);
+          const service = serviceAccess ? connect(null, 'service_role') : undefined;
+          return await run({ client, readers, memberAgain, service });
+        }
+      }
+      await sleep(150, undefined, { signal });
+    }
+    throw new Error('The disposable PostgREST service did not expose the migrated schema.');
+  } finally {
+    for (const service of services.reverse()) await stop(service);
+    rmSync(temporary, { recursive: true });
+  }
+}
