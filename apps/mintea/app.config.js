@@ -2,7 +2,7 @@ const { checkIosStoreSignIn, isStoreBuild, nativeSignInConfig } = require('../..
 
 module.exports = ({ config }) => {
   const store = isStoreBuild(process.env);
-  if (store && process.env.EAS_BUILD_PLATFORM === 'ios') checkIosStoreSignIn(process.env, config.extra?.nativeSignIn);
+  if (store) checkIosStoreSignIn(process.env, config.extra?.nativeSignIn);
   const nativeSignIn = nativeSignInConfig(process.env);
   if (nativeSignIn) {
     if (config.scheme !== 'mintea' || !config.plugins?.includes('expo-web-browser')) {
