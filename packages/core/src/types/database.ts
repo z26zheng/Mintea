@@ -2367,6 +2367,28 @@ export type Database = {
         Args: { p_transaction_id: string };
         Returns: { transaction: TransactionRow; context: Database['public']['Functions']['transaction_editor_context']['Returns'][number] }[];
       };
+      preview_plaid_posted_date_restore: {
+        Args: { p_transaction_id: string; p_expected_updated_at: string };
+        Returns: {
+          transaction_id: string; transaction_revision: string; observation_revision: string;
+          saved_date: string; bank_date: string; observed_at: string;
+        }[];
+      };
+      preview_plaid_amount_restore: {
+        Args: { p_transaction_id: string; p_expected_updated_at: string };
+        Returns: {
+          transaction_id: string; transaction_revision: string; observation_revision: string;
+          saved_amount_cents: number; bank_amount_cents: number; currency: string; observed_at: string;
+        }[];
+      };
+      restore_plaid_posted_date: {
+        Args: { p_transaction_id: string; p_expected_updated_at: string; p_expected_observation_revision: string };
+        Returns: { transaction: Json; context: Json }[];
+      };
+      restore_plaid_amount: {
+        Args: { p_transaction_id: string; p_expected_updated_at: string; p_expected_observation_revision: string };
+        Returns: { transaction: Json; context: Json }[];
+      };
       read_report_currencies: {
         Args: { p_household_id: string; p_account_ids: string[]; p_start: string; p_end: string };
         Returns: string[];

@@ -73,6 +73,7 @@ export * from './db/transactions';
 export * from './domain/activitySavedSearch';
 export * from './db/activitySavedSearch';
 export * from './db/transactionEditor';
+export * from './db/plaidRestore';
 export * from './db/manualCapture';
 export * from './db/transactionRules';
 export * from './db/netWorth';
