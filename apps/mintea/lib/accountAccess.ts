@@ -197,6 +197,7 @@ type AccessState<Cache> = {
   revision: number;
   status: 'checking' | 'ready' | 'unavailable' | 'retrying';
   recoveryExit: AccountRecoveryExit | null;
+  recoveryGeneration: number;
 };
 
 type CheckOptions = { block?: boolean; maxAgeMs?: number; blockAfterMs?: number };
@@ -208,7 +209,9 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
   now?: () => number;
   timeoutMs?: number;
 }) {
-  let state: AccessState<Cache> = { cache: initialCache, revision: 0, status: 'checking', recoveryExit: null };
+  let state: AccessState<Cache> = {
+    cache: initialCache, revision: 0, status: 'checking', recoveryExit: null, recoveryGeneration: 0,
+  };
   let lastFingerprint: string | undefined;
   let previousFingerprint: string | undefined;
   let lastCheckedAt = 0;
@@ -218,7 +221,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
 
   function publish(next: AccessState<Cache>) {
     if (next.cache === state.cache && next.status === state.status && next.revision === state.revision &&
-        next.recoveryExit === state.recoveryExit) return;
+        next.recoveryExit === state.recoveryExit && next.recoveryGeneration === state.recoveryGeneration) return;
     state = next;
     for (const listener of listeners) listener();
   }
@@ -312,11 +315,15 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       return verify({ block: true });
     },
     pause() {
+      const recovering = state.status === 'unavailable' || state.status === 'retrying';
+      const recoveryGeneration = active && recovering ? state.recoveryGeneration + 1 : state.recoveryGeneration;
       active = false;
       const previous = pending;
       pending = undefined;
       previous?.controller.abort();
-      publish({ ...state, status: 'checking' });
+      // An interrupted recovery can still offer exits at the next activation.
+      // Retire its confirmation even when pause and resume render together.
+      publish({ ...state, status: recovering ? 'unavailable' : 'checking', recoveryGeneration });
     },
     verify,
   };

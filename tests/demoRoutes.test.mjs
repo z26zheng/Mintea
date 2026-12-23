@@ -1104,6 +1104,7 @@ test('account-access recovery offers public help and requires a separate confirm
       },
     });
     let mounted;
+    let mountedKey;
     let privateContent;
     effects.length = 0;
     function render() {
@@ -1113,10 +1114,11 @@ test('account-access recovery offers public help and requires a separate confirm
       const scene = AccountAccessScene({ children: 'private data', keepTabs: platform === 'web' });
       privateContent = scene.props.children[0].props.children.props;
       const recovery = scene.props.children[1]?.props.children;
-      if (mounted !== recovery?.type) {
+      if (mounted !== recovery?.type || mountedKey !== recovery?.key) {
         for (const hook of state) hook?.cleanup?.();
         state.length = 0;
         mounted = recovery?.type;
+        mountedKey = recovery?.key;
       }
       const text = renderToStaticMarkup(recovery ?? null);
       for (const effect of effects.splice(0)) effect();
@@ -1137,6 +1139,22 @@ test('account-access recovery offers public help and requires a separate confirm
     const opener = status === 'signed-out' ? 'Sign out on this device' : 'Switch account';
     const confirmation = status === 'signed-out' ? 'Sign out' : 'Switch account';
     const prompt = status === 'signed-out' ? 'Sign out of Mintea?' : 'Switch accounts?';
+    controls.get(opener).onPress();
+    render();
+    const interruptedConfirm = controls.get(confirmation).onPress;
+    inspector.pause();
+    accessRead = Promise.withResolvers();
+    void inspector.activate();
+    // Both lifecycle events can run before React renders the recovery again.
+    interruptedConfirm();
+    assert.ok(events.every(([kind]) => kind !== 'end'));
+    const resumed = render();
+    assert.match(resumed, /Checking account access.*Switch account.*Sign out/);
+    assert.doesNotMatch(resumed, /Cancel|private data/);
+    assert.equal(platform === 'web' ? privateContent.value.blocked : privateContent.mode === 'hidden', true);
+    interruptedConfirm();
+    assert.ok(events.every(([kind]) => kind !== 'end'));
+
     controls.get(opener).onPress();
     const reviewed = render();
     assert.match(reviewed, /Other devices stay signed in.*You can sign out offline.*Cancel/);

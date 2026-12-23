@@ -210,7 +210,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
   const [chosen, setDecision] = useState<ExitReview | null>(null);
   const current = useRef<ExitReview | null>(null);
   const live = useRef<RecoveryScope | null>(null);
-  const { monitor, revision } = access;
+  const { monitor, recoveryGeneration, revision } = access;
   const web = Platform.OS === 'web';
   const retrying = access.status === 'retrying';
   const heading = useRef<Text>(null);
@@ -266,7 +266,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
     const reviewed = live.current;
     if (!reviewed || reviewed.scope !== sessionScope || reviewed.monitor !== monitor) return;
     const latest = monitor.getSnapshot();
-    if (latest.revision === revision) return latest;
+    if (latest.revision === revision && latest.recoveryGeneration === recoveryGeneration) return latest;
   }
 
   function canReview() {
@@ -372,7 +372,7 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
         // into a second panel at the bottom of the viewport.
         <View className={keepTabs ? 'absolute inset-0 bg-ink-50 dark:bg-ink-950' : 'flex-1'}>
           {recover ? (
-            <AccessRecovery key={revision} access={recover} />
+            <AccessRecovery key={`${revision}:${recover.recoveryGeneration}`} access={recover} />
           ) : <Loading label={retainingSession ? "Checking your sign-in…" : "Checking account access…"} />}
         </View>
       ) : null}

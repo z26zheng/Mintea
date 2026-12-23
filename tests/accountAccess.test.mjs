@@ -370,6 +370,15 @@ test('a retry after failed access stays distinguishable from the first check', a
   assert.equal(monitor.getSnapshot().status, 'retrying');
   monitor.pause();
   await reconnect;
+  assert.equal(monitor.getSnapshot().status, 'unavailable');
+  response = Promise.withResolvers();
+  const resumed = monitor.activate();
+  assert.equal(monitor.getSnapshot().status, 'retrying');
+  await Promise.resolve();
+  response.resolve('same scope');
+  await resumed;
+  assert.equal(monitor.getSnapshot().status, 'ready');
+  monitor.pause();
   assert.equal(monitor.getSnapshot().status, 'checking');
 });
 
