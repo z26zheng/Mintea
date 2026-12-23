@@ -9,8 +9,10 @@ const replacement = 'Household purchase';
 const stale = { code: '40001' };
 
 async function capture(db, request, { user = owner, source = cash, destination = null, tags = [] } = {}) {
+  // The shared household fixture starts with Family cash and linked accounts
+  // and a private card. This request models the audience the owner reviewed.
   const [result] = await asUser(db, user, () => rows(db, `select transaction_id as entry, counterpart_id as other
-    from capture_manual_transaction($1,$2,$3,$4,'CAD','2026-12-20',1234,$5,'Retained memo',null,$6,$7)`,
+    from capture_manual_transaction($1,$2,$3,$4,'CAD','2026-12-20',1234,$5,'Retained memo',null,$6,$7,'family','private')`,
   [home, request, destination ? 'transfer' : 'expense', source, oldDescription, tags, destination]));
   return result;
 }
