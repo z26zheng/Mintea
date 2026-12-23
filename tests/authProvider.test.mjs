@@ -34,7 +34,7 @@ function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, afterSessionRead, afterStorageRead, nativeStorage, locks, emailChange, resetRequest, beforeResetVerifier,
-  resetVerifier = 'recovery-verifier', sharedItems,
+  resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = sharedItems ?? new Map(stored);
@@ -71,7 +71,8 @@ function authProvider(path, first, callback, {
   let index = 0;
   let effects = [];
   let authEvent;
-  let offline = false;
+  let offline = startOffline;
+  const networkListeners = new Set();
   let passwordSession;
   function store(next) { if (next) items.set(key, JSON.stringify(next)); else items.delete(key); }
   function authorize(credentials) {
@@ -84,8 +85,9 @@ function authProvider(path, first, callback, {
   }
   const client = { auth: {
     onAuthStateChange(listener) { authEvent = listener; return { data: { subscription: { unsubscribe() {} } } }; },
-    initialize: async () => ({}),
+    initialize: initialize ?? (async () => ({})),
     getSession: async () => {
+      if (getSessionResult) return getSessionResult();
       const session = JSON.parse((nativeStorage ? await nativeStorage.getItem(key) : items.get(key)) ?? 'null');
       const read = afterSessionRead?.();
       if (read) await read;
@@ -151,7 +153,10 @@ function authProvider(path, first, callback, {
     'react-native': { Platform: { OS: platform }, AppState: {
       currentState: 'active', addEventListener: () => ({ remove() {} }),
     } },
-    '@tanstack/react-query': { onlineManager: { isOnline: () => !offline } },
+    '@tanstack/react-query': { onlineManager: {
+      isOnline: () => !offline,
+      subscribe: (listener) => { networkListeners.add(listener); return () => { networkListeners.delete(listener); }; },
+    } },
     'expo-constants': { __esModule: true, default: { expoConfig: { scheme: 'mintea', extra: { nativeSignIn: flags } } } },
     'expo-linking': {
       getLinkingURL: () => cachedUrl, getInitialURL: async () => null,
@@ -251,6 +256,7 @@ function authProvider(path, first, callback, {
     receive(event, next) { store(next); authEvent(event, next); },
     notify(event, next) { authEvent(event, next); },
     disconnect() { offline = true; },
+    reconnect() { offline = false; networkListeners.forEach((listener) => listener(true)); },
     storageChanged() { listeners.get('storage')?.({ key }); },
     render() {
       index = 0;
@@ -892,6 +898,239 @@ test('a sign-out queued before a new login cannot clear the replacement session 
   await assert.rejects(signOut, /session changed/);
   assert.equal(view.render().session.user.id, 'next');
   assert.equal(view.items.get(`${view.key}-code-verifier`), 'new-verifier');
+});
+
+test('offline relaunch can forget a saved sign-in before SDK initialization completes', async () => {
+  for (const platform of ['web', 'ios']) {
+    const init = Promise.withResolvers();
+    const expired = { ...knownSession('first'), expires_at: 1 };
+    const view = authProvider('/settings', expired, null, { platform, startOffline: true, initialize: () => init.promise });
+    view.items.set(`${view.key}-code-verifier`, 'old-verifier');
+    view.render();
+    await tick();
+    const waiting = view.render();
+    assert.equal(waiting.session, null);
+    assert.equal(waiting.queryViewer, null);
+    assert.equal(waiting.signInRestore?.canForget, true);
+    const refreshed = knownSession('first', 1);
+    // Renewal may have reached disk immediately before the user confirms.
+    view.store(refreshed);
+    await waiting.signInRestore.forget();
+    assert.equal(view.items.has(view.key), false);
+    assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+    assert.equal(view.render().isLoading, false);
+    assert.equal(view.render().signInRestore, null);
+    const replacement = knownSession('next');
+    view.setPasswordSession(replacement);
+    await view.render().signIn(replacement.user.email, 'fixture-password');
+    view.notify('TOKEN_REFRESHED', refreshed);
+    view.notify('SIGNED_OUT', null);
+    init.resolve({});
+    await tick();
+    assert.equal(view.render().session.access_token, replacement.access_token);
+    assert.equal(JSON.parse(view.items.get(view.key)).access_token, replacement.access_token);
+    assert.deepEqual(view.revocations, []);
+  }
+});
+
+test('a stalled bootstrap can offer local forget even when the browser reports a connection', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const init = Promise.withResolvers();
+  const view = authProvider('/settings', knownSession('first'), null, { initialize: () => init.promise });
+  view.render();
+  await tick();
+  assert.equal(view.render().signInRestore, null);
+  t.mock.timers.tick(1_500);
+  assert.equal(view.render().signInRestore?.canForget, true);
+  await view.render().signInRestore.forget();
+  assert.equal(view.items.has(view.key), false);
+  init.resolve({});
+  await tick();
+  assert.equal(view.render().session, null);
+});
+
+test('an explicit password recovery return keeps the existing link handling during an offline launch', async () => {
+  const view = authProvider('/reset-password?flow=recovery&code=fixture-code', knownSession('first'), null, {
+    startOffline: true, getSessionResult: () => ({ data: { session: null }, error: new Error('offline') }),
+  });
+  view.render();
+  await tick();
+  const auth = view.render();
+  assert.equal(auth.signInRestore, null);
+  assert.equal(auth.authReturn?.outcome, 'failed');
+  assert.equal(auth.queryViewer, null);
+  assert.equal(view.items.has(view.key), true);
+  assert.deepEqual(view.calls, []);
+});
+
+test('offline restore keeps a saved password recovery session gated after reconnect', async () => {
+  const expired = knownSession('first');
+  const refreshed = knownSession('first', 1);
+  let session = null;
+  const view = authProvider('/settings', expired, null, {
+    startOffline: true, getSessionResult: () => ({ data: { session }, error: session ? null : new Error('offline') }),
+  });
+  view.items.set('mintea.auth-recovery', JSON.stringify({ userId: 'first', sessionId: 'first-session',
+    expiresAt: Date.now() + 60_000, invite: null, destination: null }));
+  view.render();
+  await tick();
+  assert.equal(view.render().signInRestore?.canForget, true);
+  session = refreshed;
+  view.store(refreshed);
+  view.reconnect();
+  await tick();
+  const recovery = view.render();
+  assert.equal(recovery.signInRestore, null);
+  assert.equal(recovery.session.access_token, refreshed.access_token);
+  assert.equal(recovery.isRecoveringPassword, true);
+  assert.equal(recovery.authReturn?.flow, 'recovery');
+  assert.equal(recovery.queryViewer, null);
+});
+
+test('offline email-change return scrubs the address and restores the newest verified email without exchanging a code', async () => {
+  const expired = knownSession('first');
+  Object.assign(expired.user, { email_confirmed_at: '2026-12-23T00:00:00Z', app_metadata: { providers: ['email'] } });
+  let session = null;
+  const view = authProvider('/auth/email-change/?code=fixture-code#access_token=fixture-token', expired, null, {
+    startOffline: true, emailChange: {},
+    getSessionResult: () => ({ data: { session }, error: session ? null : new Error('offline') }),
+  });
+  view.items.set(`${view.key}-code-verifier`, 'other-flow-verifier');
+  view.render();
+  await tick();
+  assert.equal(view.browser.location.pathname, '/auth/email-change');
+  assert.equal(view.browser.location.search, '');
+  assert.equal(view.browser.location.hash, '');
+  assert.equal(view.render().signInRestore?.canForget, true);
+  assert.equal(view.render().canChangeSignInEmail, false);
+  session = { ...expired, access_token: knownSession('first', 1).access_token };
+  view.store({ ...session, user: { ...session.user, email: 'new@example.test', new_email: 'pending@example.test' } });
+  view.reconnect();
+  await tick();
+  assert.equal(view.render().signInRestore, null);
+  assert.equal(view.render().session.user.email, 'new@example.test');
+  assert.equal(view.render().session.user.new_email, undefined);
+  await tick();
+  assert.equal(view.render().canChangeSignInEmail, true);
+  assert.equal(view.items.get(`${view.key}-code-verifier`), 'other-flow-verifier');
+  assert.deepEqual(view.calls, []);
+});
+
+test('reconnect restores only the credential still on disk and runs MFA verification', async () => {
+  const expired = knownSession('first');
+  const refreshed = knownSession('first', 1);
+  let result = { data: { session: null }, error: new Error('offline') };
+  const view = authProvider('/settings', expired, null, { startOffline: true, mfaStatus: 'required', getSessionResult: () => result });
+  view.render();
+  await tick();
+  assert.equal(view.render().signInRestore?.canForget, true);
+  await assert.rejects(view.render().signInRestore.retry(), /could not restore/i);
+  view.notify('TOKEN_REFRESHED', refreshed);
+  await tick();
+  assert.equal(view.render().session, null);
+  view.store(refreshed);
+  result = { data: { session: refreshed }, error: null };
+  view.reconnect();
+  await tick();
+  const restored = view.render();
+  assert.equal(restored.session.access_token, refreshed.access_token);
+  assert.equal(restored.signInRestore, null);
+  assert.equal(restored.queryViewer, null);
+  await tick();
+  assert.equal(view.render().mfaStatus, 'required');
+  assert.equal(view.render().queryViewer, null);
+});
+
+test('forgetting an expired sign-in cannot erase a replacement login or its verifier', async () => {
+  const expired = knownSession('first');
+  const next = knownSession('first', 2, 'replacement-login');
+  const view = authProvider('/settings', expired, null, {
+    startOffline: true, getSessionResult: () => ({ data: { session: null }, error: new Error('offline') }),
+  });
+  view.render();
+  await tick();
+  const restore = view.render().signInRestore;
+  view.store(next);
+  view.items.set(`${view.key}-code-verifier`, 'replacement-verifier');
+  await assert.rejects(restore.forget(), /could not forget/i);
+  assert.equal(JSON.parse(view.items.get(view.key)).access_token, next.access_token);
+  assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-verifier');
+  view.notify('SIGNED_IN', next);
+  await tick();
+  assert.equal(view.render().session.access_token, next.access_token);
+  assert.equal(view.render().signInRestore, null);
+  await assert.rejects(restore.forget(), /could not forget/i);
+});
+
+test('a native keystore that cannot be read keeps private access closed until retry can inspect the stored sign-in', async () => {
+  const expired = knownSession('first');
+  const key = 'sb-project-auth-token';
+  let locked = false;
+  const makeStore = () => {
+    const data = new Map();
+    return {
+      getItem: async (name) => { if (locked) throw new Error('keystore locked'); return data.get(name) ?? null; },
+      setItem: async (name, value) => { data.set(name, value); },
+      removeItem: async (name) => { data.delete(name); },
+    };
+  };
+  const storage = createNativeSessionStorage(makeStore(), makeStore());
+  await storage.setItem(key, JSON.stringify(expired));
+  locked = true;
+  const reconnect = Promise.withResolvers();
+  const view = authProvider('/settings', null, null, { platform: 'ios', nativeStorage: storage,
+    startOffline: true, getSessionResult: () => locked ? { data: { session: null }, error: new Error('offline') } : reconnect.promise });
+  view.render();
+  await tick();
+  assert.equal(view.render().session, null);
+  assert.equal(view.render().queryViewer, null);
+  assert.equal(view.render().signInRestore?.canForget, false);
+  locked = false;
+  const retry = view.render().signInRestore.retry();
+  await tick();
+  assert.equal(view.render().signInRestore?.canForget, true);
+  await view.render().signInRestore.forget();
+  reconnect.resolve({ data: { session: expired }, error: null });
+  await retry;
+  assert.equal(await storage.getItem(key), null);
+  assert.equal(view.render().signInRestore, null);
+  assert.equal(view.render().session, null);
+});
+
+test('a failed native forget keeps the recovery gate until the durable deletion can be retried', async () => {
+  const expired = knownSession('first');
+  const key = 'sb-project-auth-token';
+  let failRemoval = false;
+  function store(fail = () => {}) {
+    const data = new Map();
+    return {
+      getItem: async (name) => data.get(name) ?? null,
+      setItem: async (name, value) => { fail(name); data.set(name, value); },
+      removeItem: async (name) => { fail(name); data.delete(name); },
+    };
+  }
+  const storage = createNativeSessionStorage(store((name) => {
+    if (failRemoval && name === key) throw new Error('keystore write failed');
+  }), store());
+  await storage.setItem(key, JSON.stringify(expired));
+  const view = authProvider('/settings', null, null, { platform: 'ios', nativeStorage: storage, startOffline: true,
+    getSessionResult: () => ({ data: { session: null }, error: new Error('offline') }) });
+  view.render();
+  await tick();
+  const restore = view.render().signInRestore;
+  assert.ok(restore?.canForget);
+  failRemoval = true;
+  await assert.rejects(restore.forget(), /keystore write failed/);
+  assert.equal(await storage.getItem(key), null);
+  view.notify('TOKEN_REFRESHED', expired);
+  await tick();
+  await assert.rejects(restore.retry(), /Could not restore/);
+  assert.equal(view.render().signInRestore, restore);
+  assert.equal(view.render().queryViewer, null);
+  failRemoval = false;
+  await restore.forget();
+  assert.equal(view.render().signInRestore, null);
+  assert.equal(view.render().session, null);
 });
 
 test('local sign-out and the next password sign-in can finish while a reset request is stalled', async () => {

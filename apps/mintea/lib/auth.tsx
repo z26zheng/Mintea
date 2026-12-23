@@ -72,12 +72,21 @@ type AuthReturnState = {
 
 type FamilySwitch = { token: string; pasted: boolean; from: string | null };
 
+type StoredSignIn = { raw: string; session: Session | null };
+type RestoreIssue = StoredSignIn | 'unavailable';
+type SignInRestore = {
+  canForget: boolean;
+  retry: () => Promise<void>;
+  forget: () => Promise<void>;
+};
+
 type AuthState = {
   client: MinteaClient;
   session: Session | null;
   sessionScope: object;
   credentialScope: object | null;
   isLoading: boolean;
+  signInRestore: SignInRestore | null;
   isRecoveringPassword: boolean;
   mfaStatus: MfaStatus;
   retainingSession: boolean;
@@ -119,6 +128,7 @@ const SIGNED_IN_RESET_KEY = 'mintea.auth-signed-in-reset';
 const NATIVE_OAUTH_KEY = `${authSessionKey}-native-oauth`;
 const NATIVE_VERIFIER_KEY = `${authSessionKey}-code-verifier`;
 const LINK_FAILED = authReturnFailureMessage(null);
+const RESTORE_WAIT_MS = 1_500;
 const PROVIDERS = socialProviders(
   Constants.executionEnvironment === 'storeClient' ? 'expo-go' : Platform.OS,
   Constants.expoConfig?.extra?.nativeSignIn,
@@ -152,6 +162,39 @@ async function readFlowStorage(key: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+async function readStoredSignIn(): Promise<RestoreIssue | null> {
+  if (!authSessionKey) return null;
+  try {
+    let raw = await sessionStorage.getItem(authSessionKey);
+    if (raw === null && Platform.OS !== 'web') {
+      // Public SecureStore reads can mask an unavailable keystore as null.
+      await sessionStorage.updateIfCurrent(authSessionKey, (current) => { raw = current; return false; }, []);
+    }
+    if (raw === null) return null;
+    let session: Session | null = null;
+    try {
+      const value = JSON.parse(raw) as Session | null;
+      if (typeof value?.user?.id === 'string' && storedAccessToken(raw)) session = value;
+    } catch { /* An unreadable saved value may still be forgotten by exact match. */ }
+    return { raw, session };
+  } catch {
+    return 'unavailable';
+  }
+}
+
+function matchesStoredSignIn(raw: string | null, saved: StoredSignIn) {
+  return saved.session ? matchesStoredSession(raw, saved.session) : raw === saved.raw;
+}
+
+// The caller has already matched this record's token to the session. Only
+// carry confirmed email metadata into the session, never a pending address.
+function withStoredEmail(session: Session, raw: string) {
+  const { user } = JSON.parse(raw) as Session;
+  return user?.id === session.user.id && user.email_confirmed_at && user.email && user.email !== session.user.email
+    ? { ...session, user: { ...session.user, email: user.email, email_confirmed_at: user.email_confirmed_at } }
+    : session;
 }
 
 async function writeFlowStorage(key: string, value: string | null): Promise<void> {
@@ -337,6 +380,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     session: null, credentialScope: null,
   });
   const [isLoading, setIsLoading] = useState(true);
+  const [signInRestore, setSignInRestore] = useState<SignInRestore | null>(null);
   const [recoveryScope, setRecoveryScope] = useState<object | null>(null);
   const [linkReturn, setAuthReturn] = useState<AuthReturnState | null>(null);
   const [resumedInvite, setResumedInvite] = useState<string | null>(null);
@@ -555,6 +599,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     }
     let active = true;
     let initialized = false;
+    let normalBootstrap = false;
+    let bootstrapRetired = false;
+    let restoreTimer: ReturnType<typeof setTimeout> | undefined;
+    let restoreIssue: RestoreIssue | null = null;
+    let retrying: Promise<void> | null = null;
+    let forgetting = false;
+    let stopReconnect: (() => void) | undefined;
     let stopRenewal: ReturnType<typeof watchNativeTokenRefresh> | undefined;
     let signedOut = false;
     let sessionEvent: Session | null | undefined;
@@ -605,8 +656,119 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         void rememberRecovery(client, next, null, null, () => boundary.snapshot().scope === scope);
       }
     };
-    receiveSession.current = onSession;
-    const { data: subscription } = client.auth.onAuthStateChange(onSession);
+    function finishRestore(event: AuthChangeEvent, next: Session | null, recovery?: Awaited<ReturnType<typeof restoreRecovery>>) {
+      bootstrapRetired = true;
+      initialized = true;
+      restoreIssue = null;
+      clearTimeout(restoreTimer);
+      stopReconnect?.();
+      stopReconnect = undefined;
+      setSignInRestore(null);
+      onSession(recovery ? 'PASSWORD_RECOVERY' : event, next);
+      if (recovery && next) {
+        if (recovery.destination) authTask.restore(recovery.destination, next.user.id, authTask.getEpoch());
+        setAuthReturn({ flow: 'recovery', outcome: 'success', invite: recovery.invite, userId: next.user.id });
+        setLinkError(null);
+      }
+      setIsLoading(false);
+    }
+
+    async function receiveRestoredSession(event: AuthChangeEvent, next: Session, expected: RestoreIssue) {
+      const recovery = await restoreRecovery(client, next);
+      const raw = await sessionStorage.getItem(authSessionKey);
+      if (active && restoreIssue === expected && !forgetting && !boundary.wasRetired(next) &&
+          raw && storedAccessToken(raw) === next.access_token) {
+        finishRestore(event, withStoredEmail(next, raw), recovery);
+      }
+    }
+
+    function retryRestore() {
+      if (retrying) return retrying;
+      const pending = restoreIssue;
+      if (!active || !pending || forgetting) return Promise.resolve();
+      retrying = (async () => {
+        // A keystore may have become readable while the device is still
+        // offline. Enable local forget before retrying the SDK's network read.
+        await reconcileRestoreStorage(pending);
+        const expected = restoreIssue;
+        if (!active || !expected || forgetting) return;
+        const result = await client.auth.getSession().catch(() => null);
+        if (!active || restoreIssue !== expected || forgetting) return;
+        if (result?.data.session) await receiveRestoredSession('SIGNED_IN', result.data.session, expected);
+        if (!active || restoreIssue !== expected || forgetting) return;
+        const stored = await readStoredSignIn();
+        if (!active || restoreIssue !== expected || forgetting) return;
+        if (stored === null) finishRestore('SIGNED_OUT', null);
+        else {
+          if (expected === 'unavailable' && stored !== 'unavailable') showRestore(stored);
+          throw new AuthActionError('Could not restore your sign-in. Try again.');
+        }
+      })().finally(() => { retrying = null; });
+      return retrying;
+    }
+
+    async function forgetRestore(saved: StoredSignIn) {
+      const changed = () => new AuthActionError('Could not forget this sign-in. Try again.');
+      if (!active || restoreIssue !== saved || forgetting || !authSessionKey) throw changed();
+      forgetting = true;
+      callbackEpoch.current++;
+      nativeLinkSession.current++;
+      androidAuthReturn.current?.cancel();
+      const related = Platform.OS === 'web' ? [SIGNED_IN_RESET_KEY] : [SIGNED_IN_RESET_KEY, NATIVE_OAUTH_KEY];
+      const remove = async () => {
+        const removed = await sessionStorage.removeIfCurrent(authSessionKey,
+          (raw) => active && restoreIssue === saved && matchesStoredSignIn(raw, saved), [NATIVE_VERIFIER_KEY, ...related]);
+        if (!removed) throw changed();
+        if (saved.session) boundary.retire(saved.session);
+        if (active && restoreIssue === saved) finishRestore('SIGNED_OUT', null);
+        void revokeNativePushForSignOut().catch(() => {});
+      };
+      try {
+        if (Platform.OS === 'web') await remove();
+        else await homeShortcutInbox.duringSignOut(remove);
+      } finally {
+        forgetting = false;
+      }
+    }
+
+    function showRestore(issue: RestoreIssue) {
+      restoreIssue = issue;
+      stopReconnect ??= onlineManager.subscribe((online) => {
+        if (online) void retryRestore().catch(() => {});
+      });
+      setSignInRestore({
+        canForget: issue !== 'unavailable',
+        retry: retryRestore,
+        forget: () => issue === 'unavailable' ? Promise.reject(new AuthActionError('Sign-in storage is unavailable.')) : forgetRestore(issue),
+      });
+    }
+
+    async function reconcileRestoreStorage(expected: RestoreIssue) {
+      const stored = await readStoredSignIn();
+      if (!active || restoreIssue !== expected || forgetting) return;
+      if (stored === null) finishRestore('SIGNED_OUT', null);
+      else if (expected === 'unavailable' && stored !== 'unavailable') showRestore(stored);
+    }
+
+    const receive = (event: AuthChangeEvent, next: Session | null) => {
+      if (restoreIssue && next && !forgetting) finishRestore(event, next);
+      else if (!restoreIssue) onSession(event, next);
+    };
+    receiveSession.current = receive;
+    const { data: subscription } = client.auth.onAuthStateChange((event, next) => {
+      const expected = restoreIssue;
+      if (expected) {
+        if (forgetting) return;
+        if (next) void receiveRestoredSession(event === 'INITIAL_SESSION' ? 'SIGNED_IN' : event, next, expected).catch(() => {});
+        else if (event === 'SIGNED_OUT') void reconcileRestoreStorage(expected);
+      } else if (bootstrapRetired && event === 'SIGNED_OUT') {
+        // A delayed SDK sign-out from bootstrap must not retire a new login.
+        const { scope } = boundary.snapshot();
+        void readStoredSignIn().then((stored) => {
+          if (active && stored === null && scope === boundary.snapshot().scope) onSession(event, null);
+        });
+      } else onSession(event, next);
+    });
     let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
     let reconcileRevision = 0;
     function reconcileBrowserSession() {
@@ -616,6 +778,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // check also covers browsers where BroadcastChannel isn't available.
       reconcileTimer = setTimeout(async () => {
         try {
+          if (restoreIssue) {
+            await reconcileRestoreStorage(restoreIssue);
+            if (restoreIssue) await retryRestore();
+            return;
+          }
           const raw = await sessionStorage.getItem(authSessionKey);
           const token = storedAccessToken(raw);
           if (!active || revision !== reconcileRevision) return;
@@ -623,10 +790,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           if (token === (current?.access_token ?? null)) {
             // A verified email change updates user metadata without replacing the token.
             if (current && raw) {
-              const { user } = JSON.parse(raw) as Session;
-              if (user?.id === current.user.id && user.email_confirmed_at && user.email && user.email !== current.user.email) {
-                onSession('USER_UPDATED', { ...current, user: { ...current.user, email: user.email, email_confirmed_at: user.email_confirmed_at } });
-              }
+              const next = withStoredEmail(current, raw);
+              if (next !== current) onSession('USER_UPDATED', next);
             }
             return;
           }
@@ -685,10 +850,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const initialize = async () => {
       const taskEpoch = authTask.getEpoch();
       const expectedCallback = callbackEpoch.current;
+      let nativeReturn = false;
       if (Platform.OS !== 'web') {
         try {
           const url = await initialNativeUrl(Platform.OS, Linking);
           if (!active) return;
+          const scheme = Array.isArray(APP_SCHEME) ? APP_SCHEME[0] : APP_SCHEME;
+          nativeReturn = Boolean(url && (isNativeOAuthPath(url) || scheme && parseAuthLink(url, { scheme }).kind !== 'none'));
           if (!signedOut && authTask.getEpoch() === taskEpoch) {
             authTask.receiveNative(url, true);
             // Router and Auth can both see the native launch intent.
@@ -708,11 +876,39 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (callback && window.location.href === callback.href) {
         window.history.replaceState(window.history.state, '', cleanAuthReturn(callback.href));
       }
+      normalBootstrap = !callback && !nativeReturn;
+      if (normalBootstrap && !sessionEvent) {
+        const saved = await readStoredSignIn();
+        if (!active) return;
+        if (saved && !sessionEvent && !signedOut) {
+          if (saved === 'unavailable' || !onlineManager.isOnline()) showRestore(saved);
+          else restoreTimer = setTimeout(() => {
+            if (active && !initialized && !sessionEvent && !signedOut) showRestore(saved);
+          }, RESTORE_WAIT_MS);
+        }
+      }
       await client.auth.initialize();
       if (!active) return;
       if (Platform.OS !== 'web') stopRenewal = watchNativeTokenRefresh(client.auth, AppState);
+      if (bootstrapRetired) return;
       const { data } = await client.auth.getSession();
-      if (!active) return;
+      if (!active || bootstrapRetired) return;
+      if (normalBootstrap && !data.session && !sessionEvent && !forgetting) {
+        const saved = await readStoredSignIn();
+        if (!active || bootstrapRetired) return;
+        if (saved && !sessionEvent && !restoreIssue) showRestore(saved);
+        else if (saved === null && restoreIssue && !forgetting) finishRestore('SIGNED_OUT', null);
+      }
+      if (bootstrapRetired) return;
+      clearTimeout(restoreTimer);
+      if (restoreIssue) {
+        if (data.session) await receiveRestoredSession('SIGNED_IN', data.session, restoreIssue);
+        if (active && !bootstrapRetired) {
+          initialized = true;
+          setIsLoading(false);
+        }
+        return;
+      }
       if (sessionEvent === undefined) boundary.record('INITIAL_SESSION', data.session);
       const bootSession = sessionEvent === undefined ? data.session : sessionEvent;
       if (bootSession) authTask.discardPublicTask();
@@ -769,7 +965,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const next = sessionEvent === undefined ? data.session : sessionEvent;
       const readScope = boundary.snapshot().scope;
       const recovery = await restoreRecovery(client, next);
-      if (!active) return;
+      if (!active || bootstrapRetired) return;
       const current = sessionEvent === undefined ? data.session : sessionEvent;
       authTask.setUser(current?.user.id ?? null);
       if (!signedOut && recovery && next && boundary.snapshot().scope === readScope && current?.user.id === next.user.id) {
@@ -784,10 +980,16 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setIsLoading(false);
     };
 
-    void initialize().catch(() => {
-      if (!active) return;
+    void initialize().catch(async () => {
+      if (!active || bootstrapRetired) return;
+      clearTimeout(restoreTimer);
+      if (normalBootstrap && !sessionEvent && !restoreIssue) {
+        const saved = await readStoredSignIn();
+        if (!active || bootstrapRetired) return;
+        if (saved && !sessionEvent && !restoreIssue) showRestore(saved);
+      }
       initialized = true;
-      setLinkError('Could not restore your session. Sign in to continue.');
+      if (!restoreIssue) setLinkError('Could not restore your session. Sign in to continue.');
       setIsLoading(false);
     });
 
@@ -797,13 +999,15 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     });
     return () => {
       active = false;
+      clearTimeout(restoreTimer);
       clearTimeout(reconcileTimer);
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.removeEventListener('storage', onStorage);
         window.removeEventListener('pageshow', reconcileBrowserSession);
       }
-      if (receiveSession.current === onSession) receiveSession.current = null;
+      if (receiveSession.current === receive) receiveSession.current = null;
       links?.remove();
+      stopReconnect?.();
       void stopRenewal?.();
       subscription.subscription.unsubscribe();
     };
@@ -904,6 +1108,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     sessionScope: dataScope,
     credentialScope,
     isLoading: isLoading || pendingNativeLinks > 0,
+    signInRestore,
     isRecoveringPassword,
     mfaStatus,
     retainingSession,
@@ -1154,7 +1359,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setRecoveryScope((current) => current === dataScope ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
     }),
-  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session]);
+  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session, signInRestore]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

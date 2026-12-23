@@ -103,6 +103,7 @@ function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
   const Redirect = () => null;
   const AccountAccessScene = client ? Wrapper : unexpected;
   const ReportingTimeZoneBoundary = client ? ({ children }) => children : unexpected;
+  const SavedSignInBoundary = client ? ({ children }) => children : unexpected;
   const WebDetailScene = ({ children }) => children;
   const { default: Root } = loadRoute('app/_layout.tsx', {
     'expo-router': {
@@ -121,6 +122,7 @@ function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
     '../lib/auth': { AuthProvider: client ? pass : unexpected },
     '../lib/accountAccessBoundary': { AccountAccessQueries: client ? pass : unexpected, AccountAccessScene },
     '../components/ReportingTimeZoneBoundary': { ReportingTimeZoneBoundary },
+    '../components/SavedSignInBoundary': { SavedSignInBoundary },
     '../components/WebDetailScene': { WebDetailScene },
     '../components/WebDestinationTitle': { WebDestinationTitle: () => { titleWriters++; return null; } },
     '../components/WebRouteRecovery': { WebScreenError: empty, WebRouteRecovery: empty, finishWebStartup: empty },
@@ -137,7 +139,7 @@ function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
   renderToStaticMarkup(createElement(Root));
   assert.equal(titleWriters, platform === 'web' ? 1 : 0, platform);
   assert.equal(typeof layout, 'function');
-  return { layout, Redirect, AccountAccessScene, ReportingTimeZoneBoundary, WebDetailScene, navigationThemes };
+  return { layout, Redirect, AccountAccessScene, ReportingTimeZoneBoundary, SavedSignInBoundary, WebDetailScene, navigationThemes };
 }
 
 test('closing an invitation returns to Family, with Overview as the fallback for a direct link', () => {
@@ -363,6 +365,45 @@ test('the account deletion confirmation is treated as a sensitive native scene',
   const options = (name) => layout({ children: screen, route: { name } }).props;
   assert.equal(options('security/delete-account').sensitive, true);
   assert.equal(options('transaction/new').sensitive, false);
+});
+
+test('saved sign-in recovery covers private routes and supports forgetting during a network retry', async () => {
+  const { layout, SavedSignInBoundary: RouteBoundary } = loadRoot('web', {});
+  const screen = createElement('p', null, 'Private balance');
+  for (const name of ['index', '(auth)', '(tabs)', 'family/accept', 'security/mfa', 'security/delete-account']) {
+    assert.ok(findElement(layout({ children: screen, route: { name } }), RouteBoundary), name);
+  }
+  for (const name of ['help', 'privacy', 'preview', 'delete-account']) {
+    assert.equal(findElement(layout({ children: screen, route: { name } }), RouteBoundary), undefined, name);
+  }
+  const pending = Promise.withResolvers();
+  const calls = [];
+  const buttons = new Map();
+  let restore = {
+    canForget: true,
+    retry: () => { calls.push('retry'); return pending.promise; },
+    forget: async () => { calls.push('forget'); },
+  };
+  const { SavedSignInBoundary } = loadRoute('components/SavedSignInBoundary.tsx', {
+    'react-native': { Text: pass }, '../lib/auth': { useAuth: () => ({ signInRestore: restore }) },
+    './auth/AuthFrame': {
+      AuthFrame: ({ title, children }) => createElement('main', null, createElement('h1', null, title), children),
+      AuthButton: (props) => { buttons.set(props.label, props); return props.label; },
+      AuthNotice: pass,
+    },
+  });
+  const render = () => renderToStaticMarkup(createElement(SavedSignInBoundary, null, screen));
+  assert.match(render(), /Couldn’t restore your sign-in/);
+  assert.doesNotMatch(render(), /Private balance/);
+  buttons.get('Try again').onPress();
+  buttons.get('Forget this sign-in').onPress();
+  assert.deepEqual(calls, ['retry', 'forget']);
+  pending.resolve();
+  restore = { ...restore, canForget: false };
+  assert.match(render(), /Sign-in storage is unavailable/);
+  assert.equal(buttons.get('Forget this sign-in').disabled, true);
+  restore = null;
+  assert.match(render(), /Private balance/);
 });
 
 test('configured preview keeps the existing platform-specific account access behavior', () => {

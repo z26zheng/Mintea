@@ -8,6 +8,7 @@ import { KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClient } from "@tanstack/react-query";
 import { ReportingTimeZoneBoundary } from "../components/ReportingTimeZoneBoundary";
+import { SavedSignInBoundary } from "../components/SavedSignInBoundary";
 import { WebDetailScene } from "../components/WebDetailScene";
 import { WebDestinationTitle } from "../components/WebDestinationTitle";
 import { finishWebStartup, WebRouteRecovery, WebScreenError } from "../components/WebRouteRecovery";
@@ -101,17 +102,19 @@ export default function RootLayout() {
         }
 
         // Authenticator enrollment owns its route lifetime outside the device lock cover.
-        if (route.name === "security/mfa") return scene;
+        if (route.name === "security/mfa") return <SavedSignInBoundary>{scene}</SavedSignInBoundary>;
+
+        const content = (guide || ["index", "(auth)", "security/delete-account", "family/accept"].includes(route.name)
+          || (Platform.OS !== "web" && route.name === "preview"))
+          ? scene
+          : <AccountAccessScene keepTabs={Platform.OS === "web" && route.name === "(tabs)"}>
+              {route.name === "(tabs)" || route.name === "preview"
+                ? scene : <ReportingTimeZoneBoundary modal>{scene}</ReportingTimeZoneBoundary>}
+            </AccountAccessScene>;
 
         return (
           <DeviceLockScene sensitive={["service-desk", "credit", "(auth)", "security/delete-account", "family/accept"].includes(route.name)}>
-            {(guide || ["index", "(auth)", "security/delete-account", "family/accept"].includes(route.name)
-              || (Platform.OS !== "web" && route.name === "preview"))
-              ? scene
-              : <AccountAccessScene keepTabs={Platform.OS === "web" && route.name === "(tabs)"}>
-                  {route.name === "(tabs)" || route.name === "preview"
-                    ? scene : <ReportingTimeZoneBoundary modal>{scene}</ReportingTimeZoneBoundary>}
-                </AccountAccessScene>}
+            {guide || route.name === "preview" ? content : <SavedSignInBoundary>{content}</SavedSignInBoundary>}
           </DeviceLockScene>
         );
       }}
