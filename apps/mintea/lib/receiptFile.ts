@@ -9,6 +9,7 @@ import { ReceiptCameraPermissionError } from './receiptCameraAccess';
 import type { ReceiptScanImage } from './receiptScanData';
 
 export type ReceiptSource = 'file' | 'camera' | 'photos';
+export type CameraRequestState = 'ready' | 'waiting' | 'canceled';
 export type PickedReceiptFile = {
   // Expo File is not a global Blob on Hermes. An ArrayBuffer avoids JSON
   // serialization by the Functions client and keeps the original bytes.
@@ -26,6 +27,26 @@ export const canCaptureReceipt = Platform.OS === 'ios' || (Platform.OS === 'andr
 // as receipt recognition before asking it to load a selected photo.
 const maxReceiptPhotoEdge = 12_000;
 const maxReceiptPhotoPixels = 50_000_000;
+const cameraReturnTimeoutMs = 3_000;
+
+function waitForCameraScene(check: () => CameraRequestState): Promise<boolean> {
+  const state = check();
+  if (state !== 'waiting') return Promise.resolve(state === 'ready');
+  const deadline = performance.now() + cameraReturnTimeoutMs;
+  return new Promise((resolve) => {
+    const interval = setInterval(() => {
+      if (performance.now() >= deadline) { finish(false); return; }
+      const state = check();
+      if (state !== 'waiting') finish(state === 'ready');
+    }, 50);
+    const timeout = setTimeout(() => finish(false), cameraReturnTimeoutMs);
+    function finish(ready: boolean) {
+      clearInterval(interval);
+      clearTimeout(timeout);
+      resolve(ready);
+    }
+  });
+}
 
 async function readReceipt(copy: File, name: string, mime?: string): Promise<PickedReceiptFile> {
   checkFileSize(copy.size, receiptFileSizeLimit, 'receipt');
@@ -72,7 +93,8 @@ async function preparePhoto(asset: ImagePicker.ImagePickerAsset) {
   }
 }
 
-export async function pickReceiptFile(source: ReceiptSource = 'file', cameraRequestCurrent = () => true): Promise<PickedReceiptFile | null> {
+export async function pickReceiptFile(source: ReceiptSource = 'file',
+  cameraRequestState: () => CameraRequestState = () => 'ready'): Promise<PickedReceiptFile | null> {
   if (source === 'file') {
     return readPickedDocument({
       types: Object.keys(receiptFileTypes), limit: receiptFileSizeLimit, kind: 'receipt',
@@ -80,16 +102,20 @@ export async function pickReceiptFile(source: ReceiptSource = 'file', cameraRequ
   }
   if (source === 'camera') {
     if (!canCaptureReceipt) throw new Error('The camera is unavailable on this device. Choose a photo or file.');
-    if (!cameraRequestCurrent()) return null;
-    const permission = await ImagePicker.getCameraPermissionsAsync().catch(() => {
+    if (cameraRequestState() !== 'ready') return null;
+    let permission = await ImagePicker.getCameraPermissionsAsync().catch(() => {
       throw new Error('Could not check camera access. Try again, or choose a photo or file.');
     });
-    if (!cameraRequestCurrent()) return null;
-    const result = !permission.granted && permission.canAskAgain ? await ImagePicker.requestCameraPermissionsAsync().catch(() => {
-      throw new Error('Could not request camera access. Try again, or choose a photo or file.');
-    }) : permission;
-    if (!cameraRequestCurrent()) return null;
-    if (!result.granted) throw new ReceiptCameraPermissionError(result.canAskAgain);
+    if (!await waitForCameraScene(cameraRequestState) || cameraRequestState() !== 'ready') return null;
+    if (!permission.granted && permission.canAskAgain) {
+      permission = await ImagePicker.requestCameraPermissionsAsync().catch(() => {
+        throw new Error('Could not request camera access. Try again, or choose a photo or file.');
+      });
+      // The system prompt may return before Mintea has reverified or shown
+      // the transaction scene again. Launch only from the same visible scene.
+      if (!await waitForCameraScene(cameraRequestState) || cameraRequestState() !== 'ready') return null;
+    }
+    if (!permission.granted) throw new ReceiptCameraPermissionError(permission.canAskAgain);
   }
   const options: ImagePicker.ImagePickerOptions = {
     mediaTypes: ['images'], allowsEditing: false, allowsMultipleSelection: false, quality: 1, exif: false, base64: false,

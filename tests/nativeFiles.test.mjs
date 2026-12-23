@@ -49,7 +49,7 @@ const fakes = {
   'expo-file-system': 'export const { File, Directory } = d; export const Paths = { cache: d.cache };',
   'expo-image-picker': `export const getCameraPermissionsAsync = async () => d.cameraStatus ?? { granted: false, canAskAgain: true };
     export const requestCameraPermissionsAsync = async () => {
-      d.photoCalls?.push('camera permission'); return { granted: d.cameraGranted ?? false, canAskAgain: true };
+      d.photoCalls?.push('camera permission'); return d.cameraPermissionReply ?? { granted: d.cameraGranted ?? false, canAskAgain: true };
     };
     export const launchCameraAsync = async (options) => { d.photoCalls.push(['camera', options]); return d.photoPicker; };
     export const launchImageLibraryAsync = async (options) => { d.photoCalls.push(['photos', options]); return d.photoPicker; };`,
@@ -421,10 +421,36 @@ test('the camera never prompts when permission is blocked and rechecks on a late
   assert.deepEqual(device.photoCalls, []);
   device.cameraStatus = { granted: true, canAskAgain: true };
   device.photoPicker = { canceled: true };
-  assert.equal(await pickReceiptFile('camera', () => false), null);
+  assert.equal(await pickReceiptFile('camera', () => 'canceled'), null);
   assert.deepEqual(device.photoCalls, []);
   assert.equal(await pickReceiptFile('camera'), null);
   assert.deepEqual(device.photoCalls.map(([kind]) => kind), ['camera']);
+});
+
+test('the camera waits for access verification after permission and cancels stale or timed-out requests', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  t.after(() => {
+    delete device.cameraPermissionReply; delete device.photoCalls; delete device.photoPicker;
+  });
+  device.photoPicker = { canceled: true };
+  for (const next of ['ready', 'canceled', 'waiting']) {
+    device.photoCalls = [];
+    const permission = Promise.withResolvers();
+    device.cameraPermissionReply = permission.promise;
+    let state = 'ready';
+    const picking = pickReceiptFile('camera', () => state);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(device.photoCalls, ['camera permission']);
+    state = 'waiting';
+    permission.resolve({ granted: true, canAskAgain: true });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(device.photoCalls, ['camera permission']);
+
+    state = next;
+    t.mock.timers.tick(next === 'waiting' ? 10_000 : 100);
+    assert.equal(await picking, null);
+    assert.deepEqual(device.photoCalls.slice(1).map(([kind]) => kind), next === 'ready' ? ['camera'] : []);
+  }
 });
 
 test('an unexpected multiple-file picker response discards only the temporary copies', async () => {

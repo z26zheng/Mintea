@@ -12,7 +12,7 @@ import {
 
 import { useAuth } from '../lib/auth';
 import { useAccountAccess } from '../lib/accountAccessBoundary';
-import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
+import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type CameraRequestState, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
 import { ReceiptCameraPermissionError } from '../lib/receiptCameraAccess';
 import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
 import type { ReceiptScanImage, ReceiptScanResult } from '../lib/receiptScanData';
@@ -146,6 +146,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const scanScope: ScanScope = { transactionId, sessionScope, targetKey, monitor, accessRevision };
   const latestScanScope = useRef(scanScope);
   latestScanScope.current = scanScope;
+  const canAttachReceipt = useRef(canAttach);
+  canAttachReceipt.current = canAttach;
   const [choosing, setChoosing] = useState(false);
   const [wantsToAdd, setAdding] = useState(initiallyAdding);
   const adding = canAttach && wantsToAdd;
@@ -320,15 +322,19 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     localWork.current = work;
     setChoosing(true);
     clearActionErrors();
-    const cameraCurrent = () => mounted.current && navigation.isFocused() && localWork.current === work &&
-      AppState.currentState !== 'background' && cameraScopeMatches(scanScope);
+    const cameraState = (): CameraRequestState => {
+      const access = monitor?.getSnapshot();
+      if (!navigation.isFocused() || localWork.current !== work || AppState.currentState === 'background' ||
+          !cameraScopeMatches(scanScope) || access?.status === 'unavailable') return 'canceled';
+      return mounted.current && AppState.currentState === 'active' && (!access || access.status === 'ready') ? 'ready' : 'waiting';
+    };
     try {
-      const file = await pickReceiptFile(source, cameraCurrent);
+      const file = await pickReceiptFile(source, cameraState);
       if (file && localWork.current === work && (source !== 'camera' || cameraScopeMatches(scanScope))) {
         setPicked({ ...file, requestId: randomUUID() });
       }
     } catch (caught) {
-      if (localWork.current === work && (source !== 'camera' || cameraCurrent())) {
+      if (localWork.current === work && (source !== 'camera' || cameraState() === 'ready')) {
         if (caught instanceof ReceiptCameraPermissionError && !caught.canAskAgain) setCameraBlock(scanScope);
         setFileError(caught instanceof Error ? caught.message : 'Could not choose the receipt.');
       }
@@ -342,7 +348,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 
   function cameraScopeMatches(scope: ScanScope) {
     const latest = latestScanScope.current;
-    return scope.sessionScope === latest.sessionScope && scope.transactionId === latest.transactionId &&
+    return canAttachReceipt.current && scope.sessionScope === latest.sessionScope && scope.transactionId === latest.transactionId &&
+      scope.targetKey === latest.targetKey &&
       scope.monitor === latest.monitor && scope.accessRevision === latest.accessRevision &&
       (!scope.monitor || scope.monitor.getSnapshot().revision === scope.accessRevision);
   }
