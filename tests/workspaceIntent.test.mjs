@@ -50,7 +50,7 @@ test('navigation intent warms only known desktop or phone modules and never moun
     link.onHoverIn();
     assert.equal(history.calls.length, before);
     await history.advance();
-    const path = route === 'credit' ? route : ['holdings', 'family'].includes(route) ? route + '/index' : '(tabs)/' + route;
+    const path = ['credit', 'help'].includes(route) ? route : ['holdings', 'family'].includes(route) ? route + '/index' : '(tabs)/' + route;
     assert.equal(history.calls.at(-1), '../../app/' + path);
   }
   assert.equal(history.calls.length, routes.size);
