@@ -176,7 +176,7 @@ test('spending evidence names the actual entry, omits unsafe numbers and announc
   assert.doesNotMatch(result, /90,071,992|Expense 12/);
 });
 
-test('spending evidence distinguishes one contributing account using the verified visible catalog', () => {
+test('spending evidence keeps Activity numbering for hidden and filtered accounts without widening access', () => {
   const { SpendingEvidenceAccounts, SpendingTransactions } = loadComponent('SpendingTransactions.tsx', {
     '../lib/routeModal': { useRouteModal: () => () => {} }, './ui': ui,
     '@mintea/core': { formatMoney, formatFullDate: () => 'December 2, 2026', formatShortDate: () => 'Dec 2' },
@@ -191,11 +191,22 @@ test('spending evidence distinguishes one contributing account using the verifie
     { accounts, viewerId: 'reader', householdId: 'home' }, createElement(SpendingTransactions, { transactions: [transaction], showContext: true })));
 
   const html = render([second, hidden, first]);
-  assert.match(html, /aria-label="View Interest, December 2, 2026, \$1\.28 USD, Uncategorized, Willow Checking · Account 1"/);
-  assert.match(html, />Dec 2 · Uncategorized · Willow Checking · Account 1<\/span>/);
-  assert.doesNotMatch(html, /Account 2|Account 3|Stale embedded name/);
-  assert.doesNotMatch(render([first, hidden]), /Account 1|Stale embedded name/);
-  assert.doesNotMatch(render([first, hidden], { ...credit, account_id: hidden.id }), /Willow Checking|Stale embedded name/);
+  assert.match(html, /aria-label="View Interest, December 2, 2026, \$1\.28 USD, Uncategorized, Willow Checking · Account 2"/);
+  assert.match(html, />Dec 2 · Uncategorized · Willow Checking · Account 2<\/span>/);
+  assert.doesNotMatch(html, /Account 1|Account 3|Stale embedded name/);
+  const hiddenRow = render([first, hidden], { ...credit, account_id: hidden.id });
+  assert.match(hiddenRow, /Willow Checking · Account 1/);
+  assert.doesNotMatch(hiddenRow, /Stale embedded name/);
+
+  // The first account participates in the reader's numbering but is not in this Family view.
+  const shared = [first, second, { ...first, id: 'third' }].map((item) => ({
+    ...item, visibility: 'family', owner_user_id: 'family-member',
+  }));
+  const filtered = render(shared, { ...credit, account_id: 'third' });
+  assert.match(filtered, /Willow Checking · Account 3/);
+  assert.doesNotMatch(filtered, /Account 1|Account 2|Stale embedded name/);
+  assert.doesNotMatch(render([first, { ...hidden, deleted_at: '2026-12-01' }]), /Account 1|Account 2/);
+  assert.doesNotMatch(render([first, { ...hidden, household_id: 'other' }]), /Willow Checking|Stale embedded name/);
   assert.doesNotMatch(render(undefined), /Willow Checking|Stale embedded name/);
   assert.doesNotMatch(render([first, { ...second, owner_user_id: 'different-reader' }]), /Willow Checking|Stale embedded name/);
 });

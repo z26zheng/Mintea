@@ -12,14 +12,15 @@ const PAGE_SIZE = 12;
 // A standalone list can use its embedded names. A scoped view uses its catalog once verified.
 const AccountLabels = createContext<ReadonlyMap<string, string> | null | undefined>(undefined);
 
-/** Supply the authorized catalog before report date, currency or transaction filters. */
+/** Use all authorized active accounts for stable labels, including accounts
+ * hidden from the Accounts list. The report separately scopes its entries. */
 export function SpendingEvidenceAccounts({ accounts, viewerId, householdId, children }: PropsWithChildren<{
   accounts: readonly AccountRow[] | undefined;
   viewerId: string | undefined;
   householdId: string | undefined;
 }>) {
   const labels = useMemo(() => accounts && viewerId && householdId
-    ? activityAccountCatalog(accounts.filter(({ is_hidden }) => !is_hidden), { viewerId, householdId })?.labels ?? null
+    ? activityAccountCatalog(accounts, { viewerId, householdId })?.labels ?? null
     : null, [accounts, viewerId, householdId]);
   return <AccountLabels.Provider value={labels}>{children}</AccountLabels.Provider>;
 }
