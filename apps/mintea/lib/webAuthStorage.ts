@@ -62,6 +62,16 @@ export function createWebAuthStorage(
 ) {
   const write: Write = (operation) => accessStorage(() => exclusive(operation));
   return {
+    // The SDK calls its listeners inside its auth lock. Inspect storage
+    // synchronously so no other event can overtake the recovery check.
+    readSessionSnapshot(sessionKey: string, recoveryKey: string) {
+      try {
+        const store = readStore();
+        return { session: store.getItem(sessionKey), recovery: store.getItem(recoveryKey) };
+      } catch {
+        return null;
+      }
+    },
     getItem: (key: string) => accessStorage(() => readStore().getItem(key)),
     setItem: (key: string, value: string) => write(() => readStore().setItem(key, value)),
     setIfCurrent: (key: string, value: string, matches: (raw: string | null) => boolean) => write(() => {

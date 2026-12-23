@@ -46,10 +46,10 @@ function SettingsWorkspace() {
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-  const { sessionScope, canChangeSignInEmail } = useAuth();
+  const { sessionScope, canChangeSignInEmail, retainingSession } = useAuth();
   const [drafts, setDrafts] = useState<SettingsDrafts>({ bankPhones: {} });
   // A replacement credential for the same user must also drop the proposed address.
-  if (drafts.email && (drafts.email.sessionScope !== sessionScope || !canChangeSignInEmail)) {
+  if (drafts.email && (drafts.email.sessionScope !== sessionScope || (!canChangeSignInEmail && !retainingSession))) {
     setDrafts({ ...drafts, email: undefined });
   }
   const count = settingsDraftCount(drafts);

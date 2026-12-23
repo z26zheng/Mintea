@@ -318,6 +318,50 @@ test('a browser storage event retires a replaced account before the replacement 
   }
 });
 
+test('a late email check cannot overwrite a newer confirmed address on the same token', async () => {
+  const first = knownSession('first');
+  Object.assign(first.user, { email_confirmed_at: '2026-12-22T00:00:00Z', app_metadata: { providers: ['email'] } });
+  const confirmed = { ...first.user, email: 'confirmed@example.test', email_confirmed_at: '2026-12-23T00:00:00Z' };
+  const started = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  let count = 0;
+  const view = authProvider('/settings', first, null, {
+    emailChange: { client: async (_session, stillCurrent, run) => run({
+      getUser: async () => {
+        if (count++ > 0) return { data: { user: confirmed } };
+        started.resolve(stillCurrent);
+        return delayed.promise;
+      },
+    }) },
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const older = assert.rejects(view.render().checkSignInEmail(), /session changed/);
+  const canSend = await started.promise;
+  assert.equal(await canSend(), true);
+  assert.deepEqual(await view.render().checkSignInEmail(), { email: confirmed.email, pendingEmail: null });
+  delayed.resolve({ data: { user: first.user } });
+  await older;
+  assert.equal(await canSend(), false);
+  assert.equal(view.render().session.user.email, confirmed.email);
+  assert.equal(JSON.parse(view.items.get(view.key)).user.email, confirmed.email);
+});
+
+test('a delayed web notification uses the address confirmed in shared storage for that token', async () => {
+  const first = knownSession('first');
+  const view = authProvider('/settings', first);
+  view.render();
+  await tick();
+  const confirmed = { ...first.user, email: 'confirmed@example.test', email_confirmed_at: '2026-12-23T00:00:00Z' };
+  view.receive('USER_UPDATED', { ...first, user: confirmed });
+  assert.equal(view.render().session.user.email, confirmed.email);
+  view.notify('SIGNED_IN', first);
+  assert.equal(view.render().session.user.email, confirmed.email);
+  assert.equal(view.render().session.user.email_confirmed_at, confirmed.email_confirmed_at);
+});
+
 test('a stale email change cannot update a replacement session or remove its callback verifier', async () => {
   const first = knownSession('first');
   Object.assign(first.user, { email_confirmed_at: '2026-12-23T00:00:00Z', app_metadata: { providers: ['email'] } });
@@ -1668,6 +1712,48 @@ test('a second tab opening at the first recovery credential write cannot read fi
   assert.equal(initiator.render().isRecoveringPassword, true);
 });
 
+test('a running tab guards a replacement recovery before accepting SDK sign-in and refresh events', async () => {
+  for (const event of ['SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED']) {
+    const first = knownSession('first');
+    const next = knownSession('first', 1, 'recovered-session');
+    const tab = authProvider('/dashboard', first);
+    tab.render();
+    await tick();
+    tab.render();
+    await tick();
+    const previous = tab.render();
+    assert.equal(previous.queryViewer, 'first');
+    tab.items.set('mintea.auth-recovery', JSON.stringify({
+      userId: 'first', sessionId: 'recovered-session', expiresAt: Date.now() + 60_000,
+    }));
+    tab.receive(event, next);
+    const guarded = tab.render();
+    assert.equal(guarded.isRecoveringPassword, true, event);
+    assert.equal(guarded.queryViewer, null, event);
+    await assert.rejects(previous.client.accessToken(), /session changed/);
+    await assert.rejects(guarded.client.accessToken(), /session changed/);
+    await tick();
+    const refreshed = knownSession('first', 2, 'recovered-session');
+    tab.receive('SIGNED_IN', refreshed);
+    const after = tab.render();
+    assert.equal(after.session.access_token, refreshed.access_token);
+    assert.equal(after.sessionScope, guarded.sessionScope);
+    assert.equal(after.isRecoveringPassword, true);
+    assert.equal(after.queryViewer, null);
+    await assert.rejects(after.client.accessToken(), /session changed/);
+  }
+});
+
+test('a late SDK sign-in cannot reopen the session that shared storage already replaced', async () => {
+  const current = knownSession('current');
+  const tab = authProvider('/dashboard', current);
+  tab.render();
+  await tick();
+  tab.notify('SIGNED_IN', knownSession('earlier'));
+  await tick();
+  assert.equal(tab.render().session.user.id, 'current');
+});
+
 test('a recovery response must be bound to a durable marker before replacing a login', async () => {
   for (const failure of ['marker write', 'missing session ID']) {
     const previous = knownSession('first');
@@ -1684,7 +1770,13 @@ test('a recovery response must be bound to a durable marker before replacing a l
     await tick();
     assert.equal(view.storedCodeExchanges.length, 1);
     assert.deepEqual(JSON.parse(sharedItems.get(view.key)), previous, failure);
-    assert.equal(view.render().isRecoveringPassword, false);
+    const restored = view.render();
+    assert.equal(restored.isRecoveringPassword, false, failure);
+    assert.deepEqual(restored.session, previous, failure);
+    assert.equal(restored.authReturn?.outcome, 'failed', failure);
+    await tick();
+    assert.equal(view.render().queryViewer, previous.user.id, failure);
+    assert.equal(await restored.client.accessToken(), previous.access_token, failure);
   }
 });
 
