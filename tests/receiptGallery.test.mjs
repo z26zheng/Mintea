@@ -133,6 +133,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     get closed() { return closed; },
     changeAccess(patch) { Object.assign(access, patch); accessListeners.forEach((listener) => listener()); },
     connect() { online = true; Object.assign(query, { isPending: false, isPaused: false, isSuccess: true, data: items }); },
+    disconnect() { online = false; },
     changeAppState(value) { AppState.currentState = value; listeners.forEach((listener) => listener(value)); },
     suspend() {
       // React Activity tears down the effects but keeps state and refs.
@@ -362,6 +363,54 @@ test('a saved receipt removed during recognition cannot open item review', async
   assert.equal(screen('ReceiptPasteReview'), undefined);
   assert.equal(screen('ErrorNotice').message, 'This receipt is no longer available.');
   assert.deepEqual(view.calls, [['download', savedReceipt.id]]);
+});
+
+test('a missing saved preview never traps the user in an unfinished scan', async () => {
+  for (const platform of ['android', 'ios']) {
+    for (const reason of ['removed', 'offline', 'access']) {
+      const target = { ...purchase, onApply: () => assert.fail('cancelled review applied') };
+      const items = [savedReceipt];
+      const result = Promise.withResolvers();
+      const view = gallery({ platform, items,
+        prepare: async () => ({ loadScanImage: async () => ({ file: new ArrayBuffer(5), contentType: 'image/jpeg' }) }),
+        read: () => result.promise });
+      (await openSavedPreview(view, target))('Button', 'Read item prices on this device').onPress();
+      await flush();
+      if (reason === 'removed') items.pop();
+      if (reason === 'offline') view.disconnect();
+      if (reason === 'access') view.changeAccess({ status: 'checking' });
+      const missing = view.render(target);
+      assert.equal(missing('Image'), undefined);
+      assert.equal(missing.entryControl(), 'Cancel reading');
+      if (reason === 'removed') missing('Button', 'Back to receipts').onPress();
+      const after = view.render(target);
+      after('Button', 'Cancel reading').onPress();
+      view.render(target)('LedgerActionDialog').onClose();
+      assert.equal(view.closed, 1);
+      result.resolve(teaScan);
+      await flush();
+      assert.equal(view.render(target)('ReceiptPasteReview'), undefined);
+      assert.deepEqual(view.calls, [['download', savedReceipt.id]]);
+    }
+  }
+});
+
+test('a saved image returning after an outage requires a fresh scan', async () => {
+  const target = { ...purchase, onApply: () => assert.fail('stale review applied') };
+  const result = Promise.withResolvers();
+  const view = gallery({ platform: 'android', items: [savedReceipt],
+    prepare: async () => ({ loadScanImage: async () => ({ file: new ArrayBuffer(5), contentType: 'image/jpeg' }) }),
+    read: () => result.promise });
+  (await openSavedPreview(view, target))('Button', 'Read item prices on this device').onPress();
+  await flush();
+  view.disconnect();
+  view.render(target);
+  view.connect();
+  view.render(target);
+  result.resolve(teaScan);
+  await flush();
+  assert.equal(view.render(target)('ReceiptPasteReview'), undefined);
+  assert.equal(view.render(target)('Button', 'Read item prices on this device').disabled, false);
 });
 
 test('a receipt request from before suspension cannot open a preview or share after resume', async () => {
