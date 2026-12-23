@@ -18,7 +18,7 @@ development environment. Hosted release checks remain separate.
 | Area | Observed evidence | Pending |
 |---|---|---|
 | Schema and Edge | A fresh local PostgreSQL 17.12 database applied all 221 migrations through contract `20261223033000` and passed all 61 API scenarios. A populated 209-to-221 upgrade preserved records and each reader’s access. [Local results](#local-database-checks-december-23) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
-| Sign-in and first use | The phone Overview links directly to Profile. Local component checks cover compact navigation, switching accounts, interrupted access retries and Back in the native sample. Earlier loopback and simulated-device runs tested signing out and switching between fictional households. [Everyday checks](#finding-a-purchase-and-leaving-the-app-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
+| Sign-in and first use | In WebKit, the phone Overview opened Profile directly. Both exit controls were available next to the signed-in identity. Two fictional households exercised Cancel, Switch account, Back, Sign out and reload. [First-session checks](#profile-and-first-balance-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
@@ -26,7 +26,7 @@ development environment. Hosted release checks remain separate.
 
 ### Local database checks, December 23
 
-At `b2f03581`, a fresh PostgreSQL 17.12 database applied all 221 migrations
+The [local fixture](../scripts/local-ledger-fixture.mjs) applied all 221 migrations to PostgreSQL 17.12
 through contract `20261223033000`. It started with seven fictional accounts
 and 302 transactions. All 61 API scenarios passed in one run through
 PostgREST 16.8. Authenticated account and transaction reads enforced row
@@ -87,6 +87,18 @@ That fixture had an earlier development version of the category check.
 The test replaced that function in place and retained its grants. The
 fresh installation tested the tracked migrations without that workaround.
 
+### Profile and first balance, December 23
+
+WebKit used a local sign-in substitute and separate fictional households.
+The checks used the database contract above and blocked external requests.
+
+| Task | What happened |
+|---|---|
+| Find Profile | The Overview shortcut was visible at widths of 320, 375, 390, 768 and 1,240 pixels. At the smallest width a person icon kept the full accessible name. The 390-pixel confirmation kept the name and email in view. |
+| Switch on a shared computer | An earlier version briefly showed the previous household after another tab replaced the login. After the fix, the previous ledger was absent when the second tab received the storage event and on every sampled frame after restoring an outdated page. Cancel preserved the first household. Switching opened a blank form, and Back could not recover its accounts. Signing out of the second household survived a reload. |
+| Start a balance history | **Record today’s balance** saved one dated $1,234.56 observation. Done and reload kept that single observation. The form also rejected three decimal places. **Keep editing** retained the draft, then Enter saved the corrected $987.65 once and Overview showed the new total. |
+| Refresh a search | Activity kept the word “ceramics”, the matching purchase and keyboard focus after refresh. At 320 pixels the search field had its own row above Filters, Saved and Select. The search stayed out of the URL. |
+
 ### Finding a purchase and leaving the app, December 23
 
 | Action | Observed result |
@@ -100,7 +112,7 @@ fresh installation tested the tracked migrations without that workaround.
 | Retry an interrupted edit | A component test reproduced the missing **Check update** action after opening a saved search. The corrected view can recover Undo without resending the edit. A new login or access revision invalidates the old controls. |
 | Resize Android Settings | The component test used a 640 × 260 window on an 800-pixel display. The header scrolled with the account controls. A keyboard resize retained the previous layout until dismissal. Confirm the interaction in an Android split-screen window. |
 
-Candidate `c0db671d` passed 305 focused account-access, sign-in, native
+An earlier build passed 305 focused account-access, sign-in, native
 first-run and navigation checks in local test harnesses. The browser checks
 above used a local provider and fictional households. Export
 regressions rejected renamed category, merchant and tag labels and changed

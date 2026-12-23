@@ -12,14 +12,18 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 
 Before expanding a service, verify this sequence on a phone and a laptop.
 Use two unrelated fictional households and start one of them empty.
-The [shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23)
-cover three browser tabs, delayed links, a private receipt and a short screen. Repeat them after
-changes to sign-in, navigation or saved drafts.
+The [first-session checks](PRODUCT_REVIEW.md#profile-and-first-balance-december-23)
+cover Profile, the first balance and an Activity search. The
+[shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23)
+cover three browser tabs, delayed links, a private receipt and a short screen.
+Repeat both sets after changes to sign-in, navigation or saved drafts.
 
 | Task | Development build | Release check |
 |---|---|---|
 | Leave or switch accounts | On a phone, open **Profile** beside Search on Overview. At narrow widths it is a person icon. The desktop sidebar and **More → Profile** also lead to **Switch account** and **Sign out**. Check the email before confirming. | Cancel with a draft open. Try an offline bank action, then sign out. After switching, try Back, a second tab, a cold start and an outdated page. No earlier household data should appear. |
 | Leave a locked phone | On the native lock screen, choose **Switch account** or **Sign out** without revealing the account. | Start a biometric prompt, cancel the exit, then switch. A delayed unlock must leave the previous workspace covered. |
+| Start balance history | For an eligible manual account, choose **Update today’s balance** on Overview. Record the existing amount or change it, then choose **Done**. | Reject extra decimal places. Cancel an edit, save once, reload and verify the one dated observation and the matching total. |
+| Check a transfer before recording | Choose the source and destination, switch to Expense and return to Transfer. | Use a different purchase account in the same currency. Verify both original selections before recording. Check the two signed entries and confirm the purchase account stayed untouched. |
 | Try the sample | Native sample drilldowns offer **Back** below the content. Returning to the sample Overview keeps sample edits. Exiting a sample opened from sign-in returns to sign-in. | Check Back and exit from Budget, Cash flow and a sample transaction on short screens. |
 | Check a private PDF | Open **Receipts** to preview a saved PDF. On web, change pages, zoom or choose **Show text** when available. Downloading or sharing is a separate action. | Change accounts during loading. Check Back, a failed page retry and a scanned receipt without text. |
 | Return on a new phone | **Used Google on the web?** lets an existing reader set a Mintea password in an email-only build. **Resend confirmation** is available from sign-in. | Use the same verified email and check the household ID after sign-in. Open an older link, then the latest one. |
