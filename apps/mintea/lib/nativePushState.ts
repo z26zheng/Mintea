@@ -9,6 +9,7 @@ type PushSnapshot = {
   busy: boolean;
   loaded: boolean;
   message: string | null;
+  permissionDeniedFor: PushReader | null;
 };
 type Registration = {
   waitForPermissionReturn?: () => Promise<boolean>;
@@ -59,7 +60,7 @@ export function createPushEnrollment({
   getToken: () => Promise<string>;
   revokeRemote: (binding: PushBinding) => Promise<void>;
 }) {
-  let state: PushSnapshot = { binding: null, busy: false, loaded: false, message: null };
+  let state: PushSnapshot = { binding: null, busy: false, loaded: false, message: null, permissionDeniedFor: null };
   let storage = Promise.resolve<unknown>(undefined);
   let generation = 0;
   let revocation: Promise<boolean> | null = null;
@@ -99,7 +100,7 @@ export function createPushEnrollment({
           if (!current) return null;
           const pending: PushBinding = { ...current, phase: 'revoking' };
           // Block routing immediately, even if the device keystore write fails.
-          publish({ binding: pending, message: null });
+          publish({ binding: pending, message: null, permissionDeniedFor: null });
           try { await save(pending); } catch { /* Continue to server revocation. */ }
           return pending;
         });
@@ -122,7 +123,7 @@ export function createPushEnrollment({
     if (state.busy || revocation || !stillCurrent()) return;
     const request = ++generation;
     const current = () => request === generation && stillCurrent();
-    publish({ busy: true, message: null });
+    publish({ busy: true, message: null, permissionDeniedFor: null });
     let binding: PushBinding | null = null;
     try {
       await ready();
@@ -139,7 +140,7 @@ export function createPushEnrollment({
       }
       if (!current()) return;
       if (!await requestPermission()) {
-        if (current()) publish({ message: 'Allow notifications in your phone settings, then try again.' });
+        if (request === generation) publish({ permissionDeniedFor: reader });
         return;
       }
       if (request !== generation ||
@@ -153,11 +154,11 @@ export function createPushEnrollment({
     } catch {
       if (current()) publish({ message: 'Could not enable phone notifications. Try again.' });
     } finally {
-      const message = state.message;
+      const { message, permissionDeniedFor } = state;
       if (binding && state.binding?.id === binding.id &&
           (state.binding.phase !== 'active' || !current()) && !revocation) {
         const removed = await revoke();
-        if (removed && message) publish({ message });
+        if (removed && (message || permissionDeniedFor)) publish({ message, permissionDeniedFor });
       }
       publish({ busy: false });
     }

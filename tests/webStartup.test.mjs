@@ -281,6 +281,27 @@ test('only the expected sign-in chunk can reload once after a verified sign-out'
   assert.deepEqual(events, ['removed', 'reload']);
 });
 
+test('a retired draft listener allows sign-in recovery before the form unmounts', (t) => {
+  const { render, window, events, listeners } = loadRecovery();
+  let active = true;
+  t.after(webRecovery.guardWebBeforeUnload(window, () => active));
+  const warn = listeners.get('beforeunload');
+  let prevented = false;
+  const event = { preventDefault() { prevented = true; } };
+  warn(event);
+  assert.equal(prevented, true);
+
+  active = false;
+  prevented = false;
+  warn(event);
+  assert.equal(prevented, false);
+  webRecovery.noteWebSignOut('session-key', null, () => true, window);
+  webRecovery.prepareSignedOutWebLogin();
+  render('ChunkLoadError');
+  render('ChunkLoadError');
+  assert.deepEqual(events, ['removed', 'reload']);
+});
+
 test('offline sign-out, draft guards, replacement credentials and BFCache retain manual recovery', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
   for (const scenario of ['offline', 'draft-at-logout', 'draft-after-logout', 'new-session', 'pkce', 'transition', 'storage-error', 'pagehide', 'expired']) {

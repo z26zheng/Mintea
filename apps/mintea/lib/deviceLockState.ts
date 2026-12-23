@@ -18,6 +18,7 @@ export type DeviceLockSnapshot = {
 export type DeviceLockControls = DeviceLockSnapshot & {
   getSnapshot: () => DeviceLockSnapshot;
   action: (action: DeviceLockAction) => Promise<void>;
+  lockNow: (userId: string) => boolean;
   cancelUnlock: () => void;
   retry: () => Promise<void>;
 };
@@ -43,6 +44,11 @@ export function deviceLockCoversSession(state: DeviceLockSnapshot, userId: strin
   if (userId !== state.userId || state.preference === 'loading' || state.preference === 'unavailable') return true;
   if (state.busy === 'enable' && state.locked) return true;
   return state.preference === 'on' && (state.locked || !state.privacyReady || state.appState === 'background');
+}
+
+export function canLockDeviceNow(state: DeviceLockSnapshot, userId: string) {
+  return state.userId === userId && state.appState === 'active' && state.preference === 'on' &&
+    state.privacyReady && state.canAuthenticate === true && state.busy !== 'enable' && state.busy !== 'disable';
 }
 
 export function createDeviceLock({
@@ -183,6 +189,11 @@ export function createDeviceLock({
     publish({ nativeResumeGeneration: generation, ...(shouldLock ? { locked: true } : {}) });
   }
 
+  function cancelUnlock() {
+    resumeUntil = null;
+    cancelPendingUnlock?.();
+  }
+
   async function action(kind: DeviceLockAction) {
     const { userId, preference, locked, privacyReady } = state;
     const allowed = kind === 'enable' ? preference === 'off'
@@ -278,9 +289,12 @@ export function createDeviceLock({
     updateAppState,
     observeNativeResume,
     action,
-    cancelUnlock() {
-      resumeUntil = null;
-      cancelPendingUnlock?.();
+    cancelUnlock,
+    lockNow(userId: string) {
+      if (!canLockDeviceNow(state, userId)) return false;
+      cancelUnlock();
+      publish({ locked: true, error: null });
+      return true;
     },
     retry() {
       return state.busy ? Promise.resolve() : load(state.userId);

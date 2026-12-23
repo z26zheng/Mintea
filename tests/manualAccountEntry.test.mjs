@@ -87,7 +87,7 @@ function load(file, modules) {
   return exports;
 }
 
-function accountEntry(platform, { transferSetup, recordActivity, invalidateQueries } = {}) {
+function accountEntry(platform, { transferSetup, recordActivity, invalidateQueries, destinationCurrency } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -181,7 +181,9 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
     '../../components/useDraftExit': { useDraftExit: (input) => { draftExit = input; return {}; } },
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed, recording,
       finish: (saved) => { completed = true; recording = saved; }, take: () => { if (taken) return false; taken = true; return true; },
-    }), useTransferAccountSetup: () => ({ monitor, revision: access.revision, handoff: { confirm: (...args) => transferConfirmations.push(args) } }),
+    }), useTransferAccountSetup: () => ({ monitor, revision: access.revision, handoff: {
+      confirm: (...args) => transferConfirmations.push(args), destinationCurrency: () => destinationCurrency,
+    } }),
     },
     '../../lib/accountAccess': { verifiedOutcomeAccount },
     '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'viewer' } }, sessionScope }) },
@@ -372,6 +374,20 @@ test('a transfer setup keeps the existing handoff even if activity is requested'
   assert.equal(entry.render()('Record activity'), undefined);
   assert.deepEqual(entry.transferConfirmations, [['from-transfer', 'viewer', 'home', 'created']]);
   assert.equal(entry.dismissed, 1);
+});
+
+test('transfer account setup starts in the source currency and explains incompatible choices', () => {
+  const entry = accountEntry('ios', { transferSetup: 'from-transfer', destinationCurrency: 'CAD' });
+  const screen = entry.render();
+  assert.equal(screen('ManualCurrencyPicker').value, 'CAD');
+  assert.equal(screen('ManualCurrencyPicker').household, 'USD');
+  assert.equal(entry.dirty, false);
+  screen('ManualCurrencyPicker').onSelect('EUR');
+  assert.ok(entry.render()('An account in EUR can’t receive this transfer. Choose CAD to match the source.'));
+  entry.render()('ManualCurrencyPicker').onSelect('CAD');
+  entry.render();
+  assert.equal(entry.dirty, false);
+  assert.deepEqual(entry.writes, []);
 });
 
 for (const platform of ['web', 'ios', 'android']) {

@@ -25,10 +25,18 @@ export async function withPushTimeout<T>(request: (signal: AbortSignal) => Promi
   }
 }
 
-function isAllowed(permission: Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>) {
+type PhonePermission = Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>;
+
+function isAllowed(permission: PhonePermission) {
   return Platform.OS === 'ios'
     ? permission.ios?.status === Notifications.IosAuthorizationStatus.AUTHORIZED
-    : permission.granted;
+    : permission.granted && permission.status !== 'denied';
+}
+
+function canRequest(permission: PhonePermission) {
+  // Android can report a granted runtime permission while notifications for
+  // the app are turned off. Requesting the runtime permission again cannot help.
+  return permission.canAskAgain && !(Platform.OS === 'android' && permission.granted && permission.status === 'denied');
 }
 
 export async function nativePushPermission() {
@@ -39,7 +47,19 @@ export async function nativePushPermission() {
   return Boolean(channel && channel.importance !== Notifications.AndroidImportance.NONE);
 }
 
+export async function nativePushPermissionStatus() {
+  const permission = await Notifications.getPermissionsAsync();
+  if (!isAllowed(permission)) return canRequest(permission) ? 'requestable' : 'blocked';
+  if (Platform.OS === 'android') {
+    const channel = await Notifications.getNotificationChannelAsync(PUSH_CHANNEL);
+    if (channel?.importance === Notifications.AndroidImportance.NONE) return 'blocked';
+  }
+  return 'allowed';
+}
+
 async function getPermissionFromSettingsAction() {
+  const current = await Notifications.getPermissionsAsync();
+  if (!isAllowed(current) && !canRequest(current)) return false;
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(PUSH_CHANNEL, {
       name: 'Mintea alerts',
@@ -50,9 +70,7 @@ async function getPermissionFromSettingsAction() {
       showBadge: false,
     });
   }
-  const current = await Notifications.getPermissionsAsync();
   if (isAllowed(current)) return nativePushPermission();
-  if (!current.canAskAgain) return false;
   const result = await Notifications.requestPermissionsAsync({
     ios: { allowAlert: true, allowBadge: false, allowSound: false },
   });

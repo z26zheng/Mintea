@@ -8,6 +8,10 @@ export function PushNotificationSettings({ disabled }: { disabled: boolean }) {
   if (!push) return null;
   const removing = push.status === 'removing';
   const on = push.status === 'on';
+  const blocked = push.status === 'permission-blocked';
+  const unavailable = push.status === 'permission-unavailable';
+  const unsupported = push.status === 'unsupported';
+  const action = blocked ? push.openDeviceSettings : on || removing ? push.disable : push.enable;
   return (
     <Card>
       <View className="gap-3 p-4">
@@ -15,17 +19,24 @@ export function PushNotificationSettings({ disabled }: { disabled: boolean }) {
           Phone notifications
         </Text>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          Phone reminders follow the In app switches in Alerts for connections, budgets, family membership, and weekly review.
+          {unsupported ? 'Phone notifications aren’t available in this build. You can still check Alerts in Mintea.'
+            : 'Phone reminders follow the In app switches in Alerts for connections, budgets, family membership, and weekly review.'}
         </Text>
         {push.message ? <ErrorNotice message={push.message} /> : null}
-        {push.status !== 'checking' ? (
+        {blocked ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          Allow Mintea notifications in device settings, then return and choose Turn on for this device.
+        </Text> : null}
+        {unavailable ? (
+          <ErrorNotice message="Could not check notification access." onRetry={disabled || push.busy ? undefined : push.retryPermission} />
+        ) : null}
+        {action && !unavailable && push.status !== 'checking' && !unsupported ? (
           <Button
-            label={removing ? 'Retry removal' : on ? 'Turn off on this device' : 'Turn on for this device'}
-            variant={on || removing ? 'secondary' : 'primary'}
+            label={blocked ? 'Open device settings' : removing ? 'Retry removal' : on ? 'Turn off on this device' : 'Turn on for this device'}
+            variant={blocked || on || removing ? 'secondary' : 'primary'}
             className="self-start"
             loading={push.busy}
-            disabled={disabled || push.busy || (!on && !removing && !push.canEnable)}
-            onPress={on || removing ? push.disable : push.enable}
+            disabled={disabled || push.busy || (!blocked && !on && !removing && !push.canEnable)}
+            onPress={action}
           />
         ) : null}
       </View>

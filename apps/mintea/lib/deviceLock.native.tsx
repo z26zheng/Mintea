@@ -2,7 +2,7 @@ import {
   Activity, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore,
   type PropsWithChildren,
 } from 'react';
-import { AccessibilityInfo, AppState, Modal, Platform, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, AppState, Keyboard, Modal, Platform, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { FullWindowOverlay } from 'react-native-screens';
 import { usePathname, useRouter } from 'expo-router';
@@ -115,6 +115,11 @@ export function DeviceLockProvider({ children }: PropsWithChildren) {
     ...state,
     getSnapshot: controller.getSnapshot,
     action: controller.action,
+    lockNow: (id: string) => {
+      if (AppState.currentState !== 'active' || !controller.lockNow(id)) return false;
+      Keyboard.dismiss();
+      return true;
+    },
     cancelUnlock: controller.cancelUnlock,
     retry: controller.retry,
   }), [controller, state]);

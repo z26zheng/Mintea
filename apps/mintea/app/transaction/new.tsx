@@ -159,6 +159,7 @@ function NewTransaction() {
   const [kind, setKind] = useState<EntryKind>('expense');
   const initialAccountId = useRef(typeof linkedAccountId === 'string' ? linkedAccountId : null).current;
   const [accountId, setAccountId] = useState<string | null>(initialAccountId);
+  const [transferCurrency, setTransferCurrency] = useState<string | undefined>();
   const [destinationId, setDestinationId] = useState<string | null>(null);
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
@@ -205,10 +206,11 @@ function NewTransaction() {
     void handoff.verifyReturn(scene, monitor).then(() => {
       const scope = monitor.verifiedScope();
       if (!active || !scope || monitor.getSnapshot().revision !== revision) return;
-      const draft = handoff.take(scene, queryViewer, revision, scope);
+      const draft = handoff.take(scene, queryViewer, revision, scope, sessionScope);
       if (draft) {
         setKind('transfer');
         setAccountId(draft.accountId);
+        setTransferCurrency(draft.sourceCurrency);
         setDestinationId(draft.destinationId);
         setAmount(draft.amount);
         setDescription(draft.description);
@@ -220,7 +222,7 @@ function NewTransaction() {
       setReturningFromSetup(false);
     });
     return () => { active = false; };
-  }, [handoff, scene, monitor, revision, queryViewer]));
+  }, [handoff, scene, monitor, revision, queryViewer, sessionScope]));
 
   const date = dateOverride ?? draftDay ?? today;
   const isTransfer = kind === 'transfer';
@@ -231,7 +233,7 @@ function NewTransaction() {
   const expenseCategory = verifiedCategories && categoryGroup?.type === 'expense' && currentCategory?.system_key !== 'uncategorized'
     ? currentCategory : undefined;
   const validRefund = !isRefund || Boolean(expenseCategory && !categoryTree.isFetching);
-  const entry = accounts.data && householdId && ownerId && ownerId === queryViewer
+  const entry = accounts.data && !accounts.isPlaceholderData && !profile.isPlaceholderData && householdId && ownerId && ownerId === queryViewer
     ? manualActivityAccounts(accounts.data, householdId, ownerId) : null;
   const eligible = entry?.eligible ?? [];
   const dirty = Boolean(amount || description || notes || tagIds.length || category || kind !== 'expense'
@@ -242,12 +244,9 @@ function NewTransaction() {
     else if (today) setDraftDay((current) => current ?? today);
   }, [dirty, today]);
   const ownedManual = eligible.filter((account) =>
-    account.owner_user_id === ownerId && account.is_manual && !account.plaid_item_id,
+    account.owner_user_id === ownerId && account.is_manual && !account.plaid_item_id && !account.plaid_account_id,
   );
-  const transferSources = ownedManual.filter((account) =>
-    ownedManual.some((other) => other.id !== account.id && other.currency === account.currency),
-  );
-  const sourceOptions = isTransfer ? transferSources : eligible;
+  const sourceOptions = isTransfer ? ownedManual : eligible;
   // A refresh must never move a draft to a different account simply because
   // it became the only one left. Keep the original suggestion until picked.
   const suggested = useRef<string | null>(null);
@@ -255,8 +254,9 @@ function NewTransaction() {
   useEffect(() => {
     if (!dirty) suggested.current = singleId;
   }, [dirty, singleId]);
-  const selectedId = accountId ?? (dirty ? suggested.current : singleId);
-  const source = sourceOptions.find((account) => account.id === selectedId);
+  const selectedId = isTransfer ? accountId : accountId ?? (dirty ? suggested.current : singleId);
+  const source = sourceOptions.find((account) =>
+    account.id === selectedId && (!isTransfer || !transferCurrency || account.currency === transferCurrency));
   const transferDestinations = source ? ownedManual.filter((account) =>
     account.id !== source.id && account.currency === source.currency,
   ) : [];
@@ -312,9 +312,29 @@ function NewTransaction() {
   const queryError = paused || profile.isError || accounts.isError || entry?.scopeChanged ||
     (accounts.isSuccess && profile.isSuccess && !entry);
   const checking = !accounts.isSuccess || !profile.isSuccess || accounts.isFetching || profile.isFetching;
-  const noTransferAccounts = !checking && !queryError && isTransfer && transferSources.length === 0;
+  const sharedSource = source?.visibility === 'family';
+  const sharedDestination = destination?.visibility === 'family';
+  const privateTransferSide = isTransfer && source && destination && sharedSource !== sharedDestination;
+  const sharedEntry = sharedSource && sharedDestination
+    ? `The outgoing entry in ${sourceLabel} and the incoming entry in ${destinationLabel} are shared.`
+    : sharedSource ? `The ${isTransfer ? 'outgoing entry' : 'entry'} in ${sourceLabel} is shared.`
+      : sharedDestination ? `The incoming entry in ${destinationLabel} is shared.` : null;
+  // Use the current account rows after setup, including the visibility the new
+  // account was actually saved with. Avoid describing an unverified audience.
+  const recordingAudience = !checking && !queryError && !returningFromSetup && sharedEntry
+    ? `${sharedEntry} Family members with access can see the account, amount, date${isTransfer ? '' : ', category'}, and any description, memo, or tags you add.${
+      privateTransferSide ? ' The private account’s name and balance stay private unless you include them in the description, memo, or tags.' : ''
+    }`
+    : undefined;
+  const needsTransferSetup = !checking && !queryError && isTransfer &&
+    (source ? transferDestinations.length === 0 : new Set(ownedManual.map(({ currency }) => currency)).size === ownedManual.length);
+  const sourceUnavailable = !source && !queryError && !checking && selectedId && (isTransfer || sourceOptions.length);
+  const unavailableSourceMessage = isTransfer
+    ? 'This account changed or is unavailable. Choose an account to continue.'
+    : 'This account is no longer available. Choose another.';
   const setup = !checking && !queryError ? entry?.setup : null;
-  const recordDisabled = returningFromSetup || !!queryError || checking || sourceOptions.length === 0 || earlierRecording.blocksEntry;
+  const recordDisabled = returningFromSetup || !!queryError || checking || sourceOptions.length === 0 ||
+    (isTransfer && (!source || !destination)) || earlierRecording.blocksEntry;
   const exit = useDraftExit({
     dirty: !create.isSuccess && dirty,
     busy: recording || returningFromSetup || picker !== null,
@@ -410,9 +430,14 @@ function NewTransaction() {
         setCategoryNotice(`${category.name} was cleared after changing the entry type.`);
       }
     }
-    if (next === 'transfer' && !transferSources.some((account) => account.id === source?.id)) {
-      setAccountId(null);
-      setDestinationId(null);
+    if (next === 'transfer') {
+      const selectedSource = ownedManual.find((account) => account.id === source?.id);
+      setTransferCurrency(source?.currency);
+      setAccountId(selectedSource?.id ?? null);
+      if (!selectedSource) setDestinationId(null);
+    } else if (isTransfer && transferCurrency && eligible.some((account) =>
+      account.id === accountId && account.currency !== transferCurrency)) {
+      setAmount('');
     }
   }
 
@@ -426,6 +451,7 @@ function NewTransaction() {
   function submit(openReceipt = false) {
     if (saving.current || pendingRequest.current || create.isSuccess || picker || exit.confirmation || recordDisabled ||
         (openReceipt && !receiptEligible)) return;
+    if (isTransfer && (!monitor.verifiedScope() || monitor.getSnapshot().revision !== revision)) return;
     create.reset();
     if (!householdId || !ownerId || !source || !validAmount || !validDate || !validDescription || !validRefund || (isTransfer && !destination)) {
       setInvalidAttempts((attempts) => attempts + 1);
@@ -491,12 +517,14 @@ function NewTransaction() {
   function addManualAccount() {
     if (!focused || saving.current || accountEditorBlocked) return;
     const scope = monitor.verifiedScope();
-    if (isTransfer && (!scope || !ownerId || ownerId !== queryViewer || !householdId)) return;
+    if (isTransfer && (!scope || monitor.getSnapshot().revision !== revision || checking || queryError ||
+        !ownerId || ownerId !== queryViewer || !householdId)) return;
     if (native) Keyboard.dismiss();
     if (isTransfer && scope && ownerId && householdId) {
       const transferSetup = handoff.begin(scene, ownerId, householdId, revision, scope, {
-        accountId: selectedId, destinationId, amount, description, date, tagIds: [...tagIds], notes, showDetails,
-      });
+        accountId: selectedId, destinationId, sourceCurrency: transferCurrency,
+        amount, description, date, tagIds: [...tagIds], notes, showDetails,
+      }, sessionScope, source?.currency);
       setReturningFromSetup(true);
       openModal({ pathname: '/account/new', params: { transferSetup } }, manualAccountTrigger.current, () => accountTrigger.current);
     } else {
@@ -656,8 +684,8 @@ function NewTransaction() {
                 value={sourceLabel || (accounts.isPending || profile.isPending ? 'Loading accounts…' : 'Choose an account')}
                 icon={isTransfer ? 'arrow-up-circle-outline' : 'wallet-outline'}
                 detail={accountHint(source)}
-                error={!source && !queryError && !checking && selectedId && sourceOptions.length
-                  ? 'This account is no longer available. Choose another.' : attempted && !source ? 'Choose an account.' : undefined}
+                error={sourceUnavailable ? unavailableSourceMessage
+                  : attempted && !source ? 'Choose an account.' : undefined}
                 onPress={() => openPicker('account')}
                 disabled={busy || sourceOptions.length === 0}
                 buttonRef={accountTrigger}
@@ -675,24 +703,28 @@ function NewTransaction() {
                 value={destinationLabel || 'Choose a destination'}
                 icon="arrow-down-circle-outline"
                 detail={accountHint(destination)}
-                error={attempted && !destination ? 'Choose a destination account.' : undefined}
+                error={source && !destination && destinationId && !checking && !queryError
+                  ? 'This destination changed or is unavailable. Choose another.'
+                  : attempted && !destination ? 'Choose a destination account.' : undefined}
                 onPress={() => openPicker('destination')}
                 disabled={busy || transferDestinations.length === 0}
                 buttonRef={destinationTrigger}
               />
             ) : null}
 
-            {noTransferAccounts || setup ? (
+            {needsTransferSetup || setup ? (
               <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
                 <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
-                  {setup ? ACTIVITY_SETUP_HELP[setup] : 'A transfer needs two manual accounts you own in the same currency.'}
+                  {setup ? ACTIVITY_SETUP_HELP[setup] : source
+                    ? `Add another manual account in ${source.currency} to use as the destination.`
+                    : 'A transfer needs two manual accounts you own in the same currency.'}
                 </Text>
                 <View className="self-start">
                   <Button ref={manualAccountTrigger} label="Add manual account" variant="secondary"
                     onPress={addManualAccount} disabled={accountEditorBlocked} />
                 </View>
               </View>
-            ) : isTransfer && transferSources.length > 0 && !queryError ? (
+            ) : isTransfer && ownedManual.length > 0 && !checking && !queryError ? (
               <Button ref={manualAccountTrigger} label="Add manual account" variant="ghost" className="self-start"
                 onPress={addManualAccount} disabled={accountEditorBlocked} />
             ) : null}
@@ -735,6 +767,7 @@ function NewTransaction() {
               editable={!busy}
               maxLength={200}
               placeholder={isTransfer ? 'Transfer' : isRefund ? 'Returned item' : kind === 'income' ? 'Paycheck' : 'Coffee'}
+              description={recordingAudience}
               error={attempted && !validDescription ? 'Enter a description.' : undefined}
             />
 
@@ -790,6 +823,10 @@ function NewTransaction() {
         onSelect={(account) => {
           if (picker === 'destination') setDestinationId(account.id);
           else {
+            if (isTransfer) {
+              if (transferCurrency && transferCurrency !== account.currency) setAmount('');
+              setTransferCurrency(account.currency);
+            }
             setAccountId(account.id);
             if (account.id !== source?.id) setDestinationId(null);
           }

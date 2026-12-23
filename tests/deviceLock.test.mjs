@@ -130,6 +130,55 @@ test('session start and real backgrounding cover every current or newly opened s
   assert.equal(prompts.length, 1);
 });
 
+test('manual lock covers an enabled foreground session immediately and waits for a new explicit unlock', async () => {
+  const { lock, covered, prompts, writes, protection } = fixture({ optedIn: { 'reader-a': true } });
+  await lock.setUser('reader-a');
+  const initial = lock.action('unlock');
+  await Promise.resolve();
+  prompts[0].resolve(success);
+  await initial;
+  assert.equal(covered(), false);
+  assert.equal(lock.lockNow('reader-b'), false);
+  assert.equal(covered(), false);
+
+  assert.equal(lock.lockNow('reader-a'), true);
+  assert.equal(covered(), true);
+  lock.updateAppState('inactive');
+  lock.updateAppState('active');
+  assert.equal(covered(), true);
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(protection, [true]);
+
+  const next = lock.action('unlock');
+  await Promise.resolve();
+  prompts[1].resolve(success);
+  await next;
+  assert.equal(covered(), false);
+});
+
+test('manual lock cancels earlier proof and is unavailable without an enabled supported reader', async () => {
+  const { lock, covered, prompts } = fixture({ optedIn: { 'reader-a': true } });
+  await lock.setUser('reader-a');
+  const earlier = lock.action('unlock');
+  await Promise.resolve();
+  assert.equal(lock.lockNow('reader-a'), true);
+  prompts[0].resolve(success);
+  await earlier;
+  assert.equal(covered(), true);
+  assert.equal(lock.getSnapshot().busy, null);
+
+  await lock.setUser('reader-b');
+  assert.equal(lock.lockNow('reader-a'), false);
+  assert.equal(lock.lockNow('reader-b'), false);
+  assert.equal(covered(), false);
+
+  const unavailable = fixture({ optedIn: { 'reader-a': true }, hooks: { supported: async () => false } });
+  await unavailable.lock.setUser('reader-a');
+  assert.equal(unavailable.lock.lockNow('reader-a'), false);
+  assert.equal(unavailable.covered(), true);
+});
+
 test('UIKit can force a lock even when React never received the background event', async () => {
   const { lock, covered, prompts } = fixture({ optedIn: { 'reader-a': true } });
   await lock.setUser('reader-a');

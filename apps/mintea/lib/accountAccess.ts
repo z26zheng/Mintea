@@ -42,6 +42,7 @@ function addedOwnAccount(before: string, after: string, viewer: string, househol
 type TransferDraft = {
   accountId: string | null;
   destinationId: string | null;
+  sourceCurrency?: string;
   amount: string;
   description: string;
   date: string;
@@ -53,7 +54,7 @@ type TransferDraft = {
 /** One in-memory handoff for the exact account form opened from a transfer. */
 export function createTransferAccountSetup() {
   let pending: {
-    token: string; viewer: string; household: string; addedId?: string;
+    token: string; viewer: string; household: string; sessionScope: object; destinationCurrency?: string; addedId?: string;
     // A hidden React Activity disconnects effects without retiring the route.
     // Only the mounted receipt keeps this draft alive, including across a
     // cache rotation. A new route or a replacement login cannot read it.
@@ -61,10 +62,16 @@ export function createTransferAccountSetup() {
   } | null = null;
 
   return {
-    begin(scene: object, viewer: string, household: string, revision: number, scope: string, draft: TransferDraft) {
+    begin(scene: object, viewer: string, household: string, revision: number, scope: string,
+      draft: TransferDraft, sessionScope: object, destinationCurrency?: string) {
       const token = globalThis.crypto?.randomUUID?.() ?? `transfer-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      pending = { token, viewer, household, drafts: new WeakMap([[scene, { revision, scope, draft }]]) };
+      pending = { token, viewer, household, sessionScope, destinationCurrency,
+        drafts: new WeakMap([[scene, { revision, scope, draft }]]) };
       return token;
+    },
+    destinationCurrency(token: string, viewer: string, household: string, sessionScope: object) {
+      if (pending?.token === token && pending.viewer === viewer && pending.household === household &&
+          pending.sessionScope === sessionScope) return pending.destinationCurrency;
     },
     confirm(token: string, viewer: string, household: string, accountId: string) {
       if (pending?.token === token && pending.viewer === viewer && pending.household === household && !pending.addedId) {
@@ -75,12 +82,12 @@ export function createTransferAccountSetup() {
     async verifyReturn<Cache>(scene: object, monitor: ReturnType<typeof createAccountAccessMonitor<Cache>>) {
       if (pending?.drafts.get(scene)?.revision === monitor.getSnapshot().revision) await monitor.verifyAfterReturn();
     },
-    take(scene: object, viewer: string | null, revision: number, scope: string) {
+    take(scene: object, viewer: string | null, revision: number, scope: string, sessionScope: object) {
       const handoff = pending?.drafts.get(scene);
       if (!pending || !handoff) return;
-      const { viewer: owner, household, addedId } = pending;
+      const { viewer: owner, household, addedId, sessionScope: pendingSession } = pending;
       pending = null;
-      if (owner === viewer && handoff.revision + 1 === revision && addedId &&
+      if (owner === viewer && pendingSession === sessionScope && handoff.revision + 1 === revision && addedId &&
           addedOwnAccount(handoff.scope, scope, viewer, household, addedId)) return handoff.draft;
     },
     clear(scene: object) {

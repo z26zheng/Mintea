@@ -425,6 +425,7 @@ test('Transfer can open manual account setup and retain its draft when the accou
 test('returning after a transfer setup disappears always releases editing and Close', async () => {
   for (const os of ['ios', 'android', 'web']) {
     const screen = draftScreen(os, { link: 'checking' });
+    screen.catalog.data = [screen.catalog.data[0]];
     screen.render()('SegmentedControl').onChange('transfer');
     screen.render()('Field', 'Amount (USD)').onChangeText('45.60');
     screen.render()('Button', 'Add manual account').onPress();
@@ -436,7 +437,7 @@ test('returning after a transfer setup disappears always releases editing and Cl
     await new Promise((resolve) => setImmediate(resolve));
     const get = screen.render();
     assert.equal(get('Header').locked, false);
-    assert.equal(get('Header').disabled, false);
+    assert.equal(get('Header').disabled, true);
     assert.equal(get('Field', 'Amount (USD)').editable, true);
     assert.equal(get('Field', 'Amount (USD)').value, '45.60');
     get('Header').onClose();
@@ -445,12 +446,16 @@ test('returning after a transfer setup disappears always releases editing and Cl
   }
 });
 
-test('an exact new manual destination survives the access remount without recording anything', async () => {
-  const screen = draftScreen('web');
+test('an exact new Family destination survives the access remount and updates the audience before recording', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
   const [checking, savings] = screen.catalog.data;
-  screen.catalog.data = [{ ...checking, currency: 'CAD' }];
+  screen.catalog.data = [{ ...checking, currency: 'CAD' },
+    { ...checking, id: 'euro-checking', name: 'Euro checking', currency: 'EUR' },
+    { ...savings, id: 'euro-savings', name: 'Euro savings', currency: 'EUR' }];
   screen.render()('SegmentedControl').onChange('transfer');
-  screen.render()('Field', 'Amount').onChangeText('12.37');
+  assert.equal(screen.render()('PickerField', 'From account').value, checking.name);
+  assert.equal(screen.render()('Header').disabled, true);
+  screen.render()('Field', 'Amount (CAD)').onChangeText('12.37');
   screen.render()('Field', 'Description (optional)').onChangeText('Pocket money');
   screen.render()('BillDateInput').onChange('2026-12-15');
   screen.render()('Pressable', 'Add tags or memo').onPress();
@@ -461,7 +466,7 @@ test('an exact new manual destination survives the access remount without record
   screen.focus(false);
   screen.render();
   screen.handoff.confirm(transferSetup, 'reader', 'household', savings.id);
-  screen.catalog.data = [...screen.catalog.data, { ...savings, currency: 'CAD' }];
+  screen.catalog.data = [...screen.catalog.data, { ...savings, currency: 'CAD', visibility: 'family' }];
   screen.rotateAccess();
   screen.render();
   screen.focus(true);
@@ -473,6 +478,7 @@ test('an exact new manual destination survives the access remount without record
   assert.equal(get('Field', 'Amount (CAD)').value, '12.37');
   assert.equal(get('PickerField', 'From account').value, checking.name);
   assert.equal(get('Field', 'Description (optional)').value, 'Pocket money');
+  assert.equal(get('Field', 'Description (optional)').description, undefined);
   assert.equal(get('BillDateInput').value, '2026-12-15');
   assert.equal(get('Field', 'Memo (optional)').value, 'Add to the holiday envelope');
   assert.equal(screen.requests.length, 0);
@@ -480,8 +486,157 @@ test('an exact new manual destination survives the access remount without record
   assert.equal(get('PickerField', 'To account').value, 'Choose a destination');
   get('PickerField', 'To account').onPress();
   get = screen.render();
-  assert.deepEqual(get('AccountPicker').accounts, [screen.catalog.data[1]]);
+  assert.deepEqual(get('AccountPicker').accounts, [screen.catalog.data.at(-1)]);
   assert.equal(screen.requests.length, 0);
+  get('AccountPicker').onSelect(screen.catalog.data.at(-1));
+  get('AccountPicker').onClose();
+  screen.catalog.isFetching = true;
+  assert.equal(screen.render()('Field', 'Description (optional)').description, undefined);
+  screen.catalog.isFetching = false;
+  const audience = screen.render()('Field', 'Description (optional)').description;
+  assert.match(audience, /^The incoming entry in savings is shared\./);
+  assert.match(audience, /private account’s name and balance stay private unless/);
+  screen.render()('Header').onSave();
+  const { input } = screen.requests[0];
+  assert.equal(input.accountId, checking.id);
+  assert.equal(input.destinationAccountId, savings.id);
+  assert.equal(input.currency, 'CAD');
+  assert.equal(input.amountCents, 1237);
+});
+
+test('transfer audience describes the entries that Family can see without exposing private labels', () => {
+  const cases = [
+    ['private', 'private', undefined],
+    ['family', 'private', 'The outgoing entry in Travel is shared.'],
+    ['private', 'family', 'The incoming entry in Wallet is shared.'],
+    ['family', 'family', 'The outgoing entry in Travel and the incoming entry in Wallet are shared.'],
+  ];
+  for (const [from, to, expected] of cases) {
+    const screen = draftScreen('web', { link: 'checking' });
+    const [checking, savings] = screen.catalog.data;
+    screen.catalog.data = [{ ...checking, name: 'Travel', visibility: from }, { ...savings, name: 'Wallet', visibility: to }];
+    screen.render()('SegmentedControl').onChange('transfer');
+    const get = screen.render();
+    assert.equal(Boolean(get('Field', 'Description (optional)').description), from === 'family');
+    get('PickerField', 'To account').onPress();
+    const picker = screen.render()('AccountPicker');
+    picker.onSelect(screen.catalog.data[1]);
+    picker.onClose();
+
+    const audience = screen.render()('Field', 'Description (optional)').description;
+    if (!expected) {
+      assert.equal(audience, undefined);
+      continue;
+    }
+    assert.ok(audience.startsWith(expected));
+    assert.match(audience, /Family members with access can see the account, amount, date, and any description, memo, or tags you add/);
+    if (from !== to) {
+      assert.match(audience, /private account’s name and balance stay private unless you include them/);
+      assert.ok(!audience.includes(from === 'private' ? 'Travel' : 'Wallet'));
+    } else {
+      assert.doesNotMatch(audience, /private account/);
+    }
+  }
+});
+
+test('ordinary recordings name the Family audience only when recording into a Family account', () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  assert.equal(screen.render()('Field', 'Description').description, undefined);
+  screen.catalog.data[0] = { ...screen.catalog.data[0], visibility: 'family' };
+  const audience = screen.render()('Field', 'Description').description;
+  assert.match(audience, /^The entry in checking is shared\./);
+  assert.match(audience, /account, amount, date, category, and any description, memo, or tags you add/);
+});
+
+test('a sharing change during account setup invalidates the old transfer draft and audience', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const [checking, savings] = screen.catalog.data;
+  screen.catalog.data = [{ ...checking, visibility: 'family' }];
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('Field', 'Description (optional)').onChangeText('Old transfer draft');
+  assert.match(screen.render()('Field', 'Description (optional)').description, /checking is shared/);
+  screen.render()('Button', 'Add manual account').onPress();
+  const { transferSetup } = screen.commands.at(-1)[1].params;
+  screen.focus(false);
+  screen.render();
+  screen.handoff.confirm(transferSetup, 'reader', 'household', savings.id);
+  screen.catalog.data = [checking, savings];
+  screen.rotateAccess();
+  screen.focus(true);
+  screen.render();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const get = screen.render();
+  assert.equal(get('SegmentedControl').value, 'expense');
+  assert.equal(get('Field', 'Description').value, '');
+  assert.equal(get('Field', 'Description').description, undefined);
+  assert.deepEqual(screen.requests, []);
+});
+
+test('a wrong-currency addition keeps the original source and blocks recording', async () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  const [checking, savings] = screen.catalog.data;
+  screen.catalog.data = [checking];
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('Field', 'Amount (USD)').onChangeText('12');
+  screen.render()('Button', 'Add manual account').onPress();
+  const { transferSetup } = screen.commands.at(-1)[1].params;
+  screen.focus(false);
+  screen.render();
+  screen.handoff.confirm(transferSetup, 'reader', 'household', savings.id);
+  screen.catalog.data = [checking, { ...savings, currency: 'EUR' }];
+  screen.rotateAccess();
+  screen.focus(true);
+  screen.render();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const get = screen.render();
+  assert.equal(get('PickerField', 'From account').value, checking.name);
+  assert.equal(get('PickerField', 'To account').disabled, true);
+  assert.equal(get('Field', 'Amount (USD)').value, '12');
+  assert.ok(get('Button', 'Add manual account'));
+  get('Header').onSave();
+  assert.deepEqual(screen.requests, []);
+});
+
+test('a transfer never reuses its amount in a changed source currency', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('Field', 'Amount (USD)').onChangeText('12');
+  screen.catalog.data = screen.catalog.data.map((account) => ({ ...account, currency: 'EUR' }));
+  let get = screen.render();
+  assert.match(get('PickerField', 'From account').error, /changed or is unavailable/);
+  assert.equal(get('Header').disabled, true);
+  get('Header').onSave();
+  assert.deepEqual(screen.requests, []);
+  get('PickerField', 'From account').onPress();
+  get = screen.render();
+  get('AccountPicker').onSelect(screen.catalog.data[0]);
+  get('AccountPicker').onClose();
+  assert.equal(screen.render()('Field', 'Amount (EUR)').value, '');
+});
+
+test('a selected transfer destination must still belong to this reader and be available when saving', () => {
+  for (const change of [
+    { currency: 'EUR' }, { is_hidden: true }, { deleted_at: '2026-12-20' },
+    { owner_user_id: 'partner', visibility: 'family' }, { household_id: 'another-household' },
+  ]) {
+    const screen = draftScreen('web', { link: 'checking' });
+    const [source, destination] = screen.catalog.data;
+    screen.render()('SegmentedControl').onChange('transfer');
+    screen.render()('Field', 'Amount (USD)').onChangeText('15');
+    screen.render()('PickerField', 'To account').onPress();
+    const picker = screen.render()('AccountPicker');
+    picker.onSelect(destination);
+    picker.onClose();
+    assert.equal(screen.render()('Header').disabled, false);
+
+    screen.catalog.data = [source, { ...destination, ...change }];
+    const get = screen.render();
+    assert.equal(get('Header').disabled, true);
+    get('Header').onSave();
+    assert.deepEqual(screen.requests, []);
+  }
 });
 
 test('the destination retains its account label when a transfer excludes the source', () => {

@@ -7,6 +7,7 @@ import { useAuth } from '../../lib/auth';
 import type { SignInStatus } from '../../lib/authFlow';
 import { palette, useTheme } from '../../lib/theme';
 import { Button, DecorativeIcon, ErrorNotice } from '../ui';
+import { LockMinteaButton } from './LockMinteaButton';
 import { sessionExitBlockingMutations, settingsSessionExitKey } from './settingsMutations';
 
 type SessionProps = {
@@ -174,6 +175,8 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
         leave.mutate(action);
       }} />
   ) : null;
+  const lockAction = Platform.OS !== 'web' && profile && !invitationSwitch && !action
+    ? <LockMinteaButton disabled={disabled} className={stacked ? 'w-full' : undefined} /> : null;
 
   return (
     <View className="max-w-full gap-3" {...escape} onAccessibilityEscape={action ? cancel : undefined}>
@@ -192,6 +195,7 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
               <View collapsable={false} className={action ? decisionRow : initialRow}>
                 {sessionButton('switch-account')}
                 {!invitationSwitch ? sessionButton('signed-out') : null}
+                {lockAction}
                 {confirm}
               </View>
             </View>
@@ -200,6 +204,7 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
               className={`${initialRow} web:scroll-my-2`}>
               {sessionButton('switch-account')}
               {!invitationSwitch ? sessionButton('signed-out') : null}
+              {lockAction}
             </View>
           )}
         </View>

@@ -76,7 +76,10 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     enabled: Boolean(householdId) && !profile.isError && !profile.isPaused,
   });
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
-  const currency = selectedCurrency ?? defaultCurrency.data;
+  const destinationCurrency = typeof transferSetup === 'string' && session && householdId
+    ? handoff.destinationCurrency(transferSetup, session.user.id, householdId, sessionScope) : undefined;
+  const initialCurrency = destinationCurrency ?? defaultCurrency.data;
+  const currency = selectedCurrency ?? initialCurrency;
   const canUseCurrency = Boolean(currency && isManualAccountCurrency(currency));
   const [kind, setKind] = useState(cash);
   const [name, setName] = useState('');
@@ -135,7 +138,9 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     networkMode: 'always',
     gcTime: 0,
     onSuccess: (account, request) => {
-      if (request.transferSetup) handoff.confirm(request.transferSetup, request.viewer, request.input.householdId, account.id);
+      if (request.transferSetup && currentSessionScope.current === sessionScope) {
+        handoff.confirm(request.transferSetup, request.viewer, request.input.householdId, account.id);
+      }
       attempt.current = null;
       setSaveIssue(null);
       const receipt = request.recordActivity ? { viewer: request.viewer, householdId: request.input.householdId,
@@ -165,7 +170,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const inputsLocked = create.isPending || Boolean(saveIssue) || completed;
   const exit = useDraftExit({
     dirty: !completed && Boolean(name.trim() || hasBalanceDraft || kind !== cash ||
-      visibility !== 'private' || (selectedCurrency && selectedCurrency !== defaultCurrency.data)),
+      visibility !== 'private' || (selectedCurrency && selectedCurrency !== initialCurrency)),
     busy: create.isPending, dismiss, onSave: householdReady && !inputsLocked ? save : undefined,
     onEscape: recording ? closeSaved : undefined,
     message: saveIssue ? 'Check Accounts before adding this account again.' : 'The new account and its opening balance haven’t been saved.',
@@ -361,8 +366,14 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
               </View>
             </View>
             {defaultCurrency.data && currency ? (
-              <ManualCurrencyPicker value={currency} household={defaultCurrency.data}
-                disabled={inputsLocked} onSelect={(code) => { if (!attempt.current && code !== currency) setSelectedCurrency(code); }} />
+              <View className="gap-2">
+                <ManualCurrencyPicker value={currency} household={defaultCurrency.data}
+                  disabled={inputsLocked} onSelect={(code) => { if (!attempt.current && code !== currency) setSelectedCurrency(code); }} />
+                {destinationCurrency ? <Text accessibilityLiveRegion="polite" className="text-xs text-ink-600 dark:text-ink-300">
+                  {currency === destinationCurrency ? `Use ${destinationCurrency} to match the transfer source.`
+                    : `An account in ${currency} can’t receive this transfer. Choose ${destinationCurrency} to match the source.`}
+                </Text> : null}
+              </View>
             ) : null}
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Opening balance</Text>

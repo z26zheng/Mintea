@@ -1,5 +1,5 @@
 import { Activity, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, AppState, Image, Platform, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, Image, Linking, Platform, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
@@ -10,9 +10,10 @@ import {
   type TransactionReceiptRow,
 } from '@mintea/core';
 
-import { useClient } from '../lib/auth';
+import { useAuth } from '../lib/auth';
 import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
+import { ReceiptCameraPermissionError } from '../lib/receiptCameraAccess';
 import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
 import type { ReceiptScanImage, ReceiptScanResult } from '../lib/receiptScanData';
 import { useTheme } from '../lib/theme';
@@ -40,6 +41,7 @@ export type ReceiptScanTarget = {
 };
 type ScanScope = {
   transactionId: string;
+  sessionScope: object;
   targetKey?: string;
   monitor?: NonNullable<ReturnType<typeof useAccountAccess>>['monitor'];
   accessRevision?: number;
@@ -129,7 +131,7 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
 export function TransactionReceipt({ transactionId, initiallyAdding = false, canAttach = true, scanTarget, onClose }: {
   transactionId: string; initiallyAdding?: boolean; canAttach?: boolean; scanTarget?: ReceiptScanTarget; onClose: () => void;
 }) {
-  const client = useClient();
+  const { client, sessionScope } = useAuth();
   const navigation = useNavigation();
   const { monitor, revision: accessRevision, status: accessStatus } = useAccountAccess() ?? {};
   const queryClient = useQueryClient();
@@ -141,7 +143,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const fileRequestRevision = useRef(0);
   const scanTicket = useRef(0);
   const targetKey = canAttach ? scanTarget?.key : undefined;
-  const scanScope: ScanScope = { transactionId, targetKey, monitor, accessRevision };
+  const scanScope: ScanScope = { transactionId, sessionScope, targetKey, monitor, accessRevision };
   const latestScanScope = useRef(scanScope);
   latestScanScope.current = scanScope;
   const [choosing, setChoosing] = useState(false);
@@ -153,6 +155,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const [panel, setPanel] = useState<DetailPanel | null>(null);
   const previousPanel = useRef(panel?.kind);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [cameraBlock, setCameraBlock] = useState<ScanScope | null>(null);
   const [notice, setNotice] = useState('');
   const [discard, setDiscard] = useState<DiscardIntent | null>(null);
 
@@ -302,6 +305,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 
   function clearActionErrors() {
     setFileError(null);
+    setCameraBlock(null);
     setNotice('');
     upload.reset();
     open.reset();
@@ -316,17 +320,42 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     localWork.current = work;
     setChoosing(true);
     clearActionErrors();
+    const cameraCurrent = () => mounted.current && navigation.isFocused() && localWork.current === work &&
+      AppState.currentState !== 'background' && cameraScopeMatches(scanScope);
     try {
-      const file = await pickReceiptFile(source);
-      if (file && localWork.current === work) setPicked({ ...file, requestId: randomUUID() });
+      const file = await pickReceiptFile(source, cameraCurrent);
+      if (file && localWork.current === work && (source !== 'camera' || cameraScopeMatches(scanScope))) {
+        setPicked({ ...file, requestId: randomUUID() });
+      }
     } catch (caught) {
-      if (localWork.current === work) {
+      if (localWork.current === work && (source !== 'camera' || cameraCurrent())) {
+        if (caught instanceof ReceiptCameraPermissionError && !caught.canAskAgain) setCameraBlock(scanScope);
         setFileError(caught instanceof Error ? caught.message : 'Could not choose the receipt.');
       }
     } finally {
       if (localWork.current === work) {
         localWork.current = null;
         setChoosing(false);
+      }
+    }
+  }
+
+  function cameraScopeMatches(scope: ScanScope) {
+    const latest = latestScanScope.current;
+    return scope.sessionScope === latest.sessionScope && scope.transactionId === latest.transactionId &&
+      scope.monitor === latest.monitor && scope.accessRevision === latest.accessRevision &&
+      (!scope.monitor || scope.monitor.getSnapshot().revision === scope.accessRevision);
+  }
+
+  async function openCameraSettings() {
+    if (Platform.OS === 'web' || !canCaptureReceipt || !cameraBlock || !cameraScopeMatches(cameraBlock) || busy || localWork.current) return;
+    const isCurrent = startFileRequest();
+    if (!isCurrent()) return;
+    try {
+      await Linking.openSettings();
+    } catch {
+      if (isCurrent() && cameraScopeMatches(cameraBlock)) {
+        setFileError('Could not open device settings. Open the Settings app to allow camera access, or choose a photo or file.');
       }
     }
   }
@@ -533,6 +562,9 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
               <>
                 <Text className={detail}>JPEG, PNG, or PDF, up to 5 MB per file.</Text>
                 {canCaptureReceipt ? <Button label="Take a photo" disabled={busy} onPress={() => { void choose('camera'); }} /> : null}
+                {Platform.OS !== 'web' && canCaptureReceipt && cameraBlock && cameraScopeMatches(cameraBlock) ? (
+                  <Button label="Open device settings" variant="secondary" disabled={busy} onPress={() => { void openCameraSettings(); }} />
+                ) : null}
                 {Platform.OS !== 'web' ? <Button label="Choose a photo" variant="secondary" disabled={busy} onPress={() => { void choose('photos'); }} /> : null}
                 <Button label="Choose a file" variant="secondary" disabled={busy} onPress={() => { void choose(); }} />
               </>

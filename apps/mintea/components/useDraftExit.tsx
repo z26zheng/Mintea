@@ -174,5 +174,8 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, pendingSav
           ? { ...intent, phase: Platform.OS === 'ios' ? 'closing' : 'proceed' } : current)} />
     </LedgerActionDialog>
   ) : null;
-  return { close, confirmation, confirmReset: (action: () => void) => request(action, true) };
+  return {
+    close, confirmation, confirmExit: (action: () => void) => request(action),
+    confirmReset: (action: () => void) => request(action, true),
+  };
 }

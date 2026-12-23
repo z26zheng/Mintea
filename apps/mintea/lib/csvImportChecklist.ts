@@ -31,6 +31,8 @@ export type CsvImportOutcome = {
 
 export type CsvSourceProgress = { destination: CsvImportDestination; outcome?: CsvImportOutcome };
 
+export type CsvStatementFormat = { dateOrder?: DateOrder; amountSign?: AmountSign; amountFormat?: CsvAmountFormat };
+
 // Local parsing choices and the per-source checklist can survive Add account.
 // Never carry a posting plan, selected destination or approval into a new scope.
 export type CsvAccountSetup = {
@@ -39,11 +41,14 @@ export type CsvAccountSetup = {
   showColumns: boolean;
   sourceValue: string | undefined;
   confirmedSingleAccount: boolean;
-  dateOrder: DateOrder | null;
-  amountSign: AmountSign | null;
-  amountFormat: CsvAmountFormat | null;
+  sessionScope: object;
+  formats: ReadonlyMap<string | undefined, CsvStatementFormat>;
   mappings: ReadonlyMap<string, CsvSourceProgress>;
 };
+
+export function csvMappingUnfinished({ outcome }: CsvSourceProgress) {
+  return !outcome || outcome.pending > 0 || (!outcome.imported && outcome.possible > 0);
+}
 
 export function csvImportDestinationIdentity(account: AccountIdentity) {
   return JSON.stringify([account.id, account.household_id, account.owner_user_id, account.currency, account.visibility,

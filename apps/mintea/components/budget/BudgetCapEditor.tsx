@@ -17,7 +17,7 @@ import {
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field } from '../ui';
 import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
-import { BudgetDialog } from './BudgetDialog';
+import { BudgetLimitDialog, hasBudgetAmountDraft } from './BudgetLimitDialog';
 
 const CAP_CHANGED = 'This month’s cap changed. Review the latest amount and try again.';
 
@@ -112,48 +112,51 @@ export function BudgetCapEditor({
   }
 
   return (
-    <BudgetDialog title={snapshot ? 'Edit overall spending cap' : 'Set an overall spending cap'} headingLevel={2} subtitle={formatMonthLabel(month)}
+    <BudgetLimitDialog title={snapshot ? 'Edit overall spending cap' : 'Set an overall spending cap'} headingLevel={2} subtitle={formatMonthLabel(month)}
+      dirty={hasBudgetAmountDraft(draft, capCents, snapshot?.cap_cents)} remove={snapshot ? removeCap : undefined}
       focusTarget={reload === 'reviewed' ? latestCap : input} focusTargetId={reload === 'reviewed' ? latestCapId : inputId} busy={writing} close={close}>
-      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-        One shared USD cap for the month. It counts posted spending you can see, including uncategorized activity. Credits free up room. Transfers and excluded categories stay outside the cap.
-      </Text>
-      {reload === 'reviewed' ? (
-        <Text ref={latestCap} nativeID={latestCapId} tabIndex={-1} className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          {snapshot ? `Current shared cap: ${formatMoney(snapshot.cap_cents)}. Review your draft below before saving.`
-            : 'This month has no shared cap. Saving your draft will set a new cap.'}
+      {(requestRemoval) => <>
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          One shared USD cap for the month. It counts posted spending you can see, including uncategorized activity. Credits free up room. Transfers and excluded categories stay outside the cap.
         </Text>
-      ) : null}
-      <Field
-        label="Overall cap (USD)"
-        accessibilityLabel="Overall cap in USD"
-        value={draft}
-        onChangeText={(value) => { setDraft(value); setShowError(false); }}
-        error={showError && capCents === null ? 'Enter an amount with up to two decimal places.' : undefined}
-        placeholder="0.00"
-        editable={!busy}
-        ref={input}
-        nativeID={inputId}
-        keyboardType="decimal-pad"
-        {...(Platform.OS === 'web' ? { blurOnSubmit: false } : { submitBehavior: 'submit' as const })}
-        onSubmitEditing={submit}
-      />
-      {writeError ? (
-        <View className="gap-2">
-          <ErrorNotice message={writeError.message} />
-          {reload === 'failed' ? <ErrorNotice message="Could not load the latest cap. Try again." /> : null}
-          <Button label="Load latest cap" variant="ghost" className="self-start" disabled={busy} loading={reload === 'loading'}
-            onPress={() => { void loadLatestCap(); }} />
-        </View>
-      ) : null}
-      <View className="flex-row flex-wrap gap-2">
-        <Button label="Save cap" loading={save.isPending} disabled={busy || needsLatest} onPress={submit} />
-        {snapshot ? (
-          <Button
-            label="Remove cap" variant="ghost" loading={remove.isPending} disabled={busy || needsLatest}
-            onPress={removeCap}
-          />
+        {reload === 'reviewed' ? (
+          <Text ref={latestCap} nativeID={latestCapId} tabIndex={-1} className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+            {snapshot ? `Current shared cap: ${formatMoney(snapshot.cap_cents)}. Review your draft below before saving.`
+              : 'This month has no shared cap. Saving your draft will set a new cap.'}
+          </Text>
         ) : null}
-      </View>
-    </BudgetDialog>
+        <Field
+          label="Overall cap (USD)"
+          accessibilityLabel="Overall cap in USD"
+          value={draft}
+          onChangeText={(value) => { setDraft(value); setShowError(false); }}
+          error={showError && capCents === null ? 'Enter an amount with up to two decimal places.' : undefined}
+          placeholder="0.00"
+          editable={!busy}
+          ref={input}
+          nativeID={inputId}
+          keyboardType="decimal-pad"
+          {...(Platform.OS === 'web' ? { blurOnSubmit: false } : { submitBehavior: 'submit' as const })}
+          onSubmitEditing={submit}
+        />
+        {writeError ? (
+          <View className="gap-2">
+            <ErrorNotice message={writeError.message} />
+            {reload === 'failed' ? <ErrorNotice message="Could not load the latest cap. Try again." /> : null}
+            <Button label="Load latest cap" variant="ghost" className="self-start" disabled={busy} loading={reload === 'loading'}
+              onPress={() => { void loadLatestCap(); }} />
+          </View>
+        ) : null}
+        <View className="flex-row flex-wrap gap-2">
+          <Button label="Save cap" loading={save.isPending} disabled={busy || needsLatest} onPress={submit} />
+          {snapshot ? (
+            <Button
+              label="Remove cap" variant="ghost" loading={remove.isPending} disabled={busy || needsLatest}
+              onPress={requestRemoval}
+            />
+          ) : null}
+        </View>
+      </>}
+    </BudgetLimitDialog>
   );
 }

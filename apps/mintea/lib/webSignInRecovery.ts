@@ -4,7 +4,8 @@ type RecoveryBrowser = Pick<Window, 'addEventListener' | 'removeEventListener' |
   navigator: Pick<Navigator, 'onLine'>;
 };
 
-const draftGuards = new Set<(event: BeforeUnloadEvent) => void>();
+const draftGuards = new Set<() => boolean>();
+const hasActiveDraft = () => [...draftGuards].some((isCurrent) => isCurrent());
 // The root route fallback can outlive AuthProvider after a lazy layout fails.
 // Keep the authorization in this document only, with no account data or credentials.
 let pending: {
@@ -21,20 +22,25 @@ export function clearWebSignInRecovery() {
   pending = null;
 }
 
-export function guardWebBeforeUnload(browser: Pick<Window, 'addEventListener' | 'removeEventListener'> = window) {
-  const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-  clearWebSignInRecovery();
-  draftGuards.add(warn);
+export function guardWebBeforeUnload(browser: Pick<Window, 'addEventListener' | 'removeEventListener'> = window, isCurrent = () => true) {
+  const draft = () => isCurrent();
+  const warn = (event: BeforeUnloadEvent) => {
+    if (!draft()) return;
+    event.preventDefault();
+    event.returnValue = '';
+  };
+  if (draft()) clearWebSignInRecovery();
+  draftGuards.add(draft);
   browser.addEventListener('beforeunload', warn);
   return () => {
-    draftGuards.delete(warn);
+    draftGuards.delete(draft);
     browser.removeEventListener('beforeunload', warn);
   };
 }
 
 export function noteWebSignOut(storageKey: string, status: SignOutStatus, stillSignedOut: () => boolean, browser: RecoveryBrowser = window) {
   clearWebSignInRecovery();
-  if (!storageKey || draftGuards.size) return;
+  if (!storageKey || hasActiveDraft()) return;
   const expectedSearch = status ? `?status=${status}` : '';
   browser.addEventListener('pagehide', clearWebSignInRecovery, { once: true });
   pending = {
@@ -57,7 +63,7 @@ export function recoverSignedOutWebLogin(browser: RecoveryBrowser = window) {
   const { location } = browser;
   if (location.pathname !== '/sign-in' || location.search !== request.expectedSearch || location.hash) return;
   clearWebSignInRecovery();
-  if (Date.now() >= request.expiresAt || draftGuards.size || !browser.navigator.onLine || !request.stillSignedOut()) return;
+  if (Date.now() >= request.expiresAt || hasActiveDraft() || !browser.navigator.onLine || !request.stillSignedOut()) return;
   try {
     // Another tab can acquire a credential or start PKCE before this document
     // gets an auth notification. If storage cannot be checked, leave the manual action available.

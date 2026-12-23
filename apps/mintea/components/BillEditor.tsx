@@ -15,6 +15,7 @@ import {
   type BillPlanInput,
 } from '@mintea/core';
 import { decimalFormAmount } from '../lib/formKeyboard';
+import { useWebDraftReloadGuard } from '../lib/useWebDraftReloadGuard';
 import { AccountPicker } from './AccountPicker';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { BillDateInput } from './BillDateInput';
@@ -98,6 +99,7 @@ export function BillEditor({
     draft.anchor_date !== initial.anchor_date || draft.cadence !== initial.cadence || draft.account_id !== initial.account_id ||
     (draft.month_anchor_day ?? null) !== (initial.month_anchor_day ?? null) ||
     (draft.classification ?? 'bill') !== (initial.classification ?? 'bill');
+  useWebDraftReloadGuard(visible && dirty);
 
   function submit() {
     if (saving || stale || !visible) return;

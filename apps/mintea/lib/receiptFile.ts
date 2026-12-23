@@ -5,6 +5,7 @@ import { ImageManipulator, SaveFormat, type ImageRef } from 'expo-image-manipula
 import { receiptFileSizeLimit, receiptFileTypes, type ReceiptContentType } from '@mintea/core';
 import { checkFileSize, receiptFormat } from './filePolicy';
 import { discardPickerCopy, readPickedDocument, sharePrivateFile } from './nativeFiles';
+import { ReceiptCameraPermissionError } from './receiptCameraAccess';
 import type { ReceiptScanImage } from './receiptScanData';
 
 export type ReceiptSource = 'file' | 'camera' | 'photos';
@@ -71,16 +72,24 @@ async function preparePhoto(asset: ImagePicker.ImagePickerAsset) {
   }
 }
 
-export async function pickReceiptFile(source: ReceiptSource = 'file'): Promise<PickedReceiptFile | null> {
+export async function pickReceiptFile(source: ReceiptSource = 'file', cameraRequestCurrent = () => true): Promise<PickedReceiptFile | null> {
   if (source === 'file') {
     return readPickedDocument({
       types: Object.keys(receiptFileTypes), limit: receiptFileSizeLimit, kind: 'receipt',
     }, (copy, asset) => readReceipt(copy, asset.name, asset.mimeType));
   }
   if (source === 'camera') {
-    if (!canCaptureReceipt) throw new Error('Choose a photo or file on this device.');
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) throw new Error('Camera access is off. Allow it in Settings or choose a photo or file.');
+    if (!canCaptureReceipt) throw new Error('The camera is unavailable on this device. Choose a photo or file.');
+    if (!cameraRequestCurrent()) return null;
+    const permission = await ImagePicker.getCameraPermissionsAsync().catch(() => {
+      throw new Error('Could not check camera access. Try again, or choose a photo or file.');
+    });
+    if (!cameraRequestCurrent()) return null;
+    const result = !permission.granted && permission.canAskAgain ? await ImagePicker.requestCameraPermissionsAsync().catch(() => {
+      throw new Error('Could not request camera access. Try again, or choose a photo or file.');
+    }) : permission;
+    if (!cameraRequestCurrent()) return null;
+    if (!result.granted) throw new ReceiptCameraPermissionError(result.canAskAgain);
   }
   const options: ImagePicker.ImagePickerOptions = {
     mediaTypes: ['images'], allowsEditing: false, allowsMultipleSelection: false, quality: 1, exif: false, base64: false,
@@ -88,7 +97,9 @@ export async function pickReceiptFile(source: ReceiptSource = 'file'): Promise<P
   const result = await (source === 'camera'
     ? ImagePicker.launchCameraAsync(options)
     : ImagePicker.launchImageLibraryAsync(options)
-  ).catch(() => { throw new Error('Could not open photos or the camera. Choose a receipt file instead.'); });
+  ).catch(() => { throw new Error(source === 'camera'
+    ? 'Could not open the camera. Choose a photo or file instead.'
+    : 'Could not open photos. Choose a receipt file instead.'); });
   if (result.canceled) return null;
   try {
     const [asset] = result.assets;

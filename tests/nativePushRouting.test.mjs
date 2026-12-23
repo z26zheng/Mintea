@@ -17,7 +17,47 @@ const secondDelivery = '593384e6-c673-41f7-b387-3f1d57cf64cc';
 const reader = { userId: 'user', sessionId: '446ec9aa-de97-4fa3-b15d-558bc1292d96' };
 const deviceId = '0410a6ba-4dd2-4479-8330-365d7cee0cd3';
 
-function loadProvider(t, { connection = { online: true }, signedOut = false, pushEnrollment } = {}) {
+test('native notification preflight recognizes Android app and channel settings without prompting', async () => {
+  const file = new URL('../apps/mintea/lib/pushEnrollment.native.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
+  });
+  const platform = { OS: 'android' };
+  let permission = { status: 'denied', granted: true, canAskAgain: true };
+  let channel = null;
+  const modules = {
+    'expo-constants': { default: {}, ExecutionEnvironment: { StoreClient: 'store' } },
+    'expo-crypto': {},
+    'expo-secure-store': {},
+    'react-native': { Platform: platform },
+    'expo-notifications': {
+      getPermissionsAsync: async () => permission,
+      getNotificationChannelAsync: async () => channel,
+      AndroidImportance: { NONE: 0 },
+      IosAuthorizationStatus: { AUTHORIZED: 2 },
+      requestPermissionsAsync: () => assert.fail('Permission preflight must be read-only'),
+      setNotificationChannelAsync: () => assert.fail('Permission preflight must not create a channel'),
+    },
+    './nativePushState': nativePushState,
+  };
+  const adapter = {};
+  new Function('require', 'exports', 'process', outputText)((id) => modules[id], adapter, { env: {} });
+  assert.equal(await adapter.nativePushPermissionStatus(), 'blocked');
+  permission = { status: 'denied', granted: false, canAskAgain: true };
+  assert.equal(await adapter.nativePushPermissionStatus(), 'requestable');
+  permission = { status: 'granted', granted: true, canAskAgain: true };
+  assert.equal(await adapter.nativePushPermissionStatus(), 'allowed');
+  channel = { importance: 0 };
+  assert.equal(await adapter.nativePushPermissionStatus(), 'blocked');
+  platform.OS = 'ios';
+  permission = { status: 'denied', ios: { status: 1 }, granted: false, canAskAgain: false };
+  assert.equal(await adapter.nativePushPermissionStatus(), 'blocked');
+  permission = { status: 'granted', ios: { status: 2 }, granted: true, canAskAgain: true };
+  assert.equal(await adapter.nativePushPermissionStatus(), 'allowed');
+});
+
+function loadProvider(t, { connection = { online: true }, signedOut = false, pushEnrollment, enrolled = true,
+  project = 'test', permissionStatus = async () => 'allowed', openSettings = async () => {} } = {}) {
   const routes = [];
   const dismissals = [];
   let segments = ['(tabs)', 'dashboard'];
@@ -28,6 +68,11 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
   const hooks = [];
   const effects = [];
   const timers = new Map();
+  const appStateListeners = new Set();
+  const appState = { currentState: 'active', addEventListener(_event, listener) {
+    appStateListeners.add(listener);
+    return { remove: () => appStateListeners.delete(listener) };
+  } };
   let cursor = 0;
   let receive;
   const unlocked = { userId: reader.userId, preference: 'on', locked: false, privacyReady: true, appState: 'active' };
@@ -35,7 +80,7 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
   const getLockSnapshot = () => lock;
   const accessState = { status: 'ready', revision: 0 };
   const monitor = { getSnapshot: () => accessState, verify: async () => {} };
-  const enrollment = { loaded: true, binding: { ...reader, id: deviceId, phase: 'active' } };
+  const enrollment = { loaded: true, binding: enrolled ? { ...reader, id: deviceId, phase: 'active' } : null };
   const router = { navigate: (route) => routes.push(route), dismissTo: (route) => dismissals.push(route) };
   const client = {
     auth: { getClaims: async () => ({ data: { claims: { sub: reader.userId, session_id: reader.sessionId } } }) },
@@ -69,9 +114,9 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
       },
       useSyncExternalStore: (_, getSnapshot) => getSnapshot(),
     },
-    'react/jsx-runtime': { jsx: () => null },
+    'react/jsx-runtime': { jsx: (_type, props) => props.value },
     '@tanstack/react-query': { onlineManager: { isOnline: () => connection.online, subscribe: () => () => {} } },
-    'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    'react-native': { AppState: appState, Linking: { openSettings } },
     'expo-router': {
       usePathname: () => '/' + segments.at(-1), useSegments: () => segments,
       useRootNavigationState: navigator, useRouter: () => router,
@@ -97,7 +142,7 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
     './nativePushState': nativePushState,
     './nativeTabIntent': { nativeTabHandoff: handoff },
     './pushEnrollment.native': {
-      pushProjectId: 'test', withPushTimeout: (work) => work(),
+      pushProjectId: project, withPushTimeout: (work) => work(), nativePushPermissionStatus: permissionStatus,
       pushEnrollment: pushEnrollment ?? { getSnapshot: () => enrollment, reconcile: async () => {} },
     },
   };
@@ -110,13 +155,16 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
     openEditor() { segments = ['transaction', 'new']; },
     render() {
       cursor = 0;
-      exports.NativePushProvider({});
+      const controls = exports.NativePushProvider({});
       effects.splice(0).forEach((effect) => effect());
+      return controls;
     },
     tap(deliveryId) {
       receive({ actionIdentifier: 'default', notification: { request: { content: { data: { deliveryId } } } } });
     },
     setOnline(value) { connection.online = value; },
+    setAppState(value) { appState.currentState = value; appStateListeners.forEach((listener) => listener(value)); },
+    signOut() { signedOut = true; },
     runRetryTimer() {
       const retry = [...timers].find(([, delay]) => delay === 1_000)?.[0];
       if (!retry) return false;
@@ -127,6 +175,71 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
     setLocked(locked) { lock = { ...unlocked, locked }; },
   };
 }
+
+test('blocked notification access offers settings and returning only rechecks permission', async (t) => {
+  let permission = 'blocked';
+  const events = [];
+  const enrollment = {
+    getSnapshot: () => ({ loaded: true, busy: false, binding: null }),
+    reconcile: async () => {},
+    enable: () => { events.push('enable'); },
+  };
+  const view = loadProvider(t, {
+    pushEnrollment: enrollment, permissionStatus: async () => permission,
+    openSettings: async () => { events.push('settings'); },
+  });
+  const renderPermission = async () => {
+    view.render();
+    await Promise.resolve();
+    view.render();
+    await Promise.resolve();
+    return view.render();
+  };
+  const blocked = await renderPermission();
+  assert.equal(blocked.status, 'permission-blocked');
+  assert.equal(blocked.canEnable, false);
+  blocked.openDeviceSettings();
+  blocked.enable();
+  assert.deepEqual(events, ['settings']);
+  view.setAppState('background');
+  view.render();
+  permission = 'allowed';
+  view.setAppState('active');
+  const ready = await renderPermission();
+  assert.equal(ready.status, 'off');
+  assert.equal(ready.canEnable, true);
+  assert.equal(ready.openDeviceSettings, undefined);
+  assert.deepEqual(events, ['settings']);
+  ready.enable();
+  assert.deepEqual(events, ['settings', 'enable']);
+  view.signOut();
+  view.render();
+  blocked.openDeviceSettings();
+  assert.deepEqual(events, ['settings', 'enable']);
+});
+
+test('retryable notification permission, failed checks and disabled builds have distinct actions', async (t) => {
+  const readerReady = async (view) => {
+    for (let pass = 0; pass < 4; pass++) {
+      view.render();
+      await Promise.resolve();
+    }
+    return view.render();
+  };
+  const retry = await readerReady(loadProvider(t, { enrolled: false, permissionStatus: async () => 'requestable' }));
+  assert.equal(retry.status, 'off');
+  assert.equal(retry.canEnable, true);
+  assert.equal(retry.openDeviceSettings, undefined);
+  const unavailable = await readerReady(loadProvider(t, { enrolled: false, permissionStatus: async () => { throw Error(); } }));
+  assert.equal(unavailable.status, 'permission-unavailable');
+  assert.equal(typeof unavailable.retryPermission, 'function');
+  assert.equal(unavailable.openDeviceSettings, undefined);
+  const unsupported = await readerReady(loadProvider(t, { enrolled: false, project: null,
+    permissionStatus: () => assert.fail('Disabled builds must not read device permissions') }));
+  assert.equal(unsupported.status, 'unsupported');
+  assert.equal(unsupported.canEnable, false);
+  assert.equal(unsupported.openDeviceSettings, undefined);
+});
 
 for (const reconnectBeforeFailure of [false, true]) {
   test(`foreground reconnect retries old push removal ${reconnectBeforeFailure ? 'while the offline request is pending' : 'after an offline failure'}`, async (t) => {

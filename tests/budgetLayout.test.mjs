@@ -20,6 +20,7 @@ import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFun
 import { decimalFormAmount, formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
+import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import { budgetFundingLabel } from '../apps/mintea/components/budget/budgetFundingLabel.ts';
 import * as budgetCopyReview from '../apps/mintea/components/budget/budgetCopyReview.ts';
 import { compareCompletedPayoffs } from '../apps/mintea/components/planning/debtComparison.ts';
@@ -34,18 +35,18 @@ const budgetComponents = '../apps/mintea/components/budget/';
 const planningComponents = '../apps/mintea/components/planning/';
 const frenchKeyboard = { decimalFormAmount: (value) => decimalFormAmount(value, 'fr-FR') };
 
-function loadView(fileName, directory, resolve, requestFrame, cancelFrame) {
+function loadView(fileName, directory, resolve, requestFrame, cancelFrame, browser) {
   const source = readFileSync(new URL(directory + fileName, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)(resolve, exports, requestFrame, cancelFrame);
+  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'window', outputText)(resolve, exports, requestFrame, cancelFrame, browser);
   return exports;
 }
 
 // Exercise the view branches and button callbacks without mounting a device.
-function budgetView(name, overrides = {}, exportName = name, directory = budgetComponents) {
+function budgetView(name, overrides = {}, exportName = name, directory = budgetComponents, browser) {
   const fileName = name.endsWith('.ts') ? name : name + '.tsx';
   const dimensions = { width: 1280, fontScale: 1 };
   const state = [];
@@ -90,6 +91,11 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     },
     'react-native': { Text: pass, View: pass, Pressable: button, Platform: { OS: 'web' }, Keyboard: { dismiss() {} },
       useWindowDimensions: () => dimensions },
+    'expo-router': { useIsFocused: () => true, usePathname: () => '/budget' },
+    '../../lib/transactionEditorExit': { guardEditorHistory: () => () => {} },
+    './auth': { useAuth: () => ({ queryViewer: null }) },
+    './accountAccessBoundary': { useAccountAccess: () => null },
+    './webSignInRecovery': webRecovery,
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { formatMoney, parseBudgetAmount },
     '../../lib/formKeyboard': { decimalFormAmount },
@@ -122,10 +128,17 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   const local = new Map();
   function resolve(module) {
     if (Object.hasOwn(modules, module)) return modules[module];
+    if (module === '../lib/useWebDraftReloadGuard' || module === '../../lib/useWebDraftReloadGuard') {
+      if (!local.has(module)) {
+        local.set(module, loadView('useWebDraftReloadGuard.ts', '../apps/mintea/lib/', resolve, requestFrame, cancelFrame, browser));
+      }
+      return local.get(module);
+    }
     const budgetFile = module === './useBudgetDialogHandoff' ? 'useBudgetDialogHandoff.ts'
-      : module === './BudgetRefillCalculator' ? 'BudgetRefillCalculator.tsx' : null;
+      : module === './BudgetRefillCalculator' ? 'BudgetRefillCalculator.tsx'
+        : module === './BudgetLimitDialog' ? 'BudgetLimitDialog.tsx' : null;
     if (budgetFile) {
-      if (!local.has(module)) local.set(module, loadView(budgetFile, budgetComponents, resolve, requestFrame, cancelFrame));
+      if (!local.has(module)) local.set(module, loadView(budgetFile, budgetComponents, resolve, requestFrame, cancelFrame, browser));
       return local.get(module);
     }
     if (module === './SavingsGoalAction') {
@@ -134,7 +147,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     }
     return require(module);
   }
-  const exports = loadView(fileName, directory, resolve, requestFrame, cancelFrame);
+  const exports = loadView(fileName, directory, resolve, requestFrame, cancelFrame, browser);
   return {
     dimensions,
     buttons,
@@ -155,6 +168,22 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     unmount() {
       for (const { cleanup } of layouts.values()) cleanup?.();
       layouts.clear();
+    },
+  };
+}
+
+function draftReloadBrowser() {
+  const listeners = new Set();
+  return {
+    listeners,
+    addEventListener(name, listener) { assert.equal(name, 'beforeunload'); listeners.add(listener); },
+    removeEventListener(name, listener) { assert.equal(name, 'beforeunload'); listeners.delete(listener); },
+    warnsOnReload() {
+      let prevented = false;
+      const event = { returnValue: undefined, preventDefault() { prevented = true; } };
+      for (const listener of listeners) listener(event);
+      assert.equal(event.returnValue, prevented ? '' : undefined);
+      return prevented;
     },
   };
 }
@@ -808,6 +837,87 @@ test('web and native bill amount entry preserves a comma draft and rejects extra
   assert.deepEqual(saves, [1234, 1234]);
 });
 
+test('a visible bill draft warns on reload only while its original reader can access it', () => {
+  const browser = draftReloadBrowser();
+  let reader = 'first-reader';
+  let viewer = reader;
+  let sessionScope = {};
+  let access = { status: 'ready', revision: 1 };
+  const monitor = { getSnapshot: () => access };
+  const authTask = { isUser: (expected) => expected === reader, getEpoch: () => 0 };
+  const view = budgetView('BillEditor', {
+    './auth': { useAuth: () => ({ authTask, queryViewer: viewer, sessionScope, mfaStatus: 'ready' }) },
+    './accountAccessBoundary': { useAccountAccess: () => ({ ...access, managed: true, monitor }) },
+    '@mintea/core': { isCalendarBillCadence, isValidIsoDate, parseMoney },
+    '../lib/formKeyboard': { decimalFormAmount },
+    './AccountPicker': { AccountPicker: empty },
+    './budget/BudgetDialog': { BudgetDialog: pass },
+    './BillDateInput': { BillDateInput: empty },
+    './RecurringBills': { BILL_CADENCE_LABELS: { monthly: 'Monthly' } },
+    './ui': {
+      Button: ({ label }) => label,
+      Field: (props) => { view.fields.set(props.label, props); return null; },
+      ErrorNotice: empty,
+    },
+  }, 'BillEditor', '../apps/mintea/components/', browser);
+  const props = {
+    initial: { name: 'Internet', currency: 'USD', amount_cents: 2000, cadence: 'monthly', anchor_date: '2026-12-24' },
+    accounts: [], visible: true, today: '2026-12-21',
+  };
+  const edit = (amount) => { view.fields.get('Expected amount').onChangeText(amount); view.render(props); };
+
+  view.render(props);
+  assert.equal(browser.warnsOnReload(), false);
+  edit('21.00');
+  assert.equal(browser.warnsOnReload(), true);
+  view.render({ ...props, saving: true });
+  assert.equal(browser.warnsOnReload(), true);
+  edit('20.00');
+  assert.equal(browser.listeners.size, 0);
+
+  edit('23.00');
+  view.render({ ...props, visible: false });
+  assert.equal(browser.listeners.size, 0);
+  view.render(props);
+  assert.equal(browser.warnsOnReload(), true);
+
+  access = { ...access, status: 'unavailable' };
+  assert.equal(browser.warnsOnReload(), false, 'access can change before React removes the listener');
+  view.render(props);
+  assert.equal(browser.listeners.size, 0);
+  access = { ...access, status: 'ready' };
+  view.render(props);
+  assert.equal(browser.warnsOnReload(), true, 'the same verified access can resume a retained draft');
+
+  reader = null;
+  assert.equal(browser.warnsOnReload(), false, 'sign-out can precede React cleanup');
+  reader = viewer = 'second-reader';
+  sessionScope = {};
+  view.render(props);
+  assert.equal(browser.listeners.size, 0);
+  view.unmount();
+});
+
+test('a Budget draft retires when account access rotates while the form is still mounted', () => {
+  const browser = draftReloadBrowser();
+  const sessionScope = {};
+  const authTask = { isUser: (reader) => reader === 'owner', getEpoch: () => 0 };
+  let access = { status: 'ready', revision: 1 };
+  const monitor = { getSnapshot: () => access };
+  const view = budgetView('BudgetLimitDialog', {
+    './auth': { useAuth: () => ({ authTask, queryViewer: 'owner', sessionScope, mfaStatus: 'ready' }) },
+    './accountAccessBoundary': { useAccountAccess: () => ({ ...access, managed: true, monitor }) },
+  }, undefined, budgetComponents, browser);
+  const props = { title: 'Groceries limit', dirty: true, children: () => 'Draft' };
+  view.render(props);
+  assert.equal(browser.warnsOnReload(), true);
+  access = { ...access, revision: 2 };
+  assert.equal(browser.warnsOnReload(), false);
+  view.render(props);
+  assert.equal(browser.listeners.size, 0);
+  view.unmount();
+});
+
 test('native monthly cap rejects ambiguous precision and saves the corrected cents', () => {
   const writes = [];
   const view = budgetView('BudgetCapEditor', {
@@ -831,7 +941,166 @@ test('native monthly cap rejects ambiguous precision and saves the corrected cen
   assert.deepEqual(writes, [1234]);
 });
 
+test('a category limit draft survives canceling dismissal and only closes after explicit discard', () => {
+  const view = budgetView('BudgetLimitDialog');
+  const entry = { current: null };
+  let closed = 0;
+  const props = {
+    title: 'Groceries limit', dirty: true, focusTarget: entry, focusTargetId: 'amount', close: () => { closed++; },
+    children: () => 'Draft amount: 47.53',
+  };
+  assert.match(view.render(props), /Draft amount: 47.53/);
+  assert.equal(view.getDialog().dismissOnBackdrop, true);
+  view.getDialog().close();
+  assert.match(view.render(props), /Your unsaved budget changes will be cleared/);
+  assert.notEqual(view.getDialog().focusTarget, entry);
+  assert.equal(closed, 0);
+
+  view.buttons.get('Keep editing').onPress();
+  assert.match(view.render(props), /Draft amount: 47.53/);
+  assert.equal(view.getDialog().focusTarget, entry);
+  assert.equal(view.getDialog().focusTargetId, 'amount');
+  view.getDialog().close();
+  view.render(props);
+  view.buttons.get('Discard changes').onPress();
+  assert.equal(closed, 1);
+
+  view.render({ ...props, dirty: false });
+  view.getDialog().close();
+  assert.equal(closed, 2);
+});
+
+test('BudgetDialog sends Close, modal Back or Escape, and the opt-in backdrop to the same handler', () => {
+  let modal;
+  let backdrop;
+  let requested = 0;
+  const view = budgetView('BudgetDialog', {
+    'react-native': { Text: pass, View: pass, ScrollView: pass, Platform: { OS: 'web' },
+      useWindowDimensions: () => ({ width: 1280, height: 800, fontScale: 1 }) },
+    '../../lib/formKeyboard': { formKeyboardDismissMode },
+    '../PickerModal': {
+      PickerModal: (props) => { modal = props; return props.children; },
+      PickerBackdrop: (props) => { backdrop = props; return null; },
+    },
+    './budgetDialogFocus': {},
+  });
+  const props = { title: 'Groceries limit', dismissOnBackdrop: true, close: () => { requested++; } };
+  view.render(props);
+  view.buttons.get('Close groceries limit').onPress();
+  modal.onRequestClose();
+  backdrop.onPress();
+  assert.equal(requested, 3);
+
+  backdrop = undefined;
+  view.render({ ...props, busy: true });
+  modal.onRequestClose();
+  assert.equal(view.buttons.get('Close groceries limit').disabled, true);
+  assert.equal(backdrop, undefined);
+  assert.equal(requested, 3);
+});
+
+test('a changed cap prompts on close and before removing the saved amount', async () => {
+  const removed = [];
+  let closed = 0;
+  const view = budgetView('BudgetCapEditor', {
+    '@mintea/core': { ...budget, formatMonthLabel: (value) => value, queryKeys: { budgetMonthCap: () => ['cap'] },
+      deleteBudgetMonthCap: (_, input) => { removed.push(input); } },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({ async invalidateQueries() {} }),
+      useMutation: ({ mutationFn, onSuccess }) => ({ async mutate(value) { await mutationFn(value); await onSuccess?.(); }, reset() {} }),
+    },
+  });
+  const month = '2026-12-01';
+  const props = { month, householdId: 'home', cap: { cap_cents: 3000, updated_at: 'reviewed' }, close: () => { closed++; }, applied() {} };
+  const amount = () => view.fields.get('Overall cap (USD)');
+  view.render(props);
+  amount().onChangeText('30');
+  view.render(props);
+  view.getDialog().close();
+  assert.equal(closed, 1, 'formatting the same cents does not prompt');
+
+  view.render(props);
+  amount().onChangeText('55.56');
+  view.render(props);
+  view.getDialog().close();
+  assert.equal(view.render(props).includes('Keep editing'), true);
+  assert.equal(closed, 1);
+  view.buttons.get('Keep editing').onPress();
+  view.render(props);
+  assert.equal(amount().value, '55.56');
+
+  view.buttons.get('Remove cap').onPress();
+  assert.match(view.render(props), /Removing the saved amount also discards the changes you entered/);
+  assert.deepEqual(removed, []);
+  view.buttons.get('Keep editing').onPress();
+  view.render(props);
+  assert.equal(amount().value, '55.56');
+  view.buttons.get('Remove cap').onPress();
+  view.render(props);
+  view.buttons.get('Discard changes and remove').onPress();
+  await setImmediate();
+  assert.deepEqual(removed, [{ householdId: 'home', month, lastUpdated: 'reviewed' }]);
+  assert.equal(closed, 2);
+});
+
+test('Budget history replays the requested browser Back only after discard and retires reviews on navigation away', () => {
+  let active = true;
+  let attempt;
+  let closed = 0;
+  const visits = [];
+  const browser = { ...draftReloadBrowser(), location: { pathname: '/budget' }, history: {
+    go(distance) { assert.equal(attempt, undefined); visits.push(distance); },
+  } };
+  const sessionScope = {};
+  const authTask = { isUser: (reader) => reader === 'owner', getEpoch: () => 0 };
+  const view = budgetView('BudgetLimitDialog', {
+    './auth': { useAuth: () => ({ authTask, queryViewer: 'owner', sessionScope, mfaStatus: 'ready' }) },
+    'expo-router': { useIsFocused: () => active, usePathname: () => '/budget' },
+    '../../lib/transactionEditorExit': {
+      guardEditorHistory(target, _entry, onAttempt, current) {
+        assert.equal(target, browser);
+        assert.equal(current(), true);
+        attempt = onAttempt;
+        return () => { attempt = undefined; };
+      },
+    },
+  }, undefined, budgetComponents, browser);
+  const props = { title: 'Groceries limit', dirty: true, close: () => { closed++; view.unmount(); }, children: () => 'Draft' };
+  view.render({ ...props, dirty: false });
+  assert.equal(browser.warnsOnReload(), false);
+  view.render(props);
+  assert.equal(browser.warnsOnReload(), true);
+  attempt(-1);
+  assert.match(view.render(props), /Keep editing/);
+  assert.equal(browser.warnsOnReload(), true);
+  view.getDialog().close();
+  assert.match(view.render(props), /Draft/);
+  assert.deepEqual(visits, []);
+
+  attempt(-2);
+  view.render(props);
+  active = false;
+  view.render(props);
+  assert.equal(view.getDialog().visible, false);
+  assert.equal(attempt, undefined);
+  assert.equal(browser.listeners.size, 0);
+  active = true;
+  assert.match(view.render(props), /Draft/);
+  assert.equal(closed, 0);
+
+  attempt(-1);
+  view.render(props);
+  view.buttons.get('Discard changes').onPress();
+  assert.deepEqual(visits, [-1]);
+  assert.equal(closed, 1);
+  assert.equal(attempt, undefined);
+  assert.equal(browser.listeners.size, 0);
+});
+
 test('monthly cap recovery preserves the draft when reloading fails and uses a newly read revision when it succeeds', async () => {
+  const browser = draftReloadBrowser();
+  const sessionScope = {};
+  const authTask = { isUser: (reader) => reader === 'owner', getEpoch: () => 0 };
   const month = '2026-11-01';
   const cap = { cap_cents: 3000, updated_at: 'reviewed' };
   const latest = { cap_cents: 7500, updated_at: 'partner-edit' };
@@ -843,6 +1112,7 @@ test('monthly cap recovery preserves the draft when reloading fails and uses a n
   let readError = true;
   let closed = false;
   const view = budgetView('BudgetCapEditor', {
+    './auth': { useAuth: () => ({ authTask, queryViewer: 'owner', sessionScope, mfaStatus: 'ready' }) },
     '@mintea/core': {
       ...budget, formatMoney, formatMonthLabel: (value) => value,
       queryKeys: { budgetMonthCap: () => queryKey },
@@ -881,8 +1151,8 @@ test('monthly cap recovery preserves the draft when reloading fails and uses a n
         };
       },
     },
-  });
-  const props = { month, householdId: 'home', cap, close: () => { closed = true; }, applied() {} };
+  }, undefined, budgetComponents, browser);
+  const props = { month, householdId: 'home', cap, close: () => { closed = true; view.unmount(); }, applied() {} };
   function render() {
     mutationIndex = 0;
     return view.render(props);
@@ -896,6 +1166,7 @@ test('monthly cap recovery preserves the draft when reloading fails and uses a n
   press('Save cap');
   await setImmediate();
   assert.match(render(), /This month’s cap changed/);
+  assert.equal(browser.warnsOnReload(), true);
 
   press('Load latest cap');
   await setImmediate();
@@ -917,8 +1188,10 @@ test('monthly cap recovery preserves the draft when reloading fails and uses a n
   assert.deepEqual(reads, [queryKey, queryKey]);
   assert.equal(writes.length, 1);
   press('Save cap');
+  assert.equal(browser.warnsOnReload(), true);
   await setImmediate();
   assert.equal(closed, true);
+  assert.equal(browser.listeners.size, 0);
   assert.deepEqual(writes.map(({ lastUpdated, capCents }) => [lastUpdated, capCents]), [
     ['reviewed', 5432], ['partner-edit', 5432],
   ]);
@@ -1963,6 +2236,145 @@ test('Budget plan controls keep their visible actions on compact screens and ada
   assert.doesNotMatch(group.className, /flex-row/);
   assert.equal(buttons.get('More plan options').disabled, true);
   assert.equal(buttons.get('Tag plans')['aria-pressed'], true);
+});
+
+function categoryPlanView() {
+  const grocery = { id: 'groceries', name: 'Groceries' };
+  const excluded = { id: 'excluded', name: 'Excluded', exclude_from_budget: true };
+  const group = { id: 'group', household_id: 'home', type: 'expense', name: 'Everyday' };
+  const queries = {
+    profile: { data: { id: 'reader', household_id: 'home', timezone: 'UTC' } },
+    categories: { data: [{ ...group, categories: [grocery, excluded] }] },
+    cap: { data: null }, targets: { data: [] }, plans: { data: [] },
+    spending: { data: { rows: [], truncated: false } },
+  };
+  let online = true;
+  const query = (name) => () => ({ queryKey: [name] });
+  const editors = ['BudgetCategoryPicker', 'BudgetIrregularEditor', 'BudgetIrregularTargets', 'BudgetTargetTimeline',
+    'BudgetRepeatEditor', 'BudgetCapEditor', 'BudgetCopyPreview', 'BudgetHistoryReset', 'BudgetLimitDialog',
+    'BudgetWeeklyTarget', 'BudgetTagPlans', 'BudgetSavingsPreview'];
+  let toolbar;
+  const view = budgetView('budget', {
+    ...Object.fromEntries(editors.map((name) => [`../../components/budget/${name}`, {}])),
+    '@mintea/core': {
+      ...budget, BUDGET_CURRENCY: 'USD', formatMoney, formatShortDate,
+      profileQuery: query('profile'), categoryTreeQuery: query('categories'), budgetMonthCapQuery: query('cap'),
+      budgetIrregularTargetsQuery: query('targets'), budgetPlansQuery: query('plans'), queryKeys: { budgetSpending: () => ['spending'] },
+    },
+    '@tanstack/react-query': {
+      onlineManager: { isOnline: () => online },
+      useQuery: ({ queryKey: [name] }) => ({ isSuccess: true, ...queries[name] }),
+      useQueryClient: () => ({}), useMutation: () => ({}),
+    },
+    'react-native': {
+      Text: pass, View: pass, ScrollView: pass, Platform: { OS: 'web' },
+      Pressable: ({ accessibilityLabel, children, onPress, accessibilityState }) => {
+        const text = Array.isArray(children) ? children[0] : children;
+        view.buttons.set(accessibilityLabel ?? text?.props?.children, { onPress, accessibilityState });
+        return children;
+      },
+    },
+    'react-native-safe-area-context': { SafeAreaView: pass },
+    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({}), useRouter: () => ({}), useNavigation: () => ({}) },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
+    '../../lib/authFlow': { budgetMonthFromLink: () => undefined },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: true }) },
+    '../../lib/budgetPurchaseHandoff': {},
+    '../../lib/choiceKeyboard': {},
+    '../../lib/householdCalendar': {
+      HouseholdCalendar: ({ profile, children }) => children({ profile, ready: true }), useRequireHouseholdCalendar: () => () => {},
+    },
+    '../../lib/useReportingDate': { reportingProfileRefresh: () => ({}), useReportingDate: () => '2026-12-21' },
+    '../../components/RequireAuth': { RequireAuth: pass },
+    '../../components/Switch': {},
+    '../../components/DialogFocusReturn': { DialogFocusReturn: empty },
+    '../../components/budget/BudgetDialog': { BudgetDialog: pass },
+    '../../components/budget/BudgetMonthNavigation': { BudgetMonthNavigation: empty, budgetMonthLabel: (month) => month },
+    '../../components/budget/BudgetPlanToolbar': { BudgetPlanToolbar: (props) => { toolbar = props; return null; } },
+    '../../components/budget/BudgetSummary': { BudgetSummary: ({ cap }) => `Net posted ${formatMoney(cap.spentCents)}` },
+    '../../components/budget/BudgetSpendingRow': { BudgetSpendingRow: ({ label, entry, planningHint }) =>
+      `${label} ${entry?.transactions.length ?? 0} transactions ${planningHint ?? ''}` },
+    '../../components/budget/BudgetTools': { BudgetTools: empty },
+    '../../components/budget/BudgetWeeklyPace': { BudgetWeeklyPace: empty },
+    '../../components/budget/budgetStarter': { showBudgetStarter: () => false },
+    '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({}) },
+    '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff() {} },
+    '../../components/ui': {
+      Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; }, Card: pass,
+      ErrorNotice: ({ message }) => message,
+      EmptyState: ({ title, message, action }) => createElement(Fragment, null, title, message, action),
+      Money: ({ cents }) => formatMoney(cents), Skeleton: empty,
+    },
+  }, 'default', '../apps/mintea/app/(tabs)/');
+  return { ...view, group, excluded, queries, toolbar: () => toolbar, setOffline: () => { online = false; } };
+}
+
+function categoryActivity(id, label, amounts) {
+  return {
+    id, label, amountCents: amounts.reduce((sum, amount) => sum + amount, 0),
+    transactions: amounts.map((cents, index) => ({ id: `${id}-${index}`, date: '2026-12-20', amount_cents: -cents })),
+  };
+}
+
+test('Categories points six uncategorized transactions at the same $77.06 used in Net posted', () => {
+  const view = categoryPlanView();
+  const uncategorized = categoryActivity('uncategorized', 'Uncategorized', [1500, 1600, 1700, 1800, 900, 206]);
+  const excluded = categoryActivity('excluded', 'Excluded', [730, -730]);
+  const spending = view.queries.spending.data;
+  spending.rows = [uncategorized];
+  assert.match(view.render(), /Net posted \$77\.06.*No limits or posted activity in categories included in Budget this month.*Find uncategorized transactions under Outside category limits below/);
+  assert.equal(view.buttons.get('Outside category limits').accessibilityState.expanded, false);
+  view.buttons.get('Outside category limits').onPress();
+  assert.match(view.render(), /Uncategorized 6 transactions Counts toward the cap/);
+  assert.equal(view.buttons.get('Outside category limits').accessibilityState.expanded, true);
+
+  spending.rows = [uncategorized, excluded];
+  assert.match(view.render(), /uncategorized transactions and activity in excluded categories/);
+
+  spending.rows = [excluded];
+  view.queries.categories.data = [{ ...view.group, categories: [view.excluded] }];
+  const excludedOnly = view.render();
+  assert.match(excludedOnly, /Net posted \$0\.00.*No categories included in Budget.*activity in excluded categories.*Excluded 2 transactions Excluded from budget totals/);
+  assert.doesNotMatch(excludedOnly, /uncategorized transactions/);
+  view.setOffline();
+  assert.match(view.render(), /No budget categories loaded.*activity in excluded categories/);
+});
+
+test('Categories distinguishes filters and incomplete reads from a verified empty list', () => {
+  const view = categoryPlanView();
+  const { spending, plans } = view.queries;
+  spending.data.rows = [categoryActivity('groceries', 'Groceries', [800, -800])];
+  assert.match(view.render(), /Everyday.*\$0\.00net posted.*Groceries 2 transactions/);
+  view.toolbar().onFilter();
+  view.render();
+  view.buttons.get('Fixed').onPress();
+  assert.match(view.render(), /No categories match this type this month.*Show all types/);
+  spending.data.rows = [];
+  view.render();
+  assert.equal(typeof view.toolbar().onFilter, 'function', 'a retained filter can be cleared after activity changes');
+  view.buttons.get('Show all types').onPress();
+  assert.match(view.render(), /No limits or posted activity in categories included in Budget this month/);
+
+  spending.data.truncated = true;
+  assert.match(view.render(), /Posted activity is partial.*No limits or posted activity are loaded/);
+  plans.data = [{ category_id: 'groceries', month: '2026-12-01', planned_cents: 1000, bucket_type: 'fixed' }];
+  assert.match(view.render(), /Everyday.*No loaded activity/);
+  plans.data = [];
+  spending.data.truncated = false;
+  view.setOffline();
+  assert.match(view.render(), /No limits or posted activity are loaded/);
+
+  Object.assign(spending, { isPending: true, isSuccess: false });
+  const pending = view.render();
+  assert.match(pending, /Checking this month’s category limits and spending/);
+  assert.doesNotMatch(pending, /No limits or posted activity/);
+  spending.isPaused = true;
+  assert.match(view.render(), /Reconnect to check this month’s category limits and spending/);
+  Object.assign(spending, { isPending: false, isPaused: false });
+  plans.error = new Error('Could not load category limits.');
+  const failed = view.render();
+  assert.match(failed, /Could not load category limits.*Category amounts are unavailable/);
+  assert.doesNotMatch(failed, /No limits or posted activity/);
 });
 
 test('Budget gives whole amounts a row on narrow or scaled screens and keeps the full headline', () => {

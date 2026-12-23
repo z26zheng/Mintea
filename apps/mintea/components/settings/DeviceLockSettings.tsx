@@ -2,6 +2,7 @@ import { Platform, Text } from 'react-native';
 
 import { useDeviceLock } from '../../lib/deviceLock';
 import { Button, Card, ErrorNotice } from '../ui';
+import { LockMinteaButton } from './LockMinteaButton';
 import { SettingsDisclosure, type SettingsPanelProps } from './SettingsLinks';
 import { settingsTopics } from './settingsCatalog';
 
@@ -37,6 +38,7 @@ export function DeviceLockSettings({ topic, onTopic, targetRef }: SettingsPanelP
           <Button label="Check this device again" variant="secondary" disabled={busy}
             className="self-start" onPress={() => { void lock.retry(); }} />
         ) : null}
+        <LockMinteaButton className="self-start" />
         <Button label={enabled ? 'Turn off device lock' : 'Turn on device lock'} variant="secondary"
           disabled={lock.preference === 'loading' || lock.canAuthenticate === false || retryPrivacy || lock.appState !== 'active'}
           loading={busy} className="self-start" onPress={() => { void lock.action(enabled ? 'disable' : 'enable'); }} />

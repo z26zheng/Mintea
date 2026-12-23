@@ -2,18 +2,20 @@ import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
-import { PickerModal } from '../PickerModal';
+import { PickerBackdrop, PickerModal } from '../PickerModal';
 import { IconButton } from '../ui';
 import { useHouseholdCalendarReady } from '../../lib/householdCalendar';
 import { focusBudgetDialogTarget } from './budgetDialogFocus';
 
 export function BudgetDialog({
-  title, subtitle, close, busy = false, children, footer, focusTarget, focusTargetId, focusKey, visible: requestedVisible = true, onDismiss, headingLevel = 2,
+  title, subtitle, close, busy = false, dismissOnBackdrop = false, children, footer, focusTarget, focusTargetId, focusKey,
+  visible: requestedVisible = true, onDismiss, headingLevel = 2,
 }: {
   title: string;
   subtitle?: string;
   close: () => void;
   busy?: boolean;
+  dismissOnBackdrop?: boolean;
   children: ReactNode;
   footer?: ReactNode;
   focusTarget?: RefObject<TextInput | Text | View | null> | undefined;
@@ -86,6 +88,7 @@ export function BudgetDialog({
       animationType={Platform.OS === 'web' || !calendarReady ? 'none' : 'fade'} onShow={didShow} onDismiss={onDismiss}
       onRequestClose={() => { if (visible && !busy) close(); }}>
       <View className={`min-h-0 flex-1 justify-end p-2 sm:justify-center sm:p-4 ${Platform.OS === 'web' ? 'bg-black/40' : ''}`}>
+        {dismissOnBackdrop && visible && !busy ? <PickerBackdrop onPress={close} /> : null}
         <View nativeID={panelId} accessibilityViewIsModal
           className="min-h-0 max-h-full w-full max-w-xl self-center overflow-hidden rounded-[22px] bg-white shadow-xl dark:bg-ink-900">
           {!compactFooter ? (

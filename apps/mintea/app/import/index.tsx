@@ -26,7 +26,10 @@ import { useStatementSetup } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
 import { csvCategoryApproval, reviewedCsvCategories, toggleCsvCategory, type CategoryChoices } from '../../lib/csvCategoryReview';
-import { csvImportDestinationIdentity, csvImportOutcome, type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress } from '../../lib/csvImportChecklist';
+import {
+  csvImportDestinationIdentity, csvImportOutcome, csvMappingUnfinished,
+  type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress, type CsvStatementFormat,
+} from '../../lib/csvImportChecklist';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { useInlineFocus } from '../../lib/useInlineFocus';
@@ -73,13 +76,18 @@ type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?:
 type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
 
 function Import() {
-  const { client, session } = useAuth();
+  const { client, session, sessionScope } = useAuth();
   const profile = useQuery({ ...profileQuery(client), enabled: !!session });
   const today = useReportingDate(profile.data?.timezone ?? 'UTC');
   const readerId = session?.user.id;
   const householdId = profile.data?.id === readerId ? profile.data?.household_id : undefined;
   const profileUnavailable = profile.isError || profile.isPaused;
   const dismiss = useDismiss('/(tabs)/settings');
+  const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  if (scene.scope !== sessionScope) {
+    setScene({ scope: sessionScope, revision: scene.revision + 1 });
+    return null;
+  }
   if (!readerId || !householdId) return (
     <Screen scroll maxWidth="5xl" header={<ModalHeader title="Import transactions" onClose={dismiss} />}>
       <View className="px-4 py-5 md:px-7">
@@ -88,12 +96,14 @@ function Import() {
       </View>
     </Screen>
   );
-  return <ImportWorkflow key={JSON.stringify([readerId, householdId])} client={client} readerId={readerId} householdId={householdId}
+  return <ImportWorkflow key={JSON.stringify([readerId, householdId, scene.revision])} client={client} readerId={readerId}
+    householdId={householdId} sessionScope={sessionScope}
     profileUnavailable={profileUnavailable} retryProfile={() => profile.refetch()} today={today} />;
 }
 
-function ImportWorkflow({ client, readerId, householdId, today, profileUnavailable, retryProfile }: {
-  client: MinteaClient; readerId: string; householdId: string; today: string; profileUnavailable: boolean; retryProfile: () => void;
+function ImportWorkflow({ client, readerId, householdId, sessionScope, today, profileUnavailable, retryProfile }: {
+  client: MinteaClient; readerId: string; householdId: string; sessionScope: object;
+  today: string; profileUnavailable: boolean; retryProfile: () => void;
 }) {
   const router = useRouter();
   const openModal = useRouteModal();
@@ -105,7 +115,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const { receipt, revision, scope, monitor } = useStatementSetup();
   // A new account rotates the entire financial cache and remounts this form.
   // Read only the source setup from this route. Rebuild all posting decisions.
-  const resumed = receipt.statementAfterSetup(readerId, householdId, revision, scope);
+  const savedSetup = receipt.statementAfterSetup(readerId, householdId, revision, scope);
+  const resumed = savedSetup?.sessionScope === sessionScope ? savedSetup : undefined;
   const [resumeFocus, setResumeFocus] = useState(Boolean(resumed));
   const [source, setSource] = useState<SourceFile | null>(resumed?.source ?? null);
   const [accountId, setAccountId] = useState<string | null>(null);
@@ -114,9 +125,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const [sourceValue, setSourceValue] = useState<string | undefined>(resumed?.sourceValue);
   const [confirmedSingleAccount, setConfirmedSingleAccount] = useState(resumed?.confirmedSingleAccount ?? false);
   const [choosingFile, setChoosingFile] = useState(false);
-  const [dateOrder, setDateOrder] = useState<DateOrder | null>(resumed?.dateOrder ?? null);
-  const [amountSign, setAmountSign] = useState<AmountSign | null>(resumed?.amountSign ?? null);
-  const [amountFormat, setAmountFormat] = useState<CsvAmountFormat | null>(resumed?.amountFormat ?? null);
+  const [formats, setFormats] = useState<ReadonlyMap<string | undefined, CsvStatementFormat>>(() => new Map(resumed?.formats));
   const [columns, setColumns] = useState<ColumnMapping>(resumed?.columns ?? {});
   const [showColumns, setShowColumns] = useState(resumed?.showColumns ?? false);
   const [review, setReview] = useState<ImportReview | null>(null);
@@ -169,6 +178,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   const sourceAccounts = useMemo(() => source ? csvSourceAccounts(source.grid, columns) : null, [source, columns]);
   const soleSource = defaultCsvSourceAccount(sourceAccounts);
   const resolvedSourceValue = sourceValue ?? soleSource;
+  const { dateOrder, amountSign, amountFormat } = formats.get(resolvedSourceValue) ?? {};
   const selectedSource = sourceAccounts?.groups.find(({ value }) => value === resolvedSourceValue);
   const multiSource = (sourceAccounts?.groups.length ?? 0) > 1;
   const sourceLabel = selectedSource ? csvSourceAccountLabel(selectedSource) : undefined;
@@ -205,12 +215,14 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     return [...plan.toImport, ...plan.possibleMatches.filter(({ line }) => chosen.has(line))]
       .sort((a, b) => a.line - b.line);
   }, [plan, overrides]);
-  const statement = useMemo(() => source && !columnError && sourceConfirmed ? buildImportRows(source.grid, columns, {
-    lines: source.lines,
+  const parseOptions = useMemo(() => ({
+    lines: source?.lines,
     requireSourceAccount: true, sourceAccountValue: resolvedSourceValue,
-    dateOrder: dateOrder ?? undefined, amountSign: selectedAmountSign, amountFormat: amountFormat ?? undefined,
+    dateOrder, amountSign: selectedAmountSign, amountFormat,
     currency, reportingYear,
-  }) : null, [columnError, columns, currency, dateOrder, selectedAmountSign, amountFormat, reportingYear, source, sourceConfirmed, resolvedSourceValue]);
+  }), [source?.lines, resolvedSourceValue, dateOrder, selectedAmountSign, amountFormat, currency, reportingYear]);
+  const statement = useMemo(() => source && !columnError && sourceConfirmed ? buildImportRows(source.grid, columns, parseOptions) : null,
+    [source, columnError, sourceConfirmed, columns, parseOptions]);
   const limitExceeded = (statement?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
   // The duplicate check also receives original bank descriptions. Never send a
   // number hidden by the local preview without an explicit choice for this file
@@ -274,7 +286,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     : numberLines.size && !descriptionChoice ? 'Choose how to handle numbers in descriptions before previewing.'
     : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Edit the descriptions in your CSV or choose another file.'
     : null;
-  const previousDestination = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue)?.destination;
+  const currentMapping = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue);
+  const previousDestination = currentMapping?.destination;
   const reusableDestination = previousDestination && !selected ? importable.find((account) =>
     csvImportDestinationIdentity(account) === previousDestination.identity) : undefined;
 
@@ -349,29 +362,40 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   });
   const busy = choosingFile || run.isPending;
   const columnRoles = Object.keys({ ...detected, ...columns }) as Array<keyof ColumnMapping>;
-  const mappingEdited = !!accountId || confirmedSingleAccount || !!dateOrder || !!amountSign || !!amountFormat ||
-    columnRoles.some((role) => columns[role] !== detected[role]);
+  const columnsEdited = columnRoles.some((role) => columns[role] !== detected[role]);
+  const mappingEdited = columnsEdited || confirmedSingleAccount ||
+    ((!multiSource || !currentMapping) && (!!accountId || formats.has(resolvedSourceValue)));
   const reviewEditable = !!plan && (plan.toImport.length > 0 || plan.possibleMatches.length > 0 ||
     overrides.length > 0 || choices.size > 0);
-  // A different source can still have an unfinished mapping even when the
-  // current source has no edits. A file or source selection alone stays clean.
-  const unfinishedMapping = multiSource && [...mappings.values()].some(({ outcome }) =>
-    !outcome || outcome.pending > 0 || (!outcome.imported && outcome.possible > 0));
+  // A receipt only completes the current source. Ignore untouched sources and
+  // previews whose remaining rows were already matched or deferred by the bank.
+  const otherDraftCount = sourceAccounts && multiSource ? sourceAccounts.groups.filter(({ value, ambiguous }) => {
+    if (ambiguous || value === resolvedSourceValue) return false;
+    const progress = mappings.get(value);
+    return progress ? csvMappingUnfinished(progress) : formats.has(value);
+  }).length : 0;
+  const currentMappingUnfinished = multiSource && currentMapping && csvMappingUnfinished(currentMapping);
+  const ownDraft = !done && (plan ? reviewEditable : mappingEdited || currentMappingUnfinished);
+  const otherDraftNotice = otherDraftCount === 1
+    ? 'Another source in this file has unfinished mapping work.'
+    : `${otherDraftCount.toLocaleString()} other sources in this file have unfinished mapping work.`;
   // A confirmed commit may still be refreshing queries when its receipt appears.
   const refreshingAfterCommit = !!done && run.variables?.approval !== undefined;
   const exitBusy = choosingFile || pickingAccount || pickingSource || (run.isPending && !refreshingAfterCommit);
   const exit = useDraftExit({
-    dirty: !!source && !done && (unfinishedMapping || (plan ? reviewEditable : mappingEdited)),
+    dirty: !!source && (ownDraft || otherDraftCount > 0),
     busy: exitBusy,
     dismiss,
-    message: 'Your CSV mapping and review choices for this import will be lost.',
+    message: otherDraftCount
+      ? `${otherDraftNotice} Discarding clears your unfinished CSV mapping and review choices. Imported transactions stay in Activity.`
+      : 'Your CSV mapping and review choices for this import will be lost.',
   });
   const accountEditorBlocked = exitBusy || profileUnavailable || Boolean(exit.confirmation);
 
   function addManualAccount() {
     if (activeRequest.current || accountEditorBlocked) return;
     receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
-      source, columns, showColumns, sourceValue, confirmedSingleAccount, dateOrder, amountSign, amountFormat, mappings,
+      source, columns, showColumns, sourceValue, confirmedSingleAccount, formats, mappings, sessionScope,
     } : null);
     if (Platform.OS !== 'web') Keyboard.dismiss();
     openModal('/account/new', manualAccountTrigger.current, () => destinationTrigger.current);
@@ -388,6 +412,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
   function selectDestination(account: AccountRow) {
     if (activeRequest.current) return;
     const destination = { id: account.id, name: account.name, currency: account.currency, identity: csvImportDestinationIdentity(account) };
+    if (account.id === accountId && (!previousDestination || previousDestination.identity === destination.identity)) return;
     if (previousDestination?.identity !== destination.identity) recordMapping(resolvedSourceValue, destination);
     setAccountId(account.id);
     resetPreview();
@@ -411,16 +436,14 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
     if (activeRequest.current || group.ambiguous || group.value === resolvedSourceValue) return;
     if (multiSource || resolvedSourceValue !== undefined) setAccountId(null);
     setSourceValue(group.value);
-    setDateOrder(null);
-    setAmountSign(null);
-    setAmountFormat(null);
     resetPreview();
     // Changing source removes the picker opener from the receipt or preview.
     if (multiSource) focus.request('destination');
   }
 
   function changeColumns(mapping: ColumnMapping) {
-    if (activeRequest.current) return;
+    const roles = Object.keys({ ...columns, ...mapping }) as Array<keyof ColumnMapping>;
+    if (activeRequest.current || roles.every((role) => columns[role] === mapping[role])) return;
     if (mapping.sourceAccount !== columns.sourceAccount) {
       setSourceValue(undefined);
       setConfirmedSingleAccount(false);
@@ -430,9 +453,32 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       setMappings((current) => new Map([...current].map(([key, { destination }]) => [key, { destination }])));
     }
     setColumns(mapping);
-    setDateOrder(null);
-    setAmountSign(null);
-    setAmountFormat(null);
+    setFormats(new Map());
+    resetPreview();
+  }
+
+  function changeFormat(change: CsvStatementFormat) {
+    if (activeRequest.current) return;
+    const updated = { ...formats.get(resolvedSourceValue), ...change };
+    if (change.amountSign !== undefined && change.amountSign === suggestedSign?.sign) delete updated.amountSign;
+    // When returning from an override, verify whether auto-detection would
+    // already choose this value. An explicit answer to ambiguity stays a draft.
+    const checkDate = change.dateOrder !== undefined && dateOrder !== undefined;
+    const checkAmount = change.amountFormat !== undefined && amountFormat !== undefined;
+    if (source && (checkDate || checkAmount)) {
+      const automatic = buildImportRows(source.grid, columns, {
+        ...parseOptions, dateOrder: checkDate ? undefined : dateOrder, amountFormat: checkAmount ? undefined : amountFormat,
+      });
+      if (checkDate && !automatic.dateOrderAssumed && automatic.dateOrder === change.dateOrder) delete updated.dateOrder;
+      if (checkAmount && !automatic.amountFormatAssumed && automatic.amountFormat === change.amountFormat) delete updated.amountFormat;
+    }
+    setFormats((current) => {
+      const next = new Map(current);
+      if (Object.keys(updated).length) next.set(resolvedSourceValue, updated);
+      else next.delete(resolvedSourceValue);
+      return next;
+    });
+    invalidateCurrentOutcome();
     resetPreview();
   }
 
@@ -453,22 +499,22 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
       }
       const file = parseTransactionCsvFile(picked.text);
       if (file.grid.length < 2) throw new Error('The file needs a header and at least one transaction.');
-      const matched = detectColumns(file.grid[0]!);
-      receipt.clearStatement();
-      fileRevision.current += 1;
-      setSource({ name: picked.name, revision: fileRevision.current, ...file });
-      setColumns(matched);
-      setShowColumns(!!importColumnProblem(matched, file.grid[0]));
-      if (source) setAccountId(null);
-      setSourceValue(undefined);
-      setConfirmedSingleAccount(false);
-      setMappings(new Map());
-      setAcknowledgedOverlap(null);
-      setDateOrder(null);
-      setAmountSign(null);
-      setAmountFormat(null);
-      resetPreview();
-      focus.request('file', opener);
+      exit.confirmReset(() => {
+        const matched = detectColumns(file.grid[0]!);
+        receipt.clearStatement();
+        fileRevision.current += 1;
+        setSource({ name: picked.name, revision: fileRevision.current, ...file });
+        setColumns(matched);
+        setShowColumns(!!importColumnProblem(matched, file.grid[0]));
+        if (source) setAccountId(null);
+        setSourceValue(undefined);
+        setConfirmedSingleAccount(false);
+        setMappings(new Map());
+        setAcknowledgedOverlap(null);
+        setFormats(new Map());
+        resetPreview();
+        focus.request('file', opener);
+      });
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : 'Could not open the CSV.';
       if (source && !done) {
@@ -549,19 +595,20 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                 {done.outcome.possible ? `${done.outcome.possible.toLocaleString()} possible ${done.outcome.possible === 1 ? 'match' : 'matches'} still excluded. ` : ''}
                 {done.outcome.skipped ? `${done.outcome.skipped.toLocaleString()} unreadable or ineligible ${done.outcome.skipped === 1 ? 'row' : 'rows'} skipped.` : ''}
               </Text> : null}
+              {otherDraftCount > 0 ? <Text className={detailText}>{otherDraftNotice}</Text> : null}
               <View className="flex-row flex-wrap gap-2">
                 <Button label="Done" onPress={exit.close} disabled={exitBusy} />
                 {done.count > 0 ? (
-                  <Button label="Review account in Activity" variant="secondary" disabled={exitBusy} onPress={() => router.dismissTo({
+                  <Button label="Review account in Activity" variant="secondary" disabled={exitBusy} onPress={() => exit.confirmExit(() => router.dismissTo({
                     pathname: '/(tabs)/transactions', params: { accountId: done.scope.destination.id, review: '1', resetFilters: '1' },
-                  })} />
+                  }))} />
                 ) : null}
                 {!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0 ? <Button label="Preview again" variant="secondary"
                   onPress={() => submit(false)} loading={run.isPending} disabled={!canPreview || busy} /> : null}
                 {multiSource ? (
                   <Button label="Choose another account from this file" variant="secondary" onPress={anotherSource} disabled={busy} />
                 ) : null}
-                <Button ref={focus.target('picker')} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} />
+                <Button ref={focus.target('picker')} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />
               </View>
             </Card>
           ) : (
@@ -683,10 +730,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                           : undefined} />
                         <SegmentedControl columns={formatWidth < 205 ? 1 : undefined} options={dateOrders} value={parsed.dateOrderAssumed ? '' : dateOrder ?? parsed.dateOrder ?? ''}
                           disabled={busy} onChange={(value) => {
-                            if (!value) return;
-                            setDateOrder(value);
-                            invalidateCurrentOutcome();
-                            resetPreview();
+                            if (value && (parsed.dateOrderAssumed || value !== parsed.dateOrder)) changeFormat({ dateOrder: value });
                           }} />
                       </View>
                       <View className="min-w-0 gap-2 lg:flex-1">
@@ -700,10 +744,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                             options={columns.direction === undefined ? amountSigns : [
                             ...amountSigns, { value: 'direction-column', label: 'Use direction column' },
                           ]} value={selectedAmountSign ?? ''} disabled={busy} onChange={(value) => {
-                            if (!value) return;
-                            setAmountSign(value);
-                            invalidateCurrentOutcome();
-                            resetPreview();
+                            if (value && value !== selectedAmountSign) changeFormat({ amountSign: value });
                           }} />
                         ) : (
                           <Text className={detailText}>{fromMintea && columns.amount !== undefined
@@ -717,10 +758,7 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
                             ? 'Choose the format used in this account’s amounts.' : undefined} />
                           <SegmentedControl columns={formatWidth < 215 ? 1 : undefined} options={amountFormats} value={parsed.amountFormatAssumed ? '' : parsed.amountFormat ?? ''}
                             disabled={busy} onChange={(value) => {
-                              if (!value) return;
-                              setAmountFormat(value);
-                              invalidateCurrentOutcome();
-                              resetPreview();
+                              if (value && (parsed.amountFormatAssumed || value !== parsed.amountFormat)) changeFormat({ amountFormat: value });
                             }} />
                         </View>
                       ) : null}

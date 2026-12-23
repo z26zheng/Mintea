@@ -50,6 +50,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   let cursor;
   let effects;
   let removeGuard;
+  let readerId = 'reader';
+  let sessionScope = {};
+  let workflowKey;
   let pending = false;
   let queryRefresh = Promise.resolve();
   const requests = [];
@@ -132,7 +135,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const draftExit = loadRouteModule('components/useDraftExit.tsx', {
     ...common, react: { ...react, useLayoutEffect: react.useEffect },
     'expo-router/react-navigation': {
-      usePreventRemove: (blocked, callback) => react.useEffect(() => { removeGuard = blocked ? callback : null; }, [blocked, callback]),
+      usePreventRemove: (blocked, callback) => react.useEffect(() => {
+        removeGuard = blocked ? callback : null;
+        return () => { removeGuard = null; };
+      }, [blocked, callback]),
     },
     '../lib/transactionEditorExit': { ...exitHistory, editorBrowserEntry: () => ({ href: '/import', index: 2 }) },
     '../lib/webSignInRecovery': webRecovery,
@@ -167,7 +173,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/useDraftExit': draftExit,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
       .map((name) => [name, name])),
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: readerId ? { user: { id: readerId } } : null, sessionScope }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (accounts, viewerId, householdId) =>
       accountDisambiguation.distinguishAccounts(accounts ?? [], new Map(), { viewerId, householdId }) },
@@ -217,6 +223,11 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     reload() { return browser.dispatchEvent(new Event('beforeunload', { cancelable: true })); },
     pauseRefresh(promise) { queryRefresh = promise; },
     choose: (result) => { nextFile = result; },
+    replaceReader(next) {
+      readerId = next;
+      sessionScope = {};
+      if (next) profile.data = { ...profile.data, id: next };
+    },
     profile,
     tree,
     async complete(result) {
@@ -228,7 +239,12 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       cursor = 0;
       effects = [];
       const route = Import();
-      const nodes = elements(typeof route.type === 'function' ? route.type(route.props) : route);
+      if (workflowKey !== route?.key) {
+        for (const slot of slots.slice(cursor)) slot?.cleanup?.();
+        slots.length = cursor;
+        workflowKey = route?.key;
+      }
+      const nodes = elements(typeof route?.type === 'function' ? route.type(route.props) : route);
       effects.forEach((effect) => effect());
       const preview = nodes.find(({ type }) => type.name === 'ImportPreview');
       return {
@@ -854,6 +870,9 @@ test('split review identifies allocations without showing their metadata or writ
   assert.doesNotMatch(formatted.text, /Notes ·|private split note/);
   await formatted.button('Choose another file').onPress();
   assert.equal(view.requests.length, 0);
+  assert.equal(view.show().confirmation.title, 'Discard changes?');
+  view.show().button('Discard changes').onPress();
+  view.show();
   assert.doesNotMatch(view.show().text, /1 split allocation stays in the CSV/);
 });
 
@@ -1068,6 +1087,152 @@ test('choosing another source after posting moves focus from the removed receipt
     assert.equal(resumed.checklist.selected, checklist.groups[1].value);
     assert.ok(resumed.button('Choose account'));
     assert.equal(view.requests.length, 2);
+  }
+});
+
+const twoSources = ['Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags',
+  '2026-12-13,Bakery,Restaurants,Checking,BAKE,,-18.56,',
+  '2026-12-14,Store,Groceries,Card,STORE,,-42.80,'].join('\n');
+const card = { ...account, id: 'second-ledger', name: 'Travel card', type: 'credit' };
+
+async function postOtherSource(os, prepareDraft = (view) => view.show().accountPicker.onSelect(account)) {
+  const view = workflow([account, card], twoSources, undefined, os);
+  await view.show().button('Choose CSV file').onPress();
+  const [draft, posted] = view.show().checklist.groups;
+  view.show().checklist.onSelect(draft);
+  await prepareDraft(view);
+  view.show().checklist.onSelect(posted);
+  view.show().accountPicker.onSelect(card);
+  view.show().button('Preview import').onPress();
+  const rows = view.requests.at(-1).input.rows;
+  const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  await view.complete({ plan, imported: 1, changed: false });
+  return { view, draft, posted };
+}
+
+test('a posted source discloses unfinished destination mapping and guards receipt exits', async () => {
+  const cases = [
+    ['web', (view) => view.show().button('Done').onPress(), ['dismiss']],
+    ['web', (view) => view.show().button('Review account in Activity').onPress(),
+      ['dismissTo', { pathname: '/(tabs)/transactions', params: { accountId: card.id, review: '1', resetFilters: '1' } }]],
+    ['web', (view) => view.show().close.onClose(), ['dismiss']],
+    ['web', (view) => assert.equal(view.browserBack(), false), ['history', -1]],
+    ['android', (view) => assert.equal(view.back(), true), ['dismiss']],
+    ['ios', (view) => view.remove({ type: 'POP' }), ['dispatch', { type: 'POP' }]],
+  ];
+  for (const [os, leave, departure] of cases) {
+    const { view, draft, posted } = await postOtherSource(os);
+    assert.match(view.show().text, /Another source in this file has unfinished mapping work/);
+    leave(view);
+    assert.match(view.show().text, /Imported transactions stay in Activity/);
+    assert.deepEqual(view.departures, []);
+    view.show().button('Keep editing').onPress();
+    const kept = view.show();
+    assert.equal(kept.checklist.mappings.get(draft.value).destination.id, account.id);
+    assert.equal(kept.checklist.mappings.get(posted.value).outcome.imported, 1);
+    leave(view);
+    view.show().button('Discard changes').onPress();
+    const leaving = view.show();
+    if (os === 'ios') {
+      assert.deepEqual(view.departures, []);
+      leaving.confirmation.onDismiss();
+      view.show();
+    }
+    assert.equal(view.guarded, false);
+    assert.deepEqual(view.departures, [departure]);
+    assert.equal(view.requests.length, 2);
+  }
+});
+
+test('a replacement file clears other-source drafts only after discard and drops the old receipt', async () => {
+  const { view, draft } = await postOtherSource('web');
+  view.choose(null);
+  await view.show().button('Import another file').onPress();
+  assert.equal(view.show().confirmation, undefined);
+  assert.ok(view.show().button('Done'));
+
+  view.choose({ name: 'replacement.csv', text: statement });
+  await view.show().button('Import another file').onPress();
+  assert.equal(view.show().confirmation.title, 'Discard changes?');
+  view.show().button('Keep editing').onPress();
+  assert.equal(view.show().checklist.mappings.get(draft.value).destination.id, account.id);
+  await view.show().button('Import another file').onPress();
+  view.show().button('Discard changes').onPress();
+  view.show();
+  const replacement = view.show();
+  assert.equal(replacement.section('Statement CSV').detail, 'replacement.csv');
+  assert.equal(replacement.checklist, undefined);
+  assert.equal(replacement.button('Done'), undefined);
+  assert.equal(view.guarded, false);
+});
+
+test('an unfinished statement format survives another source posting and is ready to review again', async () => {
+  const { view, draft } = await postOtherSource('web', (view) => {
+    view.show().control('positive-outflow').onChange('positive-outflow');
+  });
+  const receipt = view.show();
+  assert.match(receipt.text, /Another source in this file has unfinished mapping work/);
+  receipt.checklist.onSelect(draft);
+  assert.equal(view.show().control('positive-outflow').value, 'positive-outflow');
+  assert.equal(view.show().button('Preview import').disabled, true);
+  assert.equal(view.requests.length, 2);
+});
+
+test('reselecting detected format and completing or matching a source leaves the receipt exits clean', async () => {
+  for (const prior of ['untouched', 'matched', 'posted', 'awaiting bank']) {
+    const { view } = await postOtherSource('web', async (view) => {
+      const untouched = view.show();
+      for (const value of ['iso', 'positive-inflow', 'decimal-point']) {
+        const control = untouched.control(value);
+        assert.equal(control.value, value);
+        control.onChange(value);
+      }
+      assert.equal(view.guarded, false);
+      for (const [override, detected] of [
+        ['mdy', 'iso'], ['positive-outflow', 'positive-inflow'], ['decimal-comma', 'decimal-point'],
+      ]) {
+        view.show().control(override).onChange(override);
+        view.show();
+        assert.equal(view.guarded, true);
+        view.show().control(detected).onChange(detected);
+        view.show();
+        assert.equal(view.guarded, false);
+      }
+      if (prior === 'untouched') return;
+      view.show().accountPicker.onSelect(account);
+      view.show().button('Preview import').onPress();
+      const rows = view.requests.at(-1).input.rows;
+      const plan = { rows, toImport: prior === 'posted' ? rows : [], duplicates: prior === 'matched' ? rows : [],
+        possibleMatches: [], pendingMatches: prior === 'awaiting bank' ? rows : [] };
+      await view.complete({ plan, imported: 0, changed: false });
+      if (prior === 'posted') {
+        view.show().button('Import 1 transaction').onPress();
+        await view.complete({ plan, imported: 1, changed: false });
+      }
+    });
+    assert.doesNotMatch(view.show().text, /unfinished mapping work/);
+    assert.equal(view.guarded, false);
+    view.show().button('Done').onPress();
+    assert.deepEqual(view.departures, [['dismiss']]);
+  }
+});
+
+test('sign-out and replacement sign-in remove the receipt, draft and any discard prompt', async () => {
+  for (const readerId of [null, 'another-reader', 'reader']) {
+    const { view } = await postOtherSource('web');
+    view.show().button('Done').onPress();
+    assert.ok(view.show().confirmation);
+    view.replaceReader(readerId);
+    view.show();
+    const next = view.show();
+    assert.equal(next.checklist, undefined);
+    assert.equal(next.confirmation, undefined);
+    assert.equal(next.button('Done'), undefined);
+    assert.equal(view.reload(), true);
+    assert.equal(view.guarded, false);
+    assert.deepEqual(view.departures, []);
   }
 });
 

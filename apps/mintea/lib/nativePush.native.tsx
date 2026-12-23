@@ -5,7 +5,7 @@ import {
 import { onlineManager } from '@tanstack/react-query';
 import * as Notifications from 'expo-notifications';
 import { useNavigationContainerRef, usePathname, useRootNavigationState, useRouter, useSegments } from 'expo-router';
-import { AppState } from 'react-native';
+import { AppState, Linking } from 'react-native';
 
 import type { PushSettings } from './nativePush';
 import { useAuth } from './auth';
@@ -15,7 +15,7 @@ import { deviceLockCoversSession } from './deviceLockState';
 import {
   PUSH_ID, PUSH_TAP_TTL_MS, pushDeliveryId, samePushReader, waitForPushPermissionReturn, type PushReader,
 } from './nativePushState';
-import { nativePushPermission, pushEnrollment, pushProjectId, withPushTimeout } from './pushEnrollment.native';
+import { nativePushPermission, nativePushPermissionStatus, pushEnrollment, pushProjectId, withPushTimeout } from './pushEnrollment.native';
 import { nativeTabHandoff } from './nativeTabIntent';
 
 const PushContext = createContext<PushSettings | null>(null);
@@ -191,7 +191,38 @@ export function NativePushProvider({ children }: PropsWithChildren) {
     };
   }, [binding, client, deviceId, getLockSnapshot, mayRoute, monitor, navigationRef, online, reader, retriedTap, revision, router, tap]);
 
-  const canEnable = authenticated && unlocked && foreground && Boolean(pushProjectId);
+  const canManagePermission = authenticated && unlocked && foreground && Boolean(pushProjectId);
+  type PermissionStatus = Awaited<ReturnType<typeof nativePushPermissionStatus>> | 'unavailable';
+  const [permission, setPermission] = useState<{ reader: PushReader; status: PermissionStatus } | null>(null);
+  const [permissionRetry, setPermissionRetry] = useState(0);
+  const [settingsError, setSettingsError] = useState<PushReader | null>(null);
+  const permissionStatus = canManagePermission && permission?.reader === reader ? permission?.status : undefined;
+  const canEnable = canManagePermission && (permissionStatus === 'allowed' || permissionStatus === 'requestable');
+  useEffect(() => {
+    if (!canManagePermission || !reader || binding || !snapshot.loaded || snapshot.busy) return;
+    let current = true;
+    void nativePushPermissionStatus().then((status) => {
+      if (current) setPermission({ reader, status });
+    }).catch(() => {
+      if (current) setPermission({ reader, status: 'unavailable' });
+    });
+    return () => { current = false; };
+  }, [binding, canManagePermission, permissionRetry, reader, snapshot.busy, snapshot.loaded]);
+
+  async function openDeviceSettings() {
+    if (permissionStatus !== 'blocked' || !reader || !monitor || !lock) return;
+    const current = () => AppState.currentState === 'active' && live.current.authenticated &&
+      live.current.monitor === monitor && monitor.getSnapshot().status === 'ready' && monitor.getSnapshot().revision === revision &&
+      !deviceLockCoversSession(lock.getSnapshot(), reader.userId) && samePushReader(reader, live.current.reader);
+    if (!current()) return;
+    setSettingsError(null);
+    try {
+      await Linking.openSettings();
+    } catch {
+      if (current()) setSettingsError(reader);
+    }
+  }
+
   function enable() {
     if (!canEnable || !reader || !pushProjectId || !monitor || !lock) return;
     const project = pushProjectId;
@@ -225,15 +256,25 @@ export function NativePushProvider({ children }: PropsWithChildren) {
     }, canContinue);
   }
 
-  const controls: PushSettings | null = !pushProjectId ? null : {
-    status: !snapshot.loaded ? 'checking'
+  const controls: PushSettings = {
+    status: !pushProjectId ? 'unsupported'
+      : !snapshot.loaded ? 'checking'
       : binding?.phase === 'revoking' ? 'removing'
-      : deviceId && samePushReader(reader, binding) ? 'on' : 'off',
+      : deviceId && samePushReader(reader, binding) ? 'on'
+      : permissionStatus === 'blocked' ? 'permission-blocked'
+      : permissionStatus === 'unavailable' ? 'permission-unavailable'
+      : 'off',
     busy: snapshot.busy,
     canEnable,
-    message: snapshot.message,
+    message: permissionStatus === 'blocked' && samePushReader(reader, settingsError)
+      ? 'Could not open device settings. Open the Settings app to allow Mintea notifications, then return here.'
+      : permissionStatus === 'requestable' && samePushReader(reader, snapshot.permissionDeniedFor)
+        ? 'Notification access wasn’t granted. Choose Turn on for this device to try again.'
+        : snapshot.message,
     enable,
     disable: () => { void pushEnrollment.revoke(); },
+    openDeviceSettings: permissionStatus === 'blocked' ? openDeviceSettings : undefined,
+    retryPermission: permissionStatus === 'unavailable' ? () => setPermissionRetry((attempt) => attempt + 1) : undefined,
   };
 
   return <PushContext.Provider value={controls}>{children}</PushContext.Provider>;

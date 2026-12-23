@@ -102,7 +102,8 @@ test('returning before a slow access refresh retains the file for the next scene
 
 test('transfer setup restores once after the matching account alone enlarges the same verified scope', async () => {
   const scene = {};
-  const draft = { accountId: 'checking', destinationId: null, amount: '12.37', description: 'Pocket money',
+  const sessionScope = {};
+  const draft = { accountId: 'checking', destinationId: null, sourceCurrency: 'CAD', amount: '12.37', description: 'Pocket money',
     date: '2026-12-15', tagIds: ['tag'], notes: 'Keep this memo', showDetails: true };
   const setup = createTransferAccountSetup();
   const fingerprint = (rows, people = members) => accountAccessFingerprint(viewer, people, rows);
@@ -113,44 +114,50 @@ test('transfer setup restores once after the matching account alone enlarges the
   let read = () => original;
   const monitor = createAccountAccessMonitor({ initialCache: {}, replaceCache: () => ({}), read: () => read() });
   await monitor.activate();
-  const token = setup.begin(scene, viewer, household, 0, original, draft);
+  const token = setup.begin(scene, viewer, household, 0, original, draft, sessionScope, 'CAD');
+  assert.equal(setup.destinationCurrency(token, viewer, household, sessionScope), 'CAD');
+  assert.equal(setup.destinationCurrency(token, viewer, household, {}), undefined);
+  assert.equal(setup.destinationCurrency(token, partner, household, sessionScope), undefined);
+  assert.equal(setup.destinationCurrency(token, viewer, 'new-home', sessionScope), undefined);
+  assert.equal(setup.destinationCurrency('unrelated', viewer, household, sessionScope), undefined);
   setup.confirm(token, viewer, household, added.id);
   read = () => pendingRead.promise;
   const returning = setup.verifyReturn(scene, monitor);
   assert.equal(monitor.getSnapshot().revision, 0);
-  assert.equal(setup.take({}, viewer, 1, next), undefined);
+  assert.equal(setup.take({}, viewer, 1, next, sessionScope), undefined);
   assert.equal(setup.has(scene), true);
   pendingRead.resolve(next);
   await returning;
   assert.equal(monitor.getSnapshot().revision, 1);
-  assert.equal(setup.take(scene, viewer, 1, monitor.verifiedScope()), draft);
-  assert.equal(setup.take(scene, viewer, 1, next), undefined);
+  assert.equal(setup.take(scene, viewer, 1, monitor.verifiedScope(), sessionScope), draft);
+  assert.equal(setup.take(scene, viewer, 1, next, sessionScope), undefined);
   monitor.pause();
 
-  for (const [scope, confirmation, currentViewer, revision] of [
+  for (const [scope, confirmation, currentViewer, revision, currentSession = sessionScope] of [
     [next, null, viewer, 1],
     [next, 'unrelated-account', viewer, 1],
     [next, added.id, partner, 1],
     [next, added.id, viewer, 2],
+    [next, added.id, viewer, 1, {}],
     [fingerprint([accounts[0], added]), added.id, viewer, 1],
     [fingerprint([...accounts, added, { ...added, id: 'second-account' }]), added.id, viewer, 1],
     [fingerprint([{ ...accounts[0], visibility: 'private' }, accounts[1], added]), added.id, viewer, 1],
     [fingerprint([...accounts, added], members.slice(0, 1)), added.id, viewer, 1],
     [accountAccessFingerprint(viewer, [{ ...members[0], household_id: 'new-home' }], []), added.id, viewer, 1],
   ]) {
-    const attempt = setup.begin(scene, viewer, household, 0, original, draft);
+    const attempt = setup.begin(scene, viewer, household, 0, original, draft, sessionScope);
     if (confirmation) setup.confirm(attempt, viewer, household, confirmation);
-    assert.equal(setup.take(scene, currentViewer, revision, scope), undefined);
+    assert.equal(setup.take(scene, currentViewer, revision, scope, currentSession), undefined);
     setup.confirm(attempt, viewer, household, added.id);
-    assert.equal(setup.take(scene, viewer, 1, next), undefined);
+    assert.equal(setup.take(scene, viewer, 1, next, sessionScope), undefined);
   }
-  const closed = setup.begin(scene, viewer, household, 0, original, draft);
+  const closed = setup.begin(scene, viewer, household, 0, original, draft, sessionScope);
   setup.clear(scene);
-  const replacement = setup.begin(scene, viewer, household, 0, original, draft);
+  const replacement = setup.begin(scene, viewer, household, 0, original, draft, sessionScope);
   setup.confirm(closed, viewer, household, added.id);
   setup.confirm(replacement, partner, household, added.id);
   setup.confirm(replacement, viewer, 'new-home', added.id);
-  assert.equal(setup.take(scene, viewer, 1, next), undefined);
+  assert.equal(setup.take(scene, viewer, 1, next, sessionScope), undefined);
 });
 
 test('only a confirmed scope change rotates all financial caches and retains the viewer’s personal plans', async () => {

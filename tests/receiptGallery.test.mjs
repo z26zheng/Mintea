@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
+import { ReceiptCameraPermissionError } from '../apps/mintea/lib/receiptCameraAccess.ts';
 import * as receiptCalculations from '../packages/core/src/domain/splits.ts';
 
 function loadComponent(name, modules, exportName = name) {
@@ -45,7 +46,8 @@ function entryControl(elements) {
   })?.props.children.props.label;
 }
 
-function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, platform = 'ios', items = [] } = {}) {
+function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download,
+  platform = 'ios', items = [], openSettings = async () => {} } = {}) {
   const state = [];
   const mutations = [];
   const calls = [];
@@ -60,6 +62,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
   } };
   let online = false;
   let closed = 0;
+  let sessionScope = {};
   let index;
   let effects;
   const listeners = new Set();
@@ -91,7 +94,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
       useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
     },
     'react/jsx-runtime': jsxRuntime,
-    'react-native': { AppState, AccessibilityInfo: { sendAccessibilityEvent() {} },
+    'react-native': { AppState, AccessibilityInfo: { sendAccessibilityEvent() {} }, Linking: { openSettings },
       Image: 'Image', Platform: { OS: platform }, Text: 'Text', View: 'View' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     'expo-router': { useNavigation: () => ({ isFocused: () => true }) },
@@ -115,11 +118,12 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
       },
       receiptFileName: ({ id }) => `${id}.jpg`,
     },
-    '../lib/auth': { useClient: () => ({}) },
+    '../lib/auth': { useAuth: () => ({ client: {}, sessionScope }) },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...access, monitor }) },
     '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: chooseFile ?? (async () => chosen), prepareReceiptView: prepare,
       saveReceiptFile: async (name, _file, type, isCurrent) => { if (isCurrent()) calls.push(['save', name, type]); } },
     '../lib/receiptScan': { canReadReceiptImage: () => true, receiptTextReader: { available: Boolean(read), read } },
+    '../lib/receiptCameraAccess': { ReceiptCameraPermissionError },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './PdfReceiptPreview': { PdfReceiptPreview: 'PdfReceiptPreview' },
@@ -132,6 +136,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
   return {
     mutations, calls, chosen, access,
     get closed() { return closed; },
+    replaceSession() { sessionScope = {}; },
     changeAccess(patch) { Object.assign(access, patch); accessListeners.forEach((listener) => listener()); },
     connect() { online = true; Object.assign(query, { isPending: false, isPaused: false, isSuccess: true, data: items }); },
     disconnect() { online = false; },
@@ -159,6 +164,42 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     },
   };
 }
+
+test('camera settings are explicit, available only after permanent denial, and never start a capture on return', async () => {
+  const events = [];
+  let denial = new ReceiptCameraPermissionError(true);
+  const view = gallery({ initiallyAdding: true, openSettings: async () => { events.push('settings'); },
+    chooseFile: async (source) => { events.push(source); if (denial) throw denial; return null; } });
+  view.connect();
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  view.render()('Button', 'Take a photo').onPress();
+  await flush();
+  assert.equal(view.render()('Button', 'Open device settings'), undefined);
+  assert.match(view.render()('ErrorNotice').message, /Try again/);
+
+  denial = new ReceiptCameraPermissionError(false);
+  view.render()('Button', 'Take a photo').onPress();
+  await flush();
+  const settings = view.render()('Button', 'Open device settings');
+  assert.ok(settings);
+  settings.onPress();
+  view.changeAppState('background');
+  view.changeAppState('active');
+  await flush();
+  assert.deepEqual(events, ['camera', 'camera', 'settings']);
+  assert.ok(view.render()('Button', 'Choose a file'));
+  assert.deepEqual(view.calls, []);
+
+  denial = null;
+  view.render()('Button', 'Take a photo').onPress();
+  await flush();
+  assert.deepEqual(events, ['camera', 'camera', 'settings', 'camera']);
+  assert.equal(view.render()('Button', 'Open device settings'), undefined);
+  view.replaceSession();
+  view.render();
+  settings.onPress();
+  assert.equal(events.filter((event) => event === 'settings').length, 1);
+});
 
 test('receipt actions identify each item even with two identical descriptions and unfinished removal', () => {
   const items = ['first', 'second', 'third'].map((id, index) => ({

@@ -70,16 +70,17 @@ test('the account scene retains the originating transfer while Device app lock d
   const before = JSON.stringify(['home', [['reader', 'owner']], []]);
   const after = JSON.stringify(['home', [['reader', 'owner']], [['added', 'reader', null, 'private']]]);
   const draft = { amount: '12.37', notes: 'Pocket money' };
-  const token = setup.begin(receipt, 'reader', 'home', 0, before, draft);
+  const sessionScope = {};
+  const token = setup.begin(receipt, 'reader', 'home', 0, before, draft, sessionScope);
   // React Activity hides the whole scene, tears down effects, then reconnects
   // them with the original memoized receipt still mounted.
   for (const disconnect of cleanup) disconnect?.();
   for (const run of effects) run();
   assert.equal(setup.has(receipt), true);
   setup.confirm(token, 'reader', 'home', 'added');
-  assert.equal(setup.take(createAccountFormReceipt(), 'reader', 1, after), undefined);
-  assert.equal(createTransferAccountSetup().take(receipt, 'reader', 1, after), undefined);
-  assert.equal(setup.take(receipt, 'reader', 1, after), draft);
+  assert.equal(setup.take(createAccountFormReceipt(), 'reader', 1, after, sessionScope), undefined);
+  assert.equal(createTransferAccountSetup().take(receipt, 'reader', 1, after, sessionScope), undefined);
+  assert.equal(setup.take(receipt, 'reader', 1, after, sessionScope), draft);
   assert.equal(setup.has(receipt), false);
 });
 

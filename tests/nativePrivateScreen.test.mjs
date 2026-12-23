@@ -141,7 +141,7 @@ function lockedScreen(platform, { readPreference = async () => true, supported =
       useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: platform, Version: 34 }, AppState: { currentState: 'active' },
+    'react-native': { Platform: { OS: platform, Version: 34 }, AppState: { currentState: 'active' }, Keyboard: { dismiss() {} },
       Modal: 'Modal', Text: 'Text', View: 'View', ScrollView: 'ScrollView' },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', SafeAreaProvider: 'SafeAreaProvider' },
     'react-native-screens': { FullWindowOverlay: 'FullWindowOverlay' },
@@ -185,6 +185,37 @@ function lockedScreen(platform, { readPreference = async () => true, supported =
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('manually locking uses the same native cover and verified account exit', async () => {
+  for (const platform of ['ios', 'android']) {
+    let prompts = 0;
+    let exits = 0;
+    const screen = lockedScreen(platform, {
+      authenticate: async () => { prompts++; return { success: true }; },
+      signOut: async () => { exits++; },
+    });
+    await screen.preference;
+    screen.render().buttons.get('Unlock Mintea').onPress();
+    await tick();
+    assert.equal(screen.covered(), false);
+
+    const controls = screen.render().node('Provider').value.controls;
+    assert.equal(controls.lockNow('reader'), true);
+    assert.equal(screen.covered(), true);
+    const locked = screen.render().buttons;
+    assert.equal(locked.has('Unlock Mintea'), true);
+    assert.equal(prompts, 1);
+    assert.equal(exits, 0);
+
+    locked.get('Switch account').onPress();
+    assert.equal(screen.covered(), true);
+    assert.equal(exits, 0);
+    screen.render().buttons.get('Switch account').onPress();
+    await tick();
+    assert.equal(exits, 1);
+    assert.equal(screen.status(), 'switch-account');
+  }
+});
 
 test('reviewing and confirming either device lock exit keeps the workspace covered during a pending unlock', async () => {
   for (const platform of ['ios', 'android']) {

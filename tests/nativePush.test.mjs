@@ -80,7 +80,7 @@ test('a canceled permission request or a new reader cannot activate a reserved b
   const denied = fakeEnrollment({ requestPermission: async () => false });
   await denied.enrollment.enable(reader, denied.registration, () => true);
   assert.equal(denied.events.includes('token'), false);
-  assert.match(denied.enrollment.getSnapshot().message, /phone settings/);
+  assert.deepEqual(denied.enrollment.getSnapshot().permissionDeniedFor, reader);
 });
 
 test('a permission grant waits for active account access and never activates after cancellation', async () => {

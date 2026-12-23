@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 import { CONFIRMATION_RESEND_DELAY_MS, createAuthTask, validateAuthEmail } from '../apps/mintea/lib/authFlow.ts';
+import { canLockDeviceNow } from '../apps/mintea/lib/deviceLockState.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
 import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
 
@@ -108,6 +109,8 @@ function setup(platform = 'web') {
       cancel: () => { screen.requestedFocus = null; },
     }) },
     '../../lib/authFlow': { validateAuthEmail },
+    '../../lib/deviceLock': { useDeviceLock: () => platform === 'web' ? null : screen.deviceLock ?? null },
+    '../../lib/deviceLockState': { canLockDeviceNow },
     '../../lib/auth': { AuthActionError, useAuth: () => ({ session, sessionScope, authTask, client: {}, mfaStatus: 'ready', requestPasswordReset: async (email) => {
       events.push(email);
       await screen.resetWait;
@@ -143,10 +146,12 @@ function setup(platform = 'web') {
   }, '../apps/mintea/components/auth/useEmailCooldown.ts') };
   modules['./PasswordSettings'] = { PasswordSettings: load('PasswordSettings', modules) };
   modules['./OtherSessionsSettings'] = { OtherSessionsSettings: load('OtherSessionsSettings', modules) };
+  modules['./LockMinteaButton'] = { LockMinteaButton: load('LockMinteaButton', modules) };
   const SessionSettings = load('SessionSettings', modules);
   modules['./SessionSettings'] = { SessionSettings };
   const Profile = load('ProfileSettings', modules);
   const Access = load('AccessSettings', modules);
+  const DeviceLock = load('DeviceLockSettings', modules);
   return {
     screen, buttons, events, authTask, user: session.user,
     remount(nextScope = scope) { state.length = 0; sessionScope = nextScope; },
@@ -160,6 +165,12 @@ function setup(platform = 'web') {
       position = 0;
       buttons.clear();
       return renderToStaticMarkup(createElement(SessionSettings, { hasDrafts: false, invitationSwitch: confirmation }));
+    },
+    renderDeviceLock() {
+      position = 0;
+      buttons.clear();
+      screen.disclosures = [];
+      return renderToStaticMarkup(createElement(DeviceLock, { topic: 'device', onTopic: empty }));
     },
     render({ access = false, hasDrafts = false, topic } = {}) {
       position = 0;
@@ -175,6 +186,41 @@ function setup(platform = 'web') {
     },
   };
 }
+
+test('Profile and device settings offer one-tap locking only for the current enabled native reader', () => {
+  for (const platform of ['ios', 'android', 'web']) {
+    for (const place of ['profile', 'device settings']) {
+      const ui = setup(platform);
+      ui.screen.width = 320;
+      ui.screen.fontScale = 1.5;
+      const requests = [];
+      const current = { userId: 'reader', preference: 'on', privacyReady: true, canAuthenticate: true,
+        appState: 'active', busy: null, locked: false, lockNow: (userId) => { requests.push(userId); return true; } };
+      const render = () => place === 'profile' ? ui.render({ hasDrafts: true }) : ui.renderDeviceLock();
+      for (const unavailable of [
+        { preference: 'off' }, { userId: 'older-reader' }, { canAuthenticate: false }, { privacyReady: false },
+      ]) {
+        ui.screen.deviceLock = { ...current, ...unavailable };
+        assert.doesNotMatch(render(), /Lock Mintea/);
+      }
+
+      ui.screen.deviceLock = current;
+      const enabled = render();
+      if (platform === 'web') {
+        assert.doesNotMatch(enabled, /Lock Mintea/);
+        continue;
+      }
+      if (place === 'profile') assert.match(enabled, /Switch account.*Sign out.*Lock Mintea/s);
+      else assert.match(enabled, /Lock Mintea.*Turn off device lock/s);
+      const button = ui.buttons.get('Lock Mintea');
+      assert.equal(button.disabled, false);
+      if (place === 'profile') assert.match(button.className, /w-full/);
+      button.onPress();
+      assert.deepEqual(requests, ['reader']);
+      assert.deepEqual(ui.events, []);
+    }
+  }
+});
 
 test('Family invitations offer one switch action, explain the handoff, and require confirmation', async () => {
   for (const platform of ['web', 'android']) {
@@ -463,7 +509,8 @@ test('Profile keeps both labeled actions in the identity card and stacks them wh
   const text = ui.render();
   assert.match(text, /Taylor.*taylor@example\.test.*Switch account.*Sign out.*Preferences.*Sharing and alerts/);
   assert.match(ui.screen.identityCard.className, /bg-mint-50.*dark:bg-mint-900/);
-  assert.deepEqual(ui.screen.sessionActions.children.map(({ props }) => props.accessibilityLabel), ['Switch account', 'Sign out']);
+  assert.deepEqual(ui.screen.sessionActions.children.filter(isValidElement).map(({ props }) => props.accessibilityLabel),
+    ['Switch account', 'Sign out']);
   assert.match(ui.screen.sessionActions.className, /web:scroll-my-2/);
 
   ui.screen.width = 1907;

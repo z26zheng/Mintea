@@ -47,8 +47,9 @@ const fakes = {
     };`,
   'expo-document-picker': 'export const getDocumentAsync = async (options) => { d.lastOptions = options; return d.picker; };',
   'expo-file-system': 'export const { File, Directory } = d; export const Paths = { cache: d.cache };',
-  'expo-image-picker': `export const requestCameraPermissionsAsync = async () => {
-      d.photoCalls?.push('camera permission'); return { granted: d.cameraGranted ?? false };
+  'expo-image-picker': `export const getCameraPermissionsAsync = async () => d.cameraStatus ?? { granted: false, canAskAgain: true };
+    export const requestCameraPermissionsAsync = async () => {
+      d.photoCalls?.push('camera permission'); return { granted: d.cameraGranted ?? false, canAskAgain: true };
     };
     export const launchCameraAsync = async (options) => { d.photoCalls.push(['camera', options]); return d.photoPicker; };
     export const launchImageLibraryAsync = async (options) => { d.photoCalls.push(['photos', options]); return d.photoPicker; };`,
@@ -67,7 +68,7 @@ function mockNativeModules() {
         const source = 'const d = globalThis.minteaFileDevice;\n' + fakes[specifier];
         return { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true };
       }
-      if (['./filePolicy', './nativeFiles'].includes(specifier)) return nextResolve(specifier + '.ts', context);
+      if (['./filePolicy', './nativeFiles', './receiptCameraAccess'].includes(specifier)) return nextResolve(specifier + '.ts', context);
       return nextResolve(specifier, context);
     },
   });
@@ -408,6 +409,22 @@ test('a captured receipt drops the original picker copy and both temporary JPEGs
   assert.equal(device.photoCalls[1][0], 'camera');
   assert.deepEqual(released, ['thumbnail', 'thumbnail context', 'image', 'source context']);
   assert.ok(![original, rendered, thumb].some((uri) => device.storage.has(uri)));
+});
+
+test('the camera never prompts when permission is blocked and rechecks on a later explicit attempt', async (t) => {
+  t.after(() => {
+    delete device.cameraStatus; delete device.photoCalls; delete device.photoPicker;
+  });
+  device.photoCalls = [];
+  device.cameraStatus = { granted: false, canAskAgain: false };
+  await assert.rejects(pickReceiptFile('camera'), { canAskAgain: false });
+  assert.deepEqual(device.photoCalls, []);
+  device.cameraStatus = { granted: true, canAskAgain: true };
+  device.photoPicker = { canceled: true };
+  assert.equal(await pickReceiptFile('camera', () => false), null);
+  assert.deepEqual(device.photoCalls, []);
+  assert.equal(await pickReceiptFile('camera'), null);
+  assert.deepEqual(device.photoCalls.map(([kind]) => kind), ['camera']);
 });
 
 test('an unexpected multiple-file picker response discards only the temporary copies', async () => {
