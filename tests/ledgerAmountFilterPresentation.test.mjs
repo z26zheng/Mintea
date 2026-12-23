@@ -20,7 +20,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   if (context.parentURL === activityDates.href && specifier === './dates') return nextResolve('./dates.ts', context);
   return nextResolve(specifier, context);
 } });
-const { isValidActivityDate } = await import(activityDates);
+const { isActivityCurrency, isValidActivityDate } = await import(activityDates);
 hooks.deregister();
 
 function filterDialog(platform, range, { date = false } = {}) {
@@ -42,7 +42,7 @@ function filterDialog(platform, range, { date = false } = {}) {
       return [state[index], (value) => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
     } },
     'react-native': { Platform: { OS: platform }, Pressable: passthrough, Text: passthrough, View: passthrough },
-    '@mintea/core': { isValidActivityDate, parseManualAccountAmount },
+    '@mintea/core': { isActivityCurrency, isValidActivityDate, parseManualAccountAmount },
     '../lib/choiceKeyboard': {},
     '../lib/formKeyboard': { decimalFormAmount: (input) => decimalFormAmount(input, 'fr-FR') },
     './BillDateInput': { BillDateInput: errorField },
@@ -137,4 +137,26 @@ test('custom Activity dates reject year zero and reversed ranges while accepting
   assert.equal(leapDay.button.disabled, false);
   leapDay.button.onPress();
   assert.deepEqual(leapDay.applied, [['all', range]]);
+});
+
+test('the amount dialog restores, edits, and clears a saved currency', () => {
+  const dialog = filterDialog('web', { min: '12.34', max: '12.34', currency: 'CAD' });
+  const field = 'Currency code (optional)';
+  let view = dialog.render();
+  assert.equal(view.fields.get(field).value, 'CAD');
+  view.fields.get(field).onChangeText('CA£');
+  view = dialog.render();
+  assert.equal(view.button.disabled, true);
+  assert.match(view.html, /Enter a three-letter code/);
+  view.fields.get(field).onChangeText('eur');
+  view = dialog.render();
+  view.button.onPress();
+  view.fields.get(field).onChangeText('');
+  dialog.render().button.onPress();
+  view.buttons.get('Clear amount and currency').onPress();
+  assert.deepEqual(dialog.applied, [
+    { min: '12.34', max: '12.34', currency: 'EUR' },
+    { min: '12.34', max: '12.34' },
+    { min: '', max: '' },
+  ]);
 });

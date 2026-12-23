@@ -13,6 +13,8 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 } });
 const { fetchTagsForTransactions } = await import(new URL('db/tags.ts', core));
 const { fetchTransactionsPage } = await import(new URL('db/transactions.ts', core));
+const { fetchActivitySavedSearches, openActivitySavedSearch, saveActivitySavedSearch } =
+  await import(new URL('db/activitySavedSearch.ts', core));
 const { fetchPlaidActivityReviews } = await import(new URL('plaid/index.ts', core));
 hooks.deregister();
 
@@ -148,7 +150,61 @@ test('saved Activity paging always uses the authorized definition and never fall
     return Response.json({ code: '40001', message: 'This saved search changed or a filter is unavailable.' }, { status: 409 });
   });
   await assert.rejects(fetchTransactionsPage(db, { after: cursor, pageSize: 1, filters: {
-    savedActivitySearch, search: 'Unreviewed draft text', accountIds: [], includeRowReferences: true,
+    savedActivitySearch, search: 'Unreviewed draft text', currency: 'USD', accountIds: [], includeRowReferences: true,
   } }), { code: '40001' });
   assert.equal(requests.length, 1);
+});
+
+test('a transaction currency goes to the versioned ledger RPC with the amount, scope and page cursor', async () => {
+  const date = '2026-12-21';
+  const filters = { currency: 'CAD', minCents: 600, maxCents: 600, includeRowReferences: true,
+    hiddenOnly: true, categoryIds: [id(17)], accountIds: [id(18)] };
+  const calls = [];
+  const db = client(async (url, request) => {
+    const endpoint = new URL(url);
+    assert.equal(endpoint.pathname, '/rest/v1/rpc/read_ledger_transaction_page_v2');
+    assert.equal(endpoint.searchParams.get('currency'), null, 'the RPC must filter before paginating');
+    const args = JSON.parse(request.body);
+    calls.push(args);
+    return Response.json([{ id: id(args.p_before_id ? 1 : 2), date, currency: 'CAD', amount_cents: -600 }]);
+  });
+  const first = await fetchTransactionsPage(db, { filters, pageSize: 1 });
+  const next = await fetchTransactionsPage(db, { filters, pageSize: 1, after: first.nextCursor });
+  assert.deepEqual(first.nextCursor, { id: id(2), date });
+  assert.deepEqual(next.transactions.map((row) => row.id), [id(1)]);
+  const expected = { p_limit: 1, p_offset: 0, p_currency: 'CAD', p_min_cents: 600, p_max_cents: 600,
+    p_visibility: 'hidden', p_category_ids: [id(17)], p_account_ids: [id(18)] };
+  assert.deepEqual(calls, [expected, { ...expected, p_before_date: date, p_before_id: id(2) }]);
+  await assert.rejects(fetchTransactionsPage(db, { filters: { currency: 'CA%' } }), /valid Activity currency/);
+  assert.equal(calls.length, 2);
+});
+
+test('saved Activity RPCs round-trip currency and explicitly clear it when saving a broader search', async () => {
+  const household = id(21);
+  const saved = { id: id(22), name: 'Canadian charge', revision: id(23) };
+  const settings = { query: '', scope: 'activity', direction: 'expense', period: 'all', attributedToMe: false,
+    startDate: null, endDate: null, minCents: 600, maxCents: 600, currency: 'CAD',
+    accountIds: [], categoryIds: [], merchantIds: [], tagIds: [] };
+  const calls = [];
+  const db = client(async (url, request) => {
+    const name = new URL(url).pathname.split('/').at(-1);
+    const body = JSON.parse(request.body);
+    calls.push({ name, body });
+    if (name === 'list_activity_saved_searches_v2') return Response.json([{ ...saved, settings, query_text: '' }]);
+    if (name === 'open_activity_saved_search_v2') return Response.json(settings);
+    return Response.json(id(24));
+  });
+  assert.deepEqual(await fetchActivitySavedSearches(db, household, undefined, true), [{ ...saved, settings, queryText: '' }]);
+  assert.deepEqual(await openActivitySavedSearch(db, household, saved), settings);
+  const { currency, ...unscoped } = settings;
+  await saveActivitySavedSearch(db, household, saved.name, unscoped, saved);
+  await saveActivitySavedSearch(db, household, 'Renamed', null, saved);
+  assert.deepEqual(calls, [
+    { name: 'list_activity_saved_searches_v2', body: { p_household_id: household, p_include_query: true } },
+    { name: 'open_activity_saved_search_v2', body: { p_household_id: household, p_id: saved.id, p_revision: saved.revision } },
+    { name: 'save_activity_saved_search', body: {
+      p_household_id: household, p_name: saved.name, p_id: saved.id, p_revision: saved.revision, p_settings: { ...unscoped, currency: null },
+    } },
+    { name: 'save_activity_saved_search', body: { p_household_id: household, p_name: 'Renamed', p_id: saved.id, p_revision: saved.revision, p_settings: null } },
+  ]);
 });

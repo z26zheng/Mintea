@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { Platform, Pressable, Text, View } from 'react-native';
-import { isValidActivityDate, parseManualAccountAmount, type DateRange } from '@mintea/core';
+import { isActivityCurrency, isValidActivityDate, parseManualAccountAmount, type DateRange } from '@mintea/core';
 import { decimalFormAmount } from '../lib/formKeyboard';
 import { BillDateInput } from './BillDateInput';
 import { LedgerActionDialog } from './LedgerActionDialog';
@@ -67,22 +67,28 @@ export function LedgerAmountFilter({ range, close, apply }: {
     return {
       min: stored.minimum === null || stored.minInvalid ? range.min : formatLedgerBound(stored.minimum, false),
       max: stored.maximum === null || stored.maxInvalid ? range.max : formatLedgerBound(stored.maximum, false),
+      currency: range.currency ?? '',
     };
   });
   const { minimum, maximum, minInvalid, maxInvalid, reversed } = parseLedgerAmountRange(draft, (input) =>
     parseManualAccountAmount(decimalFormAmount(input) ?? ''));
-  const invalid = minInvalid || maxInvalid || reversed;
+  const currency = draft.currency.trim().toUpperCase();
+  const currencyInvalid = Boolean(currency && !isActivityCurrency(currency));
+  const invalid = minInvalid || maxInvalid || reversed || currencyInvalid;
+  const hasSavedAmount = Boolean(range.min || range.max);
+  const clearLabel = range.currency ? (hasSavedAmount ? 'Clear amount and currency' : 'Clear currency') : 'Clear amount';
   const submit = () => {
     if (invalid) return;
     apply({
       min: minimum === null ? '' : formatLedgerBound(minimum, false),
       max: maximum === null ? '' : formatLedgerBound(maximum, false),
+      ...(currency ? { currency } : {}),
     });
   };
   return (
-    <LedgerActionDialog title="Amount range" onClose={close}>
+    <LedgerActionDialog title="Amount and currency" onClose={close}>
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-        Enter the amount in each transaction’s currency. Use Money in or Money out to filter by direction.
+        Leave currency blank to match the amount in every currency. Use Money in or Money out to filter by direction.
       </Text>
       <View className="flex-row flex-wrap gap-3">
         <Field label="At least" value={draft.min} onChangeText={(min) => setDraft((state) => ({ ...state, min }))}
@@ -95,10 +101,16 @@ export function LedgerAmountFilter({ range, close, apply }: {
           error={maxInvalid ? 'Enter a nonnegative amount with up to two decimals.'
             : reversed ? 'Enter at least as much as the minimum.' : undefined} />
       </View>
+      <Field label="Currency code (optional)" value={draft.currency}
+        onChangeText={(currency) => setDraft((state) => ({ ...state, currency }))}
+        placeholder="All currencies" autoCapitalize="characters" autoCorrect={false} maxLength={16}
+        submitBehavior="submit" onSubmitEditing={submit}
+        error={currencyInvalid ? 'Enter a three-letter code such as CAD.' : undefined} />
       <View className="mt-2 flex-row flex-wrap gap-2">
         <Button label="Cancel" variant="secondary" onPress={close} />
         <Button label="Apply amount" disabled={invalid} onPress={submit} />
-        {(range.min || range.max) ? <Button label="Clear amount" variant="ghost" onPress={() => apply({ min: '', max: '' })} /> : null}
+        {(hasSavedAmount || range.currency) ? <Button label={clearLabel}
+          variant="ghost" onPress={() => apply({ min: '', max: '' })} /> : null}
       </View>
     </LedgerActionDialog>
   );

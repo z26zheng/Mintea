@@ -127,6 +127,16 @@ amount**. A leading minus selects money out and a plus selects money in.
 Without a sign, the existing direction stays in place. The amount becomes
 a filter, leaving the other filters intact.
 
+To find one denomination, paste an amount such as `−CA$24.83` or
+`CHF -12.34`. Check the currency on the shortcut before choosing it.
+For a symbol such as `$`, `£`, `¥` or `₩`, choosing **Across currencies**
+clears the previous currency filter. Enter a three-letter code to search
+one currency. An unmarked number keeps a previous currency selection.
+Open the amount filter to change or clear the currency. Activity compares
+the original transaction currency and performs no exchange-rate conversion.
+The [ledger query](../../supabase/migrations/20261223013000_activity_currency_refinement.sql) applies it
+before paging, including when several entries share a date.
+
 **Needs review** can find a purchase through the category or tag of an
 individual split. **Review original** opens the purchase that owns the review
 flag. Ordinary Activity still opens the individual split. A refund, loan
@@ -230,11 +240,16 @@ operation leaves the current review queue.
 Open **Saved searches** from Activity. Save up to 20 named searches for the
 current household. A search remembers the literal text, selected accounts,
 categories, merchants and tags, the review or visibility filter, date or
-relative period, attribution, direction and the amount range. Relative dates
+relative period, attribution, direction, currency and the amount range. Relative dates
 advance on the household calendar. Manage a saved search to rename, replace
 or remove it. Editing committed criteria detaches the search. To use its
 saved revision again, reopen it. Activity shows the name while its saved
 filters are applied and highlights that search in the picker.
+
+An older version can still display the name of a currency-specific search.
+It must ask for an update to open or replace those filters. Renaming it
+keeps the currency. Clearing the currency on an updated client makes the
+new revision readable on the older version.
 
 The database verifies the owner, current household, saved revision and
 referenced filters on open and on every page of results. Losing a filter

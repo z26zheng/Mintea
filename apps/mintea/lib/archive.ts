@@ -191,8 +191,10 @@ function archivedReport(row: ArchiveRow, references: Record<string, ReadonlySet<
 
 function archivedActivitySearch(row: ArchiveRow, references: Record<string, ReadonlySet<string>>): ArchiveRow {
   const settings = record(row.settings);
-  const missing = !row.settings || Object.entries(references).some(([field, allowed]) =>
-    !Array.isArray(settings[field]) || settings[field].length !== archiveReferences(settings[field], allowed).length);
+  const currency = typeof settings.currency === 'string' && /^[A-Z]{3}$/.test(settings.currency) ? settings.currency : null;
+  const missing = !row.settings || (Object.hasOwn(settings, 'currency') && !currency) ||
+    Object.entries(references).some(([field, allowed]) =>
+      !Array.isArray(settings[field]) || settings[field].length !== archiveReferences(settings[field], allowed).length);
   // Keep the authored text, but omit the definition when any reference is
   // missing so it cannot be mistaken for a less restrictive saved search.
   if (missing) return { ...row, settings: null, filters_redacted: true };
@@ -203,6 +205,7 @@ function archivedActivitySearch(row: ArchiveRow, references: Record<string, Read
       scope: settings.scope, direction: settings.direction, period: settings.period, attributed_to_me: settings.attributedToMe,
       start_date: settings.startDate, end_date: settings.endDate,
       min_cents: archiveInteger(settings.minCents), max_cents: archiveInteger(settings.maxCents),
+      ...(currency ? { currency } : {}),
       ...Object.fromEntries(Object.entries(references).map(([field, allowed]) => [field, archiveReferences(settings[field], allowed)])),
     },
   };

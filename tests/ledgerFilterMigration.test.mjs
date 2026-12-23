@@ -39,7 +39,14 @@ async function fixture(db) {
       sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
         .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
     }
-    await db.exec(sql);
+    if (path === '20261223013000_activity_currency_refinement.sql') {
+      const legacy = async () => (await db.query(`select pg_get_functiondef(oid) as body, proacl::text as grants
+        from pg_proc where proname='read_ledger_transaction_page' and pronamespace='public'::regnamespace`)).rows;
+      const original = await legacy();
+      assert.equal(original.length, 1);
+      await db.exec(sql);
+      assert.deepEqual(await legacy(), original, 'preserve existing invoker and grants independently of v2');
+    } else await db.exec(sql);
   }
   await db.query("insert into auth.users(id,email) values ($1,'owner@example.test'),($2,'member@example.test')", [owner, member]);
   const { rows: [{ household_id: home }] } = await db.query('select household_id from profiles where id=$1', [owner]);
@@ -95,8 +102,9 @@ test('split-aware ledger pages match report allocations and preserve original re
       const args = { p_limit: 100, ...filters };
       const keys = Object.keys(args);
       const sql = keys.map((key, index) => `${key} => $${index + 1}`).join(',');
+      const rpc = Object.hasOwn(filters, 'p_currency') ? 'read_ledger_transaction_page_v2' : 'read_ledger_transaction_page';
       return (await db.query(`select id,parent_id,updated_at::text,amount_cents::int,is_hidden,needs_review
-        from read_ledger_transaction_page(${sql})`, Object.values(args))).rows;
+        from ${rpc}(${sql})`, Object.values(args))).rows;
     });
     const ids = (rows) => rows.map(({ id }) => id);
 
@@ -134,6 +142,32 @@ test('split-aware ledger pages match report allocations and preserve original re
       assert.deepEqual(ids(await page({ p_search: 'Groceries root', p_category_ids: [travel] })), [travelPart]);
       assert.deepEqual(ids(await page({ p_search: '%_*' })), [standalone, root]);
       assert.deepEqual(ids(await page({ p_search: 'removed allocation' })), []);
+    });
+
+    await t.test('currency scopes split and hidden rows before the cursor and uses transaction denominations', async () => {
+      await db.exec('begin');
+      try {
+        await db.query("update transactions set currency='cAd' where id=any($1::uuid[])", [
+          [root, foodPart, travelPart, secondRoot, secondFood, secondTravel, privateRoot],
+        ]);
+        await db.query('update transactions set amount_cents=-600 where id=any($1::uuid[])', [[standalone, secondFood]]);
+        await db.query('insert into transaction_tags(household_id,transaction_id,tag_id) values ($1,$2,$3)', [home, secondFood, originalTag]);
+
+        const filters = { p_tag_ids: [originalTag], p_min_cents: 600, p_max_cents: 600, p_limit: 1 };
+        assert.deepEqual(ids(await page(filters)), [standalone]);
+        const cad = { ...filters, p_currency: 'CAD' };
+        assert.deepEqual(ids(await page(cad)), [secondFood]);
+        assert.deepEqual(ids(await page({ ...cad, p_before_date: date, p_before_id: secondFood })), [foodPart]);
+        assert.deepEqual(ids(await page({ ...cad, p_before_date: date, p_before_id: foodPart })), []);
+        assert.deepEqual(ids(await page({ ...filters, p_currency: 'EUR' })), []);
+        assert.deepEqual(ids(await page({ ...filters, p_currency: '%' })), []);
+        assert.deepEqual(ids(await page({ p_currency: 'CAD', p_visibility: 'hidden' })), [secondTravel]);
+        assert.deepEqual(ids(await page({ ...cad, p_assigned_review: true, p_needs_review: true })), [foodPart]);
+        assert.deepEqual(ids(await page({ p_currency: 'CAD', p_account_ids: [privateAccount] })), []);
+        assert.deepEqual(ids(await page({ p_currency: 'CAD', p_account_ids: [privateAccount] }, owner)), [privateRoot]);
+      } finally {
+        await db.exec('rollback');
+      }
     });
 
     await t.test('hidden and review scopes use the original without changing editable row flags', async () => {

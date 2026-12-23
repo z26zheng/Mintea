@@ -79,7 +79,7 @@ amount, currency and limit. It also leaves activity intact.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261222161000`. Existing bank purchases must stay unchanged until sync
+`20261223013000`. Existing bank purchases must stay unchanged until sync
 supplies new evidence. Compare a saved date and amount separately. Reject
 a stale review without touching either edit. [Bank import](P1-smart-transactions.md#reviewing-bank-values)
 

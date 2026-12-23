@@ -81,7 +81,7 @@ export function ledgerDaySections<T extends LedgerEntry>(entries: readonly T[], 
   return days;
 }
 
-export type LedgerAmountRange = { min: string; max: string };
+export type LedgerAmountRange = { min: string; max: string; currency?: string };
 
 export function parseLedgerAmountRange({ min, max }: LedgerAmountRange, parseAmount: (input: string) => number | null) {
   const minimum = parseAmount(min);

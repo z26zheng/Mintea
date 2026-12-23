@@ -488,10 +488,10 @@ test('exact amount accepts displayed grouped prices on a comma keyboard without 
   }
 });
 
-test('pasted currency values clearly offer the same amount across currencies with strict sign and grouping', () => {
+test('pasted ambiguous symbols clearly offer the same amount across currencies with strict sign and grouping', () => {
   const screen = activityScreen();
   screen.render();
-  for (const text of ['-CA$24.83', '−€24.83', '£-24.83', 'CHF -24.83', '-24.83 INR']) {
+  for (const text of ['-$24.83', '−¥24.83', '£-24.83', '₩ -24.83']) {
     screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text } });
     screen.render();
     assert.equal(screen.filters().search, text);
@@ -535,6 +535,81 @@ test('exact amount fills standard saved-search filters and unsigned values retai
   screen.render();
   assert.equal(screen.action('Find exact amount'), undefined);
   assert.equal(screen.filters().search, '7-Eleven');
+});
+
+test('pasted visible currency amounts narrow the exact search without changing its other filters', () => {
+  const params = { accountId, review: '1', startDate: '2026-12-01', endDate: '2026-12-21' };
+  const screen = activityScreen({ params, platform: 'android', width: 320, wide: false, locale: 'de-DE' });
+  screen.render();
+  for (const [text, label, currency, cents, direction] of [
+    ['−CA$1,234.56', 'Find exact amount · CAD · Money out', 'CAD', 123456, 'expense'],
+    ['-€12.34', 'Find exact amount · EUR · Money out', 'EUR', 1234, 'expense'],
+    [presentation.formatTransactionAmount(-600, 'PHP'), 'Find exact amount · PHP · Money out', 'PHP', 600, 'expense'],
+    ['CHF -12.34', 'Find exact amount · CHF · Money out', 'CHF', 1234, 'expense'],
+    ['+12,34 CHF', 'Find exact amount · CHF · Money in', 'CHF', 1234, 'income'],
+    ['JPY\u00a055.00', 'Find exact amount · JPY', 'JPY', 5500, 'income'],
+    ['28.50', 'Find exact amount · JPY', 'JPY', 2850, 'income'],
+  ]) {
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text } });
+    screen.render();
+    screen.action(label).props.onPress();
+    screen.render();
+    assert.deepEqual(screen.filters(), {
+      includeRowReferences: true, needsReview: true, accountIds: [accountId], startDate: params.startDate,
+      endDate: params.endDate, minCents: cents, maxCents: cents, currency, direction,
+    });
+  }
+  const panel = screen.find(({ type }) => type === 'ActivitySavedSearches').props;
+  assert.equal(panel.draft.currency, 'JPY');
+  assert.match(panel.summarize(panel.draft), /Exactly JPY 28\.50/);
+  assert.ok(screen.action('Edit amount and currency filter: Exactly JPY 28.50'));
+  panel.onOpen({ id: 'saved', revision: day, name: 'Yen amount' }, panel.draft);
+  screen.render();
+  assert.equal(screen.filters().savedActivitySearch.id, 'saved');
+  assert.equal(screen.filters().currency, 'JPY');
+  screen.action('Edit amount and currency filter: Exactly JPY 28.50').props.onPress();
+  screen.render();
+  const editor = screen.find(({ type }) => type === 'LedgerAmountFilter').props;
+  assert.equal(editor.range.currency, 'JPY');
+  editor.apply({ ...editor.range, currency: 'CAD' });
+  screen.render();
+  assert.equal(screen.filters().savedActivitySearch, undefined);
+  assert.equal(screen.filters().currency, 'CAD');
+  screen.action('Remove amount and currency filter: Exactly CAD 28.50').props.onPress();
+  screen.render();
+  assert.equal(screen.filters().currency, undefined);
+  assert.equal(screen.filters().minCents, undefined);
+  assert.equal(screen.filters().needsReview, true);
+});
+
+test('conflicting or invalid denominations do not become an exact currency filter', () => {
+  const screen = activityScreen();
+  screen.render();
+  for (const text of ['-CHF -12.34', '-€+12.34', 'CA$12.34 USD', 'CA$1,234.567', 'abc12.34']) {
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text } });
+    screen.render();
+    assert.equal(screen.find(({ props }) => props.label?.startsWith('Find exact amount')), undefined, text);
+    assert.deepEqual(screen.filters(), { includeRowReferences: true, search: text });
+  }
+});
+
+test('an ambiguous symbol explicitly offers to clear a different currency from an earlier search', () => {
+  const screen = activityScreen();
+  screen.render();
+  for (const [text, label, currency] of [
+    ['CHF 12.34', 'CHF', 'CHF'], ['¥12.34', 'Across currencies', undefined],
+    ['CA$12.34', 'CAD', 'CAD'], ['£12.34', 'Across currencies', undefined],
+  ]) {
+    const previousCurrency = screen.filters().currency;
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text } });
+    screen.render();
+    assert.equal(screen.filters().currency, previousCurrency);
+    screen.action(`Find exact amount · ${label}`).props.onPress();
+    screen.render();
+    assert.equal(screen.filters().currency, currency);
+    assert.equal(screen.filters().minCents, 1234);
+    assert.equal(screen.filters().maxCents, 1234);
+  }
 });
 
 test('a stale exact-amount shortcut cannot replace a new query or cross a session replacement', () => {
@@ -2003,11 +2078,12 @@ test('Activity keeps Undo when switching to a reviewed saved search and retries 
 
   const saved = screen.find(({ type }) => type === 'ActivitySavedSearches');
   saved.props.onOpen({ id: 'saved', revision: day, name: 'Review coffee' }, {
-    ...saved.props.draft, scope: 'review', query: 'coffee',
+    ...core.readActivitySearchSettings({ ...saved.props.draft, scope: 'review', query: 'coffee', currency: 'CAD' }),
   });
   screen.render();
   assert.deepEqual(screen.filters().savedActivitySearch, { id: 'saved', revision: day, householdId: 'household' });
   assert.equal(screen.filters().search, 'coffee');
+  assert.equal(screen.filters().currency, 'CAD');
   screen.page.isError = true;
   screen.render();
   assert.equal(screen.list(), undefined);
@@ -2019,6 +2095,7 @@ test('Activity keeps Undo when switching to a reviewed saved search and retries 
   screen.request.callbacks.onSettled();
   screen.render();
   assert.ok(screen.action('Undo'));
+  assert.equal(screen.filters().currency, 'CAD');
   screen.action('Undo').props.onPress();
   screen.setViewer('other-reader', 'other-household');
   screen.render();

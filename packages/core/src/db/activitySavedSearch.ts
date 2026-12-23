@@ -8,7 +8,7 @@ const unavailable = 'Could not verify the saved searches. Refresh and try again.
 export async function fetchActivitySavedSearches(
   client: MinteaClient, householdId: string, signal?: Signal, includeQuery = false,
 ): Promise<SavedActivitySearch[]> {
-  let request = client.rpc('list_activity_saved_searches', { p_household_id: householdId, p_include_query: includeQuery });
+  let request = client.rpc('list_activity_saved_searches_v2', { p_household_id: householdId, p_include_query: includeQuery });
   if (signal) request = request.abortSignal(signal);
   const rows = unwrap(await request);
   if (!Array.isArray(rows) || rows.length > ACTIVITY_SAVED_SEARCH_LIMIT) throw new Error(unavailable);
@@ -25,7 +25,7 @@ export async function fetchActivitySavedSearches(
 }
 
 export async function openActivitySavedSearch(client: MinteaClient, householdId: string, search: OpenActivitySearch) {
-  const result = unwrap(await client.rpc('open_activity_saved_search', {
+  const result = unwrap(await client.rpc('open_activity_saved_search_v2', {
     p_household_id: householdId, p_id: search.id, p_revision: search.revision,
   }));
   const settings = readActivitySearchSettings(result);
@@ -37,7 +37,7 @@ export async function saveActivitySavedSearch(
   client: MinteaClient, householdId: string, name: string, settings: ActivitySearchSettings | null, existing?: OpenActivitySearch,
 ) {
   return unwrap(await client.rpc('save_activity_saved_search', {
-    p_household_id: householdId, p_name: name, p_settings: settings,
+    p_household_id: householdId, p_name: name, p_settings: settings ? { ...settings, currency: settings.currency ?? null } : null,
     ...(existing ? { p_id: existing.id, p_revision: existing.revision } : {}),
   }));
 }

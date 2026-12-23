@@ -4,6 +4,7 @@ import { completeEmbeddedTransactionTags } from './tags';
 import type {
   AccountRow,
   CategoryRow,
+  Database,
   FamilyTransactionAttribution,
   FamilyTransactionReviewAssignment,
   MerchantRow,
@@ -14,7 +15,7 @@ import type {
 import type { IsoDate } from '../domain/dates';
 import type { Cents } from '../domain/money';
 import { transactionChangeExpression, transactionSearchExpression } from '../domain/transactionList';
-import type { OpenActivitySearch } from '../domain/activitySavedSearch';
+import { isActivityCurrency, type OpenActivitySearch } from '../domain/activitySavedSearch';
 export {
   canBulkChangeVisibility, ledgerBulkMessage, ledgerBulkUndo, transactionSelectionIsCurrent,
   normalizeBulkMerchantName, reviewBulkMerchantSelection, type BulkMerchantChoice, type LedgerBulkOperation,
@@ -37,6 +38,8 @@ export type TransactionFilters = {
   /** Bounds on the absolute amount, in cents. */
   minCents?: Cents;
   maxCents?: Cents;
+  /** Match the stored transaction currency, independent of the account currency. */
+  currency?: string;
   needsReview?: boolean;
   /**
    * Reports need the children, which carry the real categorisation; the list
@@ -148,10 +151,11 @@ export async function fetchTransactionsPage(
   const filteringByTag = (filters.tagIds?.length ?? 0) > 0;
   const filteringByCategory = (filters.categoryIds?.length ?? 0) > 0;
   const searchTerm = filters.search?.trim();
+  if (filters.currency !== undefined && !isActivityCurrency(filters.currency)) throw new Error('Choose a valid Activity currency.');
   const splitAware = !filters.includeSplitChildren && (filters.hiddenOnly || filteringByTag || filteringByCategory ||
-    Boolean(filters.merchantIds?.length || searchTerm));
+    Boolean(filters.merchantIds?.length || searchTerm || filters.currency));
   if (splitAware) {
-    let query = client.rpc('read_ledger_transaction_page', {
+    const args: Database['public']['Functions']['read_ledger_transaction_page']['Args'] = {
       p_limit: pageSize,
       p_offset: after ? 0 : page * pageSize,
       p_before_date: after?.date,
@@ -170,7 +174,11 @@ export async function fetchTransactionsPage(
       p_needs_review: filters.needsReview,
       p_visibility: filters.hiddenOnly ? 'hidden' : filters.includeHidden ? 'all' : 'visible',
       p_direction: filters.direction,
-    }).select(['*', ...referenceColumns].join(',')).order('date', { ascending: false }).order('id', { ascending: false });
+    };
+    let query = (filters.currency
+      ? client.rpc('read_ledger_transaction_page_v2', { ...args, p_currency: filters.currency })
+      : client.rpc('read_ledger_transaction_page', args))
+      .select(['*', ...referenceColumns].join(',')).order('date', { ascending: false }).order('id', { ascending: false });
     if (signal) query = query.abortSignal(signal);
     const rows = unwrap(await query.overrideTypes<LedgerPageRow[], { merge: false }>());
     return ledgerPage(client, rows, page, pageSize, signal);
@@ -202,6 +210,7 @@ export async function fetchTransactionsPage(
 
   if (filters.startDate) query = query.gte('date', filters.startDate);
   if (filters.endDate) query = query.lte('date', filters.endDate);
+  if (filters.currency) query = query.ilike('currency', filters.currency);
 
   if (filters.accountIds?.length) {
     query = query.in('account_id', filters.accountIds);

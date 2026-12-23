@@ -20,6 +20,7 @@ export type ActivitySearchSettings = Record<ActivitySearchIdField, string[]> & {
   endDate: string | null;
   minCents: number | null;
   maxCents: number | null;
+  currency?: string;
 };
 
 export function validActivitySearchText(value: unknown): value is string {
@@ -43,21 +44,29 @@ function cents(value: unknown): value is number | null {
   return value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
 }
 
+export function isActivityCurrency(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Z]{3}$/.test(value);
+}
+
 /** Only these fields make up a definition. A malformed definition is never applied partially. */
 export function readActivitySearchSettings(value: unknown): ActivitySearchSettings | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 13) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const hasCurrency = Object.hasOwn(value, 'currency');
+  if (Object.keys(value).length !== (hasCurrency ? 14 : 13)) return null;
   const { query, scope, direction, period, attributedToMe, accountIds, categoryIds, merchantIds, tagIds,
-    startDate, endDate, minCents, maxCents } = value as Record<string, unknown>;
+    startDate, endDate, minCents, maxCents, currency } = value as Record<string, unknown>;
   if (!validActivitySearchText(query) || !choice(scope, scopes) || !choice(direction, directions) || !choice(period, periods)
     || typeof attributedToMe !== 'boolean' || (scope === 'hidden' && attributedToMe)
     || !ids(accountIds) || !ids(categoryIds) || !ids(merchantIds) || !ids(tagIds)
-    || !cents(minCents) || !cents(maxCents) || (minCents !== null && maxCents !== null && minCents > maxCents)) return null;
+    || !cents(minCents) || !cents(maxCents) || (minCents !== null && maxCents !== null && minCents > maxCents)
+    || (hasCurrency && currency !== null && !isActivityCurrency(currency))) return null;
   if (startDate !== null || endDate !== null) {
     if (period !== 'all' || typeof startDate !== 'string' || typeof endDate !== 'string'
       || !isValidActivityDate(startDate) || !isValidActivityDate(endDate) || startDate > endDate) return null;
   }
   return {
     query: query.trim(), scope, direction, period, attributedToMe, startDate, endDate, minCents, maxCents,
+    ...(isActivityCurrency(currency) ? { currency } : {}),
     accountIds: [...new Set(accountIds)].sort(), categoryIds: [...new Set(categoryIds)].sort(),
     merchantIds: [...new Set(merchantIds)].sort(), tagIds: [...new Set(tagIds)].sort(),
   };

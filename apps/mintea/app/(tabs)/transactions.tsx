@@ -81,7 +81,8 @@ import { ManualRecordingCheck } from '../../components/ManualRecordingCheck';
 import { LedgerAmountFilter, LedgerDateFilter, LEDGER_PERIODS, type LedgerPeriod as Period } from '../../components/LedgerFilters';
 import {
   activityLayout, clearHandledActivityUndo, displayedAmountParts, formatLedgerBound, formatTransactionAmount, ledgerColumnWidths, ledgerDaySections,
-  ledgerFilterAfterLayoutChange, ledgerOfflineMessage, ledgerResultSummary, parseLedgerAmountRange, type ActivityUndo,
+  ledgerFilterAfterLayoutChange, ledgerOfflineMessage, ledgerResultSummary, parseLedgerAmountRange,
+  type ActivityUndo, type LedgerAmountRange,
 } from '../../components/transactionPresentation';
 import { TransactionRow } from '../../components/TransactionRow';
 import { CategoryPicker } from '../../components/CategoryPicker';
@@ -129,7 +130,7 @@ type FilterState = {
   direction: Direction;
   period: Period;
   customRange: DateRange | null;
-  amount: { min: string; max: string };
+  amount: LedgerAmountRange;
 };
 type Selection = { key: string; pages: TransactionPage[]; ids: Set<string> };
 type Notice = { message: string; error?: boolean; refresh?: boolean };
@@ -211,6 +212,7 @@ function searchSettings(state: FilterState, query: string) {
     categoryIds: state.categories, tagIds: state.tags, attributedToMe: state.attributedToMe, direction: state.direction,
     period: state.period, startDate: state.customRange?.start ?? null, endDate: state.customRange?.end ?? null,
     minCents: amount.minimum, maxCents: amount.maximum,
+    ...(state.amount.currency ? { currency: state.amount.currency } : {}),
   });
 }
 
@@ -222,6 +224,7 @@ function savedFilterState(settings: ActivitySearchSettings): FilterState {
     amount: {
       min: settings.minCents === null ? '' : formatLedgerBound(settings.minCents, Platform.OS === 'web'),
       max: settings.maxCents === null ? '' : formatLedgerBound(settings.maxCents, Platform.OS === 'web'),
+      ...(settings.currency ? { currency: settings.currency } : {}),
     },
   };
 }
@@ -229,7 +232,7 @@ function savedFilterState(settings: ActivitySearchSettings): FilterState {
 function exactAmountFromSearch(value: string) {
   const parts = displayedAmountParts(value);
   if (!parts) return null;
-  const { sign, amount, marked } = parts;
+  const { sign, amount, marked, currency } = parts;
   // Activity formats grouped amounts with a decimal point on every device.
   // Without that point, a single comma may belong to the local decimal keyboard.
   const normalized = /^[1-9]\d{0,2}(?:,\d{3})+\.\d{1,2}$/.test(amount)
@@ -237,7 +240,7 @@ function exactAmountFromSearch(value: string) {
   const cents = normalized === null ? null : parseManualAccountAmount(normalized);
   if (cents === null || (cents === 0 && sign)) return null;
   const direction: Direction | undefined = sign === '+' ? 'income' : sign ? 'expense' : undefined;
-  return { cents, direction, marked };
+  return { cents, direction, marked, currency };
 }
 
 function useActivityReceiptEntry(client: MinteaClient, scope: ActivityScope | null, entry: ConfirmedEntry | null,
@@ -524,7 +527,11 @@ function Transactions() {
   function applyExactAmount() {
     if (!exactAmount || latestSearchInput.current !== searchInput || !activityAccessIsCurrent()) return;
     const amount = formatLedgerBound(exactAmount.cents, false);
-    setState((current) => ({ ...current, amount: { min: amount, max: amount }, direction: exactAmount.direction ?? current.direction }));
+    setState((current) => ({
+      ...current,
+      amount: { min: amount, max: amount, currency: exactAmount.marked ? exactAmount.currency : current.amount.currency },
+      direction: exactAmount.direction ?? current.direction,
+    }));
     changeSearch('', true);
     if (Platform.OS === 'web') searchField.current?.focus();
     else searchField.current?.blur();
@@ -591,6 +598,7 @@ function Transactions() {
     ...(dateRange ? { startDate: dateRange.start, endDate: dateRange.end } : {}),
     ...(minCents !== null ? { minCents } : {}),
     ...(maxCents !== null ? { maxCents } : {}),
+    ...(state.amount.currency ? { currency: state.amount.currency } : {}),
     ...(savedAssociation ? { savedActivitySearch: {
       id: savedAssociation.id, revision: savedAssociation.revision, householdId: savedAssociation.householdId,
     } } : {}),
@@ -935,6 +943,7 @@ function Transactions() {
       { name: 'categories', values: settings.categoryIds, singular: 'category' },
       { name: 'tags', values: settings.tagIds, singular: 'tag' },
     ] as const;
+    const denomination = settings.currency ? `${settings.currency} ` : '';
     const parts = [settings.scope === 'activity' ? null : SCOPES.find(({ value }) => value === settings.scope)?.label,
       settings.query ? `“${settings.query}”` : null,
       ...groups.flatMap(({ name, values, singular }) => values.length === 0 ? [] : [values.length === 1
@@ -942,10 +951,10 @@ function Transactions() {
       settings.startDate && settings.endDate ? `${settings.startDate} – ${settings.endDate}`
         : settings.period !== 'all' ? LEDGER_PERIODS.find(({ value }) => value === settings.period)?.label : null,
       settings.direction === 'all' ? null : DIRECTIONS.find(({ value }) => value === settings.direction)?.label,
-      settings.minCents !== null && settings.minCents === settings.maxCents ? `Exactly ${formatLedgerBound(settings.minCents)}`
-        : settings.minCents !== null && settings.maxCents !== null ? `${formatLedgerBound(settings.minCents)}–${formatLedgerBound(settings.maxCents)}`
-        : settings.minCents !== null ? `At least ${formatLedgerBound(settings.minCents)}`
-          : settings.maxCents !== null ? `At most ${formatLedgerBound(settings.maxCents)}` : null,
+      settings.minCents !== null && settings.minCents === settings.maxCents ? `Exactly ${denomination}${formatLedgerBound(settings.minCents)}`
+        : settings.minCents !== null && settings.maxCents !== null ? `${denomination}${formatLedgerBound(settings.minCents)}–${formatLedgerBound(settings.maxCents)}`
+        : settings.minCents !== null ? `At least ${denomination}${formatLedgerBound(settings.minCents)}`
+          : settings.maxCents !== null ? `At most ${denomination}${formatLedgerBound(settings.maxCents)}` : settings.currency ?? null,
       settings.attributedToMe ? 'Attributed to me' : null,
     ].filter(Boolean);
     return parts.length ? parts.join(' · ') : 'All activity';
@@ -1003,11 +1012,13 @@ function Transactions() {
   const periodLabel = state.customRange ? `${state.customRange.start} – ${state.customRange.end}`
     : LEDGER_PERIODS.find(({ value }) => value === state.period)!.label;
   const directionLabel = DIRECTIONS.find(({ value }) => value === state.direction)!.label;
-  const amountActive = Boolean(state.amount.min || state.amount.max);
-  const amountLabel = minCents !== null && minCents === maxCents ? `Exactly ${formatLedgerBound(minCents)}`
-    : minCents !== null && maxCents !== null ? `${formatLedgerBound(minCents)}–${formatLedgerBound(maxCents)}`
-    : minCents !== null ? `${formatLedgerBound(minCents)}+`
-      : maxCents !== null ? `≤ ${formatLedgerBound(maxCents)}` : 'Amount';
+  const amountActive = Boolean(state.amount.min || state.amount.max || state.amount.currency);
+  const denomination = state.amount.currency ? `${state.amount.currency} ` : '';
+  const amountLabel = minCents !== null && minCents === maxCents ? `Exactly ${denomination}${formatLedgerBound(minCents)}`
+    : minCents !== null && maxCents !== null ? `${denomination}${formatLedgerBound(minCents)}–${formatLedgerBound(maxCents)}`
+    : minCents !== null ? `${denomination}${formatLedgerBound(minCents)}+`
+      : maxCents !== null ? `≤ ${denomination}${formatLedgerBound(maxCents)}` : state.amount.currency ?? 'Amount and currency';
+  const exactCurrency = exactAmount?.marked ? exactAmount.currency : state.amount.currency;
   const referenceErrors = [categoryTree, merchants, tags].filter((query) => query.isError);
   const selectAllLimit = Math.min(transactions.length, MAX_SELECTION);
   const multiFilters = MULTI_FILTERS.map((name) => {
@@ -1029,7 +1040,8 @@ function Transactions() {
       name: 'direction' as const, label: directionLabel, title: 'type', clear: () => setState((current) => ({ ...current, direction: 'all' })),
     }] : []),
     ...(amountActive ? [{
-      name: 'amount' as const, label: amountLabel, title: 'amount', clear: () => setState((current) => ({ ...current, amount: { min: '', max: '' } })),
+      name: 'amount' as const, label: amountLabel, title: state.amount.currency ? 'amount and currency' : 'amount',
+      clear: () => setState((current) => ({ ...current, amount: { min: '', max: '' } })),
     }] : []),
     ...(state.attributedToMe ? [{
       name: 'attributed-to-me' as const, label: 'Attributed to me', title: 'attribution', clear: () => changeAttribution(false),
@@ -1412,7 +1424,7 @@ function Transactions() {
 
         {exactAmount && workspace && (!access?.managed || access.status === 'ready') && !invalidLink && !linkPending && !selectionMode ? (
           <View className="mx-4 mb-1 self-start">
-            <BulkButton label={['Find exact amount', exactAmount.marked ? 'Across currencies' : null,
+            <BulkButton label={['Find exact amount', exactCurrency ?? (exactAmount.marked ? 'Across currencies' : null),
               exactAmount.direction === 'income' ? 'Money in' : exactAmount.direction === 'expense' ? 'Money out' : null]
               .filter(Boolean).join(' · ')}
               disabled={false} onPress={applyExactAmount} />

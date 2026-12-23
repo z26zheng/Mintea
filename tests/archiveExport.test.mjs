@@ -11,7 +11,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   if (context.parentURL === loaderUrl && specifier === '@mintea/core') {
     const stub = `
       export const fetchActivitySavedSearches = async (client, household, signal, includeQuery) => {
-        const { data, error } = await client.rpc('list_activity_saved_searches', { p_household_id: household, p_include_query: includeQuery })
+        const { data, error } = await client.rpc('list_activity_saved_searches_v2', { p_household_id: household, p_include_query: includeQuery })
           .abortSignal(signal);
         if (error || !data) throw new Error('Could not verify the saved searches.');
         return data.map((row) => ({ id: row.id, name: row.name, revision: row.revision, settings: row.settings, queryText: row.query_text }));
@@ -284,7 +284,7 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
       then(resolve) {
         signal?.throwIfAborted?.();
         requests.push({ name, args, fields });
-        if (name === 'list_activity_saved_searches') return Promise.resolve({ data: activitySearches(), error: null }).then(resolve);
+        if (name === 'list_activity_saved_searches_v2') return Promise.resolve({ data: activitySearches(), error: null }).then(resolve);
         let rows = tables[name]?.() ?? [];
         if (args?.p_before_id) rows = rows.slice(rows.findIndex((entry) => entry.id === args.p_before_id) + 1);
         if (args?.p_after_id) rows = rows.filter(({ id }) => id > args.p_after_id);
@@ -670,11 +670,12 @@ test('archive v2 exports authored search text and withholds incomplete definitio
     scope: 'review', direction: 'expense', period: '1M', attributedToMe: false,
     startDate: null, endDate: null, minCents: 501, maxCents: null };
   const source = [
-    { id: 'search-a', name: 'Work expenses', settings: { ...base, extra: 'SECRET-field' },
+    { id: 'search-a', name: 'Work expenses', settings: { ...base, currency: 'CAD', extra: 'SECRET-field' },
       revision: 'SECRET-version', query_text: 'Personal text', owner_user_id: 'SECRET-owner' },
     { id: 'search-b', name: 'Unavailable tag', settings: { ...base, tagIds: ['SECRET-stale-id'] },
       revision: 'SECRET-version', query_text: 'Other saved text' },
     { id: 'search-c', name: 'Previously shared', settings: null, revision: 'SECRET-version', query_text: 'Former text' },
+    { id: 'search-d', name: 'Unknown currency', settings: { ...base, currency: 'Invalid' }, revision: 'SECRET-version', query_text: 'Currency text' },
   ];
   let current = source;
   const fixture = createStub({ activitySearches: () => current });
@@ -683,9 +684,10 @@ test('archive v2 exports authored search text and withholds incomplete definitio
   assert.deepEqual(archive.data.activity_saved_searches, [
     { id: 'search-a', name: 'Work expenses', query_text: 'Personal text', filters_redacted: false,
       settings: { accountIds: ['mine'], categoryIds: [], merchantIds: [], tagIds: ['vacation'], scope: 'review', direction: 'expense',
-        period: '1M', attributed_to_me: false, start_date: null, end_date: null, min_cents: '501', max_cents: null } },
+        period: '1M', attributed_to_me: false, start_date: null, end_date: null, min_cents: '501', max_cents: null, currency: 'CAD' } },
     { id: 'search-b', name: 'Unavailable tag', query_text: 'Other saved text', settings: null, filters_redacted: true },
     { id: 'search-c', name: 'Previously shared', query_text: 'Former text', settings: null, filters_redacted: true },
+    { id: 'search-d', name: 'Unknown currency', query_text: 'Currency text', settings: null, filters_redacted: true },
   ]);
   assert.doesNotMatch(JSON.stringify(archive.data.activity_saved_searches), /SECRET|owner_user_id|revision/);
   const verify = () => verifyArchiveBeforeSave(fixture, access, archive.data.account_sharing_history,

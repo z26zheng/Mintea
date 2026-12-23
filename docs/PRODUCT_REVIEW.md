@@ -17,11 +17,29 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | The isolated PostgreSQL 17 run reached 215 migrations, contract `20261222161000`. All 61 local API scenarios passed on a clean installation. A populated upgrade preserved 24 accounts, 336 transactions and seven memberships. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | The isolated PostgreSQL 17 run reached 216 migrations, contract `20261223013000`. All 61 local API scenarios passed on a clean installation. The latest populated upgrade preserved 30 accounts, 343 transactions and seven memberships. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Four offline Android instrumentation tests passed on API 36. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry after invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Amount search and upgrade checks, December 23
+
+We searched for equally priced CAD and USD purchases in the same household.
+The most recent rows used USD. A CAD search returned all five CAD purchases
+in pages of two, including two on the same date. A partner saw the four
+shared purchases. A different household saw none. A refund and a different
+amount stayed out of the result.
+
+Only the owner could open the saved search. The currency and exact cents
+survived an archive export. A client using the old API could neither open
+the restricted filter nor overwrite it with a broader one. After the owner
+explicitly removed the currency, that client could open the revised search.
+
+A clean PostgreSQL 17 installation started with seven accounts and 302
+transactions. A separate upgrade from 215 to 216 kept the legacy ledger
+function and its grants unchanged. These checks used local PostgREST and
+fictional data. [Release procedure](RELEASE.md#rehearsal-and-verification)
 
 ### Shared-device checks, December 23
 

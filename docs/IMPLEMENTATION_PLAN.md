@@ -67,8 +67,14 @@ the same request even if an account has since been hidden. A stale bill
 cannot start ignoring a payment that is already gone.
 [Transfer review](roadmap/P1-smart-transactions.md#remove-a-recorded-transfer)
 
-The release gate requires schema contract `20261222161000` and the matching
-published Edge revision. The populated isolated run reached 215 migrations. Hosted
+Apply an explicit currency to the transaction before choosing a page of
+results. Keep the same restriction on saved searches, subsequent pages and
+archive previews. The previous ledger function retains its original grants.
+An older client must require an update to open a currency-specific search.
+[Amount lookup](roadmap/P1-smart-transactions.md#search-and-review)
+
+The release gate requires schema contract `20261223013000` and the matching
+published Edge revision. The populated isolated run reached 216 migrations. Hosted
 verification, provider connections and signed store review remain pending.
 [Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 

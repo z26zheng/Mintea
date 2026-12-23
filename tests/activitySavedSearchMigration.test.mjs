@@ -135,6 +135,44 @@ test('Activity searches are private, revalidate every page, and preserve complet
     await db.query(`insert into transaction_tags (household_id,transaction_id,tag_id)
       select $1, entry.id, $2 from transactions entry where entry.household_id = $1 and entry.id <> $3`, [home, marked, id(22)]);
 
+    await t.test('currency searches keep the exact server scope and remain safe for older clients', async () => {
+      for (const currency of ['cad', 'CAD%', 3, { code: 'CAD' }]) {
+        await assert.rejects(save(bob, 'Invalid currency', { ...empty, currency }), { code: '22023' });
+      }
+      await assert.rejects(save(bob, 'Malformed filters', '%'), { code: '22023' });
+      const originalCurrency = (await db.query('select currency from transactions where id=$1', [second])).rows[0].currency;
+      await db.query("update transactions set currency='CAD' where id=$1", [second]);
+      try {
+        const settings = { ...empty, currency: 'CAD', minCents: 600, maxCents: 600, direction: 'expense', query: '%_*' };
+        await save(bob, 'Canadian expenses', settings);
+        const search = (await list(bob)).find(({ name }) => name === 'Canadian expenses');
+        assert.equal(search.settings, null);
+        assert.equal(search.query_text, null);
+        const listV2 = async (user, includeQuery = false) => (await one(user,
+          'select list_activity_saved_searches_v2($1,$2) as searches', [home, includeQuery])).searches;
+        assert.deepEqual((await listV2(bob))[0].settings, settings);
+        assert.equal((await listV2(bob, true))[0].query_text, '%_*');
+        assert.deepEqual(await listV2(alice), []);
+        await assert.rejects(open(bob, search), { code: '0A000' });
+        const openV2 = (user, revision) => one(user, 'select open_activity_saved_search_v2($1,$2,$3) as settings', [home, search.id, revision]);
+        assert.deepEqual((await openV2(bob, search.revision)).settings, settings);
+        await assert.rejects(openV2(alice, search.revision), { code: '40001' });
+        const result = (await authenticate(db, bob, () => db.query(
+          'select id,currency from read_saved_activity_transaction_page($1,$2,$3,1)', [home, search.id, search.revision]))).rows;
+        assert.deepEqual(result, [{ id: second, currency: 'CAD' }]);
+
+        await assert.rejects(save(bob, 'Older replacement', empty, { existing: search }), { code: '0A000' });
+        const renamed = await save(bob, 'Renamed Canadian search', null, { existing: search });
+        await assert.rejects(openV2(bob, search.revision), { code: '40001' });
+        assert.deepEqual((await openV2(bob, renamed)).settings, settings);
+        const cleared = await save(bob, 'Every currency', { ...empty, currency: null }, { existing: { ...search, revision: renamed } });
+        assert.deepEqual(await open(bob, { ...search, revision: cleared }), empty);
+        await one(bob, 'select remove_activity_saved_search($1,$2,$3)', [home, search.id, cleared]);
+      } finally {
+        await db.query('update transactions set currency=$2 where id=$1', [second, originalCurrency]);
+      }
+    });
+
     await t.test('private scope, strict writes, stale edits and exact cursor results', async () => {
       for (const invalid of [
         { ...empty, ledgerRows: [{ description: 'not a setting' }] }, { ...empty, minCents: 1.25 },

@@ -167,7 +167,13 @@ integration can start a production build before GitHub Actions finishes.
    receipts and linked bill evidence must block removal. A private ignored
    match must stay private. Try a second submission after hiding the account
    and check that a stale bill cannot ignore a removed payment.
-   Verify contract `20261222161000` and a cleared deployment revision before
+   Apply [currency-aware Activity search](../supabase/migrations/20261223013000_activity_currency_refinement.sql).
+   The new ledger, list and open functions must be executable only by
+   authenticated readers among API roles. Check the original ledger function
+   and grants against their pre-upgrade values. Test two equal amounts across
+   different currencies on separate pages. A legacy client must never
+   silently widen a saved currency filter.
+   Verify contract `20261223013000` and a cleared deployment revision before
    deploying workers.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
@@ -182,7 +188,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261222161000@<full commit SHA>` for the exact build.
+   result must equal `20261223013000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -191,6 +197,13 @@ integration can start a production build before GitHub Actions finishes.
    A failed probe leaves the last production web version in place.
 
 ## Rehearsal and verification
+
+The local PostgreSQL 17 upgrade from 215 to 216 retained all 30 accounts,
+343 transactions and seven memberships. It preserved the earlier ledger
+function and its grants. A fresh installation at `20261223013000` passed all
+61 API scenarios. Additional PostgREST checks covered currency filtering
+before pagination, reader isolation, saved definitions, archive output and
+legacy callers. [Observed results](PRODUCT_REVIEW.md#amount-search-and-upgrade-checks-december-23)
 
 The populated upgrade from migration 214 to 215 kept all 24 accounts,
 336 transactions and seven memberships. A separate clean installation at

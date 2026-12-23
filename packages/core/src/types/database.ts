@@ -1677,6 +1677,8 @@ export type Database = {
         Args: { p_household_id: string; p_id: string; p_revision: string };
         Returns: Json;
       };
+      list_activity_saved_searches_v2: Database['public']['Functions']['list_activity_saved_searches'];
+      open_activity_saved_search_v2: Database['public']['Functions']['open_activity_saved_search'];
       save_activity_saved_search: {
         Args: { p_household_id: string; p_name: string; p_settings: Json; p_id?: string; p_revision?: string };
         Returns: string;
@@ -2430,6 +2432,10 @@ export type Database = {
           p_visibility?: 'visible' | 'hidden' | 'all';
           p_direction?: 'income' | 'expense';
         };
+        Returns: TransactionRow[];
+      };
+      read_ledger_transaction_page_v2: {
+        Args: Database['public']['Functions']['read_ledger_transaction_page']['Args'] & { p_currency: string | null };
         Returns: TransactionRow[];
       };
       transaction_category_suggestion: {
