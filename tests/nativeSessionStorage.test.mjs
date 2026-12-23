@@ -362,6 +362,7 @@ test('conditional removal rejects a real commit failure and finishes after a com
   };
   const sameSession = (raw) => raw === oldValue;
   await assert.rejects(storage.removeIfCurrent(key, sameSession, [verifier]), /keystore locked/);
+  assert.equal(await storage.getItem(key), null);
   assert.equal(await open().getItem(key), oldValue);
   assert.equal(await open().getItem(verifier), 'verifier');
 

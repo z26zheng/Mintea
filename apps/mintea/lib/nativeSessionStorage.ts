@@ -274,7 +274,16 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
         const previous = parseManifest(previousPointer);
         const raw = await readDurable(key, previous);
         const canCommit = () => removalFences.get(key) === fence && matches(raw);
-        if (!await commitRemoval(key, previousPointer, canCommit, () => removalFences.set(key, Symbol()))) return false;
+        const stopReads = () => removalFences.set(key, Symbol());
+        try {
+          if (!await commitRemoval(key, previousPointer, canCommit, stopReads)) return false;
+        } catch (error) {
+          // If the user still wants to leave and both durable writes fail,
+          // keep the credential out of SDK reads until the user retries.
+          // A canceled switch leaves the original session readable.
+          if (canCommit()) stopReads();
+          throw error;
+        }
 
         // The session is gone. Cleanup failures must not report that the
         // original session can still be used, and cancellation is now moot.
