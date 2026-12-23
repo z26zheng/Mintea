@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
-import { guardSessionWrites } from '../apps/mintea/lib/authSession.ts';
+import { forgetLocalSession, guardSessionWrites } from '../apps/mintea/lib/authSession.ts';
 import { MAX_SECURE_CHUNK_BYTES, splitIntoChunks, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
 
 const storageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
@@ -551,6 +551,135 @@ test('a lost final removal acknowledgment still reports the committed removal', 
     assert.equal(await open().getItem(key), null);
     assert.equal(await open().getItem(verifier), null);
   }
+});
+
+function session(reader, id, generation = 1) {
+  const claims = Buffer.from(JSON.stringify({ sub: reader, session_id: id, iat: generation })).toString('base64url');
+  return { user: { id: reader }, access_token: `fixture.${claims}.fixture` };
+}
+
+async function interruptRemoval({ secure, storage }, expected, related = [], lands = true) {
+  const entered = deferred();
+  const locked = deferred();
+  let unreadable = false;
+  const interrupt = async (action, name) => {
+    if (action !== 'set' || name !== key) return;
+    entered.resolve();
+    await locked.promise;
+    unreadable = true;
+    throw new Error('lost final removal acknowledgment');
+  };
+  secure.before = async (action, name) => {
+    if (unreadable && action === 'get' && name === key) throw new Error('keystore locked');
+    if (!lands) await interrupt(action, name);
+  };
+  if (lands) secure.after = interrupt;
+  const failed = assert.rejects(forgetLocalSession(storage, key, expected, related), /keystore locked/);
+  await entered.promise;
+  locked.resolve();
+  await failed;
+  return () => {
+    secure.before = async () => {};
+    secure.after = async () => {};
+  };
+}
+
+test('a retry can finish the original removal after the keystore wrote the marker and became unreadable', async () => {
+  const env = fixture();
+  const { secure, legacy, storage, open } = env;
+  const previous = session('reader', 'original');
+  const refreshed = session('reader', 'original', 2);
+  const verifier = `${key}-code-verifier`;
+  const related = ['native-auth-return'];
+  await storage.setItem(key, JSON.stringify(refreshed));
+  await storage.setItem(verifier, 'first verifier');
+  await storage.setItem(related[0], 'first return');
+  legacy.data.set(key, 'retired plaintext');
+  const unlock = await interruptRemoval(env, previous, related);
+  await assert.rejects(forgetLocalSession(storage, key, previous, related), /keystore locked/);
+  assert.equal(await storage.getItem(key), null);
+  unlock();
+
+  assert.equal(await forgetLocalSession(storage, key, session('reader', 'wrong'), related), null);
+  assert.equal(await forgetLocalSession(storage, key, previous, related, () => false), null);
+  assert.equal(await forgetLocalSession(storage, key, previous, ['different cleanup']), null);
+  assert.equal(await storage.getItem(verifier), 'first verifier');
+  assert.deepEqual(await forgetLocalSession(storage, key, previous, related), { accessToken: refreshed.access_token });
+  assert.equal(await open().getItem(key), null);
+  assert.equal(await open().getItem(verifier), null);
+  assert.equal(await open().getItem(related[0]), null);
+  assert.ok(!secure.data.has(bankPrefix('a')));
+  assert.equal(legacy.data.has(key), false);
+});
+
+test('a retry still checks and removes a session when the unconfirmed write never landed', async () => {
+  const env = fixture();
+  const { secure, storage, open } = env;
+  const previous = session('reader', 'original');
+  await storage.setItem(key, JSON.stringify(previous));
+  const pointer = secure.data.get(key);
+  const unlock = await interruptRemoval(env, previous, [], false);
+  unlock();
+
+  assert.equal(secure.data.get(key), pointer);
+  assert.equal(await open().getItem(key), JSON.stringify(previous));
+  assert.equal(await forgetLocalSession(storage, key, session('reader', 'wrong')), null);
+  assert.deepEqual(await forgetLocalSession(storage, key, previous), { accessToken: previous.access_token });
+  assert.equal(await open().getItem(key), null);
+});
+
+test('a retry cannot claim a replacement login or its later removal marker', async () => {
+  for (const nextReader of ['reader', 'another-reader']) {
+    for (const removeReplacement of [false, true]) {
+      const env = fixture();
+      const { storage, open } = env;
+      const previous = session('reader', 'original');
+      const next = session(nextReader, 'new-login');
+      await storage.setItem(key, JSON.stringify(previous));
+      const unlock = await interruptRemoval(env, previous);
+      unlock();
+      const replacement = open();
+      await replacement.setItem(key, JSON.stringify(next));
+      if (removeReplacement) {
+        assert.deepEqual(await forgetLocalSession(replacement, key, next), { accessToken: next.access_token });
+      }
+      const verifier = `${key}-code-verifier`;
+      await replacement.setItem(verifier, 'new verifier');
+      assert.equal(await forgetLocalSession(storage, key, previous), null);
+      assert.equal(await open().getItem(key), removeReplacement ? null : JSON.stringify(next));
+      assert.equal(await open().getItem(verifier), 'new verifier');
+    }
+  }
+});
+
+test('retry cleanup finishes under the session lock before a queued login publishes its verifier', async () => {
+  const env = fixture();
+  const { secure, storage } = env;
+  const previous = session('reader', 'original');
+  const next = session('reader', 'new-login');
+  const verifier = `${key}-code-verifier`;
+  await storage.setItem(key, JSON.stringify(previous));
+  await storage.setItem(verifier, 'first verifier');
+  const unlock = await interruptRemoval(env, previous);
+  unlock();
+
+  const entered = deferred();
+  const resume = deferred();
+  secure.before = async (action, name) => {
+    if (action !== 'set' || name !== verifier) return;
+    entered.resolve();
+    await resume.promise;
+  };
+  const retry = forgetLocalSession(storage, key, previous);
+  await entered.promise;
+  const replacement = storage.updateIfCurrent(key, (raw) => raw === null, [
+    [key, JSON.stringify(next)], [verifier, 'new verifier'],
+  ]);
+  resume.resolve();
+  assert.deepEqual(await retry, { accessToken: previous.access_token });
+  assert.equal(await replacement, true);
+  assert.equal(await storage.getItem(key), JSON.stringify(next));
+  assert.equal(await storage.getItem(verifier), 'new verifier');
 });
 
 test('a failed native tombstone does not retire a live plaintext session to make fallback possible', async () => {
