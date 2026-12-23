@@ -763,8 +763,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/TrendControls': {}, '../../components/ui': ui,
     '../../components/AppNavigation': { ProfileShortcut: ({ placement, current, compact }) =>
       createElement('a', { 'data-placement': placement, 'data-source': current }, compact ? 'Profile icon' : 'Profile') },
-    '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: ({ placement }) =>
-      createElement('button', { 'data-placement': placement }, 'Search') },
+    '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: ({ placement, short }) =>
+      createElement('button', { 'data-placement': placement }, short ? 'Search icon' : 'Search') },
     '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
     '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewLayout.DEFAULT_OVERVIEW }) },
     '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: true, hidden: hideDetails,
@@ -921,13 +921,16 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.ok(!actions.has('Add your first transaction'));
   width = 320;
   const small = render();
-  assert.match(small, /Search<\/button>.*AddThis week.*Hide overview details.*Edit overview.*Refresh overview/);
+  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*AddThis week.*Hide overview details.*Edit overview.*Refresh overview/);
   assert.equal(small.match(/class="min-h-\[44px\] min-w-\[44px\] max-h-\[44px\] max-w-\[44px\]"/g)?.length, 3);
   actions.get('Hide overview details')();
   const privateOverview = render();
-  assert.match(privateOverview, /Search<\/button>.*Profile icon.*Show overview details.*Edit overview.*Refresh overview/);
+  assert.match(privateOverview, /Search icon<\/button>.*Profile<\/a>.*Show overview details.*Edit overview.*Refresh overview/);
   assert.doesNotMatch(privateOverview, /AddThis week|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
   assert.equal(focused.at(-1), 'Show overview details');
+  fontScale = 1.8;
+  assert.match(render(), /Search icon<\/button>.*Profile icon.*Show overview details/);
+  fontScale = 1;
   actions.get('Show overview details')();
   render();
   assert.equal(focused.at(-1), 'Hide overview details');

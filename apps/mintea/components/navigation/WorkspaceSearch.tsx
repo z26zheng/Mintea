@@ -281,7 +281,7 @@ export function WorkspaceSearchButton({ placement, short = false }: { placement:
       onPress={() => { search.open(launcher); }}
       className={`${target} border border-ink-200 dark:border-ink-700 hover:bg-ink-100 dark:hover:bg-ink-700 ${focus} ${layout} ${surface} ${spacing}`}>
       <Ionicons name="search-outline" size={overview ? 18 : 20} color={colors.accent} accessible={false} aria-hidden />
-      {compact ? <Text className="text-[11px] font-medium text-ink-800 dark:text-ink-100">Search</Text> : (
+      {overview && short ? null : compact ? <Text className="text-[11px] font-medium text-ink-800 dark:text-ink-100">Search</Text> : (
         <Text className={`min-w-0 font-semibold text-ink-800 dark:text-ink-100 ${overview || shortSidebar ? 'shrink text-sm' : card ? 'flex-1 text-base' : 'flex-1 text-sm'}`}>
           {label}
         </Text>

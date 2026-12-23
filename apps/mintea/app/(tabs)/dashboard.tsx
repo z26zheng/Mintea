@@ -71,10 +71,13 @@ function BusyPanel() {
 export default function Dashboard() {
   const { client, queryViewer } = useAuth();
   const { isCompact, width, fontScale } = useBreakpoint();
+  // The search glyph is familiar. Keep Profile named on small phones so
+  // someone looking for Switch account or Sign out can find the entry point.
+  const shortcutWidth = width / Math.max(1, fontScale);
   const shortcuts = isCompact ? (
     <View className="max-w-full flex-row items-center gap-2">
-      <WorkspaceSearchButton placement="overview" />
-      <ProfileShortcut placement="overview" current="dashboard" compact={width / Math.max(1, fontScale) < 375} />
+      <WorkspaceSearchButton placement="overview" short={shortcutWidth < 375} />
+      <ProfileShortcut placement="overview" current="dashboard" compact={shortcutWidth < 310} />
     </View>
   ) : null;
   const addAction = useRef<View>(null);

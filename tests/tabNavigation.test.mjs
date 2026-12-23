@@ -517,7 +517,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
   assert.doesNotMatch(render(), /Skip to content/);
 });
 
-function workspaceSearch(platform, placement = 'sidebar') {
+function workspaceSearch(platform, placement = 'sidebar', short = false) {
   const dismissal = dismissalHarness(platform);
   let sessionScope = {};
   let blocked = false;
@@ -597,7 +597,7 @@ function workspaceSearch(platform, placement = 'sidebar') {
     panel = undefined;
     effects = [];
     return renderToStaticMarkup(createElement(WorkspaceSearchProvider, null,
-      createElement(WorkspaceSearchButton, { placement }), createElement(ActivitySearchRecipient)));
+      createElement(WorkspaceSearchButton, { placement, short }), createElement(ActivitySearchRecipient)));
   };
   const setBlocked = (value, nextRevision = revision) => {
     blocked = value;
@@ -645,6 +645,18 @@ test('More advertises transaction search by name for touch and voice control', (
     assert.match(search.setBlocked(false), /Find pages or transactions/);
     assert.equal(search.launcher().accessibilityLabel, 'Find pages or transactions in Mintea');
     assert.match(search.launcher().accessibilityHint, /merchant, description or amount/);
+  }
+});
+
+test('a small phone keeps Search accessible when it gives the visible label to Profile', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const search = workspaceSearch(platform, 'overview', true);
+    assert.doesNotMatch(search.setBlocked(false), /Search$/);
+    assert.equal(search.launcher().accessibilityLabel, 'Search Mintea');
+    assert.match(search.launcher().className, /min-h-\[44px\] min-w-\[44px\]/);
+    search.open();
+    search.render();
+    assert.equal(search.panel().visible, true);
   }
 });
 
