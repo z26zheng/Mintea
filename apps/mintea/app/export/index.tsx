@@ -3,9 +3,9 @@ import { Keyboard, Platform, Pressable, Text, View } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigation, useRouter } from 'expo-router';
 import {
-  accountExportColumns, exportCurrencyCounts, exportTransactionRevisions, fetchAccountsForExport, fetchActiveAccountsForExport,
+  accountExportColumns, exportCurrencyCounts, exportTransactionReferences, exportTransactionRevisions, fetchAccountsForExport, fetchActiveAccountsForExport,
   fetchTransactionsForExport, isValidIsoDate, profileQuery, resolveRange, safeFileName, summarizeExportedTransactions,
-  toCsv, toIsoDateInTimeZone, transactionExportColumns, verifyExportTransactionRevisions,
+  toCsv, toIsoDateInTimeZone, transactionExportColumns, verifyExportTransactionReferences, verifyExportTransactionRevisions,
   type AccountRow, type DateRange, type ExportTransactionRevision,
 } from '@mintea/core';
 
@@ -49,7 +49,7 @@ type PreparedExport = {
   accounts: ExportAccountAccess[];
   accountFilter: string | undefined;
   reader: { id: string | null; sessionScope: object };
-  transactions?: ExportTransactionRevision[];
+  transactions?: { revisions: ExportTransactionRevision[]; references: ReturnType<typeof exportTransactionReferences> };
   scope: string;
   range: DateRange | undefined;
   currencies: [string, number][];
@@ -150,7 +150,7 @@ function Export() {
       return {
         filename, scope, range, count: rows.length, currencies, hidden, activity,
         accounts: [...includedAccounts.values()], accountFilter, reader: preparingReader,
-        transactions: exportTransactionRevisions(rows),
+        transactions: { revisions: exportTransactionRevisions(rows), references: exportTransactionReferences(rows) },
         csv: toCsv(rows, transactionExportColumns()),
       };
     },
@@ -185,7 +185,13 @@ function Export() {
             (details && toCsv(details, accountExportColumns()) !== prepared.csv)) {
           throw new Error('Account details or access changed. Prepare the CSV again.');
         }
-        if (prepared.transactions) await verifyExportTransactionRevisions(client, prepared.transactions, signal);
+        if (prepared.transactions) {
+          const { revisions, references } = prepared.transactions;
+          await Promise.all([
+            verifyExportTransactionRevisions(client, revisions, signal),
+            verifyExportTransactionReferences(client, references, signal),
+          ]);
+        }
       });
     },
     onSettled: (_result, _error, { signal }) => finishRead(signal),

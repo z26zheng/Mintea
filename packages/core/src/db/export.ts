@@ -1,7 +1,7 @@
 import type { MinteaClient } from './client';
 import { unwrap } from './client';
 import { attachInstitutions, fetchPlaidItems } from './accounts';
-import { completeEmbeddedTransactionTags } from './tags';
+import { completeEmbeddedTransactionTags, fetchTagsForTransactions } from './tags';
 import { hydrateTransactions, type TransactionView } from './transactions';
 import { ensurePageReadActive, readExportPages } from '../domain/exportPages';
 import type { AccountWithInstitution } from '../domain/accounts';
@@ -14,6 +14,20 @@ type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[
 export type ExportTransactionRevision = Pick<TransactionRow, 'id' | 'household_id' | 'account_id' | 'updated_at' | 'is_hidden'>;
 const revisionBatchSize = 100;
 const revisionConcurrency = 4;
+
+async function verifyBatches<Row>(
+  rows: readonly Row[], verify: (batch: readonly Row[]) => Promise<void>, signal?: RequestSignal,
+) {
+  for (let offset = 0; offset < rows.length; offset += revisionBatchSize * revisionConcurrency) {
+    ensurePageReadActive(signal);
+    await Promise.all(Array.from({ length: revisionConcurrency }, (_, index) => {
+      const start = offset + index * revisionBatchSize;
+      const batch = rows.slice(start, start + revisionBatchSize);
+      return batch.length ? verify(batch) : undefined;
+    }));
+  }
+  ensurePageReadActive(signal);
+}
 
 /** Keep only the metadata needed to verify a prepared ledger, outside the file. */
 export function exportTransactionRevisions(rows: readonly ExportTransactionRevision[]): ExportTransactionRevision[] {
@@ -50,17 +64,64 @@ export async function verifyExportTransactionRevisions(
   }
 
   try {
-    for (let offset = 0; offset < reviewed.length; offset += revisionBatchSize * revisionConcurrency) {
-      ensurePageReadActive(signal);
-      await Promise.all(Array.from({ length: revisionConcurrency }, (_, index) => {
-        const start = offset + index * revisionBatchSize;
-        return verifyBatch(reviewed.slice(start, start + revisionBatchSize));
-      }));
-    }
-    ensurePageReadActive(signal);
+    await verifyBatches(reviewed, verifyBatch, signal);
   } catch {
     ensurePageReadActive(signal);
     throw new Error(changed);
+  }
+}
+
+const referencesChanged = 'Transaction names or tags changed or could not be verified. Prepare the export again.';
+
+/** Reference names and tag assignments may change without updating the transaction. */
+export function exportTransactionReferences(rows: readonly TransactionView[]) {
+  const categories = new Map<string, string>();
+  const merchants = new Map<string, string>();
+  const tags = new Map<string, string>();
+  const assignments = new Map<string, string[]>();
+  for (const row of rows) {
+    if ((row.category_id && row.category?.id !== row.category_id) || (row.merchant_id && row.merchant?.id !== row.merchant_id)) {
+      throw new Error(referencesChanged);
+    }
+    if (row.category) categories.set(row.category.id, row.category.name);
+    if (row.merchant) merchants.set(row.merchant.id, row.merchant.name);
+    for (const tag of row.tags) tags.set(tag.id, tag.name);
+    assignments.set(row.id, row.tags.map(({ id }) => id).sort());
+  }
+  return { categories, merchants, tags, assignments };
+}
+
+export async function verifyExportTransactionReferences(
+  client: MinteaClient, reviewed: ReturnType<typeof exportTransactionReferences>, signal?: RequestSignal,
+) {
+  const options = { signal };
+  const verifyNames = (table: 'categories' | 'merchants' | 'tags', names: ReadonlyMap<string, string>) =>
+    verifyBatches([...names.keys()], async (ids) => {
+      const current = await readExportPages(async (cursor, size) => {
+        let query = client.from(table).select('id,name').in('id', ids).order('id').limit(size);
+        if (cursor) query = query.gt('id', cursor);
+        if (signal) query = query.abortSignal(signal);
+        return unwrap(await query);
+      }, undefined, options);
+      const currentNames = new Map(current.map(({ id, name }) => [id, name]));
+      if (ids.some((id) => currentNames.get(id) !== names.get(id))) throw new Error(referencesChanged);
+    }, signal);
+  try {
+    await Promise.all([
+      verifyNames('categories', reviewed.categories),
+      verifyNames('merchants', reviewed.merchants),
+      verifyNames('tags', reviewed.tags),
+      verifyBatches([...reviewed.assignments], async (batch) => {
+        const current = await fetchTagsForTransactions(client, batch.map(([id]) => id), signal);
+        for (const [id, expected] of batch) {
+          const tags = (current.get(id) ?? []).sort();
+          if (tags.length !== expected.length || tags.some((tag, index) => tag !== expected[index])) throw new Error(referencesChanged);
+        }
+      }, signal),
+    ]);
+  } catch {
+    ensurePageReadActive(signal);
+    throw new Error(referencesChanged);
   }
 }
 

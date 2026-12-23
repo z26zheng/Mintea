@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 
@@ -8,7 +9,54 @@ import { parseCsv } from '../packages/core/src/domain/csvImport.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
 import * as disambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 
-function exportScreen({ accounts = [], rows = [], verify = async () => {} } = {}) {
+const core = new URL('../packages/core/src/', import.meta.url);
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  const extensionless = context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts');
+  return nextResolve(extensionless ? `${specifier}.ts` : specifier, context);
+} });
+const { exportTransactionReferences, verifyExportTransactionReferences } = await import(new URL('db/export.ts', core));
+hooks.deregister();
+
+function referenceReader(tables) {
+  const requests = [];
+  return {
+    requests,
+    from(table) {
+      let filter = () => true;
+      let after = () => true;
+      let columns;
+      const order = [];
+      const query = {
+        select(value) { columns = value; return query; },
+        in(column, ids) {
+          assert.ok(ids.length <= 100);
+          requests.push({ table, ids });
+          filter = (row) => ids.includes(row[column]);
+          return query;
+        },
+        gt(column, value) { after = (row) => row[column] > value; return query; },
+        or(expression) {
+          const [, before, lastTag] = /^transaction_id\.gt\.([^,]+),and\(transaction_id\.eq\.[^,]+,tag_id\.gt\.([^)]+)\)$/.exec(expression);
+          after = ({ transaction_id, tag_id }) => transaction_id > before || (transaction_id === before && tag_id > lastTag);
+          return query;
+        },
+        order(column) { order.push(column); return query; },
+        limit() { return query; },
+        abortSignal() { return query; },
+        then(resolve) {
+          assert.equal(columns, table === 'transaction_tags' ? 'transaction_id,tag_id' : 'id,name');
+          const key = (row) => order.map((column) => row[column]).join('/');
+          const data = (tables[table] ?? []).filter((row) => filter(row) && after(row)).sort((a, b) => key(a).localeCompare(key(b))).slice(0, 2);
+          return Promise.resolve(tables.error === table
+            ? { data: null, error: { message: 'Internal database diagnostic' } } : { data, error: null }).then(resolve);
+        },
+      };
+      return query;
+    },
+  };
+}
+
+function exportScreen({ accounts = [], rows = [], verify = async () => {}, client = referenceReader({}) } = {}) {
   const file = new URL('../apps/mintea/app/export/index.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8') + '\nexport { Export };', {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -45,6 +93,9 @@ function exportScreen({ accounts = [], rows = [], verify = async () => {} } = {}
             results[index] = result;
             options.onSettled?.(result, null, input);
             return result;
+          }, (error) => {
+            options.onSettled?.(undefined, error, input);
+            throw error;
           }));
         } };
       },
@@ -60,12 +111,14 @@ function exportScreen({ accounts = [], rows = [], verify = async () => {} } = {}
       exportTransactionRevisions: (rows) => rows.map(({ id, household_id, account_id, updated_at, is_hidden }) =>
         ({ id, household_id, account_id, updated_at, is_hidden })),
       verifyExportTransactionRevisions: verify,
+      exportTransactionReferences,
+      verifyExportTransactionReferences,
     },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/DateInput': { DateInput: 'DateInput' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen'].map((name) => [name, name])),
-    '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader', sessionScope: state }) },
+    '../../lib/auth': { useAuth: () => ({ client, queryViewer: 'reader', sessionScope: state }) },
     '../../lib/accountDisambiguation': disambiguation,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (rows, viewerId, householdId) =>
       rows && viewerId && householdId ? disambiguation.distinguishAccounts(rows, new Map(), { viewerId, householdId }) : new Map() },
@@ -134,6 +187,51 @@ test('CSV never hands off a prepared copy until current account and ledger revis
   screen.button('Download CSV').onPress();
   await assert.rejects(screen.mutations.at(-1), /Prepare the export again/);
   assert.equal(screen.files.length, 1);
+});
+
+test('CSV refuses stale names and new or removed tag assignments on included split rows', async () => {
+  const account = { id: 'shared', household_id: 'home', owner_user_id: 'other', visibility: 'family', name: 'Checking' };
+  const category = { id: 'category', name: 'Groceries' };
+  const merchant = { id: 'merchant', name: 'Market' };
+  const tag = { id: 'tag', name: 'Vacation' };
+  const tagLink = { transaction_id: 'split-child', tag_id: tag.id };
+  const otherCategories = Array.from({ length: 101 }, (_, index) => ({
+    id: `category-${String(index).padStart(3, '0')}`, name: `Category ${index + 1}`,
+  }));
+  const tables = { categories: [category, ...otherCategories], merchants: [merchant], tags: [tag], transaction_tags: [tagLink] };
+  const client = referenceReader(tables);
+  const row = { id: 'entry', household_id: 'home', account_id: account.id, account, is_hidden: false,
+    description: 'Purchase', date: '2026-12-25', currency: 'USD', amount_cents: -1000, tags: [], updated_at: 'same' };
+  const split = { ...row, id: 'split-child', parent_id: row.id, category_id: category.id, category, merchant_id: merchant.id,
+    merchant, tags: [tag] };
+  const untaggedSplit = { ...row, id: 'split-untagged', parent_id: row.id };
+  const other = otherCategories.map((category) => ({ ...row, id: `row-${category.id}`, category, category_id: category.id }));
+  const screen = exportScreen({ accounts: [account], rows: [row, split, untaggedSplit, ...other], client });
+  const save = () => { screen.button('Download CSV').onPress(); return screen.mutations.at(-1); };
+  screen.button('Preview CSV').onPress();
+  await screen.mutations.at(-1);
+  assert.equal(await save(), true);
+  assert.match(screen.files[0].content, /Market,Groceries.*Vacation/);
+  for (const change of [
+    { categories: [{ ...category, name: 'Renamed category' }, ...otherCategories] },
+    { merchants: [{ ...merchant, name: 'Renamed merchant' }] },
+    { tags: [{ ...tag, name: 'Renamed tag' }] },
+    { tags: [] },
+    { categories: otherCategories },
+    { transaction_tags: [] },
+    { transaction_tags: [tagLink, { transaction_id: untaggedSplit.id, tag_id: tag.id }] },
+    { error: 'tags' },
+  ]) {
+    const original = { ...tables };
+    Object.assign(tables, change);
+    await assert.rejects(save(), /Prepare the export again/);
+    assert.equal(screen.files.length, 1);
+    Object.assign(tables, original, { error: undefined });
+  }
+  assert.ok(client.requests.filter(({ table }) => table === 'transaction_tags').length > 2);
+  assert.ok(client.requests.filter(({ table }) => table === 'categories').length > 2);
+  tables.transaction_tags = [tagLink, { transaction_id: 'outside-scope', tag_id: tag.id }];
+  assert.equal(await save(), true);
 });
 
 test('CSV export identifies a same-name account in the picker, selected scope and preview', async () => {

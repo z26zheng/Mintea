@@ -69,6 +69,8 @@ function exportScreen(platform) {
       },
       exportTransactionRevisions: (entries) => entries.map(({ id }) => ({ id })),
       verifyExportTransactionRevisions: async () => {},
+      exportTransactionReferences: () => ({}),
+      verifyExportTransactionReferences: async () => {},
     },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/DateInput': { DateInput: 'DateInput' },
