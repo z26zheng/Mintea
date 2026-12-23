@@ -47,7 +47,7 @@ export function TrendPanel({
   error: boolean;
   retry: () => void;
   openAccounts: (event: GestureResponderEvent) => void;
-  earlierBalances?: BalanceAction;
+  earlierBalances?: BalanceAction & { showAlongsideToday?: boolean };
   todayBalance?: BalanceAction;
   noBalanceHistory?: boolean;
   openCashFlow?: () => void;
@@ -232,6 +232,8 @@ export function TrendPanel({
   const balanceAction = startingHistory ? todayBalance ?? earlierBalances
     : data && !error && !outOfRange && !noBalanceScope && metric !== 'cashFlow' && balance.observations < 2
       ? earlierBalances : undefined;
+  const balanceActions = !balanceAction ? []
+    : balanceAction === todayBalance && earlierBalances?.showAlongsideToday ? [balanceAction, earlierBalances] : [balanceAction];
 
   return (
     <Card className="overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
@@ -294,14 +296,18 @@ export function TrendPanel({
       {!balancesStale && total !== null && unverifiedNotice ? (
         <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice}</Text>
       ) : null}
-      {balanceAction ? (
-        <Pressable key={balanceAction === todayBalance ? 'today' : 'earlier'} ref={balanceAction.trigger}
-          accessibilityRole="button" onPress={balanceAction.open}
-          className={`mx-4 min-h-11 flex-row items-center gap-2 self-start rounded-lg ${compactBalance
-            ? 'mb-2 bg-mint-50 px-3 py-2 hover:bg-mint-100 dark:bg-mint-950 dark:hover:bg-mint-900' : 'px-1'} ${focus}`}>
-          <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">{balanceAction.label}</Text>
-          <Ionicons aria-hidden name="arrow-forward" color={colors.accent} size={15} accessible={false} />
-        </Pressable>
+      {balanceActions.length ? (
+        <View className={`mx-4 flex-row flex-wrap items-center gap-x-2 ${compactBalance ? 'mb-2' : ''}`}>
+          {balanceActions.map((action) => (
+            <Pressable key={action === todayBalance ? 'today' : 'earlier'} ref={action.trigger}
+              accessibilityRole="button" onPress={action.open}
+              className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-lg ${compactBalance && action === balanceAction
+                ? 'bg-mint-50 px-3 py-2 hover:bg-mint-100 dark:bg-mint-950 dark:hover:bg-mint-900' : 'px-1'} ${focus}`}>
+              <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">{action.label}</Text>
+              <Ionicons aria-hidden name="arrow-forward" color={colors.accent} size={15} accessible={false} />
+            </Pressable>
+          ))}
+        </View>
       ) : null}
       {!balancesStale && total === null && cashFlowAction ? <View className="px-4">{cashFlowAction}</View> : null}
       {!noBalanceScope && metric === 'liabilities' && series.some((point) => point.valueCents < 0) ? (

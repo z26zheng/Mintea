@@ -676,12 +676,12 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     useState(initial) {
       const index = slot++;
       if (!(index in slots)) slots[index] = initial;
-      return [slots[index], (next) => { slots[index] = next; }];
+      return [slots[index], (next) => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }];
     },
     useRef(initial) { return react.useState({ current: initial })[0]; },
     useCallback: (callback) => callback,
     useEffect(effect) { effects.push(effect); },
-    useLayoutEffect() {},
+    useLayoutEffect(effect) { effects.push(effect); },
     useMemo: (calculate) => calculate(),
   };
   const native = {
@@ -740,7 +740,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const breakpoints = loadOverview('../../lib/breakpoints.ts', shared);
   let evidenceAccounts;
   let noBalanceHistory;
-  let mountedBalanceTrigger;
+  let mountedBalanceTriggers = [];
   let hideDetails = false;
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read },
@@ -779,11 +779,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       actions.set('View accounts in selected currency', openAccounts);
       actions.set('All currencies in Accounts', openCombined);
       const balanceAction = emptyHistory ? todayBalance ?? earlierBalances : earlierBalances;
-      if (mountedBalanceTrigger && mountedBalanceTrigger !== balanceAction?.trigger) mountedBalanceTrigger.current = null;
-      mountedBalanceTrigger = balanceAction?.trigger;
-      if (balanceAction) {
-        attach(balanceAction.trigger, balanceAction.label);
-        actions.set(balanceAction.label, balanceAction.open);
+      const balanceActions = [balanceAction,
+        emptyHistory && todayBalance && earlierBalances?.showAlongsideToday ? earlierBalances : null].filter(Boolean);
+      const triggers = balanceActions.map(({ trigger }) => trigger);
+      for (const trigger of mountedBalanceTriggers) if (!triggers.includes(trigger)) trigger.current = null;
+      mountedBalanceTriggers = triggers;
+      for (const action of balanceActions) {
+        attach(action.trigger, action.label);
+        actions.set(action.label, action.open);
       }
       return 'Balance chart';
     } },
@@ -975,6 +978,98 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.deepEqual(routes.pop(), { pathname: '/account/history', params: { id: 'investment', add: '1' } });
     reads.chart = originalChart;
   });
+  await context.test('today’s balance offers only eligible accounts and preserves earlier balances', () => {
+    const originalChart = reads.chart;
+    const emptyDay = { date: '2026-12-21', balanceCoverage: null };
+    const savings = { ...checking, id: 'savings' };
+    const investment = { ...checking, id: 'investment', name: 'Brokerage', type: 'investment' };
+    const accountRows = [
+      checking, savings, investment,
+      { ...checking, id: 'family', name: 'Family checking', owner_user_id: 'another-user', visibility: 'family' },
+      { ...checking, id: 'linked', name: 'Linked checking', plaid_account_id: 'bank-account' },
+      { ...checking, id: 'hidden', name: 'Hidden checking', is_hidden: true },
+      { ...checking, id: 'foreign', name: 'Euro checking', currency: 'EUR' },
+    ];
+    reads.accounts = successful(accountRows);
+    reads.chart = successful([emptyDay]);
+    render();
+    const routeCount = routes.length;
+    const openToday = () => {
+      actions.get('Update today’s balance')();
+      render();
+      assert.equal(historyPicker.visible, true);
+      assert.match(historyPicker.subtitle, /today’s balance/);
+    };
+    assert.ok(actions.has('Add earlier balances'));
+    openToday();
+    assert.equal(routes.length, routeCount);
+    assert.deepEqual(historyPicker.accounts.map(({ id }) => id), ['cash', 'savings']);
+    assert.deepEqual(historyPicker.accounts.map((row) => accountDisambiguation.accountChoiceLabel(row, historyPicker.qualifiers)),
+      ['Willow Checking · Account 1', 'Willow Checking · Account 2']);
+    historyPicker.returnFocusRef.current.focus();
+    assert.equal(focused.at(-1), 'Update today’s balance');
+    historyPicker.onClose();
+    render();
+    assert.match(historyPicker.subtitle, /today’s balance/);
+    historyPicker.onDismiss();
+    assert.equal(historyPicker.visible, false);
+    assert.equal(routes.length, routeCount);
+
+    actions.get('Add earlier balances')();
+    render();
+    assert.equal(historyPicker.visible, true);
+    assert.match(historyPicker.subtitle, /earlier balances/);
+    assert.deepEqual(historyPicker.accounts.map(({ id }) => id), ['cash', 'savings', 'investment']);
+    historyPicker.onClose();
+    render();
+
+    openToday();
+    historyPicker.onSelect(investment);
+    assert.equal(routes.length, routeCount);
+    historyPicker.onSelect(savings);
+    historyPicker.onClose();
+    render();
+    assert.equal(historyPicker.visible, false);
+    assert.equal(routes.length, routeCount);
+    historyPicker.onDismiss();
+    assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'savings', focus: 'balance' } });
+    historyPicker.onDismiss();
+    assert.equal(routes.length, routeCount);
+    const returnFocus = routeFocus.at(-1);
+    reads.chart = successful([{ ...emptyDay, balanceCoverage: { netWorth: { coveredAccounts: 1, recordedAccounts: 1 } } }]);
+    render();
+    returnFocus.fallback().focus();
+    assert.equal(focused.at(-1), 'Overview');
+
+    reads.chart = successful([emptyDay]);
+    render();
+    openToday();
+    historyPicker.onSelect(savings);
+    historyPicker.onClose();
+    render();
+    const staleDismiss = historyPicker.onDismiss;
+    reads.accounts = successful(accountRows.map((row) => row.id === savings.id ? { ...row, is_hidden: true } : row));
+    render();
+    staleDismiss();
+    historyPicker.onDismiss();
+    assert.equal(routes.length, routeCount);
+    render();
+    actions.get('Update today’s balance')();
+    assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'cash', focus: 'balance' } });
+
+    reads.accounts = successful(accountRows);
+    render();
+    openToday();
+    hideDetails = true;
+    render();
+    assert.equal(historyPicker.visible, false);
+    assert.deepEqual(historyPicker.accounts, []);
+    assert.ok(!actions.has('Update today’s balance'));
+    hideDetails = false;
+    render();
+    assert.equal(historyPicker.visible, false);
+    reads.chart = originalChart;
+  });
   reads.accounts = successful([checking, { ...checking, id: 'savings' }]);
   const transfers = ['cash', 'savings'].map((id, index) => ({ ...purchase, id: `transfer-${index}`, account_id: id,
     transfer_pair_id: `transfer-${1 - index}`, description: 'Move the tea fund', amount_cents: index ? 1275 : -1275 }));
@@ -1005,7 +1100,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     actions.get('Add earlier balances to Willow Checking · Account 1')();
     assert.deepEqual(routes.pop(), { pathname: '/account/history', params: { id: 'cash', add: '1' } });
     assert.equal(historyPicker.visible, false);
-    assert.equal(routeFocus.at(-1).opener, historyPicker.returnFocusRef.current);
+    routeFocus.at(-1).opener.focus();
+    assert.equal(focused.at(-1), 'Add earlier balances to Willow Checking · Account 1');
 
     reads.accounts = successful([checking, second,
       { ...checking, id: 'family', visibility: 'family', owner_user_id: 'another-user', name: 'Family checking' },
@@ -1360,6 +1456,8 @@ test('Overview shows one amount before and after the first balance date, with ra
   assert.match(firstBalance, /Current total.*\$4,321\.98.*Record a balance.*Update today’s balance.*View accounts/);
   assert.equal(firstBalance.match(/\$4,321\.98/g).length, 1);
   assert.doesNotMatch(firstBalance, /chart range|Latest assets|Add earlier balances/);
+  const withEarlier = render({ earlierBalances: { ...props.earlierBalances, showAlongsideToday: true } });
+  assert.match(withEarlier, /Update today’s balance.*Add earlier balances.*View accounts/);
   actions.get('Update today’s balance')();
   assert.equal(opens, 1);
   assert.match(render({ todayBalance: undefined }), /Add earlier balances/);
