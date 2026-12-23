@@ -262,7 +262,7 @@ test('Family invitations offer one switch action, explain the handoff, and requi
     render();
     ui.press('Switch account');
     await ui.settled();
-    assert.match(render(), /Couldn’t sign out/);
+    assert.match(render(), platform === 'web' ? /Sign-out hasn’t been confirmed/ : /Couldn’t sign out/);
     assert.deepEqual(ui.events, []);
     ui.press('Switch account');
     await ui.settled();
@@ -775,8 +775,11 @@ test('Profile and Access share the same single-submit exit with safe retry and t
       assert.equal(ui.buttons.get(name).ref, undefined);
       await ui.settled();
       const failed = ui.render({ access });
-      assert.match(failed, /Couldn’t sign out/);
+      assert.match(failed, /Sign-out hasn’t been confirmed/);
       assert.doesNotMatch(failed, /private details/);
+      assert.doesNotMatch(failed, /Still signed in as/);
+      assert.equal(Boolean(ui.buttons.get('Cancel').disabled), false);
+      assert.match(ui.screen.messages.get(ui.buttons.get(name).describedBy), /Close other Mintea tabs/);
       assert.equal(ui.authTask.signInStatus(), null);
       assert.deepEqual(ui.events, ['exit']);
       ui.buttons.get(name).ref({});

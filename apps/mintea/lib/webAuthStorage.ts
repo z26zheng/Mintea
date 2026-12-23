@@ -3,46 +3,87 @@ import type { AuthStorageEntry } from './authSession';
 type BrowserStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type Write = <T>(operation: () => T) => Promise<T>;
 const storageLock = 'mintea:auth-storage:v1';
+const storageWaitMs = 5_000;
+
+function limitAcquisition<T>(operation: () => T, acquire: (run: () => T, signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const started = performance.now();
+  const expire = () => controller.abort(new Error('Timed out waiting for sign-in storage.'));
+  const expired = new Promise<never>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  const timer = setTimeout(expire, storageWaitMs);
+  const pending = Promise.resolve().then(() => {
+    if (signal.aborted) throw signal.reason;
+    return acquire(() => {
+      // A delayed callback can arrive before a throttled timer runs.
+      if (performance.now() - started >= storageWaitMs) expire();
+      if (signal.aborted) throw signal.reason;
+      // Once the locked write begins, wait for its actual result.
+      clearTimeout(timer);
+      return operation();
+    }, signal);
+  });
+  return Promise.race([pending, expired]).finally(() => clearTimeout(timer));
+}
 
 // Browsers without Web Locks still serialize read/write transactions on the
 // same object store across tabs. The store stays empty. The operation runs
 // synchronously in the transaction callback and never includes a network call.
 export function writeWithIndexedDB<T>(database: IDBFactory, operation: () => T): Promise<T> {
-  return new Promise((resolve, reject) => {
+  return limitAcquisition(operation, (run, signal) => new Promise<T>((resolve, reject) => {
     const open = database.open(storageLock, 1);
-    let blocked = false;
-    open.onupgradeneeded = () => { open.result.createObjectStore('writes'); };
-    open.onerror = () => reject(open.error);
-    open.onblocked = () => {
-      blocked = true;
-      reject(new Error('Close older Mintea tabs and try again.'));
+    let abandoned = false;
+    let transaction: IDBTransaction | undefined;
+    function abandon(error: unknown) {
+      abandoned = true;
+      signal.removeEventListener('abort', cancel);
+      reject(error);
+    }
+    function cancel() {
+      abandon(signal.reason);
+      try { transaction?.abort(); } catch { /* The transaction has already ended. */ }
+    }
+    signal.addEventListener('abort', cancel, { once: true });
+    open.onupgradeneeded = () => {
+      if (abandoned) open.transaction?.abort();
+      else open.result.createObjectStore('writes');
     };
+    open.onerror = () => abandon(open.error);
+    open.onblocked = () => abandon(new Error('Close older Mintea tabs and try again.'));
     open.onsuccess = () => {
       const db = open.result;
-      if (blocked) { db.close(); return; }
       try {
-        const lock = db.transaction('writes', 'readwrite');
+        if (abandoned) return;
+        const lock = transaction = db.transaction('writes', 'readwrite');
         const acquired = lock.objectStore('writes').get('turn');
         let result: T;
         acquired.onsuccess = () => {
-          try { result = operation(); }
+          if (abandoned) return;
+          signal.removeEventListener('abort', cancel);
+          try { result = run(); }
           catch (error) { reject(error); lock.abort(); }
         };
         lock.oncomplete = () => resolve(result);
-        lock.onabort = () => reject(lock.error ?? new Error('Could not update sign-in storage.'));
+        lock.onabort = () => abandon(lock.error ?? new Error('Could not update sign-in storage.'));
       } catch (error) {
-        reject(error);
+        abandon(error);
       } finally {
         // close() waits for the transaction and releases the connection.
         db.close();
       }
     };
-  });
+  }));
 }
 
 function withStorageWrite<T>(operation: () => T): Promise<T> {
   const locks = globalThis.navigator?.locks;
-  if (locks) return locks.request(storageLock, operation);
+  if (locks) return limitAcquisition(operation, (run, signal) =>
+    locks.request(storageLock, { mode: 'exclusive', signal }, (lock) => {
+      if (!lock) throw new Error('Could not lock sign-in storage.');
+      return run();
+    }));
   return writeWithIndexedDB(globalThis.indexedDB, operation);
 }
 

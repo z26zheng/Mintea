@@ -161,6 +161,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
   const warning = Platform.OS === 'web'
     ? { describedBy: warningId }
     : { accessibilityHint: `Signs out on this device. ${draftWarning}` };
+  const webFailure = Platform.OS === 'web' && leave.isError;
   const explanation = action ? (
     <>
       {reviewIdentity ? (
@@ -175,18 +176,23 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
           <Text className="text-sm font-semibold tracking-normal text-ink-800 dark:text-ink-100">{'\n'}{account}</Text>
         ) : null}
       </Text>
-      <Text nativeID={Platform.OS === 'web' ? warningId : undefined}
-        className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-        {switching ? 'You’ll sign out here, then sign in to another Mintea account.\n' : ''}
-        {invitationSwitch ? 'Mintea will keep this invitation so you can review it after signing in. ' : ''}
-        {invitationSwitch?.mayNeedRepaste ? 'If you use Google or follow an email link, paste it again after signing in. ' : ''}
-        {Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out. Unsaved drafts and scenarios will be lost.'
-          : draftWarning}
-        {' Other devices stay signed in. Banks stay connected.'}
-      </Text>
-      {leave.isError ? <ErrorNotice message={Platform.OS === 'web'
-        ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
-        : 'Couldn’t sign out on this device. Unlock your device and try again.'} /> : null}
+      {webFailure ? (
+        <Text nativeID={warningId} accessibilityRole="alert" accessibilityLiveRegion="polite"
+          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm leading-5 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+          Sign-out hasn’t been confirmed. Close other Mintea tabs, allow site data, and try again.
+        </Text>
+      ) : (
+        <Text nativeID={Platform.OS === 'web' ? warningId : undefined}
+          className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          {switching ? 'You’ll sign out here, then sign in to another Mintea account.\n' : ''}
+          {invitationSwitch ? 'Mintea will keep this invitation so you can review it after signing in. ' : ''}
+          {invitationSwitch?.mayNeedRepaste ? 'If you use Google or follow an email link, paste it again after signing in. ' : ''}
+          {Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out. Unsaved drafts and scenarios will be lost.'
+            : draftWarning}
+          {' Other devices stay signed in. Banks stay connected.'}
+        </Text>
+      )}
+      {leave.isError && !webFailure ? <ErrorNotice message="Couldn’t sign out on this device. Unlock your device and try again." /> : null}
     </>
   ) : null;
   const confirm = action ? (
