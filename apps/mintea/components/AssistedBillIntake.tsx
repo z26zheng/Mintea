@@ -87,14 +87,13 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   }
 
   return (
-    <BudgetDialog title={reviewingConsent ? 'Authorize concierge help' : cancellation ? 'Get cancellation help' : 'Get a lower price'}
+    <BudgetDialog title={reviewingConsent ? 'Authorize concierge help' : 'Check concierge availability'}
       subtitle={name} close={close} busy={submitting} visible={visible} focusKey={reviewingConsent ? 'authorization' : 'options'}
       focusTarget={!reviewingConsent && returnProvider ? providerTrigger : undefined}>
       {!reviewingConsent ? <View className="gap-2 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
-        <Text accessibilityRole="header" aria-level={3} className={heading}>Concierge help</Text>
         <Text className={detail}>{cancellation
-          ? 'Ask a concierge for verified cancellation steps. You confirm cancellation directly with the provider.'
-          : 'Ask a concierge for a quote with the full price, fees and terms. You decide whether to accept it directly with the provider.'}</Text>
+          ? 'When available, a concierge can look up cancellation steps. You complete the cancellation with the biller.'
+          : 'When available, a concierge can ask the biller about pricing, fees and terms. You decide whether to accept a quote directly with the biller.'}</Text>
       </View> : null}
       {reviewingConsent ? (
         <>

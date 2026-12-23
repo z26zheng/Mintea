@@ -721,6 +721,29 @@ export function billScheduleDates(
   }
 }
 
+type BillScheduleMark = Pick<BillOccurrenceRow, 'nominal_date' | 'moved_date' | 'status'>;
+
+/** Tracked occurrences keep their original schedule date even after a move. */
+export function billScheduleOccurrences<Mark extends BillScheduleMark>(
+  plan: Schedule, marks: readonly Mark[], range: ScheduleRange,
+) {
+  const stored = new Map(marks.map((mark) => [mark.nominal_date, mark]));
+  const dates = new Set(billScheduleDates(plan, range));
+  if (plan.cadence === 'once') dates.add(plan.anchor_date);
+  for (const mark of stored.values()) {
+    const date = mark.moved_date ?? mark.nominal_date;
+    if (date < range.start || date > range.end) continue;
+    const nominal = mark.nominal_date;
+    if (mark.status !== 'expected' || billScheduleDates(plan, { start: nominal, end: nominal }).length > 0) dates.add(nominal);
+  }
+  return [...dates].flatMap((nominalDate) => {
+    const override = stored.get(nominalDate);
+    const date = override?.moved_date ?? nominalDate;
+    // Keep one-time reminders reachable even when they were overdue for a year.
+    return date > range.end || (date < range.start && plan.cadence !== 'once') ? [] : [{ nominalDate, date, override }];
+  });
+}
+
 export type MovedBillDate = {
   plan: BillPlanRow;
   occurrence: BillOccurrenceRow & { moved_date: IsoDate };
@@ -1042,22 +1065,7 @@ export function buildRecurringWorkspace({
           : payment.normalizedName === normalizedName)
       )),
     ) : [];
-    const storedOverrides = new Map((byPlan.get(plan.id) ?? []).map((item) => [item.nominal_date, item]));
-    const dates = new Set(billScheduleDates(plan, range));
-    if (plan.cadence === 'once') dates.add(plan.anchor_date);
-    for (const override of storedOverrides.values()) {
-      const date = override.moved_date ?? override.nominal_date;
-      const belongsToSchedule = billScheduleDates(plan, { start: override.nominal_date, end: override.nominal_date }).length > 0;
-      if (date >= range.start && date <= range.end && (belongsToSchedule || override.status !== 'expected')) {
-        dates.add(override.nominal_date);
-      }
-    }
-
-    for (const nominalDate of dates) {
-      const override = storedOverrides.get(nominalDate);
-      const date = override?.moved_date ?? nominalDate;
-      // Keep one-time reminders reachable after marking paid or skipped, even if they were already overdue for a year.
-      if (date > range.end || (date < range.start && plan.cadence !== 'once')) continue;
+    for (const { nominalDate, date, override } of billScheduleOccurrences(plan, byPlan.get(plan.id) ?? [], range)) {
       const expectedAmount = occurrenceMatchAmount(plan, nominalDate);
       const event: BillEvent = {
         bill, nominalDate, date, override,

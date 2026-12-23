@@ -163,9 +163,12 @@ changes cannot be reconstructed from the current amount alone.
 
 Expand an eligible tracked subscription in Upcoming, Calendar or Manage and
 open **Cancellation options**. Subscription Review offers the same flow.
-Choose a verified provider guide or copy a private request template.
-Cancel with the provider or store. Once confirmed there, record the
-effective date in Mintea. The remaining dates before it can still appear
+Start with the biller on the receipt. Use its official guide, open
+Subscriptions in the app store that billed you, or copy the private
+**Cancellation request template**. Ask when access ends, what the final
+charge will be, and for the effective date in writing. After the biller
+confirms, choose **I have confirmation** to record that date in Mintea.
+The remaining dates before it can still appear
 in the total, be moved within that period, or prompt a price or renewal review.
 Bills, new reminder exports, and forecasts stop projecting charges from the
 effective date. Clear the record to resume Mintea's schedule after a
@@ -239,22 +242,40 @@ You can reject a match or mark payment yourself.
 ## Compare prices and savings
 
 **Compare prices** models a tracked recurring bill against terms you
-enter. Both options start on the chosen date and include charges before
-the first anniversary. Include fees, a promotional rate, and the price
-after it ends. The break-even date requires the offer to stay at least
-as favorable through the rest of the year. A $20 monthly service costs
-$240. Three months at $10, nine at $25, and a $5 fee cost $260.
-One-time bills and statements are outside this comparison.
+enter. Check **Next charge on current plan** and **First charge under offer**
+separately. Both fields start with the tracked next date when available.
+Each plan starts billing on its own date. The comparison starts on the
+earlier date and ends the day before its first anniversary.
 
-**Prepare to negotiate** shows the most you can pay per regular charge
-without exceeding the current plan’s first-year cost. It uses the offer’s
-billing frequency, fees, and any introductory charges, even before you have
-a regular-price quote. If those upfront costs already exceed the current
-plan or the promotion covers every charge in the year, the guide explains
-what to confirm instead. Select the call notes to keep the questions handy.
-Check the full price, first regular charge, and expiration with the provider.
-For variable charges, multiple promotional rates, or a different currency,
-ask for fixed terms in the bill’s currency before comparing.
+Include tax in each price. One-time fees count on the first offer
+charge. A promotion given in months starts from that charge. Charges
+before the cutoff use the introductory price, and charges on or after it use
+the regular price. The review shows both totals, charge counts and the
+date from which the offer stays at or below the current plan’s cumulative
+cost. With matching monthly charge dates, a $20 service costs $240.
+Three months at $10, nine at $25, and a $5 fee cost $260.
+
+Keep the tracked next date and frequency to use the saved schedule.
+Moving a March 31 charge to April 3 still leaves the regular April 30
+charge. Known skips, marks paid, and matched payments stay out of the
+forecast. If Mintea can’t verify those dates or resolve a possible
+payment in the comparison window, it withholds the total and price target.
+When you enter different current terms, confirm them with the biller.
+The estimate then projects a regular cadence from your entered date.
+Check overlapping charges, prorated amounts, refunds, exit fees and
+longer commitments against the provider’s terms. One-time bills and
+card statements are outside this comparison.
+
+**Prepare to negotiate** opens a script, official billing links, and a
+private **Lower-price request template**. With the first billing dates,
+frequency, current price, fees and any introductory terms entered, it shows
+the highest regular charge that stays within the current plan’s first-year
+cost. You can use it before getting a regular-price quote. If upfront
+costs already exceed the current plan or no regular charge falls within
+the year, the guide explains what to confirm. For variable charges,
+multiple promotions, or a different currency, ask for fixed terms in the
+bill’s currency. Use **Check concierge availability** separately if you
+want to see whether help is offered for your biller.
 
 In Subscriptions, select tracked plans to estimate which charges would
 be avoided if they stopped before their next payment. Totals use the

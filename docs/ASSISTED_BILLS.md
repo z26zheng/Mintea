@@ -1,6 +1,16 @@
 # Assisted bill cancellation and negotiation
 
-Bills provides a self-service request template, an optional free concierge, and private request history. Open **Cancellation options** from a tracked subscription or **Compare prices** from an eligible tracked bill, then choose concierge help. The template can be selected, copied or saved as a text file. It leaves account details out and includes a checklist for saving the provider’s evidence privately.
+Open **Cancellation options** from a tracked subscription to find the right
+biller, get official instructions, and record an effective date after the
+biller confirms it. In **Compare prices**, choose **Prepare to negotiate**
+for official billing links, a script and a price target when enough terms
+are available. Both paths offer a private request template you can select,
+copy or save as text. It omits account details and includes a checklist for
+saving the biller’s evidence privately. [Compare prices](roadmap/P4-recurring-bills.md#compare-prices-and-savings)
+
+Choose **Check concierge availability** to see whether the optional free
+concierge covers your biller. Requests need a separate authorization and
+appear under **Bill requests**.
 
 The concierge works through the provider’s verified billing channel. In a provider-supported process, a concierge can initiate a handoff for the owner to verify and finish directly. If the provider requires the customer to begin, the concierge supplies the verified next steps. For negotiation, the concierge asks for a nonbinding quote in the schedule’s currency and reports the full terms. The owner decides and confirms any change directly with the provider.
 

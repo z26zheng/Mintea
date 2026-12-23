@@ -301,6 +301,7 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     });
     return {
       ...workspace,
+      occurrenceMarks: tracking.data.overrides,
       movedDates: currentHistory ? movedBillDatesOutsideCalendar(workspace.tracked, tracking.data.overrides, today) : [],
       today,
       accounts: currentHistory?.accounts ?? [],

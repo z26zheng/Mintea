@@ -161,7 +161,7 @@ function screen(name, limitStore) {
     '../../components/planning/usePlanAccounts': {
       usePlanProfile: () => ({ userId: viewer, profile: currentProfile() }),
     },
-    '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
+    '../../components/planning/planNavigation': { initialGoalLocation: ({ selected }) => selected ?? 'local' },
     '../../lib/retainedReview': { retainedReview: () => null },
     '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({
       localGoals: [], todayTimezone: 'UTC',
@@ -246,6 +246,21 @@ test('Plan reveals only a connected Budget heading in its active scene', () => {
   assert.deepEqual(actions, []);
   reveal(title, () => true);
   assert.deepEqual(actions, [['focus', true], ['scroll', 'center']]);
+});
+
+test('Plan keeps bank transfers and contribution review distinct from the test-only savings route', () => {
+  const plan = screen('plan');
+  const profile = { isSuccess: true, data: reader };
+  plan.setParams({ section: 'goals', goalLocation: 'synced', task: 'automated-savings' });
+  const sandbox = plan.render(profile);
+  assert.match(sandbox, /Test savings transfers.*enrolled test workspaces.*Dwolla Sandbox.*No real funds move/);
+  plan.limitControls.get('Plan recurring savings').onPress();
+  assert.deepEqual(plan.paramChanges.at(-1), { task: 'recurring-contributions' });
+  const ordinary = plan.render(profile);
+  assert.match(ordinary, /Plan recurring savings.*bank’s app or website.*Set up recurring contributions.*Manage plan.*Review due contribution.*Transfer receipts/);
+  assert.doesNotMatch(ordinary, /Dwolla Sandbox|Test savings transfers/);
+  plan.setParams({ section: 'goals', goalLocation: 'local' });
+  assert.doesNotMatch(plan.render(profile), /Plan recurring savings|Test savings transfers/);
 });
 
 test('an overdue-bill return focuses Cash flow once the reporting calendar is verified', () => {

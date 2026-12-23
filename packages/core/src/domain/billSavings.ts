@@ -1,15 +1,16 @@
 import { isValidIsoDate } from './dates';
-import { addBillDays, addBillMonths, billScheduleDates, type BillCadence, type BillPayment } from './recurring';
-import type { BillPlanRow } from '../types/database';
+import { addBillDays, addBillMonths, billScheduleDates, billScheduleOccurrences, type BillCadence, type BillPayment } from './recurring';
+import type { BillOccurrenceRow, BillPlanRow } from '../types/database';
 
 export const BILL_SAVINGS_CADENCES = ['weekly', 'biweekly', 'monthly', 'quarterly', 'annual'] as const satisfies readonly Exclude<BillCadence, 'once'>[];
 export const MAX_BILL_SAVINGS_CENTS = 1_000_000_000_000;
 export type BillSavingsCadence = (typeof BILL_SAVINGS_CADENCES)[number];
-export type BillPrice = { cents: number; cadence: BillSavingsCadence; monthAnchorDay?: number | null };
+export type BillPrice = { cents: number; cadence: BillSavingsCadence; firstChargeOn?: string; monthAnchorDay?: number | null };
 export type BillIntroduction = { cents: number } & ({ months: number } | { endsBefore: string });
 type BillCostComparison = {
   start: string;
   current: BillPrice;
+  currentDates?: readonly string[];
   offer: BillPrice;
   introduction?: BillIntroduction;
   feeCents: number;
@@ -59,16 +60,43 @@ export function billIntroductionEnd(start: string, introduction: BillIntroductio
   return isComparisonDate(end) && end > start ? end : null;
 }
 
+/** Last included day in the comparison year. */
+export function billComparisonEnd(start: string): string | null {
+  return isComparisonDate(start) && start <= '9998-12-31' ? addBillDays(addBillMonths(start, 12), -1) : null;
+}
+
+export function trackedBillComparisonDates(
+  plan: Pick<BillPlanRow, 'anchor_date' | 'cadence' | 'month_anchor_day'>,
+  marks: readonly Pick<BillOccurrenceRow, 'nominal_date' | 'moved_date' | 'status'>[],
+  payments: { posted: ReadonlySet<string>; uncertain: ReadonlySet<string> },
+  start: string,
+  firstChargeOn: string,
+): string[] | null {
+  const end = billComparisonEnd(start);
+  if (!end || !isComparisonDate(plan.anchor_date) || !isBillSavingsCadence(plan.cadence)) return null;
+  const due = billScheduleOccurrences(plan, marks, { start, end })
+    .filter(({ nominalDate, override }) => (!override || override.status === 'expected') && !payments.posted.has(nominalDate));
+  if (due.some(({ nominalDate }) => payments.uncertain.has(nominalDate))) return null;
+  const dates = due.map(({ date }) => date).sort();
+  return dates[0] === firstChargeOn ? dates : null;
+}
+
 /** Compare each charge over the same start-inclusive, anniversary-exclusive year. */
-export function compareBillCosts({ start, current, offer, introduction, feeCents }: BillCostComparison) {
-  if (!isComparisonDate(start) || start > '9998-12-31' ||
+export function compareBillCosts({ start, current, currentDates: trackedDates, offer, introduction, feeCents }: BillCostComparison) {
+  const end = billComparisonEnd(start);
+  if (!end ||
       !isComparisonPrice(current) || !isComparisonPrice(offer) || !isBillSavingsAmount(feeCents)) return null;
-  const introductionEnd = introduction ? billIntroductionEnd(start, introduction) : null;
+  const currentFirst = current.firstChargeOn ?? start;
+  const offerFirst = offer.firstChargeOn ?? start;
+  if (!isComparisonDate(currentFirst) || currentFirst < start || currentFirst > end ||
+      !isComparisonDate(offerFirst) || offerFirst < start || offerFirst > end) return null;
+  if (trackedDates && (trackedDates[0] !== currentFirst ||
+      trackedDates.some((date) => !isComparisonDate(date) || date < currentFirst || date > end))) return null;
+  const introductionEnd = introduction ? billIntroductionEnd(offerFirst, introduction) : null;
   if (introduction && !introductionEnd) return null;
-  const end = addBillDays(addBillMonths(start, 12), -1);
   const range = { start, end };
-  const currentDates = billScheduleDates({ anchor_date: start, cadence: current.cadence, month_anchor_day: current.monthAnchorDay }, range);
-  const offerDates = billScheduleDates({ anchor_date: start, cadence: offer.cadence, month_anchor_day: offer.monthAnchorDay }, range);
+  const currentDates = trackedDates ?? billScheduleDates({ anchor_date: currentFirst, cadence: current.cadence, month_anchor_day: current.monthAnchorDay }, range);
+  const offerDates = billScheduleDates({ anchor_date: offerFirst, cadence: offer.cadence, month_anchor_day: offer.monthAnchorDay }, range);
   const days = new Map<string, number>();
   function apply(date: string, change: number) {
     days.set(date, (days.get(date) ?? 0) + change);
@@ -83,7 +111,7 @@ export function compareBillCosts({ start, current, offer, introduction, feeCents
     offerCents += cents;
     apply(date, -cents);
   }
-  apply(start, -feeCents);
+  apply(offerFirst, -feeCents);
 
   let difference = 0;
   let fellBehind = false;

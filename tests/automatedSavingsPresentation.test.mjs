@@ -98,7 +98,7 @@ test('automated savings confirmation moves focus to the confirmation and restore
   assert.equal(review('BudgetDialog').props.focusKey, 'pause');
   review('Button', 'Back to schedule').props.onPress();
   const manage = render();
-  assert.equal(manage('BudgetDialog').props.title, 'Manage automated savings');
+  assert.equal(manage('BudgetDialog').props.title, 'Manage test transfers');
   assert.equal(manage('BudgetDialog').props.focusTarget, manage('Button', 'Pause…').props.ref);
   assert.ok(manage('BudgetDialog').props.focusTarget);
   manage('Button', 'Revoke…').props.onPress();
@@ -115,6 +115,7 @@ test('revoked history explains eligibility and only offers a new review when set
   const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
   assert.equal(render()('Text'), undefined);
   data.rule = { ...rule, status: 'revoked' };
+  assert.ok(render()('Text', 'Test savings transfers'));
   assert.ok(render()('SavingsGoalAction', 'Transfer activity'));
   assert.ok(render()('Text', 'A new schedule needs verified accounts, active test enrollment, and an available transfer service.'));
   assert.equal(render()('SavingsGoalAction', 'Set up new schedule'), undefined);
@@ -123,7 +124,7 @@ test('revoked history explains eligibility and only offers a new review when set
   data.setup = setup;
   assert.equal(render()('SavingsGoalAction', 'Check transfer eligibility'), undefined);
   render()('SavingsGoalAction', 'Set up new schedule').props.onPress();
-  assert.equal(render()('BudgetDialog').props.title, 'Schedule automated savings');
+  assert.equal(render()('BudgetDialog').props.title, 'Schedule test transfers');
 });
 
 test('replacement starts with editable prior settings and requires a new cap and checking choice', () => {

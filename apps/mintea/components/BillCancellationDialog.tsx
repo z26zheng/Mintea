@@ -102,6 +102,7 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
         <>
           <View className="gap-2.5">
             <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-950 dark:text-ink-50">Who bills you?</Text>
+            <Text className={detail}>Use the service named on your receipt to cancel. If an app store billed you, open Subscriptions there.</Text>
             <View accessibilityRole="radiogroup" accessibilityLabel="Who bills you?" className={`gap-1.5 ${stackChannels ? '' : 'flex-row'}`}
               {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
               {BILL_CANCELLATION_CHANNELS.map(({ label, shortLabel }) => (
@@ -124,10 +125,10 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
             {request}
           </View>
           <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
-            <Text className={detail}>Keep the biller’s written confirmation and effective date.</Text>
+            <Text className={detail}>Ask for the last charge, when access ends, and written confirmation of the effective date. Record that date here once the biller confirms.</Text>
             <View className={actionRow}>
               <Button label="I have confirmation" className={actionWidth} disabled={stale} onPress={() => setRecording(true)} />
-              {onGetHelp ? <Button label="Get cancellation help" className={actionWidth} variant="secondary" disabled={stale} onPress={onGetHelp} /> : null}
+              {onGetHelp ? <Button label="Check concierge availability" className={actionWidth} variant="secondary" disabled={stale} onPress={onGetHelp} /> : null}
             </View>
           </View>
         </>

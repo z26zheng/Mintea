@@ -283,9 +283,21 @@ export default function Bills() {
   const draftKey = savingsTarget ? `${savingsTarget.billId}:${savingsTarget.revision}` : '';
   const savedDraft = savingsTarget && savingsDrafts.scope === reviewScope ? savingsDrafts.values.get(savingsTarget.billId) : undefined;
   const latestSavingsBill = savingsTarget?.scope === reviewScope ? data?.tracked.find(({ id }) => id === savingsTarget.billId) : undefined;
-  const savingsBill = latestSavingsBill && canCompareBill(latestSavingsBill.plan) && canOpenBillSavings(latestSavingsBill) &&
-    latestSavingsBill.plan.updated_at === savingsTarget?.revision && recurring.savingsCheck.data === true
-    ? { plan: latestSavingsBill.plan, nextTrackedDue: latestSavingsBill.nextTrackedDue, latestPayment: latestSavingsBill.payments[0] } : undefined;
+  const savingsBill = useMemo(() => {
+    if (!data || !latestSavingsBill || !canCompareBill(latestSavingsBill.plan) || !canOpenBillSavings(latestSavingsBill) ||
+        latestSavingsBill.plan.updated_at !== savingsTarget?.revision || recurring.savingsCheck.data !== true) return undefined;
+    const { id, plan, nextTrackedDue, payments } = latestSavingsBill;
+    const events = data.events.filter(({ bill }) => bill.id === id);
+    return {
+      plan, nextTrackedDue, latestPayment: payments[0],
+      marks: data.occurrenceMarks.filter(({ bill_id }) => bill_id === id),
+      calendarReady: !plan.account_id || completeHistory,
+      paymentDates: {
+        posted: new Set(events.filter(({ status }) => status === 'posted').map(({ nominalDate }) => nominalDate)),
+        uncertain: new Set(events.filter(({ status, hasPossibleMatch }) => status === 'expected' && hasPossibleMatch).map(({ nominalDate }) => nominalDate)),
+      },
+    };
+  }, [completeHistory, data, latestSavingsBill, recurring.savingsCheck.data, savingsTarget?.revision]);
   const savingsIssue = recurring.savingsCheck.isError || recurring.savingsCheck.isPaused || recurring.isError || recurring.historyError ? 'retry'
     : recurring.savingsCheck.isFetching || recurring.savingsCheck.isPending || !historyChecked ? 'checking'
       : !savingsBill ? 'changed' : undefined;

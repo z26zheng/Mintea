@@ -90,7 +90,7 @@ test('common tasks lead to the right workspace, with explicit combined currency 
     { pathname: '/(tabs)/accounts', params: { currency: 'combined' } });
   for (const [phrase, id] of [
     ['ask mintea', 'reports'], ['cash flow report', 'reports'], ['saved searches', 'transactions'],
-    ['purchase lots', 'holdings'], ['family permissions', 'family'], ['recurring contributions', 'goals'],
+    ['purchase lots', 'holdings'], ['family permissions', 'family'], ['recurring contributions', 'recurring-savings'],
     ['compare prices', 'bill-negotiation'], ['irregular budget', 'budget'], ['merge history', 'duplicates'],
     ['add my first account', 'add-account'], ['enter a transaction', 'add-transaction'],
   ]) assert.equal(searchWorkspaceCommands(phrase)[0]?.id, id, phrase);
@@ -111,10 +111,25 @@ test('service task searches open the relevant review screen without running an a
     ['cancel subscription', '/(tabs)/bills', { fromOverview: 'cancel' }],
     ['negotiate bill', '/(tabs)/bills', { fromOverview: 'compare-prices' }],
     ['assisted bills', '/(tabs)/bills', { fromOverview: 'requests' }],
-    ['automatic savings', '/(tabs)/plan', { section: 'goals', goalLocation: 'synced', task: 'automated-savings' }],
-    ['stop transfer', '/(tabs)/plan', { section: 'goals', goalLocation: 'synced', task: 'automated-savings' }],
+    ['automatic savings', '/(tabs)/plan', { section: 'goals', goalLocation: 'synced', task: 'recurring-contributions' }],
+    ['stop transfer', '/(tabs)/plan', { section: 'goals', goalLocation: 'synced', task: 'recurring-contributions' }],
     ['manage bank connections', '/(tabs)/settings', { section: 'banks', task: 'connections' }],
   ]) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, { pathname, params }, phrase);
+});
+
+test('automated savings search distinguishes contribution tracking from enrolled test transfers', () => {
+  for (const phrase of ['automated savings', 'automatic savings', 'recurring contributions', 'set up automatic savings']) {
+    const results = searchWorkspaceCommands(phrase);
+    assert.equal(results[0]?.label, 'Plan recurring savings', phrase);
+    assert.equal(results[0]?.href.params.task, 'recurring-contributions', phrase);
+    assert.ok(!results.some(({ id }) => id === 'automated-savings'), phrase);
+  }
+  for (const phrase of ['test automated savings', 'test savings transfers', 'pause test transfer', 'manage sandbox transfers']) {
+    const [route] = searchWorkspaceCommands(phrase);
+    assert.equal(route?.label, 'Test savings transfers', phrase);
+    assert.match(route?.detail, /enrolled test workspaces/, phrase);
+    assert.equal(route?.href.params.task, 'automated-savings', phrase);
+  }
 });
 
 test('the five phone tabs stay intact and modal destinations do not register as tabs', async () => {

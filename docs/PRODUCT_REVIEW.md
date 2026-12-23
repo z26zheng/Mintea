@@ -23,6 +23,23 @@ development environment. Hosted release checks remain separate.
 | Receipt scanning | Four offline Android instrumentation tests passed on API 36. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry after invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
+### Bill comparison and savings guidance, December 23
+
+Automated calculation and component checks compared identical $24 monthly
+plans starting January 1 and January 15. Both totaled $288 through
+December 31. The earlier offer reached lasting break-even on December 15.
+A separate fixture kept both the March 31 charge moved to April 3 and
+the regular April 30 charge. The current plan totaled $312 against $300
+for the offer. Unverified tracked dates withheld both the comparison and
+the negotiation target. [Bill comparison](roadmap/P4-recurring-bills.md#compare-prices-and-savings)
+
+Component tests checked access to official guides and request templates
+with concierge intake disabled. Search opened **Plan recurring savings**
+for contribution and receipt guidance and **Test savings transfers** for
+the separate test-program guidance. Rebuilt clients still need physical
+device and assistive technology checks. Live provider handoffs and
+external transfer Sandbox verification remain pending.
+
 ### Amount search and upgrade checks, December 23
 
 We searched for equally priced CAD and USD purchases in the same household.

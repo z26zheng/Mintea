@@ -106,6 +106,12 @@ pending. [Automated savings](../AUTOMATED_SAVINGS.md)
 
 ## Recurring contribution plans
 
+Search for **Plan recurring savings** to open the synced Savings guide.
+Set up, change or stop an actual transfer through your bank. For a linked
+goal, **Transfer receipts** reviews eligible deposits already reflected in
+the account balance. **Test savings transfers** opens guidance for enrolled
+simulator and Dwolla Sandbox workspaces.
+
 In **Plan → Savings**, open a private synced goal that tracks savings manually.
 Choose an amount, frequency and first contribution date. Monthly plans use the
 first date’s day number. A shorter month uses its last day, then the schedule

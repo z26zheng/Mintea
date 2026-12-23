@@ -92,6 +92,8 @@ test('cancellation gives schedule context, equal choices and clear separate acti
     const render = () => ui.dialog({ onGetHelp: () => requested++ });
     const options = render();
     assert.match(options.text, /Streaming Monthly Next scheduled charge\s+Dec 24, 2026\s+Who bills you/);
+    assert.match(options.text, /Use the service named on your receipt to cancel/);
+    assert.match(options.text, /written confirmation of the effective date/);
     assert.equal(options('Money').cents, 3499);
     assert.equal(options('Money').currency, 'CAD');
     const channels = options.all('radio');
@@ -102,10 +104,22 @@ test('cancellation gives schedule context, equal choices and clear separate acti
     assert.equal(render()('PublicBillGuideLink').providerId, 'apple');
     assert.equal(options('BillProviderDirectory').fullWidth, true);
     assert.match(options('Button', 'I have confirmation').className, /w-full/);
-    assert.equal(options('Button', 'Get cancellation help').variant, 'secondary');
-    assert.match(options('Button', 'Get cancellation help').className, /w-full/);
-    options('Button', 'Get cancellation help').onPress();
+    assert.equal(options('Button', 'Check concierge availability').variant, 'secondary');
+    assert.match(options('Button', 'Check concierge availability').className, /w-full/);
+    options('Button', 'Check concierge availability').onPress();
     assert.equal(requested, 1);
+    assert.deepEqual(ui.record, []);
+  }
+});
+
+test('cancellation guidance and the self-service template work without a concierge action', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const ui = cancellation(320, 1, platform);
+    const view = ui.dialog({ request: 'Cancellation request template' });
+    assert.ok(view('BillProviderDirectory'));
+    assert.match(view.text, /Cancellation request template/);
+    assert.equal(view('Button', 'Check concierge availability'), undefined);
+    assert.ok(view('Button', 'I have confirmation'));
     assert.deepEqual(ui.record, []);
   }
 });

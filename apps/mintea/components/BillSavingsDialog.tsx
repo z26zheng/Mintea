@@ -2,15 +2,16 @@ import { useId, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, Text, View, useWindowDimensions, type TextInput } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
-  BILL_SAVINGS_CADENCES, addBillDays, billIntroductionEnd, billOfferPriceTarget, compareBillCosts, formatBudgetAmount, formatFullDate,
-  formatMoney, formatShortDate, isBillSavingsAmount, isRecentBillComparisonCharge, isValidIsoDate, parseBudgetAmount,
-  type BillIntroduction, type BillPayment, type BillPlanRow, type BillSavingsCadence,
+  BILL_SAVINGS_CADENCES, addBillDays, billComparisonEnd, billIntroductionEnd, billOfferPriceTarget, compareBillCosts, formatBudgetAmount, formatFullDate,
+  formatMoney, formatShortDate, isBillSavingsAmount, isRecentBillComparisonCharge, isValidIsoDate, parseBudgetAmount, trackedBillComparisonDates,
+  type BillIntroduction, type BillOccurrenceRow, type BillPayment, type BillPlanRow, type BillSavingsCadence,
 } from '@mintea/core';
 
 import { decimalFormAmount } from '../lib/formKeyboard';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { BILL_CANCELLATION_CHANNELS } from './BillCancellationDialog';
 import { BillProviderDirectory } from './BillProviderDirectory';
+import { BillPrivateRequest } from './BillPrivateRequest';
 import { BillDateInput } from './BillDateInput';
 import { BillSheetSummary } from './BillSheetSummary';
 import { BILL_CADENCE_LABELS } from './RecurringBills';
@@ -21,14 +22,18 @@ type SavingsBill = {
   plan: BillPlanRow & { cadence: BillSavingsCadence };
   nextTrackedDue?: string | undefined;
   latestPayment?: BillPayment | undefined;
+  marks: readonly BillOccurrenceRow[];
+  calendarReady: boolean;
+  paymentDates: Parameters<typeof trackedBillComparisonDates>[2];
 };
 
 export type BillSavingsDraft = {
   current: string;
   currentCadence: BillSavingsCadence;
-  start: string;
+  currentFirstCharge: string;
   offer: string;
   offerCadence: BillSavingsCadence;
+  offerFirstCharge: string;
   fee: string;
   promo: Promotion;
   introductory: string;
@@ -48,14 +53,23 @@ const SUBTLE = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const HEADING = 'text-base font-semibold text-ink-900 dark:text-ink-50';
 const PANEL = 'gap-3 rounded-2xl border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-900 sm:p-4';
 const MONEY_ERROR = 'Enter a nonnegative amount up to 10 billion with up to two decimals.';
+const LAST_FIRST_CHARGE = '9998-12-31';
+const CHARGE_DATE_ERROR = 'Enter today or a future billing date through 9998.';
+const CHARGE_WINDOW_ERROR = 'Both first charges must fall within the same comparison year.';
+const TRACKED_DATES_ERROR = 'Couldn’t verify the tracked charge dates. Review the schedule and any possible payments in Bills, then reopen the comparison.';
 const UNSUPPORTED_OFFER = 'Ask for a quote in the bill’s currency with a fixed billing frequency, a single introductory price and end date if applicable, and all one-time fees.';
 
 function initialDraft({ plan, nextTrackedDue }: SavingsBill, today: string): BillSavingsDraft {
+  const firstCharge = nextTrackedDue && isChargeDate(nextTrackedDue, today) ? nextTrackedDue : '';
   return {
-    current: formatBudgetAmount(plan.amount_cents), currentCadence: plan.cadence,
-    start: nextTrackedDue && nextTrackedDue >= today ? nextTrackedDue : today,
-    offer: '', offerCadence: plan.cadence, fee: '', promo: 'none', introductory: '', months: '', endsBefore: '',
+    current: formatBudgetAmount(plan.amount_cents), currentCadence: plan.cadence, currentFirstCharge: firstCharge,
+    offer: '', offerCadence: plan.cadence, offerFirstCharge: firstCharge,
+    fee: '', promo: 'none', introductory: '', months: '', endsBefore: '',
   };
+}
+
+function isChargeDate(date: string, today: string) {
+  return isValidIsoDate(date) && date >= today && date <= LAST_FIRST_CHARGE;
 }
 
 function readAmount(text: string) {
@@ -189,7 +203,8 @@ export function BillSavingsDialog({
   const focusId = useId();
   const focusHeading = useRef<Text>(null);
   const currentPriceField = useRef<TextInput>(null);
-  const startField = useRef<TextInput>(null);
+  const currentChargeField = useRef<TextInput>(null);
+  const offerChargeField = useRef<TextInput>(null);
   const introductoryField = useRef<TextInput>(null);
   const cutoffField = useRef<TextInput>(null);
   const offerField = useRef<TextInput>(null);
@@ -203,16 +218,30 @@ export function BillSavingsDialog({
   const fee = form?.fee.trim() ? readAmount(form.fee) : 0;
   const introductory = form && form.promo !== 'none' ? readAmount(form.introductory) : null;
   const months = form && /^\d+$/.test(form.months.trim()) ? Number(form.months.trim()) : 0;
-  const validStart = Boolean(form && isValidIsoDate(form.start) && form.start >= today && form.start <= '9998-12-31');
+  const validCurrentCharge = !!form && isChargeDate(form.currentFirstCharge, today);
+  const validOfferCharge = !!form && isChargeDate(form.offerFirstCharge, today);
+  const start = form && validCurrentCharge && validOfferCharge
+    ? (form.currentFirstCharge < form.offerFirstCharge ? form.currentFirstCharge : form.offerFirstCharge)
+    : null;
+  const end = start ? billComparisonEnd(start) : null;
+  const useTrackedDates = bill && form && validCurrentCharge && bill.nextTrackedDue === form.currentFirstCharge &&
+    bill.plan.cadence === form.currentCadence;
+  const currentDates = useTrackedDates && start && end && form.currentFirstCharge <= end && form.offerFirstCharge <= end
+    ? bill.calendarReady ? trackedBillComparisonDates(bill.plan, bill.marks, bill.paymentDates, start, form.currentFirstCharge) : null
+    : undefined;
+  const currentChargeError = !validCurrentCharge ? CHARGE_DATE_ERROR
+    : form && end && form.currentFirstCharge > end ? CHARGE_WINDOW_ERROR : undefined;
+  const offerChargeError = !validOfferCharge ? CHARGE_DATE_ERROR
+    : form && end && form.offerFirstCharge > end ? CHARGE_WINDOW_ERROR : undefined;
   const introduction: BillIntroduction | undefined = form?.promo === 'months' && introductory !== null
     ? { cents: introductory, months }
     : form?.promo === 'date' && introductory !== null ? { cents: introductory, endsBefore: form.endsBefore } : undefined;
-  const promoEnd = introduction && validStart && form ? billIntroductionEnd(form.start, introduction) : null;
-  const terms = form && offerType === 'fixed' && validStart && current !== null && fee !== null &&
-    (form.promo === 'none' || introduction && promoEnd)
-    ? { start: form.start, current: { cents: current, cadence: form.currentCadence,
-      monthAnchorDay: bill?.plan.cadence === form.currentCadence ? bill.plan.month_anchor_day : undefined },
-      offer: { cadence: form.offerCadence }, feeCents: fee, ...(introduction ? { introduction } : {}) }
+  const promoEnd = introduction && validOfferCharge && form ? billIntroductionEnd(form.offerFirstCharge, introduction) : null;
+  const terms = form && offerType === 'fixed' && start && end && !currentChargeError && !offerChargeError && current !== null && fee !== null &&
+    currentDates !== null && (form.promo === 'none' || introduction && promoEnd)
+    ? { start, current: { cents: current, cadence: form.currentCadence, firstChargeOn: form.currentFirstCharge },
+      ...(currentDates ? { currentDates } : {}),
+      offer: { cadence: form.offerCadence, firstChargeOn: form.offerFirstCharge }, feeCents: fee, ...(introduction ? { introduction } : {}) }
     : null;
   const target = step === 'guide' && terms ? billOfferPriceTarget(terms) : null;
   const compare = terms && offer !== null ? compareBillCosts({ ...terms, offer: { ...terms.offer, cents: offer } }) : null;
@@ -221,7 +250,7 @@ export function BillSavingsDialog({
   const useLatest = form && bill && latestPrice && bill.plan.cadence === form.currentCadence && latestPrice.amountCents !== current &&
     isRecentBillComparisonCharge(latestPrice, bill.plan.cadence, today);
   const quote = compare && form && offer !== null && fee !== null
-    ? ` Could you confirm a ${formatFullDate(compare.start)} start${introductory !== null && promoEnd
+    ? ` Could you confirm a first charge on ${formatFullDate(form.offerFirstCharge)}${introductory !== null && promoEnd
       ? `, ${priceText(introductory, currency, form.offerCadence)} for charges before ${formatFullDate(promoEnd)}, and ${priceText(offer, currency, form.offerCadence)} for charges on or after that date`
       : ` and ${priceText(offer, currency, form.offerCadence)}`}, plus ${fee ? `${formatMoney(fee, { currency })} in one-time fees` : 'no one-time fees'}?`
     : '';
@@ -249,24 +278,24 @@ export function BillSavingsDialog({
   }
 
   function review() {
+    if (!form || offerType !== 'fixed' || currentDates === null) return;
     setAttempted(true);
-    if (!form || offerType !== 'fixed') return;
     if (compare) {
       Keyboard.dismiss();
       setStep('review');
       return;
     }
-    const firstInvalid = current === null ? currentPriceField : !validStart ? startField
-      : form.promo !== 'none' && introductory === null ? introductoryField
-        : form.promo !== 'none' && !promoEnd ? cutoffField
-          : offer === null ? offerField : feeField;
+    const firstInvalid = current === null ? currentPriceField
+      : currentChargeError ? currentChargeField : offerChargeError ? offerChargeField
+        : form.promo !== 'none' && introductory === null ? introductoryField
+          : form.promo !== 'none' && !promoEnd ? cutoffField : offer === null ? offerField : feeField;
     firstInvalid.current?.focus();
   }
 
   const title = !available ? 'Compare prices' : step === 'guide' ? 'Prepare to negotiate' : reviewing ? 'First-year comparison' : 'Compare prices';
   const summary = available ? <BillSheetSummary name={bill.plan.name} amountCents={bill.plan.amount_cents} currency={currency}
     cadence={bill.plan.cadence} nextDue={bill.nextTrackedDue} /> : null;
-  const helpAction = onConcierge ? <Button label="Get negotiation help" variant="secondary" className={actionWidth} onPress={() => {
+  const helpAction = onConcierge ? <Button label="Check concierge availability" variant="secondary" className={actionWidth} onPress={() => {
     Keyboard.dismiss();
     onConcierge();
   }} /> : null;
@@ -283,14 +312,14 @@ export function BillSavingsDialog({
           {summary}
           <View className="gap-2">
             <Text ref={focusHeading} nativeID={focusId} tabIndex={-1} accessibilityRole="header" aria-level={3} className={HEADING}>Ask about a lower price</Text>
-            {helpAction ? <View className={actionRow}>{helpAction}</View> : null}
+            <Text className={SUBTLE}>Use the billing or retention channel in your provider’s official app or website. Ask for the full quote in writing.</Text>
           </View>
           {target ? <OfferTarget target={target} currency={currency} cadence={form.offerCadence} /> : (
-            <Text className={SUBTLE}>{offerType === 'other' ? UNSUPPORTED_OFFER
-              : 'Complete the current price, comparison start, and any fees or promotion to see a first-year price target.'}</Text>
+            <Text className={SUBTLE}>{offerType === 'other' ? UNSUPPORTED_OFFER : currentDates === null ? TRACKED_DATES_ERROR
+              : 'Complete the current price, first billing dates, and any fees or promotion to see a first-year price target.'}</Text>
           )}
           <View className={PANEL}>
-            <Text accessibilityRole="header" aria-level={3} className={HEADING}>Call notes</Text>
+            <Text accessibilityRole="header" aria-level={3} className={HEADING}>Negotiation script</Text>
             <Text selectable className={SUBTLE}>
               I’d like to keep the same service at a lower price. Could you confirm what I’ll pay on my current plan, including tax?
               {current !== null ? ` I’m comparing it at ${priceText(current, currency, form.currentCadence)} in ${currency}.` : ''}
@@ -303,6 +332,7 @@ export function BillSavingsDialog({
             </Text>
           </View>
           <BillProviderDirectory kind="negotiate" fullWidth />
+          <BillPrivateRequest kind="negotiate" fullWidth />
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: cancellation }} aria-expanded={cancellation}
             onPress={() => setCancellation((open) => !open)}
             className="min-h-11 justify-center self-start rounded-xl px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
@@ -325,6 +355,7 @@ export function BillSavingsDialog({
             <Button label="Edit terms" className={actionWidth} variant="secondary" onPress={() => setStep('edit')} />
             {returnStep === 'review' && compare ? <Button label="Back to comparison" className={actionWidth} variant="ghost" onPress={() => setStep('review')} /> : null}
           </View>
+          {helpAction ? <View className={actionRow}>{helpAction}</View> : null}
         </>
       ) : reviewing && compare && current !== null && offer !== null && fee !== null ? (
         <>
@@ -337,26 +368,29 @@ export function BillSavingsDialog({
                 : `${formatMoney(Math.abs(compare.savingsCents), { currency })} ${compare.savingsCents > 0 ? 'less' : 'more'} with the offer`}
             </Text>
             <Text className={SUBTLE}>{formatFullDate(compare.start)} through {formatFullDate(compare.end)} · {currency}</Text>
-            <Text className={SUBTLE}>Estimate based on the prices, dates, and fees you entered.</Text>
+            <Text className={SUBTLE}>This estimate uses the prices, billing dates, and fees you entered. Confirm the terms and any changes directly with your provider.</Text>
           </View>
           <View className="gap-3 sm:flex-row">
             <View className={`min-w-0 sm:flex-1 ${PANEL}`}>
               <Text accessibilityRole="header" aria-level={3} className={HEADING}>Current plan</Text>
               <Money currency={currency} cents={compare.currentCents} size="lg" />
+              <Text className={SUBTLE}>Next charge {formatFullDate(form.currentFirstCharge)}</Text>
               <Text className={SUBTLE}>{compare.currentCharges} × {priceText(current, currency, form.currentCadence)}</Text>
             </View>
             <View className={`min-w-0 sm:flex-1 ${PANEL}`}>
               <Text accessibilityRole="header" aria-level={3} className={HEADING}>Offer</Text>
               <Money currency={currency} cents={compare.offerCents} size="lg" />
+              <Text className={SUBTLE}>First charge {formatFullDate(form.offerFirstCharge)}</Text>
               {introductory !== null && promoEnd ? (
                 <Text className={SUBTLE}>{compare.introductoryCharges} × {priceText(introductory, currency, form.offerCadence)} before {formatFullDate(promoEnd)}</Text>
               ) : null}
               {compare.regularCharges > 0 ? (
                 <Text className={SUBTLE}>{compare.regularCharges} × {priceText(offer, currency, form.offerCadence)}{promoEnd ? ' after the promotion' : ''}</Text>
               ) : <Text className={SUBTLE}>{priceText(offer, currency, form.offerCadence)} after the promotion, outside this comparison</Text>}
-              <Text className={SUBTLE}>One-time fees at the start {formatMoney(fee, { currency })}</Text>
+              <Text className={SUBTLE}>One-time fees on the first offer charge {formatMoney(fee, { currency })}</Text>
             </View>
           </View>
+          <Text className={SUBTLE}>Check whether switching adds overlapping charges, prorated amounts, refunds, or an early exit fee. Enter any extra costs you expect to pay to switch.</Text>
           <View className="gap-1">
             <Text accessibilityRole="header" aria-level={3} className={HEADING}>Break-even</Text>
             <Text className={SUBTLE}>{compare.breakEven.kind === 'reached'
@@ -370,7 +404,7 @@ export function BillSavingsDialog({
             <Text className="text-sm font-semibold text-mint-700 dark:text-mint-300">{assumptions ? 'Hide assumptions' : 'Show assumptions'}</Text>
           </Pressable>
           {assumptions ? <Text className={SUBTLE}>
-            Both options start with a full charge on the comparison date. Calendar-based charges use the comparison day or the last available day of a shorter month. If you keep the current billing frequency, the current plan keeps its saved billing day after the first charge. The anniversary charge falls outside the first year. Include tax in your prices and check refunds, overlapping service, and proration with the provider.
+            The comparison covers one year from the earlier first charge to the day before its anniversary. Keeping the tracked date and frequency uses the saved current schedule, including its moves and skips. Edited terms use the entered dates and frequency. Calendar-based charges use their billing day or the last available day of a shorter month. Include tax in your prices and review longer commitments with the provider.
           </Text> : null}
           <View className={actionRow}>
             <Button label="Edit prices" className={actionWidth} variant="secondary" onPress={() => setStep('edit')} />
@@ -382,18 +416,19 @@ export function BillSavingsDialog({
           {summary}
           <View className="gap-2 rounded-2xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950 sm:p-4">
             <Text accessibilityRole="header" aria-level={3} className={HEADING}>Need a quote?</Text>
-            <Text className={SUBTLE}>{onConcierge ? 'Use call notes for your biller or check if a concierge can help.' : 'Use call notes to ask your biller about a lower price.'}</Text>
+            <Text className={SUBTLE}>Use the negotiation script and official billing links to ask your provider for a written quote.</Text>
             <View className={actionRow}>
+              <Button label="Prepare to negotiate" className={actionWidth} onPress={() => showGuide('edit')} />
               {helpAction}
-              <Button label="Prepare to negotiate" className={actionWidth} variant="ghost" onPress={() => showGuide('edit')} />
             </View>
           </View>
           <View className={PANEL}>
             <Text accessibilityRole="header" aria-level={3} className={HEADING}>Current terms</Text>
-            <Text className={SUBTLE}>Compare the same service over one year. Include tax in each price.</Text>
+            <Text className={SUBTLE}>Compare the same service over one year starting from the earlier first charge. Include tax in each price.</Text>
+            {!useTrackedDates ? <Text className={SUBTLE}>Confirm the current billing date and frequency with your biller. Entered terms project a regular schedule from that date.</Text> : null}
             <Field ref={currentPriceField} label="Current price per charge" value={form.current} onChangeText={(value) => update('current', value)}
               inputMode="decimal" keyboardType="decimal-pad" maxLength={18}
-              returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => startField.current?.focus()}
+              returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => currentChargeField.current?.focus()}
               error={attempted && current === null ? MONEY_ERROR : undefined} />
             {useLatest && latestPrice ? (
               <Button label={`Use recent matched charge · ${formatMoney(latestPrice.amountCents, { currency })} · ${formatShortDate(latestPrice.date)}`}
@@ -403,13 +438,15 @@ export function BillSavingsDialog({
                 }} />
             ) : null}
             <Choices compact label="Current billing frequency" value={form.currentCadence} options={CADENCES} onChange={(value) => update('currentCadence', value)} />
-            <BillDateInput ref={startField} label="Comparison start date" today={today} min={today} max="9998-12-31" value={form.start}
-              onChange={(value) => update('start', value)} returnKeyType={offerType === 'fixed' ? 'next' : 'done'} submitBehavior="submit"
+            <BillDateInput ref={currentChargeField} label="Next charge on current plan" today={today} min={today} max={LAST_FIRST_CHARGE}
+              value={form.currentFirstCharge} onChange={(value) => update('currentFirstCharge', value)}
+              returnKeyType={offerType === 'fixed' ? 'next' : 'done'} submitBehavior="submit"
               onSubmitEditing={() => {
-                if (offerType === 'fixed') (form.promo === 'none' ? offerField : introductoryField).current?.focus();
+                if (offerType === 'fixed') offerChargeField.current?.focus();
                 else Keyboard.dismiss();
               }}
-              error={attempted && !validStart ? 'Enter today or a future date through 9998.' : undefined} />
+              error={attempted ? currentChargeError : undefined} />
+            {currentDates === null ? <ErrorNotice message={TRACKED_DATES_ERROR} /> : null}
           </View>
           <View className={PANEL}>
             <Text accessibilityRole="header" aria-level={3} className={HEADING}>Offer terms</Text>
@@ -419,6 +456,11 @@ export function BillSavingsDialog({
             ]} onChange={(value) => update('offerType', value)} />
             {offerType === 'other' ? <Text className={SUBTLE}>{UNSUPPORTED_OFFER}</Text> : (
               <>
+                <BillDateInput ref={offerChargeField} label="First charge under offer" today={today} min={today} max={LAST_FIRST_CHARGE}
+                  value={form.offerFirstCharge} onChange={(value) => update('offerFirstCharge', value)}
+                  returnKeyType="next" submitBehavior="submit"
+                  onSubmitEditing={() => (form.promo === 'none' ? offerField : introductoryField).current?.focus()}
+                  error={attempted ? offerChargeError : undefined} />
                 <Choices compact label="Offer billing frequency" value={form.offerCadence} options={CADENCES} onChange={(value) => update('offerCadence', value)} />
                 <Choices label="Promotion" value={form.promo} options={PROMOTIONS} onChange={(value) => update('promo', value)} />
                 {form.promo !== 'none' ? (
@@ -431,13 +473,13 @@ export function BillSavingsDialog({
                       <Field ref={cutoffField} label="Months at the introductory price" value={form.months} onChangeText={(value) => update('months', value)}
                         inputMode="numeric" keyboardType="number-pad" maxLength={5}
                         returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => offerField.current?.focus()}
-                        error={attempted && (!months || validStart && introductory !== null && !promoEnd) ? 'Enter a whole number of months with an end date within the supported calendar.' : undefined} />
+                        error={attempted && (!months || validOfferCharge && introductory !== null && !promoEnd) ? 'Enter a whole number of months with an end date within the supported calendar.' : undefined} />
                     ) : (
-                      <BillDateInput ref={cutoffField} label="First date outside the promotion" today={today} min={validStart ? addBillDays(form.start, 1) : today}
+                      <BillDateInput ref={cutoffField} label="First date outside the promotion" today={today} min={validOfferCharge ? addBillDays(form.offerFirstCharge, 1) : today}
                         value={form.endsBefore} onChange={(value) => update('endsBefore', value)}
                         returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => offerField.current?.focus()}
-                        error={attempted && (!isValidIsoDate(form.endsBefore) || validStart && form.endsBefore <= form.start)
-                          ? 'Enter a date after the comparison start.' : undefined} />
+                        error={attempted && (!isValidIsoDate(form.endsBefore) || validOfferCharge && form.endsBefore <= form.offerFirstCharge)
+                          ? 'Enter a date after the first offer charge.' : undefined} />
                     )}
                     <Text className={SUBTLE}>Charges dated before the cutoff use the introductory price. Charges on or after that date use the regular price. Confirm the cutoff and billing dates with the provider.</Text>
                   </>
@@ -450,14 +492,14 @@ export function BillSavingsDialog({
                   <Field ref={feeField} label="One-time fees (optional)" value={form.fee} onChangeText={(value) => update('fee', value)}
                     inputMode="decimal" keyboardType="decimal-pad" maxLength={18} placeholder="0.00" className="min-w-0 sm:flex-1"
                     returnKeyType="done" submitBehavior="submit" onSubmitEditing={review}
-                    description="Include setup or switching fees."
+                    description="Include setup fees and other costs of switching. They count on the first offer charge date."
                     error={attempted && fee === null ? MONEY_ERROR : undefined} />
                 </View>
               </>
             )}
           </View>
           <View className={actionRow}>
-            {offerType === 'fixed' ? <Button label="Review comparison" className={actionWidth} onPress={review} /> : null}
+            {offerType === 'fixed' && currentDates !== null ? <Button label="Review comparison" className={actionWidth} onPress={review} /> : null}
             <Button label="Reset prices" className={actionWidth} variant="ghost" onPress={reset} />
           </View>
         </>

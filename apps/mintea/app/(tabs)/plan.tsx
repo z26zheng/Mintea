@@ -93,6 +93,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
   const goalCheck = useRef(0);
   const scroll = useRef<ScrollView>(null);
   const scrollContent = useRef<View>(null);
+  const savingsGuideHeading = useRef<Text>(null);
   const revealBudgetPurchase = useCallback<RevealBudgetPurchase>((title, current) => {
     if (!current()) return;
     if (Platform.OS === 'web') {
@@ -184,13 +185,24 @@ function Plan({ calendar }: { calendar: Calendar }) {
   }, [section, params.goalLocation]);
 
   const transfersTask = section === 'goals' && goalLocation === 'synced' && params.task === 'automated-savings';
-  const view = section === 'goals' ? `goals:${goalLocation ?? ''}${transfersTask ? ':transfers' : ''}` : section;
+  const contributionsTask = section === 'goals' && goalLocation === 'synced' && params.task === 'recurring-contributions';
+  const view = section === 'goals' ? `goals:${goalLocation ?? ''}${transfersTask ? ':transfers' : contributionsTask ? ':contributions' : ''}` : section;
   const scrolledView = useRef(view);
   useEffect(() => {
     if (scrolledView.current === view) return;
     scrolledView.current = view;
     scroll.current?.scrollTo({ y: 0, animated: false });
   }, [view]);
+  useEffect(() => {
+    if (!focused || (!transfersTask && !contributionsTask)) return;
+    const frame = requestAnimationFrame(() => {
+      const heading = savingsGuideHeading.current;
+      if (!heading) return;
+      if (Platform.OS === 'web') focusReturnedControl({ opener: heading, fallback: () => null }, document);
+      else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [contributionsTask, focused, transfersTask]);
 
   function saveGoal(goal: SavingsGoal) {
     return workspace.update((previous) => {
@@ -292,6 +304,31 @@ function Plan({ calendar }: { calendar: Calendar }) {
                   : workspace.isPending ? <Skeleton className="h-36 rounded-2xl" /> : null}
               </View>
               <View className={goalLocation === 'synced' ? 'gap-3' : 'hidden'} accessibilityElementsHidden={goalLocation !== 'synced'} importantForAccessibility={goalLocation === 'synced' ? 'auto' : 'no-hide-descendants'}>
+                {contributionsTask ? (
+                  <Card className="gap-2 rounded-[22px] p-4">
+                    <Text ref={savingsGuideHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+                      className="text-base font-semibold text-ink-950 dark:text-ink-50">Plan recurring savings</Text>
+                    <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                      Set up, change, or stop a bank transfer in your bank’s app or website.
+                    </Text>
+                    <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                      On a goal you track by hand, choose Set up recurring contributions or Manage plan. When a contribution is due, choose Review due contribution to record money you’ve set aside or skip that date.
+                    </Text>
+                    <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                      If your goal tracks a linked balance, use Transfer receipts to review eligible posted transfers. The balance already includes those deposits.
+                    </Text>
+                  </Card>
+                ) : null}
+                {transfersTask ? (
+                  <Card className="items-start gap-2 rounded-[22px] p-4">
+                    <Text ref={savingsGuideHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+                      className="text-base font-semibold text-ink-950 dark:text-ink-50">Test savings transfers</Text>
+                    <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                      Transfer schedules appear on eligible goals in enrolled test workspaces. They use the simulator or Dwolla Sandbox. No real funds move.
+                    </Text>
+                    <Button label="Plan recurring savings" variant="secondary" onPress={() => router.setParams({ task: 'recurring-contributions' })} />
+                  </Card>
+                ) : null}
                 {!online || workspace.sync.paused ? (
                   <Card className="items-start gap-3 rounded-[22px] p-4">
                     <ErrorNotice message="Connect to verify synced goals and linked balances." />
@@ -299,13 +336,6 @@ function Plan({ calendar }: { calendar: Calendar }) {
                   </Card>
                 ) : !showSyncedGoals && !workspace.sync.loadError ? <Skeleton className="h-36 rounded-2xl" /> : null}
                 <View className={showSyncedGoals ? '' : 'hidden'} accessibilityElementsHidden={!showSyncedGoals} importantForAccessibility={showSyncedGoals ? 'auto' : 'no-hide-descendants'}>
-                  {showSyncedGoals && transfersTask ? (
-                    <Text accessibilityLiveRegion="polite" className="mb-3 text-sm leading-5 text-ink-700 dark:text-ink-200">
-                      {workspace.sync.goals.length
-                        ? 'Check the goal’s transfer options. For active or paused schedules, choose Manage transfers.'
-                        : 'Add a synced goal to review its savings options.'}
-                    </Text>
-                  ) : null}
                   {syncedGoalsOpened ? (
                     <SavingsGoals goals={workspace.sync.goals} today={today} saving={workspace.sync.saving} synced
                       contributionScope={workspace.sync.scope ?? undefined}

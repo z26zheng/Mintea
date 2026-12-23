@@ -48,7 +48,9 @@ export function BillPrivateRequest({ kind, fullWidth = false }: { kind: Assisted
       <Pressable accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open, disabled: saving }}
         disabled={saving} onPress={() => { setOpen(!open); setFeedback(''); setError(''); }}
         className="min-h-11 justify-center rounded-xl border border-ink-200 px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-800">
-        <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{open ? 'Hide request template' : 'Copy or save a request'}</Text>
+        <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+          {open ? 'Hide request template' : kind === 'cancel' ? 'Cancellation request template' : 'Lower-price request template'}
+        </Text>
       </Pressable>
       {open ? (
         <View className="w-full gap-3 rounded-xl border border-ink-200 p-3 dark:border-ink-800">

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { buildRecurringWorkspace } from '../packages/core/src/domain/recurring.ts';
 
 const library = new URL('../packages/core/src/domain/billSavings.ts', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(context.parentURL === library && specifier.startsWith('.') ? specifier + '.ts' : specifier, context);
 } });
 const { billIntroductionEnd, billOfferPriceTarget, canCompareBill, compareBillCosts, isRecentBillComparisonCharge,
-  MAX_BILL_SAVINGS_CENTS } = await import(library);
+  MAX_BILL_SAVINGS_CENTS, trackedBillComparisonDates } = await import(library);
 hooks.deregister();
 
 function costs(overrides = {}) {
@@ -40,6 +41,34 @@ test('break-even includes the fee paid with the first invoice and the precise mo
   assert.deepEqual(result.breakEven, { kind: 'reached', date: '2027-04-30' });
 });
 
+test('an earlier offer does not invent a charge for the current plan', () => {
+  const result = costs({
+    start: '2027-01-01', current: { cents: 6_000, cadence: 'monthly', firstChargeOn: '2027-01-15' },
+    offer: { cents: 6_000, cadence: 'monthly', firstChargeOn: '2027-01-01' },
+  });
+  assert.equal(result.end, '2027-12-31');
+  assert.equal(result.currentCents, 72_000);
+  assert.equal(result.offerCents, 72_000);
+  assert.equal(result.savingsCents, 0);
+  assert.deepEqual(result.breakEven, { kind: 'reached', date: '2027-12-15' });
+});
+
+test('the first offer charge anchors both the fee and the promotional cutoff', () => {
+  const terms = {
+    start: '2027-01-01', current: { cents: 10_000, cadence: 'monthly' },
+    offer: { cents: 6_075, cadence: 'monthly', firstChargeOn: '2027-03-15' },
+    feeCents: 32_000, introduction: { cents: 0, months: 1 },
+  };
+  const result = costs(terms);
+  assert.equal(result.currentCents, 120_000);
+  assert.equal(result.offerCents, 86_675);
+  assert.equal(result.introductionEnd, '2027-04-15');
+  assert.equal(result.introductoryCharges, 1);
+  assert.equal(result.regularCharges, 9);
+  assert.deepEqual(result.breakEven, { kind: 'reached', date: '2027-04-01' });
+  assert.equal(billOfferPriceTarget(terms).maximumCents, 9_777);
+});
+
 test('a clipped first charge keeps the current plan’s saved month-end timing in the comparison', () => {
   const result = compareBillCosts({
     start: '2027-02-28', current: { cents: 1000, cadence: 'monthly', monthAnchorDay: 31 },
@@ -47,6 +76,63 @@ test('a clipped first charge keeps the current plan’s saved month-end timing i
   });
   assert.equal(result.currentCharges, 12);
   assert.deepEqual(result.breakEven, { kind: 'reached', date: '2027-11-30' });
+});
+
+const settled = { posted: new Set(), uncertain: new Set() };
+const mark = (nominal_date, moved_date, status = 'expected') => ({ nominal_date, moved_date, status });
+
+test('a moved charge keeps both that charge and the next nominal charge in the current year', () => {
+  const plan = { id: 'fixture-bill', name: 'Test bill', state: 'tracked', classification: 'subscription', currency: 'USD',
+    amount_cents: 10_000, account_id: null, source_payment_id: null, evidence_ids: [],
+    cadence: 'monthly', anchor_date: '2027-01-31', month_anchor_day: null };
+  const start = '2027-04-03';
+  const overrides = [{ ...mark('2027-03-31', start), bill_id: plan.id, ignored_payment_ids: [] }];
+  const { tracked: [bill], events } = buildRecurringWorkspace({
+    today: '2027-03-15', plans: [plan], overrides, detected: [], accounts: [], ledger: [],
+  });
+  assert.equal(bill.nextTrackedDue, start);
+  assert.equal(events.some(({ date }) => date === '2028-03-31'), false);
+  const currentDates = trackedBillComparisonDates(plan, overrides, settled, start, bill.nextTrackedDue);
+  assert.deepEqual(currentDates, [
+    '2027-04-03', '2027-04-30', '2027-05-31', '2027-06-30', '2027-07-31', '2027-08-31', '2027-09-30',
+    '2027-10-31', '2027-11-30', '2027-12-31', '2028-01-31', '2028-02-29', '2028-03-31',
+  ]);
+  const terms = {
+    start, current: { cents: 10_000, cadence: 'monthly' }, currentDates, offer: { cadence: 'monthly' }, feeCents: 0,
+  };
+  assert.equal(compareBillCosts({ ...terms, offer: { ...terms.offer, cents: 10_500 } }).savingsCents, 4_000);
+  assert.equal(billOfferPriceTarget(terms).maximumCents, 10_833);
+});
+
+test('a legacy month-end schedule returns to its anchor after a clipped first date', () => {
+  const plan = { cadence: 'monthly', anchor_date: '2027-01-31', month_anchor_day: null };
+  const start = '2027-02-28';
+  const dates = trackedBillComparisonDates(plan, [], settled, start, start);
+  assert.equal(dates.length, 12);
+  assert.deepEqual(dates.slice(0, 3), [start, '2027-03-31', '2027-04-30']);
+});
+
+test('a weekly comparison preserves later moves and removes skipped, paid and matched dates', () => {
+  const plan = { cadence: 'weekly', anchor_date: '2027-04-02', month_anchor_day: null };
+  const start = '2027-04-05';
+  const marks = [
+    mark('2027-04-02', start),
+    mark('2027-04-16', null, 'skipped'),
+    mark('2027-04-23', null, 'paid'),
+    mark('2027-05-07', '2027-05-08'),
+  ];
+  const paymentDates = { ...settled, posted: new Set(['2027-04-30']) };
+  const dates = trackedBillComparisonDates(plan, marks, paymentDates, start, start);
+  assert.deepEqual(dates.slice(0, 4), [start, '2027-04-09', '2027-05-08', '2027-05-14']);
+  assert.equal(trackedBillComparisonDates(plan, marks, paymentDates, start, '2027-04-06'), null);
+  assert.equal(trackedBillComparisonDates(plan, marks, { ...paymentDates, uncertain: new Set(['2027-04-09']) }, start, start), null);
+});
+
+test('an annual charge moved past a clipped February date preserves the next leap-day renewal', () => {
+  const start = '2027-03-05';
+  const plan = { cadence: 'annual', anchor_date: '2024-02-29', month_anchor_day: null };
+  assert.deepEqual(trackedBillComparisonDates(plan, [mark('2027-02-28', start)], settled, start, start),
+    [start, '2028-02-29']);
 });
 
 test('break-even reflects the first lasting catch-up across mixed cadences', () => {
@@ -87,6 +173,9 @@ test('comparison rejects unsupported dates, amounts, frequencies and promotions'
     { start: '2027-02-29' }, { start: '9999-01-01' }, { start: '1899-12-31' },
     { feeCents: -1 }, { feeCents: 1.5 }, { feeCents: Infinity }, { feeCents: MAX_BILL_SAVINGS_CENTS + 1 },
     { current: { cents: -1, cadence: 'monthly' } }, { offer: { cents: 25, cadence: 'once' } },
+    { current: { cents: 100, cadence: 'monthly', firstChargeOn: '2027-02-29' } },
+    { current: { cents: 100, cadence: 'monthly', firstChargeOn: '2027-01-30' } },
+    { offer: { cents: 100, cadence: 'monthly', firstChargeOn: '2028-01-31' } },
     { introduction: { cents: 0, months: 0 } }, { introduction: { cents: 0, months: 1.5 } },
     { introduction: { cents: 0, months: Number.MAX_SAFE_INTEGER } },
     { introduction: { cents: 0, endsBefore: '2027-01-31' } }, { introduction: { cents: 0, endsBefore: '2027-04-31' } },

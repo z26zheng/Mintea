@@ -261,15 +261,15 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   if (!setup && !hasHistory && !canLink && !snapshot.isError && !dialog) return null;
 
   const reviewTitle = confirmedRule ? 'Saved transfer schedule' : 'Review transfer authorization';
-  const title = dialog === 'setup' ? 'Schedule automated savings' : dialog === 'review' ? reviewTitle
-    : dialog === 'history' ? 'Automated savings history' : change ? ACTION[change.action].title : 'Manage automated savings';
+  const title = dialog === 'setup' ? 'Schedule test transfers' : dialog === 'review' ? reviewTitle
+    : dialog === 'history' ? 'Test transfer activity' : change ? ACTION[change.action].title : 'Manage test transfers';
 
   return (
     <View className="min-w-0 gap-2 rounded-2xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950/70 sm:p-4">
       <View className="flex-row items-start gap-3">
         <IconBadge name="repeat-outline" size={38} tone={program ? 'accent' : 'neutral'} />
         <View className="min-w-0 flex-1 gap-1">
-          <Text ref={sectionHeading} tabIndex={-1} accessibilityRole="header" aria-level={4} className={TRANSFER_HEADING}>Automated savings</Text>
+          <Text ref={sectionHeading} tabIndex={-1} accessibilityRole="header" aria-level={4} className={TRANSFER_HEADING}>Test savings transfers</Text>
           {program ? <Text className="text-xs font-semibold text-mint-800 dark:text-mint-200">
             {SAVINGS_TRANSFER_PROGRAM[program]}{rule ? ` · ${RULE_STATUS[rule.status]}` : ''}
           </Text> : null}
@@ -297,9 +297,9 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
           ) : null}
         </View>
       </View>
-      {snapshot.isError ? <ErrorNotice message="Couldn’t check automated savings."
+      {snapshot.isError ? <ErrorNotice message="Couldn’t check test savings transfers."
         onRetry={online ? () => { void snapshot.refetch(); } : undefined} /> : null}
-      {!online ? <Text className={TRANSFER_DETAIL}>Connect to manage automated savings.</Text> : null}
+      {!online ? <Text className={TRANSFER_DETAIL}>Connect to manage test savings transfers.</Text> : null}
       {canManage || canStart || hasHistory || canLink ? <View className="flex-row flex-wrap gap-1">
         {canManage || canStart ? <SavingsGoalAction ref={mainTrigger} goalName={goal.name} prominent disabled={actionBlocked || busy}
           label={canManage ? 'Manage transfers' : rule ? 'Set up new schedule' : 'Set up transfers'} onPress={() => open(canManage ? 'manage' : 'setup')} /> : null}
