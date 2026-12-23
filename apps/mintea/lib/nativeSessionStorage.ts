@@ -17,10 +17,17 @@ type Manifest =
   | { kind: 'missing' | 'removed' | 'invalid' }
   | { kind: 'legacy'; count: number }
   | { kind: 'bank'; bank: Bank; count: number };
+type RemovalReceipt = {
+  marker: string;
+  previous: Manifest;
+  raw: string | null;
+  related: readonly string[];
+};
+type RemovalFence = { receipt?: RemovalReceipt };
 
 function parseManifest(raw: string | null): Manifest {
   if (raw === null) return { kind: 'missing' };
-  if (raw === REMOVED) return { kind: 'removed' };
+  if (/^session-v2:removed(?::[1-9]\d*)?$/.test(raw)) return { kind: 'removed' };
   const match = /^session-v2:([ab]):([1-9]\d*)$/.exec(raw);
   const count = parseChunkCount(match?.[2] ?? raw, MAX_CHUNKS);
   if (count === null) return { kind: 'invalid' };
@@ -36,7 +43,7 @@ let stageSequence = 0;
 
 export function createNativeSessionStorage(secure: SessionStorage, legacy: SessionStorage) {
   const pending = new Map<string, Promise<void>>();
-  const removalFences = new Map<string, symbol>();
+  const removalFences = new Map<string, RemovalFence>();
   const retiredLegacy = new Set<string>();
   const inspected = new Set<string>();
 
@@ -117,12 +124,15 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
     ]);
   }
 
-  async function writePointer(key: string, pointer: string, previous?: string | null) {
+  async function writePointer(key: string, pointer: string, previous?: string | null, onUnconfirmed?: () => void) {
     try {
       await secure.setItem(key, pointer);
     } catch (error) {
       // SecureStore can persist a write before reporting an error.
-      const stored = await secure.getItem(key);
+      const stored = await secure.getItem(key).catch((readError) => {
+        onUnconfirmed?.();
+        throw readError;
+      });
       if (stored !== pointer) {
         if (previous !== undefined && stored !== previous) return false;
         throw error;
@@ -201,11 +211,17 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
     await Promise.all([retired, cleanRemoved(key, previous)]);
   }
 
-  async function commitRemoval(key: string, previousPointer: string | null, canCommit: () => boolean, onCommit: () => void) {
-    return publishStagedPointer(key, previousPointer, REMOVED, canCommit, async () => {
+  async function commitRemoval(key: string, previousPointer: string | null, marker: string, canCommit: () => boolean,
+    onUnconfirmed: () => void, onCommit: () => void) {
+    return publishStagedPointer(key, previousPointer, marker, canCommit, async () => {
+      let unconfirmed = false;
       try {
-        if (!await writePointer(key, REMOVED, previousPointer)) return false;
+        if (!await writePointer(key, marker, previousPointer, () => {
+          unconfirmed = true;
+          onUnconfirmed();
+        })) return false;
       } catch (error) {
+        if (unconfirmed) throw error;
         // A fallback deletion of the committed pointer must not expose a
         // plaintext copy. Leave legacy data alone while cancellation is possible.
         const legacySafe = retiredLegacy.has(key) || await legacy.getItem(retirementKey(key)) !== null ||
@@ -223,26 +239,40 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
     });
   }
 
-  async function removeChecked(key: string, pointer: string | null, previous: Manifest, canCommit: () => boolean,
+  function finishRemoval(key: string, previous: Manifest, related: readonly string[]) {
+    // Cleanup cannot undo the committed removal.
+    return Promise.allSettled([
+      retireLegacy(key, true), cleanRemoved(key, previous), ...related.map((name) => removeItem(name)),
+    ]);
+  }
+
+  async function removeChecked(key: string, pointer: string | null, previous: Manifest, raw: string | null, canCommit: () => boolean,
     related: readonly string[] = []) {
-    const stopReads = () => removalFences.set(key, Symbol());
+    const fence = removalFences.get(key);
+    const marker = `${REMOVED}:${++stageSequence}`;
+    const stopReads = () => removalFences.set(key, {});
+    const remember = () => {
+      // The write was already issued. A retry still has to find this exact
+      // marker and prove it owns the original session.
+      if (removalFences.get(key) === fence) {
+        removalFences.set(key, { receipt: { marker, previous, raw, related: [...related] } });
+      }
+    };
     try {
-      if (!await commitRemoval(key, pointer, canCommit, stopReads)) return false;
+      if (!await commitRemoval(key, pointer, marker, canCommit, remember, stopReads)) return false;
     } catch (error) {
-      // Keep a failed sign-out out of SDK reads until it can be retried.
-      if (canCommit()) stopReads();
+      // Keep failed sign-outs out of SDK reads, retaining any receipt.
+      if (removalFences.get(key) === fence && canCommit()) stopReads();
       throw error;
     }
 
-    // Cleanup cannot undo the committed removal.
-    await Promise.allSettled([retireLegacy(key, true), cleanRemoved(key, previous),
-      ...related.map((name) => removeItem(name))]);
+    await finishRemoval(key, previous, related);
     return true;
   }
 
   function removeItem(key: string) {
     // An already queued read must not deliver a session after removal starts.
-    removalFences.set(key, Symbol());
+    removalFences.set(key, {});
     return inOrder(key, async () => {
       const previous = parseManifest(await secure.getItem(key).catch(() => null));
       await removeDurably(key, previous);
@@ -310,10 +340,21 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
       return inOrder(key, async () => {
         const fence = removalFences.get(key);
         const previousPointer = await secure.getItem(key);
+        const receipt = fence?.receipt;
+        if (receipt && receipt.marker === previousPointer) {
+          const sameCleanup = related.length === receipt.related.length &&
+            related.every((name, index) => name === receipt.related[index]);
+          // Use the original session for the caller's session and scope checks.
+          if (!sameCleanup || !matches(receipt.raw) || removalFences.get(key) !== fence) return false;
+          removalFences.set(key, {});
+          await finishRemoval(key, receipt.previous, receipt.related);
+          return true;
+        }
+        if (fence?.receipt) delete fence.receipt;
         const previous = parseManifest(previousPointer);
         const raw = await readDurable(key, previous);
         const canCommit = () => removalFences.get(key) === fence && matches(raw);
-        return removeChecked(key, previousPointer, previous, canCommit, related);
+        return removeChecked(key, previousPointer, previous, raw, canCommit, related);
       });
     },
   };
@@ -341,7 +382,7 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
               },
             })) return false;
           } else if (name === key) {
-            if (!await removeChecked(key, previousPointer, previous, canPublish)) return false;
+            if (!await removeChecked(key, previousPointer, previous, raw, canPublish)) return false;
           } else if (value === null) await storage.removeItem(name);
           else await storage.setItem(name, value);
         }

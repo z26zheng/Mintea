@@ -184,6 +184,32 @@ export function installNativeAuthPrimitives(
   };
 }
 
+/** Retire a callback's UI and continuation while its isolated request winds down. */
+export function createNativeReturnScopes() {
+  const active = new Map<AbortController, string | null>();
+  return {
+    run(attempt: string | null, work: (signal: AbortSignal) => Promise<void>) {
+      const controller = new AbortController();
+      const { signal } = controller;
+      active.set(controller, attempt);
+      let retire: (() => void) | undefined;
+      const canceled = new Promise<void>((resolve) => {
+        retire = resolve;
+        signal.addEventListener('abort', retire, { once: true });
+      });
+      return Promise.race([work(signal), canceled]).finally(() => {
+        if (retire) signal.removeEventListener('abort', retire);
+        active.delete(controller);
+      });
+    },
+    cancel(attempt?: string) {
+      for (const [controller, id] of active) {
+        if (!attempt || id === attempt) controller.abort();
+      }
+    },
+  };
+}
+
 /**
  * Startup Linking.getInitialURL and the running-app event can deliver the same
  * one-time code. Serialize exchanges, retaining only short-lived fingerprints
