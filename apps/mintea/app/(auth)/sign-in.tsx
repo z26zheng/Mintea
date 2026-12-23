@@ -154,6 +154,23 @@ export default function SignIn() {
     return () => window.removeEventListener('pageshow', cancelGoogle);
   }, [cancelGoogle]);
 
+  if (Platform.OS !== 'web' && isLoading && !session && (busy === 'google' || busy === 'apple')) {
+    return (
+      <AuthFrame title="Finishing sign-in" layoutHeight={layoutHeight}>
+        <Loading label="Opening Mintea…" />
+        <AuthButton label="Cancel sign-in" secondary onPress={() => {
+          const action = activeAction.current;
+          if (!action?.cancellation) return;
+          activeAction.current = null;
+          action.cancellation.abort();
+          setBusy(null);
+          authTask.abandon();
+          if (shortcut) homeShortcutInbox.abandon(shortcut.id);
+          router.dismissTo('/');
+        }} />
+      </AuthFrame>
+    );
+  }
   if (isLoading || mfaStatus === 'checking') return <Loading label="Opening Mintea…" />;
   // Wait for the local password response to claim a task before the SDK's
   // earlier session notification can send this form to its destination.
@@ -182,8 +199,9 @@ export default function SignIn() {
 
   function start(kind: Action) {
     if (activeAction.current) return null;
-    const action = { kind, cancellation: kind === 'password' && !isSignUp
-      ? new AbortController() : undefined };
+    const canCancel = (kind === 'password' && !isSignUp) ||
+      (Platform.OS !== 'web' && (kind === 'google' || kind === 'apple'));
+    const action = { kind, cancellation: canCancel ? new AbortController() : undefined };
     activeAction.current = action;
     setBusy(kind);
     setError(null);
@@ -299,7 +317,9 @@ export default function SignIn() {
       const switching = statusKey === 'switch-account';
       const result = pastedWebInvite
         ? await signInWithProvider(provider, null, switching, true)
-        : await signInWithProvider(provider, invite, switching);
+        : action.cancellation
+          ? await signInWithProvider(provider, invite, switching, undefined, action.cancellation.signal)
+          : await signInWithProvider(provider, invite, switching);
       if (Platform.OS !== 'web' || result === false) finish(action);
     } catch (caught) {
       if (activeAction.current !== action) return;

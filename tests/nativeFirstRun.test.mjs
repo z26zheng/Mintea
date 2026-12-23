@@ -859,7 +859,73 @@ test('the account switch form releases provider and password actions after brows
   screen.render();
   assert.equal(screen.actions.get('Sign in with Apple').disabled, false);
   assert.equal(screen.actions.get('Sign in').disabled, false);
-  assert.deepEqual(starts, [['google', null, true]]);
+  assert.deepEqual(starts.map((args) => args.slice(0, 4)), [['google', null, true, undefined]]);
+  assert.equal(starts[0][4]?.aborted, false);
+});
+
+test('native provider sign-in aborts on route departure without interrupting a later choice', async () => {
+  for (const platform of ['ios', 'android']) {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const requests = [first, second];
+    const signals = [];
+    const screen = view('app/(auth)/sign-in.tsx', { platform, auth: {
+      providers: ['google'],
+      signInWithProvider: (_provider, _invite, _switching, _review, signal) => {
+        signals.push(signal);
+        return requests.shift().promise;
+      },
+    } });
+    screen.render();
+    screen.focusCurrentRoute();
+    const leaving = screen.actions.get('Continue with Google').onPress();
+    screen.render();
+    assert.equal(signals[0].aborted, false);
+    assert.equal(screen.actions.get('Sign in').disabled, true);
+
+    screen.blurCurrentRoute();
+    assert.equal(signals[0].aborted, true);
+    screen.render();
+    screen.focusCurrentRoute();
+    const retrying = screen.actions.get('Continue with Google').onPress();
+    assert.equal(signals[1].aborted, false);
+
+    first.reject(new AuthActionError('Abandoned provider response'));
+    await leaving;
+    assert.doesNotMatch(screen.render(), /Abandoned provider response/);
+    assert.equal(screen.actions.get('Sign in').disabled, true);
+    second.resolve();
+    await retrying;
+    screen.render();
+    assert.equal(screen.actions.get('Sign in').disabled, false);
+  }
+});
+
+test('canceling a pending native provider return opens a signed-out welcome route', async () => {
+  const provider = Promise.withResolvers();
+  let signal;
+  const authTask = authFlow.createAuthTask();
+  authTask.rememberGuarded('/account/new');
+  const auth = {
+    authTask, providers: ['google'],
+    signInWithProvider: (_provider, _invite, _switching, _review, current) => { signal = current; return provider.promise; },
+  };
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'android', auth });
+  screen.render();
+  const signingIn = screen.actions.get('Continue with Google').onPress();
+  auth.isLoading = true;
+  screen.render();
+  screen.actions.get('Cancel sign-in').onPress();
+
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(screen.calls, [['dismissTo', '/']]);
+  assert.equal(authTask.peek(), null);
+  auth.isLoading = false;
+  provider.resolve();
+  await signingIn;
+  const home = view('app/index.tsx', { platform: 'android', auth });
+  assert.match(home.render(), /Welcome to Mintea/);
+  assert.deepEqual(home.calls, []);
 });
 
 test('web sign-in cancels Google on blur and ignores a late result after refocus', async () => {
@@ -943,7 +1009,8 @@ test('an Apple sign-in retry uses account switch mode only when the route restor
     });
     assert.match(screen.render(), /Could not finish Apple sign-in/);
     await screen.actions.get('Sign in with Apple').onPress();
-    assert.deepEqual(starts, [['apple', null, status === 'switch-account']]);
+    assert.deepEqual(starts.map((args) => args.slice(0, 4)), [['apple', null, status === 'switch-account', undefined]]);
+    assert.equal(starts[0][4]?.aborted, false);
   }
 });
 

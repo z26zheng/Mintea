@@ -2632,14 +2632,33 @@ test('a native recovery return accepts a refreshed reader and rejects a differen
   }
 });
 
-test('native provider sign-in accepts an iOS browser result without a Linking event and retains its MFA invitation', async () => {
+test('a committed iOS provider return retains its MFA invitation when the auth route suspends', async () => {
   const invite = 'a'.repeat(64);
-  const view = authProvider('/', null, knownSession('apple-reader'), { ...ios, mfaStatus: 'required' });
+  const form = new AbortController();
+  const committed = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  function memory(beforeRemove) {
+    const values = new Map();
+    return {
+      getItem: async (name) => values.get(name) ?? null,
+      setItem: async (name, value) => { values.set(name, value); },
+      async removeItem(name) {
+        await beforeRemove?.(name);
+        values.delete(name);
+      },
+    };
+  }
+  const storage = createNativeSessionStorage(memory(async (name) => {
+    if (name !== 'sb-project-auth-token.session-v2.staged') return;
+    committed.resolve();
+    await finish.promise;
+  }), memory());
+  const view = authProvider('/', null, knownSession('apple-reader'), { ...ios, mfaStatus: 'required', nativeStorage: storage });
   view.render();
   await tick();
   const auth = view.render();
   assert.deepEqual(auth.providers, ['google', 'apple']);
-  const opened = auth.signInWithProvider('apple', invite, true);
+  const opened = auth.signInWithProvider('apple', invite, true, undefined, form.signal);
   await tick();
   const [{ provider, options }] = view.authorizations;
   assert.equal(provider, 'apple');
@@ -2647,8 +2666,18 @@ test('native provider sign-in accepts an iOS browser result without a Linking ev
   assert.equal(options.queryParams, undefined);
   assert.doesNotMatch(options.redirectTo, new RegExp(invite));
   assert.equal(view.browserOpen.options.preferEphemeralSession, true);
+  // The stub SDK writes the verifier to its map. Mirror the native SDK's
+  // live session-storage write for this test using an actual native adapter.
+  await storage.setItem(`${view.key}-code-verifier`, 'fixture-verifier');
   view.browserOpen.resolve({ type: 'success', url: `${options.redirectTo}&code=fixture-apple` });
-  await opened;
+  await Promise.race([committed.promise, opened.then(() => assert.fail('The returned credential did not reach its commit.'))]);
+  try {
+    assert.equal(view.render().session?.user.id, 'apple-reader');
+    form.abort();
+  } finally {
+    finish.resolve();
+    await opened;
+  }
   view.render();
   await tick();
   const signedIn = view.render();
@@ -2898,6 +2927,51 @@ test('failed cold Apple returns distinguish account switches from ordinary sign-
     assert.equal(auth.authReturn.retryAccountSwitch, switching ? true : undefined);
     assert.match(auth.linkError, /Could not finish Apple sign-in/);
     assert.doesNotMatch(auth.linkError, /Google/);
+  }
+});
+
+test('leaving native provider sign-in retires both a late browser return and an in-flight exchange', async () => {
+  for (const options of [ios, android]) {
+    for (const phase of ['browser', 'exchange']) {
+      const form = new AbortController();
+      const exchange = Promise.withResolvers();
+      const view = authProvider('/sign-in', null, knownSession('abandoned-reader'), { ...options, deferExchange: exchange.promise });
+      view.render();
+      await tick();
+      const opened = view.render().signInWithProvider('google', null, true, undefined, form.signal);
+      await tick();
+      const [authorization] = view.authorizations;
+      const url = `${authorization.options.redirectTo}&code=fixture-departed`;
+      try {
+        if (phase === 'exchange') {
+          view.link(url);
+          await tick();
+          assert.equal(view.calls.length, 1);
+          assert.equal(view.render().isLoading, true);
+          // Expo returns the same URL through Linking and the browser.
+          view.browserOpen.resolve({ type: 'success', url });
+          await tick();
+        }
+
+        view.visit('/');
+        form.abort();
+        if (phase === 'browser') view.browserOpen.resolve({ type: 'success', url });
+        await opened;
+        assert.equal(view.render().isLoading, false, phase);
+        assert.equal(view.render().session, null, phase);
+        assert.equal(view.items.has(`${view.key}-native-oauth`), false, phase);
+        assert.equal(view.items.has(`${view.key}-code-verifier`), false, phase);
+      } finally {
+        exchange.resolve();
+      }
+      view.link(url);
+      await tick();
+      assert.equal(view.calls.length, phase === 'exchange' ? 1 : 0, phase);
+      assert.equal(view.render().session, null, phase);
+      assert.equal(view.items.has(view.key), false, phase);
+      assert.equal(view.render().authReturn, null, phase);
+      assert.equal(view.render().linkError, null, phase);
+    }
   }
 });
 
