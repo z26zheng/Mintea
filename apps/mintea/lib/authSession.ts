@@ -122,16 +122,22 @@ export async function forgetLocalSession(
 /** Give the SDK its own view of shared storage, separate from app reads and sign-out. */
 export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKey: string,
   staleWrite: () => Error, send: typeof fetch = globalThis.fetch) {
-  type RefreshSnapshot = { raw: string | null; verifier: string | null };
-  type RefreshAttempt = { body: string; snapshot: RefreshSnapshot; retryUntil: number };
+  type CleanupSnapshot = { raw: string | null; verifier: string | null };
+  type RefreshAttempt = { body: string; snapshot: CleanupSnapshot; retryUntil: number };
   const observed = new Set<string>();
   const verifierKey = sessionKey + '-code-verifier';
   const userKey = sessionKey + '-user';
   let lastRead: string | null = null;
   let verifier: string | null = null;
-  let failedRefresh: RefreshSnapshot | null = null;
+  let failedRefresh: CleanupSnapshot | null = null;
+  let revokedUser: CleanupSnapshot | null = null;
   let retry: RefreshAttempt | null = null;
   let retryExpiry: ReturnType<typeof setTimeout> | undefined;
+
+  function isRetryableStatus(status: number) {
+    // The installed SDK retries these infrastructure statuses without reading the body.
+    return (status >= 500 && status <= 504) || (status >= 520 && status <= 530);
+  }
 
   function clearRetry() {
     clearTimeout(retryExpiry);
@@ -160,21 +166,23 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   }
 
   async function sendOtherRequest(input: RequestInfo | URL, init?: RequestInit) {
-    const pendingFailure = failedRefresh;
-    const raw = lastRead;
+    if (init?.method !== 'GET' || !/\/auth\/v1\/user(?:\?|$)/.test(String(input))) return send(input, init);
+    const raw = await storage.getItem(sessionKey);
     const token = storedAccessToken(raw);
-    if (!pendingFailure || !token || init?.method !== 'GET' || !/\/auth\/v1\/user(?:\?|$)/.test(String(input)) ||
-        new Headers(init.headers).get('Authorization') !== `Bearer ${token}`) return send(input, init);
-
-    const priorVerifier = await storage.getItem(verifierKey);
+    const matches = token && new Headers(init.headers).get('Authorization') === `Bearer ${token}`;
+    const priorVerifier = matches ? await storage.getItem(verifierKey) : null;
     const response = await send(input, init);
-    if (!response.ok && failedRefresh === pendingFailure) {
+    if (!response.ok && !isRetryableStatus(response.status)) {
       try {
         const error = await response.clone().json();
-        // An earlier proactive refresh can leave the old snapshot armed. A
-        // new /user revocation identifies its own credential by Authorization.
-        if ((error?.code ?? error?.error_code) === 'session_not_found' && failedRefresh === pendingFailure) {
-          failedRefresh = { raw, verifier: priorVerifier };
+        const version = response.headers.get('X-Supabase-Api-Version');
+        const versionDate = version && /^\d{4}-\d{2}-\d{2}$/.test(version) ? Date.parse(`${version}T00:00:00Z`) : 0;
+        const code = versionDate >= Date.UTC(2024, 0, 1) && typeof error?.code === 'string'
+          ? error.code : error?.error_code;
+        // A session read or refresh may have picked up another login during
+        // getUser(). Clean up only the credential this request submitted.
+        if (code === 'session_not_found') {
+          revokedUser = { raw: matches ? raw : null, verifier: priorVerifier };
         }
       } catch { /* Let AuthClient handle the original response. */ }
     }
@@ -193,8 +201,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     const attempt = original ?? await captureRefresh(init.body);
     try {
       const response = await send(input, init);
-      // The installed SDK retries transport exceptions and infrastructure statuses.
-      if ((response.status >= 500 && response.status <= 504) || (response.status >= 520 && response.status <= 530)) {
+      if (isRetryableStatus(response.status)) {
         allowRetry(attempt);
       } else if (!response.ok) {
         failedRefresh = attempt.snapshot;
@@ -245,8 +252,9 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
         return;
       }
       if (key !== sessionKey) return storage.removeItem(key);
-      const attempt = failedRefresh;
+      const attempt = revokedUser ?? failedRefresh;
       const expected = attempt ? attempt.raw : lastRead;
+      revokedUser = null;
       failedRefresh = null;
       clearRetry();
       lastRead = null;

@@ -255,6 +255,69 @@ test('getUser does not mistake its own failed refresh for revocation of a replac
   }
 });
 
+for (const timing of ['replacement read by the old client', 'new verifier only', 'explicit old token', 'unchanged']) {
+  test(`a delayed user revocation cleans up only the submitted session and verifier (${timing})`, async () => {
+    const key = 'fixture-session';
+    const verifier = `${key}-code-verifier`;
+    const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+    const first = { ...session('first', 'first-token'), refresh_token: 'first-refresh', expires_at: expiresAt };
+    const second = { ...session('second', 'second-token'), refresh_token: 'second-refresh', expires_at: expiresAt, expires_in: 3600 };
+    const values = new Map([[key, JSON.stringify(timing === 'explicit old token' ? second : first)], [verifier, 'first verifier']]);
+    const backend = {
+      getItem: (name) => values.get(name) ?? null,
+      setItem: (name, value) => values.set(name, value),
+      removeItem: (name) => values.delete(name),
+    };
+    const open = () => createWebAuthStorage(() => backend, async (write) => write());
+    const started = Promise.withResolvers();
+    const revocation = Promise.withResolvers();
+    const client = (send) => {
+      const storage = guardSessionWrites(open(), key, () => new AuthRetryableFetchError('stale refresh', 409), send);
+      return new AuthClient({ url: 'https://example.test/auth/v1', storage, storageKey: key,
+        autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true, fetch: storage.fetch });
+    };
+    const oldTab = client(async (url, init) => {
+      assert.equal(new URL(url).pathname, '/auth/v1/user');
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer first-token');
+      started.resolve();
+      return revocation.promise;
+    });
+    const newTab = client(async (url) => {
+      assert.equal(new URL(url).searchParams.get('grant_type'), 'password');
+      return Response.json(second);
+    });
+    if (timing === 'explicit old token') assert.equal((await oldTab.getSession()).data.session.user.id, 'second');
+    const user = oldTab.getUser(timing === 'explicit old token' ? first.access_token : undefined);
+    const respond = () => revocation.resolve(Response.json({ code: 'session_not_found', message: 'Fixture revoked' },
+      { status: 401, headers: { 'X-Supabase-Api-Version': '2024-01-01' } }));
+    try {
+      await started.promise;
+      if (timing === 'replacement read by the old client') {
+        assert.ifError((await newTab.signInWithPassword({ email: 'fixture@example.test', password: 'unused fixture' })).error);
+        assert.equal((await oldTab.getSession()).data.session.user.id, 'second');
+      }
+      if (timing !== 'unchanged') await open().setItem(verifier, 'new verifier');
+
+      respond();
+      assert.equal((await user).error?.name, 'AuthSessionMissingError');
+      if (timing === 'unchanged') assert.equal(values.size, 0);
+      else {
+        const current = timing === 'new verifier only' ? first : second;
+        assert.equal(JSON.parse(values.get(key) ?? 'null')?.user.id, current.user.id);
+        assert.equal(values.get(verifier), 'new verifier');
+        if (current === second) {
+          assert.equal(await forgetLocalSession(open(), key, first), null);
+          assert.deepEqual(await forgetLocalSession(open(), key, second), { accessToken: second.access_token });
+          assert.equal(values.size, 0);
+        }
+      }
+    } finally {
+      respond();
+      await Promise.all([oldTab.dispose(), newTab.dispose()]);
+    }
+  });
+}
+
 test('a credential replacement inside the old read/delete interval wins over a waiting sign-out', async () => {
   const key = 'fixture-session';
   const values = new Map([[key, JSON.stringify(session('first', 'old-token'))]]);
