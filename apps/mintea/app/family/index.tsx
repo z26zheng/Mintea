@@ -1,5 +1,5 @@
 import { Activity, useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { commitFamilyExit, fetchProfile } from '@mintea/core';
@@ -8,6 +8,7 @@ import { useAuth, useClient } from '../../lib/auth';
 import { Button, Card, ErrorNotice, IconBadge, IconButton, Loading, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { RequireAuth } from '../../components/RequireAuth';
 import { WorkspacePage, useWorkspaceSidebar } from '../../components/WorkspacePage';
+import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { FamilyMoney } from '../../components/family/FamilyMoney';
 import { FamilyPeople } from '../../components/family/FamilyPeople';
@@ -29,6 +30,8 @@ const PANELS: { value: FamilyPanel; label: string }[] = [
 
 function FamilyScreen({ readerId }: { readerId: string }) {
   const router = useRouter();
+  const openModal = useRouteModal();
+  const heading = useRef<Text>(null);
   const client = useClient();
   const queryClient = useQueryClient();
   const scopeMonitor = useAccountAccess()?.monitor;
@@ -116,7 +119,8 @@ function FamilyScreen({ readerId }: { readerId: string }) {
             keyboardShouldPersistTaps="handled">
             <View className="flex-row flex-wrap items-center justify-between gap-3">
               <View className="min-w-[145px] flex-1">
-                <Text accessibilityRole="header" aria-level={sidebar ? 1 : 2}
+                <Text ref={heading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
+                  accessibilityRole="header" aria-level={sidebar ? 1 : 2}
                   className={sidebar ? 'text-[36px] font-semibold leading-[44px] tracking-[-1.25px] text-ink-900 dark:text-ink-50'
                     : 'text-2xl font-semibold tracking-tight text-ink-900 dark:text-ink-50 sm:text-3xl web:[overflow-wrap:anywhere]'}>
                   {sidebar ? 'Family' : access.workspace.household.name}
@@ -126,7 +130,8 @@ function FamilyScreen({ readerId }: { readerId: string }) {
                 </Text>
               </View>
               <View className="flex-row flex-wrap items-center gap-2">
-                <Button label="Join a family" variant="secondary" onPress={() => router.push('/family/accept')} />
+                <Button label="Join a family" variant="secondary" onPress={(event) =>
+                  openModal('/family/accept', event.currentTarget, () => heading.current)} />
                 <IconButton name="refresh-outline" label="Refresh family" disabled={accountAccess.isFetching} onPress={() => {
                   void accountAccess.refetch();
                 }} />

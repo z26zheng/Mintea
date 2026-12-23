@@ -35,3 +35,35 @@ test('previously issued browser invitations with query tokens can still be paste
   const token = 'cd'.repeat(32);
   assert.equal(authFlow.readFamilyInvitationInput(`${origin}/family/accept?token=${token}`, origin), token);
 });
+
+test('native invitation review accepts generated links only from its web deployment or production', () => {
+  const origin = 'https://preview.mintea.example.test';
+  const token = 'ac'.repeat(32);
+  const browser = {};
+  const modules = { 'react-native': { Platform: { OS: 'web' } }, '../../lib/authFlow': authFlow };
+  new Function('require', 'exports', 'window', outputText)((id) => modules[id] ?? {}, browser, { location: { origin } });
+  const link = browser.inviteUrl(token);
+  const review = new URL('../apps/mintea/app/family/accept.tsx', import.meta.url);
+  const compiled = ts.transpileModule(readFileSync(review, 'utf8') + '\nexport { invitationToken };', {
+    fileName: review.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  for (const OS of ['android', 'ios']) {
+    const native = {};
+    const env = { EXPO_PUBLIC_MINTEA_WEB_ORIGIN: origin + '/' };
+    const dependencies = { ...modules, 'react-native': { Platform: { OS } } };
+    new Function('require', 'exports', 'process', compiled)((id) => dependencies[id] ?? {}, native, { env });
+    assert.equal(native.invitationToken(link), token);
+    assert.equal(native.invitationToken(link.replace(origin, 'https://other.mintea.example.test')), null);
+    assert.equal(native.invitationToken(link.replace('https://', 'https://reader@')), null);
+    for (const invalid of [undefined, origin + '/wrong', 'https://*.mintea.example.test', origin + '?redirect=another']) {
+      env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN = invalid;
+      assert.equal(native.invitationToken(link), null);
+    }
+    for (const other of ['http://127.0.0.1:8135', 'http://localhost:8081', 'http://example.test']) {
+      env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN = other;
+      assert.equal(native.invitationToken(link.replace(origin, other)), other === 'http://example.test' ? null : token);
+    }
+    assert.equal(native.invitationToken(link.replace(origin, 'https://mintea-seven.vercel.app')), token);
+    assert.equal(native.invitationToken(token), token);
+  }
+});

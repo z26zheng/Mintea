@@ -218,7 +218,10 @@ function exactAmountFromSearch(value: string) {
   const match = /^([+\-−]?)\$?([\d.,]*\d)$/.exec(value.trim());
   if (!match) return null;
   const [, sign, amount] = match;
-  const normalized = decimalFormAmount(amount!);
+  // Activity formats grouped amounts with a decimal point on every device.
+  // Without that point, a single comma may belong to the local decimal keyboard.
+  const normalized = /^[1-9]\d{0,2}(?:,\d{3})+\.\d{1,2}$/.test(amount!)
+    ? amount!.replaceAll(',', '') : decimalFormAmount(amount!);
   const cents = normalized === null ? null : parseManualAccountAmount(normalized);
   if (cents === null || (cents === 0 && sign)) return null;
   const direction: Direction | undefined = sign === '+' ? 'income' : sign ? 'expense' : undefined;

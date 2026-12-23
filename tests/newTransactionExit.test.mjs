@@ -194,7 +194,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/breakpoints': { BREAKPOINTS: { lg: 1024 } },
     '../../lib/formKeyboard': { ...formKeyboard, decimalFormAmount: (amount) => formKeyboard.decimalFormAmount(amount, locale) },
-    '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => {
+    '../../lib/routeModal': { useReplaceRouteModal: () => expo.useRouter().replace, useRouteModal: () => (href, opener, fallback) => {
       modalOpeners.push({ opener, fallback });
       expo.useRouter().push(href);
     } },

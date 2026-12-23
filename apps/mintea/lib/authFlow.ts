@@ -119,13 +119,20 @@ export function familyInviteFromFragment(fragment: Param): string | null {
 
 const familyInviteOrigin = 'https://mintea-seven.vercel.app';
 
+function matchesInvitationOrigin(url: URL, origin?: string) {
+  if (url.origin === familyInviteOrigin) return url.protocol === 'https:';
+  if (!origin || (origin !== url.origin && origin !== url.origin + '/')) return false;
+  return url.protocol === 'https:' ||
+    (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
+}
+
 export function readFamilyInvitationInput(input: string, origin?: string): string | null {
   const value = input.trim();
   const token = normalizeInviteToken(value);
   if (token) return token;
   try {
     const url = new URL(value);
-    const web = (url.origin === familyInviteOrigin || url.origin === origin) && url.pathname === '/family/accept';
+    const web = url.pathname === '/family/accept' && matchesInvitationOrigin(url, origin);
     const native = url.protocol === 'mintea:' && `${url.hostname}${url.pathname}`.replace(/^\//, '') === 'family/accept';
     if ((!web && !native) || url.username || url.password) return null;
     if (url.hash) return url.searchParams.has('token') ? null : familyInviteFromFragment(url.hash);
