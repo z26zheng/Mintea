@@ -7,7 +7,7 @@ import { Button } from '../ui';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const action = 'min-w-0 max-w-full flex-row items-center justify-center rounded-xl py-2 active:opacity-80';
-const label = 'min-w-0 shrink text-center text-sm font-semibold web:[overflow-wrap:anywhere]';
+const label = 'min-w-0 shrink text-center font-semibold web:[overflow-wrap:anywhere]';
 const compactGap = 8;
 
 export function OverviewActions({ add, addRef, weekly, review, queue, issue, retry, width, fontScale, firstTransaction = false, needsAccount = false, controls }: {
@@ -31,7 +31,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   const queueLabel = `${visibleCount} ${count === 1 && !review?.more ? 'transaction to review' : 'transactions to review'}`;
   const scale = Math.max(1, fontScale);
   const readableWidth = width / scale;
-  // Reserve room for “This week” including the border and padding. At the
+  // Reserve room for “Week recap” including the border and padding. At the
   // narrowest width drop only the decorative plus, keeping both labels.
   const controlsAndGaps = 3 * 44 + 2 * 4 + 4 + 8;
   const toolbarWeeklyWidth = Math.ceil(88 * scale);
@@ -51,7 +51,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   const weeklyWidth = hasReview ? Math.floor(compactWidth * 0.33) : compactWidth - addWidth;
   const icon = !inlineControls && (!short || readableWidth >= 366);
   // On Android an intrinsic text width rounded down during the transition
-  // from two actions to three can wrap "week" below a one-line measurement.
+  // from two actions to three can wrap the review label below its measured row.
   // Give the label its own space without pushing the icon to the edge.
   // The inline toolbar always has 4px horizontal padding and a 1px border
   // on both sides. Keep that text width stable while the review count loads.
@@ -65,14 +65,14 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
         style={inlineControls ? { width: toolbarAddWidth } : short ? { width: addWidth } : undefined}
         className={`${action} ${target} ${size} ${inlineControls ? 'gap-1' : 'gap-1.5'} bg-mint-600 hover:bg-mint-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
         {!inlineControls || roomForPlus ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
-        <Text className={`${label} text-white`}>{brief && needsAccount ? 'Add account' : brief && !firstTransaction ? 'Add' : addLabel}</Text>
+        <Text className={`${label} text-sm text-white`}>{brief && needsAccount ? 'Add account' : brief && !firstTransaction ? 'Add' : addLabel}</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={brief ? 'This week, weekly review' : 'Weekly review'} onPress={weekly}
+      <Pressable accessibilityRole="button" accessibilityLabel={brief ? 'Week recap, weekly review' : 'Weekly review'} onPress={weekly}
         style={inlineControls ? { width: toolbarWeeklyWidth } : short ? { width: weeklyWidth } : undefined}
         className={`${action} ${target} ${size} gap-1.5 border border-ink-200 bg-white hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${focus}`}>
         {icon ? <Ionicons name="calendar-outline" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
         <Text style={weeklyLabelWidth !== undefined ? { width: weeklyLabelWidth } : undefined}
-          className={`${label} text-ink-900 dark:text-ink-50`}>{brief ? 'This week' : 'Weekly review'}</Text>
+          className={`${label} ${brief ? 'text-xs' : 'text-sm'} text-ink-900 dark:text-ink-50`}>{brief ? 'Week recap' : 'Weekly review'}</Text>
       </Pressable>
     </>
   );
@@ -82,7 +82,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
       style={short && !inlineControls ? { width: compactWidth - addWidth - weeklyWidth } : undefined}
       className={`${action} ${target} ${inlineControls ? 'self-start px-3.5' : size} gap-1.5 bg-mint-100 hover:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900 ${focus}`}>
       {icon || inlineControls ? <Ionicons name="file-tray-outline" size={17} color={colors.accent} accessible={false} aria-hidden /> : null}
-      <Text className={`${label} text-mint-900 dark:text-mint-100`}>
+      <Text className={`${label} text-sm text-mint-900 dark:text-mint-100`}>
         {short && !inlineControls ? `${visibleCount} to review` : queueLabel}
       </Text>
     </Pressable>

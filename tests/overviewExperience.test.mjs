@@ -369,9 +369,9 @@ test('the action strip keeps each action once and sends the review count to the 
     actions.clear();
     clicked.length = 0;
     const phone = renderToStaticMarkup(createElement(OverviewActions, { ...props, review, width }));
-    assert.match(phone, /AddThis week1\+ to review/);
+    assert.match(phone, /AddWeek recap1\+ to review/);
     actions.get('Add transaction')();
-    actions.get('This week, weekly review')();
+    actions.get('Week recap, weekly review')();
     actions.get('1+ to review, transactions marked for review')();
     assert.deepEqual(clicked, ['add', 'weekly', 'queue']);
   }
@@ -421,9 +421,10 @@ test('compact Overview assigns definite widths to every action and stacks at lar
     [288, 1, [70, 89, 113]], [384, 1, [95, 121, 152]], [384, 1.4, [95, 121, 152]],
   ]) {
     const markup = render(width, fontScale);
-    assert.match(markup, /AddThis week3 to review/);
+    assert.match(markup, /AddWeek recap3 to review/);
     assert.deepEqual(buttons.map(({ style }) => style.width), expected);
-    const weekly = labels.find(({ children }) => children === 'This week');
+    const weekly = labels.find(({ children }) => children === 'Week recap');
+    assert.match(weekly.className, /text-xs/);
     assert.equal(weekly.style.width, Math.ceil(74 * fontScale));
     assert.ok(weekly.style.width + (width / fontScale >= 366 ? 32 : 10) <= expected[1]);
     assert.equal(expected.reduce((sum, size) => sum + size, 0) + 2 * rows[1].style.columnGap, width);
@@ -435,7 +436,7 @@ test('compact Overview assigns definite widths to every action and stacks at lar
   render(389, 1, null);
   assert.equal(labels.find(({ children }) => children === 'Weekly review').style, undefined);
   render(389, 1);
-  assert.equal(labels.find(({ children }) => children === 'This week').style.width, 74);
+  assert.equal(labels.find(({ children }) => children === 'Week recap').style.width, 74);
 
   assert.match(render(384, 2), /Add transactionWeekly review3 transactions to review/);
   assert.doesNotMatch(rows[1].className, /flex-row/);
@@ -467,20 +468,21 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
   }));
   for (const width of [288, 328, 358, 384]) {
     const html = render(width);
-    assert.match(html, /justify-between gap-\[8px\].*>Add<\/button>.*>This week<\/button><\/div><div data-tools="true"/);
+    assert.match(html, /justify-between gap-\[8px\].*>Add<\/button>.*>Week recap<\/button><\/div><div data-tools="true"/);
     const add = buttons.get('Add transaction');
-    const weekly = buttons.get('This week, weekly review');
+    const weekly = buttons.get('Week recap, weekly review');
     assert.ok([add, weekly].every(({ className }) => className.includes('min-h-[44px]')));
     assert.ok(weekly.style.width >= 84, 'reserve 74 points for the label plus padding and border');
     const text = weekly.children[1].props;
-    assert.equal(text.children, 'This week');
+    assert.equal(text.children, 'Week recap');
+    assert.match(text.className, /text-xs/);
     assert.equal(text.style?.width, weekly.style.width - 10, 'the text fills the space inside the border and padding');
     assert.ok(add.style.width >= 44);
     assert.equal(Boolean(add.children[0]), width >= 306);
     assert.ok(add.style.width + weekly.style.width + 3 * 44 + 2 * 4 + 4 + 8 <= width);
   }
   buttons.get('Add transaction').onPress();
-  buttons.get('This week, weekly review').onPress();
+  buttons.get('Week recap, weekly review').onPress();
   const review = render(288, { review: { count: 2, more: false } });
   assert.match(review, /data-tools="true".*<button aria-label="2 transactions to review"/);
   buttons.get('2 transactions to review').onPress();
@@ -490,7 +492,7 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
   // Neither state should leave the label to the native intrinsic measurement.
   for (const badge of [null, { count: 3, more: false }, null]) {
     render(384, { review: badge, fontScale: 1.25 });
-    const weekly = buttons.get('This week, weekly review');
+    const weekly = buttons.get('Week recap, weekly review');
     assert.equal(weekly.style.width, 110);
     assert.equal(weekly.children[1].props.style?.width, 100);
   }
@@ -921,12 +923,12 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.ok(!actions.has('Add your first transaction'));
   width = 320;
   const small = render();
-  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*AddThis week.*Hide overview details.*Edit overview.*Refresh overview/);
+  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*AddWeek recap.*Hide overview details.*Edit overview.*Refresh overview/);
   assert.equal(small.match(/class="min-h-\[44px\] min-w-\[44px\] max-h-\[44px\] max-w-\[44px\]"/g)?.length, 3);
   actions.get('Hide overview details')();
   const privateOverview = render();
   assert.match(privateOverview, /Search icon<\/button>.*Profile<\/a>.*Show overview details.*Edit overview.*Refresh overview/);
-  assert.doesNotMatch(privateOverview, /AddThis week|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
+  assert.doesNotMatch(privateOverview, /AddWeek recap|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
   assert.equal(focused.at(-1), 'Show overview details');
   fontScale = 1.8;
   assert.match(render(), /Search icon<\/button>.*Profile icon.*Show overview details/);
