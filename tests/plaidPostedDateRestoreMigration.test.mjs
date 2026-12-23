@@ -27,6 +27,18 @@ async function bankSync(db, itemId, start, next, changes, removed = [], legacy =
   return result;
 }
 
+async function connection(db, name) {
+  const [item] = await rows(db, `insert into plaid_items
+    (household_id, owner_user_id, plaid_item_id, plaid_environment, plaid_institution_id)
+    values ($1, $2, $3, 'sandbox', 'fixture-institution') returning id`, [home, owner, name]);
+  const [account] = await rows(db, `insert into accounts
+    (household_id, owner_user_id, name, type, currency, mask, is_manual, visibility, plaid_account_id, plaid_item_id)
+    values ($1, $2, $3, 'depository', 'CAD', '1234', false, 'private', 'fixture-account', $4) returning id`,
+  [home, owner, name, item.id]);
+  await rows(db, "insert into plaid_item_secrets (item_id, access_token) values ($1, 'fixture-only')", [item.id]);
+  return { itemId: item.id, accountId: account.id };
+}
+
 const entry = async (db, providerId = 'fixture-charge') => (await rows(db, `select id, date::text, authorized_date::text,
   updated_at::text as revision, amount_cents, amount_overridden, date_overridden
   from transactions where plaid_transaction_id = $1`, [providerId]))[0];
@@ -42,8 +54,16 @@ const restore = (db, review, actor = owner) => asUser(db, actor, () => rows(db,
   'select * from restore_plaid_posted_date($1, $2, $3)',
   [review.transaction_id, review.transaction_revision, review.observation_revision]));
 
-const edit = (db, tx, patch) => asUser(db, owner, () => rows(db,
-  'select * from save_transaction_edit($1, $2, $3::jsonb)', [tx.id, tx.revision, JSON.stringify(patch)]));
+const previewAmount = (db, tx, actor = owner) => asUser(db, actor, () => rows(db, `select transaction_id,
+  transaction_revision::text, observation_revision, saved_amount_cents, bank_amount_cents, currency
+  from preview_plaid_amount_restore($1, $2)`, [tx.id, tx.revision]));
+
+const restoreAmount = (db, review, actor = owner) => asUser(db, actor, () => rows(db,
+  'select * from restore_plaid_amount($1, $2, $3)',
+  [review.transaction_id, review.transaction_revision, review.observation_revision]));
+
+const edit = (db, tx, patch, expectedTags = null) => asUser(db, owner, () => rows(db,
+  'select * from save_transaction_edit($1, $2, $3::jsonb, $4)', [tx.id, tx.revision, JSON.stringify(patch), expectedTags]));
 
 test('only committed Plaid observations can restore one verified private posted date', () => scenario(async (db, upgrade) => {
   const [item] = await rows(db, `insert into plaid_items (household_id, owner_user_id, plaid_item_id, plaid_environment)
@@ -184,20 +204,8 @@ test('only committed Plaid observations can restore one verified private posted 
 }, { deferFrom: captureMigration }));
 
 test('posted collisions retain the posted identity and old observations cannot cross a merge or disconnect', () => scenario(async (db) => {
-  async function connection(name) {
-    const [item] = await rows(db, `insert into plaid_items
-      (household_id, owner_user_id, plaid_item_id, plaid_environment, plaid_institution_id)
-      values ($1, $2, $3, 'sandbox', 'fixture-institution') returning id`, [home, owner, name]);
-    const [account] = await rows(db, `insert into accounts
-      (household_id, owner_user_id, name, type, currency, mask, is_manual, visibility, plaid_account_id, plaid_item_id)
-      values ($1, $2, $3, 'depository', 'CAD', '1234', false, 'private', 'fixture-account', $4) returning id`,
-    [home, owner, name, item.id]);
-    await rows(db, "insert into plaid_item_secrets (item_id, access_token) values ($1, 'fixture-only')", [item.id]);
-    return { itemId: item.id, accountId: account.id };
-  }
-
-  const source = await connection('fixture-old-connection');
-  const kept = await connection('fixture-kept-connection');
+  const source = await connection(db, 'fixture-old-connection');
+  const kept = await connection(db, 'fixture-kept-connection');
   await bankSync(db, source.itemId, null, 'initial', [change(),
     change({ plaid_transaction_id: 'fixture-pending-collision', is_pending: true }),
     change({ plaid_transaction_id: 'fixture-hard-delete' })]);
@@ -252,4 +260,75 @@ test('posted collisions retain the posted identity and old observations cannot c
   assert.deepEqual(await entry(db), keptEntry);
   assert.deepEqual(await preview(db, keptEntry), []);
   assert.equal(await observation(db, keptEntry.id), undefined);
+}));
+
+test('amount restore uses one observed outflow while preserving the date, tags, and editor context', () => scenario(async (db) => {
+  const { itemId, accountId } = await connection(db, 'fixture-amount-connection');
+  const ineligible = [
+    { provider: 'local-credit', bank: -1500, saved: 1600 },
+    { provider: 'bank-credit', bank: 1500, saved: -1600 },
+    { provider: 'both-credits', bank: 1500, saved: 1600 },
+    { provider: 'bank-zero', bank: 0, saved: -1600 },
+    { provider: 'local-zero', bank: -1500, saved: 0 },
+    { provider: 'unsafe-cents', bank: -9007199254740992, saved: -1600 },
+    { provider: 'currency-changes', bank: -1500, saved: -1600 },
+  ];
+  await bankSync(db, itemId, null, 'initial', [change(), ...ineligible.map(({ provider, bank }) =>
+    change({ plaid_transaction_id: provider, amount_cents: bank }))]);
+  assert.deepEqual(await previewAmount(db, await entry(db)), []);
+  for (const { provider, saved } of ineligible) {
+    await edit(db, await entry(db, provider), { amount_cents: saved });
+  }
+
+  const [tag] = await rows(db, "insert into tags(household_id, name) values ($1, 'Fixture tag') returning id", [home]);
+  await edit(db, await entry(db), { amount_cents: -1600, date: '2026-12-23', notes: 'Keep my note', tag_ids: [tag.id] }, []);
+  const modified = await entry(db);
+  const [firstReview] = await previewAmount(db, modified);
+  assert.equal(firstReview.saved_amount_cents, -1600);
+  assert.equal(firstReview.bank_amount_cents, -1500);
+  assert.equal(firstReview.currency, 'CAD');
+  assert.deepEqual(await previewAmount(db, modified, member), []);
+  await assert.rejects(restoreAmount(db, firstReview, outsider), { code: '40001' });
+  await assert.rejects(asRole(db, 'service_role', () => rows(db, 'select * from restore_plaid_amount($1, $2, $3)',
+    [modified.id, modified.revision, firstReview.observation_revision])), { code: '42501' });
+
+  const changeAmount = change({ operation: 'modified', amount_cents: -1800 });
+  await bankSync(db, itemId, 'initial', 'new-values', [changeAmount,
+    { ...changeAmount, plaid_transaction_id: 'currency-changes', currency: 'USD' }]);
+  for (const { provider } of ineligible) {
+    assert.deepEqual(await previewAmount(db, await entry(db, provider)), [], provider);
+  }
+  await assert.rejects(restoreAmount(db, firstReview), { code: '40001' });
+
+  const ready = await entry(db);
+  const [review] = await previewAmount(db, ready);
+  assert.equal(review.bank_amount_cents, -1800);
+  await assert.rejects(restoreAmount(db, { ...review, observation_revision: firstReview.observation_revision }), { code: '40001' });
+  const [dateReview] = await preview(db, ready);
+  assert.equal(dateReview.saved_date, '2026-12-23');
+
+  const [bill] = await rows(db, `insert into recurring_bill_plans
+    (household_id, user_id, account_id, name, amount_cents, currency, cadence, anchor_date, source_payment_id, evidence_ids)
+    values ($1, $2, $3, 'Fixture bill', 1600, 'CAD', 'monthly', '2026-12-23', $4, array[$4::uuid]) returning id`,
+  [home, owner, accountId, ready.id]);
+  assert.deepEqual(await previewAmount(db, ready), []);
+  await assert.rejects(restoreAmount(db, review), { code: '40001' });
+  await rows(db, 'delete from recurring_bill_plans where id = $1', [bill.id]);
+
+  const [before] = await asUser(db, owner, () => rows(db, 'select * from read_transaction_edit_snapshot($1)', [ready.id]));
+  const [after] = await restoreAmount(db, review);
+  assert.notEqual(after.transaction.updated_at, before.transaction.updated_at);
+  assert.deepEqual(after.transaction, { ...before.transaction, amount_cents: -1800, amount_overridden: false,
+    updated_at: after.transaction.updated_at });
+  assert.deepEqual(after.context, before.context);
+  assert.deepEqual(after.context.tag_ids, [tag.id]);
+  assert.deepEqual(await previewAmount(db, await entry(db)), []);
+  await assert.rejects(restore(db, dateReview), { code: '40001' });
+  assert.equal((await preview(db, await entry(db)))[0].bank_date, dateReview.bank_date);
+
+  await bankSync(db, itemId, 'new-values', 'after-restore', [{ ...changeAmount, date: '2026-12-19', amount_cents: -2000 }]);
+  const synced = await entry(db);
+  assert.equal(synced.amount_cents, -2000);
+  assert.equal(synced.date, '2026-12-23');
+  assert.equal(synced.date_overridden, true);
 }));
