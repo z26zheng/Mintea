@@ -8,6 +8,7 @@ import {
 } from '@mintea/core';
 
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { useDismiss } from '../../lib/useDismiss';
 import { useAuth, useClient } from '../../lib/auth';
 import { FAMILY_SWITCH_RESUME, familyInviteDestination, familyInviteFromFragment, familySwitchDestination, normalizeInviteToken, readFamilyInvitationInput } from '../../lib/authFlow';
 import { SessionSettings } from '../../components/settings/SessionSettings';
@@ -53,6 +54,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
 }) {
   const client = useClient();
   const router = useRouter();
+  const dismiss = useDismiss('/(tabs)/dashboard');
   const focused = useIsFocused();
   const queryClient = useQueryClient();
   const { session, switchFamilyAccount } = useAuth();
@@ -140,7 +142,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
       <ModalHeader
         title="Join a family"
         headingLevel={1}
-        onClose={() => { if (!submitting.current) router.replace('/(tabs)/dashboard'); }}
+        onClose={() => { if (!submitting.current) dismiss(); }}
       />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="flex-grow justify-center p-4 sm:p-6">
         <View className="w-full max-w-lg self-center">

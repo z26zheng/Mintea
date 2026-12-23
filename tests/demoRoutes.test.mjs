@@ -140,6 +140,33 @@ function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
   return { layout, Redirect, AccountAccessScene, ReportingTimeZoneBoundary, WebDetailScene, navigationThemes };
 }
 
+test('closing an invitation returns to Family, with Overview as the fallback for a direct link', () => {
+  for (const hasBack of [true, false]) {
+    const actions = [];
+    const router = { canGoBack: () => hasBack, back: () => actions.push('back'), replace: (href) => actions.push(href) };
+    const expo = { useRouter: () => router, useLocalSearchParams: () => ({}), useIsFocused: () => true };
+    const auth = { session: { user: { id: 'viewer', email: 'viewer@example.test' } }, sessionScope: {}, mfaStatus: 'ready' };
+    let close;
+    const { default: Route } = loadRoute('app/family/accept.tsx', {
+      'expo-router': expo,
+      'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, ScrollView: pass },
+      '@tanstack/react-query': { useQueryClient: empty, useMutation: () => ({ mutate: unexpected }) },
+      '@mintea/core': {},
+      '../../lib/auth': { useAuth: () => auth, useClient: empty },
+      '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': {},
+      '../../lib/useDismiss': loadRoute('lib/useDismiss.ts', { 'expo-router': expo }),
+      '../../lib/supabase': { isSupabaseConfigured: true },
+      '../../components/settings/SessionSettings': { SessionSettings: empty },
+      '../../components/ui': { Screen: pass, Card: pass, Button: empty, Field: empty, IconBadge: empty,
+        ModalHeader: ({ onClose }) => { close = onClose; return null; } },
+    });
+    renderToStaticMarkup(createElement(Route));
+    assert.deepEqual(actions, []);
+    close();
+    assert.deepEqual(actions, [hasBack ? 'back' : '/(tabs)/dashboard']);
+  }
+});
+
 test('a second Family link on an existing route starts a new review without exposing tokens in keys', () => {
   let token = 'a'.repeat(64);
   let fragment;
@@ -151,7 +178,7 @@ test('a second Family link on an existing route starts a new review without expo
     'expo-router': { useLocalSearchParams: () => ({ token, '#': fragment }) },
     'react-native': {}, '@tanstack/react-query': {}, '@mintea/core': {},
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: userId } }, sessionScope, mfaStatus: 'ready' }) },
-    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': {},
+    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': {}, '../../lib/useDismiss': {},
     '../../components/settings/SessionSettings': {},
     '../../lib/supabase': { isSupabaseConfigured: true }, '../../components/ui': {},
   });
@@ -194,7 +221,7 @@ test('a confirmed pasted invitation uses a tokenless switch route and a new link
     'expo-router': { Redirect, useLocalSearchParams: () => ({ '#': fragment }) },
     'react-native': { Platform: { OS: 'web' } }, '@tanstack/react-query': {}, '@mintea/core': {},
     '../../lib/auth': { useAuth: () => ({ session: null, mfaStatus: 'ready', familySwitch: { token: saved, pasted: true, from: null } }) },
-    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': {},
+    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': {}, '../../lib/useDismiss': {},
     '../../components/settings/SessionSettings': {}, '../../lib/supabase': { isSupabaseConfigured: true }, '../../components/ui': {},
   });
   const Gate = Route().type;
