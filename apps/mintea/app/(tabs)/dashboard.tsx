@@ -219,8 +219,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const balanceAccounts = trendDisplay.metric === 'netWorth'
     ? historyAccounts.filter((account) => canConfirmManualAccountBalance(account, profile.id)) : [];
   const todayAccounts = noBalanceHistory || (partialFirstDay && balanceAccounts.length > 1) ? balanceAccounts : [];
-  const chartReady = !chart.isFetching && !chart.isStale &&
-    (preset !== 'ALL' || (earliest.isSuccess && !earliest.isFetching && !earliest.isStale && !earliest.isPaused && !earliest.isPlaceholderData));
+  // Cache age alone changes after 30 seconds. It must not dismiss a picker
+  // someone is using. The balance editor always refetches the chosen account
+  // before confirming, and changed access or a failed read retires the picker.
+  const chartReady = !chart.isFetching &&
+    (preset !== 'ALL' || (earliest.isSuccess && !earliest.isFetching && !earliest.isPaused && !earliest.isPlaceholderData));
   // The closing observation can be carried forward from an earlier day.
   // Match its coverage to the current net worth scope before offering an edit.
   const completeCoverage = coverage && coverage.eligibleAccounts > 0 &&

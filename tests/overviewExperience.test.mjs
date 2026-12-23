@@ -1197,7 +1197,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.equal(historyPicker.visible, false);
     reads.chart = originalChart;
   });
-  await context.test('ongoing balance updates require complete fresh coverage and keep their own picker and focus', () => {
+  await context.test('ongoing balance updates require verified coverage and keep their own picker and focus', () => {
     const originalChart = reads.chart;
     const date = reportingDate;
     const savings = { ...checking, id: 'savings' };
@@ -1238,6 +1238,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     render();
     actions.get('Update balance')();
     render();
+    reads.chart = { ...verified, isStale: true };
+    render();
+    assert.ok(actions.has('Update balance'), 'the cache age timer must not remove the shortcut');
+    assert.equal(historyPicker.visible, true, 'the picker must stay open across the 30-second stale time');
     historyPicker.onSelect(savings);
     render();
     historyPicker.onDismiss();
@@ -1251,7 +1255,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     render();
     const staleDismiss = historyPicker.onDismiss;
     for (const chart of [
-      { ...verified, isFetching: true }, { ...verified, isStale: true }, { ...verified, isPaused: true },
+      { ...verified, isFetching: true }, { ...verified, isPaused: true },
       { ...verified, isSuccess: false, isError: true }, { ...verified, isPlaceholderData: true },
       successful([]), successful([point]), successful([{ ...carried, netCents: null }]),
       successful([{ ...carried, balanceCoverage: null }]),
