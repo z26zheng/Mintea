@@ -754,8 +754,9 @@ and draft stay in memory. Applying new prices closes file selection. To
 attach a new file, choose it again and tap **Save receipt**.
 
 iOS uses Apple Vision. Android includes a bundled English Tesseract scanner.
-Seven offline Android tests passed on API 36, four for image recognition and three for PDF previews. Physical
-camera and end-to-end file checks remain deferred. Verify Play declarations
+Ten Android instrumentation tests passed on the API 36 emulator, four for
+image recognition and six for PDF previews. Physical camera and end-to-end
+file checks remain deferred. Verify Play declarations
 and the exact release bundle’s dependencies and permissions.
 [Apple Vision](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) · [Android receipts](../ANDROID_RECEIPTS.md)
 

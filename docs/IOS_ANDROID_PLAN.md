@@ -84,14 +84,15 @@ different example clears unfinished text and keeps saved sample changes.
 | Local native verification | Xcode 27.0 built and installed Debug and Release on an arm64 iPhone 17e simulator running iOS 27.0. A locally signed Hermes test build verified Keychain, local sign-in, ledger totals and Apple Vision receipt text. | An ARM64 Release test APK built locally, passed signature and packaged permission checks, and ran on an Android 16 Pixel 8 emulator. Checked the fictional sample, local sign-in, posted and pending activity, the launcher icon and a home screen widget. |
 | Distribution | TestFlight, physical hardware and App Store review outstanding | Play internal testing, physical hardware and Play review outstanding |
 
-Seven Android receipt instrumentation tests passed on API 36 in a test host
-without Internet permission. Four cover PNG, EXIF-rotated JPEG, interrupted
-model setup and retry after invalid input. Three cover PDF page selection,
-temporary file cleanup, ordinary text containing `/Encrypt`, rejection of
-unsupported files and retry. The [shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23)
+Ten Android receipt instrumentation tests passed on the API 36 emulator in
+a test host without Internet permission. Four cover image recognition and
+recovery. Six cover PDF rendering, cleanup, cross-reference validation and
+retry. [Android receipts](ANDROID_RECEIPTS.md)
+
+The [shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23)
 include a compact WebKit viewport and native component tests. Repeat the
 new link and keyboard checks in signed apps. Physical capture, assistive
-technology and distribution checks are deferred. [Android receipts](ANDROID_RECEIPTS.md) · [Verification log](PRODUCT_REVIEW.md)
+technology and distribution checks are deferred. [Verification log](PRODUCT_REVIEW.md)
 
 On an iPhone 17e simulator the Release app opened the sample household. Assigning the $86.42 Cove Market purchase to Groceries left $781.90 in planned categories. Marking Radio Wave paid reduced expected bills by $14.99 to $1,920.99. Both changes survived navigation between sample screens.
 

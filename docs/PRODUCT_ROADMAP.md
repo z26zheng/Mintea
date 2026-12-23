@@ -98,7 +98,8 @@ physical device checks and signed store builds remain open.
 
 An earlier iPhone 17e simulator run checked local sign-in, reports and Apple
 Vision with synthetic receipts. Android now bundles offline English receipt
-recognition. Seven offline tests passed on Android API 36, including three for private PDF previews.
+recognition. Ten instrumentation tests passed on the Android API 36
+emulator, including six for private PDF previews.
 Both mobile clients switched users and reopened after sign-out. The Android
 emulator also read a saved receipt, applied $0.83 in adjustments and saved two
 parts totaling $11.32. Repeat the saved-picture flow with Apple Vision.

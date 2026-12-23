@@ -130,16 +130,18 @@ cd android
 ./gradlew :mintea-receipt-text:connectedDebugAndroidTest -PreactNativeArchitectures=arm64-v8a
 ```
 
-The Android tests generate a fictional receipt, run real OCR against a
-transparent PNG and an EXIF-rotated JPEG, and check the exact printed item
-prices and the upright source picture. They also exercise recovery from an
-interrupted first install with a truncated model and stale staging file.
-On the Android 16 API 36 emulator, all seven instrumentation tests passed
-without the Android Internet permission. Four exercise image recognition
-and retry. Three exercise the private PDF viewer. The viewer renders only
-the requested page, removes its cache copy, accepts harmless `/Encrypt`
-text, and recovers after oversized, damaged, encrypted or out-of-range
-input. A PDF preview does not scan for item prices.
+At `196755fb`, all 10 instrumentation tests passed on an ARM64 Android 16
+(API 36) emulator in a test host without Internet permission. The receipt
+module and tests match `259da743`.
+
+- Four tests cover image recognition from a transparent PNG and EXIF-rotated JPEG,
+  recovery from an interrupted OCR model setup, and retry after invalid input.
+- Six tests cover PDF page selection, cache cleanup, harmless `/Encrypt`
+  text, reachable encryption metadata, malformed cross-references, bounded
+  traversal, and retry after oversized, damaged, encrypted or out-of-range input.
+
+The earlier `f013fd17` run passed seven tests, four for OCR and three for PDF.
+A PDF preview does not scan for item prices.
 The JavaScript receipt gallery and parser tests cover explicit reading,
 review, cancellation and parsing. See the
 [Android Release build guide](IOS_ANDROID_PLAN.md#check-an-android-release-build)
