@@ -11,6 +11,7 @@ import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { formSubmitProps } from '../apps/mintea/lib/formKeyboard.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import { movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
+import { activityAccountCatalog } from '../apps/mintea/lib/accountDisambiguation.ts';
 
 const require = createRequire(import.meta.url);
 const web = require('react-native-web');
@@ -46,6 +47,7 @@ function loadComponent(file, additional = {}) {
     '../lib/segmentStyles': segmentStyles,
     '../lib/useMotionAllowed': { useMotionAllowed: () => false },
     '../lib/formKeyboard': { formSubmitProps },
+    '../lib/accountDisambiguation': { activityAccountCatalog },
     ...additional,
   };
   const source = readFileSync(new URL(`../apps/mintea/components/${file}`, import.meta.url), 'utf8');
@@ -172,6 +174,30 @@ test('spending evidence names the actual entry, omits unsafe numbers and announc
   assert.match(result, /aria-label="View Expense 1, December 2, 2026, -\$19.05 USD, split, Art, Everyday"/);
   assert.match(result, /Show 1 more transaction\. 12 of 13 shown/);
   assert.doesNotMatch(result, /90,071,992|Expense 12/);
+});
+
+test('spending evidence distinguishes one contributing account using the verified visible catalog', () => {
+  const { SpendingEvidenceAccounts, SpendingTransactions } = loadComponent('SpendingTransactions.tsx', {
+    '../lib/routeModal': { useRouteModal: () => () => {} }, './ui': ui,
+    '@mintea/core': { formatMoney, formatFullDate: () => 'December 2, 2026', formatShortDate: () => 'Dec 2' },
+  });
+  const first = { id: 'first', name: 'Willow Checking', type: 'depository', currency: 'USD', is_manual: true,
+    household_id: 'home', owner_user_id: 'reader', visibility: 'private' };
+  const second = { ...first, id: 'second' };
+  const hidden = { ...first, id: 'earlier-hidden', is_hidden: true };
+  const credit = { id: 'credit', account_id: first.id, account: { name: 'Stale embedded name' },
+    description: 'Interest', date: '2026-12-02', currency: 'USD', amount_cents: 128 };
+  const render = (accounts, transaction = credit) => renderToStaticMarkup(createElement(SpendingEvidenceAccounts,
+    { accounts, viewerId: 'reader', householdId: 'home' }, createElement(SpendingTransactions, { transactions: [transaction], showContext: true })));
+
+  const html = render([second, hidden, first]);
+  assert.match(html, /aria-label="View Interest, December 2, 2026, \$1\.28 USD, Uncategorized, Willow Checking · Account 1"/);
+  assert.match(html, />Dec 2 · Uncategorized · Willow Checking · Account 1<\/span>/);
+  assert.doesNotMatch(html, /Account 2|Account 3|Stale embedded name/);
+  assert.doesNotMatch(render([first, hidden]), /Account 1|Stale embedded name/);
+  assert.doesNotMatch(render([first, hidden], { ...credit, account_id: hidden.id }), /Willow Checking|Stale embedded name/);
+  assert.doesNotMatch(render(undefined), /Willow Checking|Stale embedded name/);
+  assert.doesNotMatch(render([first, { ...second, owner_user_id: 'different-reader' }]), /Willow Checking|Stale embedded name/);
 });
 
 test('a busy button keeps the same label dimensions and one accessible busy action in every theme', () => {

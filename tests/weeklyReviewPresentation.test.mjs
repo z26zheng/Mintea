@@ -215,7 +215,8 @@ test('weekly bills labels unsettled charges separately and opens the chosen occu
 test('largest movements registers the exact split evidence row and a native fallback heading', () => {
   const node = (type, props) => ({ type, props });
   const modules = {
-    react: { useState: (initial) => [initial], useRef: (current) => ({ current }), useLayoutEffect() {} },
+    react: { useState: (initial) => [initial], useRef: (current) => ({ current }), useLayoutEffect() {},
+      createContext: (value) => ({ value }), useContext: ({ value }) => value },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View', Platform: { OS: 'ios' } },
     '@mintea/core': { formatFullDate: (value) => value, formatShortDate: (value) => value, formatMoney: () => '$20.00' },
@@ -223,6 +224,7 @@ test('largest movements registers the exact split evidence row and a native fall
   const { SpendingTransactions } = load('../SpendingTransactions.tsx', {
     ...modules,
     '../lib/routeModal': { useRouteModal: () => () => assert.fail('Weekly review owns transaction navigation') },
+    '../lib/accountDisambiguation': {},
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '@expo/vector-icons/Ionicons': 'Ionicons',
     './ui': { Money: 'Money' },

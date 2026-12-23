@@ -60,6 +60,7 @@ import { ReportTrends } from '../../components/reports/ReportTrends';
 import { ReportBreakdown } from '../../components/reports/ReportBreakdown';
 import { ReportImageAction } from '../../components/reports/ReportImageAction';
 import { UncategorizedIncomeReview } from '../../components/UncategorizedIncomeReview';
+import { SpendingEvidenceAccounts } from '../../components/SpendingTransactions';
 
 type ReportAnalysis = 'flow' | 'trend' | 'calendar' | 'business';
 
@@ -559,7 +560,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   // preceding report's period until its parameters have been applied.
   if (openingReport) return <ReportOpening />;
 
-  return (
+  return <SpendingEvidenceAccounts accounts={enabled ? visibleAccounts : undefined} viewerId={userId} householdId={householdId}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16" showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
@@ -798,5 +799,5 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
         />
       ) : null}
     </SafeAreaView>
-  );
+  </SpendingEvidenceAccounts>;
 }

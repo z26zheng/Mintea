@@ -1,13 +1,28 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import { useRouteModal } from '../lib/routeModal';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { formatFullDate, formatMoney, formatShortDate, type TransactionView } from '@mintea/core';
+import { formatFullDate, formatMoney, formatShortDate, type AccountRow, type TransactionView } from '@mintea/core';
 
+import { activityAccountCatalog } from '../lib/accountDisambiguation';
 import { useTheme } from '../lib/theme';
 import { Money } from './ui';
 
 const PAGE_SIZE = 12;
+// A standalone list can use its embedded names. A scoped view uses its catalog once verified.
+const AccountLabels = createContext<ReadonlyMap<string, string> | null | undefined>(undefined);
+
+/** Supply the authorized catalog before report date, currency or transaction filters. */
+export function SpendingEvidenceAccounts({ accounts, viewerId, householdId, children }: PropsWithChildren<{
+  accounts: readonly AccountRow[] | undefined;
+  viewerId: string | undefined;
+  householdId: string | undefined;
+}>) {
+  const labels = useMemo(() => accounts && viewerId && householdId
+    ? activityAccountCatalog(accounts.filter(({ is_hidden }) => !is_hidden), { viewerId, householdId })?.labels ?? null
+    : null, [accounts, viewerId, householdId]);
+  return <AccountLabels.Provider value={labels}>{children}</AccountLabels.Provider>;
+}
 
 /** Show the exact entries that contribute to a spending subtotal. */
 export function SpendingTransactions({ transactions, openTransaction, showContext = false, currency, evidence }: {
@@ -23,6 +38,7 @@ export function SpendingTransactions({ transactions, openTransaction, showContex
 }) {
   const openModal = useRouteModal();
   const { colors } = useTheme();
+  const accountLabels = useContext(AccountLabels);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const firstRow = useRef<View>(null);
   const firstNewRow = useRef<View>(null);
@@ -50,7 +66,8 @@ export function SpendingTransactions({ transactions, openTransaction, showContex
         const amount = Number.isSafeInteger(transaction.amount_cents)
           ? `${formatMoney(transaction.amount_cents, { currency: unit })} ${unit}`
           : 'Amount outside the supported range';
-        const context = showContext ? [transaction.category?.name ?? 'Uncategorized', transaction.account?.name].filter(Boolean) : [];
+        const account = accountLabels === undefined ? transaction.account?.name : accountLabels?.get(transaction.account_id);
+        const context = showContext ? [transaction.category?.name ?? 'Uncategorized', account].filter(Boolean) : [];
         const evidenceKey = evidence ? `${evidence.scope}:${transaction.id}` : undefined;
         return (
           <Pressable

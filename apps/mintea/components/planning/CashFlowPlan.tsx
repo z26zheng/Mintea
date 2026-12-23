@@ -15,6 +15,7 @@ import { usePlanAccounts } from './usePlanAccounts';
 import { scopedPlanEntries } from './planDataScope';
 import { Button, Card, Field, Money, SegmentedControl } from '../ui';
 import { UncategorizedIncomeReview } from '../UncategorizedIncomeReview';
+import { SpendingEvidenceAccounts } from '../SpendingTransactions';
 import { CashFlowComparison, ScenarioChoices } from './CashFlowComparison';
 import { MoneyField, PlanFigure, PlanHeading, readPlanMoney } from './fields';
 
@@ -148,8 +149,10 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
   const completeBaseline = !recentChecking ? baseline : null;
   const selectedRecent = useRecent && completeBaseline !== null;
   const incomeReview = active && completeBaseline && recentActivity ? (
-    <UncategorizedIncomeReview key={JSON.stringify([accountKey, start, end])}
-      evidence={recentActivity.inflows} currency={PLAN_CURRENCY} range={{ start, end }} />
+    <SpendingEvidenceAccounts accounts={access.accounts} viewerId={access.userId} householdId={access.householdId}>
+      <UncategorizedIncomeReview key={JSON.stringify([accountKey, start, end])}
+        evidence={recentActivity.inflows} currency={PLAN_CURRENCY} range={{ start, end }} />
+    </SpendingEvidenceAccounts>
   ) : null;
   const income = draft.income ?? (baseline ? formatBudgetAmount(baseline.incomeCents) : '');
   const spending = draft.spending ?? (baseline ? formatBudgetAmount(baseline.spendingCents) : '');

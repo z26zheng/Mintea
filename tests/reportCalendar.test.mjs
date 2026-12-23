@@ -53,6 +53,10 @@ function render(reader, params = {}, viewport = { width: 1200 }) {
     '../../components/UncategorizedIncomeReview': { UncategorizedIncomeReview: () => {
       throw new Error('Cannot offer an inflow review before the period data arrives');
     } },
+    '../../components/SpendingTransactions': { SpendingEvidenceAccounts: ({ accounts, children }) => {
+      assert.equal(accounts, undefined, 'Unverified report accounts cannot label evidence');
+      return children;
+    } },
     '../../components/reports/ReportControls': {
       reportRangeLabel: ({ start, end }) => start + ' to ' + end,
       ReportChoice: ({ title }) => title, REPORT_PERIODS: [],

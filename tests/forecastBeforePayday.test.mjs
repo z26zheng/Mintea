@@ -163,16 +163,19 @@ test('monthly scenarios distinguish a net expense credit and show the exact infl
   }));
   const renderChildren = ({ children }) => createElement('div', {}, children);
   const reviews = [];
+  const evidenceAccounts = [];
+  const accounts = [{ id: 'checking', name: 'Willow Checking' }, { id: 'second-checking', name: 'Willow Checking' }];
   const { CashFlowPlan } = load('CashFlowPlan.tsx', {
     '@mintea/core': { ...planning, buildGroupTypeByCategoryId, reportActivityTrend, summarizeUncategorizedInflows,
       formatBudgetAmount, formatMoney, formatMonthLabel },
     'expo-crypto': {},
     'react-native': { Text: renderChildren, View: renderChildren },
     '@tanstack/react-query': { useQuery: () => ({ data: { transactions, categories: [category], groups: [group] } }) },
-    './usePlanAccounts': { usePlanAccounts: () => ({ householdId: 'home', userId: 'reader', accounts: [{ id: 'checking' }] }) },
+    './usePlanAccounts': { usePlanAccounts: () => ({ householdId: 'home', userId: 'reader', accounts }) },
     './planDataScope': { scopedPlanEntries },
     './CashFlowComparison': {},
     '../UncategorizedIncomeReview': { UncategorizedIncomeReview: (props) => { reviews.push(props); return null; } },
+    '../SpendingTransactions': { SpendingEvidenceAccounts: ({ children, ...scope }) => { evidenceAccounts.push(scope); return children; } },
     '../ui': { Button: () => null, Card: renderChildren, Field: () => null, SegmentedControl: () => null },
     './fields': {
       PlanHeading: ({ title }) => title,
@@ -197,6 +200,7 @@ test('monthly scenarios distinguish a net expense credit and show the exact infl
   assert.match(withAverage, /aria-label="Usual monthly income" value="1\.00"/);
   assert.deepEqual(reviews, [{ currency: 'USD', range: { start: '2026-09-01', end: '2026-11-30' },
     evidence: { amountCents: 300, entries: [correction] } }]);
+  assert.deepEqual(evidenceAccounts, [{ accounts, householdId: 'home', viewerId: 'reader' }]);
 });
 
 test('partial cash never promises a safe closing balance and preserves the projected amount', () => {

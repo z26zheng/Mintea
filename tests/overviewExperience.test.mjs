@@ -655,6 +655,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '@mintea/core': core, 'react-native': native, './SpendingTransactions': { SpendingTransactions: empty },
   });
   const breakpoints = loadOverview('../../lib/breakpoints.ts', shared);
+  let evidenceAccounts;
   let hideDetails = false;
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read },
@@ -679,6 +680,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: () => 'Balance chart' },
     '../../components/overview/MonthlyCards': monthly,
     '../../components/UncategorizedIncomeReview': incomeReview,
+    '../../components/SpendingTransactions': { SpendingEvidenceAccounts: ({ accounts, children }) => { evidenceAccounts = accounts; return children; } },
     '../../components/overview/Activity': { Activity: actualActivity.Activity, ComingUp: empty },
     '../../components/AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
@@ -772,9 +774,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   reads.activity = successful({ pages: [{ transactions: transfers, nextPage: null }] });
   const transferred = render();
   assert.match(transferred, /Willow Checking · Account 1.*Willow Checking · Account 2/);
+  assert.deepEqual(evidenceAccounts, [checking, { ...checking, id: 'savings' }]);
   assert.equal([...actions.keys()].filter((label) => label.includes('Willow Checking · Account')).length, 2);
   reads.accounts.isFetching = true;
   assert.doesNotMatch(render(), /Willow Checking/);
+  assert.equal(evidenceAccounts, undefined);
   assert.ok(![...actions.keys()].some((label) => label.includes('Willow Checking')));
 });
 

@@ -48,6 +48,7 @@ import { RefreshFeedback, useAccountRefresh } from '../../components/AccountRefr
 import { PlaidConnectionFeedback } from '../../components/PlaidConnectOptions';
 import { AccountSetupCard } from '../../components/overview/Welcome';
 import { UncategorizedIncomeReview } from '../../components/UncategorizedIncomeReview';
+import { SpendingEvidenceAccounts } from '../../components/SpendingTransactions';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
@@ -402,7 +403,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     spending: periodFallback ?? (monthly && <TopSpending key={currency} rows={monthly.spending} currency={currency} month={monthName} onReport={reports} />),
     balances: <AccountBalances accounts={accounts} currency={currency} openAccounts={openAccounts} stale={unavailable} />,
   };
-  return (
+  return <SpendingEvidenceAccounts accounts={verified ? accounts : undefined} viewerId={profile.id} householdId={household}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView contentContainerClassName="pb-16"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
@@ -507,5 +508,5 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       </ScrollView>
       {prefs.editor}
     </SafeAreaView>
-  );
+  </SpendingEvidenceAccounts>;
 }
