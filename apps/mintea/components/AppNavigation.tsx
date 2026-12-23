@@ -84,12 +84,25 @@ export function useUnreadCount() {
 }
 
 export function ProfileShortcut({ placement, current, compact = false }: {
-  placement: 'sidebar' | 'rail' | 'more'; current?: string; compact?: boolean;
+  placement: 'sidebar' | 'rail' | 'more' | 'overview'; current?: string; compact?: boolean;
 }) {
   const { session } = useAuth();
   const { colors } = useTheme();
   const preparePage = usePageIntent(current);
   if (!session) return null;
+
+  const profileLabel = 'Profile. Switch account or sign out.';
+  if (placement === 'overview') {
+    return (
+      <Link href={profileIdentityHref} asChild>
+        <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
+          className={`min-h-[44px] min-w-[44px] shrink-0 flex-row items-center justify-center gap-1.5 rounded-full bg-mint-100 py-2 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800 ${compact ? '' : 'px-2.5'} ${focus}`}>
+          <Ionicons name="person-outline" size={compact ? 20 : 18} color={colors.accent} accessible={false} aria-hidden />
+          {!compact ? <Text className="text-sm font-semibold text-mint-900 dark:text-mint-100">Profile</Text> : null}
+        </Pressable>
+      </Link>
+    );
+  }
 
   const rail = placement === 'rail';
   const more = placement === 'more';
@@ -97,7 +110,7 @@ export function ProfileShortcut({ placement, current, compact = false }: {
   return (
     <View className={more ? 'mx-4 mb-3' : `shrink-0 border-t border-ink-200/70 dark:border-ink-800/70 ${compactSidebar ? 'px-4 py-1' : rail ? 'px-1.5 py-2' : 'px-4 py-2'}`}>
       <Link href={profileIdentityHref} asChild>
-        <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel="Profile. Switch account or sign out."
+        <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
           className={`min-h-12 rounded-2xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus} ${rail
             ? 'items-center gap-1 px-1.5 py-2' : compactSidebar ? 'flex-row items-center gap-2 px-2.5 py-1' : 'flex-row items-center gap-2.5 px-3 py-2.5'}`}>
           <View className={`shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900 ${rail || compactSidebar ? 'h-7 w-7' : 'h-9 w-9'}`}>

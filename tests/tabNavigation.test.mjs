@@ -177,7 +177,7 @@ test('very short windows and large text can scroll through every part of the web
   }
 });
 
-test('Profile links only to the signed-in identity panel and provides visible action words on all placements', () => {
+test('Profile links to the signed-in identity panel and names both actions in the sidebar and More', () => {
   const session = { user: { id: 'reader' } };
   for (const [os, placement] of [['web', 'rail'], ['web', 'sidebar'], ['ios', 'more'], ['android', 'more']]) {
     const nav = keyboardNavigation(os, placement === 'more', { session });
@@ -192,6 +192,24 @@ test('Profile links only to the signed-in identity panel and provides visible ac
     assert.equal(keyboardNavigation(os).profile(placement), null);
   }
   assert.equal(keyboardNavigation('ios', true, { session }).render().props.children.length, appDestinations.phone.length);
+});
+
+test('phone Overview links directly to Profile without disclosing the signed-in reader', () => {
+  const session = { user: { id: 'reader', email: 'taylor@example.test' } };
+  for (const os of ['web', 'ios', 'android']) {
+    assert.equal(keyboardNavigation(os, true).profile('overview'), null);
+    for (const compact of [false, true]) {
+      const link = keyboardNavigation(os, true, { session }).profile('overview', compact);
+      assert.deepEqual(link.props.href, { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } });
+      assert.equal(link.props.asChild, true);
+      const button = link.props.children.props;
+      assert.equal(button.accessibilityRole, 'link');
+      assert.equal(button.accessibilityLabel, 'Profile. Switch account or sign out.');
+      assert.match(button.className, /min-h-\[44px\].*min-w-\[44px\]/);
+      assert.doesNotMatch(JSON.stringify(button), /reader|taylor/);
+      assert.equal(JSON.stringify(button.children).includes('"children":"Profile"'), !compact);
+    }
+  }
 });
 
 for (const os of ['android', 'ios']) {

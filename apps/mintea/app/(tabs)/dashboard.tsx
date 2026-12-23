@@ -31,6 +31,7 @@ import {
 import { useRecurringBills } from '../../lib/recurringBills';
 import { usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
 import { Button, Card, ErrorNotice, IconButton, PageHeader, Screen, Skeleton } from '../../components/ui';
+import { ProfileShortcut } from '../../components/AppNavigation';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { overviewCardsForActivity, overviewRowLayout, overviewRows, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
@@ -69,8 +70,13 @@ function BusyPanel() {
 
 export default function Dashboard() {
   const { client, queryViewer } = useAuth();
-  const { isCompact } = useBreakpoint();
-  const search = isCompact ? <WorkspaceSearchButton placement="overview" /> : null;
+  const { isCompact, width, fontScale } = useBreakpoint();
+  const shortcuts = isCompact ? (
+    <View className="max-w-full flex-row items-center gap-2">
+      <WorkspaceSearchButton placement="overview" />
+      <ProfileShortcut placement="overview" current="dashboard" compact={width / Math.max(1, fontScale) < 375} />
+    </View>
+  ) : null;
   const addAction = useRef<View>(null);
   const accounts = useQuery({ ...accountsQuery(client), refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
   const profile = useQuery({ ...profileQuery(client), refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
@@ -84,7 +90,7 @@ export default function Dashboard() {
   if (changed || state === 'failed' || (unavailableRead(profile) && !profile.data)) {
     return (
       <Screen scroll>
-        <PageHeader title="Overview" action={search} />
+        <PageHeader title="Overview" action={shortcuts} />
         <ErrorNotice message={changed ? 'Your account access changed. Refresh to check it again.'
           : accounts.isPaused || profile.isPaused ? 'Reconnect to load your overview.'
             : accounts.isError ? 'Your accounts couldn’t load.' : 'Your profile couldn’t load.'} onRetry={retry} />
@@ -94,7 +100,7 @@ export default function Dashboard() {
   if (state === 'loading' || !accounts.data || !profile.data) {
     return (
       <Screen scroll maxWidth="6xl">
-        <PageHeader title="Overview" action={search} />
+        <PageHeader title="Overview" action={shortcuts} />
         <View className="mx-4 gap-5">
           <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
             Loading overview…
@@ -108,13 +114,13 @@ export default function Dashboard() {
   return <Overview key={`${profile.data.id}.${profile.data.household_id}`}
     verified={!unavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData &&
       profile.isSuccess && !profile.isFetching && !profile.isPlaceholderData}
-    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} search={search} />;
+    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} shortcuts={shortcuts} />;
 }
 
-function Overview({ accounts, profile, unavailable, retry, addAction, verified, search }: {
+function Overview({ accounts, profile, unavailable, retry, addAction, verified, shortcuts }: {
   accounts: AccountRow[]; profile: ProfileRow; unavailable: boolean; retry: () => void; verified: boolean;
   addAction: RefObject<View | null>;
-  search: ReactNode;
+  shortcuts: ReactNode;
 }) {
   const router = useRouter();
   const focused = useIsFocused();
@@ -332,10 +338,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const budgetQueries = [monthCap, plans, targets];
   const monthlyBudgetAmounts = monthly?.budget;
   const showActions = details && hasAccounts;
-  const inlineActions = !search && headerWidth >= 944;
-  const controlTarget = search ? 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px]' : undefined;
+  const inlineActions = !shortcuts && headerWidth >= 944;
+  const controlTarget = shortcuts ? 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px]' : undefined;
   const controls = (
-    <View className={`max-w-full flex-row flex-wrap items-center ${search ? 'justify-center gap-[4px]' : 'gap-1 sm:gap-2'}`}>
+    <View className={`max-w-full flex-row flex-wrap items-center ${shortcuts ? 'justify-center gap-[4px]' : 'gap-1 sm:gap-2'}`}>
       {details && !hasAccounts ? (
         <Button label="Weekly review" variant="secondary" className="min-h-11 px-3 py-2"
           onPress={(event) => open('/review', event.currentTarget, () => overviewHeading.current)} />
@@ -343,7 +349,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       <IconButton ref={privacyFocus.target('privacy')} label={details ? 'Hide overview details' : 'Show overview details'}
         className={controlTarget} name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
         disabled={!privacy.ready} onPress={() => {
-          if (search && hasAccounts) privacyFocus.request('privacy');
+          if (shortcuts && hasAccounts) privacyFocus.request('privacy');
           void privacy.setHidden(details);
         }} />
       <IconButton ref={prefs.trigger} label="Edit overview" className={controlTarget} name="options-outline" disabled={!prefs.ready} onPress={prefs.edit} />
@@ -352,7 +358,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   );
   const actions = (
     <OverviewActions width={actionWidth} fontScale={fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
-      controls={search ? controls : undefined}
+      controls={shortcuts ? controls : undefined}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget, () => addAction.current)}
       review={reviewAction} queue={reviewQueue}
       issue={!unavailable && reviewFailed ? (reviewChanged ? 'Account access changed.' : 'Review count unavailable.') : null}
@@ -478,16 +484,16 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       <ScrollView contentContainerClassName="pb-16"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
-          <View className={`flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 ${search ? 'gap-x-2 pb-2' : 'gap-x-3 pb-3 sm:pb-5'}`}>
+          <View className={`flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 ${shortcuts ? 'gap-x-2 pb-2' : 'gap-x-3 pb-3 sm:pb-5'}`}>
             <View className="min-w-[112px] max-w-full flex-1">
               <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
                 accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
               <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
             </View>
             {showActions && inlineActions ? actions : null}
-            {search ?? controls}
+            {shortcuts ?? controls}
           </View>
-          {search ? <View className="pb-3 sm:pb-5">{showActions ? actions : controls}</View>
+          {shortcuts ? <View className="pb-3 sm:pb-5">{showActions ? actions : controls}</View>
             : showActions && !inlineActions ? <View className="pb-3 sm:pb-5">{actions}</View> : null}
           {privacy.error ? (
             <ErrorNotice message={privacy.error === 'read' ? 'Couldn’t read your preference. Details are hidden until you show them.'
