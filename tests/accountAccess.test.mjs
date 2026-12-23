@@ -338,7 +338,7 @@ test('a membership retry requested from a failure listener starts a new read', a
   assert.equal(monitor.getSnapshot().status, 'ready');
 });
 
-test('a quick initial check and later refreshes preserve the usual access transition', async (t) => {
+test('quick initial and later blocking checks finish without an access recovery prompt', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let read = deferred();
   const monitor = createAccountAccessMonitor({
@@ -355,11 +355,49 @@ test('a quick initial check and later refreshes preserve the usual access transi
 
   read = deferred();
   const refresh = monitor.verify({ block: true });
-  t.mock.timers.tick(1_500);
+  t.mock.timers.tick(1_499);
   assert.equal(monitor.getSnapshot().status, 'checking');
   read.resolve('scope');
   await refresh;
+  t.mock.timers.tick(1);
   assert.equal(monitor.getSnapshot().status, 'ready');
+});
+
+test('slow blocking rechecks offer exits for an already verified account', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const trigger of ['foreground', 'upgrade']) {
+    let read = deferred();
+    const monitor = createAccountAccessMonitor({
+      initialCache: {}, read: () => read.promise, replaceCache: () => ({}),
+    });
+    const initial = monitor.activate();
+    read.resolve('original scope');
+    await initial;
+    read = deferred();
+    let check;
+    if (trigger === 'foreground') {
+      monitor.pause();
+      check = monitor.activate();
+    } else {
+      check = monitor.verify();
+      t.mock.timers.tick(2_000);
+      assert.equal(monitor.getSnapshot().status, 'ready');
+      assert.equal(monitor.verify({ block: true }), check);
+    }
+
+    t.mock.timers.tick(1_499);
+    assert.equal(monitor.getSnapshot().status, 'checking', trigger);
+    assert.equal(monitor.verify({ block: true }), check);
+    t.mock.timers.tick(1);
+    assert.equal(monitor.getSnapshot().status, 'checking-slow', trigger);
+    const review = monitor.reviewRecoveryExit({}, 'switch-account');
+    assert.equal(review?.phase, 'confirm', trigger);
+    read.resolve('updated scope');
+    await check;
+    assert.equal(monitor.getSnapshot().status, 'ready', trigger);
+    assert.equal(monitor.getSnapshot().recoveryExit, review, trigger);
+    assert.equal(monitor.beginRecoveryExit(review)?.phase, 'pending', trigger);
+  }
 });
 
 test('a slow initial access check preserves the exact exit review after it resolves', async (t) => {

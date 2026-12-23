@@ -195,7 +195,7 @@ export function keepPersonalPlans(prior: QueryClient, next: QueryClient, viewer:
   return next;
 }
 
-const INITIAL_CHECK_RECOVERY_MS = 1_500;
+const CHECK_RECOVERY_MS = 1_500;
 
 export type AccountRecoveryExit = { scope: object; action: SignInStatus; phase: 'confirm' | 'pending' | 'failed' };
 
@@ -212,6 +212,11 @@ export function isAccessRecovery(status: AccessState<unknown>['status']) {
 }
 
 type CheckOptions = { block?: boolean; maxAgeMs?: number; blockAfterMs?: number };
+type PendingAccessCheck = {
+  controller: AbortController;
+  result: Promise<void>;
+  recoveryTimer?: ReturnType<typeof setTimeout>;
+};
 
 export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceCache, now = Date.now, timeoutMs = 10_000 }: {
   initialCache: Cache;
@@ -227,7 +232,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
   let previousFingerprint: string | undefined;
   let lastCheckedAt = 0;
   let active = false;
-  let pending: { controller: AbortController; result: Promise<void> } | undefined;
+  let pending: PendingAccessCheck | undefined;
   const listeners = new Set<() => void>();
 
   function publish(next: AccessState<Cache>) {
@@ -237,11 +242,20 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
     for (const listener of listeners) listener();
   }
 
-  function markChecking() {
+  function markChecking(check: PendingAccessCheck) {
     // Keep recovery actions through a slow check or a retry after failure.
-    if (state.status !== 'checking-slow' && state.status !== 'retrying') {
-      publish({ ...state, status: state.status === 'unavailable' ? 'retrying' : 'checking' });
+    if (state.status === 'checking-slow' || state.status === 'retrying') return;
+    const status = state.status === 'unavailable' ? 'retrying' : 'checking';
+    // A background read can become blocking when a screen gains focus.
+    // Measure the wait from when the workspace is covered.
+    if (status === 'checking' && check.recoveryTimer === undefined) {
+      check.recoveryTimer = setTimeout(() => {
+        if (pending === check && state.status === 'checking') {
+          publish({ ...state, status: 'checking-slow' });
+        }
+      }, CHECK_RECOVERY_MS);
     }
+    publish({ ...state, status });
   }
 
   function verify({ block = false, maxAgeMs = 0, blockAfterMs }: CheckOptions = {}): Promise<void> {
@@ -250,9 +264,9 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
     const mustBlock = block || lastFingerprint === undefined ||
       (blockAfterMs !== undefined && (age < 0 || age >= blockAfterMs));
     if (pending) {
-      const current = pending.result;
-      if (mustBlock) markChecking();
-      return current;
+      const current = pending;
+      if (mustBlock) markChecking(current);
+      return current.result;
     }
     if (state.status === 'ready' && age >= 0 && age < maxAgeMs) return Promise.resolve();
 
@@ -261,11 +275,6 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       controller.signal.addEventListener('abort', () => reject(new Error('Account access check interrupted.')), { once: true });
     });
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const showRecovery = lastFingerprint === undefined && state.status === 'checking' ? setTimeout(() => {
-      if (pending?.controller === controller && state.status === 'checking') {
-        publish({ ...state, status: 'checking-slow' });
-      }
-    }, INITIAL_CHECK_RECOVERY_MS) : undefined;
     const response = Promise.resolve().then(() => read(controller.signal));
     const result = Promise.race([response, interrupted]).then((fingerprint) => {
       if (pending?.controller !== controller) return;
@@ -290,10 +299,11 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       publish({ ...state, status: 'unavailable' });
     }).finally(() => {
       clearTimeout(timer);
-      clearTimeout(showRecovery);
+      clearTimeout(check.recoveryTimer);
     });
-    pending = { controller, result };
-    if (mustBlock || state.status === 'unavailable') markChecking();
+    const check: PendingAccessCheck = { controller, result };
+    pending = check;
+    if (mustBlock || state.status === 'unavailable') markChecking(check);
     return result;
   }
 
