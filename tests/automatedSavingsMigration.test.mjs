@@ -12,6 +12,9 @@ async function withDatabase(run) {
   const db = new PGlite();
   try {
     await db.exec(`
+      -- PGlite inherits the host offset. The fixture household and the
+      -- synthetic due-date edits below both use UTC reporting days.
+      set time zone 'UTC';
       create role anon;
       create role authenticated;
       create role service_role;
@@ -93,7 +96,9 @@ async function enableProgram(db, household, provider = 'simulator') {
 
 async function preview(db, household, goal, source, values = {}) {
   const { rows: [dates] } = await db.query(`
-    select (current_date + 1)::text as start_on, (current_date + 60)::text as end_on`);
+    select (today + 1)::text as start_on, (today + 60)::text as end_on
+    from (select (statement_timestamp() at time zone timezone)::date as today
+          from households where id = $1) as calendar`, [household]);
   return rpc(db, 'preview_automated_savings', household, goal.id, goal.revision, source,
     values.amount ?? 5000, values.reserve ?? 2500, values.cap ?? 12000, values.cadence ?? 'weekly', dates.start_on, dates.end_on);
 }
@@ -152,7 +157,17 @@ test('private enrollment requires verified ownership, a bound server preview and
       await assert.rejects(rpc(db, 'claim_automated_savings', 'simulator'), { code: '42501' });
     });
     await asRole(db, 'authenticated', alice, async () => {
+      // Simulate a server whose local date differs from the household's
+      // regardless of the hour this test runs or the developer's location.
+      await db.query(`select set_config('TimeZone',
+        case when extract(hour from statement_timestamp() at time zone 'UTC') < 12
+             then 'Etc/GMT+12' else 'Pacific/Kiritimati' end, false)`);
       const eligible = await rpc(db, 'read_automated_savings', household, goal.id);
+      const { rows: [calendar] } = await db.query(`select current_date::text as server_day,
+        (statement_timestamp() at time zone 'UTC')::date::text as household_day,
+        ((statement_timestamp() at time zone 'UTC')::date + 1)::text as tomorrow`);
+      assert.notEqual(calendar.server_day, calendar.household_day);
+      assert.equal(eligible.setup.today, calendar.household_day);
       assert.deepEqual(eligible.setup.sources, [{ id: source, name: 'Fixture checking' }]);
       assert.equal(eligible.setup.destination, 'Fixture savings');
       await assert.rejects(preview(db, household, goal, otherSource), { code: '42501' });
@@ -161,6 +176,8 @@ test('private enrollment requires verified ownership, a bound server preview and
 
       const first = await preview(db, household, goal, source);
       const offer = await preview(db, household, goal, source);
+      assert.equal(offer.startOn, calendar.tomorrow);
+      assert.equal(offer.scheduledDates[0], calendar.tomorrow);
       assert.equal(offer.maxTransfers, 2);
       assert.equal(offer.maxScheduledCents, 10000);
       assert.equal(offer.scheduledDates.length, 2);
