@@ -76,13 +76,15 @@ import { useTheme } from '../../lib/theme';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
 import { ErrorNotice, Skeleton } from '../../components/ui';
+import { useWorkspaceActivitySearch } from '../../components/navigation/WorkspaceSearch';
+import { SavedMark } from '../../components/SavedMark';
 import { TransactionAmount } from '../../components/TransactionAmount';
 import { RecentManualRemoval } from '../../components/RecentManualRemoval';
 import { ManualRecordingCheck } from '../../components/ManualRecordingCheck';
 import { LedgerAmountFilter, LedgerDateFilter, LEDGER_PERIODS, type LedgerPeriod as Period } from '../../components/LedgerFilters';
 import {
   activityLayout, clearHandledActivityUndo, displayedAmountParts, formatLedgerBound, formatTransactionAmount, ledgerColumnWidths, ledgerDaySections,
-  ledgerFilterAfterLayoutChange, ledgerOfflineMessage, ledgerResultSummary, parseLedgerAmountRange,
+  ledgerFilterAfterLayoutChange, ledgerOfflineMessage, ledgerResultSummary, parseLedgerAmountRange, transactionDisplayName,
   type ActivityUndo, type LedgerAmountRange,
 } from '../../components/transactionPresentation';
 import { TransactionRow } from '../../components/TransactionRow';
@@ -301,6 +303,7 @@ function Transactions() {
   const { client, session, sessionScope } = useAuth();
   const access = useAccountAccess();
   const focused = useIsFocused();
+  const consumeActivitySearch = useWorkspaceActivitySearch();
   const navigation = useNavigation<{ setParams(next: Partial<LinkedFilters>): void }>();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
@@ -317,6 +320,8 @@ function Transactions() {
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
 
   const rawParams = useLocalSearchParams<LinkedFilters>();
+  const workspaceSearchId = typeof rawParams.focusSearch === 'string' && rawParams.focusSearch.startsWith('workspace-')
+    ? rawParams.focusSearch : undefined;
   const linked = useMemo(() =>
     Object.fromEntries(LINK_KEYS.flatMap((key) =>
       rawParams[key] !== undefined ? [[key, rawParams[key]]] : [],
@@ -335,6 +340,9 @@ function Transactions() {
   const [state, setState] = useState(() => linkedState(invalidLink ? undefined : linked));
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
+  const handledSearchFocus = useRef<string | undefined>(undefined);
+  const [offeredSearch, setOfferedSearch] = useState<{ text: string; scope: ActivityScope } | null>(null);
+  const offeredSearchHeading = useRef<Text>(null);
   const searchField = useRef<TextInput>(null);
   const latestSearchInput = useRef('');
   const searchPending = searchInput.trim() !== search;
@@ -454,16 +462,8 @@ function Transactions() {
       return;
     }
     editedLink.current = null;
-    resetSearchView(invalidLink ? undefined : linked);
-  }, [invalidLink, linked, linkedKey, lastLink, resetFilters, navigation]);
-
-  useEffect(() => {
-    // A plain Activity visit preserves the ledger. Find a transaction
-    // requests a clean search and hands the keyboard to the field once.
-    if (rawParams.focusSearch !== '1' || !focused || linkPending) return;
-    navigation.setParams({ focusSearch: undefined });
-    if (activityAccessIsCurrent()) searchField.current?.focus();
-  }, [rawParams.focusSearch, focused, linkPending, navigation]);
+    if (!workspaceSearchId || resetFilters) resetSearchView(invalidLink ? undefined : linked);
+  }, [invalidLink, linked, linkedKey, lastLink, resetFilters, navigation, workspaceSearchId]);
 
   function forgetLinkedFilters(...keys: (keyof LinkedFilters)[]) {
     const next = { ...linked };
@@ -933,6 +933,8 @@ function Transactions() {
     ? `${categoryRows.length} eligible. ${categorySkipped ? `${categorySkipped} skipped. ` : ''}Review status stays the same.`
     : 'Select a transaction without splits or a matched transfer.';
   const categorizeImpact = picker === 'category' ? categoryImpactContext(categoryRows, BUDGET_CURRENCY) : undefined;
+  const categoryTarget = picker === 'category' && focused && !actionsDisabled && categoryRows.length === 1 && activityAccessIsCurrent()
+    ? categoryRows[0] : undefined;
   const selectedSplitCount = selectedRows.filter(({ parent_id }) => parent_id !== null).length;
   const hasSelectedOriginal = selectedRows.length > selectedSplitCount;
   const reviewableRows = selectedRows.filter(({ parent_id, transfer_pair_id }) => parent_id === null && !transfer_pair_id);
@@ -1202,6 +1204,41 @@ function Transactions() {
   // its aggregate out of the summary until that check finishes.
   const unverifiedCache = page.isStale && !page.isFetchedAfterMount;
   const hasResultContext = Boolean(search || narrowed || state.scope !== 'activity');
+  const searchConflict = Boolean(hasResultContext || searchInput || appliedSearch || selectionMode || picker || openSheet || savedSearchesVisible || showFilters);
+  const searchOffer = focused && offeredSearch && activityScope && sameActivityScope(offeredSearch.scope, activityScope) ? offeredSearch : null;
+  useEffect(() => {
+    if (offeredSearch && !searchOffer) setOfferedSearch(null);
+    const title = searchOffer && offeredSearchHeading.current;
+    if (!title || !activityAccessIsCurrent()) return;
+    if (Platform.OS === 'web') title.focus();
+    else AccessibilityInfo.sendAccessibilityEvent(title, 'focus');
+  }, [offeredSearch, searchOffer]);
+
+  useEffect(() => {
+    const intent = workspaceSearchId ?? (rawParams.focusSearch === '1' ? '1' : undefined);
+    if (!intent) { handledSearchFocus.current = undefined; return; }
+    if (handledSearchFocus.current === intent || !focused || linkPending || !activityScope || !activityAccessIsCurrent()) return;
+    handledSearchFocus.current = intent;
+    navigation.setParams({ focusSearch: undefined });
+    const text = workspaceSearchId ? consumeActivitySearch?.(workspaceSearchId) : undefined;
+    if (text && (searchConflict || operationInFlight.current)) {
+      setOfferedSearch({ text, scope: activityScope });
+      return;
+    }
+    setOfferedSearch(null);
+    if (text) changeSearch(text, true);
+    searchField.current?.focus();
+  }, [rawParams.focusSearch, workspaceSearchId, focused, linkPending, navigation, consumeActivitySearch, activityScope, searchConflict]);
+
+  function respondToSearchOffer(replace: boolean) {
+    if (!searchOffer || !activityAccessIsCurrent() || (replace && operationInFlight.current)) return;
+    setOfferedSearch(null);
+    if (replace) {
+      forgetLinkedFilters(...LINK_KEYS);
+      resetSearchView(undefined, searchOffer.text);
+    }
+    searchField.current?.focus();
+  }
   const summarizeResults = Boolean(hasResultContext && !selectionMode && !busy && !overlappingSplits &&
     !notice?.refresh && !page.isPlaceholderData && !unverifiedCache && (page.isSuccess || page.isFetchNextPageError));
   const resultSummary = useMemo(() => summarizeResults && transactions.length ? ledgerResultSummary(transactions) : null,
@@ -1211,6 +1248,8 @@ function Transactions() {
   const updatingLedger = !offline && !invalidLink && (loadingLedger || searchPending ||
     (page.isFetching && !page.isFetchingNextPage));
   const keepSummarySpace = updatingLedger && (searchPending || hasResultContext) && summaryHeight > 0;
+  const filteredEmpty = Boolean((narrowed || search) && queryResult && !transactions.length &&
+    !offline && !updatingLedger && !page.isFetching && !page.isError && !resultsIncomplete);
   const settledResults = focused && householdId && hasResultContext && queryResult && !busy && !page.isFetching &&
     page.isSuccess && !resultsIncomplete && !page.isPlaceholderData && !unverifiedCache && !overlappingSplits &&
     !notice?.refresh && !staleFilters.length
@@ -1397,70 +1436,88 @@ function Transactions() {
         </View>
 
         {recordedEntry && recordedAccount ? (
-          <View className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-2 rounded-lg border border-mint-200 bg-mint-50 px-3 py-1.5 dark:border-mint-900 dark:bg-mint-950/50">
-            <View className="min-w-0 flex-1 basis-[140px]">
-              <Text role="status" accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-950 dark:text-mint-100">
-                {(recordedTransfer ? 'Transfer recorded' : 'Transaction recorded') + (recordedReceipt.outsideFilters ? excludedByFilters : '')}
-              </Text>
-              <Text className="text-xs leading-4 text-mint-950 dark:text-mint-100">
-                {recordedActivityBalanceNote(recordedAccount, recordedTransfer)}
-              </Text>
+          <View className="mx-4 mb-2 flex-row items-center gap-2 rounded-xl border border-mint-200 bg-mint-50 py-1.5 pl-3 pr-1 dark:border-mint-900 dark:bg-mint-950/50">
+            <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2">
+              <View className="min-w-0 flex-1 basis-[160px] flex-row items-center gap-2">
+                <SavedMark small />
+                <View className="min-w-0 flex-1">
+                  <Text role="status" accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-950 dark:text-mint-100">
+                    {(recordedTransfer ? 'Transfer recorded' : 'Transaction recorded') + (recordedReceipt.outsideFilters ? excludedByFilters : '')}
+                  </Text>
+                  <Text className="text-xs leading-4 text-mint-950 dark:text-mint-100">
+                    {recordedActivityBalanceNote(recordedAccount, recordedTransfer)}
+                  </Text>
+                </View>
+              </View>
+              <BulkButton label={recordedTransfer ? 'View transfer' : 'View transaction'} disabled={false} onPress={(event) => {
+                const current = latestReceiptEntries.current.recorded;
+                if (!entryAccessIsCurrent() || current?.id !== recordedEntry.id || current.accountId !== recordedAccount.id) return;
+                const activityEdit = !recordedTransfer && (!recordedReceipt.row || isManualActivityEditTarget(recordedReceipt.row))
+                  ? beginActivityEdit(recordedEntry.id, recordedAccount.id) : undefined;
+                openModal({ pathname: '/transaction/[id]', params: { id: recordedEntry.id, ...(activityEdit ? { activityEdit } : {}) } },
+                  event.currentTarget, () => heading.current);
+              }} />
+              {reviewableBalances.map((account) => (
+                <BulkButton key={account.id} disabled={!focused}
+                  label={recordedTransfer ? (account.id === recordedAccount.id ? 'Source balance' : 'Destination balance') : 'Review balance'}
+                  accessibilityLabel={`Review balance for ${activityAccounts?.labels.get(account.id) ?? account.name}`}
+                  onPress={(event) => {
+                    if (!entryAccessIsCurrent() || !latestBalanceAccounts.current.includes(account.id)) return;
+                    openModal({ pathname: '/account/[id]', params: { id: account.id } }, event.currentTarget, () => heading.current);
+                  }} />
+              ))}
             </View>
-            <BulkButton label={recordedTransfer ? 'View transfer' : 'View transaction'} disabled={false} onPress={(event) => {
-              const current = latestReceiptEntries.current.recorded;
-              if (!entryAccessIsCurrent() || current?.id !== recordedEntry.id || current.accountId !== recordedAccount.id) return;
-              const activityEdit = !recordedTransfer && (!recordedReceipt.row || isManualActivityEditTarget(recordedReceipt.row))
-                ? beginActivityEdit(recordedEntry.id, recordedAccount.id) : undefined;
-              openModal({ pathname: '/transaction/[id]', params: { id: recordedEntry.id, ...(activityEdit ? { activityEdit } : {}) } },
-                event.currentTarget, () => heading.current);
-            }} />
-            {reviewableBalances.map((account) => (
-              <BulkButton key={account.id} disabled={!focused}
-                label={recordedTransfer ? (account.id === recordedAccount.id ? 'Source balance' : 'Destination balance') : 'Review balance'}
-                accessibilityLabel={`Review balance for ${activityAccounts?.labels.get(account.id) ?? account.name}`}
-                onPress={(event) => {
-                  if (!entryAccessIsCurrent() || !latestBalanceAccounts.current.includes(account.id)) return;
-                  openModal({ pathname: '/account/[id]', params: { id: account.id } }, event.currentTarget, () => heading.current);
-                }} />
-            ))}
-            <BulkButton label="Dismiss confirmation" disabled={false} onPress={() => {
-              if (confirmationToken) queryClient.removeQueries({ queryKey: recordedActivityKey(confirmationToken), exact: true });
-              setConfirmationToken(null);
-              if (pendingRecording?.entry) {
-                queryClient.removeQueries({ queryKey: recordedActivityKey(pendingRecordingToken), exact: true });
-                setPendingRecordingToken(null);
-              }
-              if (!heading.current) return;
-              if (Platform.OS === 'web') heading.current.focus();
-              else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
-            }} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss confirmation"
+              className={`h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS} ${CONTROL_FEEDBACK}`}
+              onPress={() => {
+                if (confirmationToken) queryClient.removeQueries({ queryKey: recordedActivityKey(confirmationToken), exact: true });
+                setConfirmationToken(null);
+                if (pendingRecording?.entry) {
+                  queryClient.removeQueries({ queryKey: recordedActivityKey(pendingRecordingToken), exact: true });
+                  setPendingRecordingToken(null);
+                }
+                if (!heading.current) return;
+                if (Platform.OS === 'web') heading.current.focus();
+                else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+              }}>
+              <Ionicons name="close" size={18} color={colors.accent} accessible={false} aria-hidden />
+            </Pressable>
           </View>
         ) : null}
 
         {editedEntry?.result ? (
-          <View className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-2 rounded-lg border border-mint-200 bg-mint-50 px-3 py-1.5 dark:border-mint-900 dark:bg-mint-950/50">
-            <Text role="status" accessibilityLiveRegion="polite"
-              className="min-w-0 flex-1 basis-[140px] text-sm font-medium text-mint-950 dark:text-mint-100">
-              {EDIT_CONFIRMATIONS[editedEntry.result] + (editedReceipt.outsideFilters ? excludedByFilters : '')}
-            </Text>
-            <BulkButton label={editedEntry.result === 'moved' ? 'View moved transaction' : 'View updated transaction'} disabled={!online} onPress={(event) => {
-              const current = latestReceiptEntries.current.edited;
-              if (!entryAccessIsCurrent() || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== scopedEdit ||
-                  current?.id !== editedEntry.id || current.accountId !== editedEntry.accountId) return;
-              const activityEdit = beginActivityEdit(editedEntry.id, editedEntry.accountId);
-              openModal({ pathname: '/transaction/[id]', params: { id: editedEntry.id, ...(activityEdit ? { activityEdit } : {}) } }, event.currentTarget,
-                () => (search ? searchField.current : null) ?? heading.current);
-            }} />
-            <BulkButton label="Dismiss update confirmation" disabled={false} onPress={() => {
-              if (editToken) queryClient.removeQueries({ queryKey: editedActivityKey(editToken), exact: true });
-              if (previousEditToken) queryClient.removeQueries({ queryKey: editedActivityKey(previousEditToken), exact: true });
-              setEditToken(null);
-              setPreviousEditToken(null);
-              const target = (search ? searchField.current : null) ?? heading.current;
-              if (!target) return;
-              if (Platform.OS === 'web') target.focus();
-              else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
-            }} />
+          <View className="mx-4 mb-2 flex-row items-center gap-2 rounded-xl border border-mint-200 bg-mint-50 py-1.5 pl-3 pr-1 dark:border-mint-900 dark:bg-mint-950/50">
+            <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2">
+              <View className="min-w-0 flex-1 basis-[160px] flex-row items-center gap-2">
+                <SavedMark small />
+                <Text role="status" accessibilityLiveRegion="polite"
+                  className="min-w-0 flex-1 text-sm font-medium text-mint-950 dark:text-mint-100">
+                  {EDIT_CONFIRMATIONS[editedEntry.result] + (editedReceipt.outsideFilters ? excludedByFilters : '')}
+                </Text>
+              </View>
+              <BulkButton label={editedEntry.result === 'moved' ? 'View moved transaction' : 'View updated transaction'} disabled={!online} onPress={(event) => {
+                const current = latestReceiptEntries.current.edited;
+                if (!entryAccessIsCurrent() || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== scopedEdit ||
+                    current?.id !== editedEntry.id || current.accountId !== editedEntry.accountId) return;
+                const activityEdit = beginActivityEdit(editedEntry.id, editedEntry.accountId);
+                openModal({ pathname: '/transaction/[id]', params: { id: editedEntry.id, ...(activityEdit ? { activityEdit } : {}) } }, event.currentTarget,
+                  () => (search ? searchField.current : null) ?? heading.current);
+              }} />
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss update confirmation"
+              className={`h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS} ${CONTROL_FEEDBACK}`}
+              onPress={() => {
+                if (editToken) queryClient.removeQueries({ queryKey: editedActivityKey(editToken), exact: true });
+                if (previousEditToken) queryClient.removeQueries({ queryKey: editedActivityKey(previousEditToken), exact: true });
+                setEditToken(null);
+                setPreviousEditToken(null);
+                const target = (search ? searchField.current : null) ?? heading.current;
+                if (!target) return;
+                if (Platform.OS === 'web') target.focus();
+                else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+              }}>
+              <Ionicons name="close" size={18} color={colors.accent} accessible={false} aria-hidden />
+            </Pressable>
           </View>
         ) : null}
 
@@ -1482,6 +1539,18 @@ function Transactions() {
             <RecentManualRemoval client={client} viewerId={session.user.id} householdId={householdId} online={online} heading={heading} activityScope={activityScope}
               accounts={accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData ? accounts.data : undefined} />
           </>
+        ) : null}
+        {searchOffer ? (
+          <View className="mx-4 mb-2 gap-2 rounded-lg border border-mint-200 bg-mint-50 px-3 py-2 dark:border-mint-900 dark:bg-mint-950/50">
+            <Text ref={offeredSearchHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
+              accessibilityRole="header" aria-level={2} className="text-sm font-medium text-mint-950 dark:text-mint-100">
+              Replace your current search and clear its filters?
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              <BulkButton label="Start new search" disabled={operationInFlight.current} onPress={() => respondToSearchOffer(true)} />
+              <BulkButton label="Keep current search" disabled={false} onPress={() => respondToSearchOffer(false)} />
+            </View>
+          </View>
         ) : null}
         <View className={`gap-2 px-4 pb-2 ${layout.inlineScopes ? 'flex-row items-center gap-4' : ''}`}>
           {scopes}
@@ -1590,8 +1659,8 @@ function Transactions() {
           <ScrollView keyboardShouldPersistTaps="handled" className="mx-4 mb-1 grow-0 rounded-xl border border-ink-200/80 bg-white dark:border-ink-800 dark:bg-ink-900"
             style={{ maxHeight: Math.max(64, Math.min(126, height * 0.22)) }}
             contentContainerClassName="flex-row flex-wrap items-center gap-1.5 p-2" nestedScrollEnabled>
-            {filterChips}
             {narrowed ? <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} /> : null}
+            {filterChips}
           </ScrollView>
         ) : null}
         {savedAssociation && !linkPending ? (
@@ -1752,7 +1821,7 @@ function Transactions() {
         ) : null}
 
         <View testID="transaction-ledger" accessibilityState={{ busy: updatingLedger }} aria-busy={updatingLedger}
-          className={`min-h-0 flex-1 overflow-hidden border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${isWide
+          className={filteredEmpty ? 'min-h-0 flex-1' : `min-h-0 flex-1 overflow-hidden border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${isWide
             ? 'mx-4 mb-3 rounded-2xl border' : 'border-t'}`}>
           {ledgerColumns && (transactions.length > 0 || loadingLedger) ? (
             <View className="flex-row items-center gap-2.5 border-b border-ink-200 bg-white px-4 py-2.5 dark:border-ink-800 dark:bg-ink-900">
@@ -1835,11 +1904,11 @@ function Transactions() {
                   Searching transactions…
                 </Text>
               )) : (
-                <View className="items-center gap-2 p-6 pt-12">
-                  <View className="h-11 w-11 items-center justify-center rounded-xl bg-mint-100 dark:bg-mint-950">
+                <View className={filteredEmpty ? 'items-center gap-1 px-4 py-5 sm:py-8' : 'items-center gap-2 p-6 pt-12'}>
+                  {filteredEmpty ? null : <View className="h-11 w-11 items-center justify-center rounded-xl bg-mint-100 dark:bg-mint-950">
                     <Ionicons aria-hidden accessible={false} name={state.scope === 'assigned' ? 'person-circle-outline'
                       : state.scope === 'review' ? 'checkmark-done' : state.scope === 'hidden' ? 'eye-off-outline' : 'receipt-outline'} size={21} color={colors.accent} />
-                  </View>
+                  </View>}
                   <Text accessibilityRole="header" aria-level={2} className="text-center text-lg font-semibold text-ink-900 dark:text-ink-50">
                     {narrowed || search ? 'No matching transactions'
                       : state.scope === 'assigned' ? 'No reviews assigned to you'
@@ -1848,7 +1917,9 @@ function Transactions() {
                   </Text>
                   <Text className="max-w-72 text-center text-sm leading-5 text-ink-600 dark:text-ink-400">
                     {staleFilters.length ? 'Some selected filters are unavailable.'
-                      : narrowed || search ? 'Clear a filter or the search text to see more transactions in this view.'
+                      : narrowed && search ? 'Try a different search or clear the filters above.'
+                      : narrowed ? 'Change a filter or choose Clear filters above.'
+                      : search ? 'Try a different name or clear your search.'
                       : state.scope === 'assigned' ? 'Open a Family transaction that needs review to assign a reviewer.'
                       : state.scope === 'review' ? 'New transactions marked for review will appear here.'
                         : state.scope === 'hidden' ? 'Transactions you hide will appear here and can be restored.'
@@ -1856,11 +1927,9 @@ function Transactions() {
                             : setup ? ACTIVITY_SETUP_HELP[setup]
                             : entryBlocked ? null : canImport ? 'Import a CSV or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
                   </Text>
-                  {narrowed || search ? (
+                  {search || staleFilters.length ? (
                     <View className="flex-row flex-wrap justify-center gap-2">
                       {search ? <BulkButton label="Clear search" disabled={false} onPress={clearSearch} /> : null}
-                      {narrowed && !staleFilters.length ? <BulkButton label="Clear filters" disabled={false}
-                        onPress={() => removeRefinement(clearFilters)} /> : null}
                       {staleFilters.length ? <BulkButton label="Remove unavailable filters" disabled={false} onPress={removeUnavailableFilters} /> : null}
                     </View>
                   ) : null}
@@ -2009,7 +2078,11 @@ function Transactions() {
         visible={selectionMode && picker === 'category'}
         onClose={() => { if (picker === 'category') dismissBulkPicker(); }}
         categoryTree={categoryTree}
-        description={categorySummary}
+        description={categoryTarget && !categorySkipped ? 'Review status stays the same.' : categorySummary}
+        targetSummary={categoryTarget ? {
+          name: transactionDisplayName(categoryTarget) || 'Transaction',
+          amount: formatTransactionAmount(categoryTarget.amount_cents, categoryTarget.currency),
+        } : undefined}
         impact={categorizeImpact}
         onSelect={(category) => {
           if (pickerRevision.current !== renderedPickerRevision || !activityAccessIsCurrent() || !categoryRows.length) return false;
@@ -2077,7 +2150,7 @@ function BulkButton({ ref, label, accessibilityLabel, disabled, onPress, primary
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
-      className={`min-h-11 justify-center rounded-lg px-2.5 disabled:opacity-50 ${FOCUS} ${primary
+      className={`min-h-11 max-w-full justify-center rounded-lg px-2.5 disabled:opacity-50 ${FOCUS} ${primary
         ? 'bg-mint-700 hover:bg-mint-800'
         : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
     >

@@ -67,20 +67,7 @@ export default function More() {
         {utilityDivider}
         {destinationRow(help, true)}
       </Card>
-      <Link href="/review" asChild>
-        <Pressable onPress={track('/review')} accessibilityRole="link" accessibilityLabel="Weekly review. Check spending changes and upcoming bills."
-          className={`mx-4 min-h-16 flex-row items-center gap-3 rounded-[22px] border border-mint-200 bg-mint-50 px-4 py-3 hover:bg-mint-100 active:bg-mint-100 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900 ${focus}`}>
-          <View className="h-9 w-9 items-center justify-center rounded-xl bg-mint-100 dark:bg-mint-900">
-            <DecorativeIcon name="calendar-clear-outline" size={19} color={colors.accent} />
-          </View>
-          <View className="min-w-0 flex-1 gap-1">
-            <Text className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50">Weekly review</Text>
-            <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Spending changes and bills ahead</Text>
-          </View>
-          <DecorativeIcon name="arrow-forward" size={17} color={colors.accent} />
-        </Pressable>
-      </Link>
-      <View className={`mx-4 mt-5 gap-4 ${columns ? 'flex-row items-start' : ''}`}>
+      <View className={`mx-4 mt-1 gap-4 ${columns ? 'flex-row items-start' : ''}`}>
         {moreGroups.map(({ title, rows }) => (
           <View key={title} className={`min-w-0 gap-2 ${columns ? 'flex-1' : ''}`}>
             <Text accessibilityRole="header" aria-level={2} className={groupHeading}>{title}</Text>

@@ -1,11 +1,15 @@
 import { formatExactMoney } from '@mintea/core/domain/money';
-import type { LedgerBulkOperation } from '@mintea/core';
+import type { LedgerBulkOperation, TransactionView } from '@mintea/core';
 import type { ActivityScope } from '../lib/recordedActivityOutcome';
 
 /** A saved category ID is evidence of a choice even while its label is unavailable. */
 export function transactionCategoryLabel(id: string | null, name?: string | null, loading = false) {
   if (!id) return 'Uncategorized';
   return name?.trim() || (loading ? 'Loading category…' : 'Category unavailable');
+}
+
+export function transactionDisplayName(transaction: Pick<TransactionView, 'merchant' | 'description'>): string {
+  return transaction.merchant?.name || transaction.description;
 }
 
 export function formatTransactionAmount(cents: number | bigint, currency: string, signed = true): string {

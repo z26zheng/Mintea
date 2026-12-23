@@ -75,6 +75,107 @@ test('refund category picking offers only genuine expense categories without cha
   assert.deepEqual(find(render(false), 'FlatList').data, categoryGroups);
 });
 
+test('the picker bounds a long Activity name and lets its signed amount wrap at large text sizes', () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = renderer('CategoryPicker', { os, width: 320, fontScale: 2 });
+    const targetSummary = { name: 'Willow ceramics '.repeat(6).trim(), amount: '-CA$123,456.78' };
+    const tree = view.render('CategoryPicker', { visible: true, targetSummary, description: 'Review status stays the same.' });
+    const name = find(tree, 'Text', ({ children }) => children === targetSummary.name);
+    const amount = find(tree, 'Text', ({ children }) => children === targetSummary.amount);
+    assert.equal(name.accessibilityLabel, targetSummary.name);
+    assert.equal(name.numberOfLines, 1);
+    assert.match(name.className, /max-w-full shrink/);
+    assert.equal(amount.numberOfLines, undefined);
+    assert.match(amount.className, /max-w-full.*overflow-wrap:anywhere/);
+    assert.ok(find(tree, 'View', ({ className }) => className?.includes('flex-wrap items-baseline')));
+    assert.ok(find(tree, 'Text', ({ children }) => children === 'Review status stays the same.'));
+    const closed = view.render('CategoryPicker', { visible: false, targetSummary });
+    assert.equal(find(closed, 'Text', ({ children }) => children === targetSummary.name || children === targetSummary.amount), undefined);
+  }
+});
+
+test('browsing starts with the known direction while search and mixed selections keep all choices', () => {
+  const salary = { id: 'salary', name: 'Payroll' };
+  const bonus = { id: 'bonus', name: 'Bonus' };
+  const dining = { id: 'dining', name: 'Dining' };
+  const custom = { id: 'custom', name: 'Art supplies' };
+  const categoryGroups = [
+    { id: 'income', name: 'Income', type: 'income', categories: [salary, bonus] },
+    { id: 'transfer', name: 'Transfers', type: 'transfer', categories: [{ id: 'bank', name: 'Bank transfer' }] },
+    { id: 'food', name: 'Food', type: 'expense', categories: [dining] },
+    { id: 'hobbies', name: 'My custom group', type: 'expense', categories: [custom] },
+  ];
+  const [income, transfer, expense, customExpense] = categoryGroups;
+  const view = renderer('CategoryPicker', { os: 'web', width: 320, categoryGroups });
+  const render = (amounts) => view.render('CategoryPicker', {
+    visible: true,
+    impact: amounts && categoryImpact.categoryImpactContext(amounts.map((amount_cents) => ({ amount_cents })), 'USD'),
+  });
+  const list = (amounts) => find(render(amounts), 'FlatList').data;
+  assert.deepEqual(list([-4000]), [expense, customExpense, income, transfer]);
+  assert.deepEqual(list([175]), categoryGroups);
+  assert.deepEqual(list([-4000, 175]), categoryGroups);
+  assert.deepEqual(list([0]), categoryGroups);
+  assert.deepEqual(list(), categoryGroups);
+  const reordered = renderer('CategoryPicker', { os: 'web', categoryGroups: [expense, transfer, customExpense, income] });
+  assert.deepEqual(find(reordered.render('CategoryPicker', {
+    visible: true, impact: categoryImpact.categoryImpactContext([{ amount_cents: 175 }], 'USD'),
+  }), 'FlatList').data, [income, expense, transfer, customExpense]);
+
+  find(render([-4000]), 'TextInput').onChangeText('bonus');
+  assert.deepEqual(list([-4000]), [{ ...income, categories: [bonus] }]);
+  find(render([175]), 'TextInput').onChangeText(' custom GROUP ');
+  assert.deepEqual(list([175]), [customExpense]);
+  find(render([175]), 'TextInput').onChangeText('dining');
+  assert.deepEqual(list([175]), [expense]);
+  find(render([175]), 'TextInput').onChangeText('bank transfer');
+  assert.deepEqual(list([175]), [transfer]);
+});
+
+test('a shared category warning is visible once while each choice keeps its consequence', () => {
+  const salary = { id: 'salary', name: 'Payroll' };
+  const bonus = { id: 'bonus', name: 'Bonus' };
+  const income = { id: 'income', name: 'Income', type: 'income', categories: [salary, bonus] };
+  const impact = categoryImpact.categoryImpactContext([{ amount_cents: -4000 }], 'USD');
+  const warning = categoryImpact.categoryImpact(salary, 'income', impact);
+  for (const os of ['web', 'ios', 'android']) {
+    const view = renderer('CategoryPicker', { os, categoryGroups: [income] });
+    const events = [];
+    const tree = view.render('CategoryPicker', { visible: true, impact, selectedId: bonus.id,
+      onSelect: (entry) => events.push(entry), onClose: () => events.push('close') });
+    const group = find(tree, 'FlatList').renderItem({ item: income });
+    const notes = nodes(group).filter(({ type, props }) => type === 'Text' && props.children === warning);
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].props['aria-hidden'], true);
+    assert.equal(notes[0].props.accessibilityElementsHidden, true);
+    assert.equal(notes[0].props.importantForAccessibility, 'no-hide-descendants');
+    const choices = nodes(group).filter(({ props }) => props.accessibilityRole === 'radio');
+    assert.deepEqual(choices.map(({ props }) => props.accessibilityLabel), [`Payroll. ${warning}`, `Bonus. ${warning}`]);
+    assert.equal(choices[1].props.accessibilityState.checked, true);
+    choices[1].props.onPress();
+    assert.deepEqual(events, [bonus, 'close']);
+  }
+});
+
+test('different consequences remain on the individual refund and Budget category choices', () => {
+  const expense = { id: 'food', name: 'Food', type: 'expense', categories: [
+    { id: 'cafe', name: 'Cafes' },
+    { id: 'dining', name: 'Dining', exclude_from_budget: true },
+    { id: 'none', name: 'Uncategorized', system_key: 'uncategorized' },
+  ] };
+  const impact = categoryImpact.categoryImpactContext([{ amount_cents: 150 }], 'USD');
+  const view = renderer('CategoryPicker', { os: 'ios', categoryGroups: [expense] });
+  const tree = view.render('CategoryPicker', { visible: true, impact });
+  const group = find(tree, 'FlatList').renderItem({ item: expense });
+  const choices = nodes(group).filter(({ props }) => props.accessibilityRole === 'radio');
+  for (const [index, match] of [[0, /credits also reduce spending in Budget/], [1, /category is excluded from Budget/]]) {
+    assert.match(choices[index].props.accessibilityLabel, match);
+    assert.ok(find(choices[index], 'Text', ({ children }) => match.test(children)));
+  }
+  assert.equal(choices[2].props.accessibilityLabel, 'Uncategorized');
+  assert.equal(find(group, 'Text', ({ accessibilityElementsHidden }) => accessibilityElementsHidden), undefined);
+});
+
 test('a fast refund tap uses the editor snapshot and keeps the search open when rejected', () => {
   const dining = { id: 'dining', name: 'Dining' };
   const data = [{ id: 'food', name: 'Food', type: 'expense', categories: [dining] }];

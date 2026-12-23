@@ -770,7 +770,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/PrivateOverview': { PrivateOverview: () => 'Details hidden' },
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
-    '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({ earlierBalances }) => {
+    '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({ earlierBalances, openAccounts, openCombined }) => {
+      actions.set('View accounts in selected currency', openAccounts);
+      actions.set('All currencies in Accounts', openCombined);
       if (earlierBalances) {
         attach(earlierBalances.trigger, earlierBalances.label);
         actions.set(earlierBalances.label, earlierBalances.open);
@@ -854,6 +856,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
   assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity/);
   assert.doesNotMatch(opened, /Add your first account|Show account setup/);
+  actions.get('View accounts in selected currency')();
+  assert.deepEqual(routes.pop(), { pathname: '/(tabs)/accounts', params: { currency: 'USD', fromOverview: '1' } });
+  actions.get('All currencies in Accounts')();
+  assert.deepEqual(routes.pop(), { pathname: '/(tabs)/accounts', params: { currency: 'combined', fromOverview: '1' } });
   width = 1100;
   const desktopWithAccount = render();
   assert.doesNotMatch(desktopWithAccount, /data-placement/);
@@ -1250,6 +1256,15 @@ test('no included balances is unavailable while zero is still a recorded amount'
   assert.doesNotMatch(excluded, /\$0\.00/);
   const zero = renderToStaticMarkup(createElement(TrendPanel, { ...props, summary: { netCents: 0, assetsCents: 0, liabilitiesCents: 0 } }));
   assert.match(zero, /\$0\.00.*No balance snapshots yet/);
+  assert.match(zero, /Latest assets.*Latest liabilities.*View accounts/);
+  const multiple = renderToStaticMarkup(createElement(TrendPanel, {
+    ...props, currencies: ['USD', 'CAD'], currency: 'CAD', summary: { netCents: 0, assetsCents: 0, liabilitiesCents: 0 },
+  }));
+  assert.match(multiple, /Latest liabilities.*View accounts in CAD/);
+  const stale = renderToStaticMarkup(createElement(TrendPanel, {
+    ...props, balancesStale: true, summary: { netCents: 0, assetsCents: 0, liabilitiesCents: 0 },
+  }));
+  assert.doesNotMatch(stale, /View accounts/);
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {
@@ -1314,7 +1329,7 @@ test('Overview separates current account totals from the partial chart and keeps
     } }],
   }));
   for (const recorded of [0, 1, 2]) {
-    assert.match(render(recorded), /Current account totals.*Assets.*\$215\.00.*Liabilities.*\$15\.00/);
+    assert.match(render(recorded), /Current account totals.*Assets.*\$215\.00.*Liabilities.*\$15\.00.*View accounts/);
     assert.doesNotMatch(render(recorded), /2 of 5 accounts/);
     assert.match(render(recorded, 2), /Latest assets/);
     assert.doesNotMatch(render(recorded, 2), /Current account totals|2 of 2 accounts/);

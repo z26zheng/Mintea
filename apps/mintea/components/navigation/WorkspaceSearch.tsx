@@ -5,15 +5,19 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
+import { useAuth } from '../../lib/auth';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { TabContent, useTabAccess } from '../../lib/accountAccessBoundary';
 import { isWorkspaceSearchShortcut, type WorkspaceCommand } from '../../lib/workspaceCommands';
 import { WorkspaceSearchPanel } from './WorkspaceSearchPanel';
 
 type LauncherRef = RefObject<View | null>;
-type Search = { open: (launcher?: LauncherRef) => boolean; visible: boolean; focused: boolean };
+type ActivitySearch = { id: string; text: string; sessionScope: object; revision: number | undefined };
+type Search = { open: (launcher?: LauncherRef) => boolean; visible: boolean; focused: boolean;
+  consumeActivitySearch: (id: string) => string | undefined };
 const SearchContext = createContext<Search | null>(null);
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+const ACTIVITY_SEARCH_HANDOFF_MS = 5000;
 const launcherIds = {
   sidebar: 'workspace-search-launcher',
   rail: 'workspace-search-launcher',
@@ -21,7 +25,7 @@ const launcherIds = {
   more: 'workspace-search-more',
 } as const;
 
-type Closing = { command: WorkspaceCommand | null };
+type Closing = { command: WorkspaceCommand | null; activityQuery?: string };
 type Phase = 'closed' | 'open' | Closing;
 
 function workspaceFocusFallback() {
@@ -39,6 +43,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   const remember = useRememberRouteModal();
   const focused = useIsFocused();
   const { blocked, revision } = useTabAccess() ?? {};
+  const { sessionScope } = useAuth();
   const [phase, setPhase] = useState<Phase>('closed');
   const phaseRef = useRef<Phase>('closed');
   const launcherRef = useRef<LauncherRef | undefined>(undefined);
@@ -48,6 +53,22 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   const available = useRef(false);
   const checking = useRef(false);
   const activeRevision = useRef(revision);
+  const activeSession = useRef(sessionScope);
+  const activitySearch = useRef<ActivitySearch | undefined>(undefined);
+  const activityExpiry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nextActivitySearch = useRef(0);
+
+  const clearActivitySearch = useCallback(() => {
+    if (activityExpiry.current !== null) clearTimeout(activityExpiry.current);
+    activityExpiry.current = null;
+    activitySearch.current = undefined;
+  }, []);
+  const consumeActivitySearch = useCallback((id: string) => {
+    const pending = activitySearch.current;
+    if (!available.current || pending?.id !== id || pending.sessionScope !== sessionScope || pending.revision !== revision) return;
+    clearActivitySearch();
+    return pending.text;
+  }, [clearActivitySearch, revision, sessionScope]);
 
   const cancelDestinationFocus = useCallback(() => {
     if (destinationFrame.current !== null) cancelAnimationFrame(destinationFrame.current);
@@ -90,15 +111,16 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
       priorFocus.current = active instanceof HTMLElement && active !== document.body ? active : null;
     }
     cancelDestinationFocus();
+    clearActivitySearch();
     launcherRef.current = launcher;
     phaseRef.current = 'open';
     setPhase('open');
     return true;
-  }, [cancelDestinationFocus]);
+  }, [cancelDestinationFocus, clearActivitySearch]);
 
-  const close = useCallback((command?: WorkspaceCommand) => {
+  const close = useCallback((command?: WorkspaceCommand, activityQuery?: string) => {
     if (phaseRef.current !== 'open') return;
-    const closing = { command: command ?? null };
+    const closing = { command: command ?? null, ...(activityQuery ? { activityQuery } : {}) };
     phaseRef.current = closing;
     if (Platform.OS !== 'web') Keyboard.dismiss();
     setPhase(closing);
@@ -137,10 +159,15 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
           }
           // Settings disclosures and other task-specific routes own their focus.
           const findEntry = command.id === 'find-transaction';
-          if (Platform.OS === 'web' && (typeof command.href === 'string' || findEntry)) {
+          if (Platform.OS === 'web' && (typeof command.href === 'string' || (findEntry && !closing.activityQuery))) {
             focusDestinationTab(pathname.slice('/(tabs)/'.length), previous, findEntry);
           }
-          router.navigate(command.href);
+          if (findEntry && closing.activityQuery) {
+            const id = `workspace-${Date.now()}-${++nextActivitySearch.current}`;
+            activitySearch.current = { id, text: closing.activityQuery, sessionScope: activeSession.current, revision: activeRevision.current };
+            activityExpiry.current = setTimeout(clearActivitySearch, ACTIVITY_SEARCH_HANDOFF_MS);
+            router.navigate({ pathname: '/(tabs)/transactions', params: { focusSearch: id } });
+          } else router.navigate(command.href);
         } else {
           remember(command.href, launcher?.current ?? previous, workspaceFocusFallback);
           router.push(command.href);
@@ -154,10 +181,12 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
         AccessibilityInfo.sendAccessibilityEvent(launcher.current, 'focus');
       }
     });
-  }, [focusDestinationTab, remember, reset, router]);
+  }, [clearActivitySearch, focusDestinationTab, remember, reset, router]);
 
   useLayoutEffect(() => {
+    if (!focused || activeSession.current !== sessionScope || activeRevision.current !== revision) clearActivitySearch();
     if (!focused || activeRevision.current !== revision) cancelDestinationFocus();
+    activeSession.current = sessionScope;
     activeRevision.current = revision;
     available.current = focused && !blocked;
     checking.current = focused && Boolean(blocked);
@@ -177,7 +206,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
         afterDismiss.current = null;
       }
     };
-  }, [blocked, cancelDestinationFocus, focused, reset, revision]);
+  }, [blocked, cancelDestinationFocus, clearActivitySearch, focused, reset, revision, sessionScope]);
 
   useEffect(() => {
     // Android does not provide Modal.onDismiss. The next frame is after the
@@ -203,7 +232,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   }, [close, focused, open]);
 
   return (
-    <SearchContext.Provider value={{ open, visible: !blocked && phase === 'open', focused }}>
+    <SearchContext.Provider value={{ open, visible: !blocked && phase === 'open', focused, consumeActivitySearch }}>
       {Platform.OS === 'web' && focused && !blocked && phase === 'closed' ? (
         <a className="mintea-skip" href="#mintea-content" onClick={(event) => {
           event.preventDefault();
@@ -219,6 +248,10 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   );
 }
 
+export function useWorkspaceActivitySearch() {
+  return useContext(SearchContext)?.consumeActivitySearch;
+}
+
 export function WorkspaceSearchButton({ placement, short = false }: { placement: keyof typeof launcherIds; short?: boolean }) {
   const search = useContext(SearchContext);
   const launcher = useRef<View>(null);
@@ -228,6 +261,7 @@ export function WorkspaceSearchButton({ placement, short = false }: { placement:
   const card = placement === 'more';
   const overview = placement === 'overview';
   const shortSidebar = short && placement === 'sidebar';
+  const label = card ? 'Find pages or transactions' : 'Search';
   const web = Platform.OS === 'web';
   const shortcut = web && typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   const target = overview ? 'min-h-[44px] min-w-[44px]' : 'min-h-11';
@@ -240,7 +274,8 @@ export function WorkspaceSearchButton({ placement, short = false }: { placement:
 
   return (
     <Pressable ref={launcher} nativeID={search.focused ? launcherIds[placement] : undefined}
-      accessibilityRole="button" accessibilityLabel="Search Mintea"
+      accessibilityRole="button" accessibilityLabel={card ? `${label} in Mintea` : 'Search Mintea'}
+      accessibilityHint="Search by task, merchant, description or amount."
       accessibilityState={{ expanded: search.visible }} aria-expanded={search.visible}
       {...(web ? { 'aria-haspopup': 'dialog', 'aria-keyshortcuts': 'Meta+K Control+K' } : {})}
       onPress={() => { search.open(launcher); }}
@@ -248,7 +283,7 @@ export function WorkspaceSearchButton({ placement, short = false }: { placement:
       <Ionicons name="search-outline" size={overview ? 18 : 20} color={colors.accent} accessible={false} aria-hidden />
       {compact ? <Text className="text-[11px] font-medium text-ink-800 dark:text-ink-100">Search</Text> : (
         <Text className={`min-w-0 font-semibold text-ink-800 dark:text-ink-100 ${overview || shortSidebar ? 'shrink text-sm' : card ? 'flex-1 text-base' : 'flex-1 text-sm'}`}>
-          {card ? 'Find pages and tasks' : 'Search'}
+          {label}
         </Text>
       )}
       {web && compact && !short ? <Text aria-hidden className="text-[10px] text-ink-600 dark:text-ink-300">{shortcut}</Text> : null}

@@ -281,8 +281,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
 
   const reviewQueue = () => router.navigate({ pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
   const activity = () => router.navigate({ pathname: '/(tabs)/transactions', params: { fromOverview: '1' } });
-  const openAccounts = () => router.navigate({ pathname: '/(tabs)/accounts', params: { currency } });
-  const openCombined = () => router.navigate({ pathname: '/(tabs)/accounts', params: { currency: 'combined' } });
+  const openAccountsIn = (selection: string) => router.navigate({
+    pathname: '/(tabs)/accounts', params: { currency: selection, fromOverview: '1' },
+  });
+  const openAccounts = () => openAccountsIn(currency);
+  const openCombined = () => openAccountsIn('combined');
   const reports = () => router.navigate({ pathname: '/(tabs)/reports', params: { currency, fromOverview: '1' } });
   const cashFlowReport = () => router.navigate({ pathname: '/(tabs)/reports', params: { currency, reportStart: range.start, reportEnd: range.end } });
   const budget = () => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: '1' } });

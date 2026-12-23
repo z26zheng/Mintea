@@ -486,6 +486,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
   const runtime = require('react/jsx-runtime');
   const platform = { OS: 'web' };
   const { WorkspaceSearchProvider } = load('navigation/WorkspaceSearch.tsx', {
+    '../../lib/auth': { useAuth: () => ({ sessionScope: {} }) },
     '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery() {} },
     'expo-router': { useIsFocused: () => focused, useRouter: () => ({}) },
     'react-native': { Platform: platform }, '@expo/vector-icons/Ionicons': {},
@@ -514,6 +515,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
 
 function workspaceSearch(platform, placement = 'sidebar') {
   const dismissal = dismissalHarness(platform);
+  let sessionScope = {};
   let blocked = false;
   let revision = 0;
   let phase = 'closed';
@@ -525,6 +527,7 @@ function workspaceSearch(platform, placement = 'sidebar') {
   let keyListener;
   let effects;
   let dialog;
+  let consumeActivitySearch;
   const refs = [];
   const visits = [];
   const remembered = [];
@@ -550,7 +553,8 @@ function workspaceSearch(platform, placement = 'sidebar') {
     querySelector: () => dialog,
     querySelectorAll: () => dialog ? [dialog] : [],
   };
-  const { WorkspaceSearchButton, WorkspaceSearchProvider } = load('navigation/WorkspaceSearch.tsx', {
+  const { WorkspaceSearchButton, WorkspaceSearchProvider, useWorkspaceActivitySearch } = load('navigation/WorkspaceSearch.tsx', {
+    '../../lib/auth': { useAuth: () => ({ sessionScope }) },
     '../../lib/useIosDismissalRecovery': dismissal.hook,
     react: {
       ...require('react'),
@@ -580,11 +584,16 @@ function workspaceSearch(platform, placement = 'sidebar') {
     requestAnimationFrame(callback) { frames.set(++frame, callback); return frame; },
     cancelAnimationFrame(id) { frames.delete(id); },
   });
+  function ActivitySearchRecipient() {
+    consumeActivitySearch = useWorkspaceActivitySearch();
+    return null;
+  }
   const render = () => {
     slot = 0;
     panel = undefined;
     effects = [];
-    return renderToStaticMarkup(createElement(WorkspaceSearchProvider, null, createElement(WorkspaceSearchButton, { placement })));
+    return renderToStaticMarkup(createElement(WorkspaceSearchProvider, null,
+      createElement(WorkspaceSearchButton, { placement }), createElement(ActivitySearchRecipient)));
   };
   const setBlocked = (value, nextRevision = revision) => {
     blocked = value;
@@ -607,6 +616,8 @@ function workspaceSearch(platform, placement = 'sidebar') {
 
   return {
     visit: () => visits, render, setBlocked, flush, nextFrame,
+    consumeActivitySearch: (id) => consumeActivitySearch(id),
+    changeSession() { sessionScope = {}; setBlocked(blocked); },
     focusChanges, remembered, document,
     node: (name, route) => new HTMLElement(name, route),
     launcher: () => launcher,
@@ -623,6 +634,15 @@ function workspaceSearch(platform, placement = 'sidebar') {
     suspend: () => { dismissal.suspend(); cleanUp?.(); }, resume: () => { cleanUp = layout(); },
   };
 }
+
+test('More advertises transaction search by name for touch and voice control', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const search = workspaceSearch(platform, 'more');
+    assert.match(search.setBlocked(false), /Find pages or transactions/);
+    assert.equal(search.launcher().accessibilityLabel, 'Find pages or transactions in Mintea');
+    assert.match(search.launcher().accessibilityHint, /merchant, description or amount/);
+  }
+});
 
 test('the phone Overview launcher opens Search, restores focus and routes logout to Settings', () => {
   for (const platform of ['web', 'ios', 'android']) {
@@ -861,6 +881,7 @@ function searchPanel(os = 'web', viewportSize = {}) {
   const dimensions = { width: os === 'web' ? 1280 : 320, height: 700, fontScale: 1, ...viewportSize };
   const state = [];
   const selections = [];
+  const activityQueries = [];
   const accessibilityFocus = [];
   const scrolls = [];
   const rows = new Map();
@@ -892,6 +913,7 @@ function searchPanel(os = 'web', viewportSize = {}) {
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
     '../SceneModal': { SceneModal: 'SceneModal' },
+    '../ui': { Button: 'Button' },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useWebVisualViewport': { useWebVisualViewport: (enabled) => enabled ? dimensions.bounds : undefined },
     '../../lib/workspaceCommands': workspaceCommands,
@@ -915,10 +937,13 @@ function searchPanel(os = 'web', viewportSize = {}) {
       }
       visit(node.props.children);
     }
-    visit(WorkspaceSearchPanel({ visible: true, close() {}, dismissed() {}, select: (command) => selections.push(command) }));
+    visit(WorkspaceSearchPanel({ visible: true, close() {}, dismissed() {}, select: (command, activityQuery) => {
+      selections.push(command);
+      activityQueries.push(activityQuery);
+    } }));
     return {
       elements, input: elements.find(({ type }) => type === 'TextInput').props,
-      button: (label) => elements.find(({ props }) => props.accessibilityLabel === label)?.props,
+      button: (label) => elements.find(({ props }) => props.accessibilityLabel === label || props.label === label)?.props,
       options: elements.filter(({ props }) => props.role === 'option').map(({ props }) => props.nativeID),
     };
   }
@@ -927,19 +952,19 @@ function searchPanel(os = 'web', viewportSize = {}) {
     input.onKeyPress({ nativeEvent: { key, ...options }, preventDefault: () => { prevented = true; } });
     return prevented;
   }
-  return { render, key, dimensions, viewport, scrolls, selections, accessibilityFocus, get focused() { return focused; } };
+  return { render, key, dimensions, viewport, scrolls, selections, activityQueries, accessibilityFocus, get focused() { return focused; } };
 }
 
-test('no workspace search results leave focus in the input and clear back to quick access', () => {
+test('an unmatched search selects the Activity lookup and clearing it returns to quick access', () => {
   const panel = searchPanel();
   panel.render().input.onChangeText('zebra unknown task');
   const empty = panel.render();
-  assert.equal(empty.input['aria-expanded'], false);
-  assert.equal(empty.input['aria-activedescendant'], undefined);
-  assert.equal(empty.elements.some(({ props }) => props.role === 'listbox'), false);
-  assert.ok(empty.elements.some(({ props }) => props['aria-live'] === 'polite' && props.children === 'No matching pages or tasks'));
-  assert.equal(panel.key(empty.input, 'ArrowDown'), false);
-  empty.input.onSubmitEditing({ nativeEvent: { text: 'zebra unknown task' } });
+  assert.equal(empty.input['aria-expanded'], true);
+  assert.equal(empty.input['aria-activedescendant'], empty.button('Search transactions').nativeID);
+  assert.equal(empty.options.length, 1);
+  assert.equal(empty.button('Search transactions')['aria-selected'], true);
+  assert.ok(empty.elements.some(({ props }) => props['aria-live'] === 'polite' && props.children === 'Search in Activity'));
+  assert.equal(panel.key(empty.input, 'ArrowDown'), true);
   assert.deepEqual(panel.selections, []);
 
   empty.button('Clear search').onPress();
@@ -947,6 +972,81 @@ test('no workspace search results leave focus in the input and clear back to qui
   const quick = panel.render();
   assert.equal(quick.input['aria-expanded'], true);
   assert.equal(quick.button('Sign out or switch account').role, 'option');
+  assert.equal(quick.button('Search transactions'), undefined);
+});
+
+test('an unmatched merchant or amount can be sent to the current Activity search on web or phone', () => {
+  for (const [platform, query] of [['web', 'Willow Cafe'], ['android', '-$12.34'], ['ios', 'Garden Market']]) {
+    const panel = searchPanel(platform);
+    panel.render().input.onChangeText(query);
+    panel.render().button('Search transactions').onPress();
+    assert.equal(panel.selections[0].id, 'find-transaction');
+    assert.equal(panel.activityQueries[0], query);
+  }
+});
+
+test('Enter sends an unmatched query, even if the last keystroke has not rendered', () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    for (const rendered of ['  Willow ceramics  ', 'weekly review', '']) {
+      const panel = searchPanel(platform);
+      panel.render().input.onChangeText(rendered);
+      panel.render().input.onSubmitEditing({ nativeEvent: { text: '  Willow ceramics  ' } });
+      assert.deepEqual(panel.selections, [workspaceCommands.findTransactionCommand]);
+      assert.deepEqual(panel.activityQueries, ['Willow ceramics']);
+    }
+  }
+});
+
+test('a merchant that also matches a task is reachable without overriding the first command', () => {
+  const panel = searchPanel();
+  panel.render().input.onChangeText('Target');
+  const filtered = panel.render();
+  assert.equal(filtered.input['aria-activedescendant'], filtered.options[0]);
+  assert.equal(filtered.options[1], filtered.button('Search transactions').nativeID);
+  assert.equal(panel.key(filtered.input, 'ArrowDown'), true);
+  const search = panel.render();
+  assert.equal(search.input['aria-activedescendant'], filtered.options[1]);
+  search.input.onSubmitEditing({ nativeEvent: { text: 'Target' } });
+  assert.deepEqual(panel.selections, [workspaceCommands.findTransactionCommand]);
+  assert.deepEqual(panel.activityQueries, ['Target']);
+
+  const exact = searchPanel();
+  exact.render().input.onChangeText('sign out');
+  exact.render().input.onSubmitEditing({ nativeEvent: { text: 'sign out' } });
+  assert.equal(exact.selections[0].id, 'session');
+  assert.deepEqual(exact.activityQueries, [undefined]);
+  exact.render().input.onChangeText('  ');
+  assert.equal(exact.render().button('Search transactions'), undefined);
+});
+
+test('transaction search text stays out of navigation and can only be consumed once in the originating session and access revision', () => {
+  for (const [platform, scenario] of [['web', 'same scope'], ['ios', 'same scope'], ['android', 'same scope'],
+    ['web', 'access recheck'], ['web', 'changed access'], ['web', 'new sign-in']]) {
+    const search = workspaceSearch(platform);
+    search.setBlocked(false);
+    search.open();
+    search.render();
+    search.panel().select(workspaceCommands.findTransactionCommand, 'Willow Cafe');
+    search.render();
+    if (platform === 'android') search.commitEffects();
+    else search.panel().dismissed();
+    search.flush();
+    const [destination] = search.visit();
+    assert.equal(destination.pathname, '/(tabs)/transactions');
+    assert.doesNotMatch(JSON.stringify(destination), /Willow|Cafe/);
+    const id = destination.params.focusSearch;
+    assert.match(id, /^workspace-/);
+    if (scenario === 'changed access') search.setBlocked(false, 1);
+    if (scenario === 'new sign-in') search.changeSession();
+    if (scenario === 'access recheck') {
+      search.setBlocked(true);
+      assert.equal(search.consumeActivitySearch(id), undefined);
+      search.setBlocked(false);
+    }
+    assert.equal(search.consumeActivitySearch('unrelated'), undefined);
+    assert.equal(search.consumeActivitySearch(id), ['same scope', 'access recheck'].includes(scenario) ? 'Willow Cafe' : undefined);
+    assert.equal(search.consumeActivitySearch(id), undefined);
+  }
 });
 
 test('workspace search keeps arrow navigation inside the results and resets scrolling on query edits', () => {
@@ -995,7 +1095,7 @@ test('short and scaled search keeps one control row, an accessible title and roo
     const panel = searchPanel('web', dimensions);
     const compact = panel.render();
     assert.equal(compact.input.placeholder, 'Search');
-    assert.equal(compact.input.accessibilityLabel, 'Find pages and tasks');
+    assert.equal(compact.input.accessibilityLabel, 'Find pages, tasks and transactions');
     const titleId = compact.elements.find(({ type }) => type === 'SceneModal').props['aria-labelledby'];
     assert.ok(compact.elements.some(({ props }) => props.nativeID === titleId && props.children === 'Search Mintea'));
     assert.ok(compact.elements.some(({ props }) => props.children?.props?.nativeID === titleId && props.className.includes('h-px')));
@@ -1007,7 +1107,7 @@ test('short and scaled search keeps one control row, an accessible title and roo
     assert.equal(panel.selections[0].id, workspaceCommands.searchWorkspaceCommands('')[1].id);
   }
   const desktop = searchPanel().render();
-  assert.equal(desktop.input.placeholder, 'Find pages and tasks');
+  assert.equal(desktop.input.placeholder, 'Pages, tasks or transactions');
   assert.ok(desktop.elements.some(({ props }) => typeof props.children === 'string' && props.children.includes('Enter Open')));
 });
 
@@ -1049,7 +1149,7 @@ test('when a native keyboard shortens the measured search panel the query and ac
     const panel = searchPanel(os);
     panel.render().input.onChangeText('bank');
     const normal = panel.render();
-    assert.equal(normal.input.placeholder, 'Find pages and tasks');
+    assert.equal(normal.input.placeholder, 'Pages, tasks or transactions');
     const measure = normal.elements.find(({ props }) => props.accessibilityViewIsModal).props.onLayout;
     measure({ nativeEvent: { layout: { height: 224 } } });
     const compact = panel.render();
@@ -1060,7 +1160,7 @@ test('when a native keyboard shortens the measured search panel the query and ac
     compact.input.onSubmitEditing({ nativeEvent: { text: 'bank' } });
     assert.equal(panel.selections[0].id, workspaceCommands.searchWorkspaceCommands('bank')[0].id);
     measure({ nativeEvent: { layout: { height: 500 } } });
-    assert.equal(panel.render().input.placeholder, 'Find pages and tasks');
+    assert.equal(panel.render().input.placeholder, 'Pages, tasks or transactions');
   }
 });
 

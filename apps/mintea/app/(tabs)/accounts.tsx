@@ -1,7 +1,7 @@
-import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
 import { onlineManager, useQuery } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -139,11 +139,13 @@ export default function Accounts() {
   const { client, session, mfaStatus } = useAuth();
   const focused = useIsFocused();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
+  const navigation = useNavigation<{ setParams(next: { fromOverview?: string }): void }>();
   const router = useRouter();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
+  const scroll = useRef<ScrollView>(null);
   const accountRows = useRef(new Map<string, View>());
-  const { currency: choice } = useLocalSearchParams<{ currency?: string }>();
+  const { currency: choice, fromOverview } = useLocalSearchParams<{ currency?: string; fromOverview?: string }>();
   const { colors } = useTheme();
   const { width } = useBreakpoint();
   const desktop = width >= 1160;
@@ -174,6 +176,15 @@ export default function Accounts() {
   const recentRemovals = readerId && householdId ? (
     <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId} />
   ) : null;
+
+  useLayoutEffect(() => {
+    if (!focused || fromOverview !== '1') return;
+    // A retained search can show results in other currencies. Start the
+    // requested balance view at its summary and consume the one-time shortcut.
+    setSearch('');
+    scroll.current?.scrollTo({ y: 0, animated: false });
+    navigation.setParams({ fromOverview: undefined });
+  }, [focused, fromOverview, navigation]);
 
   if (accounts.isPaused && !accounts.data?.length) {
     return <ErrorNotice message="Reconnect to load accounts." onRetry={() => accounts.refetch()} />;
@@ -266,7 +277,7 @@ export default function Accounts() {
   );
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
-      <ScrollView contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled"
+      <ScrollView ref={scroll} contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center sm:px-3 lg:px-5">
           <PageHeader title="Accounts" titleRef={heading} action={

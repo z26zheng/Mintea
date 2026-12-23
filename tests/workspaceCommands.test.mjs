@@ -142,7 +142,12 @@ test('the five phone tabs stay intact and modal destinations do not register as 
   assert.deepEqual(desktop.filter((item) => !item.startsWith('/(tabs)/')), ['/credit', '/holdings', '/family', '/help']);
   for (const tab of destinations) assert.equal(pathname(destinationHref(tab)), '/(tabs)/' + tab.route);
   const mobile = [...phone, inbox, settings, help, ...moreGroups.flatMap(({ rows }) => rows)].map(destinationHref).map(pathname);
-  assert.deepEqual(new Set(mobile), new Set([...desktop, '/(tabs)/more']));
+  assert.deepEqual(new Set(mobile), new Set([...desktop, '/(tabs)/more', '/review']));
+  assert.equal(inbox.label, 'Alerts');
+  for (const term of ['Alerts', 'Notifications']) {
+    assert.equal(searchWorkspaceCommands(term)[0]?.href, destinationHref(inbox));
+  }
+  assert.equal(searchWorkspaceCommands('Weekly review')[0]?.href, '/review');
   assert.equal(new Set(mobile).size, mobile.length);
 
   const settingsHref = { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } };

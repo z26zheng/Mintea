@@ -13,15 +13,19 @@ export type WorkspaceCommand = {
   quick?: boolean;
 };
 
+export const findTransactionCommand: WorkspaceCommand = {
+  id: 'find-transaction', label: 'Find a transaction', detail: 'Start a new search across visible activity', icon: 'search-outline',
+  href: { pathname: '/(tabs)/transactions', params: { resetFilters: '1', focusSearch: '1' } },
+  keywords: 'search transactions activity purchases merchant description amount',
+  exactAliases: ['search transactions', 'search activity', 'find activity', 'find transactions', 'find purchase'],
+};
+
 // This catalog contains only app destinations. A command never runs a mutation.
 export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'add-transaction', label: 'Add transaction', detail: 'Open a new transaction form', icon: 'add-circle-outline', href: '/transaction/new', keywords: 'record enter manual purchase income expense refund transfer', exactAliases: ['record activity', 'add activity', 'record transaction'], quick: true },
   { id: 'overview', label: 'Overview', detail: 'Balances and recent activity', icon: 'grid-outline', href: '/(tabs)/dashboard', keywords: 'home dashboard net worth balance chart', exactAliases: ['home'], quick: true },
   { id: 'transactions', label: 'Transactions', detail: 'Find and review posted activity', icon: 'swap-horizontal-outline', href: '/(tabs)/transactions', keywords: 'activity ledger purchases transaction expenses history saved searches receipts split filters undo bulk edit', exactAliases: ['activity'], quick: true },
-  { id: 'find-transaction', label: 'Find a transaction', detail: 'Start a new search across visible activity', icon: 'search-outline',
-    href: { pathname: '/(tabs)/transactions', params: { resetFilters: '1', focusSearch: '1' } },
-    keywords: 'search transactions activity purchases merchant description amount',
-    exactAliases: ['search transactions', 'search activity', 'find activity', 'find transactions', 'find purchase'] },
+  findTransactionCommand,
   { id: 'accounts', label: 'Accounts', detail: 'Balances, cards and loans', icon: 'wallet-outline', href: '/(tabs)/accounts', keywords: 'bank account savings checking loan credit', quick: true },
   { id: 'credit', label: 'Credit center', detail: 'Private score history and official report links', icon: 'shield-checkmark-outline', href: '/credit',
     keywords: 'credit journal report reports score scores bureau freeze equifax experian transunion',

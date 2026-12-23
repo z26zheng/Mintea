@@ -1,35 +1,7 @@
-import { useLayoutEffect, useState, type ReactNode } from 'react';
-import { Animated, Easing, Platform, Text, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
-
-import { useMotionAllowed } from '../lib/useMotionAllowed';
+import type { ReactNode } from 'react';
+import { Text, View } from 'react-native';
 import { LeafContours } from './overview/MonthlyCards';
-
-function SavedMark() {
-  const animate = useMotionAllowed(true, true);
-  const [scale] = useState(() => new Animated.Value(1));
-  useLayoutEffect(() => {
-    if (!animate) return;
-    scale.setValue(0.8);
-    const animation = Animated.timing(scale, {
-      toValue: 1, duration: 190, easing: Easing.out(Easing.cubic),
-      useNativeDriver: Platform.OS !== 'web', isInteraction: false,
-    });
-    animation.start();
-    return () => {
-      animation.stop();
-      scale.setValue(1);
-    };
-  }, [animate, scale]);
-
-  return (
-    <Animated.View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={{ transform: [{ scale }] }}
-      className="h-8 w-8 shrink-0 items-center justify-center rounded-full bg-mint-200">
-      <Ionicons name="checkmark" size={22} color="#0A4937" />
-    </Animated.View>
-  );
-}
+import { SavedMark } from './SavedMark';
 
 /** The caller supplies only details verified for the current reader. */
 export function SaveSummary({ label, amount, title, details, note, children }: {

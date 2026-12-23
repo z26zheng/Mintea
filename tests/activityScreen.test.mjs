@@ -57,7 +57,7 @@ function renderedText(node) {
 }
 
 function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390,
-  effects = false, platform = 'web', document } = {}) {
+  effects = false, platform = 'web', document, consumeActivitySearch } = {}) {
   const dismissal = dismissalHarness(platform);
   const slots = [];
   let index = 0;
@@ -175,6 +175,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     'expo-crypto': { randomUUID: () => 'category-check-id' },
     '@mintea/core': { ...core, hydrateTransactions: (rows) => rows, fetchTransaction: (_client, id, signal) => fetchReceipt(id, signal) },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
+    '../../components/navigation/WorkspaceSearch': { useWorkspaceActivitySearch: () => consumeActivitySearch },
     '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: viewer.id } }, sessionScope }) },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, ...access, monitor }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
@@ -1044,6 +1045,12 @@ test('a corrected CAD purchase can be reopened after leaving the exact-amount se
   screen.render();
   const banner = excluded();
   assert.equal(banner.props.accessibilityLiveRegion, 'polite');
+  const dismiss = screen.action('Dismiss update confirmation');
+  assert.equal(dismiss.props.accessibilityRole, 'button');
+  assert.match(dismiss.props.className, /h-11 w-11/);
+  assert.equal(dismiss.props.children.props.name, 'close');
+  assert.equal(dismiss.props.children.props.accessible, false);
+  assert.ok(screen.find(({ type, props }) => type === 'SavedMark' && props.small));
   assert.match(renderedText(screen.list().props.ListEmptyComponent), /No matching transactions/);
   assert.equal(screen.list().key, listKey);
   assert.deepEqual(screen.filters(), filters);
@@ -1474,6 +1481,29 @@ test('a newly opened account and review link withholds the old wider ledger unti
   assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true });
 });
 
+test('an empty filtered ledger leaves one reset next to the filters and preserves the selected view', () => {
+  for (const wide of [false, true]) {
+    const screen = activityScreen({ params: { accountId, review: '1' }, wide, effects: true });
+    screen.page.data.pages[0].transactions = [];
+    screen.render();
+    const empty = () => screen.list().props.ListEmptyComponent;
+    for (const expanded of [false, true]) {
+      if (expanded) {
+        screen.find(({ props }) => props.testID === 'transaction-filters').props.onPress();
+        screen.render();
+      }
+      assert.match(renderedText(empty()), /No matching transactions.*Change a filter/);
+      assert.equal([...elements(empty())].some(({ props }) => props.label === 'Clear filters'), false);
+      assert.ok(screen.action('Clear filters'));
+    }
+    screen.action('Clear filters').props.onPress();
+    screen.render();
+    assert.equal(screen.action('Clear filters'), undefined);
+    assert.match(renderedText(empty()), /Nothing to review/);
+    assert.equal(screen.filters().needsReview, true);
+  }
+});
+
 test('quick search commits the keyboard value and cancels any older pending query', () => {
   const screen = activityScreen({ params: { accountId }, wide: false, effects: true });
   screen.page.data.pages[0].transactions = [];
@@ -1822,6 +1852,7 @@ test('bulk categorization describes the impact and restores categories through t
   const picker = screen.find(({ type, props }) => type === 'CategoryPicker' && props.visible).props;
   assert.equal(picker.impact.moneyIn, true);
   assert.equal(picker.impact.moneyOut, true);
+  assert.equal(picker.targetSummary, undefined);
   const category = screen.categoryCatalog.data[0].categories[0];
   assert.match(picker.description, /2 eligible. 1 skipped/);
   assert.match(categoryImpact.categoryImpact(category, 'expense', picker.impact), /Budget only counts USD activity/);
@@ -1860,7 +1891,7 @@ test('bulk categorization describes the impact and restores categories through t
   assert.deepEqual(screen.nativeFocus.at(-1), { control: notice, event: 'focus' });
 });
 
-function bulkFocusScreen(wide) {
+function bulkFocusScreen(wide, rows = [{ ...transaction, is_hidden: false }]) {
   class Control {
     ownerDocument = document;
     isConnected = true;
@@ -1879,7 +1910,7 @@ function bulkFocusScreen(wide) {
   document.activeElement = document.body;
   const params = {};
   const screen = activityScreen({ wide, width: wide ? 1100 : 390, effects: true, document, params });
-  screen.page.data.pages[0].transactions = [{ ...transaction, is_hidden: false }];
+  screen.page.data.pages[0].transactions = rows;
   const chooser = () => screen.find(({ type, props }) => type === 'CategoryPicker' && props.visible)?.props;
   const openCategory = () => {
     for (const label of ['Actions', 'Categorize']) {
@@ -1900,6 +1931,32 @@ function bulkFocusScreen(wide) {
   }
   return { screen, document, Control, bindText, openCategory, chooser, params };
 }
+
+test('a single eligible categorization identifies the Activity row and drops it when access or selection changes', () => {
+  const debit = { ...transaction, is_hidden: false, currency: 'CAD', amount_cents: -4000,
+    description: 'Statement memo', merchant: { name: 'Willow ceramics' } };
+  const allocation = { ...debit, id: 'allocation', parent_id: 'original' };
+  const { screen, openCategory, chooser } = bulkFocusScreen(false, [debit, allocation]);
+  const picker = openCategory();
+  assert.deepEqual(picker.targetSummary, { name: 'Willow ceramics', amount: '-CA$40.00' });
+  assert.equal(picker.description, '1 eligible. 1 skipped. Review status stays the same.');
+  screen.setAccess({ status: 'checking' });
+  screen.render();
+  assert.equal(chooser()?.targetSummary, undefined);
+  const category = screen.categoryCatalog.data[0].categories[0];
+  assert.equal(picker.onSelect(category), false);
+  screen.setAccess({ status: 'ready' });
+  screen.page.data.pages = [{ ...screen.page.data.pages[0], transactions: [{ ...debit, updated_at: 'new' }] }];
+  screen.render();
+  assert.equal(chooser()?.targetSummary, undefined);
+  assert.equal(picker.onSelect(category), false);
+  assert.equal(screen.request.variables, null);
+
+  const credit = { ...debit, amount_cents: 4000, merchant: null };
+  const single = bulkFocusScreen(false, [credit]).openCategory();
+  assert.deepEqual(single.targetSummary, { name: 'Statement memo', amount: '+CA$40.00' });
+  assert.equal(single.description, 'Review status stays the same.');
+});
 
 test('keyboard categorization makes the receipt reachable and a stale Undo focuses its error', async () => {
   for (const wide of [false, true]) {
@@ -2578,5 +2635,49 @@ test('Find a transaction resets retained filters and focuses its field only on t
     screen.setFocused(true);
     screen.render();
     assert.equal(focuses, 1);
+  }
+});
+
+test('a workspace query fills a fresh search and asks before replacing existing filters or a draft', () => {
+  for (const decision of ['fresh', 'keep', 'replace', 'access changed']) {
+    const params = decision === 'fresh' ? {} : { accountId };
+    const consumed = [];
+    const text = '-$12.34';
+    const screen = activityScreen({ params, effects: true, consumeActivitySearch: (id) => { consumed.push(id); return text; } });
+    screen.render();
+    if (decision !== 'fresh') {
+      screen.action('Search transactions').props.onChangeText('Existing draft');
+      screen.render();
+      delete params.accountId;
+    }
+    params.focusSearch = 'workspace-1';
+    screen.render();
+    screen.render();
+    screen.render();
+    assert.deepEqual(consumed, ['workspace-1']);
+    assert.equal(params.focusSearch, undefined);
+    if (decision === 'fresh') {
+      assert.equal(screen.action('Search transactions').props.value, text);
+      assert.ok(screen.action('Find exact amount · Across currencies · Money out'));
+      assert.equal(screen.action('Start new search'), undefined);
+      continue;
+    }
+    assert.equal(screen.action('Search transactions').props.value, 'Existing draft');
+    assert.deepEqual(screen.filters().accountIds, [accountId]);
+    if (decision === 'access changed') {
+      const accept = screen.action('Start new search');
+      screen.setAccess({ revision: 1 });
+      screen.render();
+      assert.equal(screen.action('Start new search'), undefined);
+      accept.props.onPress();
+      screen.render();
+      assert.equal(screen.action('Search transactions').props.value, 'Existing draft');
+      continue;
+    }
+    screen.action(decision === 'keep' ? 'Keep current search' : 'Start new search').props.onPress();
+    screen.render();
+    assert.equal(screen.action('Start new search'), undefined);
+    assert.equal(screen.action('Search transactions').props.value, decision === 'keep' ? 'Existing draft' : text);
+    assert.deepEqual(screen.filters().accountIds, decision === 'keep' ? [accountId] : undefined);
   }
 });

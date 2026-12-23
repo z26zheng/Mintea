@@ -35,6 +35,7 @@ export function CategoryPicker({
   selectedId,
   title = "Choose a category",
   description,
+  targetSummary,
   returnFocusRef,
   excludeTransfers = false,
   expenseOnly = false,
@@ -48,6 +49,7 @@ export function CategoryPicker({
   selectedId?: string | null;
   title?: string;
   description?: string;
+  targetSummary?: { name: string; amount: string } | undefined;
   returnFocusRef?: RefObject<unknown>;
   excludeTransfers?: boolean;
   expenseOnly?: boolean;
@@ -70,6 +72,8 @@ export function CategoryPicker({
   const [search, setSearch] = useState("");
   const searchInput = useRef<TextInput>(null);
   const restoreFocus = usePickerReturnFocus(visible, returnFocusRef);
+  const preferredType = impact && impact.moneyIn !== impact.moneyOut
+    ? (impact.moneyIn ? 'income' : 'expense') : null;
 
   const groups = useMemo(() => {
     if (!tree.data) return [];
@@ -78,7 +82,12 @@ export function CategoryPicker({
     const eligible = expenseOnly ? available.filter((group) => group.type === 'expense').map((group) => ({
       ...group, categories: group.categories.filter((category) => category.system_key !== 'uncategorized'),
     })).filter((group) => group.categories.length > 0) : available;
-    if (!term) return eligible;
+    if (!term) {
+      return preferredType ? [
+        ...eligible.filter((group) => group.type === preferredType),
+        ...eligible.filter((group) => group.type !== preferredType),
+      ] : eligible;
+    }
     return eligible
       .map((group) => ({
         ...group,
@@ -86,7 +95,7 @@ export function CategoryPicker({
           : group.categories.filter((category) => category.name.toLowerCase().includes(term)),
       }))
       .filter((group) => group.categories.length > 0);
-  }, [tree.data, search, excludeTransfers, expenseOnly]);
+  }, [tree.data, search, excludeTransfers, expenseOnly, preferredType]);
 
   const close = () => {
     setChoiceUnavailable(false);
@@ -139,6 +148,17 @@ export function CategoryPicker({
               >
                 {title}
               </Text>
+              {visible && targetSummary ? (
+                <View className="mt-1 min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <Text accessibilityLabel={targetSummary.name} numberOfLines={1}
+                    className="min-w-0 max-w-full shrink text-sm font-medium text-ink-900 dark:text-ink-50">
+                    {targetSummary.name}
+                  </Text>
+                  <Text className="max-w-full text-sm font-semibold tabular-nums text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">
+                    {targetSummary.amount}
+                  </Text>
+                </View>
+              ) : null}
               <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
                 {description ?? (excludeTransfers ? "Transfers can’t be used for a split." : "Used in reports, rules, and transaction review")}
               </Text>
@@ -213,61 +233,78 @@ export function CategoryPicker({
                   </Text>
                 </View>
               }
-              renderItem={({ item: group }) => (
-                <View>
-                  <Text className="px-1 pb-2 pt-5 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
-                    {group.name}
-                  </Text>
+              renderItem={({ item: group }) => {
+                const choices = group.categories.map((category) => ({
+                  category,
+                  detail: impact ? categoryImpact(category, group.type, impact) : null,
+                }));
+                const firstDetail = choices[0]?.detail;
+                // A common note is scoped to this group. Each choice still speaks its own consequence.
+                const sharedDetail = firstDetail && choices.length > 1 && choices.every(({ detail }) => detail === firstDetail)
+                  ? firstDetail : null;
+                return (
+                  <View>
+                    <Text accessibilityRole="header" aria-level={3}
+                      className="px-1 pb-2 pt-5 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
+                      {group.name}
+                    </Text>
 
-                  {group.categories.map((category) => {
-                    const active = category.id === selectedId;
-                    const detail = impact && categoryImpact(category, group.type, impact);
+                    {sharedDetail ? (
+                      <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+                        className="px-1 pb-3 text-xs leading-4 text-ink-600 dark:text-ink-300">
+                        {sharedDetail}
+                      </Text>
+                    ) : null}
 
-                    return (
-                      <Pressable
-                        key={category.id}
-                        onPress={() => {
-                          if (onSelect(category) === false) {
-                            setChoiceUnavailable(true);
-                            return;
-                          }
-                          close();
-                        }}
-                        accessibilityRole="radio"
-                        accessibilityLabel={detail ? `${category.name}. ${detail}` : category.name}
-                        accessibilityState={{ checked: active }}
-                        aria-checked={active}
-                        tabIndex={Platform.OS === "web" ? 0 : undefined}
-                        className={`mb-2 min-h-14 flex-row items-center gap-3 rounded-xl border px-3 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                          active
-                            ? "border-mint-500 bg-mint-50 dark:bg-mint-950/50"
-                            : "border-ink-200 bg-white hover:bg-ink-50 active:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800"
-                        }`}
-                      >
-                        <View className="h-9 w-9 items-center justify-center rounded-xl bg-ink-100 dark:bg-ink-800">
-                          <Text className="text-lg">{category.icon}</Text>
-                        </View>
-                        <View className="min-w-0 flex-1 gap-0.5">
-                          <Text className={`text-sm ${active ? "font-semibold text-mint-700 dark:text-mint-300"
-                            : "font-medium text-ink-900 dark:text-ink-50"}`}>
-                            {category.name}
-                          </Text>
-                          {detail ? <Text className="text-xs leading-4 text-ink-600 dark:text-ink-300">{detail}</Text> : null}
-                        </View>
-                        {active ? (
-                          <View className="h-6 w-6 items-center justify-center rounded-full bg-mint-600">
-                            <Ionicons
-                              name="checkmark"
-                              size={15}
-                              color="#FFFFFF"
-                            />
+                    {choices.map(({ category, detail }) => {
+                      const active = category.id === selectedId;
+
+                      return (
+                        <Pressable
+                          key={category.id}
+                          onPress={() => {
+                            if (onSelect(category) === false) {
+                              setChoiceUnavailable(true);
+                              return;
+                            }
+                            close();
+                          }}
+                          accessibilityRole="radio"
+                          accessibilityLabel={detail ? `${category.name}. ${detail}` : category.name}
+                          accessibilityState={{ checked: active }}
+                          aria-checked={active}
+                          tabIndex={Platform.OS === "web" ? 0 : undefined}
+                          className={`mb-2 min-h-14 flex-row items-center gap-3 rounded-xl border px-3 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+                            active
+                              ? "border-mint-500 bg-mint-50 dark:bg-mint-950/50"
+                              : "border-ink-200 bg-white hover:bg-ink-50 active:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800"
+                          }`}
+                        >
+                          <View className="h-9 w-9 items-center justify-center rounded-xl bg-ink-100 dark:bg-ink-800">
+                            <Text className="text-lg">{category.icon}</Text>
                           </View>
-                        ) : null}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              )}
+                          <View className="min-w-0 flex-1 gap-0.5">
+                            <Text className={`text-sm ${active ? "font-semibold text-mint-700 dark:text-mint-300"
+                              : "font-medium text-ink-900 dark:text-ink-50"}`}>
+                              {category.name}
+                            </Text>
+                            {detail && !sharedDetail ? <Text className="text-xs leading-4 text-ink-600 dark:text-ink-300">{detail}</Text> : null}
+                          </View>
+                          {active ? (
+                            <View className="h-6 w-6 items-center justify-center rounded-full bg-mint-600">
+                              <Ionicons
+                                name="checkmark"
+                                size={15}
+                                color="#FFFFFF"
+                              />
+                            </View>
+                          ) : null}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                );
+              }}
             />
           )}
         </View>

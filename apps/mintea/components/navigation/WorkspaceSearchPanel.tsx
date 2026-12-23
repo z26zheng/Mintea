@@ -8,7 +8,20 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { SceneModal } from '../SceneModal';
 import { useTheme } from '../../lib/theme';
 import { useWebVisualViewport } from '../../lib/useWebVisualViewport';
-import { moveWorkspaceResult, searchWorkspaceCommands, submittedSearchResult, type WorkspaceCommand } from '../../lib/workspaceCommands';
+import { findTransactionCommand, moveWorkspaceResult, searchWorkspaceCommands, submittedSearchResult, type WorkspaceCommand } from '../../lib/workspaceCommands';
+
+// Keep the first matching destination first. A merchant can also be a task
+// keyword (for example, “Target” matches goals), so retain a direct search.
+const activityLookup: WorkspaceCommand = {
+  ...findTransactionCommand, id: 'lookup-activity', label: 'Search transactions',
+  detail: 'Look for a merchant, description or amount in Activity',
+};
+
+function searchOptions(text: string) {
+  const commands = searchWorkspaceCommands(text);
+  if (!text.trim()) return commands;
+  return [...commands.slice(0, 1), activityLookup, ...commands.slice(1)];
+}
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const iconButton = `h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-100 ${focus}`;
@@ -17,7 +30,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   visible: boolean;
   close: () => void;
   dismissed: () => void;
-  select: (command: WorkspaceCommand) => void;
+  select: (command: WorkspaceCommand, activityQuery?: string) => void;
 }) {
   const { colors } = useTheme();
   const { width, height, fontScale } = useWindowDimensions();
@@ -36,8 +49,13 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   // Native landscape can lose more space when the keyboard opens. Measure
   // the panel so the input can keep focus while its header compacts.
   const compact = shortWindow || (panelHeight > 0 && panelHeight / scale < 320);
-  const results = useMemo(() => searchWorkspaceCommands(query), [query]);
+  const results = useMemo(() => searchOptions(query), [query]);
   const current = results[active];
+
+  function openResult(command: WorkspaceCommand, text: string) {
+    if (command === activityLookup) select(findTransactionCommand, text.trim());
+    else select(command);
+  }
 
   useEffect(() => {
     if (!isWeb || !visible) return;
@@ -103,12 +121,12 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
               </View>
               <View className="min-h-[48px] flex-row items-center gap-2 rounded-xl border border-ink-200 bg-ink-50 px-2.5 dark:border-ink-700 dark:bg-ink-950">
                 <Ionicons aria-hidden name="search-outline" size={19} color={colors.accent} accessible={false} />
-                <TextInput ref={field} inputMode="search" accessibilityLabel="Find pages and tasks" placeholder={compact ? 'Search' : 'Find pages and tasks'}
+                <TextInput ref={field} inputMode="search" accessibilityLabel="Find pages, tasks and transactions" placeholder={compact ? 'Search' : 'Pages, tasks or transactions'}
                   placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} maxLength={100}
                   autoComplete="off" autoCorrect={false} spellCheck={false} autoCapitalize="none"
                   submitBehavior="submit" blurOnSubmit={false} returnKeyType="search" onSubmitEditing={({ nativeEvent }) => {
-                    const command = submittedSearchResult(nativeEvent.text, query, active, results, searchWorkspaceCommands);
-                    if (command) select(command);
+                    const command = submittedSearchResult(nativeEvent.text, query, active, results, searchOptions);
+                    if (command) openResult(command, nativeEvent.text);
                   }}
                   {...webInput}
                   onKeyPress={(event) => {
@@ -141,15 +159,14 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
               keyboardShouldPersistTaps="always" keyboardDismissMode={isWeb ? 'none' : 'on-drag'}>
               <Text accessibilityLiveRegion="polite" aria-live="polite"
                 className="px-3 pb-1 text-xs font-semibold text-ink-600 dark:text-ink-300">
-                {results.length === 0 ? 'No matching pages or tasks' : query.trim()
-                  ? `${results.length} ${results.length === 1 ? 'match' : 'matches'}` : 'Quick access'}
+                {query.trim() ? results.length === 1 ? 'Search in Activity' : `${results.length} options` : 'Quick access'}
               </Text>
-              {results.length > 0 ? <View nativeID={`${id}-results`} {...webList}>
+              <View nativeID={`${id}-results`} {...webList}>
                 {results.map(({ id: commandId, label, detail, icon }, index) => (
                   <Pressable key={commandId} nativeID={`${id}-${commandId}`}
                     {...(isWeb ? { role: 'option', 'aria-selected': active === index, tabIndex: -1 } as const : { accessibilityRole: 'button' } as const)}
                     accessibilityLabel={label} accessibilityHint={detail}
-                    onPress={() => select(results[index]!)} className={`min-h-14 flex-row items-center gap-3 rounded-xl px-3 py-2 ${focus} ${
+                    onPress={() => openResult(results[index]!, query)} className={`min-h-14 flex-row items-center gap-3 rounded-xl px-3 py-2 ${focus} ${
                       isWeb && active === index ? 'bg-mint-50 active:bg-mint-100 dark:bg-mint-950 dark:active:bg-mint-900'
                         : 'hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700'
                     }`}>
@@ -163,13 +180,9 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                     <Ionicons name="chevron-forward" size={16} color={colors.textMuted} accessible={false} />
                   </Pressable>
                 ))}
-              </View> : (
-                <View className="px-3 py-2">
-                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Try “sign out”, “CSV”, or “add bill”.</Text>
-                </View>
-              )}
+              </View>
             </ScrollView>
-            {desktop && !compact ? <Text className="shrink-0 border-t border-ink-100 px-4 py-2 text-xs leading-5 text-ink-600 dark:border-ink-800 dark:text-ink-300">
+            {desktop && !compact && results.length > 0 ? <Text className="shrink-0 border-t border-ink-100 px-4 py-2 text-xs leading-5 text-ink-600 dark:border-ink-800 dark:text-ink-300">
               ↑ ↓ Move   Enter Open   Esc Close
             </Text> : null}
           </View>

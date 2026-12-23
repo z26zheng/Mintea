@@ -5,7 +5,7 @@ import type { TransactionView } from '@mintea/core';
 import { useTheme } from '../lib/theme';
 import { TransactionAmount } from './TransactionAmount';
 import { ActivityGlyph } from './ActivityGlyph';
-import { formatTransactionAmount, ledgerColumnWidths, transactionCategoryLabel } from './transactionPresentation';
+import { formatTransactionAmount, ledgerColumnWidths, transactionCategoryLabel, transactionDisplayName } from './transactionPresentation';
 import { TagList } from './TagChip';
 
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -38,7 +38,7 @@ export function TransactionRow({
   reviewOriginal?: boolean;
 }) {
   const { colors } = useTheme();
-  const name = transaction.merchant?.name || transaction.description;
+  const name = transactionDisplayName(transaction);
   const description = name.trim().toLowerCase() === transaction.description.trim().toLowerCase()
     ? null
     : transaction.description;

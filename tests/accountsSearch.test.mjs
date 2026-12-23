@@ -23,14 +23,20 @@ function account(id, currency = 'USD', overrides = {}) {
 function accountsPage(rows) {
   const states = [];
   const visits = [];
+  const scrolls = [];
+  const layoutEffects = [];
   let slot = 0;
+  let focused = true;
+  let params = { currency: 'USD' };
   const data = { accounts: rows, profile: { id: 'reader', household_id: 'home', currency: 'USD', timezone: 'UTC' } };
   const types = (names) => Object.fromEntries(names.split(' ').map((name) => [name, name]));
   const jsx = (type, props) => ({ type, props });
   const query = (key) => () => ({ queryKey: [key] });
+  const navigation = { setParams: (patch) => { visits.push(patch); params = { ...params, ...patch }; } };
   const modules = {
     react: {
       useCallback: (fn) => fn, useRef: (current) => ({ current }),
+      useLayoutEffect: (effect) => layoutEffects.push(effect),
       useSyncExternalStore: (_subscribe, read) => read(),
       useState(initial) {
         const index = slot++;
@@ -45,8 +51,8 @@ function accountsPage(rows) {
     },
     'react-native-safe-area-context': types('SafeAreaView'),
     'expo-router': {
-      useIsFocused: () => true, useLocalSearchParams: () => ({ currency: 'USD' }),
-      useRouter: () => ({ setParams: (params) => visits.push(params) }),
+      useIsFocused: () => focused, useLocalSearchParams: () => params,
+      useNavigation: () => navigation, useRouter: () => navigation,
     },
     '@tanstack/react-query': {
       useQuery: ({ queryKey: [key] }) => ({ data: data[key] ?? [], isSuccess: true, isFetched: true }),
@@ -80,6 +86,9 @@ function accountsPage(rows) {
   function render() {
     slot = 0;
     const tree = nodes(loaded.default());
+    const scrollRef = tree.find(({ type }) => type === 'ScrollView')?.props.ref;
+    if (scrollRef) scrollRef.current = { scrollTo: (offset) => scrolls.push(offset) };
+    for (const effect of layoutEffects.splice(0)) effect();
     return {
       rows: tree.filter(({ props }) => props.account && props.label).map(({ props }) => props),
       input: tree.find(({ type }) => type === 'TextInput')?.props,
@@ -91,7 +100,11 @@ function accountsPage(rows) {
       clear: tree.find(({ props }) => props.accessibilityLabel === 'Clear account search')?.props.onPress,
     };
   }
-  return { data, render, visits };
+  return {
+    data, render, visits, scrolls,
+    setFocused(value) { focused = value; },
+    openFromOverview(currency) { params = { currency, fromOverview: '1' }; },
+  };
 }
 
 test('search finds other-currency accounts without changing the currency or net-worth inputs', () => {
@@ -128,6 +141,41 @@ test('cross-currency search excludes hidden, private and stale household records
   page.data.profile.id = 'old-reader';
   assert.deepEqual(page.render().rows, []);
   assert.match(page.render().status, /^No visible matches/);
+});
+
+test('Overview balance shortcuts clear the retained search and return to the requested account summary', () => {
+  const usd = account('Everyday checking');
+  const cad = account('Canadian savings', 'CAD');
+  const page = accountsPage([usd, cad]);
+  page.render().input.onChangeText('Canadian');
+  assert.deepEqual(page.render().rows.map(({ account }) => account.id), [cad.id]);
+
+  page.setFocused(false);
+  page.render();
+  page.setFocused(true);
+  assert.equal(page.render().input.value, 'Canadian', 'an ordinary tab visit retains the query');
+  assert.deepEqual(page.scrolls, []);
+
+  page.setFocused(false);
+  page.openFromOverview('USD');
+  assert.equal(page.render().input.value, 'Canadian', 'the shortcut waits for Accounts to become active');
+  page.setFocused(true);
+  page.render();
+  const usdView = page.render();
+  assert.equal(usdView.input.value, '');
+  assert.equal(usdView.summary.currency, 'USD');
+  assert.deepEqual(usdView.rows.map(({ account }) => account.id), [usd.id]);
+  assert.deepEqual(page.visits, [{ fromOverview: undefined }]);
+  assert.deepEqual(page.scrolls, [{ y: 0, animated: false }]);
+
+  usdView.input.onChangeText('Everyday');
+  page.openFromOverview('combined');
+  page.render();
+  const combined = page.render();
+  assert.equal(combined.input.value, '');
+  assert.equal(combined.checked, 'All currencies');
+  assert.deepEqual(combined.rows.map(({ account }) => account.id).sort(), [usd.id, cad.id].sort());
+  assert.equal(page.scrolls.length, 2);
 });
 
 test('show hidden uses the authorized search scope and returns to the selected currency on clear', () => {
