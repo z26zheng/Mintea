@@ -17,7 +17,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(context.parentURL === library && specifier.startsWith('.') ? specifier + '.ts' : specifier, context);
 } });
 const savings = await import(library);
-const { addBillDays } = await import('../packages/core/src/domain/recurring.ts');
+const { addBillDays, buildRecurringWorkspace } = await import('../packages/core/src/domain/recurring.ts');
 hooks.deregister();
 
 const source = readFileSync(new URL('../apps/mintea/components/BillSavingsDialog.tsx', import.meta.url), 'utf8');
@@ -180,6 +180,60 @@ test('saved billing dates drive a moved charge comparison, and unverified dates 
   screen.press('Prepare to negotiate');
   assert.match(screen.render(), /Couldn’t verify the tracked charge dates/);
   assert.doesNotMatch(screen.render(), /Price to ask for/);
+});
+
+test('a saved comparison follows the tracked schedule after a payment settles the next charge', () => {
+  const today = '2027-03-31';
+  const first = dialog();
+  const plan = { ...first.props.bill.plan, id: 'plan', name: 'Streaming', account_id: 'checking',
+    state: 'tracked', evidence_ids: [], source_payment_id: null, updated_at: 'same-plan-revision' };
+  const marks = [{ bill_id: plan.id, nominal_date: '2027-04-30', moved_date: '2027-05-03', status: 'expected', ignored_payment_ids: [] }];
+  function bill(ledger) {
+    const { tracked: [tracked], events } = buildRecurringWorkspace({
+      plans: [plan], detected: [], overrides: marks, ledger, accounts: [{ id: 'checking', name: 'Checking' }], today,
+    });
+    return { plan: tracked.plan, nextTrackedDue: tracked.nextTrackedDue, latestPayment: tracked.payments[0],
+      marks, calendarReady: true, paymentDates: {
+        posted: new Set(events.filter(({ status }) => status === 'posted').map(({ nominalDate }) => nominalDate)),
+        uncertain: new Set(),
+      } };
+  }
+  first.props.today = today;
+  first.props.bill = bill([]);
+  assert.equal(first.props.bill.nextTrackedDue, today);
+  first.render();
+  first.enter('Offer price per charge', '25.00');
+  first.enter('One-time fees (optional)', '10.00');
+
+  const reopened = dialog();
+  reopened.props.today = today;
+  reopened.props.bill = bill([{ id: 'posted-charge', accountId: 'checking', currency: plan.currency,
+    date: today, amountCents: plan.amount_cents, payee: 'streaming', normalizedName: 'streaming' }]);
+  reopened.props.draft = first.props.draft;
+  assert.equal(reopened.props.bill.plan.updated_at, first.props.bill.plan.updated_at);
+  assert.ok(reopened.props.bill.paymentDates.posted.has(today));
+  assert.equal(reopened.props.bill.nextTrackedDue, '2027-05-03');
+  assert.match(reopened.render(), /Next charge on current plan 2027-05-03.*First charge under offer 2027-05-03/);
+  reopened.press('Review comparison');
+  assert.match(reopened.render(), /\$2\.00 less with the offer.*\$312\.00.*13 × \$24\.00 monthly.*\$310\.00.*12 × \$25\.00 monthly/);
+});
+
+test('each entered first-charge date is saved independently until prices are reset', () => {
+  for (const [field, entered, expectedCurrent, expectedOffer] of [
+    ['Next charge on current plan', '2027-04-01', '2027-04-01', '2027-04-30'],
+    ['First charge under offer', '2027-03-31', '2027-04-30', '2027-03-31'],
+  ]) {
+    const first = dialog();
+    first.render();
+    first.enter(field, entered);
+
+    const reopened = dialog();
+    reopened.props.bill.nextTrackedDue = '2027-04-30';
+    reopened.props.draft = first.props.draft;
+    assert.match(reopened.render(), new RegExp(`Next charge on current plan ${expectedCurrent}.*First charge under offer ${expectedOffer}`));
+    reopened.press('Reset prices');
+    assert.match(reopened.render(), /Next charge on current plan 2027-04-30.*First charge under offer 2027-04-30/);
+  }
 });
 
 test('missing tracked dates and promotion dates before the offer block comparison', () => {
