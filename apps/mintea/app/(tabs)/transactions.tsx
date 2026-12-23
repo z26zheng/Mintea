@@ -456,7 +456,7 @@ function Transactions() {
     if (entryBlocked || !entryAccessIsCurrent() || (action === 'import' && !canImport)) return;
     const fallback = () => heading.current;
     if (action === 'import' || setup) {
-      openModal(action === 'import' ? '/import' : '/account/new', opener, fallback);
+      openModal(action === 'import' ? '/import' : { pathname: '/account/new', params: { recordActivity: '1' } }, opener, fallback);
       return;
     }
     if (!recordingScope) return;

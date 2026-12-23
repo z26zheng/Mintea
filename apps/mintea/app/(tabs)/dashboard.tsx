@@ -246,7 +246,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const budget = () => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
   const entryAccounts = manualActivityAccounts(accounts, household, profile.id);
   const setup = verified ? entryAccounts.setup : null;
-  const add = () => open(setup ? '/account/new' : '/transaction/new', addAction.current, () => addAction.current);
+  const add = () => open(setup ? { pathname: '/account/new', params: { recordActivity: '1' } } : '/transaction/new',
+    addAction.current, () => addAction.current);
   const activityFailed = unavailable || activityChanged || unavailableRead(recent) || unavailableRead(categories);
   const bills = recurring.data?.upcoming ?? [];
   const billAccessChanged = recurring.data && !recurring.data.truncated &&

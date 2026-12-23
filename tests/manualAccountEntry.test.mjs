@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
-import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountContribution, parseManualAccountAmount, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit } from '../packages/core/src/domain/manualAccounts.ts';
+import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountContribution, manualActivityAccounts, parseManualAccountAmount, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit } from '../packages/core/src/domain/manualAccounts.ts';
 
 import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
+import { verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
 
 const entryModule = new URL('../apps/mintea/lib/manualAccountEntry.ts', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -85,10 +86,16 @@ function load(file, modules) {
   return exports;
 }
 
-function accountEntry(platform, { transferSetup } = {}) {
+function accountEntry(platform, { transferSetup, recordActivity } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
+  const accounts = { data: [], isSuccess: true, isFetching: false };
+  const routes = [];
+  const access = { revision: 0, status: 'ready' };
+  const monitor = { getSnapshot: () => access, verifiedScope: () => access.status === 'ready' ? 'verified' : undefined };
+  let sessionScope = {};
+  let recording = null;
   const writes = [];
   const attempts = [];
   const rpcWrites = [];
@@ -137,7 +144,8 @@ function accountEntry(platform, { transferSetup } = {}) {
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
       useWindowDimensions: () => ({ fontScale: 1 }),
     },
-    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup }), useRouter: () => ({}) },
+    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup, recordActivity }),
+      useRouter: () => ({ replace: (route) => routes.push(route) }) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
@@ -145,14 +153,15 @@ function accountEntry(platform, { transferSetup } = {}) {
       useQuery: (query) => {
         const key = query.queryKey[0];
         options.push(query);
-        return { ...(key === 'profile' ? profile : defaultCurrency), refetch: () => retries.push(key) };
+        return { ...(key === 'profile' ? profile : key === 'accounts' ? accounts : defaultCurrency), refetch: () => retries.push(key) };
       },
       useMutation: (callbacks) => {
         mutation = callbacks;
         return { isPending: pending, mutate: (attempt) => { attempts.push(attempt); writes.push(attempt.input); pending = true; } };
       },
     },
-    '@mintea/core': { formatMoney, isManualAccountCurrency, manualAccountContribution, parseManualAccountAmount,
+    '@mintea/core': { formatMoney, isManualAccountCurrency, manualAccountContribution, manualActivityAccounts, parseManualAccountAmount,
+      accountsQuery: () => ({ queryKey: ['accounts'] }),
       profileQuery: () => ({ queryKey: ['profile'] }),
       createManualAccount: async (_client, input) => { rpcWrites.push(input); return { id: 'created' }; } },
     '../../components/ManualCurrencyPicker': hosts,
@@ -161,10 +170,12 @@ function accountEntry(platform, { transferSetup } = {}) {
       visibility === 'family' ? { expectedReaders: ['member'] } : {} },
     '../../components/ui': hosts,
     '../../components/useDraftExit': { useDraftExit: (input) => { draftExit = input; return {}; } },
-    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed,
-      finish: () => { completed = true; }, take: () => { if (taken) return false; taken = true; return true; },
-    }), useTransferAccountSetup: () => ({ handoff: { confirm: (...args) => transferConfirmations.push(args) } }) },
-    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'viewer' } } }) },
+    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed, recording,
+      finish: (saved) => { completed = true; recording = saved; }, take: () => { if (taken) return false; taken = true; return true; },
+    }), useTransferAccountSetup: () => ({ monitor, revision: access.revision, handoff: { confirm: (...args) => transferConfirmations.push(args) } }),
+    },
+    '../../lib/accountAccess': { verifiedOutcomeAccount },
+    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'viewer' } }, sessionScope }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/choiceKeyboard': {},
     '../../lib/formKeyboard': formKeyboard,
@@ -190,7 +201,8 @@ function accountEntry(platform, { transferSetup } = {}) {
       props.options?.some((option) => option.label === label))?.props;
   }
   return {
-    defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads, transferConfirmations,
+    access, accounts, routes, defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads, transferConfirmations,
+    changeSession() { sessionScope = {}; },
     disconnect() { online = false; },
     receipt(result) { receipt = result; },
     run() { return mutation.mutationFn(attempts.at(-1)); },
@@ -199,6 +211,71 @@ function accountEntry(platform, { transferSetup } = {}) {
     complete() { mutation.onSuccess({ id: 'created' }, attempts.at(-1)); pending = false; mutation.onSettled(); },
   };
 }
+
+function completeAccountSetup(entry) {
+  const screen = entry.render();
+  screen('Account name').onChangeText('Checking');
+  screen('Balance held (USD)').onChangeText('0');
+  entry.render()('Add account').onPress();
+  entry.complete();
+}
+
+const createdAccount = {
+  id: 'created', name: 'Checking', owner_user_id: 'viewer', household_id: 'home', type: 'depository',
+  currency: 'USD', is_manual: true, visibility: 'private',
+};
+
+test('first-account setup offers Record activity for the exact confirmed account after cache rotation', () => {
+  const entry = accountEntry('web', { recordActivity: '1' });
+  completeAccountSetup(entry);
+  assert.equal(entry.render()('ModalHeader').title, 'Account added');
+  entry.accounts.data = [{ ...createdAccount, id: 'older' }];
+  assert.equal(entry.render()('Record activity'), undefined);
+  assert.equal(entry.dismissed, 0);
+
+  entry.access.revision = 1;
+  entry.accounts.data.push(createdAccount);
+  entry.accounts.isFetching = true;
+  assert.equal(entry.render()('Record activity'), undefined);
+  entry.accounts.isFetching = false;
+  const saved = entry.render();
+  saved('Record activity').onPress();
+  saved('Record activity').onPress();
+  saved('Done').onPress();
+  assert.deepEqual(entry.routes, [{ pathname: '/transaction/new', params: { accountId: 'created' } }]);
+  assert.equal(entry.dismissed, 0);
+});
+
+test('account setup can finish without opening the recorder', () => {
+  const entry = accountEntry('ios', { recordActivity: '1' });
+  completeAccountSetup(entry);
+  const saved = entry.render();
+  saved('Done').onPress();
+  saved('Done').onPress();
+  assert.equal(entry.dismissed, 1);
+  assert.deepEqual(entry.routes, []);
+});
+
+test('a stale Record activity action cannot cross a replacement session or an account becoming hidden', () => {
+  for (const revoke of [(entry) => entry.changeSession(), (entry) => { entry.accounts.data = [{ ...createdAccount, is_hidden: true }]; }]) {
+    const entry = accountEntry('web', { recordActivity: '1' });
+    completeAccountSetup(entry);
+    entry.accounts.data = [createdAccount];
+    const record = entry.render()('Record activity').onPress;
+    revoke(entry);
+    assert.equal(entry.render()('Record activity'), undefined);
+    record();
+    assert.deepEqual(entry.routes, []);
+  }
+});
+
+test('a transfer setup keeps the existing handoff even if activity is requested', () => {
+  const entry = accountEntry('ios', { transferSetup: 'from-transfer', recordActivity: '1' });
+  completeAccountSetup(entry);
+  assert.equal(entry.render()('Record activity'), undefined);
+  assert.deepEqual(entry.transferConfirmations, [['from-transfer', 'viewer', 'home', 'created']]);
+  assert.equal(entry.dismissed, 1);
+});
 
 for (const platform of ['web', 'ios', 'android']) {
   test(`${platform} keeps each opening balance with its original currency`, () => {

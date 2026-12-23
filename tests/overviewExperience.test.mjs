@@ -509,9 +509,10 @@ test('Overview and Accounts include file import on first use and remember each o
   actions.get('Add manual account')();
   actions.get('Add real estate')();
   actions.get('Import CSV')();
-  for (const [i, path, control] of [[0, '/account/new', manual], [1, '/account/new-property', property], [2, '/import', csv]]) {
+  const accountSetup = { pathname: '/account/new', params: { recordActivity: '1' } };
+  for (const [i, path, control] of [[0, accountSetup, manual], [1, '/account/new-property', property], [2, '/import', csv]]) {
     const [target, opener, fallback] = routes[i];
-    assert.equal(target, path);
+    assert.deepEqual(target, path);
     assert.equal(opener, control.current);
     assert.equal(fallback(), control.current);
     control.current = null;
@@ -559,7 +560,8 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.equal(retries, 1);
   actions.get('Add manual account')();
   actions.get('Open Budget')();
-  assert.deepEqual(routes, ['/account/new', { pathname: '/(tabs)/budget', params: { fromOverview: '1' } }]);
+  assert.deepEqual(routes, [{ pathname: '/account/new', params: { recordActivity: '1' } },
+    { pathname: '/(tabs)/budget', params: { fromOverview: '1' } }]);
   assert.match(render({ isPaused: true }), /Reconnect to check bank connections/);
   const connected = render({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true });
   assert.match(connected, /Review bank connections/);
@@ -719,7 +721,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.match(render(), /Add your first account.*December budget.*\$150\.00/);
   assert.equal(focused.at(-1), 'Add your first account');
   actions.get('Add manual account')();
-  assert.equal(routes.pop(), '/account/new');
+  assert.deepEqual(routes.pop(), { pathname: '/account/new', params: { recordActivity: '1' } });
   hideDetails = true;
   assert.doesNotMatch(render(), /\$150\.00/);
   hideDetails = false;

@@ -1,12 +1,12 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  createManualAccount, fetchManualAccountCurrency, formatMoney, isManualAccountCurrency,
-  manualAccountContribution, parseManualAccountAmount, profileQuery, type AccountType,
+  accountsQuery, createManualAccount, fetchManualAccountCurrency, formatMoney, isManualAccountCurrency,
+  manualAccountContribution, manualActivityAccounts, parseManualAccountAmount, profileQuery, type AccountType,
   type AccountVisibility, type CreateManualAccountInput,
 } from '@mintea/core';
 
@@ -18,6 +18,7 @@ import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDraftExit } from '../../components/useDraftExit';
+import { verifiedOutcomeAccount } from '../../lib/accountAccess';
 import { useAccountFormReceipt, useTransferAccountSetup } from '../../lib/accountAccessBoundary';
 import { useDismiss } from '../../lib/useDismiss';
 import { accountTypeColumns, normalizeOpeningBalance } from '../../lib/manualAccountEntry';
@@ -39,15 +40,21 @@ const accountTypes: Array<{
 ];
 const cash = accountTypes[0]!;
 type BalanceDraft = { amount: string; touched: boolean; direction: 'usual' | 'reverse' };
-type AccountAttempt = { input: CreateManualAccountInput; viewer: string; transferSetup?: string; check?: { defaultCurrency?: string } };
+type AccountAttempt = {
+  input: CreateManualAccountInput;
+  viewer: string;
+  transferSetup?: string;
+  recordActivity?: { revision: number; sessionScope: object };
+  check?: { defaultCurrency?: string };
+};
 const emptyBalance: BalanceDraft = { amount: '', touched: false, direction: 'usual' };
 const rejectedBeforeSave = new Set(['22023', '42501', '40001']);
 
-function NewAccount() {
-  const { client, session } = useAuth();
+function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<object> }) {
+  const { client, session, sessionScope } = useAuth();
   const router = useRouter();
-  const { transferSetup } = useLocalSearchParams<{ transferSetup?: string }>();
-  const { handoff } = useTransferAccountSetup();
+  const { transferSetup, recordActivity } = useLocalSearchParams<{ transferSetup?: string; recordActivity?: string }>();
+  const { handoff, monitor, revision } = useTransferAccountSetup();
   const focused = useIsFocused();
   const { colors } = useTheme();
   const dismiss = useDismiss('/(tabs)/accounts');
@@ -79,7 +86,19 @@ function NewAccount() {
   const [saveIssue, setSaveIssue] = useState<'unconfirmed' | 'check-accounts' | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const saving = useRef(false);
-  const { completed, finish, take } = useAccountFormReceipt('new');
+  const { completed, finish, recording: savedRecording, take } = useAccountFormReceipt('new');
+  const recording = savedRecording && savedRecording.viewer === session?.user.id &&
+    savedRecording.sessionScope === sessionScope ? savedRecording : null;
+  const recordingHousehold = Boolean(recording && householdId === recording.householdId);
+  const accounts = useQuery({ ...accountsQuery(client), enabled: recordingHousehold });
+  const canVerifyAccount = recordingHousehold && profile.isSuccess && !profile.isFetching && !profile.isPaused &&
+    !profile.isPlaceholderData && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData && !accounts.isPaused;
+  const savedAccount = canVerifyAccount ? verifiedOutcomeAccount(recording, accounts.data, session?.user.id, revision) : undefined;
+  const recordAccountId = savedAccount?.is_manual && manualActivityAccounts([savedAccount], savedAccount.household_id, savedAccount.owner_user_id)
+    .eligible.length ? savedAccount.id : undefined;
+  const latestRecordAccount = useRef(recordAccountId);
+  latestRecordAccount.current = recordAccountId;
+  const successHeading = useRef<Text>(null);
   const nameInput = useRef<TextInput>(null);
   const balanceInput = useRef<TextInput>(null);
   const visibilityChoice = useRef<View>(null);
@@ -110,7 +129,8 @@ function NewAccount() {
       if (request.transferSetup) handoff.confirm(request.transferSetup, request.viewer, request.input.householdId, account.id);
       attempt.current = null;
       setSaveIssue(null);
-      finish();
+      finish(request.recordActivity ? { viewer: request.viewer, householdId: request.input.householdId,
+        accountId: account.id, ...request.recordActivity } : undefined);
       return queryClient.invalidateQueries();
     },
     onError: (error: Error & { code?: string }, { input, check }) => {
@@ -133,11 +153,28 @@ function NewAccount() {
     dirty: !completed && Boolean(name.trim() || hasBalanceDraft || kind !== cash ||
       visibility !== 'private' || (selectedCurrency && selectedCurrency !== defaultCurrency.data)),
     busy: create.isPending, dismiss, onSave: householdReady && !inputsLocked ? save : undefined,
+    onEscape: recording ? closeSaved : undefined,
     message: saveIssue ? 'Check Accounts before adding this account again.' : 'The new account and its opening balance haven’t been saved.',
   });
   useEffect(() => {
-    if (completed && focused && !create.isPending && take()) dismiss();
-  }, [completed, create.isPending, focused, dismiss, take]);
+    if (completed && !recording && focused && !create.isPending && take()) dismiss();
+  }, [completed, recording, create.isPending, focused, dismiss, take]);
+  useEffect(() => {
+    if (!recording || !focused || !successHeading.current) return;
+    if (Platform.OS === 'web') successHeading.current.focus();
+    else AccessibilityInfo.sendAccessibilityEvent(successHeading.current, 'focus');
+  }, [focused, recording]);
+
+  function closeSaved() {
+    if (focused && !create.isPending && take()) dismiss();
+  }
+
+  function openRecording() {
+    if (!recordAccountId || latestRecordAccount.current !== recordAccountId || !focused || create.isPending ||
+        currentSessionScope.current !== sessionScope ||
+        !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision || !take()) return;
+    router.replace({ pathname: '/transaction/new', params: { accountId: recordAccountId } });
+  }
 
   function updateBalance(change: Partial<BalanceDraft>) {
     if (!currency || attempt.current || completed) return;
@@ -201,7 +238,8 @@ function NewAccount() {
     }
     const next: AccountAttempt = {
       viewer,
-      ...(typeof transferSetup === 'string' && transferSetup ? { transferSetup } : {}),
+      ...(typeof transferSetup === 'string' && transferSetup ? { transferSetup }
+        : recordActivity === '1' ? { recordActivity: { revision, sessionScope } } : {}),
       input: {
         householdId,
         requestId: `account-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
@@ -242,6 +280,21 @@ function NewAccount() {
 
   const usualLabel = kind.isAsset ? 'Balance held' : 'Amount owed';
   const reverseLabel = kind.isAsset ? 'Overdrawn balance' : 'Credit balance';
+
+  if (recording) return (
+    <Screen maxWidth="5xl">
+      <ModalHeader title="Account added" titleRef={successHeading} onClose={closeSaved} closeDisabled={create.isPending} />
+      <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-3 px-4 py-6 sm:px-6">
+        {recordAccountId ? <Button label="Record activity" onPress={openRecording} disabled={create.isPending} /> : (
+          <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
+            {profile.isPending || profile.isFetching || (recordingHousehold && (accounts.isPending || accounts.isFetching))
+              ? 'Checking where to record activity…' : 'Open Transactions to choose an account for your activity.'}
+          </Text>
+        )}
+        <Button label="Done" variant="secondary" onPress={closeSaved} disabled={create.isPending} />
+      </ScrollView>
+    </Screen>
+  );
 
   return (
     <Screen maxWidth="5xl">
@@ -350,5 +403,13 @@ function NewAccount() {
 }
 
 export default function NewAccountRoute() {
-  return <RequireAuth><NewAccount /></RequireAuth>;
+  const { sessionScope } = useAuth();
+  const currentSessionScope = useRef(sessionScope);
+  currentSessionScope.current = sessionScope;
+  const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  if (scene.scope !== sessionScope) {
+    setScene({ scope: sessionScope, revision: scene.revision + 1 });
+    return null;
+  }
+  return <RequireAuth><NewAccount key={scene.revision} currentSessionScope={currentSessionScope} /></RequireAuth>;
 }

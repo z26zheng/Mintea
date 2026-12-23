@@ -223,29 +223,34 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
 
 // Acknowledgements live only in the current route. Resolve the name and
 // visibility from the latest verified account read after a cache rotation.
-export type AccountOutcome = {
+type AccountOutcomeTarget = {
   accountId: string;
   householdId: string;
   viewer: string;
   revision: number;
-} & (
+};
+
+export type AccountRecordingReceipt = AccountOutcomeTarget & { sessionScope: object };
+
+export type AccountOutcome = AccountOutcomeTarget & (
   | { kind: 'recovery' }
   | { kind: 'merge'; moved: number; archived: number; verifiedBalances: number; bank: 'disconnected' | 'pending' | null }
 );
 
 export function verifiedOutcomeAccount<T extends AccountAccess & { deleted_at: string | null; merged_into_account_id: string | null }>(
-  outcome: AccountOutcome | null, accounts: readonly T[] | undefined, viewer: string | undefined, revision: number,
+  outcome: AccountOutcome | AccountRecordingReceipt | null, accounts: readonly T[] | undefined, viewer: string | undefined, revision: number,
 ) {
   if (!outcome || outcome.viewer !== viewer || revision < outcome.revision || revision > outcome.revision + 1) return;
   return accounts?.find((row) => row.id === outcome.accountId && row.household_id === outcome.householdId &&
     row.owner_user_id === viewer && !row.deleted_at && !row.merged_into_account_id &&
-    (outcome.kind !== 'recovery' || row.visibility === 'private'));
+    (!('kind' in outcome) || outcome.kind !== 'recovery' || row.visibility === 'private'));
 }
 
 /** The account list can change between a successful write and its invalidation.
  * The route and authenticated reader each own a separate instance. */
 export function createAccountFormReceipt() {
   let saved: string | null = null;
+  let recording: AccountRecordingReceipt | null = null;
   let outcome: AccountOutcome | null = null;
   let statement: {
     viewer: string; household: string; revision: number; scope: string; draft: CsvAccountSetup;
@@ -254,6 +259,7 @@ export function createAccountFormReceipt() {
   const listeners = new Set<() => void>();
   return {
     getSnapshot: () => saved,
+    getRecording: () => recording,
     rememberStatement(viewer: string, household: string, revision: number, scope: string | undefined, draft: CsvAccountSetup | null) {
       statement = scope && draft ? { viewer, household, revision, scope, draft } : null;
     },
@@ -285,8 +291,9 @@ export function createAccountFormReceipt() {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    complete(form: string) {
+    complete(form: string, receipt?: AccountRecordingReceipt) {
       if (saved === form) return;
+      recording = receipt ?? null;
       saved = form;
       handled = false;
       for (const listener of listeners) listener();

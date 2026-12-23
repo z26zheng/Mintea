@@ -493,7 +493,7 @@ test('Activity offers account setup only for a verified household without a tran
     screen.action('Import transactions').props.onPress({ currentTarget: {} });
     assert.equal(screen.opened.at(-1), '/import');
     screen.action('Add manual account').props.onPress({ currentTarget: {} });
-    assert.equal(screen.opened.at(-1), '/account/new');
+    assert.deepEqual(screen.opened.at(-1), { pathname: '/account/new', params: { recordActivity: '1' } });
     assert.match(renderedText(screen.list().props.ListEmptyComponent), help);
   }
   for (const status of [{ data: [bank] }, { data: [], isFetching: true }, { data: [], isPaused: true },

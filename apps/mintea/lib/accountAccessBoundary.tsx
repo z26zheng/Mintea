@@ -10,6 +10,7 @@ import type { SignInStatus } from './authFlow';
 import { linkTabRefresh } from './tabRefresh';
 import {
   createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup, keepPersonalPlans, readAccountAccess,
+  type AccountRecordingReceipt,
 } from './accountAccess';
 import { RouteFocusProvider } from './routeModal';
 import { inlineEscape } from './useInlineFocus';
@@ -177,7 +178,8 @@ export function useAccountFormReceipt(form: string) {
   const saved = useSyncExternalStore(receipt.subscribe, receipt.getSnapshot, receipt.getSnapshot);
   return {
     completed: saved === form,
-    finish: () => receipt.complete(form),
+    recording: saved === form ? receipt.getRecording() : null,
+    finish: (recording?: AccountRecordingReceipt) => receipt.complete(form, recording),
     take: useCallback(() => receipt.take(form), [receipt, form]),
   };
 }

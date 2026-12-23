@@ -413,3 +413,20 @@ test('recovery and merge outcomes follow a single access refresh and require the
     assert.deepEqual(seen, [outcome, null]);
   }
 });
+
+test('a recording continuation is published with account creation and belongs to that account form', () => {
+  const scene = createAccountFormReceipt();
+  const account = { ...accounts[0], deleted_at: null, merged_into_account_id: null };
+  const recording = { accountId: account.id, viewer, householdId: household, sessionScope: {}, revision: 1 };
+  const read = [];
+  scene.subscribe(() => read.push([scene.getSnapshot(), scene.getRecording()]));
+  scene.complete('new', recording);
+  scene.complete('new', { ...recording, accountId: 'different' });
+  assert.deepEqual(read, [['new', recording]]);
+  assert.equal(verifiedOutcomeAccount(scene.getRecording(), [account], viewer, 2), account);
+  assert.equal(verifiedOutcomeAccount(scene.getRecording(), [account], partner, 2), undefined);
+  assert.equal(verifiedOutcomeAccount(scene.getRecording(), [account], viewer, 3), undefined);
+  assert.equal(scene.take('new'), true);
+  assert.equal(scene.take('new'), false);
+  assert.equal(createAccountFormReceipt().getRecording(), null);
+});
