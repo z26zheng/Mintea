@@ -423,7 +423,7 @@ test('an exact amount keeps the identified account, review scope, and dates whil
   screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: '−$24.83' } });
   screen.render();
   assert.equal(screen.filters().search, '−$24.83');
-  screen.action('Find exact amount · Money out').props.onPress();
+  screen.action('Find exact amount · Across currencies · Money out').props.onPress();
   screen.render();
   assert.deepEqual(screen.filters(), {
     includeRowReferences: true, needsReview: true, accountIds: [accountId], direction: 'expense',
@@ -441,7 +441,7 @@ test('exact amount accepts displayed grouped prices on a comma keyboard without 
     screen.render();
     screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text } });
     screen.render();
-    const shortcut = screen.action('Find exact amount · Money out');
+    const shortcut = screen.action(text.includes('$') ? 'Find exact amount · Across currencies · Money out' : 'Find exact amount · Money out');
     if (expected === null) {
       assert.equal(shortcut, undefined, text);
       assert.equal(screen.filters().search, text);
@@ -453,6 +453,25 @@ test('exact amount accepts displayed grouped prices on a comma keyboard without 
     assert.equal(screen.filters().direction, 'expense');
     assert.equal(screen.filters().minCents, expected);
     assert.equal(screen.filters().maxCents, expected);
+  }
+});
+
+test('pasted currency values clearly offer the same amount across currencies with strict sign and grouping', () => {
+  const screen = activityScreen();
+  screen.render();
+  for (const text of ['-CA$24.83', '−€24.83', '£-24.83', 'CHF -24.83', '-24.83 INR']) {
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text } });
+    screen.render();
+    assert.equal(screen.filters().search, text);
+    screen.action('Find exact amount · Across currencies · Money out').props.onPress();
+    screen.render();
+    assert.deepEqual(screen.filters(), { includeRowReferences: true, direction: 'expense', minCents: 2483, maxCents: 2483 });
+  }
+  for (const text of ['--CA$24.83', '-CHF -12.34', '-€+24.83', 'CA$24.83 USD', '€1,23.45', 'CA$1,234.567', 'abc24.83']) {
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text } });
+    screen.render();
+    assert.equal(screen.find(({ props }) => props.label?.startsWith('Find exact amount')), undefined, text);
+    assert.equal(screen.filters().search, text);
   }
 });
 

@@ -76,7 +76,7 @@ import { RecentManualRemoval } from '../../components/RecentManualRemoval';
 import { ManualRecordingCheck } from '../../components/ManualRecordingCheck';
 import { LedgerAmountFilter, LedgerDateFilter, LEDGER_PERIODS, type LedgerPeriod as Period } from '../../components/LedgerFilters';
 import {
-  activityLayout, clearHandledActivityUndo, formatLedgerBound, formatTransactionAmount, ledgerColumnWidths, ledgerDaySections,
+  activityLayout, clearHandledActivityUndo, displayedAmountParts, formatLedgerBound, formatTransactionAmount, ledgerColumnWidths, ledgerDaySections,
   ledgerFilterAfterLayoutChange, ledgerOfflineMessage, ledgerResultSummary, parseLedgerAmountRange, type ActivityUndo,
 } from '../../components/transactionPresentation';
 import { TransactionRow } from '../../components/TransactionRow';
@@ -215,17 +215,17 @@ function savedFilterState(settings: ActivitySearchSettings): FilterState {
 }
 
 function exactAmountFromSearch(value: string) {
-  const match = /^([+\-−]?)\$?([\d.,]*\d)$/.exec(value.trim());
-  if (!match) return null;
-  const [, sign, amount] = match;
+  const parts = displayedAmountParts(value);
+  if (!parts) return null;
+  const { sign, amount, marked } = parts;
   // Activity formats grouped amounts with a decimal point on every device.
   // Without that point, a single comma may belong to the local decimal keyboard.
-  const normalized = /^[1-9]\d{0,2}(?:,\d{3})+\.\d{1,2}$/.test(amount!)
-    ? amount!.replaceAll(',', '') : decimalFormAmount(amount!);
+  const normalized = /^[1-9]\d{0,2}(?:,\d{3})+\.\d{1,2}$/.test(amount)
+    ? amount.replaceAll(',', '') : decimalFormAmount(amount);
   const cents = normalized === null ? null : parseManualAccountAmount(normalized);
   if (cents === null || (cents === 0 && sign)) return null;
   const direction: Direction | undefined = sign === '+' ? 'income' : sign ? 'expense' : undefined;
-  return { cents, direction };
+  return { cents, direction, marked };
 }
 
 export default function TransactionsRoute() {
@@ -1235,8 +1235,9 @@ function Transactions() {
 
         {exactAmount && workspace && (!access?.managed || access.status === 'ready') && !invalidLink && !linkPending && !selectionMode ? (
           <View className="mx-4 mb-1 self-start">
-            <BulkButton label={exactAmount.direction === 'income' ? 'Find exact amount · Money in'
-              : exactAmount.direction === 'expense' ? 'Find exact amount · Money out' : 'Find exact amount'}
+            <BulkButton label={['Find exact amount', exactAmount.marked ? 'Across currencies' : null,
+              exactAmount.direction === 'income' ? 'Money in' : exactAmount.direction === 'expense' ? 'Money out' : null]
+              .filter(Boolean).join(' · ')}
               disabled={false} onPress={applyExactAmount} />
           </View>
         ) : null}
