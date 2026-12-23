@@ -166,6 +166,43 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
     await Promise.all([retired, cleanRemoved(key, previous)]);
   }
 
+  async function commitRemoval(key: string, previousPointer: string | null, canCommit: () => boolean, onCommit: () => void) {
+    if (!canCommit()) return false;
+    let published: string | null = REMOVED;
+    try {
+      await secure.setItem(key, REMOVED);
+    } catch (error) {
+      const currentPointer = await secure.getItem(key);
+      if (currentPointer !== REMOVED) {
+        if (currentPointer !== previousPointer) return false;
+        // A pointer deletion can be staged only if it cannot expose plaintext.
+        // Retiring a live legacy copy here would make cancellation irreversible.
+        const legacySafe = retiredLegacy.has(key) || await legacy.getItem(retirementKey(key)) !== null ||
+          await legacy.getItem(key) === null;
+        if (!legacySafe) throw error;
+        if (await secure.getItem(key) !== previousPointer || !canCommit()) return false;
+        try {
+          await secure.removeItem(key);
+        } catch (removeError) {
+          if (await secure.getItem(key) !== null) throw removeError;
+        }
+        published = null;
+      }
+    }
+    if (canCommit()) {
+      onCommit();
+      return true;
+    }
+
+    // The per-key queue keeps normal writes out until rollback completes. If
+    // the pointer no longer belongs to this write, leave the replacement alone.
+    if (published !== previousPointer && await secure.getItem(key) === published) {
+      if (previousPointer === null) await secure.removeItem(key);
+      else await secure.setItem(key, previousPointer);
+    }
+    return false;
+  }
+
   function removeItem(key: string) {
     // An already queued read must not deliver a session after removal starts.
     removalFences.set(key, Symbol());
@@ -232,11 +269,17 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
 
     removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[]) {
       return inOrder(key, async () => {
-        const previous = parseManifest(await secure.getItem(key));
-        if (!matches(await readDurable(key, previous))) return false;
-        removalFences.set(key, Symbol());
-        for (const name of related) await removeItem(name);
-        await removeDurably(key, previous);
+        const fence = removalFences.get(key);
+        const previousPointer = await secure.getItem(key);
+        const previous = parseManifest(previousPointer);
+        const raw = await readDurable(key, previous);
+        const canCommit = () => removalFences.get(key) === fence && matches(raw);
+        if (!await commitRemoval(key, previousPointer, canCommit, () => removalFences.set(key, Symbol()))) return false;
+
+        // The session is gone. Cleanup failures must not report that the
+        // original session can still be used, and cancellation is now moot.
+        await Promise.allSettled([retireLegacy(key, true), cleanRemoved(key, previous),
+          ...related.map((name) => removeItem(name))]);
         return true;
       });
     },

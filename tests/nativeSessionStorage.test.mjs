@@ -20,7 +20,7 @@ const bankPrefix = (bank) => `${key}.session-v2.${bank}`;
 function memory() {
   const data = new Map();
   const operations = [];
-  const store = { data, operations, before: async () => {} };
+  const store = { data, operations, before: async () => {}, after: async () => {} };
   store.getItem = async (key) => {
     operations.push(['get', key]);
     await store.before('get', key);
@@ -31,11 +31,13 @@ function memory() {
     assert.ok(utf8ByteLength(value) <= MAX_SECURE_CHUNK_BYTES);
     await store.before('set', key);
     data.set(key, value);
+    await store.after('set', key);
   };
   store.removeItem = async (key) => {
     operations.push(['remove', key]);
     await store.before('remove', key);
     data.delete(key);
+    await store.after('remove', key);
   };
   return store;
 }
@@ -236,6 +238,149 @@ test('conditional removal distinguishes a failed durable read and preserves repl
   assert.equal(await storage.removeIfCurrent(key, (value) => value === oldValue, [verifier]), false);
   assert.equal(await open().getItem(key), newValue);
   assert.equal(await open().getItem(verifier), 'verifier');
+});
+
+test('replacing a pending conditional removal preserves the session and every related record', async () => {
+  const related = [`${key}-code-verifier`, 'password-reset', 'native-oauth'];
+  for (const stage of ['read', 'before-pointer', 'after-pointer', 'after-pointer-error', 'legacy-only']) {
+    const { secure, legacy, storage, open } = fixture();
+    if (stage === 'legacy-only') legacy.data.set(key, oldValue);
+    else await storage.setItem(key, oldValue);
+    for (const name of related) await storage.setItem(name, `record:${name}`);
+    const previousSecure = new Map(secure.data);
+    const previousLegacy = new Map(legacy.data);
+    const entered = deferred();
+    const resume = deferred();
+    let waiting = true;
+    const pause = async (action, name) => {
+      const match = stage === 'read' ? action === 'get' && name === `${bankPrefix('a')}.chunk.0`
+        : action === 'set' && name === key;
+      if (!waiting || !match) return;
+      waiting = false;
+      entered.resolve();
+      await resume.promise;
+      if (stage === 'after-pointer-error') throw new Error('native acknowledgment lost');
+    };
+    if (stage.startsWith('after-pointer') || stage === 'legacy-only') secure.after = pause;
+    else secure.before = pause;
+
+    let current = true;
+    const removing = storage.removeIfCurrent(key, (raw) => current && raw === oldValue, related);
+    await entered.promise;
+    current = false;
+    resume.resolve();
+    assert.equal(await removing, false, stage);
+    assert.deepEqual(secure.data, previousSecure, stage);
+    assert.deepEqual(legacy.data, previousLegacy, stage);
+    const restarted = open();
+    assert.equal(await restarted.getItem(key), oldValue, stage);
+    for (const name of related) assert.equal(await restarted.getItem(name), `record:${name}`, stage);
+  }
+});
+
+test('canceling after a staged removal cannot overwrite a newer session', async () => {
+  for (const independentWriter of [false, true]) {
+    const { secure, storage, open } = fixture();
+    await storage.setItem(key, oldValue);
+    const verifier = `${key}-code-verifier`;
+    await storage.setItem(verifier, 'old verifier');
+    const entered = deferred();
+    const resume = deferred();
+    let staged = false;
+    secure.after = async (action, name) => {
+      if (staged || action !== 'set' || name !== key) return;
+      staged = true;
+      entered.resolve();
+      await resume.promise;
+    };
+    let current = true;
+    const removing = storage.removeIfCurrent(key, (raw) => current && raw === oldValue, [verifier]);
+    await entered.promise;
+    current = false;
+    const newer = independentWriter ? open() : storage;
+    const write = newer.setItem(key, newValue);
+    await newer.setItem(verifier, 'new verifier');
+    if (independentWriter) await write;
+    resume.resolve();
+    assert.equal(await removing, false);
+    await write;
+    assert.equal(await open().getItem(key), newValue);
+    assert.equal(await open().getItem(verifier), 'new verifier');
+  }
+});
+
+test('a reversible fallback pointer deletion can be canceled without retiring related records', async () => {
+  const { secure, storage, open } = fixture();
+  const verifier = `${key}-code-verifier`;
+  await storage.setItem(key, oldValue);
+  await storage.setItem(verifier, 'verifier');
+  const entered = deferred();
+  const resume = deferred();
+  let first = true;
+  secure.before = async (action, name) => {
+    if (first && action === 'set' && name === key) {
+      first = false;
+      throw new Error('tombstone unavailable');
+    }
+  };
+  secure.after = async (action, name) => {
+    if (action === 'remove' && name === key) {
+      entered.resolve();
+      await resume.promise;
+    }
+  };
+  let current = true;
+  const removing = storage.removeIfCurrent(key, (raw) => current && raw === oldValue, [verifier]);
+  await entered.promise;
+  current = false;
+  resume.resolve();
+  assert.equal(await removing, false);
+  assert.equal(await open().getItem(key), oldValue);
+  assert.equal(await open().getItem(verifier), 'verifier');
+});
+
+test('a failed native tombstone does not retire a live plaintext session to make fallback possible', async () => {
+  const { secure, legacy, storage } = fixture();
+  const verifier = `${key}-code-verifier`;
+  legacy.data.set(key, oldValue);
+  legacy.data.set(verifier, 'verifier');
+  secure.before = async (action, name) => {
+    if (name === key && action === 'set') throw new Error('keystore locked');
+  };
+  await assert.rejects(storage.removeIfCurrent(key, (raw) => raw === oldValue, [verifier]), /keystore locked/);
+  assert.deepEqual(legacy.data, new Map([[key, oldValue], [verifier, 'verifier']]));
+  assert.equal(secure.data.size, 0);
+});
+
+test('conditional removal rejects a real commit failure and finishes after a committed removal', async () => {
+  const { secure, storage, open } = fixture();
+  const verifier = `${key}-code-verifier`;
+  await storage.setItem(key, oldValue);
+  await storage.setItem(verifier, 'verifier');
+  secure.before = async (action, name) => {
+    if (name === key && (action === 'set' || action === 'remove')) throw new Error('keystore locked');
+  };
+  const sameSession = (raw) => raw === oldValue;
+  await assert.rejects(storage.removeIfCurrent(key, sameSession, [verifier]), /keystore locked/);
+  assert.equal(await open().getItem(key), oldValue);
+  assert.equal(await open().getItem(verifier), 'verifier');
+
+  const entered = deferred();
+  const resume = deferred();
+  secure.before = async (action, name) => {
+    if (name === verifier && action === 'set') {
+      entered.resolve();
+      await resume.promise;
+    }
+  };
+  let current = true;
+  const removing = storage.removeIfCurrent(key, (raw) => current && sameSession(raw), [verifier]);
+  await entered.promise;
+  current = false;
+  resume.resolve();
+  assert.equal(await removing, true);
+  assert.equal(await open().getItem(key), null);
+  assert.equal(await open().getItem(verifier), null);
 });
 
 test('removal fences an in-flight read and an earlier staged write', async () => {
