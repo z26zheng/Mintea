@@ -43,7 +43,7 @@ export const supabase: MinteaClient | null = isSupabaseConfigured
 
 /** Run a PKCE operation without giving the SDK write access to the live session. */
 export async function withWebOAuthClient<T>(verifier: string | null,
-  run: (auth: Pick<MinteaClient['auth'], 'signInWithOAuth' | 'exchangeCodeForSession' | 'resetPasswordForEmail'>,
+  run: (auth: Pick<MinteaClient['auth'], 'signInWithOAuth' | 'exchangeCodeForSession' | 'resetPasswordForEmail' | 'signUp' | 'resend'>,
     readVerifier: () => string | null) => Promise<T>, publishVerifier?: (value: string) => Promise<void>): Promise<T> {
   const storageKey = `${authSessionKey}-web-oauth-${Crypto.randomUUID()}`;
   const verifierKey = `${storageKey}-code-verifier`;
